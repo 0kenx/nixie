@@ -2342,3 +2342,21 @@ fn model_reads_nested_assigned_store_indices_without_native_recursion() {
         .join()
         .expect("nested reads must use the heap");
 }
+
+#[test]
+fn two_solvers_in_one_process_can_route_bv_differently() {
+    // Issue #55: the QF_BV dispatch gate is a per-solver setting whose
+    // default follows the knob, not a process-global read at the call site.
+    let unified = Solver::with_config(SolverConfig {
+        bv_dispatch_unified: Some(true),
+        ..SolverConfig::default()
+    });
+    let embedded = Solver::with_config(SolverConfig {
+        bv_dispatch_unified: Some(false),
+        ..SolverConfig::default()
+    });
+    let knob = Solver::new();
+    assert!(unified.bv_dispatch_unified());
+    assert!(!embedded.bv_dispatch_unified());
+    assert_eq!(knob.bv_dispatch_unified(), Solver::bv_dispatch_default());
+}

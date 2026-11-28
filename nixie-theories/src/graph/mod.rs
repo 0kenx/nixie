@@ -1630,8 +1630,8 @@ impl GraphModel {
                     // conflict's witness was stashed by the returning site;
                     // a missing one is a broken invariant – fail closed.
                     let Some(rule) = self.conflict_rules.get(g).cloned().flatten() else {
-                        if crate::env::var("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
-                            eprintln!("RUN FALLBACK graph {g}");
+                        if crate::env::get("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
+                            tracing::debug!("RUN FALLBACK graph {g}");
                         }
                         return PropagatorResult::Unknown;
                     };
@@ -1873,8 +1873,8 @@ impl GraphModel {
                     };
                     if search_reaches {
                         let (Some(mut conflict), Some(edges)) = (path, witness) else {
-                            if crate::env::var("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
-                                eprintln!("PATH CONFLICT FALLBACK");
+                            if crate::env::get("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
+                                tracing::debug!("PATH CONFLICT FALLBACK");
                             }
                             return PropagatorResult::Unknown;
                         };
@@ -2135,7 +2135,7 @@ impl UserPropagator for GraphModel {
     /// literal is a legal decision.
     fn decide(&mut self) -> Option<(TermId, bool)> {
         static ARM: crate::prelude::OnceLock<u8> = crate::prelude::OnceLock::new();
-        let arm = *ARM.get_or_init(|| match crate::env::var("NIXIE_GRAPH_DECIDE").as_deref() {
+        let arm = *ARM.get_or_init(|| match crate::env::get("NIXIE_GRAPH_DECIDE").as_deref() {
             Ok("1") => 1,
             Ok("2") => 2,
             Ok("3") => 3,

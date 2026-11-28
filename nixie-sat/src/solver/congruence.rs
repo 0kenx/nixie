@@ -106,13 +106,13 @@ impl Solver {
         }
         let gates = self.detect_gates();
         #[cfg(feature = "std")]
-        if super::learn::inproc_round_trace_enabled() {
+        if tracing::enabled!(tracing::Level::DEBUG) {
             let (nand, nxor, nite) = gates.iter().fold((0, 0, 0), |(a, x, i), g| match g.ty {
                 GateType::And => (a + 1, x, i),
                 GateType::Xor => (a, x + 1, i),
                 GateType::Ite => (a, x, i + 1),
             });
-            eprintln!(
+            tracing::debug!(
                 "gate_congruence: ternary_scan_complete gates={} (and={nand} xor={nxor} ite={nite})",
                 gates.len()
             );
@@ -288,7 +288,7 @@ impl Solver {
         }
         let sentinel = ClauseId::new(u32::MAX);
         #[cfg(feature = "std")]
-        if let Ok(path) = std::env::var("NIXIE_DUMP_GATE_CLASSES") {
+        if let Ok(path) = crate::env::get("NIXIE_DUMP_GATE_CLASSES") {
             use std::fmt::Write as _;
             let mut out = String::new();
             let mut n = 0usize;
@@ -571,7 +571,7 @@ pub(super) fn ssr_binaries_enabled() -> bool {
     if let Some(v) = crate::test_knobs::ssr_binaries_override() {
         return v;
     }
-    !std::env::var("NIXIE_SSR_BIN").is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+    !crate::env::get("NIXIE_SSR_BIN").is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
 }
 #[cfg(not(test))]
 pub(super) fn ssr_binaries_enabled() -> bool {
@@ -580,7 +580,7 @@ pub(super) fn ssr_binaries_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            !std::env::var("NIXIE_SSR_BIN")
+            !crate::env::get("NIXIE_SSR_BIN")
                 .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
         })
     }
@@ -667,7 +667,8 @@ pub(super) fn els_presearch_arm_enabled() -> bool {
     if let Some(v) = crate::test_knobs::els_presearch_override() {
         return v;
     }
-    !std::env::var("NIXIE_ELS_PRESEARCH").is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+    !crate::env::get("NIXIE_ELS_PRESEARCH")
+        .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
 }
 #[cfg(not(test))]
 pub(super) fn els_presearch_arm_enabled() -> bool {
@@ -676,7 +677,7 @@ pub(super) fn els_presearch_arm_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            !std::env::var("NIXIE_ELS_PRESEARCH")
+            !crate::env::get("NIXIE_ELS_PRESEARCH")
                 .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
         })
     }

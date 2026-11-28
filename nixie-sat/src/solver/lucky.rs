@@ -137,10 +137,12 @@ impl Solver {
         let needs_snapshot = FORCE_SNAPSHOT || self.trail.size() != self.num_vars;
         let snap_watches = needs_snapshot.then(|| self.watches.packed_snapshot());
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_LUCKY_TRACE").is_ok() {
-            eprintln!(
+        if crate::env::get("NIXIE_LUCKY_TRACE").is_ok() {
+            tracing::debug!(
                 "[lucky] enter conflicts={} ts={} tf={}",
-                self.stats.conflicts, self.ticks_stable, self.ticks_focused
+                self.stats.conflicts,
+                self.ticks_stable,
+                self.ticks_focused
             );
         }
         let mut snap_ids: Vec<ClauseId> = Vec::new();
@@ -190,8 +192,8 @@ impl Solver {
         }
 
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_LUCKY_TRACE").is_ok() {
-            eprintln!(
+        if crate::env::get("NIXIE_LUCKY_TRACE").is_ok() {
+            tracing::debug!(
                 "[lucky] exit sat={} conflicts={} ts={} tf={}",
                 matches!(res, LuckyOutcome::Sat),
                 self.stats.conflicts,

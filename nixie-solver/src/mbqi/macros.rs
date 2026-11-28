@@ -31,7 +31,7 @@ macro_rules! mbqi_debug {
     ($($arg:tt)*) => {
         #[cfg(all(feature = "std", feature = "mbqi-debug"))]
         {
-            eprintln!("[MBQI DEBUG] {}", format!($($arg)*));
+            tracing::debug!("[MBQI DEBUG] {}", format!($($arg)*));
         }
     };
 }
@@ -42,7 +42,7 @@ macro_rules! mbqi_trace {
     ($($arg:tt)*) => {
         #[cfg(all(feature = "std", feature = "mbqi-trace"))]
         {
-            eprintln!("[MBQI TRACE] {}", format!($($arg)*));
+            tracing::debug!("[MBQI TRACE] {}", format!($($arg)*));
         }
     };
 }

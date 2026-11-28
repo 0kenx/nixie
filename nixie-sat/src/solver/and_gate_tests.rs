@@ -192,5 +192,5 @@ fn and_gates_do_not_fire_on_broken_gates() {
     // Some may still fire through gates whose BOTH sides survive the
     // pattern-based drop (chained gates re-supply sides); the point is the
     // agreement above. Keep the count for the study's curiosity only.
-    eprintln!("broken-gate circuit eliminations: {eliminated}");
+    tracing::debug!("broken-gate circuit eliminations: {eliminated}");
 }

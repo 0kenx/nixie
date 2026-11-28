@@ -417,8 +417,8 @@ impl ModelChecker {
         if !self.table_mode || (self.checks_of.is_empty() && self.total_checks_of.is_empty()) {
             return;
         }
-        if crate::env::var_os("NIXIE_DEBUG_MC").is_some() {
-            eprintln!("[mc] barren round: refunding per-quantifier check budgets");
+        if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
+            tracing::debug!("[mc] barren round: refunding per-quantifier check budgets");
         }
         self.checks_of.clear();
         self.total_checks_of.clear();
@@ -567,8 +567,8 @@ impl ModelChecker {
                 .count()
                 + computed_count;
             if relevant > MAX_ENTRIES_PER_FUNC {
-                if crate::env::var_os("NIXIE_DEBUG_MC").is_some() {
-                    eprintln!(
+                if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
+                    tracing::debug!(
                         "[mc] declined: fn {} has {relevant} relevant entries ({} total)",
                         interp.name.into_inner().get(),
                         interp.entries.len()
@@ -589,19 +589,19 @@ impl ModelChecker {
         ) {
             Ok(body) => body,
             Err(reason) => {
-                if crate::env::var_os("NIXIE_DEBUG_MC").is_some() {
-                    eprintln!("[mc] declined: {reason}");
+                if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
+                    tracing::debug!("[mc] declined: {reason}");
                 }
                 self.last_decline = Some(reason);
                 return ModelCheckOutcome::Declined;
             }
         };
-        if crate::env::var_os("NIXIE_DEBUG_MC").is_some() {
+        if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
             let printer = nixie_core::smtlib::Printer::new(manager);
-            eprintln!("[mc] orig  = {}", printer.print_term(q.body));
-            eprintln!("[mc] body' = {}", printer.print_term(body_completed));
+            tracing::debug!("[mc] orig  = {}", printer.print_term(q.body));
+            tracing::debug!("[mc] body' = {}", printer.print_term(body_completed));
             for (f, interp) in &model.function_interps {
-                eprintln!(
+                tracing::debug!(
                     "[mc]   fn {}: {} entries, else={:?}",
                     f.into_inner().get(),
                     interp.entries.len(),
@@ -625,8 +625,8 @@ impl ModelChecker {
             .get(body_completed)
             .is_some_and(|t| matches!(t.kind, TermKind::True))
         {
-            if crate::env::var_os("NIXIE_DEBUG_MC").is_some() {
-                eprintln!("[mc] certified by evaluation (body' = true)");
+            if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
+                tracing::debug!("[mc] certified by evaluation (body' = true)");
             }
             // Refund the per-quantifier total (table mode only – see
             // `mark_productive`): no nested solve ran, and the caps exist
@@ -659,8 +659,8 @@ impl ModelChecker {
         // function's default for one quantifier cannot certify a conjunction:
         // another quantifier may require the original default. Alternative
         // interpretations belong in whole-goal candidate search.
-        if crate::env::var_os("NIXIE_DEBUG_MC").is_some() {
-            eprintln!("[mc] aux verdict q={:?}: {:?}", q.term, result);
+        if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
+            tracing::debug!("[mc] aux verdict q={:?}: {:?}", q.term, result);
         }
 
         match result {
@@ -914,7 +914,7 @@ impl ModelChecker {
                     };
                 }
                 self.last_decline = None;
-                if crate::env::var_os("NIXIE_DEBUG_MC").is_some() {
+                if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
                     let printer = nixie_core::smtlib::Printer::new(manager);
                     for falsifier in &mined {
                         let subs: Vec<String> = falsifier
@@ -924,7 +924,7 @@ impl ModelChecker {
                                 format!("{} := {}", manager.resolve_str(*k), printer.print_term(*v))
                             })
                             .collect();
-                        eprintln!(
+                        tracing::debug!(
                             "[mc] cex bindings: {} [pinned={}, commitments={}]",
                             subs.join(", "),
                             falsifier.fully_pinned,

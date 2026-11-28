@@ -59,6 +59,12 @@
 //! assert!(matches!(result, Ok(SpacerResult::Safe)));
 //! ```
 
+// A library crate writes to no standard stream (issue #56): diagnostics are
+// `tracing` events and the binary picks the subscriber, so a stray `println!`
+// can never interleave with an SMT-LIB response on stdout. Applies to this
+// target only; tests and examples print as they please.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 // Native builds must never silently end up on nixie-time's frozen stub clock
 // (the `nixie-time/std` feature in this crate's manifest is what selects the
 // real one; see nixie-time/src/lib.rs). `wasm32-unknown-unknown` is excluded

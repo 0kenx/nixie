@@ -13,7 +13,7 @@ fn trace_decisions_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_TRACE_DECISIONS")
+        crate::env::get("NIXIE_TRACE_DECISIONS")
             .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
     })
 }
@@ -125,7 +125,7 @@ impl Solver {
                     let assigned = trail.is_assigned(v);
                     #[cfg(feature = "std")]
                     if skip_log && !assigned && unbranchable(v) {
-                        eprintln!(
+                        tracing::debug!(
                             "[skip] var={} subst={} bve={}",
                             v.index(),
                             subst.get(v.index()).is_some(),
@@ -140,13 +140,12 @@ impl Solver {
             }
             while let Some(var) = self.vsids.pop_max() {
                 #[cfg(feature = "std")]
-                if crate::env_flags::pick_trace() {
-                    eprintln!(
-                        "[vsids-pick] var={} act={:x}",
-                        var.index(),
-                        self.vsids.activity(var).to_bits()
-                    );
-                }
+                tracing::debug!(
+                    "[vsids-pick] var={} act={:x}",
+                    var.index(),
+                    self.vsids.activity(var).to_bits()
+                );
+
                 if !self.trail.is_assigned(var) && self.branchable(var) {
                     self.last_branch_source = BranchSource::Vsids;
                     return Some(var);
@@ -207,7 +206,7 @@ impl Solver {
         if !trace_decisions_enabled() {
             return;
         }
-        eprintln!(
+        tracing::debug!(
             "nixie-dec\t{}\t{}\t{}\t{:?}\t{}",
             self.stats.decisions,
             level,
@@ -244,7 +243,7 @@ impl Solver {
         if !trace_decisions_enabled() {
             return;
         }
-        eprintln!(
+        tracing::debug!(
             "nixie-conflict\t{path}\t{level}\t{learnt_len}\t{}\t{backjump}\t{}",
             self.stats.propagations,
             self.trail.assignments().len()
@@ -734,15 +733,14 @@ impl Solver {
             self.stats.reused_levels += u64::from(reuse);
         }
         #[cfg(feature = "std")]
-        if trace_decisions_enabled() {
-            eprintln!(
-                "nixie-restart\t{}\t{}\t{}\t{}",
-                self.stats.conflicts,
-                self.trail.decision_level(),
-                reuse,
-                self.stats.propagations
-            );
-        }
+        tracing::debug!(
+            "nixie-restart\t{}\t{}\t{}\t{}",
+            self.stats.conflicts,
+            self.trail.decision_level(),
+            reuse,
+            self.stats.propagations
+        );
+
         self.backtrack_with_phase_saving(reuse);
 
         // Calculate next restart threshold based on strategy

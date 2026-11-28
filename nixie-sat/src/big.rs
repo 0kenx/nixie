@@ -32,18 +32,27 @@ pub struct BigStats {
     pub equivalences_from_sccs: usize,
 }
 
-impl BigStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Binary Implication Graph Statistics:");
-        println!(
+impl BigStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for BigStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Binary Implication Graph Statistics:")?;
+        writeln!(
+            f,
             "  Binary clauses analyzed: {}",
             self.binary_clauses_analyzed
-        );
-        println!("  Redundant clauses removed: {}", self.redundant_removed);
-        println!("  Transitive implications: {}", self.transitive_found);
-        println!("  SCCs found: {}", self.sccs_found);
-        println!("  Equivalences from SCCs: {}", self.equivalences_from_sccs);
+        )?;
+        writeln!(f, "  Redundant clauses removed: {}", self.redundant_removed)?;
+        writeln!(f, "  Transitive implications: {}", self.transitive_found)?;
+        writeln!(f, "  SCCs found: {}", self.sccs_found)?;
+        writeln!(
+            f,
+            "  Equivalences from SCCs: {}",
+            self.equivalences_from_sccs
+        )?;
+        Ok(())
     }
 }
 

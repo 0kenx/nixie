@@ -89,6 +89,11 @@
 //! let result = tactic.apply(&goal);
 //! ```
 
+// A library crate writes to no standard stream (issue #56): diagnostics are
+// `tracing` events and the binary picks the subscriber, so a stray `println!`
+// can never interleave with an SMT-LIB response on stdout. Applies to this
+// target only; tests and examples print as they please.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(not(feature = "std"), no_std)]
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -114,21 +119,31 @@ const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded"
 #[cfg(not(feature = "std"))]
 extern crate alloc;
 
-/// The process environment, for the `NIXIE_*` knobs the library crates still
-/// read where they are used (each crate's `env` module re-exports it).
+/// The process environment, read once per process and served from a snapshot.
 ///
-/// Every read goes through [`env::var`] or [`env::var_os`] so that a `no_std`
-/// build – which has no environment – compiles the same call sites: each lookup
-/// answers [`env::VarError::NotPresent`] / `None` and every gated path takes its
-/// "off" branch, exactly as on `wasm32-unknown-unknown`, where there is no
-/// environment either. The crate's own diagnostics and feature switches are
-/// the only consumers; the typed `Config` structs are the public interface.
+/// This module is the library crates' one environment-parsing entry point
+/// (issue #55). The `NIXIE_*` knobs the solver reads where they are used are
+/// looked up with [`env::get`] / [`env::get_os`], and both answer from a
+/// [`env::snapshot`] captured the first time anything asks – a single pass over
+/// the process environment, after which no call site performs a `getenv`:
+/// a probe consulted per propagation costs a hash lookup, not a walk (the
+/// uncached form measured ~108 M `getenv` calls, two thirds of a run's
+/// cycles, on `s38584.cnf`). A variable set after the first read is not
+/// seen: set knobs before the first solve, as every test that sets one
+/// already does.
+///
+/// Without an operating system the snapshot is empty and every lookup
+/// answers [`env::VarError::NotPresent`] / `None`, so a `no_std` build compiles
+/// the same call sites and every gated path takes its "off" branch – exactly
+/// as on `wasm32-unknown-unknown`, where there is no environment either.
+/// The typed `Config` structs remain the public interface; the knobs are
+/// diagnostics and experiment switches, listed in `docs/ENVIRONMENT.md`.
 pub mod env {
-    /// Why a [`var`] lookup failed.
+    /// Why a [`get`] lookup failed.
     #[cfg(feature = "std")]
     pub use std::env::VarError;
 
-    /// Why a [`var`] lookup failed. Without an operating system every lookup
+    /// Why a [`get`] lookup failed. Without an operating system every lookup
     /// is [`VarError::NotPresent`].
     #[cfg(not(feature = "std"))]
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,44 +156,115 @@ pub mod env {
 
     #[cfg(feature = "std")]
     use std::ffi::OsStr;
-    /// The platform string [`var_os`] returns.
+    /// The platform string [`get_os`] returns.
     #[cfg(feature = "std")]
     pub use std::ffi::OsString;
 
-    /// The platform string [`var_os`] returns: a type with no values, since
+    /// The platform string [`get_os`] returns: a type with no values, since
     /// there is no environment to read one from.
     #[cfg(not(feature = "std"))]
     pub type OsString = core::convert::Infallible;
 
-    /// Fetches the environment variable `key` from the current process.
+    /// The environment as it stood at the first lookup of the process.
+    ///
+    /// The one place the library crates touch the operating system's
+    /// environment: a single `vars_os` pass, kept as a map so that a lookup
+    /// is a hash probe. Captured lazily, so a test that sets a knob as its
+    /// first statement is honoured.
     #[cfg(feature = "std")]
-    #[inline]
-    pub fn var<K: AsRef<OsStr>>(key: K) -> Result<String, VarError> {
-        std::env::var(key)
+    pub struct Snapshot {
+        vars: std::collections::HashMap<OsString, OsString>,
     }
 
-    /// Fetches the environment variable `key` from the current process: there
-    /// is none without an operating system.
+    #[cfg(feature = "std")]
+    impl Snapshot {
+        fn capture() -> Self {
+            Self {
+                vars: std::env::vars_os().collect(),
+            }
+        }
+    }
+
+    #[cfg(feature = "std")]
+    static SNAPSHOT: std::sync::OnceLock<Snapshot> = std::sync::OnceLock::new();
+
+    /// The process's environment snapshot, capturing it on first use.
+    #[cfg(feature = "std")]
+    pub fn snapshot() -> &'static Snapshot {
+        SNAPSHOT.get_or_init(Snapshot::capture)
+    }
+
+    /// The process's environment snapshot: there is no environment to
+    /// snapshot without an operating system, and nothing to return.
+    #[cfg(not(feature = "std"))]
+    pub fn snapshot() {}
+
+    /// The environment variable `key`, as it stood at the first lookup of the
+    /// process ([`snapshot`]). `Err(VarError::NotPresent)` when unset,
+    /// `Err(VarError::NotUnicode(_))` when set but not Unicode.
+    #[cfg(feature = "std")]
+    #[inline]
+    pub fn get<K: AsRef<OsStr>>(key: K) -> Result<std::string::String, VarError> {
+        match snapshot().vars.get(key.as_ref()) {
+            Some(value) => value.clone().into_string().map_err(VarError::NotUnicode),
+            None => Err(VarError::NotPresent),
+        }
+    }
+
+    /// The environment variable `key`: never set, without an operating system.
     #[cfg(not(feature = "std"))]
     #[inline]
-    pub fn var<K: AsRef<str>>(_key: K) -> Result<alloc::string::String, VarError> {
+    pub fn get<K: AsRef<str>>(_key: K) -> Result<alloc::string::String, VarError> {
         Err(VarError::NotPresent)
     }
 
-    /// Fetches the environment variable `key` from the current process as a
-    /// platform string.
+    /// The environment variable `key` as a platform string, as it stood at the
+    /// first lookup of the process ([`snapshot`]).
     #[cfg(feature = "std")]
     #[inline]
-    pub fn var_os<K: AsRef<OsStr>>(key: K) -> Option<OsString> {
-        std::env::var_os(key)
+    pub fn get_os<K: AsRef<OsStr>>(key: K) -> Option<OsString> {
+        snapshot().vars.get(key.as_ref()).cloned()
     }
 
-    /// Fetches the environment variable `key` from the current process as a
-    /// platform string: there is none without an operating system.
+    /// The environment variable `key` as a platform string: there is none
+    /// without an operating system.
     #[cfg(not(feature = "std"))]
     #[inline]
-    pub fn var_os<K: AsRef<str>>(_key: K) -> Option<OsString> {
+    pub fn get_os<K: AsRef<str>>(_key: K) -> Option<OsString> {
         None
+    }
+
+    /// Whether `key` is set in the snapshot (a bare on/off knob).
+    #[cfg(feature = "std")]
+    #[inline]
+    pub fn is_set<K: AsRef<OsStr>>(key: K) -> bool {
+        snapshot().vars.contains_key(key.as_ref())
+    }
+
+    /// Whether `key` is set: never, without an operating system.
+    #[cfg(not(feature = "std"))]
+    #[inline]
+    pub fn is_set<K: AsRef<str>>(_key: K) -> bool {
+        false
+    }
+
+    #[cfg(all(test, feature = "std"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn an_unset_variable_is_not_present_and_a_set_one_reads_back() {
+            // `PATH` is set on every development machine; a `NIXIE_TEST_*`
+            // name is not.
+            assert!(get("PATH").is_ok(), "PATH is in the snapshot");
+            assert_eq!(get("NIXIE_TEST_UNSET_PROBE"), Err(VarError::NotPresent));
+            assert!(!is_set("NIXIE_TEST_UNSET_PROBE"));
+        }
+
+        #[test]
+        fn the_snapshot_is_captured_once() {
+            assert!(core::ptr::eq(snapshot(), snapshot()));
+        }
     }
 }
 

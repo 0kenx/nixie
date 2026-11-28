@@ -3622,7 +3622,7 @@ impl TermManager {
             // measured as load noise (vlsat3_g00 21.0 vs 21.5 s,
             // VS3-A7 15.8 vs 15.8 s serially).
             *FLAG.get_or_init(|| {
-                !matches!(std::env::var("NIXIE_BV_SHIFT_WIRING"), Ok(v) if v == "0" || v.is_empty())
+                !matches!(crate::env::get("NIXIE_BV_SHIFT_WIRING"), Ok(v) if v == "0" || v.is_empty())
             })
         }
         #[cfg(not(feature = "std"))]

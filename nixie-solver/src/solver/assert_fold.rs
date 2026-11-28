@@ -41,7 +41,7 @@ pub(super) fn enabled() -> bool {
     #[cfg(feature = "std")]
     {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| !matches!(std::env::var("NIXIE_ASSERT_FOLD"), Ok(v) if v == "0"))
+        *ON.get_or_init(|| !matches!(crate::env::get("NIXIE_ASSERT_FOLD"), Ok(v) if v == "0"))
     }
     #[cfg(not(feature = "std"))]
     {

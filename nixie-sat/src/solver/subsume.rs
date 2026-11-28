@@ -62,7 +62,7 @@ pub(super) fn subsume2_mode() -> SubsumeScheduleMode {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<SubsumeScheduleMode> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        if let Ok(v) = std::env::var("NIXIE_SUBSUME2") {
+        if let Ok(v) = crate::env::get("NIXIE_SUBSUME2") {
             match v.as_str() {
                 "0" => return SubsumeScheduleMode::Full,
                 "1" => return SubsumeScheduleMode::Recency,
@@ -99,7 +99,7 @@ pub(super) fn subsume2_fullk() -> u64 {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<u64> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_SUBSUME2_FULLK")
+        crate::env::get("NIXIE_SUBSUME2_FULLK")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|k| *k >= 1)
@@ -123,7 +123,7 @@ pub(super) fn subsume2_hotp() -> u64 {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<u64> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_SUBSUME2_HOTP")
+        crate::env::get("NIXIE_SUBSUME2_HOTP")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|p| *p > 0 && *p <= 1000)
@@ -141,7 +141,7 @@ pub(super) fn subsume2_null() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_SUBSUME2_NULL")
+        crate::env::get("NIXIE_SUBSUME2_NULL")
             .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     })
 }
@@ -156,7 +156,7 @@ pub(super) fn subsume2_null() -> bool {
 pub(super) fn subsume_round_trace_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("NIXIE_SUB2_TRACE").is_ok())
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_SUB2_TRACE").is_ok())
 }
 
 #[cfg(not(feature = "std"))]
@@ -312,7 +312,7 @@ impl Solver {
         let forced = {
             #[cfg(feature = "std")]
             {
-                std::env::var("NIXIE_PRESUB")
+                crate::env::get("NIXIE_PRESUB")
                     .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             }
             #[cfg(not(feature = "std"))]
@@ -327,8 +327,8 @@ impl Solver {
             let projected = self.presearch_backward_ssr_projection();
             if projected > PRESEARCH_SSR_CHECK_CAP {
                 #[cfg(feature = "std")]
-                if std::env::var("NIXIE_PRESUB_TRACE").is_ok() {
-                    eprintln!(
+                if crate::env::get("NIXIE_PRESUB_TRACE").is_ok() {
+                    tracing::debug!(
                         "c [presub] skip: projected_checks={projected} > cap={PRESEARCH_SSR_CHECK_CAP}"
                     );
                 }
@@ -338,7 +338,7 @@ impl Solver {
         let max_rounds = {
             #[cfg(feature = "std")]
             {
-                std::env::var("NIXIE_PRESUB_ROUNDS")
+                crate::env::get("NIXIE_PRESUB_ROUNDS")
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .filter(|n: &u32| *n >= 1)
@@ -352,8 +352,8 @@ impl Solver {
         for round in 0..max_rounds {
             let (sub, stren) = self.backward_subsume_round();
             #[cfg(feature = "std")]
-            if std::env::var("NIXIE_PRESUB_TRACE").is_ok() {
-                eprintln!(
+            if crate::env::get("NIXIE_PRESUB_TRACE").is_ok() {
+                tracing::debug!(
                     "c [presub] round={} subsumed={} strengthened={} orig={}",
                     round,
                     sub,
@@ -374,7 +374,7 @@ impl Solver {
         if self.config.enable_failed_literal_probing {
             let failed = {
                 #[cfg(feature = "std")]
-                let z3probe = std::env::var("NIXIE_PRESUB_Z3PROBE")
+                let z3probe = crate::env::get("NIXIE_PRESUB_Z3PROBE")
                     .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
                 #[cfg(not(feature = "std"))]
                 let z3probe = false;
@@ -386,8 +386,8 @@ impl Solver {
                 }
             };
             #[cfg(feature = "std")]
-            if std::env::var("NIXIE_PRESUB_TRACE").is_ok() {
-                eprintln!(
+            if crate::env::get("NIXIE_PRESUB_TRACE").is_ok() {
+                tracing::debug!(
                     "c [presub] probe_failed={failed} trail={}",
                     self.trail.size()
                 );
@@ -405,7 +405,7 @@ impl Solver {
             }
         }
         #[cfg(feature = "std")]
-        if let Ok(path) = std::env::var("NIXIE_DUMP_POSTSSR") {
+        if let Ok(path) = crate::env::get("NIXIE_DUMP_POSTSSR") {
             self.debug_dump_cnf(&path);
         }
         false
@@ -414,7 +414,7 @@ impl Solver {
     fn presearch_backward_simplify_wanted(&self) -> bool {
         #[cfg(feature = "std")]
         {
-            if let Ok(v) = std::env::var("NIXIE_PRESUB") {
+            if let Ok(v) = crate::env::get("NIXIE_PRESUB") {
                 if v == "0" || v.eq_ignore_ascii_case("false") {
                     return false;
                 }
@@ -782,7 +782,7 @@ impl Solver {
         if dirty && subsume_round_trace_enabled() {
             let marked: usize = self.subsume_dirty_list.len();
             let space = self.subsume_dirty.len().max(1);
-            eprintln!(
+            tracing::debug!(
                 "sub2: scheduled={} marked={}/{} ({:.1}%)",
                 sched.len(),
                 marked,

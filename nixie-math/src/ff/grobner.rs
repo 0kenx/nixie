@@ -883,11 +883,10 @@ fn grobner_basis_inner(
             break;
         }
         if basis.len() > 8 * inputs_len + 64 || max_terms_seen > 512 {
-            // Diagnostics read the environment, which is `std`'s; the breaker
-            // itself does not.
-            #[cfg(feature = "std")]
-            if std::env::var_os("NIXIE_FF_STATS").is_some() {
-                eprintln!(
+            // The diagnostic is a `tracing` event; the subscriber's level is
+            // the switch (issue #56), and the breaker itself has no I/O.
+            if tracing::enabled!(tracing::Level::DEBUG) {
+                tracing::debug!(
                     "[ff-stats] bloat breaker: basis {} (cap {}), max terms {max_terms_seen}",
                     basis.len(),
                     8 * inputs_len + 64
@@ -1573,14 +1572,13 @@ pub fn minimal_polynomial(
                 acc.poly[i] = f.sub(&acc.poly[i], &sub);
             }
         }
-        #[cfg(feature = "std")]
-        if std::env::var("FFDBG_MP").is_ok() {
+        if tracing::enabled!(tracing::Level::DEBUG) {
             let ps: Vec<String> = acc
                 .poly
                 .iter()
                 .map(|c| f.to_biguint(c).to_string())
                 .collect();
-            eprintln!("[mp] d={d} poly {ps:?}");
+            tracing::debug!("[mp] d={d} poly {ps:?}");
         }
         if acc.vector.iter().all(|c| f.is_zero(c)) {
             // acc.poly annihilates x in the quotient and is monic of

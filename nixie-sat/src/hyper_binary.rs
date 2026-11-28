@@ -29,19 +29,23 @@ pub struct HyperBinaryStats {
     pub literals_probed: u64,
 }
 
-impl HyperBinaryStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Hyper-Binary Resolution Statistics:");
-        println!("  HBR attempts: {}", self.hbr_attempts);
-        println!("  Binary clauses found: {}", self.binary_clauses_found);
-        println!("  Unit clauses found: {}", self.unit_clauses_found);
-        println!("  Conflicts found: {}", self.conflicts_found);
-        println!("  Literals probed: {}", self.literals_probed);
+impl HyperBinaryStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for HyperBinaryStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Hyper-Binary Resolution Statistics:")?;
+        writeln!(f, "  HBR attempts: {}", self.hbr_attempts)?;
+        writeln!(f, "  Binary clauses found: {}", self.binary_clauses_found)?;
+        writeln!(f, "  Unit clauses found: {}", self.unit_clauses_found)?;
+        writeln!(f, "  Conflicts found: {}", self.conflicts_found)?;
+        writeln!(f, "  Literals probed: {}", self.literals_probed)?;
         if self.hbr_attempts > 0 {
             let success_rate = 100.0 * self.binary_clauses_found as f64 / self.hbr_attempts as f64;
-            println!("  Success rate: {:.1}%", success_rate);
+            writeln!(f, "  Success rate: {:.1}%", success_rate)?;
         }
+        Ok(())
     }
 }
 

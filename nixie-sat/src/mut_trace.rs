@@ -18,7 +18,7 @@ use crate::prelude::OnceLock;
 fn traced_code() -> Option<usize> {
     static CODE: OnceLock<Option<usize>> = OnceLock::new();
     *CODE.get_or_init(|| {
-        std::env::var("NIXIE_CSR_MUT_TRACE")
+        crate::env::get("NIXIE_CSR_MUT_TRACE")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
     })
@@ -43,7 +43,7 @@ pub(crate) fn armed() -> bool {
 /// The `NIXIE_CSR_MUT_TRACE=all` global-stream mode, read once.
 fn all_mode() -> bool {
     static ALL: OnceLock<bool> = OnceLock::new();
-    *ALL.get_or_init(|| crate::env::var("NIXIE_CSR_MUT_TRACE").as_deref() == Ok("all"))
+    *ALL.get_or_init(|| crate::env::get("NIXIE_CSR_MUT_TRACE").as_deref() == Ok("all"))
 }
 
 /// The global mutation-op counter (strictly increasing per logged event;
@@ -62,7 +62,7 @@ macro_rules! mut_trace {
     ($code:expr, $($arg:tt)+) => {
         #[cfg(feature = "std")]
         if $crate::mut_trace::armed() && $crate::mut_trace::code_matches($code) {
-            eprintln!("[mut op={} code={}] {}", $crate::mut_trace::next_op(), $code, format_args!($($arg)+));
+            tracing::debug!("[mut op={} code={}] {}", $crate::mut_trace::next_op(), $code, format_args!($($arg)+));
         }
     };
 }
@@ -83,7 +83,7 @@ pub fn cwrite_target() -> Option<usize> {
     use crate::prelude::OnceLock;
     static T: OnceLock<Option<usize>> = OnceLock::new();
     *T.get_or_init(|| {
-        std::env::var("NIXIE_CWRITE")
+        crate::env::get("NIXIE_CWRITE")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
     })

@@ -95,7 +95,7 @@ impl ParallelCubeSolver {
         self.terminate.store(false, Ordering::Relaxed);
 
         if self.config.verbose {
-            println!(
+            tracing::info!(
                 "Solving {} cubes with {} workers...",
                 cubes.len(),
                 self.config.num_workers
@@ -158,12 +158,12 @@ impl ParallelCubeSolver {
         };
 
         if self.config.verbose {
-            println!(
+            tracing::info!(
                 "Cube solving complete: {:?} in {:.2}s",
                 overall_result,
                 total_time.as_secs_f64()
             );
-            println!(
+            tracing::info!(
                 "  SAT: {}, UNSAT: {}, Unknown: {}",
                 self.sat_count.load(Ordering::Relaxed),
                 self.unsat_count.load(Ordering::Relaxed),

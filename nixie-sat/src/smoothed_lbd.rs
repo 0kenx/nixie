@@ -28,16 +28,20 @@ pub struct SmoothedLbdStats {
     pub trend_changes: usize,
 }
 
-impl SmoothedLbdStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Smoothed LBD Statistics:");
-        println!("  Fast LBD (EMA): {:.2}", self.fast_lbd);
-        println!("  Slow LBD (EMA): {:.2}", self.slow_lbd);
-        println!("  Min LBD observed: {}", self.min_lbd);
-        println!("  Max LBD observed: {}", self.max_lbd);
-        println!("  Total clauses: {}", self.total_clauses);
-        println!("  Trend changes: {}", self.trend_changes);
+impl SmoothedLbdStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for SmoothedLbdStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Smoothed LBD Statistics:")?;
+        writeln!(f, "  Fast LBD (EMA): {:.2}", self.fast_lbd)?;
+        writeln!(f, "  Slow LBD (EMA): {:.2}", self.slow_lbd)?;
+        writeln!(f, "  Min LBD observed: {}", self.min_lbd)?;
+        writeln!(f, "  Max LBD observed: {}", self.max_lbd)?;
+        writeln!(f, "  Total clauses: {}", self.total_clauses)?;
+        writeln!(f, "  Trend changes: {}", self.trend_changes)?;
+        Ok(())
     }
 }
 

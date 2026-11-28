@@ -85,9 +85,8 @@ impl Solver {
                             self.stats.propagation_work.binary_conflicts += 1;
                         }
                         #[cfg(feature = "std")]
-                        if crate::env_flags::conflict_trace() {
-                            eprintln!("[bconf] code={} cid={}", code, reason.index());
-                        }
+                        tracing::debug!("[bconf] code={} cid={}", code, reason.index());
+
                         queue.requeue();
                         return Some(reason);
                     }
@@ -194,12 +193,17 @@ impl Solver {
             }
             *ticks = ticks.saturating_add(charge);
             #[cfg(feature = "std")]
-            if crate::watched::csr_charge_trace_enabled() {
-                eprintln!(
+            if tracing::enabled!(tracing::Level::DEBUG) {
+                tracing::debug!(
                     "[charge] c={} stable={} len={} bins={} ghosts={} code={}",
-                    charge, stable_mode, watches_len, bins, ghosts, code
+                    charge,
+                    stable_mode,
+                    watches_len,
+                    bins,
+                    ghosts,
+                    code
                 );
-                if let Ok(t) = std::env::var("NIXIE_CSR_CONTENT_TRACE")
+                if let Ok(t) = crate::env::get("NIXIE_CSR_CONTENT_TRACE")
                     && t == code.to_string()
                 {
                     let refs: Vec<String> = if csr_arm {
@@ -218,7 +222,7 @@ impl Solver {
                             .map(|w| format!("{}:{}", w.r.byte_offset(), w.blocker.code()))
                             .collect()
                     };
-                    eprintln!("[content] code={} refs={:?}", code, refs);
+                    tracing::debug!("[content] code={} refs={:?}", code, refs);
                 }
             }
             // `mut` serves only the `bcp-work` work-accounting below;
@@ -335,9 +339,8 @@ impl Solver {
             }
             if !result.conflict.is_null() {
                 #[cfg(feature = "std")]
-                if crate::env_flags::conflict_trace() {
-                    eprintln!("[conf] code={} cid={}", code, result.conflict.index());
-                }
+                tracing::debug!("[conf] code={} cid={}", code, result.conflict.index());
+
                 queue.requeue();
                 return Some(result.conflict);
             }

@@ -28,21 +28,26 @@ pub struct BackboneStats {
     pub iterations: usize,
 }
 
-impl BackboneStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Backbone Computation Statistics:");
-        println!("  Backbone size: {}", self.backbone_size);
-        println!("  Positive literals: {}", self.positive_lits);
-        println!("  Negative literals: {}", self.negative_lits);
-        println!("  Solver calls: {}", self.solver_calls);
-        println!("  Iterations: {}", self.iterations);
+impl BackboneStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for BackboneStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Backbone Computation Statistics:")?;
+        writeln!(f, "  Backbone size: {}", self.backbone_size)?;
+        writeln!(f, "  Positive literals: {}", self.positive_lits)?;
+        writeln!(f, "  Negative literals: {}", self.negative_lits)?;
+        writeln!(f, "  Solver calls: {}", self.solver_calls)?;
+        writeln!(f, "  Iterations: {}", self.iterations)?;
         if self.solver_calls > 0 {
-            println!(
+            writeln!(
+                f,
                 "  Avg backbone per call: {:.2}",
                 self.backbone_size as f64 / self.solver_calls as f64
-            );
+            )?;
         }
+        Ok(())
     }
 }
 

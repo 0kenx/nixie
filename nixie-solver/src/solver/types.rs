@@ -263,6 +263,14 @@ pub struct SolverConfig {
     /// refutation gate also fires on the evaluator's width limit), so while
     /// any is live a SAT-core `Unsat` is downgraded to `Unknown`.
     pub enable_model_blocking: bool,
+    /// Whether pure QF_BV goals route through the unified main core
+    /// instead of the eager embedded dispatch. `None` follows the
+    /// `NIXIE_BV_DISPATCH_UNIFIED` knob's value when the solver is built
+    /// (`Solver::bv_dispatch_unified`; default on); `Some(b)` fixes it for
+    /// this solver alone, so two solvers in one process can route
+    /// differently (issue #55: the knob is the user's interface, the
+    /// config the library's).
+    pub bv_dispatch_unified: Option<bool>,
     /// Enable the `Sat` gate's negated-equality collision half
     /// (`crate::solver::Solver::model_refutes_assertions`): a numeric
     /// equality the core committed FALSE whose model values collide is a
@@ -374,6 +382,7 @@ impl SolverConfig {
         Self {
             timeout_ms: 0,
             enable_model_blocking: true,
+            bv_dispatch_unified: None,
             enable_collision_gate: true,
             nonlinear_relaxation_engine: true,
             max_model_blocking_rounds: 64,
@@ -413,6 +422,7 @@ impl SolverConfig {
         Self {
             timeout_ms: 0,
             enable_model_blocking: true,
+            bv_dispatch_unified: None,
             enable_collision_gate: true,
             nonlinear_relaxation_engine: true,
             max_model_blocking_rounds: 64,
@@ -467,6 +477,7 @@ impl SolverConfig {
         Self {
             timeout_ms: 0,
             enable_model_blocking: true,
+            bv_dispatch_unified: None,
             enable_collision_gate: true,
             nonlinear_relaxation_engine: true,
             max_model_blocking_rounds: 64,
@@ -507,6 +518,7 @@ impl SolverConfig {
             timeout_ms: 0,
             // `minimal` opts out (upstream #40: on everywhere except here).
             enable_model_blocking: false,
+            bv_dispatch_unified: None,
             enable_collision_gate: false,
             nonlinear_relaxation_engine: false,
             max_model_blocking_rounds: 0,

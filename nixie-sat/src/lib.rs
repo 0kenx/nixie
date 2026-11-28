@@ -77,9 +77,9 @@
 //! solver.add_clause([Lit::neg(b), Lit::neg(c)]);
 //!
 //! match solver.solve() {
-//!     SolverResult::Sat => println!("Satisfiable!"),
-//!     SolverResult::Unsat => println!("Unsatisfiable!"),
-//!     SolverResult::Unknown => println!("Unknown"),
+//!     SolverResult::Sat => tracing::info!("Satisfiable!"),
+//!     SolverResult::Unsat => tracing::info!("Unsatisfiable!"),
+//!     SolverResult::Unknown => tracing::info!("Unknown"),
 //! }
 //! ```
 //!
@@ -99,6 +99,11 @@
 //! assert_eq!(result, SolverResult::Sat); // b must be true
 //! ```
 
+// A library crate writes to no standard stream (issue #56): diagnostics are
+// `tracing` events and the binary picks the subscriber, so a stray `println!`
+// can never interleave with an SMT-LIB response on stdout. Applies to this
+// target only; tests and examples print as they please.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(not(feature = "std"), no_std)]
 // Without `std`, every item whose only users are `std`-gated (file tracers,
 // thread-backed passes, environment probes behind them) is unused by
@@ -264,7 +269,7 @@ pub fn probe_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_PROBE_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_PROBE_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -276,7 +281,7 @@ pub fn probe_null_enabled() -> bool {
 pub fn root_sweep_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_ROOT_SWEEP").map_or(true, |v| v != "0"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_ROOT_SWEEP").map_or(true, |v| v != "0"))
 }
 
 /// Sub-knob for the root sweep's STRIP half (falsified-literal removal):
@@ -287,7 +292,7 @@ pub fn root_sweep_strip_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_ROOT_SWEEP_STRIP").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_ROOT_SWEEP_STRIP").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -314,7 +319,7 @@ pub fn kitten_sweep_enabled() -> bool {
     {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| std::env::var("NIXIE_SWEEP").map_or(true, |v| v != "0"))
+        *FLAG.get_or_init(|| crate::env::get("NIXIE_SWEEP").map_or(true, |v| v != "0"))
     }
     #[cfg(not(feature = "std"))]
     {
@@ -331,7 +336,7 @@ pub fn kitten_sweep_rand_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_SWEEP_RAND").is_ok_and(|v| !v.is_empty() && v != "0")
+            crate::env::get("NIXIE_SWEEP_RAND").is_ok_and(|v| !v.is_empty() && v != "0")
         })
     }
     #[cfg(not(feature = "std"))]
@@ -361,7 +366,7 @@ pub fn definitions_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_DEFINITIONS").is_ok_and(|v| !v.is_empty() && v != "0")
+            crate::env::get("NIXIE_DEFINITIONS").is_ok_and(|v| !v.is_empty() && v != "0")
         })
     }
     #[cfg(not(feature = "std"))]
@@ -387,7 +392,7 @@ pub fn kitten_sweep_null_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_SWEEP_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+            crate::env::get("NIXIE_SWEEP_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
         })
     }
     #[cfg(not(feature = "std"))]
@@ -415,7 +420,7 @@ pub fn kitten_sweep_effort_permille() -> u64 {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<u64> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_SWEEP_EFFORT")
+            crate::env::get("NIXIE_SWEEP_EFFORT")
                 .ok()
                 .and_then(|v| v.trim().parse::<u64>().ok())
                 .unwrap_or(400)
@@ -437,7 +442,7 @@ pub fn kitten_sweep_trace_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_SWEEP_TRACE").is_ok_and(|v| !v.is_empty() && v != "0")
+            crate::env::get("NIXIE_SWEEP_TRACE").is_ok_and(|v| !v.is_empty() && v != "0")
         })
     }
     #[cfg(not(feature = "std"))]
@@ -545,7 +550,7 @@ pub fn walk_strip_fixed_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_WALK_STRIP_FIXED").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_WALK_STRIP_FIXED").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -560,7 +565,7 @@ pub fn warmup_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_WARMUP_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_WARMUP_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -573,7 +578,7 @@ pub fn glue_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG
-        .get_or_init(|| crate::env::var("NIXIE_GLUE_NULL").is_ok_and(|v| !v.is_empty() && v != "0"))
+        .get_or_init(|| crate::env::get("NIXIE_GLUE_NULL").is_ok_and(|v| !v.is_empty() && v != "0"))
 }
 
 /// A/B switch for the walk-glue restart-EMA port: when set, the EMAs keep
@@ -584,7 +589,7 @@ pub fn glue_legacy_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_GLUE_LEGACY").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_GLUE_LEGACY").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -596,7 +601,7 @@ pub fn chrono_reuse_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_CHRONOREUSE_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_CHRONOREUSE_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -616,7 +621,7 @@ pub fn chrono_reuse_null_enabled() -> bool {
 pub fn reduce_used_shield_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_REDUCE_USED_SHIELD").is_ok_and(|v| v != "0"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_REDUCE_USED_SHIELD").is_ok_and(|v| v != "0"))
 }
 
 /// Cached `NIXIE_VIVIFY_OTF=0` (disable on-the-fly vivify subsumption).
@@ -627,7 +632,7 @@ pub fn reduce_used_shield_enabled() -> bool {
 pub fn vivify_otf_disabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_VIVIFY_OTF").as_deref() == Ok("0"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_VIVIFY_OTF").as_deref() == Ok("0"))
 }
 
 /// Cached `NIXIE_VIVIFY_TRACE` (per-round vivify diagnostics print).
@@ -635,7 +640,7 @@ pub fn vivify_otf_disabled() -> bool {
 pub fn vivify_trace_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_VIVIFY_TRACE").is_ok())
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_VIVIFY_TRACE").is_ok())
 }
 
 /// Cached `NIXIE_NOPROMOTE` (keep learned clauses out of original-slot
@@ -644,7 +649,7 @@ pub fn vivify_trace_enabled() -> bool {
 pub fn nopromote_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_NOPROMOTE").is_ok())
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_NOPROMOTE").is_ok())
 }
 
 #[doc(hidden)]
@@ -652,7 +657,7 @@ pub fn shrink_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_SHRINK_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_SHRINK_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -668,7 +673,7 @@ pub fn bump_mode_gate_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_BUMP_MODE_GATE").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_BUMP_MODE_GATE").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -685,7 +690,7 @@ pub fn bump_mode_gate_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_BUMP_MODE_GATE_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_BUMP_MODE_GATE_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -704,7 +709,7 @@ pub fn kissat_reduce_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_KISSAT_REDUCE").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_KISSAT_REDUCE").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -718,7 +723,7 @@ pub fn cadical_reduce_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_CADICAL_REDUCE").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_CADICAL_REDUCE").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -731,7 +736,7 @@ pub fn cadical_reduce_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_CADICAL_REDUCE_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_CADICAL_REDUCE_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -746,7 +751,7 @@ pub fn reduce_adapt_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_REDUCE_ADAPT").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_REDUCE_ADAPT").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -757,7 +762,7 @@ pub fn reduce_adapt_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_REDUCE_ADAPT_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_REDUCE_ADAPT_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -771,7 +776,7 @@ pub fn reduce_by_used_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_REDUCE_BY_USED").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_REDUCE_BY_USED").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -786,7 +791,7 @@ pub fn arena_compact_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        !crate::env::var("NIXIE_NO_ARENA_COMPACT").is_ok_and(|v| !v.is_empty() && v != "0")
+        !crate::env::get("NIXIE_NO_ARENA_COMPACT").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -801,7 +806,7 @@ pub fn stab_faithful_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_STAB_FAITHFUL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_STAB_FAITHFUL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -814,7 +819,7 @@ pub fn stab_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG
-        .get_or_init(|| crate::env::var("NIXIE_STAB_NULL").is_ok_and(|v| !v.is_empty() && v != "0"))
+        .get_or_init(|| crate::env::get("NIXIE_STAB_NULL").is_ok_and(|v| !v.is_empty() && v != "0"))
 }
 
 /// The tiered per-mode schedule arm (`NIXIE_TIERED=1`): the kissat-shaped
@@ -828,7 +833,7 @@ pub fn stab_null_enabled() -> bool {
 pub fn tiered_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_TIERED").is_ok_and(|v| !v.is_empty() && v != "0"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_TIERED").is_ok_and(|v| !v.is_empty() && v != "0"))
 }
 
 /// Analyze-time on-the-fly clause strengthening (`NIXIE_OTFS=1`): when the
@@ -845,7 +850,7 @@ pub fn tiered_enabled() -> bool {
 pub fn otfs_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_OTFS").is_ok_and(|v| !v.is_empty() && v != "0"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_OTFS").is_ok_and(|v| !v.is_empty() && v != "0"))
 }
 
 /// Structural AND-gate recognition during elimination (`NIXIE_AND_GATES=1`):
@@ -866,7 +871,7 @@ pub fn eager_sub_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG
-        .get_or_init(|| crate::env::var("NIXIE_EAGER_SUB").is_ok_and(|v| !v.is_empty() && v != "0"))
+        .get_or_init(|| crate::env::get("NIXIE_EAGER_SUB").is_ok_and(|v| !v.is_empty() && v != "0"))
 }
 
 /// Subsume fixpoint in the elimination phase (`NIXIE_ELIM_SUBFIX=1`):
@@ -881,7 +886,7 @@ pub fn elim_subfix_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_ELIM_SUBFIX").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_ELIM_SUBFIX").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -917,9 +922,9 @@ fn fold_bve_skip_policy_from_env() -> (bool, u64) {
     #[cfg(feature = "std")]
     {
         *POLICY.get_or_init(|| {
-            let armed = std::env::var("NIXIE_FOLD_BVE_SKIP")
+            let armed = crate::env::get("NIXIE_FOLD_BVE_SKIP")
                 .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            let pct = std::env::var("NIXIE_FOLD_BVE_SKIP_PCT")
+            let pct = crate::env::get("NIXIE_FOLD_BVE_SKIP_PCT")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(25)
@@ -965,7 +970,7 @@ fn gate_subsume_min_from_env() -> usize {
     #[cfg(feature = "std")]
     {
         *FLOOR.get_or_init(|| {
-            std::env::var("NIXIE_GATE_SUBSUME_MIN")
+            crate::env::get("NIXIE_GATE_SUBSUME_MIN")
                 .ok()
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(crate::GATE_SUBSUME_MIN_CANDIDATES)
@@ -1002,7 +1007,7 @@ fn gate_subsume_enabled_from_env() -> bool {
         // DEFAULT ON since the 2026-09-21 par-2 flip (the composed stack,
         // with its volume floor; NIXIE_GATE_SUBSUME=0 opts out).
         *FLAG.get_or_init(|| {
-            !std::env::var("NIXIE_GATE_SUBSUME")
+            !crate::env::get("NIXIE_GATE_SUBSUME")
                 .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
         })
     }
@@ -1017,7 +1022,7 @@ pub fn and_gates_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG
-        .get_or_init(|| crate::env::var("NIXIE_AND_GATES").is_ok_and(|v| !v.is_empty() && v != "0"))
+        .get_or_init(|| crate::env::get("NIXIE_AND_GATES").is_ok_and(|v| !v.is_empty() && v != "0"))
 }
 
 /// Matched null for [`tiered_enabled`] (`NIXIE_TIERED_NULL=1`, implies the
@@ -1031,7 +1036,7 @@ pub fn tiered_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_TIERED_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_TIERED_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -1108,7 +1113,7 @@ pub mod diag_bcp {
         an_diag!(WALK_CHILD_STEPS, "minimizer child-iteration steps");
         pub fn dump() {
             let g = |a: &AtomicU64| a.load(Ordering::Relaxed);
-            eprintln!(
+            tracing::debug!(
                 "ana: conflicts={} bump_n={} bump_max={} bump_large={} shrink_n={} \
 classify={} cl_true={} cl_false={} walk_children={}",
                 g(&CONFLICTS_ANALYZED),
@@ -1126,7 +1131,7 @@ classify={} cl_true={} cl_false={} walk_children={}",
     pub fn dump() {
         let g = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let hits = g(&VISITS) - g(&DELETED_SKIPS) - g(&MISS_VISITS);
-        eprintln!(
+        tracing::debug!(
             "bcp: lits={} big_lists={} big_edges={} big_props={} big_conf={} \
 visits={} hits={} del={} miss={} sat1={} satr={} moved={} unit={} conf={} swaps={}",
             g(&LITS),
@@ -1151,7 +1156,7 @@ visits={} hits={} del={} miss={} sat1={} satr={} moved={} unit={} conf={} swaps=
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            crate::env::var("NIXIE_BCP_STATS").is_ok_and(|v| !v.is_empty() && v != "0")
+            crate::env::get("NIXIE_BCP_STATS").is_ok_and(|v| !v.is_empty() && v != "0")
         })
     }
 }
@@ -1167,7 +1172,7 @@ pub fn restart_stall_multiplier() -> Option<f64> {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<Option<f64>> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_RESTART_STALL")
+        crate::env::get("NIXIE_RESTART_STALL")
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|k| *k > 0.0)
@@ -1198,7 +1203,7 @@ pub fn restart_drought_maxgap() -> Option<u64> {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<Option<u64>> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_RESTART_DROUGHT_MAXGAP")
+        crate::env::get("NIXIE_RESTART_DROUGHT_MAXGAP")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|n| *n > 0)
@@ -1210,7 +1215,7 @@ pub fn restart_maxgap() -> Option<u64> {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<Option<u64>> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_RESTART_MAXGAP")
+        crate::env::get("NIXIE_RESTART_MAXGAP")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|n| *n > 0)
@@ -1229,7 +1234,7 @@ pub fn restart_stall_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_RESTART_STALL_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
+        crate::env::get("NIXIE_RESTART_STALL_NULL").is_ok_and(|v| !v.is_empty() && v != "0")
     })
 }
 
@@ -1239,7 +1244,7 @@ pub fn vmtf_scan_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG
-        .get_or_init(|| crate::env::var("NIXIE_VMTF_SCAN").is_ok_and(|v| !v.is_empty() && v != "0"))
+        .get_or_init(|| crate::env::get("NIXIE_VMTF_SCAN").is_ok_and(|v| !v.is_empty() && v != "0"))
 }
 
 pub use clause::{Clause, ClauseDatabase, ClauseDatabaseStats, ClauseId, ClauseTier};

@@ -2221,11 +2221,11 @@ fn xor_matrix_build_speed_at_mdp_scale() {
             .collect();
         let _ = m.add_constraint(&vars, next() % 2 == 0, 0);
         if i % 100 == 0 {
-            eprintln!("build i={i} t={:?}", t0.elapsed());
+            tracing::debug!("build i={i} t={:?}", t0.elapsed());
         }
     }
     let el = t0.elapsed();
-    eprintln!("total build time: {el:?}");
+    tracing::debug!("total build time: {el:?}");
     assert!(el.as_millis() < 500, "373-constraint build took {el:?}");
 }
 
@@ -2930,7 +2930,7 @@ fn big_count_overflow_does_not_mutate_layout() {
 
 /// `extra_list` sits on the BCP hot path (one call per propagated literal).
 /// Commit f0d90b3e left profiling instrumentation in it: thread-local
-/// counters plus an unconditional `eprintln!("[big] …")` every 5M calls,
+/// counters plus an unconditional `tracing::debug!("[big] …")` every 5M calls,
 /// which spammed stderr on every long solve (and through every embedding
 /// front end, e.g. `nixie-tla`). `libtest` captures `eprintln!` in-process,
 /// so the probe re-runs this test binary as a child with `--nocapture` and

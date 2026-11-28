@@ -48,6 +48,9 @@ some soundness pins; [`docs/CORPORA.md`](docs/CORPORA.md) is the one page
 that says how to fetch them, and what a fresh clone can run without them.
 There is no CI configuration: the merge gate is `just verify` and `just
 test`, run locally before a landing.
+The `NIXIE_*` environment knobs the library reads (experiment switches and
+diagnostics) are listed in [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md),
+generated from the one place the environment is read.
 
 ## Crates
 

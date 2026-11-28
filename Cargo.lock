@@ -1820,6 +1820,7 @@ dependencies = [
  "smallvec",
  "spin 0.9.9",
  "thiserror 2.0.21",
+ "tracing",
  "wide",
 ]
 
@@ -1840,6 +1841,7 @@ dependencies = [
  "rustc-hash",
  "smallvec",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

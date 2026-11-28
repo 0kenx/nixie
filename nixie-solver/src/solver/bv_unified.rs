@@ -112,7 +112,7 @@ impl Solver {
         // environment – it measured at ~11 % of a graph-corpus solve.
         // Environment variables cannot meaningfully change mid-process.
         static FLAG: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-        *FLAG.get_or_init(|| match crate::env::var("NIXIE_BV_UNIFIED") {
+        *FLAG.get_or_init(|| match crate::env::get("NIXIE_BV_UNIFIED") {
             Ok(v) => !(v == "0" || v.is_empty()),
             Err(_) => true,
         })
@@ -129,10 +129,13 @@ impl Solver {
     /// (see [`Self::bv_unified_window_open`]); ring-dominated goals keep
     /// their existing general-path routing, and wide-`bvmul` goals keep the
     /// dispatch (its CEGAR machinery has no unified-path equivalent).
-    pub(crate) fn bv_dispatch_unified() -> bool {
+    /// The process default for [`crate::solver::Solver::bv_dispatch_unified`]
+    /// (the knob; a solver's own setting is
+    /// [`crate::solver::SolverConfig::bv_dispatch_unified`]).
+    pub(crate) fn bv_dispatch_default() -> bool {
         // Memoized for the same reason as `bv_unify_enabled`.
         static FLAG: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-        *FLAG.get_or_init(|| match crate::env::var("NIXIE_BV_DISPATCH_UNIFIED") {
+        *FLAG.get_or_init(|| match crate::env::get("NIXIE_BV_DISPATCH_UNIFIED") {
             Ok(v) => !(v == "0" || v.is_empty()),
             Err(_) => true,
         })
@@ -156,7 +159,7 @@ impl Solver {
             // single-shot embedded solve is the better architecture there;
             // unification would blast every file twice) – unless stage 4's
             // routing mode hands the fragment to the unified core.
-            && (Self::bv_dispatch_unified() || !self.all_assertions_bv_fragment)
+            && (self.bv_dispatch_unified() || !self.all_assertions_bv_fragment)
             // Ring-dominated + relaxation active: the arith relaxation is
             // the better procedure (the dispatch applies the same routing);
             // eager circuits would only bloat the main core.
@@ -229,7 +232,7 @@ impl Solver {
         let mut linked_atoms = 0usize;
         // Atom-level blast attribution (`NIXIE_BV_BLAST_STATS=trace`):
         // same flush pattern as the word-op instrument.
-        let atom_trace = crate::env::var("NIXIE_BV_BLAST_STATS").is_ok_and(|v| v == "trace");
+        let atom_trace = crate::env::get("NIXIE_BV_BLAST_STATS").is_ok_and(|v| v == "trace");
         let mut atom_pending: Option<(&'static str, usize)> = None;
         self.bv.build_with(&mut self.sat, |bv| {
             let mut encoded: FxHashSet<TermId> = FxHashSet::default();
@@ -243,7 +246,7 @@ impl Solver {
             for atom in &bv_atoms {
                 let atom_label = if atom_trace {
                     if let Some((l, v0)) = atom_pending.take() {
-                        eprintln!(
+                        tracing::debug!(
                             "[blast] op={l} dv={}",
                             bv.embedded_variable_count().saturating_sub(v0)
                         );
@@ -287,8 +290,8 @@ impl Solver {
                     && let Some(circuit_var) = bv.bool_node_var(leaf)
                 {
                     #[cfg(feature = "std")]
-                    if std::env::var("NIXIE_BV_UNIFIED_TRACE").is_ok() {
-                        eprintln!("[bv-unified] bool leaf {leaf:?}: main={main_var:?} circuit={circuit_var:?}");
+                    if crate::env::get("NIXIE_BV_UNIFIED_TRACE").is_ok() {
+                        tracing::debug!("[bv-unified] bool leaf {leaf:?}: main={main_var:?} circuit={circuit_var:?}");
                     }
                     bv.link_bool_vars(main_var, circuit_var);
                 }
@@ -296,7 +299,7 @@ impl Solver {
             if atom_trace
                 && let Some((l, v0)) = atom_pending.take()
             {
-                eprintln!(
+                tracing::debug!(
                     "[blast] op={l} dv={}",
                     bv.embedded_variable_count().saturating_sub(v0)
                 );
@@ -304,8 +307,8 @@ impl Solver {
         });
         self.build_order_specs_in_window(manager);
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_BV_UNIFIED_TRACE").is_ok() {
-            eprintln!(
+        if crate::env::get("NIXIE_BV_UNIFIED_TRACE").is_ok() {
+            tracing::debug!(
                 "[bv-unified] link pass: {} atoms linked, main sat vars = {}",
                 linked_atoms,
                 self.sat.num_vars()
@@ -355,8 +358,8 @@ impl Solver {
                 self.bv.enter_unified();
                 self.bv_unified = true;
                 #[cfg(feature = "std")]
-                if std::env::var("NIXIE_BV_UNIFIED_TRACE").is_ok() {
-                    eprintln!("[bv-unified] generation entered");
+                if crate::env::get("NIXIE_BV_UNIFIED_TRACE").is_ok() {
+                    tracing::debug!("[bv-unified] generation entered");
                 }
             }
             self.link_bv_circuits_unified(term, manager);
@@ -830,7 +833,7 @@ impl Solver {
     /// large `distinct` over BitVec (`NIXIE_BV_DISTINCT_ORDER=0` disables;
     /// default on).
     pub(super) fn bv_distinct_order_enabled() -> bool {
-        match crate::env::var("NIXIE_BV_DISTINCT_ORDER") {
+        match crate::env::get("NIXIE_BV_DISTINCT_ORDER") {
             Ok(v) => !(v == "0" || v.is_empty()),
             Err(_) => true,
         }
@@ -859,7 +862,7 @@ impl Solver {
             && !self.has_bv_uf_interface
             && self.proof.is_none()
             && self.config.certification_mode == CertificationMode::Uncertified
-            && (Self::bv_dispatch_unified() || !self.all_assertions_bv_fragment))
+            && (self.bv_dispatch_unified() || !self.all_assertions_bv_fragment))
         {
             return false;
         }
@@ -1093,7 +1096,7 @@ impl Solver {
         // because BVE had eliminated it.
         if self.sat.stats().substitutions > 0 || self.sat.stats().bve_eliminated > 0 {
             #[cfg(feature = "std")]
-            eprintln!(
+            tracing::debug!(
                 "[bv-net] skipping: destructive preprocessing ran ({} substitutions, {} BVE) – raw circuit reads are not model-truthful",
                 self.sat.stats().substitutions,
                 self.sat.stats().bve_eliminated
@@ -1124,18 +1127,18 @@ impl Solver {
         if !net_failed.is_empty() {
             // Dump first, fail second (see the net's comment).
             for (t, why) in &net_failed {
-                if crate::env::var("NIXIE_NET_DUMP_CLAUSES").is_ok()
+                if crate::env::get("NIXIE_NET_DUMP_CLAUSES").is_ok()
                     && let Some(bits) = self.bv.debug_bits(*t).map(<[nixie_sat::Var]>::to_vec)
                 {
                     for v in bits {
                         let clauses = self.sat.debug_clauses_containing(v);
-                        eprintln!(
+                        tracing::debug!(
                             "[net-dump] {t:?} {why}: bit var {} watched by {} clauses",
                             v.index(),
                             clauses.len()
                         );
                         for c in clauses.iter().take(4) {
-                            eprintln!(
+                            tracing::debug!(
                                 "[net-dump]   {:?}",
                                 c.iter().map(|l| l.to_dimacs()).collect::<Vec<_>>()
                             );

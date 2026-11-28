@@ -164,38 +164,6 @@ impl Statistics {
             format!("{} B", bytes)
         }
     }
-
-    /// Print statistics in a human-readable format
-    pub fn print(&self) {
-        println!("Statistics:");
-        println!("  Decisions:       {}", self.decisions);
-        println!("  Propagations:    {}", self.propagations);
-        println!("  Conflicts:       {}", self.conflicts);
-        println!("  Restarts:        {}", self.restarts);
-        println!("  Learned clauses: {}", self.learned_clauses);
-        println!("  Deleted clauses: {}", self.deleted_clauses);
-        println!("  Solve time:      {:.3}s", self.solve_time.as_secs_f64());
-        println!(
-            "  Preprocess time: {:.3}s",
-            self.preprocess_time.as_secs_f64()
-        );
-        println!(
-            "  Simplify time:   {:.3}s",
-            self.simplify_time.as_secs_f64()
-        );
-        println!(
-            "  Memory used:     {}",
-            Self::format_memory(self.memory_used)
-        );
-        println!(
-            "  Peak memory:     {}",
-            Self::format_memory(self.peak_memory)
-        );
-        println!("\nPerformance:");
-        println!("  Decisions/sec:    {:.0}", self.decisions_per_second());
-        println!("  Propagations/sec: {:.0}", self.propagations_per_second());
-        println!("  Conflicts/sec:    {:.0}", self.conflicts_per_second());
-    }
 }
 
 impl core::fmt::Display for Statistics {

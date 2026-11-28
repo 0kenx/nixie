@@ -931,8 +931,8 @@ fn split_grobner_basis(
     }
     let mut l_basis: Option<GrobnerBasis> = None;
     let mut nl_basis: Option<GrobnerBasis> = None;
-    if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-        eprintln!(
+    if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+        tracing::debug!(
             "[ff-stats] split partition: {} linear, {} nonlinear",
             l_inputs.len(),
             nl_inputs.len()
@@ -960,8 +960,8 @@ fn split_grobner_basis(
             // The split never mints certificates (its merged inputs are
             // not replayable) – the rows are pure overhead here.
             let r = grobner_basis_untraced(f, &gens, budget);
-            if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-                eprintln!(
+            if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+                tracing::debug!(
                     "[ff-stats] split l-GB ({} gens) -> {}",
                     gens.len(),
                     r.as_ref()
@@ -978,8 +978,8 @@ fn split_grobner_basis(
             );
             gens.append(&mut new_nl);
             let r = grobner_basis_untraced(f, &gens, budget);
-            if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-                eprintln!(
+            if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+                tracing::debug!(
                     "[ff-stats] split nl-GB ({} gens) -> {}",
                     gens.len(),
                     r.as_ref()
@@ -1034,8 +1034,8 @@ fn split_grobner_basis(
         merged.basis.extend(b.basis.iter().cloned());
         merged.inputs.extend(b.inputs.iter().cloned());
     }
-    if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-        eprintln!(
+    if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+        tracing::debug!(
             "[ff-stats] split: {} rounds, linear {}, nonlinear {}",
             round,
             l_basis.as_ref().map_or(0, |b| b.basis.len()),
@@ -1186,8 +1186,8 @@ fn window_grobner_basis(
                 .collect()
         })
         .collect();
-    if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-        eprintln!(
+    if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+        tracing::debug!(
             "[ff-stats] windows: {} (gens {:?}, vars {:?})",
             n_w,
             windows.iter().map(|w| w.len()).collect::<Vec<_>>(),
@@ -1250,8 +1250,8 @@ fn window_grobner_basis(
         // window's burn decide a later window's verdict.
         let mut wbudget = GrobnerBudget::new(budget_steps);
         let r = grobner_basis_untraced(f, &gens, &mut wbudget);
-        if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-            eprintln!(
+        if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+            tracing::debug!(
                 "[ff-stats] window {w}-GB ({} gens) -> {}",
                 gens.len(),
                 r.as_ref()
@@ -1308,14 +1308,14 @@ fn window_grobner_basis(
             }
         }
         bases[w] = Some(new_basis);
-        if offered > 0 && crate::env::var_os("NIXIE_FF_STATS").is_some() {
-            eprintln!(
+        if offered > 0 && crate::env::get_os("NIXIE_FF_STATS").is_some() {
+            tracing::debug!(
                 "[ff-stats] window exchange: {w} offered {offered} (total {admissions}, {skipped} skipped)"
             );
         }
     }
-    if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-        eprintln!(
+    if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+        tracing::debug!(
             "[ff-stats] window exchange fixpoint: {admissions} admissions ({skipped} window(s) skipped)"
         );
     }
@@ -1335,8 +1335,8 @@ fn window_grobner_basis(
     let mut ubudget = GrobnerBudget::new(budget_steps);
     match grobner_basis_untraced(f, &all, &mut ubudget) {
         Ok(union) => {
-            if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-                eprintln!(
+            if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+                tracing::debug!(
                     "[ff-stats] window union-GB: {} elements -> basis of {}",
                     all.len(),
                     union.basis.len()
@@ -1357,8 +1357,8 @@ fn window_grobner_basis(
                 merged.basis.extend(b.basis.iter().cloned());
                 merged.inputs.extend(b.inputs.iter().cloned());
             }
-            if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-                eprintln!(
+            if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+                tracing::debug!(
                     "[ff-stats] window union-GB: {} elements -> budget-out (merged union used)",
                     all.len()
                 );
@@ -1428,8 +1428,8 @@ fn grobner_path(
     // own budget (component counts are small; a shared cap would starve
     // late components).
     let components = connected_components(&generators);
-    if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-        eprintln!(
+    if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+        tracing::debug!(
             "[ff-stats] field p>{}: {} generators after front end, {} components (sizes {:?}), budget 2^{}",
             f.modulus().bits(),
             generators.len(),
@@ -1575,8 +1575,8 @@ fn grobner_path(
                 };
             }
         }
-        if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-            eprintln!(
+        if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+            tracing::debug!(
                 "[ff-stats] component: {} generators -> {} basis of {}{}",
                 component.len(),
                 if is_split {
@@ -2343,8 +2343,8 @@ fn find_zero(
                 where_: "FindZero search",
             };
         }
-        if crate::env::var_os("NIXIE_FF_STATS").is_some() && steps % 10 == 1 {
-            eprintln!(
+        if crate::env::get_os("NIXIE_FF_STATS").is_some() && steps % 10 == 1 {
+            tracing::debug!(
                 "[fz] node {steps}: stack {} basis {} gbudget 2^{}",
                 stack.len(),
                 node.basis.basis.len(),
@@ -2587,8 +2587,8 @@ fn find_zero(
                     }
                 }
             } else {
-                if crate::env::var_os("NIXIE_FF_STATS").is_some() {
-                    eprintln!("[fz] round-robin on var {free_var:?} at node {steps}");
+                if crate::env::get_os("NIXIE_FF_STATS").is_some() {
+                    tracing::debug!("[fz] round-robin on var {free_var:?} at node {steps}");
                 }
                 // Positive-dimensional: enumerate the free variable's
                 // residues LAZILY, in value order 0, 1, 2, …, up to a

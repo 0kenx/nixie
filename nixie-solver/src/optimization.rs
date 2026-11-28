@@ -139,8 +139,8 @@ pub enum OptimizationResult {
 /// let result = opt.optimize(&mut tm);
 ///
 /// match result {
-///     OptimizationResult::Optimal { .. } => println!("Found optimal solution"),
-///     _ => println!("No optimal solution"),
+///     OptimizationResult::Optimal { .. } => tracing::info!("Found optimal solution"),
+///     _ => tracing::info!("No optimal solution"),
 /// }
 /// ```
 ///

@@ -33,17 +33,21 @@ pub struct GateStats {
     pub clauses_removed: usize,
 }
 
-impl GateStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Gate Detection Statistics:");
-        println!("  AND gates: {}", self.and_gates);
-        println!("  OR gates: {}", self.or_gates);
-        println!("  XOR gates: {}", self.xor_gates);
-        println!("  ITE gates: {}", self.ite_gates);
-        println!("  MUX gates: {}", self.mux_gates);
-        println!("  Gates merged: {}", self.gates_merged);
-        println!("  Clauses removed: {}", self.clauses_removed);
+impl GateStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for GateStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Gate Detection Statistics:")?;
+        writeln!(f, "  AND gates: {}", self.and_gates)?;
+        writeln!(f, "  OR gates: {}", self.or_gates)?;
+        writeln!(f, "  XOR gates: {}", self.xor_gates)?;
+        writeln!(f, "  ITE gates: {}", self.ite_gates)?;
+        writeln!(f, "  MUX gates: {}", self.mux_gates)?;
+        writeln!(f, "  Gates merged: {}", self.gates_merged)?;
+        writeln!(f, "  Clauses removed: {}", self.clauses_removed)?;
+        Ok(())
     }
 }
 

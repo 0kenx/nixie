@@ -62,26 +62,31 @@ pub struct TrailSavingStats {
     pub total_trail_length: usize,
 }
 
-impl TrailSavingStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Trail Saving Statistics:");
-        println!("  Trails saved: {}", self.trails_saved);
-        println!("  Trails reused: {}", self.trails_reused);
-        println!(
+impl TrailSavingStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for TrailSavingStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Trail Saving Statistics:")?;
+        writeln!(f, "  Trails saved: {}", self.trails_saved)?;
+        writeln!(f, "  Trails reused: {}", self.trails_reused)?;
+        writeln!(
+            f,
             "  Successful applications: {}",
             self.successful_applications
-        );
-        println!("  Failed applications: {}", self.failed_applications);
+        )?;
+        writeln!(f, "  Failed applications: {}", self.failed_applications)?;
         if self.trails_saved > 0 {
             let avg_length = self.total_trail_length as f64 / self.trails_saved as f64;
-            println!("  Average trail length: {:.1}", avg_length);
+            writeln!(f, "  Average trail length: {:.1}", avg_length)?;
         }
         if self.trails_reused > 0 {
             let success_rate =
                 100.0 * self.successful_applications as f64 / self.trails_reused as f64;
-            println!("  Success rate: {:.1}%", success_rate);
+            writeln!(f, "  Success rate: {:.1}%", success_rate)?;
         }
+        Ok(())
     }
 }
 

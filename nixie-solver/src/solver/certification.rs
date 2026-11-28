@@ -85,9 +85,9 @@ impl Solver {
         self.complete_uninterpreted_witnesses(&mut certificate, manager);
         let mut evaluator = CachedEvaluator::new(manager, &certificate);
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_CERT_DEBUG").is_ok() {
+        if crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
             for (&term, value) in certificate.assignments() {
-                eprintln!(
+                tracing::debug!(
                     "[cert] {:?} -> {value:?}",
                     manager.get(term).map(|t| &t.kind)
                 );
@@ -95,8 +95,8 @@ impl Solver {
         }
         for (i, &assertion) in self.certification_roots().iter().enumerate() {
             #[cfg(feature = "std")]
-            if std::env::var("NIXIE_CERT_DEBUG").is_ok() {
-                eprintln!("[cert] assertion {i} = {:?}", evaluator.eval(assertion));
+            if crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
+                tracing::debug!("[cert] assertion {i} = {:?}", evaluator.eval(assertion));
             }
             match evaluator.validate_assertion(assertion) {
                 Ok(true) => {}
@@ -434,8 +434,8 @@ impl Solver {
         {
             let skipped = checker.assert_euf_lemmas(&self.derived_reasons.theory_lemmas, manager);
             #[cfg(feature = "std")]
-            if skipped > 0 && std::env::var("NIXIE_CERT_DEBUG").is_ok() {
-                eprintln!(
+            if skipped > 0 && crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
+                tracing::debug!(
                     "[cert] {} of {} recorded lemmas skipped (outside verifier fragments)",
                     skipped,
                     self.derived_reasons.theory_lemmas.len()
@@ -850,13 +850,13 @@ impl BooleanLratChecker {
             if !verified {
                 skipped += 1;
                 #[cfg(feature = "std")]
-                if std::env::var("NIXIE_CERT_DEBUG").is_ok() {
+                if crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
                     for &(atom, pol) in lemma {
                         let detail = manager
                             .get(atom)
                             .map(|t| format!("{:?}", t.kind))
                             .unwrap_or_else(|| "<missing>".to_string());
-                        eprintln!("[lemma-skip] atom={atom:?} pol={pol} kind={detail}");
+                        tracing::debug!("[lemma-skip] atom={atom:?} pol={pol} kind={detail}");
                     }
                 }
                 continue;
@@ -979,10 +979,10 @@ impl BooleanLratChecker {
         // standalone checker and the lrat_file tool can replay exactly what
         // the in-process checker saw.
         #[cfg(feature = "std")]
-        if let Ok(dir) = std::env::var("NIXIE_CERT_DUMP")
+        if let Ok(dir) = crate::env::get("NIXIE_CERT_DUMP")
             && let Err(error) = dump_gate_transcript(&dir, &transcript)
         {
-            eprintln!("[cert] transcript dump failed: {error}");
+            tracing::debug!("[cert] transcript dump failed: {error}");
         }
         let report = nixie_proof::lrat_check::check_lrat_proof(
             &transcript.original_clauses,
@@ -1099,8 +1099,8 @@ impl BooleanLratChecker {
         }
 
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_CERT_DEBUG").is_ok() {
-            eprintln!(
+        if crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
+            tracing::debug!(
                 "[block] euf atoms: {} (cc: {}), arith atoms: {} (lp: {})",
                 euf_true.len(),
                 if euf_true.is_empty() {

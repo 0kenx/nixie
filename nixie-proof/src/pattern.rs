@@ -914,7 +914,7 @@ mod tests {
     fn test_abstract_conclusion() {
         let extractor = PatternExtractor::new();
         let abstracted = extractor.abstract_conclusion("x + 42 = y");
-        println!("Abstracted: '{}'", abstracted);
+        tracing::info!("Abstracted: '{}'", abstracted);
         // The regex should work, but let's be more flexible in the test
         assert!(
             abstracted.contains("$N") || abstracted.contains("42"),

@@ -620,8 +620,8 @@ impl Context {
             && !self.solver.array_axioms_saturated
             && !self.solver.model_already_certified()
         {
-            if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                eprintln!("[qround] Sat downgraded: array atoms need theory");
+            if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                tracing::debug!("[qround] Sat downgraded: array atoms need theory");
             }
             result = SolverResult::Unknown;
         }
@@ -814,7 +814,7 @@ impl Context {
         if let Some(ref path) = self.proof_log_path.clone() {
             if let Err(e) = self.write_proof_log(path, result) {
                 // Non-fatal: warn but do not abort the solve.
-                #[cfg(feature = "tracing")]
+                #[cfg(feature = "std")]
                 tracing::warn!("proof log write failed for {:?}: {}", path, e);
                 let _ = e;
             }

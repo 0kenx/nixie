@@ -1275,8 +1275,8 @@ impl Solver {
             enable_bve: freeze_collapse,
             enable_equiv_substitution: freeze_collapse,
             enable_inprocessing: config.enable_inprocessing
-                && crate::env::var_os("NIXIE_SMT_NO_INPROC").is_none(),
-            inprocessing_interval: crate::env::var("NIXIE_SMT_INPROC_INT")
+                && crate::env::get_os("NIXIE_SMT_NO_INPROC").is_none(),
+            inprocessing_interval: crate::env::get("NIXIE_SMT_INPROC_INT")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(config.inprocessing_interval),
@@ -1290,7 +1290,7 @@ impl Solver {
             // The default stays `false` (the measured 91:45 QF_UF decision);
             // this knob exists so that decision can be re-measured after
             // search-core changes without a rebuild.
-            focused_vmtf: crate::env::var("NIXIE_SAT_VMTF_FOCUS").is_ok_and(|v| v == "1"),
+            focused_vmtf: crate::env::get("NIXIE_SAT_VMTF_FOCUS").is_ok_and(|v| v == "1"),
             external_branching: if config.enable_domain_first_branching {
                 Some(priority_heuristic)
             } else {
@@ -1617,7 +1617,7 @@ impl Solver {
         // writes term -> bits/atom-var mappings (see the NIXIE_DUMP_CNF
         // hook in nixie-sat; docs/handovers/2026-09-09-bv-false-sat.md).
         #[cfg(feature = "std")]
-        if let Ok(path) = std::env::var("NIXIE_DUMP_TERMS") {
+        if let Ok(path) = crate::env::get("NIXIE_DUMP_TERMS") {
             use std::fmt::Write as _;
             let mut out = String::new();
             for (term, width, bits) in self.bv.debug_bv_terms() {
@@ -1656,7 +1656,7 @@ impl Solver {
                 let _ = writeln!(out, "t2v {term:?} var={}", var.index());
             }
             let _ = std::fs::write(&path, out);
-            eprintln!("c [dump-terms] sidecar -> {path}");
+            tracing::debug!("c [dump-terms] sidecar -> {path}");
             // Free-bit scan: which blasted bit vars appear in NO clause?
             // (Names the under-constrained circuits directly.)
             let mut occurrences = vec![0u32; self.sat.num_vars() + 2];
@@ -1686,7 +1686,7 @@ impl Solver {
                         .get(term)
                         .map(|t| format!("{:?}", t.kind))
                         .unwrap_or_default();
-                    eprintln!(
+                    tracing::debug!(
                         "c [free-bits] {term:?} w={width} free={:?} kind={}",
                         &free[..free.len().min(8)],
                         kind
@@ -1694,7 +1694,7 @@ impl Solver {
                     free_terms += 1;
                 }
             }
-            eprintln!("c [free-bits] total terms with free bits: {free_terms}");
+            tracing::debug!("c [free-bits] total terms with free bits: {free_terms}");
         }
         let fingerprint = self.goal_fingerprint();
         if let Some(cached) = self.cached_verdict(&fingerprint) {
@@ -1811,8 +1811,8 @@ impl Solver {
         // sound, but a `Sat` may rest on constraints the truncation lost and
         // must degrade to `Unknown`.
         if result == SolverResult::Sat && self.encode_depth_exceeded {
-            if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                eprintln!("[qround] Sat downgraded: encode depth exceeded");
+            if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                tracing::debug!("[qround] Sat downgraded: encode depth exceeded");
             }
             self.model = None;
             self.unsat_core = None;
@@ -1832,8 +1832,8 @@ impl Solver {
         // set theory is wired into Nelson-Oppen, a `Sat` over set atoms is not
         // a model of anything.
         if result == SolverResult::Sat && self.set_terms_unconstrained {
-            if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                eprintln!("[qround] Sat downgraded: set terms unconstrained");
+            if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                tracing::debug!("[qround] Sat downgraded: set terms unconstrained");
             }
             self.model = None;
             self.unsat_core = None;
@@ -1856,8 +1856,8 @@ impl Solver {
             && self.arith_defs_incomplete(manager)
             && !self.nl_dispatch_answered
         {
-            if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                eprintln!("[qround] Sat downgraded: arith defs incomplete");
+            if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                tracing::debug!("[qround] Sat downgraded: arith defs incomplete");
             }
             self.model = None;
             self.unsat_core = None;
@@ -1912,8 +1912,8 @@ impl Solver {
                         break;
                     }
                     crate::solver::model_eval::CertStatus::Refuted => {
-                        if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                            eprintln!("[qround] J5 refuted candidate: blocking + re-solve");
+                        if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                            tracing::debug!("[qround] J5 refuted candidate: blocking + re-solve");
                         }
                         if !self.block_refuted_model_and_rebase() {
                             break; // the block budget or projection failed
@@ -1927,8 +1927,10 @@ impl Solver {
                 }
             }
             if !certified {
-                if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                    eprintln!("[qround] Sat downgraded: arith big-const abstraction uncertified");
+                if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                    tracing::debug!(
+                        "[qround] Sat downgraded: arith big-const abstraction uncertified"
+                    );
                 }
                 self.model = None;
                 self.unsat_core = None;
@@ -1940,8 +1942,8 @@ impl Solver {
         // `Unsat` from a subset of the axioms is still `Unsat`; a `Sat` is a
         // guess and is reported as `Unknown`.
         if result == SolverResult::Sat && self.dt_axioms_incomplete {
-            if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                eprintln!("[qround] Sat downgraded: dt axioms incomplete");
+            if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                tracing::debug!("[qround] Sat downgraded: dt axioms incomplete");
             }
             self.model = None;
             self.unsat_core = None;
@@ -2425,7 +2427,7 @@ impl Solver {
     /// structure (`bool`). No-op otherwise.
     #[cfg(feature = "std")]
     fn dump_var_legend_if_tracing(&self, manager: &TermManager) {
-        if !std::env::var("NIXIE_TRACE_DECISIONS")
+        if !crate::env::get("NIXIE_TRACE_DECISIONS")
             .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
         {
             return;
@@ -2435,7 +2437,7 @@ impl Solver {
                 .get(term)
                 .map(|t| Self::term_kind_tag(&t.kind))
                 .unwrap_or("none");
-            eprintln!("nixie-varlegend\t{var_idx}\t{tag}");
+            tracing::debug!("nixie-varlegend\t{var_idx}\t{tag}");
         }
     }
 
@@ -2873,22 +2875,22 @@ impl Solver {
         // and every model of the originals satisfies the rewrites.  E.g.
         // the wienand identity folds to `false` and refutes on the spot.
         let defer_active = Self::bv_defer_blast_enabled() && !self.deferred_bv_asserts.is_empty();
-        if defer_active && !Self::bv_dispatch_unified() {
+        if defer_active && !self.bv_dispatch_unified() {
             // The deferral's asserts were admitted under the unified routing;
             // if that routing is off at check (env flip), fall back to raw.
             self.flush_deferred_bv_asserts_raw(manager);
         }
-        if Self::bv_dispatch_unified()
+        if self.bv_dispatch_unified()
             && !self.has_bv_wide_mul
             && !self.bv_terms.is_empty()
             && self.all_assertions_bv_fragment
             && (self.bv_preprocess_at_count != self.assertions.len() || defer_active)
-            && crate::env::var("NIXIE_BV_NO_PARITY").is_err()
+            && crate::env::get("NIXIE_BV_NO_PARITY").is_err()
         {
             self.bv_preprocess_at_count = self.assertions.len();
             let pp = self.bv_preprocess_assertions(manager);
-            if crate::env::var("NIXIE_PRE_TRACE").is_ok() {
-                eprintln!(
+            if crate::env::get("NIXIE_PRE_TRACE").is_ok() {
+                tracing::debug!(
                     "[defer] stage4 runs, rewritten={} deferred={}",
                     pp.rewritten.len(),
                     self.deferred_bv_asserts.len()
@@ -2921,8 +2923,8 @@ impl Solver {
             // pop (`deferred_incremental_sequence_matches`).
             let trivially_unsat =
                 bv_preprocess::rewrite_set_trivially_unsat(&pp.rewritten, manager).is_some();
-            if trivially_unsat && crate::env::var("NIXIE_PRE_TRACE").is_ok() {
-                eprintln!(
+            if trivially_unsat && crate::env::get("NIXIE_PRE_TRACE").is_ok() {
+                tracing::debug!(
                     "[defer] stage4 rewrite set trivially unsat – emitting the refutation units"
                 );
             }
@@ -3112,8 +3114,8 @@ impl Solver {
                 && !features.has_uf()
                 && features.num_quantifiers == 0
                 && self.ite_result_terms.is_empty();
-            if crate::env::var("NIXIE_DL_TRACE").is_ok() {
-                eprintln!(
+            if crate::env::get("NIXIE_DL_TRACE").is_ok() {
+                tracing::debug!(
                     "nixie-dl-route\troute={} is_diff_logic={} dense={} has_int={} has_real={} has_uf={} quant={} ite_results={} consts={}",
                     route,
                     features.is_diff_logic(),
@@ -3423,7 +3425,7 @@ impl Solver {
                 }
                 SatResult::Sat => {
                     #[cfg(debug_assertions)]
-                    if crate::env::var("NIXIE_SCAN_VIOL").is_ok() {
+                    if crate::env::get("NIXIE_SCAN_VIOL").is_ok() {
                         theory_manager.debug_scan_theory_model_violations("check_core Sat");
                         theory_manager.debug_scan_congruence_gaps(8);
                     }
@@ -4288,8 +4290,8 @@ impl Solver {
                         && self.mbqi.hard_stop_when_exhausted()
                         && self.mbqi.round_limit_reached()
                     {
-                        if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                            eprintln!(
+                        if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                            tracing::debug!(
                                 "[mbqi-limit] stop: rounds={} max_hard={}",
                                 self.mbqi.rounds_consumed(),
                                 self.mbqi.hard_stop_when_exhausted()
@@ -4349,14 +4351,14 @@ impl Solver {
                             self.sat.add_clause(lits);
                         }
                     }
-                    if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                    if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
                         let tag = self.debug_tag.unwrap_or("");
                         let desc = match &mbqi_result {
                             MBQIResult::NoQuantifiers => "NoQuantifiers".to_string(),
                             MBQIResult::Satisfied => "Satisfied".to_string(),
                             MBQIResult::NewInstantiations(v) => {
                                 let mut reasons = String::new();
-                                if crate::env::var_os("NIXIE_DEBUG_MC").is_some() {
+                                if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
                                     let mut counts: FxHashMap<&str, usize> = FxHashMap::default();
                                     for inst in v {
                                         *counts
@@ -4380,7 +4382,7 @@ impl Solver {
                             MBQIResult::InstantiationLimit => "InstantiationLimit".to_string(),
                             MBQIResult::Unknown => "Unknown".to_string(),
                         };
-                        eprintln!(
+                        tracing::debug!(
                             "[qround{tag}] iter={mbqi_iteration} result={desc} mc_declined={:?}",
                             self.mbqi.model_checker_last_decline()
                         );
@@ -4415,8 +4417,10 @@ impl Solver {
                         MBQIResult::Satisfied => {
                             // All quantifiers satisfied by the current model.
                             if self.downgrade_if_injective_model_dishonest(manager) {
-                                if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                                    eprintln!("[qround] Satisfied downgraded: injective-dishonest");
+                                if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                                    tracing::debug!(
+                                        "[qround] Satisfied downgraded: injective-dishonest"
+                                    );
                                 }
                                 {
                                     return SolverResult::Unknown;
@@ -4436,8 +4440,8 @@ impl Solver {
                             // ...)` forgotten).
                             if self.unowned_quantifier_seen && !self.certify_quantified_sat(manager)
                             {
-                                if crate::env::var_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                                    eprintln!(
+                                if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
+                                    tracing::debug!(
                                         "[qround] Satisfied downgraded: unowned quantifier uncertified"
                                     );
                                 }
@@ -5240,7 +5244,7 @@ impl Solver {
         {
             static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             *FLAG.get_or_init(|| {
-                matches!(std::env::var("NIXIE_BV_DEFER_BLAST"), Ok(v) if !v.is_empty() && v != "0")
+                matches!(crate::env::get("NIXIE_BV_DEFER_BLAST"), Ok(v) if !v.is_empty() && v != "0")
             })
         }
         #[cfg(not(feature = "std"))]
@@ -5859,6 +5863,21 @@ impl Solver {
         self.registered_theories.push(theory);
     }
 
+    /// Whether this solver routes pure QF_BV goals through the unified
+    /// main core instead of the eager embedded dispatch.
+    ///
+    /// [`SolverConfig::bv_dispatch_unified`] decides: `Some(b)` is this
+    /// solver's own setting, `None` the `NIXIE_BV_DISPATCH_UNIFIED` knob's
+    /// value (default on – see `bv_unified::bv_dispatch_default`). Per
+    /// solver, so two solvers in one process can route differently
+    /// (issue #55).
+    #[must_use]
+    pub fn bv_dispatch_unified(&self) -> bool {
+        self.config
+            .bv_dispatch_unified
+            .unwrap_or_else(Self::bv_dispatch_default)
+    }
+
     /// The theories registered through [`Solver::register_theory`], by name.
     pub fn registered_theories(&self) -> impl Iterator<Item = &str> {
         self.registered_theories.iter().map(|t| t.name())
@@ -5892,7 +5911,7 @@ pub(crate) fn freeze_collapse_enabled() -> bool {
     // Memoized: consulted per check over the constraint vocabulary, and env
     // reads are linear scans over the environment.
     static FLAG: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_FREEZE_COLLAPSE").as_deref() != Ok("0"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_FREEZE_COLLAPSE").as_deref() != Ok("0"))
 }
 
 mod assert_fold;

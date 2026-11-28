@@ -13,6 +13,8 @@ autotests = false
 [dependencies]
 # Always available (no_std compatible)
 thiserror = { workspace = true, default-features = false }
+# Diagnostics are `tracing` events (issue #56); the binary picks the subscriber.
+tracing = { workspace = true, default-features = false }
 smallvec = { workspace = true }
 rustc-hash = { workspace = true }
 num-rational = { workspace = true, default-features = false, features = ["num-bigint"] }
@@ -66,6 +68,7 @@ std = [
     "wide",
     "rayon",
     "thiserror/std",
+    "tracing/std",
     "num-rational/std",
     "num-bigint/std",
     "num-traits/std",

@@ -347,7 +347,7 @@ impl Solver {
         // Debug: print conflict info (only with analyze-debug feature)
         #[cfg(feature = "analyze-debug")]
         if self.num_vars <= 5 {
-            eprintln!("[ANALYZE] Conflict clause id={:?}", conflict);
+            tracing::debug!("[ANALYZE] Conflict clause id={:?}", conflict);
             if let Some(c) = self.clauses.get(conflict) {
                 let lits_str: Vec<String> = c
                     .lits
@@ -359,15 +359,15 @@ impl Solver {
                         format!("{}v{}@{}={:?}", sign, lit.var().index(), level, val)
                     })
                     .collect();
-                eprintln!("[ANALYZE] Conflict clause: ({})", lits_str.join(" | "));
+                tracing::debug!("[ANALYZE] Conflict clause: ({})", lits_str.join(" | "));
             }
-            eprintln!("[ANALYZE] Trail:");
+            tracing::debug!("[ANALYZE] Trail:");
             for &lit in self.trail.assignments() {
                 let var = lit.var();
                 let level = self.trail.level(var);
                 let reason = self.trail.reason(var);
                 let sign = if lit.is_pos() { "" } else { "~" };
-                eprintln!("  {}v{}@{} reason={:?}", sign, var.index(), level, reason);
+                tracing::debug!("  {}v{}@{} reason={:?}", sign, var.index(), level, reason);
             }
         }
 
@@ -467,7 +467,7 @@ impl Solver {
         let awalk = crate::env_flags::awalk_trace();
         #[cfg(feature = "std")]
         if awalk {
-            eprintln!(
+            tracing::debug!(
                 "[awalk] conflict={} lvl={}",
                 conflict.index(),
                 current_level
@@ -538,7 +538,7 @@ impl Solver {
                 for &lit in clause.lits.iter() {
                     let _ = write!(ls, "{}@{},", lit.code(), self.trail.level(lit.var()));
                 }
-                eprintln!(
+                tracing::debug!(
                     "[astep] r={} p={} lits={}",
                     reason_clause.index(),
                     p.map(|x: Lit| x.code() as i64).unwrap_or(-1),
@@ -917,7 +917,7 @@ impl Solver {
             for &l in &self.learnt {
                 let _ = write!(ls, "{}@{},", l.code(), self.trail.level(l.var()));
             }
-            eprintln!("[learnt] n={} {}", self.learnt.len(), ls);
+            tracing::debug!("[learnt] n={} {}", self.learnt.len(), ls);
         }
         self.improve_learnt_clause(&mut vars_to_bump);
 
@@ -1120,7 +1120,7 @@ impl Solver {
                     format!("{}v{}", sign, lit.var().index())
                 })
                 .collect();
-            eprintln!(
+            tracing::debug!(
                 "[ANALYZE] Learned clause: ({}), backtrack_level={}",
                 lits_str.join(" | "),
                 backtrack_level
@@ -1398,7 +1398,7 @@ impl Solver {
     /// This retains the original learned literal when a proof is unavailable.
     fn minimize_reason_lits(&self, head: Lit, cid: ClauseId) -> Option<&[Lit]> {
         #[cfg(feature = "std")]
-        if crate::env_flags::awalk_trace() {
+        if tracing::enabled!(tracing::Level::DEBUG) {
             use std::fmt::Write as _;
             let mut ls = String::new();
             if let Some(c) = self.clauses.get(cid) {
@@ -1406,7 +1406,7 @@ impl Solver {
                     let _ = write!(ls, "{}@{},", l.code(), self.trail.level(l.var()));
                 }
             }
-            eprintln!(
+            tracing::debug!(
                 "[bstep] cid={} head={} lits={}",
                 cid.index(),
                 head.code(),
@@ -1708,7 +1708,7 @@ impl Solver {
         {
             use crate::prelude::OnceLock;
             static FLAG: OnceLock<bool> = OnceLock::new();
-            *FLAG.get_or_init(|| std::env::var("NIXIE_SHRINK_TRACE").is_ok())
+            *FLAG.get_or_init(|| crate::env::get("NIXIE_SHRINK_TRACE").is_ok())
         }
         #[cfg(not(feature = "std"))]
         {

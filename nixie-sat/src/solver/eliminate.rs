@@ -54,7 +54,7 @@ pub(super) fn elim_dtl_enabled() -> bool {
     {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| std::env::var("NIXIE_LOG_ELIMDTL").is_ok())
+        *FLAG.get_or_init(|| crate::env::get("NIXIE_LOG_ELIMDTL").is_ok())
     }
     #[cfg(not(feature = "std"))]
     {
@@ -69,7 +69,7 @@ pub fn elim_onesided_enabled() -> bool {
     {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| std::env::var("NIXIE_ELIM_ONESIDED").is_ok())
+        *FLAG.get_or_init(|| crate::env::get("NIXIE_ELIM_ONESIDED").is_ok())
     }
     #[cfg(not(feature = "std"))]
     {
@@ -86,7 +86,7 @@ fn elim_reset_phases_threshold() -> Option<u64> {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<Option<u64>> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_ELIM_RESET_PHASES")
+        crate::env::get("NIXIE_ELIM_RESET_PHASES")
             .ok()
             .and_then(|v| v.parse().ok())
     })
@@ -595,10 +595,11 @@ impl Solver {
         let interval = self.config.elim_interval * (self.elim_phases + 1);
         self.lim_elim = self.stats.conflicts.saturating_add(interval);
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_LOG_ELIM").is_ok() {
-            eprintln!(
+        if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+            tracing::debug!(
                 "[elim] phase 1 skipped: fold collapse {}/{} originals (NIXIE_FOLD_BVE_SKIP)",
-                self.fold_retired, self.fold_orig_at_entry
+                self.fold_retired,
+                self.fold_orig_at_entry
             );
         }
     }
@@ -681,9 +682,9 @@ impl Solver {
             let _ = writeln!(out, "{} 0", lit.to_dimacs());
         }
         if std::fs::write(path, out).is_err() {
-            eprintln!("[elim-entry-dump] failed to write {path}");
+            tracing::debug!("[elim-entry-dump] failed to write {path}");
         } else {
-            eprintln!(
+            tracing::debug!(
                 "[elim-entry-dump] wrote {path}: {n_clauses} clauses over {} vars",
                 self.num_vars
             );
@@ -706,8 +707,8 @@ impl Solver {
         // fresh-variable flags start marked).
         if self.elim_phases == 0 {
             #[cfg(feature = "std")]
-            if std::env::var("NIXIE_DUMP_ELIM_ENTRY").is_ok() {
-                self.dump_elim_state(&std::env::var("NIXIE_DUMP_ELIM_ENTRY").unwrap_or_default());
+            if crate::env::get("NIXIE_DUMP_ELIM_ENTRY").is_ok() {
+                self.dump_elim_state(&crate::env::get("NIXIE_DUMP_ELIM_ENTRY").unwrap_or_default());
             }
             for idx in 0..self.num_vars {
                 self.mark_elim_one(Var::new(idx as u32));
@@ -719,7 +720,7 @@ impl Solver {
             // fresh-search decomposition (post-elimination formula vs the
             // search state carried across the elimination boundary).
             #[cfg(feature = "std")]
-            if let Ok(spec) = std::env::var("NIXIE_DUMP_ELIM_PHASE")
+            if let Ok(spec) = crate::env::get("NIXIE_DUMP_ELIM_PHASE")
                 && spec
                     .parse::<u32>()
                     .is_ok_and(|n| u64::from(n) == self.elim_phases + 1)
@@ -739,7 +740,7 @@ impl Solver {
 
         self.elim_phases += 1;
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_LOG_ELIM").is_ok() {
+        if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
             let live_orig = self
                 .clauses
                 .iter_ids()
@@ -749,7 +750,7 @@ impl Solver {
                         .is_some_and(|c| !c.deleted && !c.learned)
                 })
                 .count();
-            eprintln!(
+            tracing::debug!(
                 "[elim] phase {} start: conflicts={} vars={} orig={} live_orig={live_orig} marks={} bound={bound}",
                 self.elim_phases,
                 self.stats.conflicts,
@@ -784,10 +785,11 @@ impl Solver {
             }
         }
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_LOG_ELIM").is_ok() {
-            eprintln!(
+        if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+            tracing::debug!(
                 "[elim]   pre-phase subsume_round: subsumed={} strengthened={}",
-                subsumed, strengthened
+                subsumed,
+                strengthened
             );
         }
         if self.trivially_unsat {
@@ -807,7 +809,7 @@ impl Solver {
 
         loop {
             #[cfg(feature = "std")]
-            if std::env::var("NIXIE_LOG_ELIM").is_ok() {
+            if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
                 // Residue classification watermark: set ONCE (first round)
                 // so `residue_old` counts original-file clauses and
                 // `residue_fresh` every resolvent the eliminator ever added
@@ -821,8 +823,8 @@ impl Solver {
             }
             let (eliminated, complete, round_dirty, units) = self.elim_round(&mut definition_ticks);
             #[cfg(feature = "std")]
-            if std::env::var("NIXIE_LOG_ELIM").is_ok() {
-                eprintln!(
+            if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+                tracing::debug!(
                     "[elim]   round {}: eliminated={} complete={} dirty={} units={} resolutions={} added={} bw_retired={} otf_shrunk={} tried={tried} remain={remain}",
                     round,
                     eliminated,
@@ -890,8 +892,8 @@ impl Solver {
             let marks_before = self.elim_mark_count;
             let (s, st) = self.subsume_round();
             #[cfg(feature = "std")]
-            if std::env::var("NIXIE_LOG_ELIM").is_ok() {
-                eprintln!(
+            if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+                tracing::debug!(
                     "[elim]   inter-round subsume: subsumed={s} strengthened={st} new_marks={} residue_old={} residue_fresh={}",
                     self.elim_mark_count.saturating_sub(marks_before),
                     self.diag_sub_old,
@@ -941,9 +943,10 @@ impl Solver {
             self.target_assigned = 0;
             self.no_conflict_until = self.trail.assignments().len();
             self.rephased = None;
-            eprintln!(
+            tracing::debug!(
                 "[elim-reset-phases] phase {} retired {} vars: phase tables reset",
-                self.elim_phases, eliminated_total
+                self.elim_phases,
+                eliminated_total
             );
         }
 
@@ -1242,7 +1245,7 @@ impl Solver {
             self.diag_pair_skip = 0;
             self.diag_pair_unit = 0;
             self.diag_pair_res = 0;
-            eprintln!(
+            tracing::debug!(
                 "[dtl] trying v={} raw_pos={raw_pos} raw_neg={raw_neg}",
                 v.index() + 1
             );
@@ -1279,16 +1282,16 @@ impl Solver {
                 ctx.eliminated += 1;
                 ctx.dirty = true;
                 if dtl {
-                    eprintln!("[dtl]   v={} -> one_sided_elim", v.index() + 1);
+                    tracing::debug!("[dtl]   v={} -> one_sided_elim", v.index() + 1);
                 }
             } else if dtl {
-                eprintln!("[dtl]   v={} -> one_sided", v.index() + 1);
+                tracing::debug!("[dtl]   v={} -> one_sided", v.index() + 1);
             }
             return;
         }
         if raw_pos.max(raw_neg) > ELIM_OCC_LIMIT {
             if dtl {
-                eprintln!("[dtl]   v={} -> occ_limit", v.index() + 1);
+                tracing::debug!("[dtl]   v={} -> occ_limit", v.index() + 1);
             }
             return;
         }
@@ -1398,30 +1401,28 @@ impl Solver {
 
         let mut collected: Vec<(SmallVec<[Lit; 8]>, ClauseId, ClauseId)> = Vec::new();
         if self.elim_resolvents_bounded(ctx, pivot, pos, neg, &mut collected) {
-            if elim_dtl_enabled() {
-                eprintln!(
-                    "[dtl]   v={} -> elim pos={pos} neg={neg} skip={} unit={} res={}",
-                    v.index() + 1,
-                    self.diag_pair_skip,
-                    self.diag_pair_unit,
-                    self.diag_pair_res
-                );
-            }
+            tracing::debug!(
+                "[dtl]   v={} -> elim pos={pos} neg={neg} skip={} unit={} res={}",
+                v.index() + 1,
+                self.diag_pair_skip,
+                self.diag_pair_unit,
+                self.diag_pair_res
+            );
+
             self.elim_add_resolvents(ctx, &collected);
             self.elim_retire_pivot_clauses(ctx, pivot);
             self.elim_var_flag[v.index()] = true;
             ctx.eliminated += 1;
             ctx.dirty = true;
         }
-        if elim_dtl_enabled() {
-            eprintln!(
-                "[dtl]   v={} -> not_bounded skip={} unit={} res={}",
-                v.index() + 1,
-                self.diag_pair_skip,
-                self.diag_pair_unit,
-                self.diag_pair_res
-            );
-        }
+        tracing::debug!(
+            "[dtl]   v={} -> not_bounded skip={} unit={} res={}",
+            v.index() + 1,
+            self.diag_pair_skip,
+            self.diag_pair_unit,
+            self.diag_pair_res
+        );
+
         self.elim_backward_clauses(ctx);
     }
 
@@ -1563,13 +1564,12 @@ impl Solver {
                         resolvents += 1;
                         self.diag_pair_res += 1;
                         if r.len() > ELIM_CLS_LIMIT || resolvents > bound {
-                            if elim_dtl_enabled() {
-                                eprintln!(
-                                    "[dtl]   v={} -> too_many_res (resolvents={resolvents} bound={bound} len={})",
-                                    pivot.var().index() + 1,
-                                    r.len()
-                                );
-                            }
+                            tracing::debug!(
+                                "[dtl]   v={} -> too_many_res (resolvents={resolvents} bound={bound} len={})",
+                                pivot.var().index() + 1,
+                                r.len()
+                            );
+
                             return false;
                         }
                         // Record the resolving pair: the proof emission at

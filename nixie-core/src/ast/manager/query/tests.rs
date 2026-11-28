@@ -1286,13 +1286,13 @@ fn solve_eq_rules_preserve_equivalence() {
                 failures += 1;
                 if failures <= 5 {
                     let printer = crate::smtlib::Printer::new(&m);
-                    eprintln!("seed {seed}: BROKEN term = {}", printer.print_term(t));
-                    eprintln!("  simplified = {}", printer.print_term(s));
+                    tracing::debug!("seed {seed}: BROKEN term = {}", printer.print_term(t));
+                    tracing::debug!("  simplified = {}", printer.print_term(s));
                     let bad: Vec<_> = vals
                         .iter()
                         .map(|(v, c)| (printer.print_term(*v), printer.print_term(*c)))
                         .collect();
-                    eprintln!("  assignment = {:?}", bad);
+                    tracing::debug!("  assignment = {:?}", bad);
                 }
                 break;
             }

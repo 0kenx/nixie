@@ -31,7 +31,7 @@
 //
 // let mut enumerator = AllSatEnumerator::new();
 // let models = enumerator.enumerate_all(&mut solver, 3);
-// println!("Found {} models", models.len());
+// tracing::info!("Found {} models", models.len());
 // ```
 
 use crate::literal::{LBool, Lit, Var};

@@ -68,8 +68,8 @@ impl Solver {
     /// `(probed, failed, hyper)`; `failed > 0` re-arms dependent passes.
     pub(super) fn probe_round(&mut self) -> (usize, usize, usize) {
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_BT_TRACE").is_ok() {
-            eprintln!("[probe-round] start");
+        if crate::env::get("NIXIE_BT_TRACE").is_ok() {
+            tracing::debug!("[probe-round] start");
         }
         if self.trail.decision_level() != 0 {
             self.backtrack_with_phase_saving(0);
@@ -85,7 +85,7 @@ impl Solver {
         // Study knob: probe effort per-mille of accumulated search ticks
         // (kissat spends up to ~26% of its ticks on probing on the
         // 6s167 class; our default is 80 permille = 8%).
-        let permille: u64 = crate::env::var("NIXIE_PROBE_PERMILLE")
+        let permille: u64 = crate::env::get("NIXIE_PROBE_PERMILLE")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(PROBE_EFFORT_PERMILLE);
@@ -96,13 +96,13 @@ impl Solver {
         // Schedule binary roots, ranked by negated-occurrence count.
         let queue = self.generate_probes();
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_PROBE_QUEUE_TRACE").is_ok() {
+        if crate::env::get("NIXIE_PROBE_QUEUE_TRACE").is_ok() {
             use std::fmt::Write as _;
             let mut qs = String::new();
             for l in queue.iter().take(24) {
                 let _ = write!(qs, "{} ", l.code());
             }
-            eprintln!(
+            tracing::debug!(
                 "[pqueue] conflicts={} len={} first24={} tstable={} tfocused={}",
                 self.stats.conflicts,
                 queue.len(),
@@ -132,8 +132,8 @@ impl Solver {
 
             probed += 1;
             #[cfg(feature = "std")]
-            if std::env::var("NIXIE_PROBE_QUEUE_TRACE").is_ok() {
-                eprintln!(
+            if crate::env::get("NIXIE_PROBE_QUEUE_TRACE").is_ok() {
+                tracing::debug!(
                     "[pdo] lit={} pf={} tsize={}",
                     probe.code(),
                     self.probe_propfixed[probe.code() as usize],
@@ -191,7 +191,7 @@ impl Solver {
     /// raised circuit_48in64out 66k → 117k).
     pub(super) fn probe_both_polarities(&mut self) -> usize {
         #[cfg(feature = "std")]
-        if let Ok(v) = std::env::var("NIXIE_PRESUB_Z3PROBE")
+        if let Ok(v) = crate::env::get("NIXIE_PRESUB_Z3PROBE")
             && (v == "0" || v.eq_ignore_ascii_case("false"))
         {
             return 0;
@@ -268,8 +268,8 @@ impl Solver {
 
     fn probe_collect(&mut self, lit: Lit, mark: &mut [u8]) -> ProbeOutcome {
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_BT_TRACE").is_ok() {
-            eprintln!("[probe-collect] lit={}", lit.code());
+        if crate::env::get("NIXIE_BT_TRACE").is_ok() {
+            tracing::debug!("[probe-collect] lit={}", lit.code());
         }
         mark.fill(0);
         self.trail.new_decision_level();
@@ -319,7 +319,7 @@ impl Solver {
         // ranked by total occurrence count descending.
         // A/B knob: `NIXIE_PROBE_WIDE=0` restores the legacy
         // single-polarity binary-roots-only schedule.
-        let wide = !crate::env::var("NIXIE_PROBE_WIDE").is_ok_and(|v| v == "0");
+        let wide = !crate::env::get("NIXIE_PROBE_WIDE").is_ok_and(|v| v == "0");
         let mut probes: Vec<(u32, Lit)> = Vec::new();
         for idx in 0..num_vars {
             let v = Var::new(idx as u32);
@@ -351,7 +351,7 @@ impl Solver {
             // two propagation cones expose different equivalences and
             // hyper-binary resolvents that single-polarity probing
             // misses.  Gated on `NIXIE_PROBE_BOTH` (default on).
-            let both = crate::env::var("NIXIE_PROBE_BOTH").is_ok_and(|v| v == "0");
+            let both = crate::env::get("NIXIE_PROBE_BOTH").is_ok_and(|v| v == "0");
             let total = n_pos + n_neg;
             if self.probe_propfixed[first.code() as usize] >= self.trail.size() as i64 {
                 continue;

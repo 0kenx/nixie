@@ -30,14 +30,18 @@ pub struct OccurrenceStats {
     pub avg_occurrences: f64,
 }
 
-impl OccurrenceStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Occurrence List Statistics:");
-        println!("  Total occurrences: {}", self.total_occurrences);
-        println!("  Active literals: {}", self.active_literals);
-        println!("  Max occurrences: {}", self.max_occurrences);
-        println!("  Avg occurrences: {:.1}", self.avg_occurrences);
+impl OccurrenceStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for OccurrenceStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Occurrence List Statistics:")?;
+        writeln!(f, "  Total occurrences: {}", self.total_occurrences)?;
+        writeln!(f, "  Active literals: {}", self.active_literals)?;
+        writeln!(f, "  Max occurrences: {}", self.max_occurrences)?;
+        writeln!(f, "  Avg occurrences: {:.1}", self.avg_occurrences)?;
+        Ok(())
     }
 }
 

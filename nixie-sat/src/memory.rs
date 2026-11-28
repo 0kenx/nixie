@@ -608,7 +608,7 @@ impl ClauseArena {
     pub fn alloc(&mut self, lits: &[Lit], learned: bool) -> ClauseRef {
         if lits.is_empty() {
             #[cfg(feature = "std")]
-            eprintln!("ARENA-FORENSIC: alloc(empty) called");
+            tracing::debug!("ARENA-FORENSIC: alloc(empty) called");
             debug_assert!(false, "alloc of empty");
         }
         let start = self.pos;
@@ -991,7 +991,7 @@ impl ClauseArena {
             for &l in new_lits {
                 let _ = write!(ls, "{} ", l.code());
             }
-            eprintln!(
+            tracing::debug!(
                 "[cwrite op={}] shrink id={} lits={}",
                 crate::mut_trace::next_op(),
                 want,
@@ -1006,7 +1006,7 @@ impl ClauseArena {
         }
         if new_lits.is_empty() {
             #[cfg(feature = "std")]
-            eprintln!("ARENA-FORENSIC: shrink(id -> empty) called");
+            tracing::debug!("ARENA-FORENSIC: shrink(id -> empty) called");
             debug_assert!(false, "shrink to empty");
         }
         // SAFETY: `r` validated; writing at most `new_lits.len()` literals
@@ -1045,7 +1045,7 @@ impl ClauseArena {
         if let Some(want) = crate::env_flags::cwrite_target()
             && self.live_identity(r).index() == want as usize
         {
-            eprintln!(
+            tracing::debug!(
                 "[cwrite op={}] swap_lits id={} i={} j={}",
                 crate::mut_trace::next_op(),
                 want,

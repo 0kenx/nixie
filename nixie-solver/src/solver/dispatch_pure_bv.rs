@@ -84,8 +84,8 @@ impl crate::solver::Solver {
         manager: &mut TermManager,
         allow_elim: bool,
     ) -> Option<SolverResult> {
-        if crate::env::var("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-            eprintln!(
+        if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
+            tracing::debug!(
                 "[elim-uncnstr] dispatch entered: quant={} wide_mul={} bv_terms={} arith={}",
                 self.has_quantifiers,
                 self.has_bv_wide_mul,
@@ -94,8 +94,8 @@ impl crate::solver::Solver {
             );
         }
         if !self.goal_is_pure_bv(manager) {
-            if crate::env::var("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-                eprintln!("[elim-uncnstr] dispatch declined at fragment gate");
+            if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
+                tracing::debug!("[elim-uncnstr] dispatch declined at fragment gate");
             }
             return None;
         }
@@ -113,16 +113,16 @@ impl crate::solver::Solver {
         // `NIXIE_BV_ELIM_UNCNSTR=0` disables the pass (A/B null arm): the
         // dispatch then keeps its pre-existing behavior for both routes.
         let elim_enabled =
-            allow_elim && crate::env::var("NIXIE_BV_ELIM_UNCNSTR").as_deref() != Ok("0");
+            allow_elim && crate::env::get("NIXIE_BV_ELIM_UNCNSTR").as_deref() != Ok("0");
         let mut elim_uncnstr: Option<super::bv_elim_uncnstr::ElimUncnstrOutcome> = None;
         let mut preprocess_run: Option<super::bv_preprocess::PreprocessOutcome> = None;
-        if Self::bv_dispatch_unified() && !self.has_bv_wide_mul {
+        if self.bv_dispatch_unified() && !self.has_bv_wide_mul {
             let pre = self.bv_preprocess_assertions(manager);
             if elim_enabled {
                 let outcome =
                     super::bv_elim_uncnstr::elim_uncnstr_assertions(&pre.rewritten, manager);
-                if crate::env::var("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-                    eprintln!(
+                if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
+                    tracing::debug!(
                         "[elim-uncnstr] fresh_vars={} defs={} assertions={}",
                         outcome.fresh_vars,
                         outcome.defs.len(),
@@ -192,8 +192,8 @@ impl crate::solver::Solver {
         if elim_enabled && elim_uncnstr.is_none() {
             let pre_nodes = super::bv_elim_uncnstr::dag_nodes(&preprocessed, manager);
             let outcome = super::bv_elim_uncnstr::elim_uncnstr_assertions(&preprocessed, manager);
-            if crate::env::var("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-                eprintln!(
+            if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
+                tracing::debug!(
                     "[elim-uncnstr] fresh_vars={} defs={} assertions={}",
                     outcome.fresh_vars,
                     outcome.defs.len(),
@@ -279,7 +279,7 @@ impl crate::solver::Solver {
         // BigUint product and refined (value lemma, then the exact circuit
         // as the guaranteed terminal) below.  Default width 32; disable
         // with NIXIE_BV_CEGAR=0.
-        let cegar_min_width = match crate::env::var("NIXIE_BV_CEGAR").as_deref() {
+        let cegar_min_width = match crate::env::get("NIXIE_BV_CEGAR").as_deref() {
             Ok("0") => 0,
             _ => 32,
         };
@@ -291,7 +291,7 @@ impl crate::solver::Solver {
         // lemmas rarely converge there and the round tax is real.  The
         // capability ships sound + regression-tested; enable with
         // `NIXIE_BV_CEGAR_DIV=<width>` (64 = abstract width-64 divisions).
-        let cegar_div_width = match crate::env::var("NIXIE_BV_CEGAR_DIV").ok() {
+        let cegar_div_width = match crate::env::get("NIXIE_BV_CEGAR_DIV").ok() {
             Some(v) => v.parse().unwrap_or(0),
             None => 0,
         };
@@ -303,8 +303,8 @@ impl crate::solver::Solver {
         let abstracted = self.bv.take_mul_abstractions();
         self.bv.set_mul_abstraction_width(0);
         self.bv.set_div_abstraction_width(0);
-        if crate::env::var("NIXIE_BV_CEGAR_TRACE").is_ok() && !abstracted.is_empty() {
-            eprintln!("[cegar] abstracted {} wide muls", abstracted.len());
+        if crate::env::get("NIXIE_BV_CEGAR_TRACE").is_ok() && !abstracted.is_empty() {
+            tracing::debug!("[cegar] abstracted {} wide muls", abstracted.len());
         }
 
         // Assert each assertion true, using the direct literal encodings
@@ -340,7 +340,7 @@ impl crate::solver::Solver {
         // solver on it to attribute a gap to the blast or to the search.
         #[cfg(feature = "std")]
         if round == 0
-            && let Ok(path) = std::env::var("NIXIE_DUMP_CNF")
+            && let Ok(path) = crate::env::get("NIXIE_DUMP_CNF")
             && !path.is_empty()
         {
             self.bv.debug_dump_cnf(&path);
@@ -394,8 +394,8 @@ impl crate::solver::Solver {
                         break;
                     }
                     round += 1;
-                    if crate::env::var("NIXIE_BV_CEGAR_TRACE").is_ok() {
-                        eprintln!(
+                    if crate::env::get("NIXIE_BV_CEGAR_TRACE").is_ok() {
+                        tracing::debug!(
                             "[cegar] round {round}: {} spurious ({} terminal so far)",
                             spurious.len(),
                             terminal.len()
@@ -497,8 +497,8 @@ impl crate::solver::Solver {
             // refutation gate's fail-open on `Undetermined` is what let the
             // ring-elimination bug reach users as a false `sat`.
             if !self.model_certifies_assertions(manager) {
-                if crate::env::var("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-                    eprintln!("[elim-uncnstr] model failed certification; declining");
+                if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
+                    tracing::debug!("[elim-uncnstr] model failed certification; declining");
                 }
                 // The satisfying assignment does not evaluate to `true`
                 // under every assertion: do not trust it. Hand the goal

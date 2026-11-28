@@ -16,7 +16,8 @@ nixie-sat = { workspace = true, default-features = false }
 nixie-math = { workspace = true, default-features = false }
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true }
-tracing = { workspace = true, default-features = false, optional = true }
+# Diagnostics are `tracing` events (issue #56); the binary picks the subscriber.
+tracing = { workspace = true, default-features = false }
 # `const_generics` is required, not incidental: `bv::solver` builds a
 # `SmallVec<[Lit; 33]>`, and without the feature smallvec implements `Array`
 # only for a baked list of sizes (0..=32, 36, 64, ...). The whole-workspace
@@ -48,7 +49,6 @@ std = [
     "nixie-sat/std",
     "nixie-math/std",
     "egg",
-    "tracing",
     "tracing/std",
     "num-rational/std",
     "num-bigint/std",

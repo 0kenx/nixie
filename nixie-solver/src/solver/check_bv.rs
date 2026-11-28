@@ -680,8 +680,8 @@ mod nlz_audit {
 
     #[test]
     fn audit_nlzbs128_circuits() {
-        if std::env::var("NIXIE_AUDIT_NLZBS").is_err() {
-            eprintln!("skipping (set NIXIE_AUDIT_NLZBS=1 with the corpus present)");
+        if crate::env::get("NIXIE_AUDIT_NLZBS").is_err() {
+            tracing::debug!("skipping (set NIXIE_AUDIT_NLZBS=1 with the corpus present)");
             return;
         }
         let script =
@@ -699,14 +699,14 @@ mod nlz_audit {
                 _ => None,
             })
             .unwrap_or(SolverResult::Unknown);
-        eprintln!("verdict: {verdict:?}");
+        tracing::debug!("verdict: {verdict:?}");
         assert_ne!(
             verdict,
             SolverResult::Sat,
             "nlzbs128 false-sat is back (see docs/handovers/2026-09-09-bv-false-sat.md)"
         );
         if verdict != SolverResult::Sat {
-            eprintln!("no false sat to audit (fixed)");
+            tracing::debug!("no false sat to audit (fixed)");
             return;
         }
         let solver = ctx.solver();
@@ -716,7 +716,7 @@ mod nlz_audit {
             .bv_debug_terms_for_audit()
             .map(|(t, w, bits)| (t, w, bits.to_vec()))
             .collect();
-        eprintln!("{} blasted terms", terms.len());
+        tracing::debug!("{} blasted terms", terms.len());
         // topological: process terms whose children are all processed.
         let mut processed: std::collections::HashMap<TermId, Vec<bool>> =
             std::collections::HashMap::new();
@@ -927,7 +927,7 @@ mod nlz_audit {
                         .collect();
                     if !diff.is_empty() {
                         mismatches += 1;
-                        eprintln!(
+                        tracing::debug!(
                             "MISMATCH {tid:?} w={w} kind={:?} bits={diff:?} exact={:02x?} circuit={:02x?}",
                             t.kind,
                             &exact[..exact.len().min(8)],
@@ -940,7 +940,7 @@ mod nlz_audit {
             }
             queue = rest;
         }
-        eprintln!(
+        tracing::debug!(
             "audit complete: {mismatches} mismatches, {} terms processed",
             processed.len()
         );

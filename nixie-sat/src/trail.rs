@@ -249,7 +249,7 @@ impl Trail {
         let idx = var.index();
         let code = lit.code() as usize;
         #[cfg(feature = "std")]
-        if crate::env_flags::enq_trace() {
+        if tracing::enabled!(tracing::Level::DEBUG) {
             use std::sync::atomic::{AtomicU64, Ordering};
             static ENQ: AtomicU64 = AtomicU64::new(0);
             let _ = ENQ.fetch_add(1, Ordering::Relaxed);
@@ -258,7 +258,7 @@ impl Trail {
                 Reason::Decision => "d".to_string(),
                 Reason::Theory => "t".to_string(),
             };
-            eprintln!(
+            tracing::debug!(
                 "[enq] code={} lvl={} r={}",
                 code,
                 self.decision_level(),
@@ -437,15 +437,15 @@ impl Trail {
         }
         self.assignments.truncate(write);
         #[cfg(feature = "std")]
-        if crate::env_flags::bt_trace() {
+        if tracing::enabled!(tracing::Level::DEBUG) {
             use std::sync::atomic::{AtomicU64, Ordering};
             static BTN: AtomicU64 = AtomicU64::new(0);
             let n = BTN.fetch_add(1, Ordering::Relaxed);
-            eprintln!("[bt] level={} new_len={}", level, write);
-            if let Ok(want) = std::env::var("NIXIE_BT_WHERE")
+            tracing::debug!("[bt] level={} new_len={}", level, write);
+            if let Ok(want) = crate::env::get("NIXIE_BT_WHERE")
                 && want.parse::<u64>() == Ok(n)
             {
-                eprintln!(
+                tracing::debug!(
                     "[bt-where] n={}\n{}",
                     n,
                     std::backtrace::Backtrace::force_capture()

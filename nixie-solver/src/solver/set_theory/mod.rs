@@ -2005,8 +2005,8 @@ pub(crate) fn reduce(roots: &[TermId], manager: &mut TermManager) -> Reduction {
     // integer, and a model that picks one arbitrarily is not a model.
     let incomplete =
         pair_budget_exceeded || rel_incomplete || congruence_budget_exceeded || card.incomplete;
-    if crate::env::var_os("NIXIE_SET_DEBUG").is_some() && incomplete {
-        eprintln!(
+    if crate::env::get_os("NIXIE_SET_DEBUG").is_some() && incomplete {
+        tracing::debug!(
             "[set] incomplete: pair_budget={pair_budget_exceeded} rel={rel_incomplete} congruence={congruence_budget_exceeded} card={} sets={} eqs={}",
             card.incomplete,
             s.sets.len(),

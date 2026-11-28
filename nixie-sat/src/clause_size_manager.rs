@@ -26,20 +26,24 @@ pub struct SizeManagerStats {
     pub current_limit: usize,
 }
 
-impl SizeManagerStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Clause Size Manager Statistics:");
-        println!("  Total considered: {}", self.total_considered);
-        println!("  Size rejected: {}", self.size_rejected);
+impl SizeManagerStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for SizeManagerStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Clause Size Manager Statistics:")?;
+        writeln!(f, "  Total considered: {}", self.total_considered)?;
+        writeln!(f, "  Size rejected: {}", self.size_rejected)?;
         if self.total_considered > 0 {
             let accept_rate = 100.0 * (self.total_considered - self.size_rejected) as f64
                 / self.total_considered as f64;
-            println!("  Acceptance rate: {:.1}%", accept_rate);
+            writeln!(f, "  Acceptance rate: {:.1}%", accept_rate)?;
         }
-        println!("  Avg accepted size: {:.1}", self.avg_accepted_size);
-        println!("  Avg rejected size: {:.1}", self.avg_rejected_size);
-        println!("  Current limit: {}", self.current_limit);
+        writeln!(f, "  Avg accepted size: {:.1}", self.avg_accepted_size)?;
+        writeln!(f, "  Avg rejected size: {:.1}", self.avg_rejected_size)?;
+        writeln!(f, "  Current limit: {}", self.current_limit)?;
+        Ok(())
     }
 }
 

@@ -1138,8 +1138,8 @@ impl Default for SolverConfig {
             inprocessing_interval: 5000,
             elim_interval: 2000,
             enable_chronological_backtrack: true,
-            chrono_always: crate::env::var("NIXIE_CHRONO_ALWAYS").is_ok_and(|v| v == "1"),
-            chrono_reuse: crate::env::var("NIXIE_CHRONO_REUSE").is_ok_and(|v| v == "1"),
+            chrono_always: crate::env::get("NIXIE_CHRONO_ALWAYS").is_ok_and(|v| v == "1"),
+            chrono_reuse: crate::env::get("NIXIE_CHRONO_REUSE").is_ok_and(|v| v == "1"),
             restart_maxgap: None,
             restart_drought_maxgap: None,
             chrono_reuse_after: 0,
@@ -1161,7 +1161,7 @@ impl Default for SolverConfig {
             walk: true,
             walk_nonstable: true,
             walk_effort: 80,
-            walk_warmup: crate::env::var("NIXIE_WARMUP").is_ok_and(|v| v != "0"),
+            walk_warmup: crate::env::get("NIXIE_WARMUP").is_ok_and(|v| v != "0"),
             reuse_trail: true,
             // Off by default: BOTH probing passes previously had a proven
             // false-UNSAT on satisfiable input (`circuit_48in64out_with_700gates…cnf`,
@@ -1475,61 +1475,77 @@ impl SolverStats {
             self.chrono_backtracks as f64 / total as f64
         }
     }
-
-    /// Display formatted statistics
-    pub fn display(&self) {
-        println!("========== Solver Statistics ==========");
-        println!("Decisions:              {:>12}", self.decisions);
-        println!("Propagations:           {:>12}", self.propagations);
-        println!(
+}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for SolverStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "========== Solver Statistics ==========")?;
+        writeln!(f, "Decisions:              {:>12}", self.decisions)?;
+        writeln!(f, "Propagations:           {:>12}", self.propagations)?;
+        writeln!(
+            f,
             "  (inprocessing):       {:>12}",
             self.propagations_inprocessing
-        );
-        println!("Conflicts:              {:>12}", self.conflicts);
-        println!("Restarts:               {:>12}", self.restarts);
-        println!("Learned clauses:        {:>12}", self.learned_clauses);
-        println!("  - Unit clauses:       {:>12}", self.unit_clauses);
-        println!("  - Binary clauses:     {:>12}", self.binary_clauses);
-        println!("Deleted clauses:        {:>12}", self.deleted_clauses);
-        println!("Minimizations:          {:>12}", self.minimizations);
-        println!("Literals removed:       {:>12}", self.literals_removed);
-        println!("Chrono backtracks:      {:>12}", self.chrono_backtracks);
-        println!("Non-chrono backtracks:  {:>12}", self.non_chrono_backtracks);
-        println!("Arena compactions:      {:>12}", self.arena_compactions);
-        println!("Rephases:               {:>12}", self.rephased.total);
-        println!(
+        )?;
+        writeln!(f, "Conflicts:              {:>12}", self.conflicts)?;
+        writeln!(f, "Restarts:               {:>12}", self.restarts)?;
+        writeln!(f, "Learned clauses:        {:>12}", self.learned_clauses)?;
+        writeln!(f, "  - Unit clauses:       {:>12}", self.unit_clauses)?;
+        writeln!(f, "  - Binary clauses:     {:>12}", self.binary_clauses)?;
+        writeln!(f, "Deleted clauses:        {:>12}", self.deleted_clauses)?;
+        writeln!(f, "Minimizations:          {:>12}", self.minimizations)?;
+        writeln!(f, "Literals removed:       {:>12}", self.literals_removed)?;
+        writeln!(f, "Chrono backtracks:      {:>12}", self.chrono_backtracks)?;
+        writeln!(
+            f,
+            "Non-chrono backtracks:  {:>12}",
+            self.non_chrono_backtracks
+        )?;
+        writeln!(f, "Arena compactions:      {:>12}", self.arena_compactions)?;
+        writeln!(f, "Rephases:               {:>12}", self.rephased.total)?;
+        writeln!(
+            f,
             "  original/inverted:    {:>5}/{:<8}",
             self.rephased.original, self.rephased.inverted
-        );
-        println!(
+        )?;
+        writeln!(
+            f,
             "  flipping/random:      {:>5}/{:<8}",
             self.rephased.flipped, self.rephased.random
-        );
-        println!(
+        )?;
+        writeln!(
+            f,
             "  best/walk:            {:>5}/{:<8}",
             self.rephased.best, self.rephased.walk
-        );
-        println!("Walks:                  {:>12}", self.walk.count);
-        println!("Walk flips:             {:>12}", self.walk.flips);
-        println!("---------------------------------------");
-        println!("Avg LBD:                {:>12.2}", self.avg_lbd());
-        println!(
+        )?;
+        writeln!(f, "Walks:                  {:>12}", self.walk.count)?;
+        writeln!(f, "Walk flips:             {:>12}", self.walk.flips)?;
+        writeln!(f, "---------------------------------------")?;
+        writeln!(f, "Avg LBD:                {:>12.2}", self.avg_lbd())?;
+        writeln!(
+            f,
             "Avg decisions/conflict: {:>12.2}",
             self.avg_decisions_per_conflict()
-        );
-        println!(
+        )?;
+        writeln!(
+            f,
             "Propagations/conflict:  {:>12.2}",
             self.propagations_per_conflict()
-        );
-        println!(
+        )?;
+        writeln!(
+            f,
             "Deletion ratio:         {:>12.2}%",
             self.deletion_ratio() * 100.0
-        );
-        println!(
+        )?;
+        writeln!(
+            f,
             "Chrono backtrack ratio: {:>12.2}%",
             self.chrono_backtrack_ratio() * 100.0
-        );
-        println!("=======================================");
+        )?;
+        writeln!(f, "=======================================")?;
+        Ok(())
     }
 }
 
@@ -2423,7 +2439,7 @@ pub(super) fn els_force_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_ELS_FORCE")
+            crate::env::get("NIXIE_ELS_FORCE")
                 .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         })
     }
@@ -2512,19 +2528,19 @@ impl Solver {
     #[must_use]
     pub fn with_config(config: SolverConfig) -> Self {
         let mut config = config;
-        if let Ok(v) = crate::env::var("NIXIE_CHRONO_REUSE") {
+        if let Ok(v) = crate::env::get("NIXIE_CHRONO_REUSE") {
             config.chrono_reuse = v == "1";
         }
-        if let Ok(v) = crate::env::var("NIXIE_CHRONO_REUSE_AFTER")
+        if let Ok(v) = crate::env::get("NIXIE_CHRONO_REUSE_AFTER")
             && let Ok(n) = v.parse::<u64>()
         {
             config.chrono_reuse_after = n;
             config.chrono_reuse = true;
         }
-        if let Ok(v) = crate::env::var("NIXIE_CHRONO_ALWAYS") {
+        if let Ok(v) = crate::env::get("NIXIE_CHRONO_ALWAYS") {
             config.chrono_always = v == "1";
         }
-        if let Ok(v) = crate::env::var("NIXIE_SAT_CACHING")
+        if let Ok(v) = crate::env::get("NIXIE_SAT_CACHING")
             && let Ok(n) = v.parse::<u8>()
         {
             config.sat_caching = n;
@@ -4652,7 +4668,7 @@ impl Solver {
         let _ = writeln!(out, "p cnf {} {}", self.num_vars.max(1), n_clauses);
         out.push_str(&body);
         let _ = std::fs::write(path, out);
-        eprintln!(
+        tracing::debug!(
             "c [dump-cnf] {} vars, {n_clauses} clauses -> {path}",
             self.num_vars
         );
@@ -4667,7 +4683,7 @@ impl Solver {
         {
             use std::sync::atomic::{AtomicBool, Ordering};
             static DUMPED: AtomicBool = AtomicBool::new(false);
-            if let Ok(path) = std::env::var("NIXIE_DUMP_CNF")
+            if let Ok(path) = crate::env::get("NIXIE_DUMP_CNF")
                 && !DUMPED.swap(true, Ordering::Relaxed)
             {
                 self.debug_dump_cnf(&path);
@@ -4847,11 +4863,11 @@ impl Solver {
         // `solver/bva.rs`), so no reconstruction record is needed.  Slice
         // gates inside the pass: level 0, base scope, no theory, no proof
         // tracer, bounded budgets.  Default off.
-        if self.config.enable_sbva || crate::env::var("NIXIE_SBVA").as_deref() == Ok("1") {
+        if self.config.enable_sbva || crate::env::get("NIXIE_SBVA").as_deref() == Ok("1") {
             let (added, saved) = self.structured_bva();
             if added > 0 {
                 #[cfg(feature = "std")]
-                eprintln!("c [bva] introduced={} literals_saved={}", added, saved);
+                tracing::debug!("c [bva] introduced={} literals_saved={}", added, saved);
             }
             if self.trivially_unsat {
                 self.drat_emit_empty(None);
@@ -4866,11 +4882,11 @@ impl Solver {
         // answered, pending a proof story).  Telemetry: 22 standing-corpus
         // files carry strict groups, incl. mdp-28-14 (one of the four
         // unsolved).  Default off pending the corpus A/B.
-        if self.config.enable_xor_reasoning || crate::env::var("NIXIE_XOR").as_deref() == Ok("1") {
+        if self.config.enable_xor_reasoning || crate::env::get("NIXIE_XOR").as_deref() == Ok("1") {
             let (constraints, seeded, inconsistent) = self.xor_phase_seed();
             if constraints > 0 {
                 #[cfg(feature = "std")]
-                eprintln!(
+                tracing::debug!(
                     "c [xor] constraints={constraints} seeded_phases={seeded} inconsistent={inconsistent}"
                 );
             }
@@ -4881,11 +4897,11 @@ impl Solver {
         // Sound by construction (probe pattern: only conflict-derived
         // units survive at level 0); no verdicts beyond the level-0 unit
         // path every probing pass already uses.  Default off.
-        if crate::env::var("NIXIE_XORPROBE").is_ok() {
+        if crate::env::get("NIXIE_XORPROBE").is_ok() {
             let (constraints, forced, inconsistent) = self.xor_probe();
             if constraints > 0 {
                 #[cfg(feature = "std")]
-                eprintln!(
+                tracing::debug!(
                     "c [xorprobe] constraints={constraints} forced_units={forced} inconsistent={inconsistent}"
                 );
             }
@@ -4901,11 +4917,11 @@ impl Solver {
         // full CDCL participation), and surfaces falsified rows as
         // conflicts.  Proof-gated (parity reasoning is not RUP; the
         // reason clauses are entailed but not UP-derivable in general).
-        if crate::env::var("NIXIE_XORSEARCH").is_ok() {
+        if crate::env::get("NIXIE_XORSEARCH").is_ok() {
             let forced = self.xor_search_init();
             if forced > 0 {
                 #[cfg(feature = "std")]
-                eprintln!("c [xorsearch] presearch_forced_units={forced}");
+                tracing::debug!("c [xorsearch] presearch_forced_units={forced}");
             }
             if self.trivially_unsat {
                 self.drat_emit_empty(None);
@@ -4925,7 +4941,7 @@ impl Solver {
         // 5-20x better under their own models' phases, with x9-09054
         // collapsing to 0 conflicts.  Default off; `NIXIE_PREWALK=<flips>`
         // is the A/B knob.
-        if let Ok(v) = crate::env::var("NIXIE_PREWALK")
+        if let Ok(v) = crate::env::get("NIXIE_PREWALK")
             && let Ok(flips) = v.parse::<u64>()
             && flips > 0
             && self.trail.decision_level() == 0
@@ -4949,7 +4965,7 @@ impl Solver {
             let added = self.factor_presearch();
             if added > 0 {
                 #[cfg(feature = "std")]
-                eprintln!(
+                tracing::debug!(
                     "c [factor] introduced={} clauses_rewritten={} ticks={}",
                     self.stats.factor_introduced,
                     self.stats.factor_clauses_rewritten,
@@ -5084,10 +5100,12 @@ impl Solver {
                     return SolverResult::Unsat;
                 }
                 #[cfg(feature = "std")]
-                if learn::inproc_round_trace_enabled() {
+                if tracing::enabled!(tracing::Level::DEBUG) {
                     let subst = self.stats.substitutions - subst_before;
                     let retired = orig_before.saturating_sub(self.clauses.num_original());
-                    eprintln!("fold_round: substitutions={subst} retired={retired}/{orig_before}");
+                    tracing::debug!(
+                        "fold_round: substitutions={subst} retired={retired}/{orig_before}"
+                    );
                 }
                 if self.stats.substitutions == subst_before
                     && self.clauses.num_original() == orig_before
@@ -6040,7 +6058,7 @@ impl Solver {
 
     /// Debug method: print all learned clauses
     pub fn debug_print_learned_clauses(&self) {
-        println!(
+        tracing::info!(
             "=== Learned Clauses ({}) ===",
             self.learned_clause_ids.len()
         );
@@ -6060,7 +6078,7 @@ impl Solver {
                         }
                     })
                     .collect();
-                println!(
+                tracing::info!(
                     "  Learned {}: ({}), LBD={}",
                     i,
                     lits.join(" | "),
@@ -6072,7 +6090,7 @@ impl Solver {
 
     /// Debug method: print binary implication graph entries
     pub fn debug_print_binary_graph(&self) {
-        println!("=== Binary Implication Graph ===");
+        tracing::info!("=== Binary Implication Graph ===");
         for lit_code in 0..(self.num_vars * 2) {
             let lit = Lit::from_code(lit_code as u32);
             let implications = self.binary_graph.get(lit);
@@ -6088,7 +6106,7 @@ impl Solver {
                     } else {
                         format!("~v{}", implied.var().index())
                     };
-                    println!("  {} -> {}", lit_str, impl_str);
+                    tracing::info!("  {} -> {}", lit_str, impl_str);
                 }
             }
         }

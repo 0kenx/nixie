@@ -159,7 +159,7 @@ const MARK_NOUNTED: u8 = 4;
 fn factor_budget_override() -> Option<u64> {
     #[cfg(feature = "std")]
     {
-        std::env::var("NIXIE_FACTOR_BUDGET")
+        crate::env::get("NIXIE_FACTOR_BUDGET")
             .ok()
             .and_then(|v| v.parse().ok())
     }
@@ -182,7 +182,8 @@ pub(super) fn factor_mid_rounds_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_FACTOR_MID").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        crate::env::get("NIXIE_FACTOR_MID")
+            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     })
 }
 #[cfg(not(feature = "std"))]
@@ -196,7 +197,7 @@ pub(super) fn factor_enabled_cfg(config: &super::SolverConfig) -> bool {
     }
     #[cfg(feature = "std")]
     {
-        std::env::var("NIXIE_FACTOR").as_deref() == Ok("1")
+        crate::env::get("NIXIE_FACTOR").as_deref() == Ok("1")
     }
     #[cfg(not(feature = "std"))]
     {
@@ -217,7 +218,7 @@ enum FactorSched {
 fn factor_sched_mode() -> FactorSched {
     #[cfg(feature = "std")]
     {
-        match std::env::var("NIXIE_FACTOR_SCHED").as_deref() {
+        match crate::env::get("NIXIE_FACTOR_SCHED").as_deref() {
             Ok("back") => FactorSched::Back,
             Ok("leave") => FactorSched::Leave,
             // Default `front` (decide hubs first): the MEASURED best arm
@@ -241,7 +242,7 @@ fn factor_sched_mode() -> FactorSched {
 fn chain_trace_enabled(applies: usize) -> bool {
     #[cfg(feature = "std")]
     {
-        std::env::var("NIXIE_FACTOR_TRACE").as_deref() == Ok("2") && applies < 20
+        crate::env::get("NIXIE_FACTOR_TRACE").as_deref() == Ok("2") && applies < 20
     }
     #[cfg(not(feature = "std"))]
     {
@@ -486,7 +487,7 @@ impl Solver {
         let initial = (2 * self.num_vars) as u32;
         let occ_tmp = self.build_factor_occurrence_index();
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_FACTOR_TRACE").is_ok() {
+        if crate::env::get("NIXIE_FACTOR_TRACE").is_ok() {
             let live_bins = self
                 .clauses
                 .iter_ids()
@@ -510,10 +511,14 @@ impl Solver {
                         && self.factor_raw_degree(&occ_tmp, code) > 1
                 })
                 .count();
-            eprintln!(
+            tracing::debug!(
                 "factor_entry: live_binaries={live_bins} big_edges={big_edges} \
                  vars={} marks={} assigned={} dirty_bits={} sched_able={}",
-                self.num_vars, self.factor_marked_total, assigned, dirty_bits, sched_able
+                self.num_vars,
+                self.factor_marked_total,
+                assigned,
+                dirty_bits,
+                sched_able
             );
         }
         let mut state = FactorState {
@@ -619,7 +624,7 @@ impl Solver {
             let chain_trace = chain_trace_enabled(state.applies);
             let q0 = self.factor_first(&mut state, &occ, first);
             if chain_trace {
-                eprintln!("chain: first={} q0={q0}", first.code());
+                tracing::debug!("chain: first={} q0={q0}", first.code());
             }
             if q0 > 1 {
                 let mut ext = 0usize;
@@ -627,12 +632,12 @@ impl Solver {
                     let Some(next) = next else { break };
                     if next_count < 2 {
                         if chain_trace {
-                            eprintln!("  stopped: next_count={next_count} ext={ext}");
+                            tracing::debug!("  stopped: next_count={next_count} ext={ext}");
                         }
                         break;
                     }
                     if chain_trace && ext < 8 {
-                        eprintln!("  ext={ext} next={} count={next_count}", next.code());
+                        tracing::debug!("  ext={ext} next={} count={next_count}", next.code());
                     }
                     ext += 1;
                     state.links += 1;
@@ -640,14 +645,14 @@ impl Solver {
                 }
                 if let Some((idx, reduction)) = factor_best_quotient(&state) {
                     if chain_trace {
-                        eprintln!("  best_quotient idx={idx} reduction={reduction}");
+                        tracing::debug!("  best_quotient idx={idx} reduction={reduction}");
                     }
                     if reduction > state.bound {
                         state.applies += 1;
                         state.sum_m += idx + 1;
                         state.sum_n += state.quotients[idx].clauses.len();
                         if chain_trace {
-                            eprintln!(
+                            tracing::debug!(
                                 "  APPLY m={} n={}",
                                 idx + 1,
                                 state.quotients[idx].clauses.len()
@@ -668,8 +673,8 @@ impl Solver {
         self.stats.factor_ticks += state.ticks;
         self.stats.factor_introduced += state.introduced as u64;
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_FACTOR_TRACE").is_ok() {
-            eprintln!(
+        if crate::env::get("NIXIE_FACTOR_TRACE").is_ok() {
+            tracing::debug!(
                 "factor_pass: round={round} introduced={} ticks={} completed={completed} \
                  pops={} processed={} links={} applies={} avg_m={:.1} avg_n={:.1} \
                  mism_repush={} mism_drop={} inactive={} undirty={} \

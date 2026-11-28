@@ -255,12 +255,12 @@ impl Round<'_> {
         }
         let v = self.mk_fresh(sort, manager);
         self.fresh_for_app.insert(app, v);
-        if crate::env::var("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
+        if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
             let kind = manager
                 .get(app)
                 .map(|td| format!("{:?}", td.kind))
                 .unwrap_or_else(|| "?".into());
-            eprintln!("[elim-uncnstr]   rule fired on {app:?}: {kind}");
+            tracing::debug!("[elim-uncnstr]   rule fired on {app:?}: {kind}");
         }
         (v, true)
     }

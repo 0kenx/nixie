@@ -22,7 +22,6 @@
 //! stores seen, all pairs, pairs the walk visited, pairs instantiated, and
 //! whether the cap cut the sequence.
 
-use crate::prelude::OnceLock;
 use core::cmp::Ordering;
 
 use crate::prelude::*;
@@ -164,15 +163,13 @@ pub(super) fn build_store_congruence(
         }
     }
 
-    if pair_log_enabled() {
-        eprintln!(
-            "ARRAY-STORE-PAIRS: stores={} all_pairs={} visited={} instantiated={} capped={capped}",
-            apps.len(),
-            all_pairs,
-            visited,
-            pairs,
-        );
-    }
+    tracing::debug!(
+        "ARRAY-STORE-PAIRS: stores={} all_pairs={} visited={} instantiated={} capped={capped}",
+        apps.len(),
+        all_pairs,
+        visited,
+        pairs,
+    );
 }
 
 /// `(= b1 b2) ∧ (= i1 i2) ∧ (= v1 v2) → (= S1 S2)` for two stores, appended
@@ -223,14 +220,6 @@ fn instance(
     let antecedent = manager.mk_and(eqs);
     let conclusion = manager.mk_eq(s1, s2);
     candidates.push(manager.mk_implies(antecedent, conclusion));
-}
-
-/// `NIXIE_ARRAY_PAIR_LOG` – the per-round pair census of
-/// [`build_store_congruence`].  Read once per process (the site is once per
-/// refinement round).
-fn pair_log_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::env::var("NIXIE_ARRAY_PAIR_LOG").is_ok())
 }
 
 #[cfg(test)]

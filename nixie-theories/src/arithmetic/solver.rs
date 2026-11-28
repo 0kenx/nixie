@@ -429,21 +429,6 @@ impl Default for ArithSolver {
     }
 }
 
-/// `NIXIE_TRACE_TWRITES` – the bound-write trace (`[asrt]`/`[rpb]`/`[twrite]`
-/// lines), read **once per process**.
-///
-/// Every trace site is a bound writer (`assert_*`, `record_prop_bound`,
-/// `prop_set_*`), i.e. a per-assertion hot path: an unarmed raw probe there
-/// pays a `getenv` walk per assertion (the 2026-09-15 env-probe regression
-/// measured that shape at ~2/3 of a run's cycles on the SAT side – see
-/// `nixie_sat::env_flags`). The unarmed common case is one atomic load here.
-/// No test or caller sets the variable mid-process, so caching cannot change
-/// observable behaviour beyond the cost.
-fn trace_twrites_enabled() -> bool {
-    static FLAG: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var_os("NIXIE_TRACE_TWRITES").is_some())
-}
-
 /// Debug/A-B probe for the `assert_*` fast path (`NIXIE_ATOM_SLACK_MEMO`):
 /// unset/`1`/`all` – every kind replays (the default); `nonstrict` – only
 /// `Le`/`Ge`; `strict` – only the δ rows; `0`/`off` – never (the historical
@@ -459,7 +444,7 @@ enum MemoMode {
 fn atom_slack_memo_mode() -> MemoMode {
     static FLAG: crate::prelude::OnceLock<MemoMode> = crate::prelude::OnceLock::new();
     *FLAG.get_or_init(
-        || match crate::env::var("NIXIE_ATOM_SLACK_MEMO").as_deref() {
+        || match crate::env::get("NIXIE_ATOM_SLACK_MEMO").as_deref() {
             Ok("0") | Ok("off") | Ok("false") => MemoMode::Off,
             Ok("nonstrict") => MemoMode::NonStrict,
             Ok("strict") => MemoMode::Strict,
@@ -1520,8 +1505,8 @@ impl ArithSolver {
             .collect();
         let n = stranded.len();
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_REHOME_TRACE").is_ok() && n > 0 {
-            eprintln!("[rehome] {n} stranded");
+        if crate::env::get("NIXIE_REHOME_TRACE").is_ok() && n > 0 {
+            tracing::debug!("[rehome] {n} stranded");
         }
         let mut rehomed = 0usize;
         for old in stranded {
@@ -1927,9 +1912,8 @@ impl ArithSolver {
     /// Record a propagation lower bound `var ≥ value` (with `reason`), keeping
     /// the tightest (monotonic).  Sound: a valid consequence of one atom.
     fn prop_set_lower(&mut self, var: VarId, value: DeltaRational, reason: TermId) {
-        if trace_twrites_enabled() {
-            eprintln!("[twrite] lo var={var} v={value:?} r={reason:?}");
-        }
+        tracing::debug!("[twrite] lo var={var} v={value:?} r={reason:?}");
+
         self.prop_ensure(var);
         let idx = var as usize;
         let tighten = match self.prop_lower[idx] {
@@ -1947,9 +1931,8 @@ impl ArithSolver {
     /// Record a propagation upper bound `var ≤ value` (with `reason`), keeping
     /// the tightest (monotonic).  Sound: a valid consequence of one atom.
     fn prop_set_upper(&mut self, var: VarId, value: DeltaRational, reason: TermId) {
-        if trace_twrites_enabled() {
-            eprintln!("[twrite] hi var={var} v={value:?} r={reason:?}");
-        }
+        tracing::debug!("[twrite] hi var={var} v={value:?} r={reason:?}");
+
         self.prop_ensure(var);
         let idx = var as usize;
         let tighten = match self.prop_upper[idx] {
@@ -1998,9 +1981,8 @@ impl ArithSolver {
         // OPTIMIZATION: declining to record a bound that does not fit
         // costs completeness only, never soundness.  Unchecked, it wrapped
         // in release and propagated a fabricated bound.
-        if trace_twrites_enabled() {
-            eprintln!("[rpb] var={var} coef={coef} rhs={rhs} kind={kind:?} reason={reason:?}");
-        }
+        tracing::debug!("[rpb] var={var} coef={coef} rhs={rhs} kind={kind:?} reason={reason:?}");
+
         use num_traits::CheckedDiv;
         let Some(ratio) = rhs.checked_div(&coef) else {
             return;
@@ -2153,9 +2135,8 @@ impl ArithSolver {
             let reason_id = self.add_reason(reason);
             self.simplex.set_upper(slack, Rational64::zero(), reason_id);
             if let Some((var, coef)) = single {
-                if trace_twrites_enabled() {
-                    eprintln!("[asrt] Le n_terms={} reason={reason:?}", lhs.len());
-                }
+                tracing::debug!("[asrt] Le n_terms={} reason={reason:?}", lhs.len());
+
                 self.record_prop_bound(var, coef, rhs, PropCmp::Le, reason);
             }
             return;
@@ -2188,9 +2169,8 @@ impl ArithSolver {
         self.atom_slack_record(AssertKind::Le, lhs, rhs, reason, slack, single);
         self.simplex.set_upper(slack, Rational64::zero(), reason_id);
         if let Some((var, coef)) = single {
-            if trace_twrites_enabled() {
-                eprintln!("[asrt] Le n_terms={} reason={reason:?}", lhs.len());
-            }
+            tracing::debug!("[asrt] Le n_terms={} reason={reason:?}", lhs.len());
+
             self.record_prop_bound(var, coef, rhs, PropCmp::Le, reason);
         }
     }
@@ -2209,9 +2189,8 @@ impl ArithSolver {
             let reason_id = self.add_reason(reason);
             self.simplex.set_lower(slack, Rational64::zero(), reason_id);
             if let Some((var, coef)) = single {
-                if trace_twrites_enabled() {
-                    eprintln!("[asrt] Ge n_terms={} reason={reason:?}", lhs.len());
-                }
+                tracing::debug!("[asrt] Ge n_terms={} reason={reason:?}", lhs.len());
+
                 self.record_prop_bound(var, coef, rhs, PropCmp::Ge, reason);
             }
             return;
@@ -2242,9 +2221,8 @@ impl ArithSolver {
         self.atom_slack_record(AssertKind::Ge, lhs, rhs, reason, slack, single);
         self.simplex.set_lower(slack, Rational64::zero(), reason_id);
         if let Some((var, coef)) = single {
-            if trace_twrites_enabled() {
-                eprintln!("[asrt] Ge n_terms={} reason={reason:?}", lhs.len());
-            }
+            tracing::debug!("[asrt] Ge n_terms={} reason={reason:?}", lhs.len());
+
             self.record_prop_bound(var, coef, rhs, PropCmp::Ge, reason);
         }
     }
@@ -2547,9 +2525,8 @@ impl ArithSolver {
             self.simplex
                 .set_strict_upper(slack, Rational64::zero(), reason_id);
             if let Some((var, coef)) = single {
-                if trace_twrites_enabled() {
-                    eprintln!("[asrt] Lt n_terms={} reason={reason:?}", lhs.len());
-                }
+                tracing::debug!("[asrt] Lt n_terms={} reason={reason:?}", lhs.len());
+
                 self.record_prop_bound(var, coef, rhs, PropCmp::Lt, reason);
             }
             return;
@@ -2590,9 +2567,8 @@ impl ArithSolver {
         self.simplex
             .set_strict_upper(slack, Rational64::zero(), reason_id);
         if let Some((var, coef)) = single {
-            if trace_twrites_enabled() {
-                eprintln!("[asrt] Lt n_terms={} reason={reason:?}", lhs.len());
-            }
+            tracing::debug!("[asrt] Lt n_terms={} reason={reason:?}", lhs.len());
+
             self.record_prop_bound(var, coef, rhs, PropCmp::Lt, reason);
         }
     }
@@ -2630,9 +2606,8 @@ impl ArithSolver {
             self.simplex
                 .set_strict_lower(slack, Rational64::zero(), reason_id);
             if let Some((var, coef)) = single {
-                if trace_twrites_enabled() {
-                    eprintln!("[asrt] Gt n_terms={} reason={reason:?}", lhs.len());
-                }
+                tracing::debug!("[asrt] Gt n_terms={} reason={reason:?}", lhs.len());
+
                 self.record_prop_bound(var, coef, rhs, PropCmp::Gt, reason);
             }
             return;
@@ -2669,9 +2644,8 @@ impl ArithSolver {
         self.simplex
             .set_strict_lower(slack, Rational64::zero(), reason_id);
         if let Some((var, coef)) = single {
-            if trace_twrites_enabled() {
-                eprintln!("[asrt] Gt n_terms={} reason={reason:?}", lhs.len());
-            }
+            tracing::debug!("[asrt] Gt n_terms={} reason={reason:?}", lhs.len());
+
             self.record_prop_bound(var, coef, rhs, PropCmp::Gt, reason);
         }
     }
@@ -2938,7 +2912,7 @@ impl ArithSolver {
         // tighten planted (reason ids recycle across pops; no pop runs
         // between the tighten and the consume here).
         static ROWPROP: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-        if *ROWPROP.get_or_init(|| crate::env::var("NIXIE_ROWPROP").as_deref() == Ok("1")) {
+        if *ROWPROP.get_or_init(|| crate::env::get("NIXIE_ROWPROP").as_deref() == Ok("1")) {
             let _ = self.simplex.bound_crossing_conflict();
             self.tighten_tableau_bounds();
         }
@@ -3241,7 +3215,7 @@ impl ArithSolver {
         if TEST_FORCE_BRANCH_CHANNEL.load(core::sync::atomic::Ordering::Relaxed) {
             return true;
         }
-        *ON.get_or_init(|| crate::env::var("NIXIE_LIA_BRANCH_LEMMA").as_deref() != Ok("0"))
+        *ON.get_or_init(|| crate::env::get("NIXIE_LIA_BRANCH_LEMMA").as_deref() != Ok("0"))
     }
 
     /// Total requests the theory will record per solver instance.  The
@@ -3458,7 +3432,7 @@ impl ArithSolver {
         // check() entry, present at the leaf – the corruption window is
         // the dive's branch-bound pushes and their re-feasibility pivots;
         // the victims include wide slacks).
-        if crate::env::var("NIXIE_LEAF_TRIPWIRE").is_ok() {
+        if crate::env::get("NIXIE_LEAF_TRIPWIRE").is_ok() {
             use core::fmt::Write as _;
             use num_rational::BigRational as BR;
             let mut broken = String::new();
@@ -3531,7 +3505,7 @@ impl ArithSolver {
                 }
             }
             if !broken.is_empty() {
-                eprintln!(
+                tracing::debug!(
                     "[leaf-tripwire] atom rows detached at the leaf:
 {broken}"
                 );
@@ -3541,11 +3515,11 @@ impl ArithSolver {
 
     fn snapshot_lia_model(&mut self, int_vars: &[VarId]) {
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_INV_TRACE").is_ok()
+        if crate::env::get("NIXIE_INV_TRACE").is_ok()
             && let Some(v) = self.simplex.debug_verify_invariant()
         {
             let bt = std::backtrace::Backtrace::force_capture();
-            eprintln!("[inv-viol] at snapshot: {v}\n{bt}");
+            tracing::debug!("[inv-viol] at snapshot: {v}\n{bt}");
         }
         self.leaf_tripwire_check("snapshot");
 

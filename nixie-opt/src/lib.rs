@@ -55,10 +55,10 @@
 //! // Solve and get optimal solution
 //! match solver.solve() {
 //!     Ok(result) => {
-//!         println!("Result: {}", result);
-//!         println!("Cost: {}", solver.cost());
+//!         tracing::info!("Result: {}", result);
+//!         tracing::info!("Cost: {}", solver.cost());
 //!     }
-//!     Err(e) => println!("Error: {}", e),
+//!     Err(e) => tracing::info!("Error: {}", e),
 //! }
 //! ```
 //!
@@ -107,6 +107,12 @@
 //! - `maxcore.cpp` - Core-guided MaxSAT
 //! - `optsmt.cpp` - Objective optimization
 //! - `opt_pareto.cpp` - Pareto optimization
+
+// A library crate writes to no standard stream (issue #56): diagnostics are
+// `tracing` events and the binary picks the subscriber, so a stray `println!`
+// can never interleave with an SMT-LIB response on stdout. Applies to this
+// target only; tests and examples print as they please.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 
 // Native builds must never silently end up on nixie-time's frozen stub clock
 // (the `nixie-time/std` feature in this crate's manifest is what selects the

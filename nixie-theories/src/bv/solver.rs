@@ -2440,7 +2440,7 @@ impl BvSolver {
     fn mul_array_default() -> bool {
         #[cfg(feature = "std")]
         {
-            matches!(std::env::var("NIXIE_BV_MUL_ARRAY"), Ok(v) if !v.is_empty() && v != "0")
+            matches!(crate::env::get("NIXIE_BV_MUL_ARRAY"), Ok(v) if !v.is_empty() && v != "0")
         }
         #[cfg(not(feature = "std"))]
         {
@@ -2468,7 +2468,7 @@ impl BvSolver {
     fn gate_sh_default() -> bool {
         #[cfg(feature = "std")]
         {
-            !matches!(std::env::var("NIXIE_BV_GATE_SH"), Ok(v) if v == "0")
+            !matches!(crate::env::get("NIXIE_BV_GATE_SH"), Ok(v) if v == "0")
         }
         #[cfg(not(feature = "std"))]
         {
@@ -2487,7 +2487,7 @@ impl BvSolver {
         {
             use std::sync::OnceLock;
             static FLAG: OnceLock<bool> = OnceLock::new();
-            *FLAG.get_or_init(|| matches!(std::env::var("NIXIE_BV_IR"), Ok(v) if v == "1"))
+            *FLAG.get_or_init(|| matches!(crate::env::get("NIXIE_BV_IR"), Ok(v) if v == "1"))
         }
         #[cfg(not(feature = "std"))]
         {
@@ -2592,12 +2592,12 @@ impl BvSolver {
         // minus allocated nodes over requests; pins = constants seeded
         // from level-0 units (the fold fixpoint's input).
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_BV_IR_STATS").is_ok() {
+        if crate::env::get("NIXIE_BV_IR_STATS").is_ok() {
             let (req, nodes) = match self.ir.as_ref() {
                 Some(ir) => (ir.requests, ir.len()),
                 None => (0, 0),
             };
-            eprintln!(
+            tracing::debug!(
                 "[ir-stats] defs={defs_len} nodes={nodes} req={req} sharing={:.1}% pins={}",
                 100.0 * (req.saturating_sub(nodes as u64)) as f64 / req.max(1) as f64,
                 seeded_pins.len()
@@ -2739,7 +2739,7 @@ impl BvSolver {
     fn const_flow_default() -> bool {
         #[cfg(feature = "std")]
         {
-            matches!(std::env::var("NIXIE_BV_CONST_FLOW"), Ok(v) if v == "1")
+            matches!(crate::env::get("NIXIE_BV_CONST_FLOW"), Ok(v) if v == "1")
         }
         #[cfg(not(feature = "std"))]
         {

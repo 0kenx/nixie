@@ -27,19 +27,23 @@ pub struct AgilityStats {
     pub max_agility: f64,
 }
 
-impl AgilityStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Agility Statistics:");
-        println!("  Current agility: {:.4}", self.current_agility);
-        println!("  Total flips: {}", self.total_flips);
-        println!("  Total assignments: {}", self.total_assignments);
-        println!("  Min agility: {:.4}", self.min_agility);
-        println!("  Max agility: {:.4}", self.max_agility);
+impl AgilityStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for AgilityStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Agility Statistics:")?;
+        writeln!(f, "  Current agility: {:.4}", self.current_agility)?;
+        writeln!(f, "  Total flips: {}", self.total_flips)?;
+        writeln!(f, "  Total assignments: {}", self.total_assignments)?;
+        writeln!(f, "  Min agility: {:.4}", self.min_agility)?;
+        writeln!(f, "  Max agility: {:.4}", self.max_agility)?;
         if self.total_assignments > 0 {
             let flip_rate = self.total_flips as f64 / self.total_assignments as f64;
-            println!("  Overall flip rate: {:.4}", flip_rate);
+            writeln!(f, "  Overall flip rate: {:.4}", flip_rate)?;
         }
+        Ok(())
     }
 }
 

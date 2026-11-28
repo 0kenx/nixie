@@ -62,7 +62,7 @@ pub(super) const THEORY_LAZY_SWITCH_AFTER: u64 = 1_000_000;
 fn focused_margin_null_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("NIXIE_FOCUSED_MARGIN_NULL").is_ok_and(|v| v == "1"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_FOCUSED_MARGIN_NULL").is_ok_and(|v| v == "1"))
 }
 
 #[cfg(not(feature = "std"))]
@@ -76,7 +76,7 @@ fn focused_fire_every() -> u64 {
     use crate::prelude::OnceLock;
     static K: OnceLock<u64> = OnceLock::new();
     *K.get_or_init(|| {
-        std::env::var("NIXIE_FOCUSED_FIRE_EVERY")
+        crate::env::get("NIXIE_FOCUSED_FIRE_EVERY")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|k| *k >= 1)
@@ -99,7 +99,7 @@ fn focused_fire_every() -> u64 {
 fn focused_adaptive_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("NIXIE_FOCUSED_ADAPTIVE").is_ok_and(|v| v == "1"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_FOCUSED_ADAPTIVE").is_ok_and(|v| v == "1"))
 }
 
 #[cfg(not(feature = "std"))]
@@ -123,7 +123,7 @@ fn focused_restart_margin() -> f64 {
     use crate::prelude::OnceLock;
     static MARGIN: OnceLock<f64> = OnceLock::new();
     *MARGIN.get_or_init(|| {
-        std::env::var("NIXIE_FOCUSED_MARGIN")
+        crate::env::get("NIXIE_FOCUSED_MARGIN")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|m| *m >= 1.0)
@@ -157,7 +157,7 @@ pub(super) fn inproc_round_trace_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::env::var("NIXIE_INPROC_TRACE")
+        crate::env::get("NIXIE_INPROC_TRACE")
             .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
     })
 }
@@ -177,10 +177,10 @@ pub(super) fn inproc_sched_enabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        if std::env::var("NIXIE_INPROC_SCHED_NULL").is_ok_and(|v| !v.is_empty() && v != "0") {
+        if crate::env::get("NIXIE_INPROC_SCHED_NULL").is_ok_and(|v| !v.is_empty() && v != "0") {
             return true;
         }
-        !std::env::var("NIXIE_INPROC_SCHED")
+        !crate::env::get("NIXIE_INPROC_SCHED")
             .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
     })
 }
@@ -203,7 +203,7 @@ pub(super) fn inproc_sched_null() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_INPROC_SCHED_NULL")
+        crate::env::get("NIXIE_INPROC_SCHED_NULL")
             .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
     })
 }
@@ -226,7 +226,7 @@ pub(super) fn vivify_thresh_disabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        !std::env::var("NIXIE_INPROC_VIVSKIP")
+        !crate::env::get("NIXIE_INPROC_VIVSKIP")
             .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     })
 }
@@ -1439,7 +1439,7 @@ impl Solver {
         let pct =
             |flag: &'static crate::prelude::OnceLock<usize>, name: &str, default: usize| -> usize {
                 *flag.get_or_init(|| {
-                    crate::env::var(name)
+                    crate::env::get(name)
                         .ok()
                         .and_then(|v| v.parse::<usize>().ok())
                         .filter(|p| *p <= 100)
@@ -2105,7 +2105,7 @@ impl Solver {
                     + self.stats.substitutions
                     + self.stats.deleted_clauses
                     - work0;
-                eprintln!(
+                tracing::debug!(
                     "inproc_round: conflicts={cf0} props_in_round={props_in_round} \
                      window={true_window} budget_w={} viv={}/{} sub_ck={} tr={} \
                      orig={}->{} learned={}->{} yield={work_yield} db={} \
@@ -2192,9 +2192,8 @@ impl Solver {
             }
             self.did_equiv_subst = true;
             #[cfg(feature = "std")]
-            if super::learn::inproc_round_trace_enabled() {
-                eprintln!("els_one_shot: firing at conflicts={}", self.stats.conflicts);
-            }
+            tracing::debug!("els_one_shot: firing at conflicts={}", self.stats.conflicts);
+
             if self.config.enable_equiv_substitution {
                 // Same theory-safety gate as the `inprocess()` ELS call: with
                 // a real theory attached the round only runs under freeze-set
@@ -2865,14 +2864,13 @@ impl Solver {
         }
         let viv_sub = self.stats.subsumed_removed.saturating_sub(start_subsumed);
         let viv_short = ok_count.saturating_sub(viv_sub);
-        if crate::vivify_trace_enabled() {
-            eprintln!(
-                "[vivify] cands={} props={} otf_subsumed={}",
-                snapshot.len(),
-                self.stats.propagations.saturating_sub(start_props),
-                self.stats.subsumed_removed.saturating_sub(start_subsumed),
-            );
-        }
+        tracing::debug!(
+            "[vivify] cands={} props={} otf_subsumed={}",
+            snapshot.len(),
+            self.stats.propagations.saturating_sub(start_props),
+            self.stats.subsumed_removed.saturating_sub(start_subsumed),
+        );
+
         // Charge this round's propagation to the inprocessing counter
         // (the budget above already measures the same delta).  Search
         // BCP keeps `propagations` so cross-solver props/conflict

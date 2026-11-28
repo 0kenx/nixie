@@ -430,7 +430,7 @@ mod tests {
 
         let result = solver.solve();
         if let Err(ref e) = result {
-            eprintln!("MaxHS error: {:?}", e);
+            tracing::debug!("MaxHS error: {:?}", e);
         }
         assert!(result.is_ok(), "Solve failed: {:?}", result);
 

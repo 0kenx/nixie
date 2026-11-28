@@ -1,20 +1,22 @@
-//! Process-start-cached instrumentation env probes for hot-path gating.
+//! Process-start-cached switches that gate behaviour (not diagnostics).
 //!
-//! The debug probes (`NIXIE_*_TRACE`, …) are `#[cfg(feature = "std")]`
-//! eprintln's gated on an env check.  When that check is a raw
-//! `std::env::var` at a per-propagation / per-decision / per-bump call
-//! site, the *unarmed* common case pays a full `getenv` walk every time:
-//! measured 2026-09-15 on `s38584.cnf` (16 s solve), the round-13 probe
-//! set issued **~108 M `getenv` calls** (`NIXIE_CSR_MUT_TRACE` 66 M,
-//! `NIXIE_HEAD_TRACE` 30 M, `NIXIE_PICK_TRACE` 7.4 M, …) – ~2/3 of the
-//! whole run's cycles (perf: `getenv` 50%, `strncmp` 14%), a ~3× geomean
-//! solving-cost regression on the SATCOMP 2025 30-instance sample.
+//! History. The `NIXIE_*_TRACE` probes used to be `eprintln!`s gated on a
+//! raw `std::env::var` at per-propagation / per-decision / per-bump call
+//! sites, and the *unarmed* common case paid a full `getenv` walk every
+//! time: measured 2026-09-15 on `s38584.cnf` (16 s solve), the round-13
+//! probe set issued **~108 M `getenv` calls** – ~2/3 of the whole run's
+//! cycles (perf: `getenv` 50%, `strncmp` 14%), a ~3× geomean solving-cost
+//! regression on the SATCOMP 2025 30-instance sample. Two changes since:
 //!
-//! Every accessor here reads its env var exactly once per process (the
-//! documented intent of `mut_trace`: "the env is read once into a
-//! `OnceLock`").  No test toggles these variables mid-process (verified:
-//! no test references them), so caching cannot change observable
-//! behaviour beyond the cost.
+//! * the diagnostics are `tracing` events now (issue #56) – the subscriber's
+//!   level is the switch, and no `NIXIE_*_TRACE` variable is read at all;
+//! * every remaining read goes through `nixie_core::env`'s process-start
+//!   snapshot (issue #55), so even an uncached lookup is a hash probe.
+//!
+//! What is left here are switches that *change what the solver does*
+//! (an A/B arm, a schedule), cached once per process. No test toggles them
+//! mid-process (verified: no test references them), so caching cannot change
+//! observable behaviour beyond the cost. `docs/ENVIRONMENT.md` lists them.
 
 #![cfg(feature = "std")]
 #![cfg_attr(not(test), allow(unused))]
@@ -26,7 +28,7 @@ macro_rules! env_flag_fn {
         $(#[$meta])*
         pub(crate) fn $name() -> bool {
             static FLAG: OnceLock<bool> = OnceLock::new();
-            *FLAG.get_or_init(|| std::env::var($env).is_ok())
+            *FLAG.get_or_init(|| crate::env::get($env).is_ok())
         }
     };
 }
@@ -37,36 +39,10 @@ env_flag_fn!(
     "NIXIE_PICK_TRACE"
 );
 env_flag_fn!(
-    /// `NIXIE_HEAD_TRACE` – propagation-queue dequeue per literal.
-    head_trace,
-    "NIXIE_HEAD_TRACE"
-);
-env_flag_fn!(
-    /// `NIXIE_ENQ_TRACE` – propagation-queue enqueue per literal.
-    enq_trace,
-    "NIXIE_ENQ_TRACE"
-);
-env_flag_fn!(
-    /// `NIXIE_BUMP_TRACE` – VMTF bump per bump.
-    bump_trace,
-    "NIXIE_BUMP_TRACE"
-);
-env_flag_fn!(
-    /// `NIXIE_BT_TRACE` – backtracks.
-    bt_trace,
-    "NIXIE_BT_TRACE"
-);
-env_flag_fn!(
     /// `NIXIE_AWALK_TRACE` – conflict-analysis walks (per conflict and
     /// per minimization candidate).
     awalk_trace,
     "NIXIE_AWALK_TRACE"
-);
-env_flag_fn!(
-    /// `NIXIE_CONFLICT_TRACE` – BCP-kernel conflict events (per conflict;
-    /// the env walk dominated long runs before caching – see module doc).
-    conflict_trace,
-    "NIXIE_CONFLICT_TRACE"
 );
 // Gated to the same configuration as its only caller (the decision-point
 // diagnostic in `solver/search_ext.rs`, `#[cfg(all(feature = "std",
@@ -90,7 +66,7 @@ env_flag_fn!(
 pub(crate) fn db_digest_step() -> Option<u64> {
     static FLAG: OnceLock<Option<u64>> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_DB_DIGEST")
+        crate::env::get("NIXIE_DB_DIGEST")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
     })
@@ -100,7 +76,7 @@ pub(crate) fn db_digest_step() -> Option<u64> {
 pub(crate) fn cwrite_target() -> Option<u32> {
     static FLAG: OnceLock<Option<u32>> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_CWRITE")
+        crate::env::get("NIXIE_CWRITE")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
     })

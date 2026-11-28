@@ -155,9 +155,9 @@ pub struct ReplayStats {
 ///     .expect("replay failed");
 ///
 /// match result {
-///     VerificationResult::Valid => println!("Proof is valid"),
-///     VerificationResult::Invalid(reason) => eprintln!("Invalid: {}", reason),
-///     VerificationResult::Incomplete => println!("Proof is incomplete"),
+///     VerificationResult::Valid => tracing::info!("Proof is valid"),
+///     VerificationResult::Invalid(reason) => tracing::debug!("Invalid: {}", reason),
+///     VerificationResult::Incomplete => tracing::info!("Proof is incomplete"),
 /// }
 /// ```
 pub struct ProofReplayer {

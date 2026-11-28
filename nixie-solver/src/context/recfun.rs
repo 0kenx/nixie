@@ -344,16 +344,16 @@ impl Context {
             self.solver.push();
             self.recfun.pending_pop = true;
             for &inst in &unfolding.instances {
-                if crate::env::var("NIXIE_RECFUN_TRACE").is_ok() {
+                if crate::env::get("NIXIE_RECFUN_TRACE").is_ok() {
                     let pr = nixie_core::smtlib::Printer::new(&self.terms);
-                    eprintln!("[recfun-inst] {}", pr.print_term(inst));
+                    tracing::debug!("[recfun-inst] {}", pr.print_term(inst));
                 }
                 self.solver.assert(inst, &mut self.terms);
             }
-            let dbg = crate::env::var("NIXIE_RECFUN_TRACE").is_ok();
+            let dbg = crate::env::get("NIXIE_RECFUN_TRACE").is_ok();
             let round_result = self.check_round(&assumptions);
             if dbg {
-                eprintln!(
+                tracing::debug!(
                     "[recfun] round={_round} fuel={fuel} budget={budget} instances={} boundary={} truncated={} -> {round_result:?}",
                     unfolding.instances.len(),
                     unfolding.boundary.len(),
@@ -384,7 +384,7 @@ impl Context {
                             }
                             Certification::Inconclusive => "Inconclusive".to_string(),
                         };
-                        eprintln!("[recfun] cert={desc}");
+                        tracing::debug!("[recfun] cert={desc}");
                         if let Some(m) = self.solver.model() {
                             let pr = nixie_core::smtlib::Printer::new(&self.terms);
                             let entries: Vec<String> = self
@@ -396,7 +396,7 @@ impl Context {
                                     })
                                 })
                                 .collect();
-                            eprintln!("[recfun] model: {}", entries.join(", "));
+                            tracing::debug!("[recfun] model: {}", entries.join(", "));
                         }
                     }
                     match cert {

@@ -120,10 +120,10 @@ impl Solver {
         }
         let min_candidates = crate::gate_subsume_min_candidates();
         #[cfg(feature = "std")]
-        if super::learn::inproc_round_trace_enabled() {
+        if tracing::enabled!(tracing::Level::DEBUG) {
             // The pre-count stops at the floor, so a displayed count equal
             // to the floor means "floor or more".
-            eprintln!("gate_subsume: ncandidates>={ncandidates} floor={min_candidates}");
+            tracing::debug!("gate_subsume: ncandidates>={ncandidates} floor={min_candidates}");
         }
         if ncandidates < min_candidates {
             return 0;

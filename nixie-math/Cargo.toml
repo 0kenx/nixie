@@ -13,6 +13,8 @@ autotests = false
 [dependencies]
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true }
+# Diagnostics are `tracing` events (issue #56); the binary picks the subscriber.
+tracing = { workspace = true, default-features = false }
 num-rational = { workspace = true, default-features = false, features = ["num-bigint"] }
 num-bigint = { workspace = true, default-features = false }
 num-traits = { workspace = true, default-features = false }
@@ -31,6 +33,7 @@ libm.workspace = true
 default = ["std"]
 std = [
     "nixie-time/std",
+    "tracing/std",
     "num-rational/std",
     "num-bigint/std",
     "num-traits/std",

@@ -82,17 +82,21 @@ pub struct ExchangeStats {
     pub buffer_size: usize,
 }
 
-impl ExchangeStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Clause Exchange Statistics:");
-        println!("  Exported: {}", self.clauses_exported);
-        println!("  Imported: {}", self.clauses_imported);
-        println!("  Rejected:");
-        println!("    Duplicates: {}", self.duplicates_rejected);
-        println!("    Too large:  {}", self.size_rejected);
-        println!("    Low quality: {}", self.quality_rejected);
-        println!("  Buffer size: {}", self.buffer_size);
+impl ExchangeStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for ExchangeStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Clause Exchange Statistics:")?;
+        writeln!(f, "  Exported: {}", self.clauses_exported)?;
+        writeln!(f, "  Imported: {}", self.clauses_imported)?;
+        writeln!(f, "  Rejected:")?;
+        writeln!(f, "    Duplicates: {}", self.duplicates_rejected)?;
+        writeln!(f, "    Too large:  {}", self.size_rejected)?;
+        writeln!(f, "    Low quality: {}", self.quality_rejected)?;
+        writeln!(f, "  Buffer size: {}", self.buffer_size)?;
+        Ok(())
     }
 }
 

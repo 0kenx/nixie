@@ -569,13 +569,13 @@ impl CsrWatchLists {
         let active = (p_len as usize) + (o_len as usize) == scanned_len;
         if !active && !self.warned_precondition {
             self.warned_precondition = true;
-            eprintln!(
+            tracing::debug!(
                 "[csr-shadow] scan precondition violated at literal code {code}: \
                  combined {} vs scanned {scanned_len} – mirror suspended for this scan",
                 (p_len as u64) + (o_len as u64)
             );
             #[cfg(feature = "std")]
-            eprintln!(
+            tracing::debug!(
                 "[csr-shadow] backtrace:\n{}",
                 std::backtrace::Backtrace::force_capture()
             );
@@ -1226,7 +1226,7 @@ impl WatchLists {
                         .chain(extra.iter())
                         .zip(list.iter())
                         .position(|(a, b)| a != b);
-                    eprintln!(
+                    tracing::debug!(
                         "[csr-shadow] drift literal {lit:?}: csr len {} vs list len {} (first divergence at {first_div:?})",
                         prim.len() + extra.len(),
                         list.len(),
@@ -1395,7 +1395,7 @@ impl WatchLists {
             let _ = writeln!(out);
         }
         let _ = std::fs::write(path, out);
-        eprintln!("[watch-dump] {path}: {total} entries");
+        tracing::debug!("[watch-dump] {path}: {total} entries");
     }
 
     /// Test scaffolding: overwrite the last entry's blocker in BOTH
@@ -1421,7 +1421,7 @@ impl WatchLists {
             let _ = writeln!(out);
         }
         let _ = std::fs::write(path, out);
-        eprintln!("[watch-dump-post] {path}: {total} entries");
+        tracing::debug!("[watch-dump-post] {path}: {total} entries");
     }
     // Compiled where its only user is (`solver::propagate::work_tests`):
     // under `cfg(test)` alone it was dead code in a test build without
@@ -1570,7 +1570,7 @@ impl WatchLists {
             if span != list {
                 bad += 1;
                 if bad <= 4 {
-                    eprintln!(
+                    tracing::debug!(
                         "[csr-shadow] literal {lit:?}: csr len {} vs list len {} (first divergence at {:?})",
                         span.len(),
                         list.len(),
@@ -2006,7 +2006,7 @@ pub fn csr_scan_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_CSR_SCAN")
+            crate::env::get("NIXIE_CSR_SCAN")
                 .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         })
     }
@@ -2026,24 +2026,9 @@ pub fn csr_read_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_CSR_READ")
+            crate::env::get("NIXIE_CSR_READ")
                 .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         })
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
-
-/// `NIXIE_CSR_CHARGE_TRACE=1`: log every session tick charge (the
-/// commit-B divergence probe – see the CSR study's commit-B sections).
-pub fn csr_charge_trace_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| std::env::var("NIXIE_CSR_CHARGE_TRACE").is_ok())
     }
     #[cfg(not(feature = "std"))]
     {
@@ -2062,7 +2047,7 @@ pub fn csr_shadow_enabled() -> bool {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_CSR_SHADOW")
+            crate::env::get("NIXIE_CSR_SHADOW")
                 .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         })
     }
@@ -2093,7 +2078,7 @@ pub fn csr_b_enabled() -> bool {
         // stays landed at zero default cost; `NIXIE_CSR_B=1` opts into
         // the CSR-primary world (all its driver optimizations intact).
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_CSR_B").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            crate::env::get("NIXIE_CSR_B").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         })
     }
     #[cfg(not(feature = "std"))]

@@ -1735,8 +1735,8 @@ pub(crate) fn has_boolean_structure(assertions: &[TermId], manager: &TermManager
 /// triage that found the disjunction-dropping gap.
 macro_rules! nl_trace {
     ($($arg:tt)*) => {
-        if cfg!(feature = "std") && std::env::var("NIXIE_NIA_TRACE").is_ok() {
-            eprintln!("[nia] {}", format!($($arg)*));
+        if cfg!(feature = "std") && crate::env::get("NIXIE_NIA_TRACE").is_ok() {
+            tracing::debug!("[nia] {}", format!($($arg)*));
         }
     };
 }
@@ -1811,8 +1811,8 @@ pub fn dispatch_nia_constraints(
     // conflicts, but a spiralling search can still mis-assign level-0 units
     // through learnt clauses (observed on VeryMax SAT goals), hence opt-in.
     #[cfg(feature = "std")]
-    if std::env::var("NIXIE_NIA_CDCL").is_ok()
-        && std::env::var("NIXIE_NIA_CDCL")
+    if crate::env::get("NIXIE_NIA_CDCL").is_ok()
+        && crate::env::get("NIXIE_NIA_CDCL")
             .map(|v| v != "0")
             .unwrap_or(false)
         && let Some(r) = crate::nia_cdcl::cdcl_nia_search(&working, assertions, manager)
@@ -1957,7 +1957,7 @@ pub fn dispatch_nia_constraints(
     // goals, so it runs by default only under a size ceiling; `NIXIE_NIA_CNF`
     // forces it on for any size.
     let cnf_enabled = n_symbols <= CNF_MAX_DEFAULT_SYMBOLS
-        || (cfg!(feature = "std") && std::env::var("NIXIE_NIA_CNF").is_ok());
+        || (cfg!(feature = "std") && crate::env::get("NIXIE_NIA_CNF").is_ok());
     if has_boolean_structure(&working, manager) && cnf_enabled {
         nl_trace!("cnf dispatch: boolean-structured goal ({n_symbols} symbols)");
         return cnf_nia_dispatch(
@@ -2244,12 +2244,16 @@ fn cnf_nia_dispatch(
 
     let unsat_is_trustworthy = !has_unsupported_ops && !has_real_symbols && !has_array_stores;
     let verdict = nia.solve();
-    if cfg!(feature = "std") && std::env::var("NIXIE_NIA_TRACE").is_ok() {
+    if cfg!(feature = "std") && crate::env::get("NIXIE_NIA_TRACE").is_ok() {
         let s = nia.nlsat().stats();
         let ns = nia.stats();
-        eprintln!(
+        tracing::debug!(
             "[nia] cnf dispatch: solve -> {verdict:?} (decisions={} conflicts={} theory_conflicts={} | bb nodes={} depth={})",
-            s.decisions, s.conflicts, s.theory_conflicts, ns.nodes_explored, ns.max_depth_reached
+            s.decisions,
+            s.conflicts,
+            s.theory_conflicts,
+            ns.nodes_explored,
+            ns.max_depth_reached
         );
     }
     match verdict {

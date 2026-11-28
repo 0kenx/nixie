@@ -107,6 +107,11 @@
 //! let sum = a.add(&b, RoundingMode::RoundNearest);
 //! ```
 
+// A library crate writes to no standard stream (issue #56): diagnostics are
+// `tracing` events and the binary picks the subscriber, so a stray `println!`
+// can never interleave with an SMT-LIB response on stdout. Applies to this
+// target only; tests and examples print as they please.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(not(feature = "std"), no_std)]
 #![warn(missing_docs)]
 

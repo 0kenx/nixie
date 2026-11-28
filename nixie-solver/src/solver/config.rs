@@ -186,7 +186,7 @@ impl Solver {
                 // marks → identical to LRA), NIRA keeps Int variables exact.
                 ArithSolver::mixed()
             };
-            #[cfg(feature = "tracing")]
+            #[cfg(feature = "std")]
             tracing::info!(
                 "NLSAT solver engaged for {logic} (nonlinear, integer={})",
                 spec.integer

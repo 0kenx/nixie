@@ -28,16 +28,20 @@ pub struct MaintenanceStats {
     pub operations: usize,
 }
 
-impl MaintenanceStats {
-    /// Display maintenance statistics
-    pub fn display(&self) {
-        println!("Clause Maintenance Statistics:");
-        println!("  Operations: {}", self.operations);
-        println!("  Duplicates removed: {}", self.duplicates_removed);
-        println!("  Tautologies removed: {}", self.tautologies_removed);
-        println!("  Clauses strengthened: {}", self.clauses_strengthened);
-        println!("  Tier promotions: {}", self.tier_promotions);
-        println!("  Tier demotions: {}", self.tier_demotions);
+impl MaintenanceStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for MaintenanceStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Clause Maintenance Statistics:")?;
+        writeln!(f, "  Operations: {}", self.operations)?;
+        writeln!(f, "  Duplicates removed: {}", self.duplicates_removed)?;
+        writeln!(f, "  Tautologies removed: {}", self.tautologies_removed)?;
+        writeln!(f, "  Clauses strengthened: {}", self.clauses_strengthened)?;
+        writeln!(f, "  Tier promotions: {}", self.tier_promotions)?;
+        writeln!(f, "  Tier demotions: {}", self.tier_demotions)?;
+        Ok(())
     }
 }
 

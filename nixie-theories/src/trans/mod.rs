@@ -1990,7 +1990,7 @@ mod d15_probe {
         prob.add_constraint(xv, Rational64::new(33, 10), Cmp::Le, 0.15);
         let _ = (lo32, hi33);
         let out = solve_conjunction(&mut prob, &TransOptions::default());
-        eprintln!("[d15] {out:?}");
+        tracing::debug!("[d15] {out:?}");
         assert!(matches!(out, TransOutcome::DeltaSat { .. }), "got {out:?}");
     }
 }

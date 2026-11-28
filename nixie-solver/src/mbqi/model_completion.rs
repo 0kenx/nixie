@@ -1104,19 +1104,19 @@ impl ModelCompleter {
             }
             let returned = structure.clone();
             self.structure = Some(structure);
-            if crate::env::var_os("NIXIE_DEBUG_MERGE").is_some() {
+            if crate::env::get_os("NIXIE_DEBUG_MERGE").is_some() {
                 let printer = nixie_core::smtlib::Printer::new(manager);
-                eprintln!(
+                tracing::debug!(
                     "[merge] --- final structure (version {}) ---",
                     returned.version
                 );
                 for (sort, domain) in &returned.table_domains {
                     let elems: Vec<String> =
                         domain.iter().map(|&t| printer.print_term(t)).collect();
-                    eprintln!("[merge] domain({:?}): {}", sort, elems.join(", "));
+                    tracing::debug!("[merge] domain({:?}): {}", sort, elems.join(", "));
                 }
                 for (func, interp) in returned.function_interps.iter().take(12) {
-                    eprintln!(
+                    tracing::debug!(
                         "[merge] fn {} ({} entries):",
                         func.into_inner().get(),
                         interp.entries.len()
@@ -1124,7 +1124,7 @@ impl ModelCompleter {
                     for e in interp.entries.iter().take(40) {
                         let args: Vec<String> =
                             e.args.iter().map(|&a| printer.print_term(a)).collect();
-                        eprintln!(
+                        tracing::debug!(
                             "[merge]   ({}) -> {}",
                             args.join(", "),
                             printer.print_term(e.result)
@@ -1274,8 +1274,8 @@ impl ModelCompleter {
                 }
                 assignments.insert(term, value);
             }
-            if crate::env::var_os("NIXIE_DEBUG_MERGE").is_some() {
-                eprintln!(
+            if crate::env::get_os("NIXIE_DEBUG_MERGE").is_some() {
+                tracing::debug!(
                     "[merge] kept {} harvest {} dropped-elem-assigns {} elements {}",
                     structure.assignments.len(),
                     harvest.assignments.len(),

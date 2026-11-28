@@ -1660,7 +1660,7 @@ impl Solver {
         }
         if Self::bv_defer_blast_enabled()
             && self.all_assertions_bv_fragment
-            && Self::bv_dispatch_unified()
+            && self.bv_dispatch_unified()
             && !self.has_bv_wide_mul
             && Self::bv_unify_enabled()
             && self.context_stack.is_empty()

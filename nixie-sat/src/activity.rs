@@ -26,14 +26,18 @@ pub struct ActivityStats {
     pub current_increment: f64,
 }
 
-impl ActivityStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Activity Manager Statistics:");
-        println!("  Total bumps: {}", self.total_bumps);
-        println!("  Total decays: {}", self.total_decays);
-        println!("  Rescales: {}", self.rescales);
-        println!("  Current increment: {:.2e}", self.current_increment);
+impl ActivityStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for ActivityStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Activity Manager Statistics:")?;
+        writeln!(f, "  Total bumps: {}", self.total_bumps)?;
+        writeln!(f, "  Total decays: {}", self.total_decays)?;
+        writeln!(f, "  Rescales: {}", self.rescales)?;
+        writeln!(f, "  Current increment: {:.2e}", self.current_increment)?;
+        Ok(())
     }
 }
 

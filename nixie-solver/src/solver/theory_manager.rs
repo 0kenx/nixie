@@ -18,21 +18,6 @@ use super::types::{
 };
 use registry::TheoryRegistry;
 
-/// Whether theory-conflict tracing is enabled (`NIXIE_TRACE_DECISIONS`, shared
-/// with the SAT-side decision/conflict tracer). Read once and cached. Used by
-/// `diff_primary_check` to tag each DL (difference-logic) conflict so the
-/// SAT-side `nixie-conflict` lines (which report the detection *point* but not
-/// the theory) can be attributed to a theory.
-#[cfg(feature = "std")]
-fn theory_trace_enabled() -> bool {
-    use std::sync::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_TRACE_DECISIONS")
-            .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
-    })
-}
-
 /// `NIXIE_NO_RESTART_RESYNC` – opts out of the restart theory rebuild
 /// (`TheoryManager::on_backtrack`'s root-level `resync_theory_state`; an A/B
 /// and emergency switch). Read once per process: the probe site is every
@@ -46,7 +31,7 @@ fn theory_trace_enabled() -> bool {
 fn aprop_census_enabled() -> bool {
     use std::sync::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("NIXIE_APROP_CENSUS").is_ok())
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_APROP_CENSUS").is_ok())
 }
 
 /// Census event counters (see `aprop_census_enabled`): where the
@@ -64,7 +49,7 @@ fn aprop_tick(event: usize) {
         let mut c = c.borrow_mut();
         c[event] += 1;
         if c[event].is_multiple_of(2000) {
-            eprintln!(
+            tracing::debug!(
                 "[aprop-tick] final_checks={} arith_feasible={} arith_conflicts={} assert_bound_conflicts={}",
                 c[0], c[1], c[2], c[3]
             );
@@ -81,7 +66,7 @@ fn aprop_tick(event: usize) {
 fn aprop_row_enabled() -> bool {
     use std::sync::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("NIXIE_APROP_ROW").is_ok_and(|v| v == "1"))
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_APROP_ROW").is_ok_and(|v| v == "1"))
 }
 
 /// `NIXIE_APROP_ROW_VERIFY=1` – re-prove every row-driven propagation with
@@ -98,7 +83,7 @@ fn aprop_row_verify_level() -> u8 {
     use std::sync::OnceLock;
     static FLAG: OnceLock<u8> = OnceLock::new();
     *FLAG.get_or_init(
-        || match std::env::var("NIXIE_APROP_ROW_VERIFY").as_deref() {
+        || match crate::env::get("NIXIE_APROP_ROW_VERIFY").as_deref() {
             Ok("3") => 3,
             Ok("2") => 2,
             Ok("1") | Ok("on") | Ok("true") => 1,
@@ -115,7 +100,7 @@ fn theory_conflict_dump_limit() -> Option<u32> {
     use std::sync::OnceLock;
     static FLAG: OnceLock<Option<u32>> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        std::env::var("NIXIE_THEORY_CONFLICT_DUMP")
+        crate::env::get("NIXIE_THEORY_CONFLICT_DUMP")
             .ok()
             .and_then(|v| v.parse().ok())
     })
@@ -138,7 +123,7 @@ fn aprop_row_note_stale(stale: &TermId) {
     N.with(|n| {
         n.set(n.get() + 1);
         if n.get() == 1 || n.get().is_multiple_of(1000) {
-            eprintln!(
+            tracing::debug!(
                 "[aprop-row] stale antecedent dropped (count {}), e.g. {stale:?}",
                 n.get()
             );
@@ -149,7 +134,7 @@ fn aprop_row_note_stale(stale: &TermId) {
 fn restart_resync_disabled() -> bool {
     use crate::prelude::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::var("NIXIE_NO_RESTART_RESYNC").is_ok())
+    *FLAG.get_or_init(|| crate::env::get("NIXIE_NO_RESTART_RESYNC").is_ok())
 }
 
 /// Incremental arithmetic bound-propagation mode, set from `NIXIE_BOUND_PROP`
@@ -172,7 +157,7 @@ pub(crate) fn arith_bound_prop_mode() -> BoundPropMode {
     use std::sync::OnceLock;
     static FLAG: OnceLock<BoundPropMode> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        match std::env::var("NIXIE_BOUND_PROP") {
+        match crate::env::get("NIXIE_BOUND_PROP") {
             Ok(v)
                 if v.eq_ignore_ascii_case("off") || v == "0" || v.eq_ignore_ascii_case("false") =>
             {
@@ -2685,7 +2670,7 @@ impl<'a> TheoryManager<'a> {
                 // invalid - dump the clause shape and drop it.
                 static APROP_VERIFY: crate::prelude::OnceLock<bool> =
                     crate::prelude::OnceLock::new();
-                if *APROP_VERIFY.get_or_init(|| crate::env::var_os("NIXIE_APROP_VERIFY").is_some())
+                if *APROP_VERIFY.get_or_init(|| crate::env::get_os("NIXIE_APROP_VERIFY").is_some())
                 {
                     let valid = self.theories.arith().prop_verify_probe(
                         &parsed.terms,
@@ -2766,14 +2751,14 @@ impl<'a> TheoryManager<'a> {
                             })
                             .collect::<Vec<_>>()
                             .join(" ");
-                        eprintln!(
+                        tracing::debug!(
                             "[aprop-INVALID] atom={var:?} truth={truth} less={less} strict={strict} c={} {terms_s} <= reasons: {rs} :: {store_s}",
                             parsed.constant,
                         );
                         // Per-term value trace: which bound the derivation
                         // read (side, value, reason ids) per term.
                         let trace = self.theories.arith().debug_derive_trace(&parsed.terms);
-                        eprintln!("[aprop-TRACE] {trace}");
+                        tracing::debug!("[aprop-TRACE] {trace}");
                         // VERIFY=2: reconstruct the clause as SMT-LIB and
                         // write it for external checking (reasons true,
                         // forced literal negated - a `sat` from the checker
@@ -2783,7 +2768,7 @@ impl<'a> TheoryManager<'a> {
                         static CLAUSE_N: core::sync::atomic::AtomicU32 =
                             core::sync::atomic::AtomicU32::new(0);
                         #[cfg(feature = "std")]
-                        if crate::env::var("NIXIE_APROP_VERIFY").as_deref() == Ok("2") {
+                        if crate::env::get("NIXIE_APROP_VERIFY").as_deref() == Ok("2") {
                             let n = CLAUSE_N.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                             if n < 500 {
                                 let atom_t = parsed.reason_term;
@@ -3009,9 +2994,8 @@ impl<'a> TheoryManager<'a> {
             feed_dl_atom_inc(&mut *self.theories.diff(), &dla, is_positive, origin)
         {
             #[cfg(feature = "std")]
-            if theory_trace_enabled() {
-                eprintln!("nixie-tconf\tdiff");
-            }
+            tracing::debug!("nixie-tconf\tdiff");
+
             return DlPrimaryResult::Conflict(self.conflict_from_terms(&cycle_terms));
         }
         DlPrimaryResult::Consistent
@@ -3148,9 +3132,8 @@ impl<'a> TheoryManager<'a> {
             match outcome {
                 Some(DlAssert::Conflict(reason)) => {
                     #[cfg(feature = "std")]
-                    if theory_trace_enabled() {
-                        eprintln!("nixie-tconf\tdiff-dense");
-                    }
+                    tracing::debug!("nixie-tconf\tdiff-dense");
+
                     return match self.dense_reason_to_conflict(&reason) {
                         Some(c) => DlPrimaryResult::Conflict(c),
                         // A reason atom without a matching live assignment
@@ -3344,7 +3327,7 @@ impl<'a> TheoryManager<'a> {
                 }
             }
             let atoms = self.var_to_parsed_arith.len();
-            eprintln!(
+            tracing::debug!(
                 "[aprop-census] check={} atoms={atoms} forms={} basic_live={} derivable={} forced={} same={same} opposite={opposite} unassigned={unassigned} fixed_terms={} fixed_pairs={}",
                 N.get(),
                 census.forms,
@@ -3467,7 +3450,7 @@ impl<'a> TheoryManager<'a> {
                 // Oracle (see `ArithSolver::verify_implied`): an unjustified
                 // propagation is dropped and reported, never learned.
                 if verify && !self.theories.arith().verify_implied(imp) {
-                    eprintln!(
+                    tracing::debug!(
                         "[aprop-row-verify] UNJUSTIFIED propagation {lit:?} for reason {:?} \
                          (form pol={} le_side={}, {} antecedents)",
                         imp.reason,
@@ -3495,7 +3478,7 @@ impl<'a> TheoryManager<'a> {
         static CLAUSE_N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
         let limit = *LIMIT.get_or_init(|| {
-            std::env::var("NIXIE_APROP_ROW_DUMP_N")
+            crate::env::get("NIXIE_APROP_ROW_DUMP_N")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(500)
@@ -5256,8 +5239,8 @@ impl TheoryCallback for TheoryManager<'_> {
         for &lit in clause {
             let Some(&term) = self.var_to_term.get(lit.var().index()) else {
                 #[cfg(feature = "std")]
-                if std::env::var("NIXIE_CERT_DEBUG").is_ok() {
-                    eprintln!(
+                if crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
+                    tracing::debug!(
                         "[lemma-poison] unassigned var {} in clause of {} literals",
                         lit.var().index(),
                         clause.len()
@@ -5294,8 +5277,8 @@ impl TheoryCallback for TheoryManager<'_> {
             });
             if !atom_ok {
                 #[cfg(feature = "std")]
-                if std::env::var("NIXIE_CERT_DEBUG").is_ok() {
-                    eprintln!(
+                if crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
+                    tracing::debug!(
                         "[lemma-poison] literal {} maps to non-recordable atom {:?}",
                         lit.to_dimacs(),
                         self.manager.get(term).map(|t| &t.kind)

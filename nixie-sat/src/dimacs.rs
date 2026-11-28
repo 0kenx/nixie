@@ -353,9 +353,10 @@ impl DimacsParser {
         // Verify we read the expected number of clauses
         #[cfg(feature = "analyze-debug")]
         if self.num_clauses > 0 && _clauses_read != self.num_clauses {
-            eprintln!(
+            tracing::debug!(
                 "Warning: Expected {} clauses but read {}",
-                self.num_clauses, _clauses_read
+                self.num_clauses,
+                _clauses_read
             );
         }
 

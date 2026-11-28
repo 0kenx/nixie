@@ -308,16 +308,19 @@ impl ClauseDatabaseStats {
             self.total_lbd as f64 / self.lbd_count as f64
         }
     }
-
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Clause Database Statistics:");
-        println!("  Tier distribution:");
-        println!("    Core:  {}", self.tier_counts[0]);
-        println!("    Mid:   {}", self.tier_counts[1]);
-        println!("    Local: {}", self.tier_counts[2]);
-        println!("  Average LBD: {:.2}", self.avg_lbd());
-        println!("  Size distribution:");
+}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for ClauseDatabaseStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Clause Database Statistics:")?;
+        writeln!(f, "  Tier distribution:")?;
+        writeln!(f, "    Core:  {}", self.tier_counts[0])?;
+        writeln!(f, "    Mid:   {}", self.tier_counts[1])?;
+        writeln!(f, "    Local: {}", self.tier_counts[2])?;
+        writeln!(f, "  Average LBD: {:.2}", self.avg_lbd())?;
+        writeln!(f, "  Size distribution:")?;
         for (i, &count) in self.size_distribution.iter().enumerate() {
             if count > 0 {
                 let size = if i < 9 {
@@ -325,13 +328,15 @@ impl ClauseDatabaseStats {
                 } else {
                     "10+".to_string()
                 };
-                println!("    {} literals: {}", size, count);
+                writeln!(f, "    {} literals: {}", size, count)?;
             }
         }
-        println!(
+        writeln!(
+            f,
             "  Promotions: {}, Demotions: {}",
             self.promotions, self.demotions
-        );
+        )?;
+        Ok(())
     }
 }
 
@@ -1172,7 +1177,7 @@ mod size_check {
     #[test]
     fn clause_size() {
         let s = std::mem::size_of::<Clause>();
-        println!("Clause (SmallVec<[Lit;7]>): {} bytes", s);
+        tracing::info!("Clause (SmallVec<[Lit;7]>): {} bytes", s);
         assert!(s <= 64, "Clause must fit in 1 cache line, got {} bytes", s);
     }
 }

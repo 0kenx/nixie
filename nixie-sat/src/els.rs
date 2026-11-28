@@ -32,15 +32,19 @@ pub struct ElsStats {
     pub failed_pairs: usize,
 }
 
-impl ElsStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("Equivalent Literal Substitution Statistics:");
-        println!("  Equivalences found: {}", self.equivalences_found);
-        println!("  Literals substituted: {}", self.literals_substituted);
-        println!("  Clauses simplified: {}", self.clauses_simplified);
-        println!("  Clauses removed: {}", self.clauses_removed);
-        println!("  Failed pairs: {}", self.failed_pairs);
+impl ElsStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for ElsStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "Equivalent Literal Substitution Statistics:")?;
+        writeln!(f, "  Equivalences found: {}", self.equivalences_found)?;
+        writeln!(f, "  Literals substituted: {}", self.literals_substituted)?;
+        writeln!(f, "  Clauses simplified: {}", self.clauses_simplified)?;
+        writeln!(f, "  Clauses removed: {}", self.clauses_removed)?;
+        writeln!(f, "  Failed pairs: {}", self.failed_pairs)?;
+        Ok(())
     }
 }
 

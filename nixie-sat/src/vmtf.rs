@@ -127,9 +127,8 @@ impl VMTF {
         self.bumped = self.bumped.saturating_add(1);
         self.btab[v as usize] = self.bumped;
         #[cfg(feature = "std")]
-        if crate::env_flags::bump_trace() {
-            eprintln!("[bump] n={} var={}", self.bumped, v);
-        }
+        tracing::debug!("[bump] n={} var={}", self.bumped, v);
+
         if !is_assigned(var) {
             self.search = v;
         }
@@ -166,19 +165,18 @@ impl VMTF {
             steps += 1;
         }
         #[cfg(feature = "std")]
-        if crate::env_flags::pick_trace() {
-            eprintln!(
-                "[pick] search={} walked={:?} res={} btab[res]={}",
-                self.search,
-                walked,
-                res,
-                if res == NULL {
-                    0
-                } else {
-                    self.btab[res as usize]
-                }
-            );
-        }
+        tracing::debug!(
+            "[pick] search={} walked={:?} res={} btab[res]={}",
+            self.search,
+            walked,
+            res,
+            if res == NULL {
+                0
+            } else {
+                self.btab[res as usize]
+            }
+        );
+
         if res == NULL {
             // Search pointer exhausted toward the head (lagged behind a
             // backtrack): retry from the tail.

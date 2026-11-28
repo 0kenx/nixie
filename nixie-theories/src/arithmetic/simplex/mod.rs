@@ -5,7 +5,7 @@
 /// Bound writes are a hot path: do not scan the process environment per write.
 fn bound_tripwire_enabled() -> bool {
     static ENABLED: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::env::var("NIXIE_BOUND_TRIPWIRE").is_ok())
+    *ENABLED.get_or_init(|| crate::env::get("NIXIE_BOUND_TRIPWIRE").is_ok())
 }
 
 /// `NIXIE_S6_NDIR2=1` – the general narrow direction-2 derivation in
@@ -13,14 +13,14 @@ fn bound_tripwire_enabled() -> bool {
 /// `bound_tripwire_enabled`; that pass runs per final-check fixpoint round).
 fn slice6_ndir2_enabled() -> bool {
     static ENABLED: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::env::var("NIXIE_S6_NDIR2").as_deref() == Ok("1"))
+    *ENABLED.get_or_init(|| crate::env::get("NIXIE_S6_NDIR2").as_deref() == Ok("1"))
 }
 
 /// `NIXIE_S6_PINNED=0` – opts OUT of the pinned-basic direction-2
 /// derivation (default on; read once per process).
 fn slice6_pinned_enabled() -> bool {
     static ENABLED: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::env::var("NIXIE_S6_PINNED").map_or(true, |v| v != "0"))
+    *ENABLED.get_or_init(|| crate::env::get("NIXIE_S6_PINNED").map_or(true, |v| v != "0"))
 }
 
 /// Diagnosis counters of the slice-6 candidate scan
@@ -212,17 +212,25 @@ pub mod diag {
             0.0
         };
         let feas_per = if ct > 0 { fns as f64 / ct as f64 } else { 0.0 };
-        eprintln!(
+        tracing::debug!(
             "[diag] checks total={} probe={} | crash_basis total={} probe={} | pivots total={} probe={}",
-            ct, cp, krt, krp, pt, pp
+            ct,
+            cp,
+            krt,
+            krp,
+            pt,
+            pp
         );
-        eprintln!(
+        tracing::debug!(
             "[diag] pivots/check: probe={:.1}  solve={:.1}  ratio={:.2}x",
-            per_probe, per_solve, ratio
+            per_probe,
+            per_solve,
+            ratio
         );
-        eprintln!(
+        tracing::debug!(
             "[diag] ns/call: crash_basis={:.0}  make_feasible={:.0}",
-            crash_per, feas_per
+            crash_per,
+            feas_per
         );
     }
     /// Print timing shares against the total solve wall-clock.
@@ -232,9 +240,11 @@ pub mod diag {
         let tf = fns as f64 / total_ns as f64 * 100.0;
         let tc = cns as f64 / total_ns as f64 * 100.0;
         let tms = total_ns as f64 / 1_000_000.0;
-        eprintln!(
+        tracing::debug!(
             "[diag] wall={:.0}ms  crash_basis={:.1}%  make_feasible={:.1}%",
-            tms, tc, tf
+            tms,
+            tc,
+            tf
         );
     }
 }
@@ -1819,13 +1829,13 @@ impl Simplex {
             // without CLI plumbing while the flag default stays off.
             #[cfg(feature = "std")]
             soi_enabled: config.enable_soi
-                || std::env::var("NIXIE_ARITH_SOI").as_deref() == Ok("1"),
+                || crate::env::get("NIXIE_ARITH_SOI").as_deref() == Ok("1"),
             #[cfg(not(feature = "std"))]
             soi_enabled: config.enable_soi,
             resource_limit: false,
             assignment_current: true,
             #[cfg(feature = "std")]
-            delta_verify: std::env::var("NIXIE_DELTA_VERIFY").as_deref() == Ok("1"),
+            delta_verify: crate::env::get("NIXIE_DELTA_VERIFY").as_deref() == Ok("1"),
             #[cfg(not(feature = "std"))]
             delta_verify: false,
         }
@@ -2630,9 +2640,10 @@ impl Simplex {
             && let Some(old) = self.lower.get(idx).and_then(Option::as_ref)
             && value < old.value
         {
-            eprintln!(
+            tracing::debug!(
                 "[tripwire weaken-lo v{idx}: {value:?} over live {:?} r={}]",
-                old.value, old.reason
+                old.value,
+                old.reason
             );
         }
         let Some((reason, aux_reasons)) = split_reasons(reasons) else {
@@ -2679,9 +2690,10 @@ impl Simplex {
             && let Some(old) = self.upper.get(idx).and_then(Option::as_ref)
             && value > old.value
         {
-            eprintln!(
+            tracing::debug!(
                 "[tripwire weaken-hi v{idx}: {value:?} over live {:?} r={}]",
-                old.value, old.reason
+                old.value,
+                old.reason
             );
         }
         let Some((reason, aux_reasons)) = split_reasons(reasons) else {
@@ -4837,7 +4849,7 @@ impl Simplex {
                             // exact value still wins (the reconciliation is
                             // unchanged); the print is what a corpus sweep
                             // or a differential run watches for.
-                            eprintln!(
+                            tracing::debug!(
                                 "[delta-verify reconcile v{vi}: delta-said={sum:?} exact={want:?}]"
                             );
                             self.assignment[vi] = want;
@@ -6209,7 +6221,7 @@ impl Simplex {
                         continue;
                     };
                     #[cfg(all(debug_assertions, feature = "std"))]
-                    if std::env::var("NIXIE_S6_AUDIT").is_ok() {
+                    if crate::env::get("NIXIE_S6_AUDIT").is_ok() {
                         self.audit_by_corners(
                             basic_var,
                             &big_expr,
@@ -6262,7 +6274,7 @@ impl Simplex {
                     continue;
                 };
                 #[cfg(all(debug_assertions, feature = "std"))]
-                if std::env::var("NIXIE_S6_AUDIT").is_ok() {
+                if crate::env::get("NIXIE_S6_AUDIT").is_ok() {
                     self.audit_by_corners(*basic_var, wexpr, None, lower, &real, &delta);
                 }
                 self.slice6_consider(
@@ -6286,7 +6298,7 @@ impl Simplex {
                         continue;
                     };
                     #[cfg(all(debug_assertions, feature = "std"))]
-                    if std::env::var("NIXIE_S6_AUDIT").is_ok() {
+                    if crate::env::get("NIXIE_S6_AUDIT").is_ok() {
                         self.audit_by_corners(
                             *basic_var,
                             wexpr,
@@ -6839,7 +6851,7 @@ impl Simplex {
             return;
         };
         if got != &want_r || got_delta != &want_d {
-            eprintln!(
+            tracing::debug!(
                 "S6AUDIT MISMATCH basic={basic} target={target:?} lower={lower}: got=({got:?},{got_delta:?}) corners=({want_r:?},{want_d:?})"
             );
         }

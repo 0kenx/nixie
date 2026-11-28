@@ -29,7 +29,7 @@ impl TheoryManager<'_> {
         let Some(report) = self.debug_first_model_violation() else {
             return;
         };
-        eprintln!("[viol] {tag}: {report}");
+        tracing::debug!("[viol] {tag}: {report}");
     }
 
     pub(super) fn debug_first_model_violation(&self) -> Option<String> {
@@ -194,7 +194,7 @@ impl TheoryManager<'_> {
                     .map(|(x, y)| self.theories.euf_ref().are_equal_immutable(*x, *y))
                     .collect();
                 if args_eq.iter().all(|&e| e) {
-                    eprintln!(
+                    tracing::debug!(
                         "[cgap] CONGRUENCE MISS: apps {ta:?}({a}) vs {tb:?}({b}) – args \
                          EUF-equal, results distinct"
                     );
@@ -230,7 +230,7 @@ impl TheoryManager<'_> {
                     }
                 }
                 if all_arith_eq && any_value {
-                    eprintln!(
+                    tracing::debug!(
                         "[cgap] PROPAGATION GAP: apps {ta:?}({a}) vs {tb:?}({b}) – args \
                          arith-equal in the model, EUF-distinct (merge never propagated)"
                     );

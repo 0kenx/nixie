@@ -213,8 +213,8 @@ impl Solver {
         for round in 0..MAX_DPLL_ROUNDS {
             let (result, _) = sat.solve_with_assumptions(&[]);
             #[cfg(feature = "std")]
-            if std::env::var_os("NIXIE_TRANS_DEBUG").is_some() {
-                eprintln!("[trans] sat round {round}: {result:?}");
+            if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
+                tracing::debug!("[trans] sat round {round}: {result:?}");
             }
             match result {
                 nixie_sat::SolverResult::Unsat => {
@@ -260,8 +260,8 @@ impl Solver {
                     ctx.constraint_for(lhs, rhs, cmp, manager, &mut prob, &mut cache)
                 else {
                     #[cfg(feature = "std")]
-                    if std::env::var_os("NIXIE_TRANS_DEBUG").is_some() {
-                        eprintln!("[trans] atom {i} declined to compile (outside fragment)");
+                    if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
+                        tracing::debug!("[trans] atom {i} declined to compile (outside fragment)");
                     }
                     ok = false;
                     break;
@@ -272,7 +272,7 @@ impl Solver {
                 return Some(SolverResult::Unknown);
             }
             #[cfg(feature = "std")]
-            if std::env::var_os("NIXIE_TRANS_DEBUG").is_some() {
+            if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
                 for (i, &(l, r, k)) in build.atoms.iter().enumerate() {
                     let desc = |t: TermId| {
                         manager
@@ -290,7 +290,7 @@ impl Solver {
                             })
                             .unwrap_or_else(|| "?".into())
                     };
-                    eprintln!(
+                    tracing::debug!(
                         "[trans] atom {i}: {} {} {} (key {:?})",
                         desc(l),
                         match k {
@@ -304,14 +304,14 @@ impl Solver {
                         build.atom_key(i)
                     );
                 }
-                eprintln!("[trans] assignment={:?}", assignment);
+                tracing::debug!("[trans] assignment={:?}", assignment);
             }
             #[cfg(feature = "std")]
             let stats_t0 = nixie_time::Instant::now();
             let outcome = nixie_theories::trans::solve_conjunction(&mut prob, &opts);
             #[cfg(feature = "std")]
-            if std::env::var_os("NIXIE_TRANS_STATS").is_some() {
-                eprintln!(
+            if crate::env::get_os("NIXIE_TRANS_STATS").is_some() {
+                tracing::debug!(
                     "[trans-stats] round {round}: {:?} in {:?}",
                     nixie_theories::trans::last_stats(),
                     stats_t0.elapsed()
@@ -334,8 +334,8 @@ impl Solver {
                 }
                 TransOutcome::Unsat { culprits } => {
                     #[cfg(feature = "std")]
-                    if std::env::var_os("NIXIE_TRANS_DEBUG").is_some() {
-                        eprintln!("[trans] ICP unsat, culprits={culprits:?}");
+                    if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
+                        tracing::debug!("[trans] ICP unsat, culprits={culprits:?}");
                     }
                     // Theory lemma: ¬(conjunction of the implicated atoms
                     // under this assignment).  Culprit constraint indices
@@ -360,8 +360,8 @@ impl Solver {
                         .collect();
                     let added = !clause.is_empty() && sat.add_clause(clause.iter().copied());
                     #[cfg(feature = "std")]
-                    if std::env::var_os("NIXIE_TRANS_DEBUG").is_some() {
-                        eprintln!("[trans] blocking clause {clause:?} added={added}");
+                    if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
+                        tracing::debug!("[trans] blocking clause {clause:?} added={added}");
                     }
                     if !added {
                         self.trans_dispatch_answered = true;

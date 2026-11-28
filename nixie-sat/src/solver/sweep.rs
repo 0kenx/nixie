@@ -297,9 +297,9 @@ impl Solver {
         let equivalences = self.stats.sweep_equivalences - equivalences0;
         let units = self.stats.sweep_units - units0;
 
-        if crate::kitten_sweep_trace_enabled() {
+        if tracing::enabled!(tracing::Level::DEBUG) {
             #[cfg(feature = "std")]
-            eprintln!(
+            tracing::debug!(
                 "c [sweep] vars={} scheduled={scheduled} swept={swept} equivalences={equivalences} \
                  units={units} merged={merged} kitten_ticks={} budget={} env_vars={} \
                  env_clauses={} solved={}",

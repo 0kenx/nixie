@@ -60,7 +60,7 @@ fn test_sqrt_basic() {
     let res_f32 = result.to_f32();
     assert!(res_f32.is_some());
     let val = res_f32.unwrap_or(0.0);
-    println!("sqrt(4.0) = {}, expected 2.0", val);
+    tracing::info!("sqrt(4.0) = {}, expected 2.0", val);
     assert!((val - 2.0).abs() < 0.1); // Approximate check
 }
 

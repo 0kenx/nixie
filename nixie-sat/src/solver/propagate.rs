@@ -913,7 +913,7 @@ impl Solver {
         use crate::prelude::OnceLock;
         static FLAG: OnceLock<bool> = OnceLock::new();
         *FLAG.get_or_init(|| {
-            std::env::var("NIXIE_REASON_STATS").is_ok_and(|v| !v.is_empty() && v != "0")
+            crate::env::get("NIXIE_REASON_STATS").is_ok_and(|v| !v.is_empty() && v != "0")
         })
     }
     #[cfg(not(feature = "std"))]

@@ -612,14 +612,14 @@ impl Solver {
                     contradicted = true;
                 }
             }
-            if crate::env::var_os("NIXIE_DEBUG_BAGFOLD").is_some() {
-                eprintln!(
+            if crate::env::get_os("NIXIE_DEBUG_BAGFOLD").is_some() {
+                tracing::debug!(
                     "[bagfold] declined={} unresolvable={unresolvable} contradicted={contradicted} mentions={}",
                     declined.len(),
                     mentions.len()
                 );
                 for &(fold, _, _, bag) in &declined {
-                    eprintln!(
+                    tracing::debug!(
                         "[bagfold] fold={:?} bag_model={:?} faithful={:?}",
                         fold,
                         model.get(bag).map(|v| v.0),

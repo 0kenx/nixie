@@ -354,7 +354,7 @@ impl Solver {
         if self.table_index_terms.is_empty() {
             return;
         }
-        let dbg = crate::env::var("NIXIE_DBG_ITE").is_ok();
+        let dbg = crate::env::get("NIXIE_DBG_ITE").is_ok();
         let mut bounds: FxHashMap<TermId, (Option<i64>, Option<i64>)> = FxHashMap::default();
         for &assertion in &self.assertions {
             collect_conjunctive_int_bounds(assertion, manager, &mut bounds, &self.unit_eq_rep);
@@ -435,7 +435,7 @@ impl Solver {
 
             let Some(vals) = domain_vals else {
                 if dbg {
-                    eprintln!(
+                    tracing::debug!(
                         "[ite] skip rep={} idxs={} keys={} lo={b_lo:?} hi={b_hi:?}",
                         rep.0,
                         idxs.len(),
@@ -448,7 +448,7 @@ impl Solver {
                 continue;
             }
             if dbg {
-                eprintln!(
+                tracing::debug!(
                     "[ite] SPLIT rep={} n_idx={} domain={}..{}",
                     rep.0,
                     idxs.len(),

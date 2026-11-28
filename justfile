@@ -54,6 +54,7 @@ lint:
     cargo clippy --workspace --all-features --all-targets -- -D warnings
     cargo deny check bans
     just clock-gate
+    just env-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -121,6 +122,7 @@ verify:
     cargo fmt --all -- --check
     cargo doc --workspace --no-deps --all-features
     just clock-gate
+    just env-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -169,6 +171,26 @@ fuzz-nightly:
 
 fuzz-list:
     @echo "Available fuzz targets: {{_fuzz_targets}}"
+
+# The library crates read the environment in one place (issue #55): the
+# process-start snapshot in nixie-core's `env` module (`env::get`, `get_os`,
+# `is_set`). A raw read anywhere else – `std::env::var`, `var_os`, `getenv`
+# – bypasses the snapshot and brings back the per-call-site `getenv` cost
+# the snapshot removed (measured at two thirds of a run's cycles when the
+# probes were raw). `docs/ENVIRONMENT.md` lists every variable and is
+# generated from those call sites, so it must be current.
+env-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    pattern='\b(std::env::var|env::var_os|nixie_core::env::var|getenv)\('
+    # Test code may read the environment for its own purposes (a child
+    # process recognising itself); the library may not.
+    if rg -n "$pattern" nixie-core/src nixie-math/src nixie-sat/src nixie-theories/src nixie-solver/src \
+        --glob '*.rs' --glob '!nixie-core/src/lib.rs' --glob '!**/tests.rs' --glob '!**/tests/**'; then
+        echo "error: an environment read outside nixie-core's \`env\` snapshot (issue #55) – use \`crate::env::get\`/\`get_os\`/\`is_set\`" >&2
+        exit 1
+    fi
+    python3 scripts/gen_environment_doc.py --check
 
 # ======== Perf ========
 

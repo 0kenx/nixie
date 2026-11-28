@@ -101,7 +101,7 @@ impl Solver {
             let added = self.extract_binary_resolvents();
             #[cfg(feature = "std")]
             if added > 0 && super::learn::inproc_round_trace_enabled() {
-                eprintln!("ssr_binaries: extracted {added} resolvent binaries");
+                tracing::debug!("ssr_binaries: extracted {added} resolvent binaries");
             }
         }
         if self.config.enable_gate_congruence {
@@ -319,7 +319,7 @@ impl Solver {
             self.stats.gate_subsumed += subsumed as u64;
             #[cfg(feature = "std")]
             if subsumed > 0 && super::learn::inproc_round_trace_enabled() {
-                eprintln!("gate_subsume: retired {subsumed} clauses");
+                tracing::debug!("gate_subsume: retired {subsumed} clauses");
             }
             if self.trivially_unsat {
                 return SubstOutcome::Unsat;
@@ -671,7 +671,7 @@ impl Solver {
         // included.  This is the empirical order-isomorphism proof the
         // dual-write scan exists to produce.
         #[cfg(feature = "std")]
-        if let Ok(prefix) = std::env::var("NIXIE_DUMP_BIG") {
+        if let Ok(prefix) = crate::env::get("NIXIE_DUMP_BIG") {
             use std::fmt::Write as _;
             let mut out = String::new();
             let mut total = 0usize;
@@ -691,17 +691,17 @@ impl Solver {
             }
             let path = format!("{prefix}-{}.txt", self.stats.conflicts);
             let _ = std::fs::write(&path, out);
-            eprintln!("[big-dump] {path}: {total} edges");
+            tracing::debug!("[big-dump] {path}: {total} edges");
         }
         #[cfg(feature = "std")]
-        if let Ok(prefix) = std::env::var("NIXIE_DUMP_WATCHES") {
+        if let Ok(prefix) = crate::env::get("NIXIE_DUMP_WATCHES") {
             let path = format!("{prefix}-{}.txt", self.stats.conflicts);
             self.watches.dump_watches(num_vars, &path);
         }
         #[cfg(feature = "std")]
         if crate::watched::csr_shadow_enabled() && self.watches.csr_active() {
             let (lits, entries, bad) = self.watches.csr_drifted_compare(num_vars);
-            eprintln!(
+            tracing::debug!(
                 "[csr-shadow] drift@{}: lits={lits} entries={entries} mismatched={bad}",
                 self.stats.conflicts
             );
@@ -718,7 +718,7 @@ impl Solver {
             let vec_entries: usize = (0..num_vars * 2)
                 .map(|code| self.watches.get(Lit::from_code(code as u32)).len())
                 .sum();
-            eprintln!(
+            tracing::debug!(
                 "[csr-shadow] entry@{}: csr_entries={} vec_entries={}",
                 self.stats.conflicts,
                 dsh.debug_total_entries(),
@@ -875,7 +875,7 @@ impl Solver {
             }
             if crate::watched::csr_shadow_enabled() {
                 let (lits, entries, bad) = self.watches.csr_shadow_compare(num_vars, &csr);
-                eprintln!(
+                tracing::debug!(
                     "[csr-shadow] rebuild@{}: lits={lits} entries={entries} mismatched={bad} build={}us",
                     self.stats.conflicts,
                     t0.elapsed().as_micros()
@@ -886,10 +886,10 @@ impl Solver {
             self.watches.csr_set(adopted);
         }
         #[cfg(feature = "std")]
-        if let Ok(prefix) = std::env::var("NIXIE_DUMP_WATCHES_POST") {
+        if let Ok(prefix) = crate::env::get("NIXIE_DUMP_WATCHES_POST") {
             let path = format!("{prefix}-{}.txt", self.stats.conflicts);
             self.watches.dump_watches_post(num_vars, &path);
-            if let Ok(bp) = std::env::var("NIXIE_DUMP_BIG_POST") {
+            if let Ok(bp) = crate::env::get("NIXIE_DUMP_BIG_POST") {
                 use std::fmt::Write as _;
                 let mut out = String::new();
                 let mut total = 0usize;
@@ -909,7 +909,7 @@ impl Solver {
                 }
                 let bpath = format!("{bp}-{}.txt", self.stats.conflicts);
                 let _ = std::fs::write(&bpath, out);
-                eprintln!("[big-dump-post] {bpath}: {total} edges");
+                tracing::debug!("[big-dump-post] {bpath}: {total} edges");
             }
         }
     }

@@ -1196,7 +1196,7 @@ mod soi_pivot_bench {
     /// go/no-go metrics require).
     #[test]
     fn soi_pivot_counts() {
-        if std::env::var("NIXIE_SOI_BENCH").is_err() {
+        if crate::env::get("NIXIE_SOI_BENCH").is_err() {
             return;
         }
         for &(n, rows) in &[(8usize, 10usize), (16, 20), (32, 40)] {
@@ -1210,7 +1210,7 @@ mod soi_pivot_bench {
                         answered += 1;
                     }
                 }
-                println!("n={n} rows={rows} soi={driver}: answered={answered}");
+                tracing::info!("n={n} rows={rows} soi={driver}: answered={answered}");
                 crate::arithmetic::simplex::diag::print();
             }
         }

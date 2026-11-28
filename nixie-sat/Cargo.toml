@@ -13,7 +13,7 @@ autotests = false
 [features]
 default = ["std"]
 std = [
-    "nixie-time/std","rayon", "tracing", "rustc-hash/std", "nixie-core/std"]
+    "nixie-time/std", "rayon", "tracing/std", "rustc-hash/std", "nixie-core/std"]
 profiling = ["std", "nixie-core/profiling"]
 # Enable verbose debug output in conflict analysis
 analyze-debug = []
@@ -39,7 +39,8 @@ clause-traffic = ["std"]
 nixie-core = { workspace = true, default-features = false }
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true }
-tracing = { workspace = true, default-features = false, optional = true }
+# Diagnostics are `tracing` events (issue #56); the binary picks the subscriber.
+tracing = { workspace = true, default-features = false }
 smallvec = { workspace = true }
 rustc-hash = { workspace = true }
 rayon = { workspace = true, optional = true }

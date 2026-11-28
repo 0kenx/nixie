@@ -28,18 +28,22 @@ pub struct VmtfBumpStats {
     pub flushes: u64,
 }
 
-impl VmtfBumpStats {
-    /// Display statistics
-    pub fn display(&self) {
-        println!("VMTF Bump Queue Statistics:");
-        println!("  Total bumps: {}", self.total_bumps);
-        println!("  Current queue size: {}", self.queue_size);
-        println!("  Max queue size: {}", self.max_queue_size);
-        println!("  Queue flushes: {}", self.flushes);
+impl VmtfBumpStats {}
+/// The statistics as [`core::fmt::Display`] renders them, for a caller that
+/// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
+/// to no stream (issue #56).
+impl core::fmt::Display for VmtfBumpStats {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        writeln!(f, "VMTF Bump Queue Statistics:")?;
+        writeln!(f, "  Total bumps: {}", self.total_bumps)?;
+        writeln!(f, "  Current queue size: {}", self.queue_size)?;
+        writeln!(f, "  Max queue size: {}", self.max_queue_size)?;
+        writeln!(f, "  Queue flushes: {}", self.flushes)?;
         if self.total_bumps > 0 {
             let avg_queue_size = self.max_queue_size as f64 / self.flushes.max(1) as f64;
-            println!("  Avg queue size at flush: {:.1}", avg_queue_size);
+            writeln!(f, "  Avg queue size at flush: {:.1}", avg_queue_size)?;
         }
+        Ok(())
     }
 }
 

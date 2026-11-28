@@ -97,8 +97,8 @@ impl UserState {
                                 .check(original, consequence.term, &consequence.justification)
                                 .is_ok()
                     });
-                    if !ok && crate::env::var("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
-                        eprintln!(
+                    if !ok && crate::env::get("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
+                        tracing::debug!(
                             "CERT FAIL rule={:?} term={:?} premises={:?}",
                             certificate.rule(),
                             consequence.term,

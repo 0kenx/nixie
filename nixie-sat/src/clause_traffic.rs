@@ -197,7 +197,7 @@ impl Collector {
 /// Explicit activation for the instrumented library parity run. Absent from
 /// ordinary builds and never a search-policy input.
 pub(crate) fn parity_collector() -> Option<Box<Collector>> {
-    std::env::var("NIXIE_CLAUSE_TRAFFIC_PARITY")
+    crate::env::get("NIXIE_CLAUSE_TRAFFIC_PARITY")
         .is_ok_and(|value| value == "1")
         .then(|| Box::new(Collector::new(NonZeroU64::MIN, 0)))
 }

@@ -791,8 +791,8 @@ impl Solver {
         // knob needs its transfer signal visible (broken-count of the best
         // assignment; 0 = the walk found a model).
         #[cfg(feature = "std")]
-        if std::env::var("NIXIE_PREWALK").is_ok() {
-            eprintln!("prewalk: best_broken={minimum} vars={num_vars}");
+        if crate::env::get("NIXIE_PREWALK").is_ok() {
+            tracing::debug!("prewalk: best_broken={minimum} vars={num_vars}");
         }
         stats.walk.ticks += ticks;
 

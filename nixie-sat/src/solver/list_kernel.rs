@@ -47,7 +47,7 @@ mod block_filter {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
             std::arch::is_x86_feature_detected!("avx2")
-                && !std::env::var("NIXIE_NO_SIMD").is_ok_and(|v| v == "1")
+                && !crate::env::get("NIXIE_NO_SIMD").is_ok_and(|v| v == "1")
         })
     }
 
@@ -450,7 +450,7 @@ fn scan<const COMPACT: bool, D: ScanDest>(
             for &tl in live.lits().iter().skip(2) {
                 let _ = write!(tv, "{}:{},", tl.code(), propagation_value(values, tl));
             }
-            eprintln!(
+            tracing::debug!(
                 "[cvisit op={}] id={} searched={} blk={} tail={}",
                 crate::mut_trace::next_op(),
                 want,
@@ -513,7 +513,7 @@ fn scan<const COMPACT: bool, D: ScanDest>(
                                 if let Some(want) = cwrite_probe
                                     && cid_watch.is_some_and(|c| c.index() == want)
                                 {
-                                    eprintln!(
+                                    tracing::debug!(
                                         "[cwrite op={}] kernel-swap id={} i={} moved={} old1={}",
                                         crate::mut_trace::next_op(),
                                         want,

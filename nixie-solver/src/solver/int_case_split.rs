@@ -488,7 +488,7 @@ impl Solver {
     fn lia_branch_null() -> bool {
         use crate::prelude::OnceLock;
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| crate::env::var_os("NIXIE_LIA_BRANCH_NULL").is_some())
+        *ON.get_or_init(|| crate::env::get_os("NIXIE_LIA_BRANCH_NULL").is_some())
     }
 
     pub(super) fn refine_lia_branch_requests(&mut self, manager: &mut TermManager) -> bool {
@@ -549,8 +549,8 @@ impl Solver {
             self.sat.set_preferred_phase(lit.var(), true);
             minted += 1;
             #[cfg(feature = "std")]
-            if std::env::var_os("NIXIE_LIA_BRANCH_TRACE").is_some() {
-                eprintln!("[lia-branch] minted atom {atom:?} k={k_term:?}");
+            if crate::env::get_os("NIXIE_LIA_BRANCH_TRACE").is_some() {
+                tracing::debug!("[lia-branch] minted atom {atom:?} k={k_term:?}");
             }
         }
         if minted > 0 {

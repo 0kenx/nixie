@@ -40,7 +40,7 @@ impl Solver {
         {
             use std::sync::atomic::{AtomicBool, Ordering};
             static DUMPED: AtomicBool = AtomicBool::new(false);
-            if let Ok(path) = std::env::var("NIXIE_DUMP_CNF")
+            if let Ok(path) = crate::env::get("NIXIE_DUMP_CNF")
                 && !DUMPED.swap(true, Ordering::Relaxed)
             {
                 self.debug_dump_cnf(&path);
@@ -147,7 +147,7 @@ impl Solver {
                                 h ^= (l.code() as u64).wrapping_mul(31 + (i as u64) * 100);
                                 h = h.rotate_left(3);
                             }
-                            if let Ok(want) = std::env::var("NIXIE_CLAUSE_AT")
+                            if let Ok(want) = crate::env::get("NIXIE_CLAUSE_AT")
                                 && want.parse::<u64>() == Ok(cid.index() as u64)
                                 && let Some(r) = self.clauses.ref_of(cid)
                             {
@@ -156,7 +156,7 @@ impl Solver {
                                 for &l in c.lits.iter() {
                                     let _ = write!(ls, "{} ", l.code());
                                 }
-                                eprintln!(
+                                tracing::debug!(
                                     "[clauseat] {} r={} lits={}",
                                     self.stats.conflicts,
                                     r.byte_offset(),
@@ -186,11 +186,16 @@ impl Solver {
                         th ^= (pf as u64).wrapping_mul(31 + (i as u64 % 997));
                         th = th.rotate_left(3);
                     }
-                    eprintln!(
+                    tracing::debug!(
                         "[dbd] {} live={} h={:016x} t={:016x} ts={} tf={}",
-                        self.stats.conflicts, live, h, th, self.ticks_stable, self.ticks_focused
+                        self.stats.conflicts,
+                        live,
+                        h,
+                        th,
+                        self.ticks_stable,
+                        self.ticks_focused
                     );
-                    if let Ok(rng) = std::env::var("NIXIE_WDUMP_RANGE")
+                    if let Ok(rng) = crate::env::get("NIXIE_WDUMP_RANGE")
                         && let Some((lo, hi)) = rng.split_once('-')
                         && let (Ok(lo), Ok(hi)) = (lo.parse::<u64>(), hi.parse::<u64>())
                         && self.stats.conflicts >= lo
@@ -203,7 +208,7 @@ impl Solver {
                             std::process::id()
                         ));
                     }
-                    if let Ok(want) = std::env::var("NIXIE_DB_DUMP_AT")
+                    if let Ok(want) = crate::env::get("NIXIE_DB_DUMP_AT")
                         && want.parse::<u64>() == Ok(self.stats.conflicts)
                     {
                         use std::fmt::Write as _;
@@ -511,7 +516,7 @@ impl Solver {
                 && self.stats.decisions.is_multiple_of(100)
                 && let Err(msg) = crate::invariants::check_unit_propagation_complete(self)
             {
-                eprintln!(
+                tracing::debug!(
                     "FIXPOINT-VIOLATION at decision {}: {msg}",
                     self.stats.decisions
                 );
@@ -533,14 +538,13 @@ impl Solver {
                 self.trace_decision(lit.var(), new_level, lit.is_pos());
             } else if let Some(var) = self.pick_branch_var() {
                 #[cfg(feature = "std")]
-                if crate::env_flags::pick_trace() {
-                    eprintln!(
-                        "[decide] var={} src={:?} polar_conf={:x}",
-                        var.index(),
-                        self.last_branch_source,
-                        0u32
-                    );
-                }
+                tracing::debug!(
+                    "[decide] var={} src={:?} polar_conf={:x}",
+                    var.index(),
+                    self.last_branch_source,
+                    0u32
+                );
+
                 self.stats.decisions += 1;
                 self.trail.new_decision_level();
                 let new_level = self.trail.decision_level();
@@ -566,7 +570,7 @@ impl Solver {
                         self.save_model();
                         self.debug_verify_model_input();
                         #[cfg(feature = "std")]
-                        if let Ok(path) = std::env::var("NIXIE_DUMP_CNF_AT_SAT") {
+                        if let Ok(path) = crate::env::get("NIXIE_DUMP_CNF_AT_SAT") {
                             // Blast-vs-core split, take two: the formula AS
                             // THE SOLVER SEES IT at the sat return (search-
                             // added clauses included). kissat-unsat here =
