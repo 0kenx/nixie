@@ -107,10 +107,11 @@ verify:
     cargo run -p nixie-nostd-smoke
     # The shipped wasm configuration (scripts/wasm_build.sh) builds for
     # wasm32-unknown-unknown with `std`: the one target on the frozen
-    # nixie-time clock. Both profiles, `full` (the default) and `minimal`;
-    # the target is pinned in rust-toolchain.toml.
+    # nixie-time clock. Both builds, with the crate's one feature (`nlsat`,
+    # the default) and without it (`--no-default-features`, the `minimal`
+    # profile the script ships); the target is pinned in rust-toolchain.toml.
     cargo check -p nixie-wasm --target wasm32-unknown-unknown
-    cargo check -p nixie-wasm --target wasm32-unknown-unknown --no-default-features --features minimal
+    cargo check -p nixie-wasm --target wasm32-unknown-unknown --no-default-features
 
 verify-full:
     just verify

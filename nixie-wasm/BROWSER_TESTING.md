@@ -190,8 +190,8 @@ wasm-pack test --headless --firefox
 # Test in Safari (requires safaridriver)
 wasm-pack test --headless --safari
 
-# Test with specific features
-wasm-pack test --headless --chrome --features "experimental"
+# Test the small build (the crate's one feature, `nlsat`, off)
+wasm-pack test --headless --chrome -- --no-default-features
 ```
 
 ### Using Playwright (Recommended)

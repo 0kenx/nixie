@@ -95,7 +95,7 @@ Unless noted, the entries below arrived from `v0.3.3`.
 | Where | What |
 |---|---|
 | `nixie/Cargo.toml` | `nlsat` joins the meta-crate's defaults. |
-| `nixie-wasm/src/feature_registry.rs` | The `nlsat` bundle-size measurement (194,260 raw / 68,268 gzip on a comparably shaped shim). |
+| `nixie-wasm/Cargo.toml` | The `nlsat` bundle-size measurement (194,260 raw / 68,268 gzip on a comparably shaped shim), recorded where the feature is declared. |
 | `bench/regression/src/main.rs` | `--history-dir` is resolved against the current working directory first. |
 
 ## Ports from upstream 0.3.4

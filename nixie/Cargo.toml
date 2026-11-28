@@ -30,7 +30,11 @@ num-traits = { workspace = true, default-features = false }
 nixie-nlsat = { workspace = true, optional = true }
 nixie-opt = { workspace = true, optional = true }
 nixie-spacer = { workspace = true, optional = true }
-nixie-proof = { workspace = true, optional = true }
+# Not optional: `nixie-solver/std` compiles `nixie-proof` (the solver's proof
+# logging and checking is a std capability, like files and threads), so a
+# `proof` feature here could only hide the re-export, not the dependency.
+# Issue #65 dropped it.
+nixie-proof = { workspace = true }
 
 [dev-dependencies]
 num-bigint = { workspace = true, features = ["std"] }
@@ -50,6 +54,5 @@ std = [
 nlsat = ["dep:nixie-nlsat", "nixie-theories/nlsat", "nixie-solver/nlsat", "std"]
 optimization = ["dep:nixie-opt", "std"]
 spacer = ["dep:nixie-spacer", "std"]
-proof = ["dep:nixie-proof", "std"]
-standard = ["nlsat", "optimization", "proof"]
+standard = ["nlsat", "optimization"]
 full = ["standard", "spacer"]

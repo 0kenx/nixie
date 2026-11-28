@@ -10,7 +10,9 @@
 #   - wasm-pack  (https://rustwasm.github.io/wasm-pack/)
 #   - wasm-opt   (from binaryen, optional but recommended)
 #
-# Target: <2 MB uncompressed WASM binary with --features minimal
+# The two builds differ in one Cargo feature, `nlsat` (nixie-wasm/Cargo.toml):
+# `minimal` is `--no-default-features`, `full` the defaults. Target: <2 MB
+# uncompressed WASM binary for `minimal`.
 
 set -euo pipefail
 
@@ -23,13 +25,13 @@ PKG_DIR="${WASM_CRATE}/pkg"
 echo "==> Building Nixie WASM (profile: ${PROFILE})"
 echo "    crate: ${WASM_CRATE}"
 
-# Map profile name to Cargo features
+# Map profile name to Cargo features (the crate has one: `nlsat`, on by default)
 case "${PROFILE}" in
   minimal)
-    FEATURES="--no-default-features --features minimal"
+    FEATURES="--no-default-features"
     ;;
   full)
-    FEATURES="--features full"
+    FEATURES=""
     ;;
   *)
     echo "ERROR: unknown profile '${PROFILE}'. Use 'minimal' or 'full'." >&2

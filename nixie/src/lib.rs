@@ -215,8 +215,10 @@ pub use nixie_opt as opt;
 #[cfg_attr(docsrs, doc(cfg(feature = "spacer")))]
 pub use nixie_spacer as spacer;
 
-#[cfg(feature = "proof")]
-#[cfg_attr(docsrs, doc(cfg(feature = "proof")))]
+/// Proof logging and checking (DRAT, LRAT, …). Part of `std`: the solver
+/// compiles it whenever it has an operating system to write a proof to.
+#[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub use nixie_proof as proof;
 
 /// Current version of Nixie

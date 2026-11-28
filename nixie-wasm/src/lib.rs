@@ -9,10 +9,6 @@ mod async_utils;
 mod pool;
 mod string_utils;
 
-pub mod feature_registry;
-
-// Phase 4.2: WebAssembly Optimization modules
-pub mod feature_gates;
 pub mod js_api;
 pub mod lazy_loader;
 pub mod module_registry;

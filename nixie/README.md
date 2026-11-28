@@ -87,12 +87,11 @@ match solver.check(&mut tm) {
 
 | Feature | Description | Default |
 |---------|-------------|---------|
-| `std` | Standard library support (core solver requires this for SMT-LIB2 parsing) | ✓ |
-| `nlsat` | Nonlinear real arithmetic (implies `std`) | |
+| `std` | Operating-system services for the solver: environment, clock, files, threads, proof logging (`no_std` + `alloc` without it) | ✓ |
+| `nlsat` | Nonlinear real arithmetic by cell decomposition (implies `std`) | ✓ |
 | `optimization` | MaxSMT and optimization (implies `std`) | |
 | `spacer` | CHC solver for verification (implies `std`) | |
-| `proof` | Proof generation (implies `std`) | |
-| `standard` | Common features (`nlsat` + `optimization` + `proof`) | |
+| `standard` | Common features (`nlsat` + `optimization`) | |
 | `full` | All features (`standard` + `spacer`) | |
 
 Note: the core SAT/theory solver (`Solver`, `TermManager`) is always available – it is not gated behind a `solver` feature.
