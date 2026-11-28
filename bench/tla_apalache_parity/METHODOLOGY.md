@@ -70,6 +70,36 @@ path a running harness is spawning it from: a cell launched during the
 swap loses its output – on 2026-11-27 five cells lost their lasso line
 that way and were classed without their length.
 
+## Standing result (2026-11-28, all 253 cells, stuttering modelled)
+
+`main` @ `de37de40` (issue #51's default: the lasso over `Next \/
+UNCHANGED v`), pinned oracle 0.63.0, cached, every cell, on a machine at
+load 20–30 from other work:
+
+| class | count |
+|---|---:|
+| Agree-Ok | 75 |
+| Agree-Violation | 24 |
+| Agree-Violation-Shorter | 0 |
+| Agree-Violation-Stuttering | 8 |
+| OracleDefect-Stuttering | 12 |
+| Agree-Deadlock | 0 |
+| Agree-Refused | 9 |
+| Declined | 45 |
+| Inconclusive | 36 |
+| OracleFailed | 44 |
+| **MISMATCH** | **0** |
+
+* **107 verdict agreements plus 12 cells decided against the oracle by a
+  replayed stuttering lasso it cannot represent** (the known defect below),
+  0 mismatches.** Against the 2026-11-27 second pass (88 + 27 + 5): the
+  five `Shorter` are `Stuttering` now, 13 `Agree-Ok` became
+  `OracleDefect-Stuttering` and one `Agree-Violation`'s cell moved class
+  the same way; one `Inconclusive` (`NoLoopsNoProblems`, #29's `Range`
+  family) is decided.
+* Every other class is unchanged in nature: Declined 45 and Inconclusive 36
+  are the cells named below (solver capacity, never a wrong verdict).
+
 ## The 26 `--temporal` cells with stuttering modelled (2026-11-28)
 
 `main` with issue #51's default (the lasso over `Next \/ UNCHANGED v`),
