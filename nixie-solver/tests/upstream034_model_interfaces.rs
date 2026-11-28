@@ -108,18 +108,33 @@ fn finite_field_function_model_replays_with_in_range_separate_arguments() {
     assert_eq!(result, ["unsat"]);
 }
 
+/// With `c` false the ite is `B`, and `choose` of the empty set is
+/// unspecified, so the formula is satisfiable; the model used to be
+/// withheld because the two chooses were minted apart (issue #85).  They are
+/// a function of their sets' values now: the ite's choose equals `choose B`'s,
+/// `choose A` is a member of the nonempty `A`, and the model is published.
 #[test]
-fn rejected_set_synthesis_cannot_publish_identical_choices() {
+fn choose_of_an_empty_set_is_unspecified_and_the_model_is_published() {
     let mut context = Context::new();
     let output = context
         .execute_script(
             "(set-logic ALL) (declare-const A (Set Int)) (declare-const B (Set Int))
          (declare-const c Bool) (assert (not c)) (assert (>= (set.card A) 1))
          (assert (distinct (set.choose (ite c A B)) (set.choose A)))
-         (check-sat) (get-model) (get-info :reason-unknown)",
+         (check-sat) (get-model)
+         (get-value ((= (set.choose (ite c A B)) (set.choose B))
+                     (set.member (set.choose A) A)
+                     (not (= (set.choose (ite c A B)) (set.choose A)))))",
         )
         .expect("script");
-    assert_eq!(output[0], "unknown");
-    assert!(output[1].contains("model not certified"), "{output:?}");
-    assert!(output[2].contains("assertion 3 is false"), "{output:?}");
+    assert_eq!(output[0], "sat");
+    let model = &output[1];
+    assert!(
+        model.contains("(define-fun A () (Set Int) (set."),
+        "{model}"
+    );
+    assert!(model.contains("(define-fun c () Bool false)"), "{model}");
+    let values = output[2..].join(" ");
+    assert!(values.contains("true"), "{values}");
+    assert!(!values.contains("false"), "{values}");
 }

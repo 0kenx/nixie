@@ -523,6 +523,72 @@ fn solve_smt(script: &str) -> SolverResult {
     }
 }
 
+/// Helper: run an SMT-LIB snippet whose last command is a `(get-value (…))`
+/// and return the printed value of each queried term, in order (the value is
+/// the last s-expression of each `(term value)` row).
+fn eval_smt(script: &str) -> Vec<String> {
+    /// The top-level s-expressions of a parenthesised list: `((a b) c)`
+    /// yields `["(a b)", "c"]`.
+    fn children(list: &str) -> Vec<String> {
+        let list = list.trim();
+        let inner = list
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap_or(list);
+        let mut out = Vec::new();
+        let mut depth = 0usize;
+        let mut current = String::new();
+        for ch in inner.chars() {
+            match ch {
+                '(' => {
+                    depth += 1;
+                    current.push(ch);
+                }
+                ')' => {
+                    depth -= 1;
+                    current.push(ch);
+                    if depth == 0 {
+                        out.push(core::mem::take(&mut current));
+                    }
+                }
+                c if c.is_whitespace() && depth == 0 => {
+                    if !current.is_empty() {
+                        out.push(core::mem::take(&mut current));
+                    }
+                }
+                c => current.push(c),
+            }
+        }
+        if !current.is_empty() {
+            out.push(current);
+        }
+        out
+    }
+    let mut context = nixie_solver::Context::new();
+    let lines = context
+        .execute_script(script)
+        .unwrap_or_else(|e| panic!("script error: {e:?}"));
+    // The verdict's own line ends the check; everything after it is the
+    // `get-value` answer (one printed row per line).
+    let first = lines
+        .iter()
+        .rposition(|l| matches!(l.trim(), "sat" | "unsat" | "unknown"))
+        .map_or(0, |i| i + 1);
+    let output = lines[first..].join("\n");
+    children(&output)
+        .into_iter()
+        .map(|row| {
+            children(&row)
+                .pop()
+                .unwrap_or_default()
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+                .trim()
+                .to_string()
+        })
+        .collect()
+}
+
 /// The SMT-LIB surface end to end: the exact spellings CVC5 and Z3 accept,
 /// on one sat and one unsat cardinality problem.
 #[test]
@@ -813,11 +879,69 @@ fn choose_of_ite_picks_the_taken_branch() {
          (assert (distinct (set.choose (ite c A B)) (set.choose A)))\n\
          (check-sat)\n",
     );
-    // The formula is satisfiable, but this candidate's set synthesis declines:
-    // its numeric choose assignments do not agree with the shared proxies.
-    // Publishing the fallback empty sets makes the two choices identical.
-    // The printed-model gate must withhold that invalid interpretation.
-    assert_eq!(sat, SolverResult::Unknown);
+    // Satisfiable: `B` is free, so it is empty here, and `choose` of the
+    // empty set is unspecified.  The two chooses are a function of their
+    // sets' values (issue #85: they used to be minted apart, `choose B`
+    // printed 4 and `choose (ite c A B)` 2 against `B = {0, 1}`), so the
+    // ite's choose equals `choose B`'s, and the model is published.
+    assert_eq!(sat, SolverResult::Sat);
+    let values = eval_smt(
+        "(set-logic ALL)\n\
+         (declare-const A (Set Int))\n\
+         (declare-const B (Set Int))\n\
+         (declare-const c Bool)\n\
+         (assert (not c))\n\
+         (assert (>= (set.card A) 1))\n\
+         (assert (>= (set.card B) 1))\n\
+         (assert (distinct (set.choose (ite c A B)) (set.choose A)))\n\
+         (check-sat)\n\
+         (get-value ((= (set.choose (ite c A B)) (set.choose B))\n\
+                     (set.member (set.choose A) A)\n\
+                     (set.member (set.choose B) B)\n\
+                     (not (= (set.choose (ite c A B)) (set.choose A)))))\n",
+    );
+    assert_eq!(
+        values,
+        vec![
+            "true".to_string(),
+            "true".to_string(),
+            "true".to_string(),
+            "true".to_string()
+        ]
+    );
+}
+
+/// A choose the assertions pin to a constant is that constant in the model,
+/// and the set it chooses from holds it: `(= (set.card A) 1) ∧ choose(A) = 5`
+/// prints `A = {5}`, `choose A = 5` (issue #85: the pin was ignored and the
+/// first synthesized member printed).
+#[test]
+fn choose_pinned_to_a_constant_is_that_constant() {
+    let values = eval_smt(
+        "(set-logic ALL)\n\
+         (declare-const A (Set Int))\n\
+         (assert (= (set.card A) 1))\n\
+         (assert (= (set.choose A) 5))\n\
+         (check-sat)\n\
+         (get-value ((set.choose A) (set.member (set.choose A) A) (set.card A)))\n",
+    );
+    assert_eq!(
+        values,
+        vec!["5".to_string(), "true".to_string(), "1".to_string()]
+    );
+    // Through a variable the model valued, over an empty set (unspecified
+    // there, so the pin decides): `choose(B) = x = -1`.
+    let values = eval_smt(
+        "(set-logic ALL)\n\
+         (declare-const B (Set Int))\n\
+         (declare-const x Int)\n\
+         (assert (= B (as set.empty (Set Int))))\n\
+         (assert (= x (set.choose B)))\n\
+         (assert (< x 0))\n\
+         (check-sat)\n\
+         (get-value ((set.choose B) x))\n",
+    );
+    assert_eq!(values, vec!["-1".to_string(), "-1".to_string()]);
 }
 
 /// `|T| = |U| = 1 ∧ S = T ∪ U ∧ |S| = 3`: the equality⇒card rule meets

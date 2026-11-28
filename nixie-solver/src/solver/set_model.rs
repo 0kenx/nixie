@@ -1351,6 +1351,23 @@ impl Solver {
         // Relation compounds are skipped here: their operands live in
         // other element sorts, so their values come from the cross-sort
         // pass in [`Self::extract_set_model`] instead.
+        // The committed branch of every `ite` set term, from its
+        // condition's Boolean model value (the read-only `SetView` does the
+        // same for its membership reads).
+        let mut ite_branch: FxHashMap<TermId, TermId> = FxHashMap::default();
+        for &t in sets {
+            if let Some(TermKind::Ite(c, a, b)) = manager.get(t).map(|d| d.kind.clone()) {
+                match self.committed_bool_model(c, model, manager) {
+                    Some(true) => {
+                        ite_branch.insert(t, a);
+                    }
+                    Some(false) => {
+                        ite_branch.insert(t, b);
+                    }
+                    None => {}
+                }
+            }
+        }
         let mut order: Vec<TermId> = sets
             .iter()
             .copied()
@@ -1358,7 +1375,14 @@ impl Solver {
             .collect();
         order.sort_by_key(|&t| term_depth(t, manager));
         for &t in &order {
-            structural_value(t, &mut values, &peers_of(t, &peers), &elem_values, manager);
+            structural_value(
+                t,
+                &mut values,
+                &peers_of(t, &peers),
+                &elem_values,
+                &ite_branch,
+                manager,
+            );
         }
 
         // ======== intersection-sharing repair ========
@@ -1454,7 +1478,14 @@ impl Solver {
                 values.remove(&t);
             }
             for &t in &order {
-                structural_value(t, &mut values, &peers_of(t, &peers), &elem_values, manager);
+                structural_value(
+                    t,
+                    &mut values,
+                    &peers_of(t, &peers),
+                    &elem_values,
+                    &ite_branch,
+                    manager,
+                );
             }
         }
 
@@ -1476,36 +1507,546 @@ impl Solver {
             }
         }
 
-        // ---- choose elements: a member of their set, now that the
-        // members exist ----
+        // ---- choose elements, now that the members exist ----
+        //
+        // `choose(s) ∈ s ↔ |s| ≥ 1` is the SET_CHOOSE axiom the cardinality
+        // pass asserts, so a choose's value is a function of its set's value:
+        // a member when the value is nonempty, any element when it is empty
+        // (unspecified there), and therefore equal for equal sets –
+        // `distinct (choose (ite c a b)) (choose b)` with `c` false reads one
+        // value list twice, and the two chooses can no longer be minted apart
+        // as they were (issue #85: `choose B` printed 4 and `choose (ite c A
+        // B)` printed 2 against `B = {0, 1}`).
+        //
+        // A choose's value must also respect the Boolean model's memberships
+        // for it: no set it is committed OUT of may hold the value, and a set
+        // it is committed INTO gains it – unless an element that set is
+        // committed to leave out already has that value (the extensionality
+        // witness of `A ≠ B` and the choose of `A` must not share a value
+        // when only the choose is a member of `B`).  What the model pins a
+        // choose to – an entry the model layer gave it, a committed-true
+        // equality `choose(s) = k`, or the arithmetic tableau's value for its
+        // proxy, which satisfies every `distinct` between chooses – is used
+        // when it can be, and a fresh member is minted otherwise.
+        let committed_partners = |term: TermId| -> Vec<TermId> {
+            let mut out = Vec::new();
+            for (&var, constraint) in &self.var_to_constraint {
+                let super::types::Constraint::Eq(l, r) = constraint else {
+                    continue;
+                };
+                if self.sat.model_value(var) != nixie_sat::LBool::True {
+                    continue;
+                }
+                if *l == term && *r != term {
+                    out.push(*r);
+                } else if *r == term && *l != term {
+                    out.push(*l);
+                }
+            }
+            out
+        };
+        // The Boolean model's word on `choose ∈ set`, for every pair, and
+        // the values each set is committed to leave out (every element the
+        // model says is not a member, with its value from the element pass).
+        let mut committed_members: FxHashMap<(TermId, TermId), Option<bool>> = FxHashMap::default();
+        let mut excluded: FxHashMap<TermId, FxHashSet<TermId>> = FxHashMap::default();
+        for &(choose, _) in &survey.chooses {
+            for &set in sets {
+                let atom = manager.mk_set_member(choose, set);
+                committed_members.insert(
+                    (choose, set),
+                    self.committed_bool_model(atom, model, manager),
+                );
+            }
+        }
+        for &set in sets {
+            for &e in elements {
+                let atom = manager.mk_set_member(e, set);
+                if self.committed_bool_model(atom, model, manager) == Some(false)
+                    && let Some(v) = elem_values.get(&e).copied().flatten()
+                {
+                    excluded.entry(set).or_default().insert(v);
+                }
+            }
+        }
+        // A pin is found through the equalities the encoder registered for
+        // the choose: `choose = v` where `v` has a value of its own – a
+        // constant, or a user variable the model valued.  The encoder
+        // purifies the choose into an arithmetic proxy, so the equality is
+        // usually two hops: `choose = $p` (the purification, always true)
+        // and `$p = 7` (the user's `(= (set.choose B) 7)`).  A proxy an
+        // axiom shares with other proxies (the ite rule's `choose (ite c a
+        // b) = ite c (choose a) (choose b)`) leads to no value of its own;
+        // the proxy's tableau value is then a hint (below), never more.
+        let mut pinned: FxHashMap<TermId, Option<TermId>> = FxHashMap::default();
         for &(choose, set) in &survey.chooses {
-            if !sets.contains(&set) || elem_values.get(&choose).is_some_and(Option::is_some) {
+            if !sets.contains(&set) {
                 continue;
             }
-            let member_atom = manager.mk_set_member(choose, set);
-            let committed = self.committed_bool_model(member_atom, model, manager);
-
-            let value = match (committed, values.get(&set).cloned().flatten()) {
-                // Nonempty and a member: any element of the value (the
-                // model's choice; the choose axioms only demand membership
-                // and congruence, and class-equal sets share values, so
-                // congruent chooses agree).
-                (Some(true), Some(members)) => members.first().copied(),
-                // Not a member (the set is empty) or no value: any fresh
-                // element of the sort – `choose` of an empty set is
-                // underspecified, and an unset set makes the query
-                // undetermined anyway.
-                _ => self.mint_element_value(elem_sort, &mut used, manager),
-            };
-            match value {
-                Some(v) => {
-                    used.insert(v);
-                    elem_values.insert(choose, Some(v));
-                    model.set(choose, v);
+            let mut view = SetView::new(model, manager);
+            let proxy = self.arith_purify.proxy_of(choose);
+            let mut second_hop: Vec<TermId> = Vec::new();
+            for first in committed_partners(choose) {
+                if Some(first) == proxy {
+                    second_hop.extend(
+                        committed_partners(first)
+                            .into_iter()
+                            .filter(|p| *p != choose),
+                    );
+                } else if self.genuine_pin_target(first, choose, manager).is_some()
+                    && let Some(v) = view.element_value(first)
+                {
+                    pinned.insert(choose, Some(v));
+                    break;
                 }
-                None => {
+            }
+            pinned.entry(choose).or_insert_with(|| {
+                second_hop.into_iter().find_map(|second| {
+                    let is_choose = matches!(
+                        manager.get(second).map(|d| &d.kind),
+                        Some(TermKind::SetChoose(_))
+                    );
+                    (!is_choose
+                        && !is_encoder_var(second, manager)
+                        && self.genuine_pin_target(second, choose, manager).is_some())
+                    .then(|| view.element_value(second))
+                    .flatten()
+                })
+            });
+            if pinned.get(&choose).is_some_and(Option::is_none)
+                && let Some(n) = proxy.and_then(|p| {
+                    self.arith
+                        .value_exact(p)
+                        .and_then(|r| r.is_integer().then(|| r.to_integer()))
+                        .and_then(|n| num_traits::ToPrimitive::to_i64(&n))
+                })
+            {
+                pinned.insert(choose, Some(manager.mk_int(num_bigint::BigInt::from(n))));
+            }
+        }
+        // Make `v` a member of `set`'s value: in place of a minted member
+        // where the class has one, else appended; every class peer takes the
+        // same value.  Returns whether anything changed.
+        fn grow_set(
+            set: TermId,
+            v: TermId,
+            class: &[TermId],
+            classes: &mut Classes,
+            values: &mut FxHashMap<TermId, Option<Vec<TermId>>>,
+            fresh: &mut FxHashMap<TermId, Vec<TermId>>,
+            used: &mut FxHashSet<TermId>,
+            keep: &FxHashSet<TermId>,
+        ) -> bool {
+            let Some(members) = values.get(&set).cloned().flatten() else {
+                return false;
+            };
+            if members.contains(&v) {
+                return false;
+            }
+            let rep = classes.find(set);
+            // In place of a minted member no choose took.
+            let minted_pool = fresh.get(&rep).cloned().unwrap_or_default();
+            let replaced = members
+                .iter()
+                .copied()
+                .find(|m| minted_pool.contains(m) && !keep.contains(m));
+            for peer in class {
+                if let Some(Some(list)) = values.get_mut(peer) {
+                    match replaced {
+                        Some(old) => list.iter_mut().for_each(|x| {
+                            if *x == old {
+                                *x = v;
+                            }
+                        }),
+                        None => list.push(v),
+                    }
+                    list.sort_unstable();
+                    list.dedup();
+                }
+            }
+            if let Some(old) = replaced {
+                used.remove(&old);
+                if let Some(pool) = fresh.get_mut(&rep) {
+                    pool.retain(|x| *x != old);
+                    pool.push(v);
+                    pool.sort_unstable();
+                    pool.dedup();
+                }
+            }
+            true
+        }
+        // The value of every choose of this sort, and the sets that have to
+        // gain it: a fixpoint, because a set that gains a member may change
+        // which member is its chooses' value.
+        //
+        // The arithmetic constraints the chooses' proxies carry (`distinct`,
+        // `=`, `<`: the user's, and the ite rule's `choose (ite c a b) =
+        // ite c (choose a) (choose b)`) are checked as the values are
+        // picked, against the values already picked: the set values alone
+        // do not see them, and the tableau's own values – the hints – may
+        // be values a set is committed to leave out.
+        let int_sort = manager.sorts.int_sort;
+        let chooses_here: Vec<(TermId, TermId)> = survey
+            .chooses
+            .iter()
+            .copied()
+            .filter(|&(_, set)| sets.contains(&set))
+            .collect();
+        // Each choose's purification proxy, as the encoder recorded it (the
+        // arithmetic constraints name the proxy, never the choose).
+        let proxy_of: FxHashMap<TermId, TermId> = chooses_here
+            .iter()
+            .filter_map(|&(choose, _)| self.arith_purify.proxy_of(choose).map(|p| (choose, p)))
+            .collect();
+        let choose_constraints: Vec<super::types::Constraint> = self
+            .var_to_constraint
+            .iter()
+            .filter(|(var, _)| self.sat.model_value(**var) == nixie_sat::LBool::True)
+            .filter(|(_, c)| {
+                let (l, r) = match c {
+                    super::types::Constraint::Eq(l, r)
+                    | super::types::Constraint::Lt(l, r)
+                    | super::types::Constraint::Le(l, r)
+                    | super::types::Constraint::Gt(l, r)
+                    | super::types::Constraint::Ge(l, r) => (*l, *r),
+                    super::types::Constraint::BoolApp(_) => return false,
+                };
+                proxy_of.values().any(|p| *p == l || *p == r)
+            })
+            .map(|(_, c)| c.clone())
+            .collect();
+        // What every non-proxy side of those constraints reads: a numeral
+        // itself, an `ite` over the proxies its committed branch (the ite
+        // rule's `choose (ite c a b) = ite c (choose a) (choose b)` names
+        // the ite, whose value follows the picks), any other term the
+        // tableau's value.
+        let mut fixed: FxHashMap<TermId, FixedSide> = FxHashMap::default();
+        let mut work: Vec<TermId> = choose_constraints
+            .iter()
+            .flat_map(constraint_sides)
+            .filter(|t| !proxy_of.values().any(|p| p == t))
+            .collect();
+        while let Some(t) = work.pop() {
+            if fixed.contains_key(&t) {
+                continue;
+            }
+            // What `t` is: an `ite` – the encoder's purified `$ite` from
+            // `ite_defs`, or a term a committed-true equality defines `t`
+            // as – reads its committed branch; a numeral or any other term
+            // reads the tableau's value.
+            let ite = if let Some(&(c, a, b)) = self.ite_defs.get(&t) {
+                Some((c, a, b))
+            } else {
+                self.arith_purify
+                    .original_of(t)
+                    .or_else(|| {
+                        committed_partners(t)
+                            .into_iter()
+                            .find(|&other| other != t && !is_encoder_var(other, manager))
+                    })
+                    .and_then(|d| match manager.get(d).map(|k| k.kind.clone()) {
+                        Some(TermKind::Ite(c, a, b)) => Some((c, a, b)),
+                        _ => None,
+                    })
+            };
+            let side = match ite {
+                Some((c, a, b)) => {
+                    let branch = match self.committed_bool_model(c, model, manager) {
+                        Some(true) => a,
+                        Some(false) => b,
+                        None => t,
+                    };
+                    if branch != t && !proxy_of.values().any(|p| *p == branch) {
+                        work.push(branch);
+                    }
+                    FixedSide::Branch(branch)
+                }
+                None => FixedSide::Int(
+                    int_const(t, manager)
+                        .or_else(|| {
+                            self.arith
+                                .value_exact(t)
+                                .and_then(|r| r.is_integer().then(|| r.to_integer()))
+                                .and_then(|n| num_traits::ToPrimitive::to_i64(&n))
+                        })
+                        .unwrap_or(i64::MAX),
+                ),
+            };
+            fixed.insert(t, side);
+        }
+        let mut choose_values: FxHashMap<TermId, Option<TermId>> = FxHashMap::default();
+        let mut picks: FxHashMap<TermId, i64> = FxHashMap::default();
+        // The values the chooses took: never evicted by a later growth.
+        let mut keep: FxHashSet<TermId> = FxHashSet::default();
+        for _round in 0..4 {
+            let mut grew = false;
+            choose_values.clear();
+            picks.clear();
+            // Equal sets, equal chooses: the chooses whose sets have one
+            // value are assigned one value, so congruence holds by
+            // construction (`choose (ite c a b)`, `choose b` and the choose
+            // of the ite's proxy are three terms and one set when `c` is
+            // false).  A group's candidates are its members' pins and hints
+            // (the arithmetic tableau's values, which satisfy every
+            // `distinct`/`<` between the chooses), then the allowed members
+            // of the value, then fresh values; the groups are assigned by
+            // backtracking, so a `choose A > choose B` over two sets that
+            // share their small members leaves the larger member to `A`.
+            struct GroupPlan {
+                group: Vec<(TermId, TermId)>,
+                members: Option<Vec<TermId>>,
+                wants: Vec<TermId>,
+                /// An empty value under a committed-true membership: the set
+                /// gains the chosen member.
+                empty_but_member: bool,
+            }
+            let mut plans: Vec<GroupPlan> = Vec::new();
+            for &(choose, set) in &chooses_here {
+                let key = values.get(&set).cloned().flatten();
+                match plans.iter().position(|p| key.is_some() && p.members == key) {
+                    Some(i) => plans[i].group.push((choose, set)),
+                    None => plans.push(GroupPlan {
+                        group: vec![(choose, set)],
+                        members: key,
+                        wants: Vec::new(),
+                        empty_but_member: false,
+                    }),
+                }
+            }
+            let int_numerals: Vec<TermId> = (-4i64..=16)
+                .map(|n| manager.mk_int(num_bigint::BigInt::from(n)))
+                .collect();
+            let mut fresh_pool: Vec<TermId> = Vec::new();
+            for plan in &mut plans {
+                let members = plan.members.clone();
+                // A member committed OUT of a nonempty value the group
+                // shares contradicts the axiom the search asserted.
+                if members.as_ref().is_some_and(|m| !m.is_empty())
+                    && plan.group.iter().any(|&(choose, set)| {
+                        committed_members.get(&(choose, set)).copied().flatten() == Some(false)
+                    })
+                {
                     return;
                 }
+                plan.empty_but_member = members.as_ref().is_some_and(Vec::is_empty)
+                    && plan.group.iter().any(|&(choose, set)| {
+                        committed_members.get(&(choose, set)).copied().flatten() == Some(true)
+                    });
+                plan.wants = plan
+                    .group
+                    .iter()
+                    .filter_map(|&(choose, _)| pinned.get(&choose).copied().flatten())
+                    .collect();
+                if members.as_ref().is_none_or(Vec::is_empty) {
+                    // A set with no value of its own (or an empty one a
+                    // choose is committed into) takes a fresh member.
+                    match self.mint_element_value(elem_sort, &mut used, manager) {
+                        Some(v) => {
+                            used.insert(v);
+                            fresh_pool.push(v);
+                        }
+                        None => return,
+                    }
+                }
+            }
+            struct SearchCtx<'a> {
+                sets: &'a [TermId],
+                committed_members: &'a FxHashMap<(TermId, TermId), Option<bool>>,
+                excluded: &'a FxHashMap<TermId, FxHashSet<TermId>>,
+                values: &'a FxHashMap<TermId, Option<Vec<TermId>>>,
+                proxy_of: &'a FxHashMap<TermId, TermId>,
+                fixed: &'a FxHashMap<TermId, FixedSide>,
+                constraints: &'a [super::types::Constraint],
+                int_sort: SortId,
+                elem_sort: SortId,
+                int_numerals: &'a [TermId],
+                manager: &'a TermManager,
+            }
+            let ctx = SearchCtx {
+                sets,
+                committed_members: &committed_members,
+                excluded: &excluded,
+                values: &values,
+                proxy_of: &proxy_of,
+                fixed: &fixed,
+                constraints: &choose_constraints,
+                int_sort,
+                elem_sort,
+                int_numerals: &int_numerals,
+                manager,
+            };
+            fn search(
+                plans: &[GroupPlan],
+                fresh: &[TermId],
+                picks: &mut FxHashMap<TermId, i64>,
+                out: &mut Vec<TermId>,
+                ctx: &SearchCtx<'_>,
+            ) -> bool {
+                let Some(plan) = plans.first() else {
+                    return true;
+                };
+                let mut seen: FxHashSet<TermId> = FxHashSet::default();
+                let candidates = plan
+                    .wants
+                    .iter()
+                    .copied()
+                    .chain(plan.members.iter().flatten().copied())
+                    .chain(fresh.iter().copied().filter(|_| {
+                        plan.empty_but_member || plan.members.as_ref().is_none_or(Vec::is_empty)
+                    }))
+                    // Over the integers, any small numeral is a candidate
+                    // for a set with no value of its own: a fresh mint only
+                    // grows, and `choose B < choose A` may need a smaller
+                    // value than every member `A` has.
+                    .chain(ctx.int_numerals.iter().copied().filter(|_| {
+                        ctx.elem_sort == ctx.int_sort
+                            && (plan.empty_but_member
+                                || plan.members.as_ref().is_none_or(Vec::is_empty))
+                    }))
+                    .filter(move |v| seen.insert(*v));
+                for v in candidates {
+                    let allowed = group_allowed(
+                        v,
+                        &plan.group,
+                        ctx.sets,
+                        ctx.committed_members,
+                        ctx.excluded,
+                        ctx.values,
+                        ctx.proxy_of,
+                        picks,
+                        ctx.fixed,
+                        ctx.constraints,
+                        ctx.int_sort,
+                        ctx.manager,
+                    );
+                    if !allowed {
+                        continue;
+                    }
+                    let mut trial = picks.clone();
+                    for &(choose, _) in &plan.group {
+                        if let (Some(proxy), Some(n)) =
+                            (ctx.proxy_of.get(&choose), int_const(v, ctx.manager))
+                        {
+                            trial.insert(*proxy, n);
+                        }
+                    }
+                    if !choose_constraints_hold(ctx.constraints, ctx.proxy_of, &trial, ctx.fixed) {
+                        continue;
+                    }
+                    out.push(v);
+                    if search(&plans[1..], fresh, &mut trial, out, ctx) {
+                        *picks = trial;
+                        return true;
+                    }
+                    out.pop();
+                }
+                false
+            }
+            let mut picks: FxHashMap<TermId, i64> = FxHashMap::default();
+            let mut chosen: Vec<TermId> = Vec::new();
+            let found = search(&plans, &fresh_pool, &mut picks, &mut chosen, &ctx);
+            if !found {
+                return;
+            }
+            keep.extend(chosen.iter().copied());
+            for (plan, &v) in plans.iter().zip(&chosen) {
+                let &(_, first_set) = &plan.group[0];
+                let class = peers_of(first_set, &peers);
+                // The set gains the value when a member is committed into it
+                // (an empty value under a committed-true membership), or
+                // when the value is a pin or hint the nonempty value lacks.
+                if (plan.empty_but_member || plan.members.as_ref().is_some_and(|m| !m.is_empty()))
+                    && !plan.members.as_ref().is_some_and(|m| m.contains(&v))
+                {
+                    grew |= grow_set(
+                        first_set,
+                        v,
+                        &class,
+                        &mut classes,
+                        &mut values,
+                        &mut fresh,
+                        &mut used,
+                        &keep,
+                    );
+                }
+                for &(choose, _) in &plan.group {
+                    choose_values.insert(choose, Some(v));
+                }
+            }
+
+            // The sets the Boolean model says each choose is a member of
+            // gain its value; a committed-false membership it contradicts
+            // declines the sort, and a committed-false membership of the
+            // choose elsewhere forbids the value for that set from now on.
+            for &(choose, own) in &chooses_here {
+                let Some(Some(v)) = choose_values.get(&choose) else {
+                    continue;
+                };
+                for &other in sets {
+                    if other == own {
+                        continue;
+                    }
+                    match committed_members.get(&(choose, other)).copied().flatten() {
+                        Some(true) => {
+                            if excluded.get(&other).is_some_and(|xs| xs.contains(v)) {
+                                return;
+                            }
+                            let class = peers_of(other, &peers);
+                            grew |= grow_set(
+                                other,
+                                *v,
+                                &class,
+                                &mut classes,
+                                &mut values,
+                                &mut fresh,
+                                &mut used,
+                                &keep,
+                            );
+                        }
+                        Some(false) => {
+                            if values
+                                .get(&other)
+                                .cloned()
+                                .flatten()
+                                .is_some_and(|m| m.contains(v))
+                            {
+                                return;
+                            }
+                            excluded.entry(other).or_default().insert(*v);
+                        }
+                        None => {}
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+            // Every compound over a grown class reads its operands again.
+            for &t in &order {
+                if !is_opaque_set(t, manager) {
+                    values.remove(&t);
+                }
+            }
+            for &t in &order {
+                structural_value(
+                    t,
+                    &mut values,
+                    &peers_of(t, &peers),
+                    &elem_values,
+                    &ite_branch,
+                    manager,
+                );
+            }
+        }
+
+        if choose_values.values().any(Option::is_none) {
+            return;
+        }
+        for (choose, value) in choose_values {
+            if let Some(v) = value {
+                used.insert(v);
+                elem_values.insert(choose, Some(v));
+                model.set(choose, v);
             }
         }
 
@@ -2056,6 +2597,7 @@ fn structural_value(
     values: &mut FxHashMap<TermId, Option<Vec<TermId>>>,
     peers: &[TermId],
     elem_values: &FxHashMap<TermId, Option<TermId>>,
+    ite_branch: &FxHashMap<TermId, TermId>,
     manager: &mut TermManager,
 ) {
     if values.contains_key(&t) {
@@ -2089,14 +2631,19 @@ fn structural_value(
                         vals.push(universe_elements_of(manager, set_sort));
                     }
                     TermKind::Ite(_, _, _) => {
-                        // Conditions were decided before this pass (the
-                        // committed branch); fold through the operand.
-                        // Handled by `combine` below via a passthrough on
-                        // the already-chosen branch recorded in `values`
-                        // by the caller when the branch was opened.
+                        // Fold through the committed branch (the condition's
+                        // Boolean model value, recorded in `ite_branch`
+                        // before this pass); `combine` passes it through.
                         let base = vals.len();
                         frames.push(Frame::Combine(cur, base));
-                        frames.push(Frame::Open(ite_branch_of(cur, values, manager)));
+                        // An undecidable condition leaves the term without
+                        // a value: an empty passthrough below.
+                        let branch = ite_branch_of(cur, ite_branch);
+                        let base = vals.len();
+                        frames.push(Frame::Combine(cur, base));
+                        if let Some(branch) = branch {
+                            frames.push(Frame::Open(branch));
+                        }
                     }
                     TermKind::SetUnion(a, b)
                     | TermKind::SetInter(a, b)
@@ -2138,23 +2685,14 @@ fn structural_value(
     }
 }
 
-/// The committed branch of an ite set term, as recorded for it. Returns
-/// the branch whose value is already known, else the then-branch.
-fn ite_branch_of(
-    t: TermId,
-    values: &FxHashMap<TermId, Option<Vec<TermId>>>,
-    manager: &TermManager,
-) -> TermId {
-    if let Some(TermKind::Ite(_, a, b)) = manager.get(t).map(|d| &d.kind) {
-        if values.get(a).is_some() {
-            return *a;
-        }
-        if values.get(b).is_some() {
-            return *b;
-        }
-        return *a;
-    }
-    t
+/// The committed branch of an ite set term: the one `ite_branch` recorded
+/// from the condition's Boolean model value.  Without a decided condition
+/// the term has no value of its own to fold through – before issue #85 this
+/// fell back to "the branch whose value is known, else the then-branch",
+/// which valued `(ite c A B)` as `A` under `c = false` and printed a choose
+/// of it that was no member of the set the term denoted.
+fn ite_branch_of(t: TermId, ite_branch: &FxHashMap<TermId, TermId>) -> Option<TermId> {
+    ite_branch.get(&t).copied()
 }
 
 /// Combine operand lists per the compound's kind.
@@ -2315,6 +2853,191 @@ fn is_our_set_skolem(t: TermId, manager: &TermManager) -> bool {
         }
         _ => false,
     }
+}
+
+/// The integer a numeral term spells.
+fn int_const(t: TermId, manager: &TermManager) -> Option<i64> {
+    match manager.get(t).map(|d| &d.kind) {
+        Some(TermKind::IntConst(n)) => num_traits::ToPrimitive::to_i64(n),
+        _ => None,
+    }
+}
+
+/// The two sides of an arithmetic constraint.
+fn constraint_sides(c: &super::types::Constraint) -> [TermId; 2] {
+    match c {
+        super::types::Constraint::Eq(l, r)
+        | super::types::Constraint::Lt(l, r)
+        | super::types::Constraint::Le(l, r)
+        | super::types::Constraint::Gt(l, r)
+        | super::types::Constraint::Ge(l, r) => [*l, *r],
+        super::types::Constraint::BoolApp(t) => [*t, *t],
+    }
+}
+
+/// What a constraint side that is not a choose's proxy reads.
+#[derive(Clone, Copy, Debug)]
+enum FixedSide {
+    /// A numeral, or a term outside the picks with the tableau's value.
+    Int(i64),
+    /// An `ite` over the proxies: its committed branch's term.
+    Branch(TermId),
+}
+
+/// Whether every arithmetic constraint over the chooses' proxies holds
+/// under the picks so far (a constraint with an unpicked side is open, and
+/// open constraints are not violated).
+fn choose_constraints_hold(
+    constraints: &[super::types::Constraint],
+    proxy_of: &FxHashMap<TermId, TermId>,
+    picks: &FxHashMap<TermId, i64>,
+    fixed: &FxHashMap<TermId, FixedSide>,
+) -> bool {
+    let side = |t: TermId| -> Option<i64> {
+        let mut cur = t;
+        for _ in 0..8 {
+            // A choose's own proxy (the purification `choose = $p` names
+            // both) reads the choose's pick.
+            if let Some(proxy) = proxy_of.get(&cur) {
+                return picks.get(proxy).copied();
+            }
+            if proxy_of.values().any(|p| *p == cur) {
+                return picks.get(&cur).copied();
+            }
+            match fixed.get(&cur) {
+                Some(FixedSide::Int(n)) => return Some(*n),
+                Some(FixedSide::Branch(next)) if *next != cur => cur = *next,
+                _ => return None,
+            }
+        }
+        None
+    };
+    constraints.iter().all(|c| {
+        // A constraint between a choose and its own proxy (`choose = $p`,
+        // the purification) is a tautology on the picks.
+        let (l, r) = (constraint_sides(c)[0], constraint_sides(c)[1]);
+        let (l, r) = (
+            proxy_of.get(&l).copied().unwrap_or(l),
+            proxy_of.get(&r).copied().unwrap_or(r),
+        );
+        if l == r {
+            return true;
+        }
+        let Some(a) = side(l) else {
+            return true;
+        };
+        let Some(b) = side(r) else {
+            return true;
+        };
+        match c {
+            super::types::Constraint::Eq(..) => a == b,
+            super::types::Constraint::Lt(..) => a < b,
+            super::types::Constraint::Le(..) => a <= b,
+            super::types::Constraint::Gt(..) => a > b,
+            super::types::Constraint::Ge(..) => a >= b,
+            super::types::Constraint::BoolApp(_) => true,
+        }
+    })
+}
+
+/// Whether `v` can be this choose's value: every set the choose is
+/// committed out of leaves it out, and every set the choose is committed
+/// into may hold it (nothing that set must leave out has it already).
+fn value_allowed(
+    v: TermId,
+    choose: TermId,
+    sets: &[TermId],
+    committed_members: &FxHashMap<(TermId, TermId), Option<bool>>,
+    excluded: &FxHashMap<TermId, FxHashSet<TermId>>,
+    values: &FxHashMap<TermId, Option<Vec<TermId>>>,
+) -> bool {
+    sets.iter().all(|&other| {
+        let holds = values
+            .get(&other)
+            .cloned()
+            .flatten()
+            .is_some_and(|m| m.contains(&v));
+        match committed_members.get(&(choose, other)).copied().flatten() {
+            Some(false) => !holds,
+            Some(true) => !excluded.get(&other).is_some_and(|xs| xs.contains(&v)),
+            None => true,
+        }
+    })
+}
+
+/// Whether `v` can be the value of every choose in `group` (the chooses
+/// of one set value, which share one value): see [`candidate_allowed`] for
+/// each.
+fn group_allowed(
+    v: TermId,
+    group: &[(TermId, TermId)],
+    sets: &[TermId],
+    committed_members: &FxHashMap<(TermId, TermId), Option<bool>>,
+    excluded: &FxHashMap<TermId, FxHashSet<TermId>>,
+    values: &FxHashMap<TermId, Option<Vec<TermId>>>,
+    proxy_of: &FxHashMap<TermId, TermId>,
+    picks: &FxHashMap<TermId, i64>,
+    fixed: &FxHashMap<TermId, FixedSide>,
+    constraints: &[super::types::Constraint],
+    int_sort: SortId,
+    manager: &TermManager,
+) -> bool {
+    group.iter().all(|&(choose, _)| {
+        candidate_allowed(
+            v,
+            choose,
+            sets,
+            committed_members,
+            excluded,
+            values,
+            proxy_of,
+            picks,
+            fixed,
+            constraints,
+            int_sort,
+            manager,
+        )
+    })
+}
+
+/// Whether `v` can be `choose`'s value: the memberships permit it (see
+/// [`value_allowed`]) and, over the integers, the arithmetic constraints
+/// on the chooses hold with it picked for the choose's proxy.
+fn candidate_allowed(
+    v: TermId,
+    choose: TermId,
+    sets: &[TermId],
+    committed_members: &FxHashMap<(TermId, TermId), Option<bool>>,
+    excluded: &FxHashMap<TermId, FxHashSet<TermId>>,
+    values: &FxHashMap<TermId, Option<Vec<TermId>>>,
+    proxy_of: &FxHashMap<TermId, TermId>,
+    picks: &FxHashMap<TermId, i64>,
+    fixed: &FxHashMap<TermId, FixedSide>,
+    constraints: &[super::types::Constraint],
+    int_sort: SortId,
+    manager: &TermManager,
+) -> bool {
+    if !value_allowed(v, choose, sets, committed_members, excluded, values) {
+        return false;
+    }
+    match (proxy_of.get(&choose), int_const(v, manager)) {
+        (Some(proxy), Some(n)) if manager.get(v).is_some_and(|d| d.sort == int_sort) => {
+            let mut trial = picks.clone();
+            trial.insert(*proxy, n);
+            choose_constraints_hold(constraints, proxy_of, &trial, fixed)
+        }
+        _ => true,
+    }
+}
+
+/// Whether `t` is one of the encoder's purification proxies (`$p*`-style
+/// reserved names): the arithmetic pass gives an unconstrained one a
+/// default, so its model entry is no value of the term it stands for.
+fn is_encoder_var(t: TermId, manager: &TermManager) -> bool {
+    matches!(
+        manager.get(t).map(|d| &d.kind),
+        Some(TermKind::Var(n)) if nixie_core::reserved::is_encoder_proxy(manager.resolve_str(*n))
+    )
 }
 
 /// Whether a set term is one of the four relation operators.

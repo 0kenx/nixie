@@ -49,6 +49,17 @@ impl PurifyState {
     pub(super) fn proxy_of(&self, original: TermId) -> Option<TermId> {
         self.foreign_to_fresh.get(&original).copied()
     }
+
+    /// The term `proxy` was minted for, if it is one of the proxies (the
+    /// reverse of [`Self::proxy_of`]).  Crate-internal: the set model
+    /// synthesizer follows an ite's proxy to the `ite` over the chooses'
+    /// proxies it stands for.
+    pub(super) fn original_of(&self, proxy: TermId) -> Option<TermId> {
+        self.foreign_to_fresh
+            .iter()
+            .find(|(_, fresh)| **fresh == proxy)
+            .map(|(original, _)| *original)
+    }
 }
 
 fn is_numeric_sort(manager: &TermManager, sort: SortId) -> bool {
