@@ -168,7 +168,7 @@ Nixie is a next-generation **Satisfiability Modulo Theories (SMT) solver** writt
 | **CP Globals** | Finite-domain all-different/table/regular/circuit/cumulative; explained user-propagator integration (`docs/CP.md`) |
 | **Exact Heaplets** | Dedicated Rust API for Boolean combinations of `emp`, integer points-to, and separating conjunction; QF_LIA reduction and independently validated concrete heaps (`docs/HEAP.md`) |
 | **Generic sequences** | Native `Seq T`, exact finite-shape reduction and independent model validation; [fragment and interoperability](NATIVE_SEQUENCES.md) |
-| **Theory Combination** | Nelson-Oppen, model-based, delayed, polite combination |
+| **Theory Combination** | Equality sharing between the theories, written directly in `nixie-solver`'s `TheoryManager` (`nixie-solver/src/solver/theory_manager.rs`): the SAT core's equalities over shared terms are routed to each theory (`pending_equalities`, `processed_equalities`, `asserted_arith_eqs` and their trails), numeric equalities get the trichotomy case split, and the arrangement is decided at the final check. A parallel framework (`nixie-solver/src/combination/`: coordinator, advanced Nelson-Oppen, convexity, partition refinement, 10.8K lines) was never called by the solver and was removed in issue #60. |
 
 ### nixie-nlsat (Non-linear Arithmetic)
 

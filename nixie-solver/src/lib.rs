@@ -116,7 +116,6 @@ mod env;
 mod prelude;
 
 mod context;
-mod nelson_oppen;
 mod optimization;
 pub mod resource_limits;
 mod simplify;
@@ -124,7 +123,6 @@ pub mod skolemization;
 mod solver;
 
 pub use context::Context;
-pub use nelson_oppen::{NelsonOppenCombiner, NelsonOppenStats, TermTheory, TheoryId};
 #[cfg(feature = "std")]
 pub use nixie_proof::replay::VerificationResult;
 pub use optimization::{Objective, ObjectiveKind, OptimizationResult, Optimizer, ParetoPoint};
@@ -152,13 +150,9 @@ pub use nixie_theories::graph::{TRACE as GRAPH_TRACE, TraceKind as GraphTraceKin
 pub use nixie_theories::arithmetic::{S6_SCAN_TRACE, S6ScanKind};
 
 // Phase 2 enhancements
-pub mod combination;
 pub mod conflict;
-pub mod delayed_combination;
 pub mod model;
 pub mod propagation;
-pub mod propagation_pipeline;
-pub mod shared_terms;
 
 // MBQI module (Model-Based Quantifier Instantiation)
 pub mod mbqi;
