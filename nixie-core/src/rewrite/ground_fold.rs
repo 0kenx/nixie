@@ -53,7 +53,6 @@
 use crate::ast::bv_fold::{bv_add, bv_wrap_unsigned};
 use crate::ast::traversal::get_children;
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::Sort;
 use num_bigint::BigInt;

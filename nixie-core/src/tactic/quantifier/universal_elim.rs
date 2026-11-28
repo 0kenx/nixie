@@ -6,7 +6,6 @@
 use crate::ast::TermManager;
 use crate::ast::normal_forms::eliminate_universal_quantifiers;
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use crate::tactic::{Goal, TacticResult};

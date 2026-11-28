@@ -31,7 +31,6 @@ fn traced_code() -> Option<usize> {
 
 /// Whether any literal is traced (cheap pre-check for call sites that
 /// must compute arguments only when logging).
-#[allow(dead_code)]
 pub(crate) fn armed() -> bool {
     static ARMED: OnceLock<bool> = OnceLock::new();
     // Cached: this is the pre-check of every `mut_trace!` probe, so an

@@ -57,7 +57,6 @@
 
 use crate::clause::ClauseId;
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::Solver;
 use crate::trail::Reason;
@@ -724,7 +723,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::needless_range_loop)] // clearest as explicit 2D (hole, pigeon) indexing
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "clearest as explicit 2D (hole, pigeon) indexing"
+    )]
     fn pigeonhole_instance_satisfies_all_invariants_at_every_conflict() {
         // A slightly larger UNSAT instance that forces several conflicts and
         // backtracks, exercising the acyclicity walk and the reason-clause

@@ -18,9 +18,11 @@
 //! (assert (= (str.len (str.++ s t)) 15))
 //! ```
 
-#![allow(missing_docs)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::{max, min};
 use nixie_core::ast::TermId;

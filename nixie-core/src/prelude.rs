@@ -1,7 +1,14 @@
 //! Prelude for no_std / std compatibility.
 
+// A prelude is an API surface: it re-exports the same names in both
+// configurations whether or not every module uses each one, so an unused
+// re-export here is not dead code (issue #58).
+#![allow(
+    unused_imports,
+    reason = "a prelude is an API surface: it re-exports the same names in both configurations whether or not every module uses each one"
+)]
+
 #[cfg(not(feature = "std"))]
-#[allow(unused_imports)]
 pub(crate) use alloc::{
     borrow::ToOwned,
     boxed::Box,
@@ -14,35 +21,27 @@ pub(crate) use alloc::{
 };
 
 #[cfg(not(feature = "std"))]
-#[allow(unused_imports)]
 pub(crate) use portable_atomic_util::Arc;
 
 #[cfg(not(feature = "std"))]
-#[allow(unused_imports)]
 pub(crate) use hashbrown::{HashMap, HashSet, hash_map};
 
 #[cfg(feature = "std")]
-#[allow(unused_imports)]
 pub(crate) use std::collections::hash_map::DefaultHasher;
 #[cfg(feature = "std")]
-#[allow(unused_imports)]
 pub(crate) use std::collections::{
     BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque, hash_map,
 };
 #[cfg(feature = "std")]
-#[allow(unused_imports)]
 pub(crate) use std::rc::Rc;
 #[cfg(feature = "std")]
-#[allow(unused_imports)]
 pub(crate) use std::{boxed::Box, format, string::String, vec};
 
 #[cfg(feature = "std")]
-#[allow(unused_imports)]
 pub(crate) use std::sync::Arc;
 
 // FxHash types: use rustc_hash in std mode, hashbrown+FxHasher in no_std
 #[cfg(feature = "std")]
-#[allow(unused_imports)]
 pub(crate) use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cfg(not(feature = "std"))]
@@ -56,10 +55,8 @@ pub(crate) type FxHashSet<K> =
 // `std::sync::{Mutex, OnceLock}` from their stand-ins (see `no_std` at the crate root);
 // every module gets both through this glob.
 #[cfg(not(feature = "std"))]
-#[allow(unused_imports)]
 pub(crate) use crate::no_std::{F64Ext, Mutex, OnceLock};
 #[cfg(feature = "std")]
-#[allow(unused_imports)]
 pub(crate) use std::sync::{Mutex, OnceLock};
 
 /// [`std::collections::hash_map::DefaultHasher`]'s shape under `no_std`:

@@ -21,7 +21,6 @@ use super::{RewriteContext, RewriteResult, Rewriter};
 use crate::SortId;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

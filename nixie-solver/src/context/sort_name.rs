@@ -7,7 +7,6 @@
 //! policy limit; being a child of `context`, it retains full access to
 //! `Context`'s private fields.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::error::{NixieError, Result};
 use nixie_core::sort::{SortId, SortKind};
@@ -22,7 +21,10 @@ use super::Context;
 /// string is input-controlled (and, through chained `define-sort`, not
 /// usefully bounded by any single parse), so the walk now carries its own
 /// heap stack of these frames instead of native stack frames.
-#[allow(clippy::enum_variant_names)] // DomainOf/RangeOf/ElemOf name the walk's steps
+#[allow(
+    clippy::enum_variant_names,
+    reason = "DomainOf/RangeOf/ElemOf name the walk's steps"
+)]
 enum SortPending {
     /// The domain expression is being resolved; the range expression is
     /// still waiting its turn.

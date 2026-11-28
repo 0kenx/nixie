@@ -55,18 +55,14 @@ pub struct SortingNetwork {
     clauses: Vec<CardinalityClause>,
     /// Next variable ID
     next_var: u32,
-    /// Encoding type
-    #[allow(dead_code)]
-    encoding: CardinalityNetworkEncoding,
 }
 
 impl SortingNetwork {
     /// Create a new sorting network
-    pub fn new(next_var: u32, encoding: CardinalityNetworkEncoding) -> Self {
+    pub fn new(next_var: u32, _encoding: CardinalityNetworkEncoding) -> Self {
         Self {
             clauses: Vec::new(),
             next_var,
-            encoding,
         }
     }
 

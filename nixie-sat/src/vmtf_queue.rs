@@ -12,7 +12,6 @@
 //! - "Between SAT and UNSAT: The Fundamental Difference in CDCL SAT" (Biere)
 
 use crate::literal::Var;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Statistics for VMTF bump queue

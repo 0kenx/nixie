@@ -14,7 +14,6 @@
 //! - Z3's `model/model_evaluator.cpp`
 
 use super::builder::{Model, Value, VarId};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Strategy for completing missing values.

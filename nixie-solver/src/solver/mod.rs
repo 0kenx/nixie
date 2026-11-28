@@ -65,7 +65,6 @@ pub use types::{
 };
 
 use crate::mbqi::{InstantiationReason, MBQIIntegration, MBQIResult};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::simplify::Simplifier;
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -413,10 +412,6 @@ pub struct Solver {
     pub(super) bag_fun_defs: FxHashMap<nixie_core::interner::Spur, bag_theory::BagFunDef>,
     /// Named assertions for unsat core tracking
     pub(super) named_assertions: Vec<NamedAssertion>,
-    /// Assumption literals for unsat core tracking (maps assertion index to assumption var)
-    /// Reserved for future use with assumption-based unsat core extraction
-    #[allow(dead_code)]
-    pub(super) assumption_vars: FxHashMap<u32, Var>,
     /// Model (if sat)
     pub(super) model: Option<Model>,
     /// Unsat core (if unsat)
@@ -810,11 +805,9 @@ pub struct Solver {
     /// Pure bookkeeping for now – no propagation – so Stages 2–5 can react to
     /// reads/writes during the CDCL search instead of collecting them afresh
     /// each lazy-refinement round.
-    #[allow(dead_code)]
     pub(super) array_select_terms: Vec<(TermId, TermId, TermId)>,
     /// Same as [`array_select_terms`] for `store(base, index, value)` terms,
     /// recorded as `(store_term, base, index, value)`.
-    #[allow(dead_code)]
     pub(super) array_store_terms: Vec<(TermId, TermId, TermId, TermId)>,
     /// Incremental array-theory index (Stage 5 of `ARRAY_THEORY_PLAN.md`):
     /// `base -> store terms` and `array -> select terms`, scoped by the user
@@ -1383,7 +1376,7 @@ impl Solver {
             bag_declined_folds: FxHashMap::default(),
             bag_fun_defs: FxHashMap::default(),
             named_assertions: Vec::new(),
-            assumption_vars: FxHashMap::default(),
+
             model: None,
             unsat_core: None,
             ff_certificate: None,
@@ -2327,8 +2320,7 @@ impl Solver {
                 | Constraint::Lt(l, r)
                 | Constraint::Le(l, r)
                 | Constraint::Gt(l, r)
-                | Constraint::Ge(l, r)
-                | Constraint::Diseq(l, r) => (*l, *r),
+                | Constraint::Ge(l, r) => (*l, *r),
                 _ => continue,
             };
             roots.push(l);
@@ -5391,7 +5383,7 @@ impl Solver {
                             // `axiomatize_arith_constant_equalities`.
                             self.arith_const_axiom_pairs.remove(&pair);
                         }
-                        TrailOp::VarCreated { var: _, term } => {
+                        TrailOp::VarCreated { term } => {
                             // Remove the term-to-var mapping
                             self.term_to_var.remove(&term);
                         }

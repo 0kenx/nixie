@@ -8,7 +8,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::Rc;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Select-store elimination tactic.

@@ -8,7 +8,6 @@
 
 use crate::grobner::syzygy::SyzygyComputer;
 use crate::polynomial::{Monomial, MonomialOrder, Polynomial};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
@@ -458,15 +457,6 @@ impl LabeledPoly {
             signature,
         }
     }
-
-    /// Multiply by a monomial
-    #[allow(dead_code)]
-    fn mul_monomial(&self, m: &Monomial) -> Self {
-        Self {
-            polynomial: self.polynomial.mul_monomial(m),
-            signature: Signature::new(self.signature.index, self.signature.monomial.mul(m)),
-        }
-    }
 }
 
 /// F5 criterion: check if an S-polynomial will reduce to zero.
@@ -822,7 +812,10 @@ fn row_to_polynomial(row: &[BigRational], monomials: &[Monomial]) -> Polynomial 
 ///
 /// This converts the matrix to row echelon form, which is used for
 /// polynomial reduction in the F4 algorithm.
-#[allow(clippy::needless_range_loop)]
+#[allow(
+    clippy::needless_range_loop,
+    reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+)]
 fn gaussian_elimination(matrix: &mut [Vec<BigRational>]) {
     if matrix.is_empty() {
         return;
@@ -1375,8 +1368,6 @@ fn solve_linear(poly: &Polynomial) -> Option<BigRational> {
 mod tests {
     use super::*;
     use num_bigint::BigInt;
-
-    #[allow(dead_code)]
     fn rat(n: i64) -> BigRational {
         BigRational::from_integer(BigInt::from(n))
     }
@@ -1586,20 +1577,6 @@ mod tests {
         // Higher index should be "smaller" (comes earlier in processing)
         // In our reverse ordering, sig1 (index 0) > sig2 (index 1)
         assert_eq!(sig1.cmp(&sig2), core::cmp::Ordering::Greater);
-    }
-
-    #[test]
-    fn test_labeled_poly() {
-        // Test labeled polynomial operations
-        let p = Polynomial::from_var(0);
-        let sig = Signature::unit(0);
-        let lp = LabeledPoly::new(p, sig);
-
-        // Test multiplication by monomial
-        let m = Monomial::from_var_power(1, 1);
-        let lp2 = lp.mul_monomial(&m);
-
-        assert_eq!(lp2.polynomial.total_degree(), 2);
     }
 
     #[test]

@@ -581,7 +581,6 @@ impl Core {
     /// Uses binary search to find a minimal set of assumptions.
     ///
     /// Reference: "Improving MCS Enumeration" (Marques-Silva et al., 2013)
-    #[allow(dead_code)]
     pub fn strengthen_assumptions(
         assumptions: &[Lit],
         solver: &mut SatSolver,

@@ -50,7 +50,6 @@
 
 /// Block size for cache-efficient matrix operations.
 /// Chosen to fit L1 cache (typically 32KB) for three blocks of f64s.
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 const BLOCK_SIZE: usize = 64;
@@ -426,7 +425,6 @@ pub fn dasum(x: &[f64]) -> f64 {
 /// dgemv(Transpose::NoTrans, 2, 2, 1.0, &a, &x, 0.0, &mut y);
 /// assert_eq!(y, vec![5.0, 11.0]); // [1*1+2*2, 3*1+4*2]
 /// ```
-#[allow(clippy::too_many_arguments)]
 pub fn dgemv(
     trans: Transpose,
     m: usize,
@@ -527,7 +525,6 @@ pub fn dgemv(
 ///
 /// # Panics
 /// Panics if dimensions don't match.
-#[allow(clippy::too_many_arguments)]
 pub fn dtrsv(uplo: UpLo, trans: Transpose, diag: Diag, n: usize, a: &[f64], b: &mut [f64]) {
     assert_eq!(a.len(), n * n, "Matrix A size must be n * n");
     assert_eq!(b.len(), n, "Vector b length must be n");
@@ -616,7 +613,6 @@ pub fn dtrsv(uplo: UpLo, trans: Transpose, diag: Diag, n: usize, a: &[f64], b: &
 /// dgemm(Transpose::NoTrans, Transpose::NoTrans, 2, 2, 2, 1.0, &a, &b, 0.0, &mut c);
 /// assert_eq!(c, vec![19.0, 22.0, 43.0, 50.0]);
 /// ```
-#[allow(clippy::too_many_arguments)]
 pub fn dgemm(
     trans_a: Transpose,
     trans_b: Transpose,
@@ -665,7 +661,6 @@ pub fn dgemm(
 }
 
 /// Simple (non-blocked) matrix multiplication for small matrices.
-#[allow(clippy::too_many_arguments)]
 fn dgemm_simple(
     trans_a: Transpose,
     trans_b: Transpose,
@@ -704,7 +699,6 @@ fn dgemm_simple(
 }
 
 /// Blocked matrix multiplication for better cache utilization.
-#[allow(clippy::too_many_arguments)]
 fn dgemm_blocked(
     trans_a: Transpose,
     trans_b: Transpose,
@@ -774,7 +768,6 @@ fn dgemm_blocked(
 ///
 /// # Panics
 /// Panics if dimensions don't match.
-#[allow(clippy::too_many_arguments)]
 pub fn dtrsm(
     side: Side,
     uplo: UpLo,
@@ -948,7 +941,6 @@ impl Default for BlasLPConfig {
 ///
 /// where c is the objective, c_B is the basic objective, B^{-1} is the basis inverse,
 /// and A is the constraint matrix.
-#[allow(dead_code)]
 pub fn compute_reduced_cost(
     c: &[f64],
     c_b: &[f64],
@@ -972,7 +964,6 @@ pub fn compute_reduced_cost(
 /// Solve B * x = b for the simplex basis update.
 ///
 /// Uses LU factorization with partial pivoting for numerical stability.
-#[allow(dead_code)]
 pub fn solve_basis(b: &[f64], n: usize, rhs: &mut [f64], config: &BlasLPConfig) -> bool {
     // Simple LU factorization with partial pivoting
     let mut lu = b.to_vec();

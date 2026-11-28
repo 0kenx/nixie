@@ -1,5 +1,5 @@
 //! Array Quantifier Elimination (EXPERIMENTAL / NOT SOUND FOR GENERAL USE)
-#![allow(missing_docs, dead_code)] // Under development
+#![allow(missing_docs, reason = "Under development")]
 //!
 //! This module sketches quantifier elimination for the theory of arrays
 //! (index set abstraction, conditional term rewriting, array property
@@ -22,7 +22,6 @@
 //! sound results.
 
 /// Placeholder term identifier
-#[allow(unused_imports)]
 use crate::prelude::*;
 pub type TermId = usize;
 

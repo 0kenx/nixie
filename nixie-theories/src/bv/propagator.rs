@@ -3,7 +3,6 @@
 //! Word-level propagators reason about bitvectors at a higher abstraction level,
 //! detecting conflicts and deriving bounds without bit-blasting.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 #[cfg(feature = "profiling")]

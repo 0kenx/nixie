@@ -1,8 +1,10 @@
 //\! Heuristic methods for LIA solver
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::super::simplex::VarId;
 use super::types::{CutInfo, LiaSolver};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::error::Result;
 use num_rational::Rational64;
@@ -331,13 +333,11 @@ impl LiaSolver {
     }
 
     /// Record that a cut was added (for tracking)
-    #[allow(dead_code)]
     pub fn record_cut(&mut self, slack_var: VarId) {
         self.active_cuts.push(CutInfo {
             slack_var,
             age: 0,
             activity: 0,
-            generation: self.cuts_generated,
         });
     }
 }

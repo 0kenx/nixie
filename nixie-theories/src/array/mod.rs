@@ -26,9 +26,10 @@
 //! - `abstraction`: Array abstraction and refinement
 //! - `interpolation`: Interpolation for arrays
 
-#![allow(missing_docs)]
-#[allow(unused_imports)]
-use crate::prelude::*;
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
 mod abstraction;
 mod cardinality;

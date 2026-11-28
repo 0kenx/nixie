@@ -7,7 +7,6 @@
 //! - Automata-based constraint solving
 
 /// State ID
-#[allow(unused_imports)]
 use crate::prelude::*;
 #[cfg(feature = "profiling")]
 use nixie_core::profiling::{ProfilingCategory, ScopedTimer};
@@ -311,9 +310,6 @@ pub struct Dfa {
     default_trans: FxHashMap<StateId, StateId>,
     /// Number of states
     num_states: StateId,
-    /// Dead state (sink)
-    #[allow(dead_code)]
-    dead_state: Option<StateId>,
 }
 
 impl Dfa {
@@ -325,7 +321,6 @@ impl Dfa {
             transitions: FxHashMap::default(),
             default_trans: FxHashMap::default(),
             num_states: 1,
-            dead_state: None,
         }
     }
 
@@ -622,16 +617,9 @@ impl Default for Dfa {
 
 /// Product automaton for intersection
 #[derive(Debug)]
-#[allow(dead_code)]
 pub struct ProductAutomaton {
-    /// DFA 1
-    dfa1: Dfa,
-    /// DFA 2
-    dfa2: Dfa,
     /// Product DFA
     product: Dfa,
-    /// State mapping: product state -> (dfa1 state, dfa2 state)
-    state_map: FxHashMap<StateId, (StateId, StateId)>,
 }
 
 impl ProductAutomaton {
@@ -693,12 +681,7 @@ impl ProductAutomaton {
             }
         }
 
-        Self {
-            dfa1,
-            dfa2,
-            product,
-            state_map,
-        }
+        Self { product }
     }
 
     /// Check if intersection is empty

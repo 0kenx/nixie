@@ -38,7 +38,6 @@
 //! - Brummayer & Biere: "Boolector: SMT Solver for Bit-Vectors and Arrays"
 //! - CVC4's array solver eager mode
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermManager};
 use nixie_core::sort::SortId;

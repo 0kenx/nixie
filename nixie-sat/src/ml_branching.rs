@@ -13,7 +13,6 @@
 //! - Pure Rust implementation (no external ML libraries)
 
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Statistics for ML-based branching

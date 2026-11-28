@@ -1,5 +1,5 @@
 //! Parallel Proof Checking (EXPERIMENTAL / structural only).
-#![allow(missing_docs, dead_code)] // Under development
+#![allow(missing_docs, reason = "Under development")]
 //!
 //! Validates SAT proofs in parallel for faster verification.
 //!
@@ -15,7 +15,6 @@
 //! assurance about an UNSAT result). Use the DRAT/LRAT writers plus an external
 //! checker for real certificate verification.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
@@ -154,20 +153,6 @@ pub enum ProofRule {
     Input,
     Resolution,
     Deletion,
-}
-
-/// Proof checking context.
-#[derive(Debug, Clone)]
-struct ProofContext {
-    derived_clauses: FxHashMap<usize, Vec<i32>>,
-}
-
-impl ProofContext {
-    fn new() -> Self {
-        Self {
-            derived_clauses: FxHashMap::default(),
-        }
-    }
 }
 
 #[cfg(test)]

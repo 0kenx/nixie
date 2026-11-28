@@ -23,7 +23,6 @@
 //! - Zhang et al.: "Efficient Conflict Driven Learning in a Boolean Satisfiability Solver" (ICCAD 2001)
 //! - Z3's `sat/sat_cut_simplifier.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::Lit;
 

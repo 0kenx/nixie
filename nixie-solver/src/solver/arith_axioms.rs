@@ -36,7 +36,9 @@
 //! same three facts as unit clauses for a numeral divisor and guards them with
 //! `q = 0` otherwise.
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_traits::ToPrimitive;

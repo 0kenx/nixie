@@ -5,7 +5,6 @@
 //! subterms, free variables, and other structural information.
 
 use super::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

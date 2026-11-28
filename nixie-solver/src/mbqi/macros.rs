@@ -3,7 +3,9 @@
 //! This module provides utility macros and helper functions for MBQI implementation.
 //! It includes macros for common patterns, debugging, and code generation.
 
-#[allow(unused_imports)]
+// Used inside the `macro_rules!` bodies below, which rustc's unused-import
+// analysis does not see (issue #58).
+#[allow(unused_imports, reason = "used inside the macro bodies below")]
 use crate::prelude::*;
 
 /// Macro for creating a quantified formula with default parameters

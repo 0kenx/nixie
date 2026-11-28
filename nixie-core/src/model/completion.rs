@@ -6,7 +6,6 @@ use super::{Model, ValueFactory, ValueFactoryConfig};
 use crate::ast::traversal::get_children;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::HashSet;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortKind;
 

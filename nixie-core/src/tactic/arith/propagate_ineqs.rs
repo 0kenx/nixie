@@ -16,7 +16,6 @@
 
 use crate::TermId;
 use crate::prelude::VecDeque;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::tactic::{Goal, Tactic, TacticResult};
 use num_rational::BigRational;

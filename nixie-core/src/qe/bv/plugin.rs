@@ -18,7 +18,6 @@
 //! Invertibility Conditions"; Z3's `qe/qe_bv_plugin.cpp`.
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Variable identifier.

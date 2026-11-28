@@ -1,6 +1,8 @@
 //! Theory trait and common types
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_core::error::Result;

@@ -6,7 +6,6 @@
 //! - Instantiation ordering
 //! - Resource allocation
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -224,8 +223,6 @@ pub struct InstantiationHeuristic {
     config: MBQIHeuristics,
     /// Quantifier scores
     quantifier_scores: FxHashMap<TermId, f64>,
-    /// Pattern quality scores
-    pattern_scores: FxHashMap<TermId, f64>,
     /// Historical success rates
     success_history: FxHashMap<TermId, SuccessRate>,
 }
@@ -236,7 +233,7 @@ impl InstantiationHeuristic {
         Self {
             config,
             quantifier_scores: FxHashMap::default(),
-            pattern_scores: FxHashMap::default(),
+
             success_history: FxHashMap::default(),
         }
     }

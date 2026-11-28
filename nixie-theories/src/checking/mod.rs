@@ -36,7 +36,6 @@ pub use proof::{ProofChecker, ProofStep, ProofStepKind};
 pub use quant::QuantChecker;
 
 use crate::prelude::HashSet;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 

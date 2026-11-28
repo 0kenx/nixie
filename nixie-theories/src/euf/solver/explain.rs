@@ -17,7 +17,6 @@
 //! reasons – weaker, but valid.
 
 use super::{EufSolver, MergeReason, ordered_pair};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::mem;
 use nixie_core::ast::TermId;

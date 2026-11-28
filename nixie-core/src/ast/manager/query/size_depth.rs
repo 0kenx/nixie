@@ -20,7 +20,6 @@
 use super::TermManager;
 use crate::ast::term::{TermId, TermKind};
 use crate::ast::traversal::get_children;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 impl TermManager {

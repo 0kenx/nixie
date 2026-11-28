@@ -15,7 +15,6 @@ use crate::ematching::substitution::Substitution;
 use crate::ematching::trigger::Trigger;
 use crate::error::Result;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use matcher::match_term;

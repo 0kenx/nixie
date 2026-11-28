@@ -5,7 +5,6 @@
 
 use crate::ast::traversal::{collect_subterms, get_children};
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 

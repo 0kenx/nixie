@@ -53,7 +53,6 @@
 //! always an equivalent goal, never a guess.
 
 use crate::prelude::HashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::traversal::{contains_term, get_children};
 use nixie_core::ast::{TermId, TermKind, TermManager};

@@ -35,9 +35,6 @@ pub struct WeightedSlsSolver {
     base: SlsSolver,
     /// Clause weights
     weights: Vec<f64>,
-    /// Configuration
-    #[allow(dead_code)]
-    config: WeightedSlsConfig,
     /// Best cost found
     best_cost: f64,
     /// Statistics
@@ -63,7 +60,6 @@ impl WeightedSlsSolver {
         Self {
             base: SlsSolver::new(config.base.clone()),
             weights: Vec::new(),
-            config,
             best_cost: f64::MAX,
             stats: WeightedSlsStats::default(),
         }
@@ -262,8 +258,7 @@ pub struct YalsatSolver {
     /// Base solver
     base: SlsSolver,
     /// Configuration
-    #[allow(dead_code)]
-    config: YalsatConfig,
+
     /// Score cache (var -> (break, make) at last update)
     pub(crate) score_cache: HashMap<Var, (u32, u32)>,
     /// Boost factors for variables
@@ -277,7 +272,6 @@ impl YalsatSolver {
     pub fn new(config: YalsatConfig) -> Self {
         Self {
             base: SlsSolver::new(config.base.clone()),
-            config,
             score_cache: HashMap::new(),
             boost: Vec::new(),
             clause_best: Vec::new(),
@@ -370,6 +364,8 @@ impl Default for PortfolioConfig {
 pub struct PortfolioSls {
     /// Configuration
     config: PortfolioConfig,
+    /// Configuration
+
     /// Individual solvers
     solvers: Vec<SlsSolver>,
     /// Best result so far

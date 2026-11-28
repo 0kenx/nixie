@@ -645,7 +645,6 @@ impl<'a> Spacer<'a> {
 
         // Collect transition-rule data (skip init rules, which have no body
         // predicate) up-front to release the borrow on `self.system`.
-        #[allow(clippy::type_complexity)]
         let rules: Vec<(PredId, SmallVec<[TermId; 4]>, SmallVec<[TermId; 4]>, TermId)> = self
             .system
             .rules_by_head(pred)

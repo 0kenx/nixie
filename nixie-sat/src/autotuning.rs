@@ -9,7 +9,6 @@
 //! - Adaptive parameter tuning during solving
 //! - Configuration scoring and comparison
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// A tunable parameter

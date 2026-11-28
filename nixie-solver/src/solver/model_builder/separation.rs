@@ -123,7 +123,6 @@ impl Solver {
         Some(class)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn separate_dt_value(
         &self,
         term: TermId,

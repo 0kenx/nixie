@@ -63,7 +63,6 @@
 //! non-convex LIA theory combination (Barrett et al., "Decision Procedures",
 //! ch. 10).
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};

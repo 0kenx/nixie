@@ -33,7 +33,6 @@
 //! - Z3 string solver length abstraction
 //! - CVC4 string theory implementation
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 

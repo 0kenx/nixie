@@ -47,7 +47,9 @@
 //! which the ICP engine hits heavily (it re-evaluates the same endpoints
 //! across propagation rounds).
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use core::cmp::min as imin;
 use num_bigint::BigInt;
@@ -1788,7 +1790,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::approx_constant)] // e as a test input, not a definition
+    #[allow(
+        clippy::approx_constant,
+        reason = "e as a test input, not a definition"
+    )]
     fn exp_enclosures() {
         for x in [
             -20.0f64,
@@ -1820,7 +1825,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::approx_constant)] // e as a test input, not a definition
+    #[allow(
+        clippy::approx_constant,
+        reason = "e as a test input, not a definition"
+    )]
     fn log_enclosures() {
         for x in [
             1e-300f64,
@@ -1842,7 +1850,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::approx_constant)] // π as a test input, not a definition
+    #[allow(
+        clippy::approx_constant,
+        reason = "π as a test input, not a definition"
+    )]
     fn sin_cos_enclosures() {
         for x in [
             -100.0f64, -10.0, -3.14159, -1.5, -0.5, -1e-8, 0.0, 1e-8, 0.3, 1.0, 1.5, 3.14159, 4.0,

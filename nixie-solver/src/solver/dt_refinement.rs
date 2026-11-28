@@ -38,7 +38,6 @@
 //! the same ones used by existing datatype and array lemmas.
 
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 

@@ -113,7 +113,7 @@ fn syntax_printing_round_trips_and_rejects_bad_values() {
     let cmds = parse_script(script, &mut m).unwrap();
     assert!(matches!(&cmds[0],Command::DeclareConst(_,s) if s=="(_ BinaryField 11)"));
     let Command::Assert(t) = cmds[1] else {
-        panic!()
+        panic!("field modulus must be a positive integer")
     };
     let rendered = Printer::new(&m).print_term(t);
     let round = parse_script(

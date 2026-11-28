@@ -13,7 +13,6 @@
 
 use super::field::{FieldCtx, Limbs};
 use crate::polynomial::{Monomial, MonomialOrder, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 

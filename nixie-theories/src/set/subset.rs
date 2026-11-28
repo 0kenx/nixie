@@ -3,7 +3,6 @@
 //! Handles subset constraints (S1 ⊆ S2) and transitive closure
 
 use super::{SetConflict, SetLiteral, SetProofStep, SetVar, SetVarId};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 
@@ -240,7 +239,6 @@ impl SubsetGraph {
     }
 
     /// One iterative Tarjan DFS rooted at `root`
-    #[allow(clippy::too_many_arguments)]
     fn strongconnect(
         &self,
         root: SetVarId,

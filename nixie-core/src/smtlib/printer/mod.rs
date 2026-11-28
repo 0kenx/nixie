@@ -2,17 +2,11 @@
 //!
 //! This module provides two printers:
 //! - [`Printer`]: A basic printer that outputs terms on a single line
-//! - [`PrettyPrinter`]: A configurable pretty printer with indentation support
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 mod basic;
-mod config;
-#[cfg(test)]
-mod fp_tests;
 mod model;
-mod pretty;
 mod proof;
 
 // Re-export public types
@@ -465,36 +459,6 @@ mod string_literal_tests {
 mod tests {
     use super::*;
     use crate::ast::{TermId, TermKind, TermManager, model::Model};
-    use config::PrettyConfig;
-    use pretty::PrettyPrinter;
-
-    /// All three renderers of a string value – the single-line printer, the
-    /// pretty printer, and `model::Value`'s `Display` – must produce the same
-    /// literal, because all three route through `format_string_literal`.
-    /// Three separate copies of the escape rules is exactly how this defect
-    /// survived for so long.
-    #[test]
-    fn test_all_string_renderers_agree() {
-        for value in [
-            "",
-            "hello",
-            "a\"b",
-            "a\\b",
-            "\\u0041",
-            "\u{e9}",
-            "\u{0}",
-            "\u{2ffff}",
-        ] {
-            let mut manager = TermManager::new();
-            let term = manager.mk_string_lit(value);
-            let basic = Printer::new(&manager).print_term(term);
-            let pretty = PrettyPrinter::new(&manager).print_term(term);
-            let display = crate::model::Value::String(value.to_string()).to_string();
-            assert_eq!(basic, pretty, "printers disagree on {value:?}");
-            assert_eq!(basic, display, "Value::Display disagrees on {value:?}");
-            assert_eq!(basic, format_string_literal(value));
-        }
-    }
 
     /// A string literal nested inside a term still prints as a well-formed
     /// literal, and the surrounding term is unaffected.
@@ -1018,129 +982,6 @@ mod tests {
         assert!(output.contains("and"));
         assert!(output.contains("or"));
         assert!(output.contains("not"));
-    }
-
-    // ======== PrettyPrinter Tests ========
-
-    #[test]
-    fn test_pretty_config_default() {
-        let config = PrettyConfig::default();
-        assert_eq!(config.indent_width, 2);
-        assert_eq!(config.max_width, 80);
-        assert!(!config.use_tabs);
-        assert!(!config.print_sorts);
-        assert_eq!(config.break_depth, 2);
-    }
-
-    #[test]
-    fn test_pretty_config_compact() {
-        let config = PrettyConfig::compact();
-        assert_eq!(config.indent_width, 0);
-        assert_eq!(config.max_width, usize::MAX);
-        assert_eq!(config.break_depth, usize::MAX);
-    }
-
-    #[test]
-    fn test_pretty_config_expanded() {
-        let config = PrettyConfig::expanded();
-        assert_eq!(config.max_width, 40);
-        assert_eq!(config.break_depth, 1);
-    }
-
-    #[test]
-    fn test_pretty_config_builder() {
-        let config = PrettyConfig::default()
-            .with_indent_width(4)
-            .with_max_width(100)
-            .with_tabs(true)
-            .with_print_sorts(true)
-            .with_break_depth(3);
-
-        assert_eq!(config.indent_width, 4);
-        assert_eq!(config.max_width, 100);
-        assert!(config.use_tabs);
-        assert!(config.print_sorts);
-        assert_eq!(config.break_depth, 3);
-    }
-
-    #[test]
-    fn test_pretty_printer_simple_term() {
-        let manager = TermManager::new();
-        let pretty = PrettyPrinter::new(&manager);
-
-        let output = pretty.print_term(manager.mk_true());
-        assert_eq!(output, "true");
-    }
-
-    #[test]
-    fn test_pretty_printer_compound_term() {
-        let mut manager = TermManager::new();
-        let x = manager.mk_var("x", manager.sorts.bool_sort);
-        let y = manager.mk_var("y", manager.sorts.bool_sort);
-        let and = manager.mk_and([x, y]);
-
-        let pretty = PrettyPrinter::new(&manager);
-        let output = pretty.print_term(and);
-        assert_eq!(output, "(and x y)");
-    }
-
-    #[test]
-    fn test_pretty_printer_compact() {
-        let mut manager = TermManager::new();
-        let x = manager.mk_var("x", manager.sorts.int_sort);
-        let y = manager.mk_var("y", manager.sorts.int_sort);
-        let z = manager.mk_var("z", manager.sorts.int_sort);
-        let sum = manager.mk_add([x, y, z]);
-        let prod = manager.mk_mul([sum, x]);
-
-        let config = PrettyConfig::compact();
-        let pretty = PrettyPrinter::with_config(&manager, config);
-        let output = pretty.print_term(prod);
-
-        // Compact mode should not break lines
-        assert!(!output.contains('\n'));
-        assert!(output.contains("(* (+ x y z) x)"));
-    }
-
-    #[test]
-    fn test_pretty_printer_expanded() {
-        let mut manager = TermManager::new();
-        let x = manager.mk_var("x", manager.sorts.int_sort);
-        let y = manager.mk_var("y", manager.sorts.int_sort);
-        let z = manager.mk_var("z", manager.sorts.int_sort);
-        let w = manager.mk_var("w", manager.sorts.int_sort);
-        let sum = manager.mk_add([x, y, z, w]);
-
-        let config = PrettyConfig::expanded();
-        let pretty = PrettyPrinter::with_config(&manager, config);
-        let output = pretty.print_term(sum);
-
-        // Expanded mode with many terms should break lines
-        // The exact format depends on the width calculation
-        assert!(output.contains("+"));
-        assert!(output.contains("x"));
-        assert!(output.contains("y"));
-        assert!(output.contains("z"));
-        assert!(output.contains("w"));
-    }
-
-    #[test]
-    fn test_pretty_printer_nested_ite() {
-        let mut manager = TermManager::new();
-        let x = manager.mk_var("x", manager.sorts.bool_sort);
-        let a = manager.mk_int(1);
-        let b = manager.mk_int(2);
-        let ite = manager.mk_ite(x, a, b);
-
-        let config = PrettyConfig::default()
-            .with_max_width(10)
-            .with_break_depth(0);
-        let pretty = PrettyPrinter::with_config(&manager, config);
-        let output = pretty.print_term(ite);
-
-        // Should break due to small max_width
-        assert!(output.contains("ite"));
-        assert!(output.contains("x"));
     }
 
     // ======== Model Printing Tests ========

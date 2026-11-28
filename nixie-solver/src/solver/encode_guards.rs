@@ -11,7 +11,6 @@
 //!     nests deeper than [`ENCODE_DEPTH_LIMIT`](super::ENCODE_DEPTH_LIMIT), used
 //!     to bail out before a recursive pass overflows the native stack.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_traits::ToPrimitive;

@@ -37,8 +37,6 @@
 //! This is a simplified MPFR-like implementation suitable for SMT solving scenarios
 //! that require extended precision arithmetic.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 use core::cmp::Ordering;
 use core::fmt;
 use core::ops::{Add, Div, Mul, Neg, Sub};

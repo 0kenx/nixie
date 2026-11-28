@@ -75,7 +75,6 @@ use nixie_core::ast::{TermId, TermManager};
 use nixie_core::interner::Spur;
 use num_bigint::BigInt;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use eval::{EvalError, evaluate};

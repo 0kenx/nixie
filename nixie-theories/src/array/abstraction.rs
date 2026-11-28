@@ -8,7 +8,6 @@
 //!
 //! Reference: Z3's array abstraction techniques and CEGAR implementations
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermId;

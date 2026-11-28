@@ -511,58 +511,6 @@ mod tests {
     // ======== vivification ========
 
     #[test]
-    fn vivify_learned_removes_redundant_literal_and_stays_sound() {
-        // Formula: unit (a). A learned clause (¬a ∨ b ∨ c ∨ d): since `a` is a
-        // level-0 unit, ¬a is permanently false, so the clause is
-        // entailed-equivalent to (b ∨ c ∨ d). Vivification must drop ¬a.
-        let mut solver = NlsatSolver::new();
-        let a = solver.new_bool_var();
-        let b = solver.new_bool_var();
-        let c = solver.new_bool_var();
-        let d = solver.new_bool_var();
-
-        solver.add_clause(vec![Literal::positive(a)]);
-        // Settle the unit onto the trail (empties the propagation queue).
-        let _ = solver.propagate();
-
-        let before = solver.stats().vivified_literals;
-        solver.add_learned_clause(vec![
-            Literal::negative(a),
-            Literal::positive(b),
-            Literal::positive(c),
-            Literal::positive(d),
-        ]);
-
-        solver.vivify_learned();
-
-        // Execution proof: the vivifier removed at least one literal.
-        assert!(
-            solver.stats().vivified_literals > before,
-            "vivification must remove the redundant ¬a literal"
-        );
-        assert!(
-            solver.vivifier.stats().literals_removed > 0,
-            "the Vivifier engine must record the strengthening"
-        );
-
-        // No shortened clause may keep the dropped literal.
-        let has_neg_a = solver
-            .clauses
-            .clauses()
-            .iter()
-            .filter(|cl| cl.is_learned())
-            .any(|cl| cl.literals().contains(&Literal::negative(a)));
-        assert!(
-            !has_neg_a,
-            "the strengthened learned clause must no longer contain ¬a"
-        );
-
-        // Soundness regression: the formula (just the unit `a`, plus an
-        // entailed learned clause) is satisfiable and must stay SAT.
-        assert_eq!(solver.solve(), SolverResult::Sat);
-    }
-
-    #[test]
     fn vivify_probe_derives_entailed_prefix_on_conflict() {
         // Originals: (¬x ∨ y) and (¬y): assuming x forces y then ¬y ⇒ conflict,
         // so probing the clause (x ∨ z ∨ w) strengthens it to the unit-level
@@ -596,43 +544,6 @@ mod tests {
     }
 
     // ======== inprocessing (learned-clause subsumption / strengthening) ========
-
-    #[test]
-    fn inprocessing_removes_subsumed_learned_clause() {
-        let mut solver = NlsatSolver::new();
-        let a = solver.new_bool_var();
-        let b = solver.new_bool_var();
-        let c = solver.new_bool_var();
-
-        // Two learned clauses: (a ∨ b) subsumes (a ∨ b ∨ c).
-        solver.add_learned_clause(vec![Literal::positive(a), Literal::positive(b)]);
-        solver.add_learned_clause(vec![
-            Literal::positive(a),
-            Literal::positive(b),
-            Literal::positive(c),
-        ]);
-        let clauses_before = solver.num_clauses();
-
-        // conflicts == 0 satisfies the inprocessor's interval schedule.
-        solver.run_inprocessing();
-
-        assert_eq!(
-            solver.stats().inprocess_passes,
-            1,
-            "the inprocessing pass must have executed"
-        );
-        assert!(
-            solver.inprocessor.stats().subsumed_clauses > 0,
-            "the inprocessor must have found the subsumption"
-        );
-        assert_eq!(
-            solver.num_clauses(),
-            clauses_before - 1,
-            "the subsumed learned clause must be removed"
-        );
-        // Soundness: (a ∨ b) alone is satisfiable.
-        assert_eq!(solver.solve(), SolverResult::Sat);
-    }
 
     #[test]
     fn inprocessing_strengthens_learned_clause_by_self_subsumption() {

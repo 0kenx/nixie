@@ -8,7 +8,6 @@
 //! - Depth-limited unrolling
 //! - Push/pop context management
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_core::error::NixieError;

@@ -7,7 +7,6 @@
 //!
 //! - Z3's `smt/smt_model_reporter.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// A variable assignment in the solver state.

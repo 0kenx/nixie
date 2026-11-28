@@ -10,7 +10,6 @@ use crate::clause::Clause;
 ///
 /// The implementation uses the Louvain algorithm for community detection, which is
 /// fast and produces high-quality partitions with high modularity.
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Variable Incidence Graph (VIG).

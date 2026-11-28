@@ -24,8 +24,6 @@
 //! - Z3's `math/polynomial/polynomial_gcd.cpp`
 
 use super::{NULL_VAR, Polynomial, Var};
-#[allow(unused_imports)]
-use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::{One, Zero};
 

@@ -35,7 +35,6 @@
 //! - Z3's `tactic/bv/bv1_blast_tactic.cpp`
 
 /// A Boolean literal (variable or negated variable).
-#[allow(unused_imports)]
 use crate::prelude::*;
 /// A Boolean literal (variable or negated variable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -125,8 +124,6 @@ pub struct Bv1BlastStats {
 
 /// Bit-blasting tactic.
 pub struct Bv1BlastTactic {
-    #[allow(dead_code)]
-    config: Bv1BlastConfig,
     stats: Bv1BlastStats,
     /// Next fresh variable ID.
     next_var: u32,
@@ -139,9 +136,8 @@ impl Bv1BlastTactic {
     }
 
     /// Create with configuration.
-    pub fn with_config(config: Bv1BlastConfig) -> Self {
+    pub fn with_config(_config: Bv1BlastConfig) -> Self {
         Self {
-            config,
             stats: Bv1BlastStats::default(),
             next_var: 0,
         }

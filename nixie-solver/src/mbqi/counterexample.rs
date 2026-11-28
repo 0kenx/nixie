@@ -14,7 +14,6 @@
 //! 3. **Conflict Analysis**: When no counterexamples exist, analyze why
 //! 4. **Refinement**: Use counterexamples to refine the search space
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::{TermId, TermKind, TermManager};

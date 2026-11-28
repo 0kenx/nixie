@@ -30,7 +30,6 @@
 
 use super::super::simplex::{LinExpr, VarId};
 use super::{checked_add_r64, checked_mul_r64, checked_neg_r64};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_rational::Rational64;

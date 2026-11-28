@@ -1,6 +1,5 @@
 //! Core SLS types: literals, variables, clauses, configuration, and the main SlsSolver.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 
@@ -122,12 +121,6 @@ impl SlsClause {
 
     pub fn len(&self) -> usize {
         self.literals.len()
-    }
-
-    /// Check if clause is satisfied
-    #[allow(dead_code)]
-    pub fn is_satisfied(&self) -> bool {
-        self.sat_count > 0
     }
 }
 

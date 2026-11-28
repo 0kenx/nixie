@@ -22,7 +22,6 @@
 
 use super::shape;
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Check if two terms are structurally equal (identical syntax, no

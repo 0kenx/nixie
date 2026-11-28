@@ -6,9 +6,7 @@ use nixie_core::interner::Spur;
 use nixie_core::sort::SortId;
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{One, Zero};
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// A value of the sorts the certifier interprets: `Int`, `Real` and `Bool`.
@@ -36,25 +34,12 @@ impl CertValue {
         }
     }
 
-    /// The rational this value holds, or `None` for any other domain.
-    pub(crate) fn as_real(&self) -> Option<&BigRational> {
-        match self {
-            CertValue::Real(r) => Some(r),
-            CertValue::Int(_) | CertValue::Bool(_) => None,
-        }
-    }
-
     /// The boolean this value holds, or `None` for any other domain.
     pub(crate) fn as_bool(&self) -> Option<bool> {
         match self {
             CertValue::Bool(b) => Some(*b),
             CertValue::Int(_) | CertValue::Real(_) => None,
         }
-    }
-
-    /// Order two integers, or `None` when either side is a boolean.
-    pub(crate) fn compare_int(&self, other: &CertValue) -> Option<Ordering> {
-        Some(self.as_int()?.cmp(other.as_int()?))
     }
 
     /// Order two NUMERIC values exactly, promoting `Int` to `Real`.
@@ -178,16 +163,6 @@ pub(crate) fn rational_literal(term: TermId, manager: &TermManager) -> Option<Bi
             _ => return None,
         }
     }
-}
-
-/// Zero and one as arbitrary-precision rationals.
-pub(crate) fn rat_zero() -> BigRational {
-    BigRational::zero()
-}
-
-/// One as an arbitrary-precision rational.
-pub(crate) fn rat_one() -> BigRational {
-    BigRational::one()
 }
 
 /// The interpretation of one uninterpreted function: a finite graph of pinned

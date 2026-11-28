@@ -61,7 +61,6 @@
 //! see `solver.rs`.)
 
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// No supporting edge (Z3 `null_edge_id`).

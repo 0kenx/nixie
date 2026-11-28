@@ -5,7 +5,6 @@
 
 use crate::ast::{Model, ModelValue, TermId, TermKind, TermManager};
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::{BigInt, BigUint};
 use num_rational::BigRational;

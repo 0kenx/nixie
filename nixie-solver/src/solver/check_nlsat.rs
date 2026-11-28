@@ -12,7 +12,6 @@
 //! 3. System contradictions: e.g., `sq > 0 ∧ sq + y = 0 ∧ y >= 0`
 //!    (sq > 0 implies sq + y > 0 when y >= 0, contradicting sq + y = 0)
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::SortKind;
@@ -40,18 +39,16 @@ enum NlBackend {
 /// Represents: `coeff * square_term OP constant`
 /// where `square_term` is a term of the form `x * x` (or product of identical terms).
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 enum NlAtom {
     /// `sq_term = const` – the square term equals a constant
     SqEq {
-        sq_term: TermId,
         val: Rational64,
         is_integer_sort: bool,
     },
     /// `sq_term > 0`
     SqGtZero { sq_term: TermId },
     /// `sq_term >= 0`
-    SqGeZero { sq_term: TermId },
+    SqGeZero,
     /// `sq_term + linear_coeff * other_var = const`
     /// i.e., `sq + coeff * v = c`
     SqPlusLinearEq {
@@ -555,13 +552,12 @@ impl Solver {
         atoms: &mut Vec<NlAtom>,
     ) {
         // Try: is lhs a pure square (x * x) and rhs a constant?
-        if let Some((sq_term, sq_coeff, is_int)) = self.extract_pure_square(lhs, manager) {
+        if let Some((_sq_term, sq_coeff, is_int)) = self.extract_pure_square(lhs, manager) {
             if let Some(rhs_val) = self.extract_rational_const(rhs, manager) {
                 // sq_coeff * sq_term = rhs_val  →  sq_term = rhs_val / sq_coeff
                 if !sq_coeff.is_zero() {
                     let val = rhs_val / sq_coeff;
                     atoms.push(NlAtom::SqEq {
-                        sq_term,
                         val,
                         is_integer_sort: is_int,
                     });
@@ -571,12 +567,11 @@ impl Solver {
         }
 
         // Try reversed: rhs is pure square, lhs is constant
-        if let Some((sq_term, sq_coeff, is_int)) = self.extract_pure_square(rhs, manager) {
+        if let Some((_sq_term, sq_coeff, is_int)) = self.extract_pure_square(rhs, manager) {
             if let Some(lhs_val) = self.extract_rational_const(lhs, manager) {
                 if !sq_coeff.is_zero() {
                     let val = lhs_val / sq_coeff;
                     atoms.push(NlAtom::SqEq {
-                        sq_term,
                         val,
                         is_integer_sort: is_int,
                     });
@@ -684,7 +679,7 @@ impl Solver {
                         }
                         CompOp::Ge => {
                             if normalized <= Rational64::zero() {
-                                atoms.push(NlAtom::SqGeZero { sq_term });
+                                atoms.push(NlAtom::SqGeZero);
                             }
                         }
                     }

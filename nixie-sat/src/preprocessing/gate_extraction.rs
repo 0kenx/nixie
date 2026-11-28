@@ -3,7 +3,6 @@
 //! Identifies logical gates (AND, OR, XOR, ITE) in CNF formulas to enable
 //! more efficient solving through structural reasoning.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::{Clause, Lit, Var};
 

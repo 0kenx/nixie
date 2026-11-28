@@ -28,7 +28,6 @@
 //! never is.
 
 use super::{checked_mul_r64, checked_pow_r64, checked_recip_r64};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use num_rational::Rational64;

@@ -7,7 +7,6 @@
 
 use super::super::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use smallvec::SmallVec;
@@ -182,7 +181,10 @@ fn skolemize_polar(
     results.first().copied().flatten().unwrap_or(term_id)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+)]
 fn run_skolem_step(
     step: SkolemStep,
     manager: &mut TermManager,
@@ -436,7 +438,6 @@ fn run_skolem_step(
 /// Skolemization at the same polarity/governing set (mirrors the original
 /// recursive `skolemize_existential`'s own final call into
 /// `skolemize_polar`).
-#[allow(clippy::too_many_arguments)]
 fn expand_existential(
     vars: &[(Spur, SortId)],
     body: TermId,

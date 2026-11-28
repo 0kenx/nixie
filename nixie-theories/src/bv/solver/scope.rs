@@ -90,8 +90,10 @@
 //! whole-scope explanation is used, so a caller that records nothing is never
 //! handed an explanation that omits its hypotheses.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::{BuildTarget, BvSolver, ComparisonKey, Sig};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_sat::{Lit, SolverResult, Var};

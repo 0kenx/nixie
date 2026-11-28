@@ -7,7 +7,6 @@ use crate::ast::traversal::{TermVisitor, VisitorAction, traverse};
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use smallvec::SmallVec;
@@ -90,10 +89,6 @@ struct EliminableEquality {
     var_name: Spur,
     /// The term to substitute for the variable
     substitute: TermId,
-    /// Whether this is a positive (x = t) or negative (x ≠ t) equality
-    /// Reserved for future disequality handling
-    #[allow(dead_code)]
-    is_positive: bool,
 }
 
 /// Destructive Equality Resolution (DER) Tactic
@@ -340,7 +335,6 @@ impl<'a> DerTactic<'a> {
     /// Queue a quantifier's body plus the frame that re-applies DER to the
     /// rebuilt binder. When `recursive` is off the body is used as-is,
     /// matching the previous behaviour.
-    #[allow(clippy::too_many_arguments)]
     fn push_quantifier(
         &mut self,
         frames: &mut Vec<DerFrame>,
@@ -426,7 +420,6 @@ impl<'a> DerTactic<'a> {
                 let eq = EliminableEquality {
                     var_name,
                     substitute,
-                    is_positive: true,
                 };
                 return self.eliminate_variable_with_substitute(vars, rhs, patterns, &eq);
             }
@@ -537,7 +530,6 @@ impl<'a> DerTactic<'a> {
                         return Some(EliminableEquality {
                             var_name: eq.0,
                             substitute: eq.1,
-                            is_positive: true,
                         });
                     }
                 }
@@ -549,7 +541,6 @@ impl<'a> DerTactic<'a> {
                     .map(|(var_name, substitute)| EliminableEquality {
                         var_name,
                         substitute,
-                        is_positive: true,
                     })
             }
             _ => None,
@@ -570,7 +561,6 @@ impl<'a> DerTactic<'a> {
             return Some(EliminableEquality {
                 var_name,
                 substitute,
-                is_positive: false,
             });
         }
 

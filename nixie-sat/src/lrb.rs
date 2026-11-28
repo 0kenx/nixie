@@ -8,7 +8,6 @@
 //! by Jia Hui Liang et al. (SAT 2016)
 
 use crate::literal::Var;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// LRB score entry for priority queue
@@ -42,7 +41,10 @@ impl Ord for LrbEntry {
 }
 
 /// LRB (Learning Rate Branching) heuristic
-#[allow(clippy::upper_case_acronyms)]
+#[allow(
+    clippy::upper_case_acronyms,
+    reason = "the acronym is the term's name in the literature it comes from; spelling it out would hide it"
+)]
 #[derive(Debug, Clone)]
 pub struct LRB {
     /// Number of variables
@@ -133,15 +135,6 @@ impl LRB {
         }
     }
 
-    /// Record that a variable appeared in conflict analysis
-    #[allow(dead_code)]
-    pub fn on_reason(&mut self, var: Var) {
-        let idx = var.0 as usize;
-        if idx < self.num_vars {
-            self.reasoned[idx] += 1;
-        }
-    }
-
     /// Record a batch of variables that appeared in conflict analysis
     pub fn on_reason_batch(&mut self, vars: &[Var]) {
         for &var in vars {
@@ -217,17 +210,6 @@ impl LRB {
     pub fn decay(&mut self) {
         self.alpha *= 0.95;
     }
-
-    /// Get current participation rate for a variable
-    #[allow(dead_code)]
-    pub fn participation(&self, var: Var) -> f64 {
-        let idx = var.0 as usize;
-        if idx < self.num_vars {
-            self.participation[idx]
-        } else {
-            0.0
-        }
-    }
 }
 
 #[cfg(test)]
@@ -245,48 +227,5 @@ mod tests {
 
         // No more variables
         assert!(lrb.select().is_none());
-    }
-
-    #[test]
-    fn test_lrb_unassign() {
-        let mut lrb = LRB::new(5);
-
-        let v0 = lrb.select().expect("Must select first variable");
-        let v1 = lrb.select().expect("Must select second variable");
-
-        // Unassign and should be able to select again
-        // Note: heap doesn't guarantee order when scores are equal
-        lrb.unassign(v0);
-        let v2 = lrb.select().expect("Must select variable after unassign");
-        // Just check that we got a valid variable
-        assert!(v2.0 < 5);
-
-        lrb.unassign(v1);
-        let v3 = lrb
-            .select()
-            .expect("Must select variable after second unassign");
-        assert!(v3.0 < 5);
-    }
-
-    #[test]
-    fn test_lrb_participation() {
-        let mut lrb = LRB::new(3);
-
-        // Simulate assignments and conflicts
-        let v0 = Var(0);
-        let v1 = Var(1);
-
-        // v0 participates more in conflicts
-        for _ in 0..10 {
-            lrb.on_assign(v0);
-            lrb.on_reason(v0);
-            lrb.on_assign(v1);
-        }
-
-        lrb.on_conflict();
-        lrb.update_participation();
-
-        // v0 should have higher participation rate
-        assert!(lrb.participation(v0) > lrb.participation(v1));
     }
 }

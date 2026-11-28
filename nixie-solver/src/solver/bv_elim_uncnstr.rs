@@ -64,7 +64,6 @@
 //! or vars the model assigns), so model reconstruction resolves in one
 //! forward pass.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::traversal::get_children;
@@ -698,7 +697,6 @@ impl Round<'_> {
 
     /// Z3 `process_bv_le`: `v <= t -> (u or t = MAX)` with
     /// `v := if(·, t, t+1)`, and mirrored for `t <= v` with MIN and `t-1`.
-    #[allow(clippy::too_many_arguments)]
     fn process_bv_le(
         &mut self,
         app: TermId,

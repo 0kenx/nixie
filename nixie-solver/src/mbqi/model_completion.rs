@@ -17,11 +17,12 @@
 //! - Z3's model_fixer.cpp and q_model_fixer.cpp
 //! - "Complete Quantifier Instantiation" (Ge & de Moura, 2009)
 
-#![allow(missing_docs)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-use core::cmp::Ordering;
 use core::fmt;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
@@ -768,8 +769,6 @@ pub struct ModelCompleter {
     model_fixer: ModelFixer,
     /// Handler for uninterpreted sorts
     uninterp_handler: UninterpretedSortHandler,
-    /// Cache of completed models
-    cache: FxHashMap<u64, CompletedModel>,
     /// Frozen table domains (see `constructor_tables`): sort -> the
     /// semantic universe the round that first computed tables for it saw.
     /// Z3's model finder fixes its universes' *cardinality* while
@@ -864,7 +863,7 @@ impl ModelCompleter {
             macro_solver: MacroSolver::new(),
             model_fixer: ModelFixer::new(),
             uninterp_handler: UninterpretedSortHandler::new(),
-            cache: FxHashMap::default(),
+
             frozen_table_domains: FxHashMap::default(),
             last_round_fresh_mints: 0,
             structure: None,
@@ -919,7 +918,6 @@ impl ModelCompleter {
         before != self.frozen_table_domains.len()
     }
 
-    #[allow(dead_code)]
     pub fn thaw_table_domains(&mut self) -> bool {
         if self.thaws_used >= MAX_TABLE_THAWS {
             return false;
@@ -2253,8 +2251,6 @@ pub struct MacroDefinition {
 /// Model fixer that completes function interpretations
 #[derive(Debug)]
 pub struct ModelFixer {
-    /// Projection functions by sort
-    projections: FxHashMap<SortId, Box<dyn ProjectionFunction>>,
     /// Statistics
     stats: FixerStats,
 }
@@ -2263,7 +2259,6 @@ impl ModelFixer {
     /// Create a new model fixer
     pub fn new() -> Self {
         Self {
-            projections: FxHashMap::default(),
             stats: FixerStats::default(),
         }
     }
@@ -2384,96 +2379,10 @@ impl ModelFixer {
         functions
     }
 
-    /// Add projection functions for a function interpretation
-    fn add_projection_functions(
-        &mut self,
-        interp: &mut FunctionInterpretation,
-        model: &CompletedModel,
-        manager: &mut TermManager,
-    ) -> Result<(), CompletionError> {
-        // For each argument position, create a projection if needed
-        for arg_idx in 0..interp.arity {
-            let sort = interp.domain[arg_idx];
-
-            // Check if we need a projection for this sort
-            if self.needs_projection(sort, manager) {
-                let proj_def = self.create_projection(interp, arg_idx, model, manager)?;
-                interp.projections[arg_idx] = Some(proj_def);
-            }
-        }
-
-        Ok(())
-    }
-
     /// Check if a sort needs projection
     fn needs_projection(&self, sort: SortId, manager: &TermManager) -> bool {
         // Arithmetic sorts benefit from projection
         sort == manager.sorts.int_sort || sort == manager.sorts.real_sort
-    }
-
-    /// Create a projection function for an argument position
-    fn create_projection(
-        &mut self,
-        interp: &FunctionInterpretation,
-        arg_idx: usize,
-        model: &CompletedModel,
-        manager: &mut TermManager,
-    ) -> Result<ProjectionFunctionDef, CompletionError> {
-        let sort = interp.domain[arg_idx];
-        let mut proj_def = ProjectionFunctionDef::new(arg_idx, sort);
-
-        // Collect all values that appear at this argument position
-        for entry in &interp.entries {
-            if let Some(&arg_term) = entry.args.get(arg_idx) {
-                // Evaluate the argument in the model
-                let value = model.eval(arg_term).unwrap_or(arg_term);
-                proj_def.add_value(value, arg_term);
-            }
-        }
-
-        // Sort the values
-        proj_def
-            .values
-            .sort_by(|a, b| self.compare_values(*a, *b, sort, manager));
-
-        Ok(proj_def)
-    }
-
-    /// Compare two values for a given sort
-    fn compare_values(
-        &self,
-        a: TermId,
-        b: TermId,
-        _sort: SortId,
-        manager: &TermManager,
-    ) -> Ordering {
-        let a_term = manager.get(a);
-        let b_term = manager.get(b);
-
-        if let (Some(at), Some(bt)) = (a_term, b_term) {
-            // Integer comparison
-            if let (TermKind::IntConst(av), TermKind::IntConst(bv)) = (&at.kind, &bt.kind) {
-                return av.cmp(bv);
-            }
-
-            // Real comparison
-            if let (TermKind::RealConst(av), TermKind::RealConst(bv)) = (&at.kind, &bt.kind) {
-                return av.cmp(bv);
-            }
-
-            // Boolean comparison (false < true)
-            match (&at.kind, &bt.kind) {
-                (TermKind::False, TermKind::True) => return Ordering::Less,
-                (TermKind::True, TermKind::False) => return Ordering::Greater,
-                (TermKind::False, TermKind::False) | (TermKind::True, TermKind::True) => {
-                    return Ordering::Equal;
-                }
-                _ => {}
-            }
-        }
-
-        // Fall back to ID comparison
-        a.0.cmp(&b.0)
     }
 
     /// Get statistics
@@ -2499,14 +2408,11 @@ pub trait ProjectionFunction: fmt::Debug + Send + Sync {
 
 /// Arithmetic projection function
 #[derive(Debug)]
-pub struct ArithmeticProjection {
-    /// Whether this is for integers (vs reals)
-    is_int: bool,
-}
+pub struct ArithmeticProjection {}
 
 impl ArithmeticProjection {
-    pub fn new(is_int: bool) -> Self {
-        Self { is_int }
+    pub fn new(_is_int: bool) -> Self {
+        Self {}
     }
 }
 
@@ -3111,8 +3017,7 @@ mod tests {
 
     #[test]
     fn test_arithmetic_projection() {
-        let proj = ArithmeticProjection::new(true);
-        assert!(proj.is_int);
+        let _proj = ArithmeticProjection::new(true);
     }
 
     #[test]

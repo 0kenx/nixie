@@ -16,7 +16,6 @@
 //! - Z3's `qe/qe_bv.cpp`
 
 /// Variable identifier.
-#[allow(unused_imports)]
 use crate::prelude::*;
 /// Variable identifier for BV simplification.
 pub type VarId = usize;

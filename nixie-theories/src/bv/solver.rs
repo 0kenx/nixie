@@ -1,7 +1,6 @@
 //! BitVector Theory Solver
 
 use crate::config::BvConfig;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 use nixie_core::ast::{TermId, TermKind};
@@ -2301,7 +2300,6 @@ impl BvSolver {
     /// abstracted operator ([`BvAbstraction::exact_value`]).  Blocks exactly
     /// this operand assignment unless the exact value is honored; sound (a
     /// consequence of the exact definition).
-    #[allow(clippy::too_many_arguments)]
     pub fn refine_abstraction_value(
         &mut self,
         abs: &BvAbstraction,

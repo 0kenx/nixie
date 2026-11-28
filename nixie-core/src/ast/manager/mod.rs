@@ -3,7 +3,6 @@
 use super::term::{Term, TermId, TermKind};
 use super::traversal::get_children;
 use crate::interner::{Rodeo, Spur};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::{SortId, SortKind, SortManager};
 use hashbrown::HashTable;

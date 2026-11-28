@@ -27,7 +27,6 @@
 //! anything else (`a[x + 1]`, a `store` under the binder, an array left
 //! symbolic) falls back to the validity query unchanged.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -43,7 +42,6 @@ const MAX_SPLIT_TUPLES: usize = 256;
 /// `Some(false)` when one tuple is not certified (an exact evaluation shows it
 /// false, or its query is not refuted), and `None` when the split does not
 /// apply (the caller then runs the validity query).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn universal_by_points(
     solver: &Solver,
     universal: TermId,

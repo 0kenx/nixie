@@ -43,14 +43,6 @@ impl CarcaraProof {
         }
     }
 
-    /// Allocate a new unique step index
-    #[allow(dead_code)]
-    fn alloc_index(&mut self) -> StepIndex {
-        let idx = self.next_index;
-        self.next_index += 1;
-        idx
-    }
-
     /// Add an assumption step
     ///
     /// # Errors
@@ -75,7 +67,6 @@ impl CarcaraProof {
     /// - The step index is already used
     /// - Any premise is not yet defined
     /// - The rule application is invalid
-    #[allow(clippy::too_many_arguments)]
     pub fn add_step(
         &mut self,
         clause: Vec<TermRef>,

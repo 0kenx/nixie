@@ -39,7 +39,6 @@
 //! subsumption passes or the next round's exact-duplicate retire.
 
 use super::Solver;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::{ClauseId, LBool, Lit};
 use core::cmp::Ordering;

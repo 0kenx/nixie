@@ -13,7 +13,6 @@
 
 use super::manager::TermManager;
 use super::term::{TermId, TermKind};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt::Write;
 use num_traits::ToPrimitive;

@@ -237,7 +237,7 @@ mod tests {
         }
 
         // Should consider restarting
-        let decision = restart.should_restart(0.5, 0.5, 50, 20);
+        let _decision = restart.should_restart(0.5, 0.5, 50, 20);
         // Decision depends on ML or schedule
     }
 

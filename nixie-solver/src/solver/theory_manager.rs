@@ -1,13 +1,12 @@
 //! Theory manager that bridges the SAT solver with theory solvers
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use nixie_sat::{Lit, TheoryCallback, TheoryCheckResult, Var};
 use nixie_theories::arithmetic::ArithSolver;
 use nixie_theories::bv::BvSolver;
 use nixie_theories::euf::EufSolver;
-use nixie_theories::{EqualityNotification, Theory, TheoryCombination};
+use nixie_theories::{EqualityNotification, Theory};
 use num_rational::Rational64;
 use num_traits::ToPrimitive;
 use smallvec::SmallVec;
@@ -493,12 +492,6 @@ pub(crate) struct TheoryManager<'a> {
     statistics: &'a mut Statistics,
     /// Maximum conflicts allowed (0 = unlimited)
     max_conflicts: u64,
-    /// Maximum decisions allowed (0 = unlimited)
-    #[allow(dead_code)]
-    max_decisions: u64,
-    /// Whether formula contains BV arithmetic operations (division/remainder)
-    #[allow(dead_code)]
-    has_bv_arith_ops: bool,
     /// Whether the problem's logic is a family where the derived-reason
     /// bound propagator is armed.  Originally the difference-logic family
     /// only (QF_UFIDL; tracker bounds are single-atom consequences there, so
@@ -799,7 +792,6 @@ pub(crate) struct TheoryManager<'a> {
 }
 
 impl<'a> TheoryManager<'a> {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         manager: &'a TermManager,
         euf: &'a mut EufSolver,
@@ -821,9 +813,9 @@ impl<'a> TheoryManager<'a> {
         theory_mode: TheoryMode,
         statistics: &'a mut Statistics,
         max_conflicts: u64,
-        max_decisions: u64,
+        _max_decisions: u64,
         max_bv_embedded_checks: u64,
-        has_bv_arith_ops: bool,
+        _has_bv_arith_ops: bool,
         has_array_ops: bool,
         boolean_encodings: Option<&'a FxHashMap<TermId, (Lit, Polarity)>>,
         deadline: Option<nixie_time::Instant>,
@@ -840,7 +832,6 @@ impl<'a> TheoryManager<'a> {
             || var_to_constraint.values().any(|constraint| {
                 let pair = match *constraint {
                     Constraint::Eq(a, b)
-                    | Constraint::Diseq(a, b)
                     | Constraint::Lt(a, b)
                     | Constraint::Le(a, b)
                     | Constraint::Gt(a, b)
@@ -885,8 +876,6 @@ impl<'a> TheoryManager<'a> {
             processed_equalities: FxHashMap::default(),
             statistics,
             max_conflicts,
-            max_decisions,
-            has_bv_arith_ops,
             has_array_ops,
             arrangement_splits: Vec::new(),
             is_dl_family: logic
@@ -943,7 +932,6 @@ impl<'a> TheoryManager<'a> {
                 .iter()
                 .filter_map(|(&v, c)| match c {
                     Constraint::Eq(l, r) => Some((v, *l, *r, true)),
-                    Constraint::Diseq(l, r) => Some((v, *l, *r, false)),
                     _ => None,
                 })
                 .collect(),
@@ -1356,7 +1344,6 @@ impl<'a> TheoryManager<'a> {
         for c in self.var_to_constraint.values() {
             match c {
                 Constraint::Eq(l, r)
-                | Constraint::Diseq(l, r)
                 | Constraint::Lt(l, r)
                 | Constraint::Le(l, r)
                 | Constraint::Gt(l, r)
@@ -1469,48 +1456,6 @@ impl<'a> TheoryManager<'a> {
         }
 
         first_conflict.unwrap_or(TheoryCheckResult::Sat)
-    }
-
-    /// Process Nelson-Oppen equality sharing
-    /// Propagates equalities between theories until a fixed point is reached
-    #[allow(dead_code)]
-    fn propagate_equalities(&mut self) -> TheoryCheckResult {
-        // Process all pending equalities
-        while let Some(eq) = self.pending_equalities.pop() {
-            // Avoid processing the same equality twice
-            let key = if eq.lhs < eq.rhs {
-                (eq.lhs, eq.rhs)
-            } else {
-                (eq.rhs, eq.lhs)
-            };
-
-            if self.processed_equalities.contains_key(&key) {
-                continue;
-            }
-            self.processed_equalities.insert(key, true);
-
-            // Notify EUF theory
-            let lhs_node = self.theories.euf().intern(eq.lhs);
-            let rhs_node = self.theories.euf().intern(eq.rhs);
-            if let Err(_e) =
-                self.theories
-                    .euf()
-                    .merge(lhs_node, rhs_node, eq.reason.unwrap_or(eq.lhs))
-            {
-                // Merge failed - should not happen
-                continue;
-            }
-
-            // Check for conflicts after merging
-            if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
-                return self.conflict_from_terms(&conflict_terms);
-            }
-
-            // Notify arithmetic theory
-            self.theories.arith().notify_equality(eq);
-        }
-
-        TheoryCheckResult::Sat
     }
 
     /// Propagate EUF-derived equalities to the arithmetic solver.
@@ -3691,13 +3636,6 @@ impl<'a> TheoryManager<'a> {
         Some(TheoryCheckResult::Conflict(conflict))
     }
 
-    /// Add an equality to be shared between theories
-    #[allow(dead_code)]
-    fn add_shared_equality(&mut self, lhs: TermId, rhs: TermId, reason: Option<TermId>) {
-        self.pending_equalities
-            .push(EqualityNotification { lhs, rhs, reason });
-    }
-
     /// Sentinel function ID used for array `select(array, index)` in EUF.
     ///
     /// `Spur::into_inner()` always returns a `NonZeroU32` (>= 1), so 0 is safe
@@ -3736,7 +3674,6 @@ impl<'a> TheoryManager<'a> {
     /// order), so operand nesting depth cannot overflow the native call
     /// stack.  `euf.term_to_node` remains the cross-call memo, so shared
     /// sub-terms of the hash-consed DAG are interned once.
-    #[allow(dead_code)]
     /// The application structure of `term` for EUF interning: `Apply` uses its
     /// function symbol, `Select(array, index)` is a binary application of the
     /// sentinel [`Self::SELECT_FUNC_ID`] so that congruence closure fires when
@@ -4403,60 +4340,6 @@ impl<'a> TheoryManager<'a> {
                     // `not(= (bvadd x y) (bvadd y x))`, which the EUF layer alone
                     // cannot refute (it has no bit-level arithmetic semantics).
                     if let Some(result) = self.bv_check_neq(lhs, rhs, constraint_term, manager) {
-                        return result;
-                    }
-                }
-            }
-            Constraint::Diseq(lhs, rhs) => {
-                if is_positive {
-                    // Positive assignment: a != b.
-                    // Use the constraint term as the reason for EUF disequality.
-                    let constraint_term = self.term_for_var(var);
-                    let lhs_node = self.intern_term_for_congruence(lhs, manager);
-                    let rhs_node = self.intern_term_for_congruence(rhs, manager);
-                    self.theories
-                        .euf()
-                        .assert_diseq(lhs_node, rhs_node, constraint_term);
-
-                    if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
-                        return self.conflict_from_terms(&conflict_terms);
-                    }
-
-                    // BV disequality (e.g. `(distinct x x)`): bit-blast and assert
-                    // `a != b`, mirroring the negative-Eq branch.
-                    if let Some(result) = self.bv_check_neq(lhs, rhs, constraint_term, manager) {
-                        return result;
-                    }
-                } else {
-                    // Negative assignment: ~(a != b) means a = b.
-                    // Use the constraint term as the merge reason.
-                    // Lean-BV (see `bv_pure`): BV/Bool-sorted equalities in
-                    // exactly-QF_BV skip the EUF merge – the blast decides
-                    // them (same shape as the Eq arm's gate).
-                    let constraint_term = self.term_for_var(var);
-                    let bv_no_euf = self.bv_pure
-                        && manager
-                            .get(lhs)
-                            .and_then(|t| manager.sorts.get(t.sort))
-                            .is_some_and(|s| s.is_bitvec() || s.is_bool());
-                    if !bv_no_euf {
-                        let lhs_node = self.intern_term_for_congruence(lhs, manager);
-                        let rhs_node = self.intern_term_for_congruence(rhs, manager);
-                        if let Err(_e) =
-                            self.theories
-                                .euf()
-                                .merge(lhs_node, rhs_node, constraint_term)
-                        {
-                            return TheoryCheckResult::Sat;
-                        }
-
-                        if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
-                            return self.conflict_from_terms(&conflict_terms);
-                        }
-                    }
-
-                    // BV equality forced by `~(a != b)`: bit-blast and assert `a = b`.
-                    if let Some(result) = self.bv_check_eq(lhs, rhs, constraint_term, manager) {
                         return result;
                     }
                 }
@@ -5757,100 +5640,6 @@ impl TheoryCallback for TheoryManager<'_> {
             if arith_bearing || !self.eager_interned {
                 let _ = self.resync_theory_state();
             }
-        }
-    }
-}
-
-/// Result from parallel theory checking
-#[cfg(feature = "parallel-theories")]
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub enum ParallelTheoryResult {
-    /// All theories report SAT
-    AllSat,
-    /// At least one theory found a conflict
-    Conflict(SmallVec<[Lit; 8]>),
-}
-
-/// Parallel theory checking support.
-#[cfg(feature = "parallel-theories")]
-#[allow(dead_code)]
-pub struct ParallelTheoryChecker;
-
-#[cfg(feature = "parallel-theories")]
-impl ParallelTheoryChecker {
-    /// Check multiple independent theory assertions in parallel.
-    #[allow(dead_code)]
-    pub fn check_parallel(
-        assertions: &[(Var, Constraint, bool)],
-        _term_to_var: &FxHashMap<TermId, Var>,
-    ) -> ParallelTheoryResult {
-        use rayon::prelude::*;
-
-        let mut euf_assertions = Vec::new();
-        let mut arith_assertions = Vec::new();
-        let bv_assertions = Vec::new();
-
-        for (var, constraint, is_positive) in assertions {
-            match constraint {
-                Constraint::Eq(_, _) | Constraint::Diseq(_, _) => {
-                    euf_assertions.push((*var, constraint.clone(), *is_positive));
-                }
-                Constraint::Le(_, _)
-                | Constraint::Lt(_, _)
-                | Constraint::Ge(_, _)
-                | Constraint::Gt(_, _) => {
-                    arith_assertions.push((*var, constraint.clone(), *is_positive));
-                }
-                Constraint::BoolApp(_) => {
-                    euf_assertions.push((*var, constraint.clone(), *is_positive));
-                }
-            }
-        }
-
-        let results: Vec<Option<SmallVec<[Lit; 8]>>> =
-            [&euf_assertions, &arith_assertions, &bv_assertions]
-                .par_iter()
-                .map(|domain| Self::check_domain_contradictions(domain))
-                .collect();
-
-        if let Some(conflict) = results.into_iter().flatten().next() {
-            return ParallelTheoryResult::Conflict(conflict);
-        }
-
-        ParallelTheoryResult::AllSat
-    }
-
-    #[allow(dead_code)]
-    fn check_domain_contradictions(
-        assertions: &[(Var, Constraint, bool)],
-    ) -> Option<SmallVec<[Lit; 8]>> {
-        for i in 0..assertions.len() {
-            for j in (i + 1)..assertions.len() {
-                let (var_i, constraint_i, pos_i) = &assertions[i];
-                let (var_j, constraint_j, pos_j) = &assertions[j];
-                if Self::are_contradictory(constraint_i, *pos_i, constraint_j, *pos_j) {
-                    let mut conflict = SmallVec::new();
-                    conflict.push(Lit::neg(*var_i));
-                    conflict.push(Lit::neg(*var_j));
-                    return Some(conflict);
-                }
-            }
-        }
-        None
-    }
-
-    #[allow(dead_code)]
-    fn are_contradictory(c1: &Constraint, pos1: bool, c2: &Constraint, pos2: bool) -> bool {
-        match (c1, c2) {
-            (Constraint::Eq(a1, b1), Constraint::Eq(a2, b2)) => {
-                a1 == a2 && b1 == b2 && pos1 != pos2
-            }
-            (Constraint::Eq(a1, b1), Constraint::Diseq(a2, b2))
-            | (Constraint::Diseq(a2, b2), Constraint::Eq(a1, b1)) => {
-                a1 == a2 && b1 == b2 && pos1 && pos2
-            }
-            _ => false,
         }
     }
 }

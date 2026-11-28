@@ -6,9 +6,8 @@
 //! - Stamp-based minimization (seen/poison marking)
 //! - Self-subsuming resolution detection
 
-#![allow(missing_docs, clippy::ptr_arg)] // Under development
+#![allow(missing_docs, clippy::ptr_arg, reason = "Under development")]
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Literal representation

@@ -25,7 +25,6 @@
 //! For pure-ASCII input the two coincide, so ASCII behaviour is unchanged.
 
 use super::regex::Regex;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_core::error::{NixieError, Result};

@@ -9,7 +9,6 @@
 
 use super::super::{TermId, TermKind, TermManager};
 use super::{DistributeStep, is_literal};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 
@@ -76,7 +75,10 @@ fn run_to_dnf(
     cache.get(&(term_id, negate)).copied().unwrap_or(term_id)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+)]
 fn run_dnf_step(
     step: DnfStep,
     manager: &mut TermManager,

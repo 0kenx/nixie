@@ -1,7 +1,9 @@
 //! SAT values of Boolean theory arguments belong to EUF's two-element domain.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::{Polarity, TheoryManager};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::ast::TermKind;
 use nixie_sat::TheoryCheckResult;

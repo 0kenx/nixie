@@ -6,7 +6,6 @@
 //! - Polynomial arithmetic (add, sub, mul)
 //! - Monomial ordering for AC normalization
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use core::fmt;
@@ -363,7 +362,6 @@ impl Polynomial {
     }
 
     /// Get the leading monomial
-    #[allow(dead_code)]
     pub fn leading_monomial(&self) -> Option<&Monomial> {
         self.terms.first()
     }
@@ -410,7 +408,6 @@ impl Polynomial {
     }
 
     /// Divide by content (make primitive)
-    #[allow(dead_code)]
     pub fn primitive_part(&self) -> Polynomial {
         let c = self.content();
         if c == Rational::one() || c.is_zero() {
@@ -421,7 +418,6 @@ impl Polynomial {
     }
 
     /// Make all leading coefficients positive
-    #[allow(dead_code)]
     pub fn make_monic(&self) -> Polynomial {
         if let Some(lc) = self.leading_coeff()
             && lc.is_negative()

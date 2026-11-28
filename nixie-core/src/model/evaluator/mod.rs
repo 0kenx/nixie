@@ -46,7 +46,6 @@ use super::{Model, Value};
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
 use crate::prelude::HashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::{CheckedAdd, CheckedMul};

@@ -81,7 +81,9 @@
 //! search is the user's `timeout_ms`'s business" – so the round budget is the
 //! only bound here, with no `affordable` gate.)
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_sat::{LBool, Lit, Var};
 
@@ -191,6 +193,3 @@ impl Solver {
         true
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -4,7 +4,6 @@ use crate::cube::{Cube, CubeResult, CubeStats};
 ///
 /// This module implements the "Conquer" phase of Cube-and-Conquer, distributing
 /// cubes to parallel workers and aggregating results.
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::{Solver, SolverResult};
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

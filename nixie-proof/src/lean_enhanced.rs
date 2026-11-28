@@ -16,9 +16,6 @@ pub struct EnhancedLeanExporter {
     node_to_proof_term: FxHashMap<ProofNodeId, LeanProofTerm>,
     /// Counter for generating unique names
     name_counter: usize,
-    /// Use term mode (vs tactic mode)
-    #[allow(dead_code)]
-    prefer_term_mode: bool,
 }
 
 /// A Lean 4 proof term.
@@ -213,7 +210,6 @@ impl EnhancedLeanExporter {
             node_to_ident: FxHashMap::default(),
             node_to_proof_term: FxHashMap::default(),
             name_counter: 0,
-            prefer_term_mode: false,
         }
     }
 
@@ -223,7 +219,6 @@ impl EnhancedLeanExporter {
             node_to_ident: FxHashMap::default(),
             node_to_proof_term: FxHashMap::default(),
             name_counter: 0,
-            prefer_term_mode: true,
         }
     }
 
@@ -443,18 +438,6 @@ mod tests {
     fn test_lean_tactic_apply() {
         let tactic = LeanTactic::Apply("foo".to_string());
         assert_eq!(tactic.to_lean(), "apply foo");
-    }
-
-    #[test]
-    fn test_enhanced_exporter_creation() {
-        let exporter = EnhancedLeanExporter::new();
-        assert!(!exporter.prefer_term_mode);
-    }
-
-    #[test]
-    fn test_term_mode_exporter() {
-        let exporter = EnhancedLeanExporter::with_term_mode();
-        assert!(exporter.prefer_term_mode);
     }
 
     #[test]

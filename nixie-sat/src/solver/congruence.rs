@@ -31,7 +31,6 @@
 
 use super::*;
 use crate::literal::LBool;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

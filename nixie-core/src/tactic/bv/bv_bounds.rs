@@ -1,6 +1,5 @@
 //! BitVector Bounds Analysis Tactic.
 
-#![allow(clippy::needless_range_loop, clippy::ptr_arg)] // Interval algorithms use explicit indexing
 //!
 //! Propagates and tightens bounds on bitvector variables using interval
 //! arithmetic and bit-level reasoning.
@@ -22,9 +21,17 @@
 //!
 //! - Z3's `tactic/bv/bv_bounds_tactic.cpp`
 
-/// BitVector width.
-#[allow(unused_imports)]
+#![allow(
+    clippy::needless_range_loop,
+    clippy::ptr_arg,
+    reason = "Interval algorithms use explicit indexing"
+)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
+
+/// BitVector width.
 /// BitVector width in bits.
 pub type BvWidth = u32;
 

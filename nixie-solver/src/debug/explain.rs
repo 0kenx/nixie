@@ -8,7 +8,6 @@
 //!
 //! - Z3's `smt/smt_conflict_resolution.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// A step in the propagation chain leading to a conflict.

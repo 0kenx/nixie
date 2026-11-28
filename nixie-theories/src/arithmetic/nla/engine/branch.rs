@@ -30,7 +30,6 @@ use super::super::checked_add_r64;
 use super::super::lemmas::{self, Lemma, LemmaScope, Sign};
 use super::super::linearize::{LinAtom, LinAtomKind, Monic};
 use super::{NLA_REASON, NlaEngine, NodeOutcome};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::{One, Signed, Zero};
@@ -71,17 +70,14 @@ impl NlaEngine<'_> {
             BranchCase {
                 atoms: vec![bound_atom(x, LinAtomKind::Le, neg_one)],
                 sign: Some(Sign::Neg),
-                var: x,
             },
             BranchCase {
                 atoms: vec![bound_atom(x, LinAtomKind::Eq, Rational64::zero())],
                 sign: None,
-                var: x,
             },
             BranchCase {
                 atoms: vec![bound_atom(x, LinAtomKind::Ge, Rational64::one())],
                 sign: Some(Sign::Pos),
-                var: x,
             },
         ]
     }
@@ -93,12 +89,10 @@ impl NlaEngine<'_> {
             BranchCase {
                 atoms: vec![bound_atom(v, LinAtomKind::Le, k)],
                 sign: None,
-                var: v,
             },
             BranchCase {
                 atoms: vec![bound_atom(v, LinAtomKind::Ge, k + Rational64::one())],
                 sign: None,
-                var: v,
             },
         ]
     }
@@ -430,10 +424,6 @@ struct BranchCase {
     /// The sign this case forces on `var`, if any. `None` for the `= 0` case
     /// and for value splits, neither of which fixes a sign.
     sign: Option<Sign>,
-    /// The variable the case constrains. Retained so a case carries its whole
-    /// meaning; used by the debug assertions.
-    #[allow(dead_code)]
-    var: VarId,
 }
 
 /// Interval width for branch selection, with an explicit infinity so an

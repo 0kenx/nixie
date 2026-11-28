@@ -6,40 +6,13 @@
 //! - Brzozowski derivatives for regex membership
 //! - Lazy axiom instantiation
 
-use super::regex::{Regex, RegexAutomaton};
+use super::regex::Regex;
 use super::regex_membership::{VarModel, solve_membership};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 use nixie_core::ast::TermId;
 use nixie_core::error::Result;
 use smallvec::SmallVec;
-
-/// String constraint kinds
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub enum StringConstraint {
-    /// String equality: s1 = s2
-    Eq(StringExpr, StringExpr, TermId),
-    /// String disequality: s1 ≠ s2
-    Neq(StringExpr, StringExpr, TermId),
-    /// Length constraint: len(s) = n
-    Length(u32, i64, TermId),
-    /// Prefix: str.prefixof(s1, s2)
-    Prefix(StringExpr, StringExpr, TermId),
-    /// Suffix: str.suffixof(s1, s2)
-    Suffix(StringExpr, StringExpr, TermId),
-    /// Contains: str.contains(s1, s2)
-    Contains(StringExpr, StringExpr, TermId),
-    /// Regex membership: str.in_re(s, re)
-    InRegex(u32, Arc<Regex>, TermId),
-    /// Not in regex
-    NotInRegex(u32, Arc<Regex>, TermId),
-    /// String to integer: int = str.to_int(s)
-    StrToInt(u32, i64, TermId),
-    /// Integer to string: s = str.from_int(int)
-    IntToStr(u32, i64, TermId),
-}
 
 /// A string expression (concatenation of atoms)
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -309,7 +282,6 @@ pub struct StringSolver {
     /// Current conflict (if any)
     current_conflict: Option<Vec<TermId>>,
     /// Cached regex automata
-    regex_automata: FxHashMap<u64, RegexAutomaton>,
     /// Propagated equalities
     propagated: Vec<(TermId, Vec<TermId>)>,
     /// Shared equalities derived by the string theory for Nelson-Oppen combination.
@@ -359,7 +331,6 @@ impl StringSolver {
             int_to_str: Vec::new(),
             context_stack: Vec::new(),
             current_conflict: None,
-            regex_automata: FxHashMap::default(),
             propagated: Vec::new(),
             shared_equalities: Vec::new(),
         }
@@ -1160,7 +1131,6 @@ impl Theory for StringSolver {
         self.int_to_str.clear();
         self.context_stack.clear();
         self.current_conflict = None;
-        self.regex_automata.clear();
         self.propagated.clear();
         self.shared_equalities.clear();
     }

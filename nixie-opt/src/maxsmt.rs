@@ -198,9 +198,6 @@ pub struct MaxSmtSolver {
     soft_constraints: Vec<SoftSmtConstraint>,
     /// Next soft ID
     next_soft_id: u32,
-    /// Configuration
-    #[allow(dead_code)]
-    config: MaxSmtConfig,
     /// Statistics
     stats: MaxSmtStats,
     /// Current lower bound
@@ -228,12 +225,11 @@ impl MaxSmtSolver {
     }
 
     /// Create a new MaxSMT solver with configuration
-    pub fn with_config(config: MaxSmtConfig) -> Self {
+    pub fn with_config(_config: MaxSmtConfig) -> Self {
         Self {
             hard_constraints: Vec::new(),
             soft_constraints: Vec::new(),
             next_soft_id: 0,
-            config,
             stats: MaxSmtStats::default(),
             lower_bound: Weight::zero(),
             upper_bound: Weight::Infinite,
@@ -305,18 +301,6 @@ impl MaxSmtSolver {
             .iter()
             .filter(|c| !c.is_satisfied())
             .fold(Weight::zero(), |acc, c| acc.add(&c.weight))
-    }
-
-    /// Allocate a Boolean variable for a term
-    #[allow(dead_code)]
-    fn allocate_var(&mut self, term: TermId) -> u32 {
-        if let Some(&var) = self.term_to_var.get(&term) {
-            return var;
-        }
-        let var = self.next_var;
-        self.next_var += 1;
-        self.term_to_var.insert(term, var);
-        var
     }
 
     /// Solve the MaxSMT problem.

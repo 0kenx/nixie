@@ -131,7 +131,6 @@ impl PdfReportConfig {
 const PAGE_WIDTH: f32 = 595.0;
 const PAGE_HEIGHT: f32 = 842.0;
 const MARGIN_LEFT: f32 = 50.0;
-const MARGIN_RIGHT: f32 = 50.0;
 const MARGIN_TOP: f32 = 60.0;
 const MARGIN_BOTTOM: f32 = 50.0;
 const TITLE_FONT_SIZE: f32 = 16.0;

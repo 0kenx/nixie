@@ -15,7 +15,6 @@
 //! genuinely `Lt/Le/Gt/Ge`; `Eq`/`Diseq` atoms are checked as (dis)equalities.
 
 use super::TheoryManager;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::Constraint;
 use crate::solver::types::ArithConstraintType::{Ge, Gt, Le, Lt};
@@ -108,39 +107,6 @@ impl TheoryManager<'_> {
                                 return Some(format!(
                                     "eq atom var={var:?} euf-equal={model_eq} assigned={is_pos} \
                                      in_guard={}",
-                                    self.processed_lits.contains(&(*var, is_pos)),
-                                ));
-                            }
-                        }
-                    }
-                }
-                Constraint::Diseq(l, r) => {
-                    let (l, r) = (*l, *r);
-                    match (
-                        self.theories.arith_ref().value(l),
-                        self.theories.arith_ref().value(r),
-                    ) {
-                        (Some(a), Some(b)) => {
-                            if is_pos != (a != b) {
-                                return Some(format!(
-                                    "diseq atom var={var:?} arith {l:?}={a:?} vs {r:?}={b:?} \
-                                     assigned={is_pos} in_guard={}",
-                                    self.processed_lits.contains(&(*var, is_pos)),
-                                ));
-                            }
-                        }
-                        _ => {
-                            let (Some(nl), Some(nr)) = (
-                                self.theories.euf_ref().term_to_node(l),
-                                self.theories.euf_ref().term_to_node(r),
-                            ) else {
-                                continue;
-                            };
-                            let model_ne = self.theories.euf_ref().are_proven_disequal(nl, nr);
-                            if is_pos != model_ne {
-                                return Some(format!(
-                                    "diseq atom var={var:?} euf-disequal={model_ne} \
-                                     assigned={is_pos} in_guard={}",
                                     self.processed_lits.contains(&(*var, is_pos)),
                                 ));
                             }

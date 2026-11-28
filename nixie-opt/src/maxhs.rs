@@ -67,9 +67,6 @@ pub struct MaxHsStats {
 struct Mcs {
     /// Soft clause IDs in this MCS
     clauses: FxHashSet<SoftId>,
-    /// Total weight of this MCS
-    #[allow(dead_code)]
-    weight: Weight,
 }
 
 /// MaxHS solver
@@ -248,25 +245,14 @@ impl MaxHsSolver {
         }
 
         // Compute total weight
-        let weight = candidate
+        let _weight = candidate
             .iter()
             .filter_map(|id| self.soft_map.get(id))
             .filter_map(|&idx| self.soft_clauses.get(idx))
             .map(|c| &c.weight)
             .fold(Weight::zero(), |acc, w| acc.add(w));
 
-        Ok(Mcs {
-            clauses: candidate,
-            weight,
-        })
-    }
-
-    /// Get soft clauses that are in conflict
-    #[allow(dead_code)]
-    fn get_unsat_soft_clauses(&self) -> Vec<SoftId> {
-        // Simplified: return all soft clause IDs
-        // A real implementation would use core extraction
-        self.soft_clauses.iter().map(|c| c.id).collect()
+        Ok(Mcs { clauses: candidate })
     }
 
     /// Compute the true minimum-cost hitting set of all MCSes found so far.
@@ -503,15 +489,12 @@ mod tests {
 
         solver.mcses.push(Mcs {
             clauses: [SoftId(0), SoftId(3)].into_iter().collect(),
-            weight: Weight::from(1),
         });
         solver.mcses.push(Mcs {
             clauses: [SoftId(1), SoftId(3)].into_iter().collect(),
-            weight: Weight::from(1),
         });
         solver.mcses.push(Mcs {
             clauses: [SoftId(2), SoftId(3)].into_iter().collect(),
-            weight: Weight::from(1),
         });
 
         let hitting_set = solver

@@ -3,7 +3,6 @@
 //! Simplifies clause databases in parallel using multiple threads.
 
 use crate::Clause;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 

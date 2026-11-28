@@ -6,7 +6,6 @@
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::{NixieError, Result};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 
@@ -226,9 +225,6 @@ impl TermIndex {
 pub struct InvertedIndex {
     /// Map from term patterns to matching terms
     index: FxHashMap<TermPattern, Vec<TermId>>,
-    /// Configuration
-    #[allow(dead_code)]
-    config: IndexConfig,
 }
 
 /// A term pattern for indexing
@@ -244,10 +240,9 @@ pub struct TermPattern {
 
 impl InvertedIndex {
     /// Create a new inverted index
-    pub fn new(config: IndexConfig) -> Self {
+    pub fn new(_config: IndexConfig) -> Self {
         Self {
             index: FxHashMap::default(),
-            config,
         }
     }
 

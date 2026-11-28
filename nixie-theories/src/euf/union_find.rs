@@ -1,6 +1,5 @@
 //! Union-Find data structure for congruence closure
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// An undo entry for reverting a union-find mutation.

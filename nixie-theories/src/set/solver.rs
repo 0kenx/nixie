@@ -5,10 +5,12 @@
 //! - Constraint propagation for membership and subset
 //! - Conflict-driven reasoning for unsatisfiability
 
-#![allow(missing_docs)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
 use super::{CardConstraint, CardConstraintKind, SetConflict, SetLiteral, SetProofStep, SetSort};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{
     EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult as TR,
@@ -446,7 +448,6 @@ struct SolverState {
 /// Main set theory solver
 pub struct SetSolver {
     /// Configuration
-    #[allow(dead_code)]
     config: SetConfig,
     /// Persistent membership relations, including definitions of auxiliaries.
     relations: Vec<SetRelation>,
@@ -497,8 +498,7 @@ enum TrailEntry {
         snapshot: SetVarSnapshot,
     },
     /// Decision level marker
-    #[allow(dead_code)]
-    DecisionLevel(usize),
+    DecisionLevel,
 }
 
 /// Snapshot of a set variable for backtracking
@@ -1118,7 +1118,7 @@ impl SetSolver {
         self.context_stack.push(state);
         self.level += 1;
         self.level_boundaries.push(self.trail.len());
-        self.trail.push(TrailEntry::DecisionLevel(self.level));
+        self.trail.push(TrailEntry::DecisionLevel);
     }
 
     /// Pop a decision level

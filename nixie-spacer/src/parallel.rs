@@ -355,17 +355,12 @@ impl ParallelFrameSolver {
 /// no longer holds a [`ParallelFrameSolver`]; `config` is retained for
 /// any future work-item kind this type grows that genuinely can run on
 /// the worker-thread pool.
-pub struct ParallelPropagator {
-    /// Configuration (currently unused by `propagate_lemmas` itself, kept
-    /// for future parallel work-item kinds).
-    #[allow(dead_code)]
-    config: ParallelConfig,
-}
+pub struct ParallelPropagator {}
 
 impl ParallelPropagator {
     /// Create a new parallel propagator
-    pub fn new(config: ParallelConfig) -> Self {
-        Self { config }
+    pub fn new(_config: ParallelConfig) -> Self {
+        Self {}
     }
 
     /// Propagate lemmas, checking genuine inductiveness via

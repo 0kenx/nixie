@@ -19,7 +19,6 @@
 //! - Beame et al.: "Understanding and Using Short Implicants" (SAT 2017)
 //! - Z3's conflict minimization in `smt/smt_conflict_resolution.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::Lit;
 

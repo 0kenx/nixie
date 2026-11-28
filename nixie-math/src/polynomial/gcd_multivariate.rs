@@ -32,7 +32,6 @@
 //! - Reference: Z3's `polynomial.cpp`
 
 use super::{Monomial, Polynomial, Term, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_traits::Zero;
 

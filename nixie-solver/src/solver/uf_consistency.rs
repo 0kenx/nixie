@@ -1,7 +1,6 @@
 //! Candidate-driven functional congruence. Every emitted clause is the valid
 //! Ackermann implication, never an unconditional equality of model collisions.
 use super::{Model, Solver};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};

@@ -14,7 +14,6 @@
 //! - "Effective Bit-Width Analysis" (Brummayer & Biere, 2009)
 //! - Z3's `tactic/bv/bv_rewriter.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::{TermId, TermKind, TermManager};
 use num_bigint::BigInt;
@@ -371,16 +370,6 @@ impl BvRewriterTactic {
 
     fn make_bv_zero(&mut self, width: BvWidth) -> TermId {
         self.manager.mk_bitvec(0u64, width)
-    }
-
-    #[allow(dead_code)]
-    fn make_bv_one(&mut self, width: BvWidth) -> TermId {
-        self.manager.mk_bitvec(1u64, width)
-    }
-
-    #[allow(dead_code)]
-    fn make_bv_all_ones(&mut self, width: BvWidth) -> TermId {
-        self.manager.mk_bitvec(Self::all_ones_mask(width), width)
     }
 
     /// Get the bit-vector width of `term` from its sort. Falls back to 32

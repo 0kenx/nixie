@@ -49,7 +49,6 @@
 //! analysis/blasting, for callers with manager access).
 
 use crate::prelude::HashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use crate::ast::TermManager;

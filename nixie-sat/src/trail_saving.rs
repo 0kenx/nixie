@@ -8,8 +8,10 @@
 //! - "Trail Saving on Backtrack" (IJCAI 2009)
 //! - "Improving CDCL SAT Solvers through Trail Saving"
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 
 /// A saved trail representing a sequence of decisions

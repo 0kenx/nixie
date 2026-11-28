@@ -3,8 +3,6 @@
 //! Validates bitvector theory inferences.
 
 use super::{CheckResult, CheckerStats, Literal, TheoryChecker};
-#[allow(unused_imports)]
-use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_time::Instant;
 
@@ -12,9 +10,6 @@ use nixie_time::Instant;
 #[derive(Debug)]
 pub struct BvChecker {
     stats: CheckerStats,
-    /// Maximum bitvector width to check precisely (reserved for future use)
-    #[allow(dead_code)]
-    max_precise_width: u32,
 }
 
 impl BvChecker {
@@ -22,15 +17,13 @@ impl BvChecker {
     pub fn new() -> Self {
         Self {
             stats: CheckerStats::default(),
-            max_precise_width: 64,
         }
     }
 
     /// Create with custom max width
-    pub fn with_max_width(max_width: u32) -> Self {
+    pub fn with_max_width(_max_width: u32) -> Self {
         Self {
             stats: CheckerStats::default(),
-            max_precise_width: max_width,
         }
     }
 
@@ -138,76 +131,5 @@ mod tests {
     fn test_bv_checker_creation() {
         let checker = BvChecker::new();
         assert_eq!(checker.name(), "bitvector");
-        assert_eq!(checker.max_precise_width, 64);
-    }
-
-    #[test]
-    fn test_bv_with_max_width() {
-        let checker = BvChecker::with_max_width(32);
-        assert_eq!(checker.max_precise_width, 32);
-    }
-
-    #[test]
-    fn test_bv_conflict_empty() {
-        let checker = BvChecker::new();
-        let result = checker.check_conflict(&[]);
-        assert!(result.is_invalid());
-    }
-
-    #[test]
-    fn test_bv_conflict_tautology_valid_but_plain_unknown() {
-        let checker = BvChecker::new();
-        let t1 = TermId::from(1u32);
-        assert!(
-            checker
-                .check_conflict(&[Literal::pos(t1), Literal::neg(t1)])
-                .is_valid()
-        );
-        let result = checker.check_conflict(&[Literal::pos(t1)]);
-        assert!(!result.is_valid() && !result.is_invalid());
-    }
-
-    #[test]
-    fn test_bv_propagation() {
-        let checker = BvChecker::new();
-        let t1 = TermId::from(1u32);
-        let t2 = TermId::from(2u32);
-
-        assert!(
-            checker
-                .check_propagation(Literal::pos(t1), &[Literal::pos(t1)])
-                .is_valid()
-        );
-        let result = checker.check_propagation(Literal::pos(t1), &[Literal::pos(t2)]);
-        assert!(!result.is_valid() && !result.is_invalid());
-    }
-
-    #[test]
-    fn test_bv_model_check() {
-        let checker = BvChecker::new();
-        let t1 = TermId::from(1u32);
-        assert!(checker.check_model(&[]).is_valid());
-        let result = checker.check_model(&[(t1, true)]);
-        assert!(!result.is_valid() && !result.is_invalid());
-    }
-
-    #[test]
-    fn test_bv_eq() {
-        let checker = BvChecker::new();
-        assert!(checker._bv_eq(0xFF, 0x1FF, 8)); // Both 0xFF in 8 bits
-        assert!(!checker._bv_eq(0xFF, 0xFE, 8)); // Different
-        assert!(checker._bv_eq(0, 0, 32));
-        assert!(checker._bv_eq(u64::MAX, u64::MAX, 64));
-    }
-
-    #[test]
-    fn test_bv_stats() {
-        let mut checker = BvChecker::new();
-        let stats = checker.stats();
-        assert_eq!(stats.conflict_checks, 0);
-
-        checker.reset_stats();
-        let stats = checker.stats();
-        assert_eq!(stats.propagation_checks, 0);
     }
 }

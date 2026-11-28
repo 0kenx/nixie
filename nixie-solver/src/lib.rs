@@ -11,10 +11,6 @@
 // can never interleave with an SMT-LIB response on stdout. Applies to this
 // target only; tests and examples print as they please.
 #![deny(clippy::print_stdout, clippy::print_stderr)]
-#![allow(clippy::collapsible_if)]
-#![allow(clippy::only_used_in_recursion)]
-#![allow(clippy::for_kv_map)]
-#![allow(clippy::too_many_arguments)]
 //!
 //! # Examples
 //!

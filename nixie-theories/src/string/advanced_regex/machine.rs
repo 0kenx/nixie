@@ -5,7 +5,6 @@
 //! machine rather than a recursive descent: see [`RegexMatcher::match_regex`].
 
 use super::{AdvancedRegex, CaptureGroup, Condition, RegexMatcher};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 impl RegexMatcher {

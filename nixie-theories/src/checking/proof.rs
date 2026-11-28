@@ -4,7 +4,6 @@
 
 use super::{CheckResult, CheckerStats, Literal};
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_time::Instant;

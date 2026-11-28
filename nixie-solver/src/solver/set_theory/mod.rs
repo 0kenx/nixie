@@ -54,7 +54,10 @@
 //! ([`Solver::set_terms_unconstrained`](super::super::Solver)) so a `Sat`
 //! resting on an unreduced cardinality degrades to `Unknown`.
 
-#![allow(missing_docs)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
 use crate::prelude::*;
 use nixie_core::{SortKind, TermId, TermKind, TermManager};

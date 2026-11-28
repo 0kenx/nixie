@@ -5,7 +5,6 @@
 
 use crate::ast::{Term, TermId, TermKind, TermManager};
 use crate::error::{NixieError, Result, SourceSpan};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::{SortId, SortKind, SortManager};
 

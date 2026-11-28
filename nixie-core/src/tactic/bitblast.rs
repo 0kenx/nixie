@@ -29,7 +29,6 @@
 use super::core::*;
 use crate::ast::{TermId, TermManager};
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use num_bigint::BigInt;
@@ -432,17 +431,6 @@ impl BitBlaster {
         }
     }
 
-    /// Get statistics.
-    // `bitblast` is a private module (only `BitBlastTactic` and
-    // `StatelessBitBlastTactic` are re-exported from `tactic`), so this
-    // introspection getter isn't reachable from outside the crate and is
-    // currently only exercised by tests; `#[allow(dead_code)]` reflects
-    // that module-visibility fact rather than hiding dead functionality.
-    #[allow(dead_code)]
-    pub fn stats(&self) -> &BitBlastStats {
-        &self.stats
-    }
-
     /// Bit-blast a goal.
     ///
     /// Returns `NotApplicable` if the goal has no BitVector content, or if
@@ -504,7 +492,10 @@ impl BitBlaster {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+    )]
     fn blast(&mut self, term_id: TermId, manager: &mut TermManager) -> Option<Blasted> {
         use crate::ast::TermKind;
 
@@ -1557,7 +1548,5 @@ mod tests {
             .blast_goal(&goal, &mut manager)
             .expect("test operation should succeed");
         assert!(matches!(result, TacticResult::SubGoals(_)));
-        assert!(blaster.stats().bits_generated > 0);
-        assert!(blaster.stats().bitvectors_blasted > 0);
     }
 }

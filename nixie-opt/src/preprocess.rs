@@ -539,7 +539,6 @@ impl Preprocessor {
     /// Finite-weight soft clauses are never resolved as if they were hard.
     ///
     /// Reference: SatELite preprocessing (Eén & Biere, 2005)
-    #[allow(dead_code)]
     fn bounded_variable_elimination(&mut self, soft_clauses: Vec<SoftClause>) -> Vec<SoftClause> {
         use nixie_sat::Var;
 

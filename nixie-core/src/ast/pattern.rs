@@ -4,7 +4,6 @@
 //! powerful pattern-based transformations and analysis.
 
 use super::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 

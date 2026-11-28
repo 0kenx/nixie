@@ -20,8 +20,6 @@
 
 use super::super::simplex::VarId;
 use super::types::LiaSolver;
-#[allow(unused_imports)]
-use crate::prelude::*;
 use num_rational::Rational64;
 
 impl LiaSolver {

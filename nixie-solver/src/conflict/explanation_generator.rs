@@ -14,7 +14,6 @@
 //! - "Efficient E-matching for SMT Solvers" (de Moura & Bjørner, 2007)
 //! - Z3's `smt/theory_explanation.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::Lit;
 

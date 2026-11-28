@@ -1,7 +1,6 @@
 //! Native generic finite-sequence language, using CVC5's zero-based semantics.
 use super::{TermId, TermKind, TermManager};
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::{SortId, SortKind};
 

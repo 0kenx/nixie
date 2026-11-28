@@ -39,7 +39,6 @@
 //! clause learning from the matrix, no XOR proof emission.  This slice
 //! only *reads* the formula and *writes phases*.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

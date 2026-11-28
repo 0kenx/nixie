@@ -88,7 +88,6 @@ impl BvSolver {
     ///
     /// `shifted_index(i, shift_by)` gives the source index feeding result bit
     /// `i` when the stage shifts by `shift_by` (`None` = fill).
-    #[allow(clippy::too_many_arguments)]
     fn barrel_pass(
         &mut self,
         value: &SigVec,

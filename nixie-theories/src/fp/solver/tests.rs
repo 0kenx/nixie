@@ -1,7 +1,5 @@
 //! Auto-generated test module (consolidated from inline `#[cfg(test)] mod` blocks)
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 use crate::theory::TheoryResult;
 use nixie_core::ast::TermId;
 use nixie_sat::Lit;

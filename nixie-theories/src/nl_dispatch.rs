@@ -9,7 +9,6 @@
 //! upstream's feature split does.
 
 use crate::prelude::HashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use num_rational::BigRational;

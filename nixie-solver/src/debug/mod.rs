@@ -12,9 +12,6 @@
 //! `#[cfg(debug_assertions)]` hook such as
 //! [`crate::Solver::debug_check_invariants`]) reaches for it.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 pub mod explain;
 pub mod model_min;
 pub mod trace;

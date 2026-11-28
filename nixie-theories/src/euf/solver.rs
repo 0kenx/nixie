@@ -14,7 +14,6 @@
 //! Reference: Z3's `euf_egraph.cpp` for the overall congruence-closure design.
 
 use super::union_find::UnionFind;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{Theory, TheoryId, TheoryResult};
 use nixie_core::ast::TermId;

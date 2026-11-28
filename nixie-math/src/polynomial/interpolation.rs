@@ -15,7 +15,6 @@
 //! - "Computer Algebra and Symbolic Computation" (Cohen, 2002)
 
 use crate::polynomial::{Polynomial, Term, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::{One, Zero};

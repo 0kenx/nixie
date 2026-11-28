@@ -1903,8 +1903,7 @@ impl Solver {
                         }
                     }
                 }
-                super::types::Constraint::Diseq(l, r)
-                | super::types::Constraint::Lt(l, r)
+                super::types::Constraint::Lt(l, r)
                 | super::types::Constraint::Le(l, r)
                 | super::types::Constraint::Gt(l, r)
                 | super::types::Constraint::Ge(l, r) => {

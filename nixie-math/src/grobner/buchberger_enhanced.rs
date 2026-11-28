@@ -1,5 +1,5 @@
 //! Enhanced Buchberger Algorithm for Gröbner Basis Computation
-#![allow(missing_docs)] // Under development
+#![allow(missing_docs, reason = "Under development")]
 //!
 //! This module implements optimizations for Buchberger's algorithm:
 //! - Product criterion for eliminating useless S-polynomials
@@ -7,7 +7,6 @@
 //! - Gebauer-Möller installation strategy
 //! - Sugar cube selection strategy
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use num_rational::BigRational;

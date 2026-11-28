@@ -13,7 +13,6 @@
 //!
 //! - Z3's `smt/smt_theory.cpp` explanation caching
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::Lit;
 

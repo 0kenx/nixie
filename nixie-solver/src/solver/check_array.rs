@@ -8,7 +8,6 @@
 //! * [`eval_int`] – integer expressions modulo read-over-write, for the
 //!   ordering check.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 
@@ -610,25 +609,6 @@ impl Solver {
         match (&a_data.kind, &b_data.kind) {
             (TermKind::IntConst(s1), TermKind::IntConst(s2)) => s1 == s2,
             _ => false,
-        }
-    }
-
-    /// Check if assertion says (= term1 term2)
-    #[allow(dead_code)]
-    fn asserts_equality(
-        &self,
-        assertion: TermId,
-        term1: TermId,
-        term2: TermId,
-        manager: &TermManager,
-    ) -> bool {
-        let Some(assertion_data) = manager.get(assertion) else {
-            return false;
-        };
-        if let TermKind::Eq(lhs, rhs) = &assertion_data.kind {
-            (*lhs == term1 && *rhs == term2) || (*lhs == term2 && *rhs == term1)
-        } else {
-            false
         }
     }
 

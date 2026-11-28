@@ -1,7 +1,6 @@
 //! Exact bounded cardinalities and exhaustive small array-index domains.
 
 use super::ArrayStructure;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};

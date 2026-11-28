@@ -14,7 +14,6 @@
 //!
 //! - Z3's `smt/smt_model_generator.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::Lit;
 

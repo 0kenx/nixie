@@ -19,7 +19,6 @@
 //! module cannot read (a non-literal leaf, an index sort whose size it does
 //! not know) is left for the evaluator and the query exactly as before.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};

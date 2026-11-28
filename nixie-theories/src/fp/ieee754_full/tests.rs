@@ -1,5 +1,8 @@
 //! Unit tests for the IEEE 754 engine.
-#![allow(clippy::float_cmp)]
+#![allow(
+    clippy::float_cmp,
+    reason = "test code: these assertions are about exact bit patterns, which is what `==` on f64 compares"
+)]
 
 use super::*;
 

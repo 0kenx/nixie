@@ -31,7 +31,6 @@
 //! ```
 
 use crate::matrix::Matrix;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::{One, Zero};
@@ -158,7 +157,6 @@ pub trait BlasOps {
     /// * `b` - Matrix B
     /// * `beta` - Scalar multiplier for C
     /// * `c` - Output matrix C (modified in place)
-    #[allow(clippy::too_many_arguments)]
     fn gemm_into(
         &self,
         trans_a: Transpose,
@@ -240,7 +238,6 @@ pub trait BlasOps {
     /// * `alpha` - Scalar multiplier
     /// * `a` - Triangular matrix A
     /// * `b` - Right-hand side B (modified in place to contain solution X)
-    #[allow(clippy::too_many_arguments)]
     fn trsm(
         &self,
         side: Side,
@@ -329,7 +326,10 @@ impl RustBlas {
     }
 }
 
-#[allow(clippy::needless_range_loop)]
+#[allow(
+    clippy::needless_range_loop,
+    reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+)]
 impl BlasOps for RustBlas {
     fn gemm_into(
         &self,

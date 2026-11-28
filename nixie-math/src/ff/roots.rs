@@ -15,7 +15,6 @@
 
 use super::field::FieldCtx;
 use super::uni_poly::UniPoly;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
@@ -176,7 +175,6 @@ pub fn roots(
 /// the first nontrivial `gcd(g, (x+a)^{(p-1)/2} - 1)` split as `(a-part,
 /// b-part)`. `Ok(None)` = budget exhausted; a returned pair may still be
 /// `(g, 1)` shaped (both factors in one side) – the loop retries.
-#[allow(clippy::type_complexity)]
 fn split_equal_degree(
     f: &FieldCtx,
     g: &UniPoly,

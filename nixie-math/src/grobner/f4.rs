@@ -1,5 +1,8 @@
 //! F4 Algorithm for Gröbner Basis Computation.
-#![allow(clippy::needless_range_loop)] // Matrix algorithms use explicit indexing
+#![allow(
+    clippy::needless_range_loop,
+    reason = "Matrix algorithms use explicit indexing"
+)]
 //!
 //! This module implements Faugère's F4 algorithm, which computes Gröbner bases
 //! using efficient matrix methods instead of traditional S-polynomial reduction.
@@ -24,7 +27,6 @@
 //! - Faugère: "A New Efficient Algorithm for Computing Gröbner Bases (F4)" (1999)
 //! - Z3's `math/grobner/grobner.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::Zero;

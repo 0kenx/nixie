@@ -34,9 +34,6 @@
 //!   Propagation
 //! - de Moura, L. (2008). Dense difference logic (Z3 `theory_dense_diff_logic`)
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 mod bellman_ford;
 mod dense_core;
 mod graph;

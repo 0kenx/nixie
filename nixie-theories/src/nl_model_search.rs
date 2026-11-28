@@ -41,7 +41,6 @@
 //! Reference: `theory_arith_nl.h::process_non_linear`, `check_monomial_assignments`,
 //! `find_nl_var_for_branching`.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::{BigRational, Rational64};

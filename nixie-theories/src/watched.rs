@@ -12,7 +12,6 @@
 //! - Moskewicz et al., "Chaff: Engineering an Efficient SAT Solver" (2001)
 //! - Nieuwenhuis et al., "DPLL(T)" framework
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 

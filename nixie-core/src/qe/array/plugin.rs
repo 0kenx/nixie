@@ -16,7 +16,6 @@
 //! - Z3's `qe/qe_array_plugin.cpp`
 
 /// Array term identifier.
-#[allow(unused_imports)]
 use crate::prelude::*;
 /// Array term identifier.
 pub type ArrayId = u32;

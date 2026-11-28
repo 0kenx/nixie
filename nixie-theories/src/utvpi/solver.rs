@@ -5,7 +5,6 @@
 
 use super::graph::{DoubledGraph, DoubledNode, Sign, UtConstraint};
 use crate::arithmetic::BigDeltaRational;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use num_rational::{BigRational, Rational64};

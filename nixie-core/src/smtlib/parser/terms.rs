@@ -25,7 +25,6 @@ use super::commands::RmOperand;
 use super::{Attribute, AttributeValue, Parser, parse_decimal_to_rational};
 use crate::ast::{RoundingMode, TermId};
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 #[cfg(feature = "std")]

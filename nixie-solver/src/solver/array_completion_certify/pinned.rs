@@ -41,7 +41,6 @@
 //! value equals the default is dropped, so the printed interpretation carries
 //! no redundant `store`.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};

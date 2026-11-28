@@ -16,7 +16,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::DefaultHasher;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::hash::{Hash, Hasher};
 

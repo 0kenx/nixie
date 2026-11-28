@@ -3,7 +3,6 @@
 use super::super::simplex::{LinExpr, VarId};
 use super::types::{BranchNode, LiaSolver};
 use crate::config::BranchingHeuristic;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::error::{NixieError, Result};
 use num_rational::Rational64;
@@ -182,11 +181,7 @@ impl LiaSolver {
         let ceil_value = value.ceil().to_integer();
         let floor_value = value.floor().to_integer();
 
-        self.branch_stack.push(BranchNode {
-            var,
-            branch_up: true,
-            fractional_value: value,
-        });
+        self.branch_stack.push(BranchNode {});
 
         // Branch up: x >= ceil(value).
         self.simplex.push();
@@ -341,11 +336,7 @@ impl LiaSolver {
         let ceil_value = value.ceil().to_integer();
         let floor_value = value.floor().to_integer();
 
-        self.branch_stack.push(BranchNode {
-            var,
-            branch_up: true,
-            fractional_value: value,
-        });
+        self.branch_stack.push(BranchNode {});
 
         // Explore `x >= ceil(value)` then `x <= floor(value)`.
         for branch_up in [true, false] {

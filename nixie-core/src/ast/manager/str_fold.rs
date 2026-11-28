@@ -26,9 +26,6 @@
 use core::cmp::Ordering;
 use num_bigint::BigInt;
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 /// The largest code point in the SMT-LIB Unicode Strings alphabet
 /// (`0x2FFFF` = 196607, Unicode planes 0-2).
 ///

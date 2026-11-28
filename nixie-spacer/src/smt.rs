@@ -412,7 +412,6 @@ impl<'a> SmtSolver<'a> {
         // Collect the (body_args, head_args, constraint, linear?) of every rule
         // whose head is `pred`, cloned up-front to avoid borrowing the system
         // while mutating `self`.
-        #[allow(clippy::type_complexity)]
         let rules: Vec<(SmallVec<[TermId; 4]>, SmallVec<[TermId; 4]>, TermId, bool)> = self
             .system
             .rules_by_head(pred)

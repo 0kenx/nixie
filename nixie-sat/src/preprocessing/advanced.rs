@@ -7,8 +7,7 @@
 //! - Blocked clause elimination
 //! - Equivalent literal substitution
 
-#![allow(missing_docs)] // Under development - documentation in progress
-#[allow(unused_imports)]
+#![allow(missing_docs, reason = "Under development - documentation in progress")]
 use crate::prelude::*;
 
 /// Literal representation (positive/negative variable)

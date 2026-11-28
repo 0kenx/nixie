@@ -1,5 +1,5 @@
 //! BitVector Array to Uninterpreted Function Tactic.
-#![allow(dead_code)] // Under development - not yet fully integrated
+// Under development - not yet fully integrated
 //!
 //! Converts bitvector array operations to uninterpreted function applications
 //! to enable more efficient reasoning.
@@ -22,10 +22,8 @@
 //! - Bruttomesso et al.: "A Lazy and Layered SMT(BV) Solver"
 
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::tactic::core::{Goal, Tactic, TacticResult};
-use crate::{Sort, Term};
 use core::fmt;
 
 /// Array identifier.
@@ -96,79 +94,6 @@ impl BvArray2UfTactic {
         Self::new(BvArray2UfConfig::default())
     }
 
-    /// Check if array should be converted.
-    fn should_convert(&self, _index_sort: &Sort, _element_sort: &Sort) -> bool {
-        if !self.config.enabled {
-            return false;
-        }
-
-        // Check if sorts match configuration
-        if self.config.bv_indices_only {
-            // Would check if index_sort is bitvector
-        }
-
-        if self.config.bv_elements_only {
-            // Would check if element_sort is bitvector
-        }
-
-        true
-    }
-
-    /// Get or create UF for array.
-    fn get_or_create_uf(&mut self, array_id: ArrayId) -> FunctionId {
-        if let Some(&func_id) = self.array_to_uf.get(&array_id) {
-            func_id
-        } else {
-            let func_id = self.next_function_id;
-            self.next_function_id += 1;
-            self.array_to_uf.insert(array_id, func_id);
-            self.stats.arrays_converted += 1;
-            func_id
-        }
-    }
-
-    /// Convert select operation.
-    fn convert_select(&mut self, _array_id: ArrayId, _index: &Term) -> Option<Term> {
-        self.stats.selects_converted += 1;
-
-        // Would convert (select arr idx) to f(idx)
-        None // Placeholder
-    }
-
-    /// Convert store operation.
-    fn convert_store(
-        &mut self,
-        _array_id: ArrayId,
-        _index: &Term,
-        _value: &Term,
-    ) -> Option<(Term, Vec<Term>)> {
-        self.stats.stores_converted += 1;
-
-        // Would convert (store arr idx val) to:
-        // - Fresh UF f'
-        // - Axiom terms: f'(idx) = val
-        // - Axiom terms: forall j. j != idx => f'(j) = f(j)
-
-        None // Placeholder
-    }
-
-    /// Generate axioms for store operation.
-    fn generate_store_axioms(
-        &mut self,
-        _old_func: FunctionId,
-        _new_func: FunctionId,
-        _index: &Term,
-        _value: &Term,
-    ) -> Vec<Term> {
-        self.stats.axioms_generated += 2;
-
-        // Would generate:
-        // 1. f'(idx) = val
-        // 2. forall j. j != idx => f'(j) = f(j)
-
-        Vec::new() // Placeholder
-    }
-
     /// Get statistics.
     pub fn stats(&self) -> &BvArray2UfStats {
         &self.stats
@@ -218,46 +143,4 @@ impl fmt::Debug for BvArray2UfTactic {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_tactic_creation() {
-        let tactic = BvArray2UfTactic::default_config();
-        assert_eq!(tactic.stats().arrays_converted, 0);
-    }
-
-    #[test]
-    fn test_config_defaults() {
-        let config = BvArray2UfConfig::default();
-        assert!(config.enabled);
-        assert!(config.bv_indices_only);
-        assert!(config.bv_elements_only);
-    }
-
-    #[test]
-    fn test_get_or_create_uf() {
-        let mut tactic = BvArray2UfTactic::default_config();
-
-        let func1 = tactic.get_or_create_uf(0);
-        let func2 = tactic.get_or_create_uf(0); // Same array
-
-        assert_eq!(func1, func2); // Should reuse same UF
-        assert_eq!(tactic.stats().arrays_converted, 1);
-    }
-
-    #[test]
-    fn test_reset() {
-        let mut tactic = BvArray2UfTactic::default_config();
-
-        tactic.get_or_create_uf(0);
-        tactic.get_or_create_uf(1);
-
-        assert_eq!(tactic.stats().arrays_converted, 2);
-
-        tactic.reset();
-
-        assert_eq!(tactic.stats().arrays_converted, 0);
-        assert_eq!(tactic.next_function_id, 0);
-    }
-}
+mod tests {}

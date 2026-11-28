@@ -3,7 +3,6 @@
 //! Implements sophisticated bound propagation and tightening techniques
 //! for LRA theory to improve constraint solving efficiency.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::{One, Zero};

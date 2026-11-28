@@ -12,10 +12,12 @@
 //!
 //! Implements a hybrid NFA/DFA approach with backtracking for advanced features.
 
-#![allow(missing_docs)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
 use super::unicode::UnicodeCategory;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 
@@ -397,18 +399,12 @@ impl Match {
 pub struct RegexMatcher {
     /// The regex pattern
     pattern: AdvancedRegex,
-    /// Next capture group number
-    #[allow(dead_code)]
-    next_capture: usize,
 }
 
 impl RegexMatcher {
     /// Create a new regex matcher
     pub fn new(pattern: AdvancedRegex) -> Self {
-        Self {
-            pattern,
-            next_capture: 1,
-        }
+        Self { pattern }
     }
 
     /// Check if the pattern matches the entire string

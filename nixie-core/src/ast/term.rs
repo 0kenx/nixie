@@ -1,7 +1,6 @@
 //! Term representation
 
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use num_bigint::BigInt;
@@ -10,7 +9,10 @@ use smallvec::SmallVec;
 
 /// IEEE 754 rounding modes for floating-point operations
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[allow(clippy::upper_case_acronyms)]
+#[allow(
+    clippy::upper_case_acronyms,
+    reason = "the acronym is the term's name in the literature it comes from; spelling it out would hide it"
+)]
 pub enum RoundingMode {
     /// Round to nearest, ties to even
     RNE,

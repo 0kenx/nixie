@@ -16,7 +16,6 @@
 //! - "Solving String Constraints with Regex-Dependent Functions" (Lin & Barceló, 2016)
 //! - Z3's `qe/qe_arith.cpp` (adapted for strings)
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use crate::{Term, TermId, TermKind};

@@ -19,7 +19,6 @@
 //! policy.
 
 use crate::prelude::OnceLock;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// The parsed `NIXIE_CAPS` overrides, read once.

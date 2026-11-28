@@ -1,7 +1,6 @@
 //! Loos-Weispfenning style virtual substitution for linear arithmetic.
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::Rational64;
 

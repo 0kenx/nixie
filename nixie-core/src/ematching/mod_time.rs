@@ -5,7 +5,6 @@
 //! only considers terms that have been added or modified since the last instantiation.
 
 use crate::ast::TermId;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Modification time (generation counter)
@@ -302,12 +301,6 @@ impl ModTimeOptimization {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::TermManager;
-
-    #[allow(dead_code)]
-    fn setup() -> TermManager {
-        TermManager::new()
-    }
 
     #[test]
     fn test_mod_time_creation() {

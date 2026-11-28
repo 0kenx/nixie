@@ -9,9 +9,10 @@
 //! - "Refining Restarts Strategies for SAT and UNSAT" (Glucose)
 //! - "Improving Glucose for Incremental SAT Solving"
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
-
 /// Statistics for agility tracking
 #[derive(Debug, Clone, Default)]
 pub struct AgilityStats {

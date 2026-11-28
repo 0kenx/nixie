@@ -16,7 +16,6 @@
 //! - Z3's `math/polynomial/algebraic_numbers.h`
 
 use crate::polynomial::root_counting::Polynomial;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use core::fmt;

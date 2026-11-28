@@ -1,7 +1,6 @@
 //! Boolean user callbacks composed with the existing CDCL(T) callback.
 
 use super::*;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::{TheoryCallback, TheoryCheckResult};
 use nixie_theories::user_propagator::{

@@ -3,7 +3,6 @@
 //! This module implements sophisticated pattern matching and trigger generation
 //! algorithms for E-matching style quantifier instantiation.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;

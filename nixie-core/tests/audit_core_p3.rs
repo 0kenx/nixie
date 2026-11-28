@@ -254,11 +254,12 @@ fn mbp_does_not_silently_eliminate_variable_through_nonlinear_literal() {
     let x_name = m.intern_str("x");
     let model = MbpModel::new();
 
-    let mut engine = MbpEngine::new(&mut m);
-    let result = engine
-        .project(nonlinear_lit, &[x_name], &model)
-        .expect("project must not error even when it cannot eliminate the variable");
-    drop(engine);
+    let result = {
+        let mut engine = MbpEngine::new(&mut m);
+        engine
+            .project(nonlinear_lit, &[x_name], &model)
+            .expect("project must not error even when it cannot eliminate the variable")
+    };
 
     assert!(
         !result.eliminated.contains(&x_name),
@@ -293,11 +294,12 @@ fn mbp_still_eliminates_genuinely_linear_variable() {
     let x_name = m.intern_str("x");
     let model = MbpModel::new();
 
-    let mut engine = MbpEngine::new(&mut m);
-    let result = engine
-        .project(conj, &[x_name], &model)
-        .expect("project must succeed for a linear formula");
-    drop(engine);
+    let result = {
+        let mut engine = MbpEngine::new(&mut m);
+        engine
+            .project(conj, &[x_name], &model)
+            .expect("project must succeed for a linear formula")
+    };
 
     assert!(
         result.eliminated.contains(&x_name),

@@ -4,7 +4,6 @@ use nixie_core::ast::{TermId, TermManager};
 use num_bigint::BigInt;
 use num_rational::Rational64;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::affine::Rat;

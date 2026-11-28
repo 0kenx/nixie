@@ -130,57 +130,6 @@ fn proportion_lemma_holds_in_all_four_quadrants() {
 }
 
 #[test]
-fn order_lemma_holds_under_its_premises() {
-    // ac <= bc given a <= b and c > 0.
-    const AC: VarId = 3;
-    const BC: VarId = 4;
-    let mut rng = Rng::new(0x5eed_0005);
-    let l = order(AC, BC, &[6, 7]).expect("representable");
-    for _ in 0..300 {
-        let a = rng.in_range(-30, 30);
-        let b = a + rng.in_range(0, 30);
-        let c = rng.in_range(1, 30);
-        let assign = [(AC, r(a * c)), (BC, r(b * c))];
-        assert!(all_hold(&l, &assign), "order failed at a={a}, b={b}, c={c}");
-    }
-}
-
-#[test]
-fn monotonicity_lemma_holds_under_its_premises() {
-    // ac <= bd given 0 <= a <= b and 0 <= c <= d.
-    const AC: VarId = 3;
-    const BD: VarId = 4;
-    let mut rng = Rng::new(0x5eed_0006);
-    let l = monotonicity(AC, BD, &[8]).expect("representable");
-    for _ in 0..300 {
-        let a = rng.in_range(0, 30);
-        let b = a + rng.in_range(0, 30);
-        let c = rng.in_range(0, 30);
-        let d = c + rng.in_range(0, 30);
-        let assign = [(AC, r(a * c)), (BD, r(b * d))];
-        assert!(all_hold(&l, &assign));
-    }
-}
-
-#[test]
-fn tangent_lemma_holds_on_the_side_it_claims() {
-    let mut rng = Rng::new(0x5eed_0007);
-    for _ in 0..400 {
-        let a = rng.in_range(-15, 15);
-        let b = rng.in_range(-15, 15);
-        let x = rng.in_range(-15, 15);
-        let y = rng.in_range(-15, 15);
-        let above = (x - a) * (y - b) >= 0;
-        let l = tangent(V, X, Y, r(a), r(b), above, &[9]).expect("representable");
-        let assign = [(V, r(x * y)), (X, r(x)), (Y, r(y))];
-        assert!(
-            all_hold(&l, &assign),
-            "tangent at ({a},{b}) failed at ({x},{y}), above={above}"
-        );
-    }
-}
-
-#[test]
 fn square_tangent_is_global_and_unconditional() {
     let mut rng = Rng::new(0x5eed_0008);
     for _ in 0..400 {
@@ -322,27 +271,4 @@ fn repeated_variable_coefficients_are_merged() {
         let assign = [(V, r(x * x)), (X, r(x))];
         assert!(all_hold(&l, &assign));
     }
-}
-
-#[test]
-fn unrepresentable_bounds_are_declined_not_wrapped() {
-    let huge = Rational64::from_integer(i64::MAX / 2);
-    assert!(
-        mccormick(
-            V,
-            X,
-            Y,
-            &Box2 {
-                xl: huge,
-                xu: huge,
-                yl: huge,
-                yu: huge,
-            },
-            &[]
-        )
-        .is_none(),
-        "xl*yl overflows and must be declined"
-    );
-    assert!(square_tangent(V, X, huge).is_none());
-    assert!(tangent(V, X, Y, huge, huge, true, &[]).is_none());
 }

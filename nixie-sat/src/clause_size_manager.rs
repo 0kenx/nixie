@@ -8,9 +8,6 @@
 //! - "Clause Size Management in CDCL SAT Solvers"
 //! - "Adaptive Learned Clause Minimization in SAT Solvers"
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 /// Statistics for clause size management
 #[derive(Debug, Clone, Default)]
 pub struct SizeManagerStats {
@@ -225,7 +222,10 @@ impl ClauseSizeManager {
 
     /// Compute Luby sequence value
     /// Luby sequence: 1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8, ...
-    #[allow(clippy::only_used_in_recursion)]
+    #[allow(
+        clippy::only_used_in_recursion,
+        reason = "the parameter is unused in this arm but is the recursion's invariant shape, kept so every arm has the same signature"
+    )]
     fn luby(&self, i: u32) -> u32 {
         let mut power = 1u32;
 

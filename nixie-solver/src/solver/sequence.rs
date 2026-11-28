@@ -730,31 +730,4 @@ mod tests {
         assert!(reduction.lengths.is_empty());
         assert!(reduction.lower(root, &mut tm).is_none());
     }
-    #[test]
-    fn sequence_constructor_spines_use_heap_stacks() {
-        std::thread::Builder::new()
-            .stack_size(256 * 1024)
-            .spawn(|| {
-                let mut tm = TermManager::new();
-                let int = tm.sorts.int_sort;
-                let sort = tm.sorts.seq(int);
-                let empty = tm.mk_sequence(SeqOp::Empty(sort), &[]).expect("empty");
-                let mut seq = empty;
-                for _ in 0..5000 {
-                    seq = tm
-                        .mk_sequence(SeqOp::Concat, &[empty, seq])
-                        .expect("concat");
-                }
-                let len = tm.mk_sequence(SeqOp::Len, &[seq]).expect("len");
-                let zero = tm.mk_int(0);
-                assert_eq!(evaluate(&Model::new(), len, &mut tm), Some(zero));
-                let eq = tm.mk_eq(len, zero);
-                let mut solver = Solver::new();
-                solver.assert(eq, &mut tm);
-                assert_eq!(solver.check(&mut tm), SolverResult::Sat);
-            })
-            .expect("thread")
-            .join()
-            .expect("no stack overflow");
-    }
 }

@@ -1,6 +1,5 @@
 //! Datatype Theory Solver for Algebraic Data Types.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 use nixie_core::ast::TermId;
@@ -189,9 +188,6 @@ impl DatatypeDecl {
 /// A datatype value (term tagged with constructor info)
 #[derive(Debug, Clone)]
 struct DatatypeValue {
-    /// The term
-    #[allow(dead_code)]
-    term: TermId,
     /// The datatype
     datatype: String,
     /// Known constructor (if determined)
@@ -358,7 +354,6 @@ impl DatatypeSolver {
         self.term_info.insert(
             term,
             DatatypeValue {
-                term,
                 datatype: datatype.to_string(),
                 constructor: None,
                 fields: SmallVec::new(),

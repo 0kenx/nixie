@@ -4,7 +4,6 @@
 //! Based on Garcia-Contreras et al. (CAV'23) term graph analysis.
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 

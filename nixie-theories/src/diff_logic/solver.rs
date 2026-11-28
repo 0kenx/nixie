@@ -42,7 +42,6 @@
 use super::bellman_ford::{BellmanFord, BellmanFordResult, NegativeCycle, Spfa};
 use super::dense_core::{DL_MAX_ABS_WEIGHT, DenseDlCore, DlPropagation};
 use super::graph::{ConstraintGraph, ConstraintType, DiffConstraint, DiffVar};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use num_rational::Rational64;

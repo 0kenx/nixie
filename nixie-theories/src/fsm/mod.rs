@@ -117,7 +117,6 @@
 //! ```
 
 use crate::graph::{GraphModel, VertexId};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use crate::user_propagator::UserPropagator;

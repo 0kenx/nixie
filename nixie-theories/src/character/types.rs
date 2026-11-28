@@ -2,7 +2,6 @@
 //!
 //! 🤖 Generated with [SplitRS](https://github.com/cool-japan/splitrs)
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::functions::CodePoint;
@@ -1063,9 +1062,6 @@ pub struct AdvancedCharSolver {
     base: CharSolver,
     /// Domains for each variable
     domains: HashMap<CharVar, CharDomain>,
-    /// Watch lists: constraint -> variables
-    #[allow(dead_code)]
-    watches: HashMap<usize, Vec<CharVar>>,
     /// Trail for backtracking
     trail: Vec<TrailEntry>,
     /// Decision level
@@ -1077,7 +1073,7 @@ impl AdvancedCharSolver {
         Self {
             base: CharSolver::new(),
             domains: HashMap::new(),
-            watches: HashMap::new(),
+
             trail: Vec::new(),
             decision_level: 0,
         }
@@ -1211,28 +1207,6 @@ impl AdvancedCharSolver {
         }
         true
     }
-    /// Push a decision
-    #[allow(dead_code)]
-    fn push_decision(&mut self, var: CharVar, value: CodePoint) {
-        self.decision_level += 1;
-        if let Some(old_domain) = self.domains.get(&var).cloned() {
-            self.trail.push(TrailEntry {
-                var,
-                old_domain,
-                level: self.decision_level,
-            });
-        }
-        self.domains.insert(var, CharDomain::singleton(value));
-    }
-    /// Backtrack to a level
-    #[allow(dead_code)]
-    fn backtrack(&mut self, level: u32) {
-        // `pop_if` is the test of the last entry and its removal in one call.
-        while let Some(entry) = self.trail.pop_if(|entry| entry.level > level) {
-            self.domains.insert(entry.var, entry.old_domain);
-        }
-        self.decision_level = level;
-    }
     /// Reset the solver
     pub fn reset(&mut self) {
         self.base.reset();
@@ -1354,12 +1328,4 @@ impl CharValue {
 }
 /// Trail entry for backtracking
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct TrailEntry {
-    /// Variable
-    var: CharVar,
-    /// Old domain
-    old_domain: CharDomain,
-    /// Decision level at which this was pushed
-    level: u32,
-}
+struct TrailEntry {}

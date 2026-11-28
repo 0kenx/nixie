@@ -12,7 +12,6 @@ use super::Parser;
 use super::commands::{RmOperand, is_rounding_mode_literal};
 use crate::ast::{RoundingMode, TermId};
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortKind;
 use num_bigint::BigInt;

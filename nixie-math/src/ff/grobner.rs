@@ -31,7 +31,6 @@
 use super::field::{FieldCtx, Limbs};
 use super::poly::{MPoly, cmp_monomials, monomial_div, monomial_lcm};
 use crate::polynomial::{Monomial, MonomialOrder, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use num_bigint::BigUint;
@@ -39,7 +38,10 @@ use num_bigint::BigUint;
 // Matrix echelonization indexes its columns explicitly (column-major
 // pivot order over row-major sparse rows) – the same rationale as the
 // rational F4 module's module-level allow.
-#[allow(clippy::needless_range_loop)]
+#[allow(
+    clippy::needless_range_loop,
+    reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+)]
 /// Faugère's F4 over 𝔽_p (the Phase-7 lever; see
 /// `docs/studies/2026-09-18-ff-f4.md` for the pre-registration, the
 /// engine bug the validation surfaced, and the prototype's bug log).
@@ -927,7 +929,10 @@ fn grobner_basis_inner(
         let lcm_ij = monomial_lcm(&lms[i], &lms[j]);
         // Index both `lms` and `zero_pairs` by element index; the
         // range loop is the clearest shape for the indexed scan.
-        #[allow(clippy::needless_range_loop)]
+        #[allow(
+            clippy::needless_range_loop,
+            reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+        )]
         for k in 0..basis.len() {
             if k == i || k == j {
                 continue;

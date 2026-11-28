@@ -5,7 +5,6 @@
 //! They recursively encode BV-sorted terms into a [`BvSolver`]'s bit-blasted
 //! circuits so the embedded SAT solver can reason about them.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_theories::bv::BvSolver;

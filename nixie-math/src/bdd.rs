@@ -5,7 +5,6 @@
 //!
 //! Reference: Bryant, "Graph-Based Algorithms for Boolean Function Manipulation" (1986)
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 

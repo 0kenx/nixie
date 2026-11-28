@@ -3,8 +3,6 @@
 //! Validates array theory inferences (select/store axioms).
 
 use super::{CheckResult, CheckerStats, Literal, TheoryChecker};
-#[allow(unused_imports)]
-use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_time::Instant;
 

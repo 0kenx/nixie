@@ -5,7 +5,6 @@
 use super::Value;
 use crate::ast::RoundingMode;
 use crate::prelude::HashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::{SortId, SortKind, SortManager};
 use num_rational::Rational64;

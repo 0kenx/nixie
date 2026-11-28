@@ -53,7 +53,6 @@ use super::TermManager;
 use crate::ast::term::{MatchCase, TermId, TermKind};
 use crate::ast::traversal::{collect_free_vars_including_patterns, collect_subterms, get_children};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use smallvec::SmallVec;
@@ -619,7 +618,6 @@ impl TermManager {
     /// short-circuit, *without visiting the body/patterns at all* -- or
     /// opens a fresh context for the body and patterns and schedules them
     /// alongside a `CombineQuantifier`.
-    #[allow(clippy::too_many_arguments)]
     fn expand_quantifier<C: SubstCache>(
         &mut self,
         id: TermId,
@@ -699,7 +697,6 @@ impl TermManager {
     /// using the substituted value's sort, but doesn't need to wait for it
     /// to be computed, letting the body's binder-substitution prep run
     /// unconditionally rather than depend on the binding-value results.
-    #[allow(clippy::too_many_arguments)]
     fn expand_let<C: SubstCache>(
         &mut self,
         id: TermId,
@@ -768,7 +765,6 @@ impl TermManager {
     /// case is planned independently, since different cases can bind
     /// different names and so can differ on whether capture-avoidance opens
     /// a fresh context for that case's body.
-    #[allow(clippy::too_many_arguments)]
     fn expand_match<C: SubstCache>(
         &mut self,
         id: TermId,

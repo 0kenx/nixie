@@ -7,9 +7,11 @@
 //! Reference: "The Calculus of Computation" by Bradley & Manna,
 //! and "Array-based System Design and Verification" papers
 
-#![allow(missing_docs)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermId;

@@ -9,7 +9,6 @@
 
 use super::proof::{Proof, ProofId, ProofRule};
 use crate::ast::{TermId, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 #[cfg(test)]

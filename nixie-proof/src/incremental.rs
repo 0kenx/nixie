@@ -28,10 +28,6 @@ pub struct IncrementalProofBuilder {
 /// A scope frame in the incremental builder
 #[derive(Debug, Clone)]
 struct ScopeFrame {
-    /// Number of nodes in proof when scope was created
-    /// (Reserved for future use in optimization)
-    #[allow(dead_code)]
-    proof_size: usize,
     /// Clause mappings added in this scope
     clause_mappings: Vec<(u32, ProofNodeId)>,
 }
@@ -67,7 +63,6 @@ impl IncrementalProofBuilder {
     /// Push a new scope (for backtracking)
     pub fn push_scope(&mut self) {
         self.scopes.push(ScopeFrame {
-            proof_size: self.proof.len(),
             clause_mappings: Vec::new(),
         });
     }

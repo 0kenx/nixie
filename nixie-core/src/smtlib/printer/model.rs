@@ -1,7 +1,6 @@
 //! Model printing functionality
 
 use crate::ast::{model::Model, model::ModelValue};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt::Write;
 

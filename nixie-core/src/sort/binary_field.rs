@@ -5,7 +5,9 @@
 //! 1 <= i <= floor(deg(f)/2). Compare NTL GF2XFactoring::IterIrredTest.
 //! Arithmetic is carryless polynomial arithmetic followed by long division.
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};

@@ -24,7 +24,6 @@
 //! - Polynomial factorization algorithms
 
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::tactic::core::{Goal, Tactic, TacticResult};
 use core::fmt;
@@ -119,42 +118,6 @@ impl FactorTactic {
     /// Create with default configuration.
     pub fn default_config() -> Self {
         Self::new(FactorTacticConfig::default())
-    }
-
-    /// Try to factor a polynomial term.
-    #[allow(dead_code)]
-    fn try_factor(&mut self, poly: &Polynomial) -> Option<Vec<Polynomial>> {
-        if !self.config.enabled {
-            return None;
-        }
-
-        if poly.degree() > self.config.max_degree {
-            return None; // Too complex
-        }
-
-        if self.config.univariate_only && !poly.is_univariate() {
-            return None;
-        }
-
-        self.stats.polynomials_factored += 1;
-
-        // Simplified factorization:
-        // Try to extract GCD of coefficients
-        let gcd = poly.gcd_coefficients();
-        if gcd > 1 {
-            // Factor out GCD: p(x) = gcd * q(x)
-            let quotient = poly.divide_by_constant(gcd);
-
-            let gcd_poly = Polynomial::constant(gcd);
-            self.stats.factors_generated += 2;
-
-            return Some(vec![gcd_poly, quotient]);
-        }
-
-        // Try square-free factorization
-        // Full implementation would use sophisticated algorithms
-
-        None // No factorization found
     }
 
     /// Get statistics.

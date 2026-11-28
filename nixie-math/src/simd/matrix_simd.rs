@@ -1,9 +1,12 @@
 //! SIMD-Optimized Matrix Operations.
-#![allow(clippy::needless_range_loop, clippy::type_complexity)] // Matrix algorithms use explicit indexing
+#![allow(
+    clippy::needless_range_loop,
+    clippy::type_complexity,
+    reason = "Matrix algorithms use explicit indexing"
+)]
 //!
 //! Provides cache-friendly matrix operations with SIMD-style chunking.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::ops::{Add, Mul, Sub};
 use num_traits::{Float, Zero};

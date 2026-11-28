@@ -1,6 +1,5 @@
 //! Solver context
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::{Solver, SolverResult};
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -3046,7 +3045,10 @@ mod tests {
     /// with the found guard assignment validated against the reference
     /// interpreter.
     #[test]
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     fn fsm_script_synthesis() {
         let mut ctx = Context::new();
         let mut script = String::from("(set-logic ALL)\n");

@@ -27,7 +27,6 @@
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use crate::tactic::{Goal, Tactic, TacticResult};
@@ -1054,22 +1053,17 @@ impl<'a> Nla2BvTactic<'a> {
 
 /// Stateless wrapper for tactic trait
 #[derive(Debug)]
-pub struct StatelessNla2BvTactic {
-    #[allow(dead_code)]
-    config: Nla2BvConfig,
-}
+pub struct StatelessNla2BvTactic {}
 
 impl StatelessNla2BvTactic {
     /// Create a new stateless wrapper
     pub fn new() -> Self {
-        Self {
-            config: Nla2BvConfig::default(),
-        }
+        Self {}
     }
 
     /// Create with custom configuration
-    pub fn with_config(config: Nla2BvConfig) -> Self {
-        Self { config }
+    pub fn with_config(_config: Nla2BvConfig) -> Self {
+        Self {}
     }
 }
 

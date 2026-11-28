@@ -18,7 +18,6 @@
 //! - NLSAT solver: nixie-nlsat::solver::NlsatSolver
 //! - Integer solver: nixie-nlsat::nia::NiaSolver
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{Theory, TheoryId, TheoryResult};
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -1032,7 +1031,6 @@ fn extract_poly_atoms(
 /// Push the algebraic atom for `lhs OP rhs` over `poly = lhs − rhs` with the
 /// given literal polarity. Shared by the negated-comparison and pairwise-
 /// distinct leaves of `extract_poly_atoms`.
-#[allow(clippy::too_many_arguments)]
 fn push_cmp(
     _manager: &TermManager,
     translator: &mut TermPolyTranslator<'_>,
@@ -1991,7 +1989,6 @@ pub fn dispatch_nia_constraints(
 /// `case` is the (already case-split) assertion list; `raw_assertions` the
 /// *original* assertions for concrete model verification; `eliminations`
 /// the accumulated Gaussian eliminations for the raw set.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_conjunction_nia(
     case: &[TermId],
     raw_assertions: &[TermId],
@@ -2172,7 +2169,6 @@ pub(crate) fn solve_conjunction_nia(
 /// * `Sat` is *always* concretely verified against the raw `assertions`
 ///   (with the Gaussian eliminations extended and free Booleans substituted
 ///   from the solver's satisfying assignment) before it is reported.
-#[allow(clippy::too_many_arguments)]
 fn cnf_nia_dispatch(
     working: &[TermId],
     assertions: &[TermId],

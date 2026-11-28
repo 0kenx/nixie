@@ -169,7 +169,6 @@ impl Default for PremiseTracker {
 }
 
 /// Tracks premise dependencies for derived clauses/terms.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct PremiseDependency {
     /// The set of premises that this clause/term depends on.
@@ -177,8 +176,6 @@ pub struct PremiseDependency {
     /// Next available clause/term ID.
     next_id: u32,
 }
-
-#[allow(dead_code)]
 impl PremiseDependency {
     /// Create a new premise dependency tracker.
     #[must_use]

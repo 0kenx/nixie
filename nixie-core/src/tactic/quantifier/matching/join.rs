@@ -271,7 +271,10 @@ pub(super) fn for_each_merge(levels: &[Vec<Subst>], visit: impl FnMut(Subst) -> 
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(
+        clippy::unwrap_used,
+        reason = "test code: a failed expectation is the failure being reported"
+    )]
     use super::*;
     use crate::ast::TermManager;
 

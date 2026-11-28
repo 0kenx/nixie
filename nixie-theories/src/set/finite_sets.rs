@@ -2,8 +2,6 @@
 //!
 //! Handles finite set enumeration and model generation
 
-#![allow(dead_code)]
-
 use super::{SetConflict, SetVar, SetVarId};
 
 /// One suspended branch of the iterative subset enumeration.
@@ -15,7 +13,6 @@ struct SubsetFrame {
     /// Candidate this branch appends to the prefix, if any.
     include: Option<u32>,
 }
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Set element (for enumeration)
@@ -486,68 +483,6 @@ impl FiniteSetEnumerator {
     }
 }
 
-/// Model generator for set constraints
-#[derive(Debug)]
-pub struct SetModelGenerator {
-    /// Enumerator
-    enumerator: FiniteSetEnumerator,
-    /// Variable assignments
-    assignments: FxHashMap<SetVarId, EnumSet>,
-}
-
-impl SetModelGenerator {
-    /// Create a new model generator
-    pub fn new(config: SetEnumConfig) -> Self {
-        Self {
-            enumerator: FiniteSetEnumerator::new(config),
-            assignments: FxHashMap::default(),
-        }
-    }
-
-    /// Generate a model for the given variables
-    pub fn generate_model(
-        &mut self,
-        vars: &[SetVar],
-    ) -> SetEnumResult<FxHashMap<SetVarId, EnumSet>> {
-        self.assignments.clear();
-
-        for var in vars {
-            let enumerated = self.enumerator.enumerate(var)?;
-            self.assignments.insert(var.id, enumerated);
-        }
-
-        Ok(self.assignments.clone())
-    }
-
-    /// Verify that a model satisfies all constraints
-    #[allow(dead_code)]
-    pub fn verify_model(&self, model: &FxHashMap<SetVarId, EnumSet>, vars: &[SetVar]) -> bool {
-        for var in vars {
-            if let Some(set) = model.get(&var.id) {
-                if !self.enumerator.verify(set, var) {
-                    return false;
-                }
-            } else {
-                return false; // Missing assignment
-            }
-        }
-
-        true
-    }
-
-    /// Get the enumerator
-    #[allow(dead_code)]
-    pub fn enumerator(&self) -> &FiniteSetEnumerator {
-        &self.enumerator
-    }
-
-    /// Get mutable enumerator
-    #[allow(dead_code)]
-    pub fn enumerator_mut(&mut self) -> &mut FiniteSetEnumerator {
-        &mut self.enumerator
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::SetSort;
@@ -775,23 +710,6 @@ mod tests {
 
         set.insert(3);
         assert!(!enumerator.verify(&set, &var)); // Contains must_not_member
-    }
-
-    #[test]
-    fn test_model_generator() {
-        let config = SetEnumConfig::default();
-        let mut generator = SetModelGenerator::new(config);
-
-        let vars = vec![
-            SetVar::new(SetVarId(0), "S1".to_string(), SetSort::IntSet, 0),
-            SetVar::new(SetVarId(1), "S2".to_string(), SetSort::IntSet, 0),
-        ];
-
-        let model = generator.generate_model(&vars);
-        assert!(model.is_ok());
-
-        let model_map = model.expect("test operation should succeed");
-        assert_eq!(model_map.len(), 2);
     }
 
     #[test]

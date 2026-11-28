@@ -4,7 +4,6 @@
 //! The same operations also define quotient-algebra arithmetic for reducible
 //! polynomials; inversion then fails for nonunits. No irreducibility is inferred.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::{One, Zero};
@@ -170,7 +169,10 @@ impl FieldExtension {
     /// Matrix of multiplication by `a` in the basis 1, alpha, ..., alpha^(n-1).
     // Iterate columns of a row-major matrix: iterating its rows instead would
     // transpose the linear operator and obscure the basis convention.
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     fn multiplication_matrix(&self, a: &[BigRational]) -> Vec<Vec<BigRational>> {
         require_valid(self.validate());
         let mut matrix = vec![vec![BigRational::zero(); self.degree]; self.degree];
@@ -204,7 +206,10 @@ impl FieldExtension {
     /// For a field this is exactly whether `a` is a primitive element.
     /// Panics on invalid extension state.
     // Each successive power supplies a column, not a row.
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     pub fn is_primitive(&mut self, a: &[BigRational]) -> bool {
         require_valid(self.validate());
         let a = self.reduce(a);

@@ -5,10 +5,13 @@
 //! circular crate dependency. The solver calls `select` when it has a candidate
 //! list; the heuristic may return `None` to fall back to the built-in strategy.
 
-#[allow(unused_imports)]
-use crate::prelude::{Arc, Box, Mutex};
+use crate::prelude::{Arc, Mutex};
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::literal::Var;
+#[cfg(not(feature = "std"))]
+use crate::prelude::*;
 
 /// A pluggable branching heuristic for the CDCL solver.
 ///

@@ -35,8 +35,10 @@
 //! something the user wrote, so they go straight to `Solver::assert` and stay
 //! out of that list.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::Context;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId};
 use nixie_core::sort::SortId;

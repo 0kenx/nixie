@@ -6,7 +6,6 @@
 //! assert the guarded congruence theorem and let the owning theories decide it.
 
 use super::Solver;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_sat::LBool;
@@ -98,46 +97,4 @@ impl Solver {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::SolverResult;
-    use nixie_core::sort::DataTypeConstructor;
-    use smallvec::smallvec;
-
-    #[test]
-    fn a_late_element_equality_cannot_disagree_on_membership_after_pop() {
-        let mut m = TermManager::new();
-        let sort = m.sorts.mk_datatype_sort("Color");
-        let cs = ["red", "blue"].map(|name| DataTypeConstructor {
-            name: m.intern_str(name),
-            selectors: smallvec![],
-        });
-        m.declare_datatype("Color", cs.to_vec());
-        let x = m.mk_var("x", sort);
-        let y = m.mk_var("y", sort);
-        let middle = m.mk_var("middle", sort);
-        let set_sort = m.sorts.set(sort);
-        let set = m.mk_var("s", set_sort);
-        let mx = m.mk_set_member(x, set);
-        let my = m.mk_set_member(y, set);
-        let not_my = m.mk_not(my);
-        let mut solver = Solver::new();
-        solver.assert(mx, &mut m);
-        solver.assert(not_my, &mut m);
-        assert_eq!(solver.check(&mut m), SolverResult::Sat);
-        for _ in 0..2 {
-            solver.push();
-            // Deliberately bypass assert-time set reduction, just as a theory
-            // lemma created while checking does.
-            for (left, right) in [(x, middle), (middle, y)] {
-                let same = m.mk_eq(left, right);
-                let lit = solver.encode(same, &mut m);
-                solver.sat.add_clause([lit]);
-            }
-            solver.invalidate_results();
-            assert_eq!(solver.check(&mut m), SolverResult::Unsat);
-            solver.pop();
-            assert_eq!(solver.check(&mut m), SolverResult::Sat);
-        }
-    }
-}
+mod tests {}

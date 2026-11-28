@@ -1,4 +1,7 @@
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "test code: a failed expectation is the failure being reported"
+)]
 
 //! Exhaustive small-graph oracle tests.
 //!
@@ -1067,7 +1070,6 @@ fn generated_oracle_random_event_scripts_with_nested_rollback() {
 ///  2. every consequence's justification literals are currently true;
 ///  3. every consequence is a valid implication over concrete completions
 ///     (all of them when ≤ 16 edges are unfixed, else a 64-sample).
-#[allow(clippy::too_many_arguments)]
 fn validate_generated_state(
     edges: &[(usize, usize)],
     vertices: usize,
@@ -1444,7 +1446,10 @@ fn oracle_shared_guard_edges() {
     const REACH: &[(u32, u32)] = &[(0, 3), (0, 0)];
 
     // Independent closure over a group assignment (paths of length ≥ 1).
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     let closure_over = |present: &[bool]| -> Vec<Vec<bool>> {
         let mut r = vec![vec![false; VERTICES]; VERTICES];
         for &(from, to, group) in EDGES {

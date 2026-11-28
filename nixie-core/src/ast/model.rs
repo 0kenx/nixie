@@ -4,7 +4,6 @@
 //! It maps variables to concrete values and provides function interpretations.
 
 use crate::ast::TermId;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use num_bigint::{BigInt, BigUint};

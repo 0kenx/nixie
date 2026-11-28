@@ -8,7 +8,6 @@ use rustc_hash::FxHashMap;
 
 /// Enhanced Coq proof exporter with full proof term support.
 #[derive(Debug)]
-#[allow(dead_code)] // Under development
 pub struct EnhancedCoqExporter {
     /// Mapping from proof nodes to Coq identifiers
     node_to_ident: FxHashMap<ProofNodeId, String>,
@@ -16,10 +15,6 @@ pub struct EnhancedCoqExporter {
     node_to_proof_term: FxHashMap<ProofNodeId, CoqProofTerm>,
     /// Counter for generating unique names
     name_counter: usize,
-    /// Generated type definitions
-    type_defs: Vec<String>,
-    /// Generated tactic definitions
-    tactic_defs: Vec<String>,
 }
 
 /// A Coq proof term (fully elaborated).
@@ -127,8 +122,6 @@ impl EnhancedCoqExporter {
             node_to_ident: FxHashMap::default(),
             node_to_proof_term: FxHashMap::default(),
             name_counter: 0,
-            type_defs: Vec::new(),
-            tactic_defs: Vec::new(),
         }
     }
 

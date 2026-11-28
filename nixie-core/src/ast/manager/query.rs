@@ -112,7 +112,6 @@
 use super::super::term::{TermId, TermKind};
 use super::super::traversal::get_children;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use smallvec::SmallVec;
@@ -281,7 +280,6 @@ impl TermManager {
     /// (shadowed) occurrence recorded as seen would hide a later free
     /// occurrence of the same variable – the under-reporting
     /// `collect_free_vars`'s MBQI guard must never see.
-    #[allow(clippy::too_many_arguments)]
     fn run_free_var_step(
         &self,
         step: FreeVarStep,

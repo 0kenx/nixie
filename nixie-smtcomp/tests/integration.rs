@@ -534,11 +534,11 @@ fn test_end_to_end_benchmark_run() {
     let results = runner.run_all(&benchmarks);
 
     // 3. Calculate statistics
-    let summary = RunSummary::from_results(&results);
-    let stats = Statistics::from_results(&results);
+    let _summary = RunSummary::from_results(&results);
+    let _stats = Statistics::from_results(&results);
 
     // 4. Generate cactus data
-    let cactus = cactus_data(&results);
+    let _cactus = cactus_data(&results);
 
     // 5. Generate reports
     let json_report = Reporter::json().to_string(&results).unwrap();

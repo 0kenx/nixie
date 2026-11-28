@@ -11,7 +11,6 @@ use crate::ematching::pattern::Pattern;
 use crate::ematching::substitution::Substitution;
 use crate::error::{NixieError, Result};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 
@@ -88,9 +87,6 @@ pub struct MultiPatternMatcher {
 /// A set of patterns for a quantifier
 #[derive(Debug, Clone)]
 struct PatternSet {
-    /// The quantifier
-    #[allow(dead_code)]
-    quantifier: TermId,
     /// Patterns in this set
     patterns: SmallVec<[Pattern; 4]>,
     /// All variables that must be bound
@@ -123,7 +119,7 @@ impl MultiPatternMatcher {
     }
 
     /// Add a pattern set for a quantifier
-    pub fn add_pattern_set(&mut self, quant: TermId, patterns: Vec<Pattern>) -> Result<()> {
+    pub fn add_pattern_set(&mut self, _quant: TermId, patterns: Vec<Pattern>) -> Result<()> {
         if patterns.len() > self.config.max_patterns {
             return Err(NixieError::EmatchError(format!(
                 "Too many patterns: {} > {}",
@@ -141,7 +137,6 @@ impl MultiPatternMatcher {
         }
 
         let pattern_set = PatternSet {
-            quantifier: quant,
             patterns: patterns.into_iter().collect(),
             required_vars,
         };
@@ -559,12 +554,6 @@ impl SharedPatternCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::TermManager;
-
-    #[allow(dead_code)]
-    fn setup() -> TermManager {
-        TermManager::new()
-    }
 
     #[test]
     fn test_config_default() {

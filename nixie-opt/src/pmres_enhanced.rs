@@ -67,15 +67,7 @@ pub struct PmresStats {
 
 /// A resolution step in the proof.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct ResolutionStep {
-    /// Clauses being resolved.
-    parents: (usize, usize),
-    /// Pivot variable.
-    pivot: Var,
-    /// Resulting clause.
-    resolvent: Vec<Lit>,
-}
+struct ResolutionStep {}
 
 /// Proof trace for PMRES.
 #[derive(Debug, Clone)]
@@ -96,12 +88,14 @@ impl ProofTrace {
     }
 
     /// Add a resolution step.
-    pub fn add_step(&mut self, parent1: usize, parent2: usize, pivot: Var, resolvent: Vec<Lit>) {
-        self.steps.push(ResolutionStep {
-            parents: (parent1, parent2),
-            pivot,
-            resolvent,
-        });
+    pub fn add_step(
+        &mut self,
+        _parent1: usize,
+        _parent2: usize,
+        _pivot: Var,
+        _resolvent: Vec<Lit>,
+    ) {
+        self.steps.push(ResolutionStep {});
         self.depth = self.depth.max(self.steps.len() as u32);
     }
 
@@ -134,9 +128,6 @@ pub struct PmresSolver {
     soft_clauses: Vec<(Vec<Lit>, Weight)>,
     /// Relaxation variables for each soft clause.
     relax_vars: Vec<Lit>,
-    /// Proof traces.
-    #[allow(dead_code)]
-    proofs: Vec<ProofTrace>,
     /// Current cost.
     cost: Weight,
     /// Best model found.
@@ -161,7 +152,6 @@ impl PmresSolver {
             sat_solver: SatSolver::new(),
             soft_clauses: Vec::new(),
             relax_vars: Vec::new(),
-            proofs: Vec::new(),
             cost: Weight::zero(),
             best_model: None,
             next_var: 0,

@@ -33,9 +33,6 @@ pub struct ClauseWeightManager {
     add_inc: f64,
     /// Multiplicative factor
     mult_factor: f64,
-    /// Smooth probability
-    #[allow(dead_code)]
-    smooth_prob: f64,
 }
 
 impl ClauseWeightManager {
@@ -46,7 +43,6 @@ impl ClauseWeightManager {
             scheme,
             add_inc: 1.0,
             mult_factor: 1.1,
-            smooth_prob: 0.01,
         }
     }
 

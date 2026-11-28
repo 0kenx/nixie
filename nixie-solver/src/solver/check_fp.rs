@@ -1,6 +1,5 @@
 //! Floating-point theory constraint checking
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use num_traits::ToPrimitive;
@@ -1098,121 +1097,6 @@ impl Solver {
         }
 
         false
-    }
-
-    /// Collect FP constraints from a term that is asserted **positively and
-    /// unconditionally**.
-    ///
-    /// Superseded by [`Self::collect_fp_constraints_extended`], which tracks
-    /// polarity; kept as the narrow reference version.  It carries no polarity
-    /// flag, so it may only ever descend through the conjuncts of an `And` –
-    /// every other Boolean node is a polarity boundary whose sub-terms are
-    /// conditional, and the facts here feed a definite-conflict check.  Same
-    /// shape as `check_string.rs::collect_string_constraints`.
-    ///
-    /// Driven by an explicit heap worklist rather than native recursion: the
-    /// `And`-conjunct descent used to recurse once per nesting level, and a
-    /// term built directly through [`TermManager::intern_term`] can nest
-    /// `And`s arbitrarily deep (`mk_and` flattens; the raw interner does
-    /// not), so a sufficiently deep conjunction overflowed the native stack –
-    /// a fatal, `catch_unwind`-proof process abort.  A depth cap is not an
-    /// option: the return type is `()`, so a cap could only silently drop
-    /// constraints and turn a definite conflict into a false `Sat`.
-    /// Conjuncts are pushed in reverse so the pop order reproduces the
-    /// original left-to-right recursion exactly – `rounding_add_results` is a
-    /// `HashMap` whose later insertions overwrite earlier ones, so visit
-    /// order is observable.  No `visited` set, matching both the original and
-    /// [`Self::collect_fp_constraints_extended`] (see `check_fp/extended.rs`'s
-    /// module doc for why dedup is deliberately not added to these
-    /// collectors).
-    #[allow(clippy::too_many_arguments)]
-    #[allow(dead_code)]
-    fn collect_fp_constraints(
-        &self,
-        term: TermId,
-        manager: &TermManager,
-        fp_additions: &mut Vec<(TermId, TermId, TermId, TermId, RoundingMode)>,
-        fp_divisions: &mut Vec<(TermId, TermId, TermId, TermId, RoundingMode)>,
-        fp_multiplications: &mut Vec<(TermId, TermId, TermId, TermId, RoundingMode)>,
-        fp_comparisons: &mut Vec<(TermId, TermId, bool)>,
-        fp_equalities: &mut Vec<(TermId, TermId)>,
-        fp_literals: &mut FxHashMap<TermId, f64>,
-        rounding_add_results: &mut FxHashMap<(TermId, TermId, RoundingMode), TermId>,
-    ) {
-        let mut stack: Vec<TermId> = vec![term];
-        while let Some(term) = stack.pop() {
-            let Some(term_data) = manager.get(term) else {
-                continue;
-            };
-
-            match &term_data.kind {
-                TermKind::Eq(lhs, rhs) => {
-                    fp_equalities.push((*lhs, *rhs));
-
-                    // Check for FP literal assignment
-                    if let Some(val) = self.get_fp_literal_value(*rhs, manager) {
-                        fp_literals.insert(*lhs, val);
-                    } else if let Some(val) = self.get_fp_literal_value(*lhs, manager) {
-                        fp_literals.insert(*rhs, val);
-                    }
-
-                    // Check for FP operation results
-                    if let Some(rhs_data) = manager.get(*rhs) {
-                        match &rhs_data.kind {
-                            TermKind::FpAdd(rm, x, y) => {
-                                fp_additions.push((*lhs, *x, *y, *lhs, *rm));
-                                rounding_add_results.insert((*x, *y, *rm), *lhs);
-                            }
-                            TermKind::FpDiv(rm, x, y) => {
-                                fp_divisions.push((*lhs, *x, *y, *lhs, *rm));
-                            }
-                            TermKind::FpMul(rm, x, y) => {
-                                fp_multiplications.push((*lhs, *x, *y, *lhs, *rm));
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(lhs_data) = manager.get(*lhs) {
-                        match &lhs_data.kind {
-                            TermKind::FpAdd(rm, x, y) => {
-                                fp_additions.push((*rhs, *x, *y, *rhs, *rm));
-                                rounding_add_results.insert((*x, *y, *rm), *rhs);
-                            }
-                            TermKind::FpDiv(rm, x, y) => {
-                                fp_divisions.push((*rhs, *x, *y, *rhs, *rm));
-                            }
-                            TermKind::FpMul(rm, x, y) => {
-                                fp_multiplications.push((*rhs, *x, *y, *rhs, *rm));
-                            }
-                            _ => {}
-                        }
-                    }
-
-                    // No descent into `lhs` / `rhs`: an equality's operands are a
-                    // polarity boundary.  This AST has no `Iff`, so `(= a b)` on
-                    // two Bool-sorted terms is a `TermKind::Eq` and is satisfied
-                    // with both sides false.
-                }
-                TermKind::FpLt(a, b) => {
-                    fp_comparisons.push((*a, *b, true));
-                }
-                TermKind::FpGt(a, b) => {
-                    fp_comparisons.push((*b, *a, true)); // a > b means b < a
-                }
-                TermKind::And(args) => {
-                    // Reverse push: popping then reproduces the original
-                    // left-to-right, subtree-complete-before-next-sibling
-                    // conjunct order exactly.
-                    for &arg in args.iter().rev() {
-                        stack.push(arg);
-                    }
-                }
-                // `Or` and `Not` are deliberately NOT traversed: their sub-terms are
-                // conditional, and this collector's facts feed a definite-conflict
-                // check (see the doc comment above).
-                _ => {}
-            }
-        }
     }
 
     /// Returns `true` when the current assertion set contains any FP theory

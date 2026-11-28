@@ -3,7 +3,6 @@
 //! propagation-head cursor is live inside this kernel. Units never yield.
 use super::{ClauseId, Lit, Watcher};
 use crate::memory::ClauseRef;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::trail::{PropagationQueue, assign_undefined, prefetch_watch_payload, propagation_value};
 use crate::watched::{CsrWatchLists, VecScanMirror};
@@ -257,7 +256,6 @@ impl Default for ScanResult {
 }
 
 #[inline]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn scan_list<D: ScanDest>(
     watches: &mut [Watcher],
     false_lit: Lit,
@@ -307,7 +305,10 @@ pub(super) fn scan_list<D: ScanDest>(
     );
     // SAFETY: the cursor only returns an initialized-prefix endpoint within
     // this same borrowed slice (possibly its beginning/end for an empty list).
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     let write = unsafe { result.end.offset_from(begin) as usize } + prefix;
     #[cfg(feature = "bcp-work")]
     {
@@ -372,7 +373,6 @@ struct ScanEnd {
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn scan<const COMPACT: bool, D: ScanDest>(
     watches: WatchCursor<'_, COMPACT>,
     false_lit: Lit,
@@ -633,7 +633,10 @@ fn scan<const COMPACT: bool, D: ScanDest>(
         // precedes the tail scan and its false exit is above. No assignment
         // occurred between these checks, so it is still undefined. The
         // exclusive view prevents resize, unassignment and queue growth.
-        #[allow(unsafe_code)]
+        #[allow(
+            unsafe_code,
+            reason = "the SAFETY comment on the block states the invariant it upholds"
+        )]
         unsafe {
             assign_undefined(values, queue, first, live.reason())
         };

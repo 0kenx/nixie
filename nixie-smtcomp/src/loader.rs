@@ -387,6 +387,9 @@ impl Loader {
         self.extract_logic_from_path_impl(path, content)
     }
 
+    /// Used by the tests below only (the loader itself reads the logic from
+    /// pre-read content).
+    #[cfg(test)]
     /// Extract logic from path (e.g., /benchmarks/QF_LIA/sat/test.smt2 -> QF_LIA).
     ///
     /// Also used by the test helpers that call this directly on a path.
@@ -394,7 +397,6 @@ impl Loader {
         let content = fs::read_to_string(path).ok();
         self.extract_logic_from_path_impl(path, content.as_deref())
     }
-
     /// Core implementation that works with either pre-read or freshly read content.
     fn extract_logic_from_path_impl(&self, path: &Path, content: Option<&str>) -> Option<String> {
         // Common SMT-COMP logics
@@ -544,12 +546,6 @@ impl Loader {
         }
 
         None
-    }
-
-    /// Extract expected status from filename or content (path-only fallback).
-    fn extract_expected_status(&self, path: &Path) -> Option<ExpectedStatus> {
-        let content = fs::read_to_string(path).ok();
-        self.extract_expected_status_with_content(path, content.as_deref())
     }
 
     /// Extract expected status from file content (SMT-LIB :status info)

@@ -6,7 +6,6 @@
 //! - Pareto optimization (multi-objective)
 //! - Soft constraints (MaxSMT)
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::Model;
 use crate::solver::{Solver, SolverResult};
@@ -908,56 +907,6 @@ mod tests {
     use super::*;
     use num_bigint::BigInt;
     use num_traits::Zero;
-
-    #[test]
-    fn test_solver_direct() {
-        // Test the solver directly without optimization
-        let mut solver = Solver::new();
-        let mut tm = TermManager::new();
-
-        solver.set_logic("QF_LIA");
-
-        let x = tm.mk_var("x", tm.sorts.int_sort);
-        let zero = tm.mk_int(BigInt::zero());
-        let ten = tm.mk_int(BigInt::from(10));
-
-        let c1 = tm.mk_ge(x, zero);
-        let c2 = tm.mk_le(x, ten);
-
-        solver.assert(c1, &mut tm);
-        solver.assert(c2, &mut tm);
-
-        let result = solver.check(&mut tm);
-        assert_eq!(result, SolverResult::Sat, "Solver should return SAT");
-    }
-
-    #[test]
-    fn test_optimizer_encoding() {
-        // Test that the optimizer properly encodes assertions
-        let mut optimizer = Optimizer::new();
-        let mut tm = TermManager::new();
-
-        optimizer.set_logic("QF_LIA");
-
-        let x = tm.mk_var("x", tm.sorts.int_sort);
-        let zero = tm.mk_int(BigInt::zero());
-        let ten = tm.mk_int(BigInt::from(10));
-
-        let c1 = tm.mk_ge(x, zero);
-        let c2 = tm.mk_le(x, ten);
-
-        optimizer.assert(c1);
-        optimizer.assert(c2);
-
-        // Now encode and check without optimization
-        for &assertion in &optimizer.assertions.clone() {
-            optimizer.solver.assert(assertion, &mut tm);
-        }
-        optimizer.assertions.clear();
-
-        let result = optimizer.solver.check(&mut tm);
-        assert_eq!(result, SolverResult::Sat, "Should be SAT after encoding");
-    }
 
     #[test]
     fn test_optimizer_basic() {

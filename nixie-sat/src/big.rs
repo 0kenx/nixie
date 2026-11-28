@@ -14,7 +14,6 @@
 
 use crate::clause::ClauseDatabase;
 use crate::literal::Lit;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Statistics for BIG optimization
@@ -199,7 +198,6 @@ impl BinaryImplicationGraph {
     /// Detect strongly connected components using Tarjan's algorithm
     ///
     /// Literals in the same SCC are equivalent (mutual implication)
-    #[allow(dead_code)]
     pub fn find_sccs(&mut self) -> Vec<Vec<Lit>> {
         let num_lits = self.implications.len();
         let mut index = vec![None; num_lits];
@@ -242,7 +240,6 @@ impl BinaryImplicationGraph {
     /// needed: the `on_stack ⇒ index.is_some()` and "stack non-empty during
     /// SCC formation" invariants are now expressed as `if let` / `while
     /// let` bindings that cannot be written wrongly.
-    #[allow(clippy::too_many_arguments)]
     fn tarjan_scc(
         &self,
         lit_idx: usize,

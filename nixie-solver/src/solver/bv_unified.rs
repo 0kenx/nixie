@@ -62,7 +62,6 @@
 
 use super::theory_bv_encode::encode_bv_term_recursive;
 use super::*;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::get_children;
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -762,7 +761,7 @@ impl Solver {
         let pending: &[(Var, Constraint)] = &this.constraint_sweep_pending[start..];
         for &(var, ref constraint) in pending {
             let (lhs, rhs) = match *constraint {
-                Constraint::Eq(a, b) | Constraint::Diseq(a, b) => (a, b),
+                Constraint::Eq(a, b) => (a, b),
                 Constraint::Lt(a, b)
                 | Constraint::Le(a, b)
                 | Constraint::Gt(a, b)

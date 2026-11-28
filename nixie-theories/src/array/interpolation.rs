@@ -8,7 +8,6 @@
 //!
 //! Reference: "Interpolation and SAT-Based Model Checking" and Z3's interpolation support
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermId;
@@ -275,11 +274,7 @@ impl SequenceInterpolationEngine {
 }
 
 /// Tree interpolation for DAG-structured formulas
-pub struct TreeInterpolationEngine {
-    /// Array interpolation engine
-    #[allow(dead_code)]
-    array_engine: ArrayInterpolationEngine,
-}
+pub struct TreeInterpolationEngine {}
 
 /// Tree interpolation problem
 #[derive(Debug, Clone)]
@@ -308,9 +303,7 @@ impl Default for TreeInterpolationEngine {
 impl TreeInterpolationEngine {
     /// Create a new tree interpolation engine
     pub fn new() -> Self {
-        Self {
-            array_engine: ArrayInterpolationEngine::new(),
-        }
+        Self {}
     }
 
     /// Compute tree interpolants
@@ -382,8 +375,7 @@ impl TreeInterpolationEngine {
 /// Interpolation-based verification engine
 pub struct InterpolationVerifier {
     /// Interpolation engine
-    #[allow(dead_code)]
-    interpolation_engine: ArrayInterpolationEngine,
+
     /// Verification trace
     trace: Vec<VerificationStep>,
 }
@@ -421,10 +413,7 @@ impl Default for InterpolationVerifier {
 impl InterpolationVerifier {
     /// Create a new verifier
     pub fn new() -> Self {
-        Self {
-            interpolation_engine: ArrayInterpolationEngine::new(),
-            trace: Vec::new(),
-        }
+        Self { trace: Vec::new() }
     }
 
     /// Verify property using interpolation

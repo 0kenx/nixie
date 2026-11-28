@@ -6,7 +6,6 @@
 //! - Term: Coefficient multiplied by a monomial
 //! - MonomialOrder: Ordering for polynomial canonicalization
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use core::fmt;

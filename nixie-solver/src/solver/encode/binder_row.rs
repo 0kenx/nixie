@@ -100,7 +100,6 @@ use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::SortId;
 use smallvec::SmallVec;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use nixie_core::interner::Spur;

@@ -3,7 +3,6 @@
 use super::core::*;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Goal splitting tactic

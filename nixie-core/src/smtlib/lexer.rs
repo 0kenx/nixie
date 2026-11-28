@@ -1,6 +1,5 @@
 //! SMT-LIB2 Lexer
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Largest code point in the alphabet of the SMT-LIB 2.6 Unicode Strings

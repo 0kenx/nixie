@@ -7,7 +7,6 @@
 //! - Fragmentation tracking and mitigation
 //! - Memory pressure monitoring
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Memory statistics
@@ -121,28 +120,9 @@ impl MemoryPool {
         }
     }
 
-    #[allow(dead_code)] // pool reuse is stat-only now (see MemoryOptimizer::allocate)
-    fn allocate(&mut self, size: usize) -> (Option<Vec<u8>>, bool) {
-        if let Some(block) = self.free_blocks.pop() {
-            self.allocated_blocks += 1;
-            (Some(block), true) // Hit: reused free block
-        } else if self.allocated_blocks < self.max_blocks {
-            self.allocated_blocks += 1;
-            (Some(vec![0; size]), false) // Miss: created new block
-        } else {
-            (None, false) // Pool full
-        }
-    }
+    // pool reuse is stat-only now (see MemoryOptimizer::allocate)
 
-    #[allow(dead_code)] // pool reuse is stat-only now (see MemoryOptimizer::free)
-    fn free(&mut self, block: Vec<u8>) {
-        if self.allocated_blocks > 0 {
-            self.allocated_blocks -= 1;
-        }
-        if self.free_blocks.len() < self.max_blocks {
-            self.free_blocks.push(block);
-        }
-    }
+    // pool reuse is stat-only now (see MemoryOptimizer::free)
 
     fn clear(&mut self) {
         self.free_blocks.clear();

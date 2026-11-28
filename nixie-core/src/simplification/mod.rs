@@ -2,7 +2,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::lru_cache::LruCache;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use smallvec::SmallVec;

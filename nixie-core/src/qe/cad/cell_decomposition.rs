@@ -16,7 +16,6 @@
 //! - Z3's `qe/qe_arith.cpp`
 
 use crate::TermId;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::qe::cad::{CellType, SamplePoint};
 

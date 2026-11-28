@@ -19,7 +19,6 @@
 //! 3. Generates instantiation lemmas
 //! 4. Returns to the main solver for further solving
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::error::Result;

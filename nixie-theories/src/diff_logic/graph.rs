@@ -14,7 +14,6 @@
 //! Term↔node interning stays in `FxHashMap`s (cold path: one lookup per
 //! asserted atom, not per relax step).
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use num_rational::Rational64;

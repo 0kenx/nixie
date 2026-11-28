@@ -9,7 +9,6 @@
 //! from the main `Polynomial` type, avoiding `BigRational` overhead for
 //! the common case where coefficients fit in machine words.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 // ======== Core SIMD-friendly chunk operations ========

@@ -58,11 +58,13 @@
 //! [`ClauseView::deleted`] exactly like the old `Vec<Clause>` database did
 //! with `c.deleted`. Lazy cleanup semantics are therefore unchanged.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "this is the crate's unsafe module: every block carries a SAFETY comment stating its invariant"
+)]
 
 use crate::clause::{ClauseId, ClauseTier};
 use crate::literal::Lit;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Clause reference: byte offset of the clause's slot in the arena.

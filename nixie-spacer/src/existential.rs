@@ -308,7 +308,6 @@ impl ExistentialProjector {
     }
 
     /// Check if a term contains any existential variables
-    #[allow(dead_code)]
     fn contains_existential(
         term: TermId,
         terms: &TermManager,

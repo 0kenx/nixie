@@ -5,7 +5,6 @@ use crate::community::{Communities, CommunityOrdering, LouvainDetector, Variable
 /// This module integrates community detection with clause database management to partition
 /// clauses based on their variable communities. This improves cache locality and reduces
 /// memory access overhead during solving.
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Partitioned clause database organized by variable communities.

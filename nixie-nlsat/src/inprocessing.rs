@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 // NLSAT status (0.3.0): pub(crate), not part of the public API. WIRED: the
 // solver runs periodic level-0 learned-clause subsumption and self-subsuming
 // strengthening on the `Inprocessor` schedule (`solver::inprocess::run_inprocessing`).
@@ -76,16 +75,6 @@ impl Inprocessor {
             stats: InprocessStats::default(),
             literal_watch: HashMap::new(),
         }
-    }
-
-    /// Get the statistics.
-    pub fn stats(&self) -> &InprocessStats {
-        &self.stats
-    }
-
-    /// Get the configuration.
-    pub fn config(&self) -> &InprocessConfig {
-        &self.config
     }
 
     /// Check if a clause subsumes another clause.
@@ -304,20 +293,5 @@ mod tests {
         let d = vec![make_literal(0, true), make_literal(2, true)];
 
         assert_eq!(Inprocessor::self_subsumes(&c, &d), None);
-    }
-
-    #[test]
-    fn test_inprocessor_new() {
-        let inproc = Inprocessor::new();
-        assert_eq!(inproc.stats().subsumed_clauses, 0);
-        assert_eq!(inproc.stats().strengthened_clauses, 0);
-    }
-
-    #[test]
-    fn test_inprocess_interval() {
-        let mut inproc = Inprocessor::new();
-        assert!(inproc.inprocess(5000));
-        assert!(!inproc.inprocess(5001));
-        assert!(inproc.inprocess(10000));
     }
 }

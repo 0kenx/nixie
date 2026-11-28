@@ -1,5 +1,9 @@
 //! Advanced Bit-Vector Rewriter
-#![allow(dead_code, missing_docs, clippy::type_complexity)] // Self-contained; not wired into the default solve path (bv_rewriter is authoritative)
+#![allow(
+    missing_docs,
+    clippy::type_complexity,
+    reason = "Self-contained; not wired into the default solve path (bv_rewriter is authoritative)"
+)]
 //!
 //! This module implements sophisticated bit-vector simplification and rewriting:
 //! - Constant folding and propagation
@@ -19,7 +23,6 @@
 //! into the real solver – `bv_rewriter.rs` is the authoritative AST-backed
 //! rewriter – but its simplification helpers are internally sound.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Opaque handle for a bit-vector term in this rewriter's local store.
@@ -137,8 +140,6 @@ impl Default for RewriterConfig {
 pub struct AdvancedBvRewriter {
     config: RewriterConfig,
     stats: RewriterStats,
-    /// Rewrite rules
-    rules: Vec<RewriteRule>,
     /// Constant cache: handle -> concrete value.
     constants: FxHashMap<BvHandle, u64>,
     /// Next fresh handle to allocate. Handle `0` is reserved as an invalid
@@ -160,7 +161,6 @@ impl AdvancedBvRewriter {
         let mut rewriter = Self {
             config,
             stats: RewriterStats::default(),
-            rules: Vec::new(),
             constants: FxHashMap::default(),
             next_handle: 1,
             const_intern: FxHashMap::default(),

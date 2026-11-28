@@ -19,7 +19,6 @@
 //! - Z3's `tactic/bv/dt2bv_tactic.cpp`
 
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::tactic::core::{Goal, Tactic, TacticResult};
 use core::fmt;

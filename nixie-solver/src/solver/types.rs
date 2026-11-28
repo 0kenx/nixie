@@ -1,6 +1,5 @@
 //! Types and data structures for the SMT solver
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use nixie_sat::{Lit, RestartStrategy, Var};
@@ -146,12 +145,9 @@ impl Default for Proof {
 
 /// Represents a theory constraint associated with a boolean variable
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub(crate) enum Constraint {
     /// Equality constraint: lhs = rhs
     Eq(TermId, TermId),
-    /// Disequality constraint: lhs != rhs (negation of equality)
-    Diseq(TermId, TermId),
     /// Less-than constraint: lhs < rhs
     Lt(TermId, TermId),
     /// Less-than-or-equal constraint: lhs <= rhs
@@ -1759,9 +1755,6 @@ impl Model {
 /// A named assertion for unsat core tracking
 #[derive(Debug, Clone)]
 pub struct NamedAssertion {
-    /// The assertion term (kept for potential future use in minimization)
-    #[allow(dead_code)]
-    pub term: TermId,
     /// The name (if any)
     pub name: Option<String>,
     /// Index of this assertion
@@ -1850,16 +1843,6 @@ impl FpConstraintData {
         }
     }
 
-    #[must_use]
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.additions.is_empty()
-            && self.divisions.is_empty()
-            && self.multiplications.is_empty()
-            && self.comparisons.is_empty()
-            && self.equalities.is_empty()
-    }
-
     pub fn merge(&mut self, other: &FpConstraintData) {
         self.additions.extend_from_slice(&other.additions);
         self.divisions.extend_from_slice(&other.divisions);
@@ -1889,103 +1872,5 @@ impl FpConstraintData {
 impl Default for FpConstraintData {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// Lazy model evaluation cache.
-#[derive(Debug)]
-#[allow(dead_code)]
-pub struct ModelCache {
-    model: Model,
-    eval_cache: FxHashMap<TermId, TermId>,
-    cache_hits: u64,
-    cache_misses: u64,
-}
-
-#[allow(dead_code)]
-impl ModelCache {
-    #[must_use]
-    pub fn new(model: Model) -> Self {
-        Self {
-            model,
-            eval_cache: FxHashMap::default(),
-            cache_hits: 0,
-            cache_misses: 0,
-        }
-    }
-
-    #[must_use]
-    pub fn model(&self) -> &Model {
-        &self.model
-    }
-
-    #[must_use]
-    pub fn get_direct(&self, term: TermId) -> Option<TermId> {
-        self.model.get(term)
-    }
-
-    pub fn eval_lazy(&mut self, term: TermId, manager: &mut TermManager) -> TermId {
-        if let Some(&cached) = self.eval_cache.get(&term) {
-            self.cache_hits += 1;
-            return cached;
-        }
-        self.cache_misses += 1;
-        let result = self.model.eval(term, manager);
-        self.eval_cache.insert(term, result);
-        result
-    }
-
-    pub fn eval_batch(
-        &mut self,
-        terms: &[TermId],
-        manager: &mut TermManager,
-    ) -> SmallVec<[TermId; 8]> {
-        terms
-            .iter()
-            .map(|&t| {
-                if let Some(&cached) = self.eval_cache.get(&t) {
-                    self.cache_hits += 1;
-                    cached
-                } else {
-                    self.cache_misses += 1;
-                    let result = self.model.eval(t, manager);
-                    self.eval_cache.insert(t, result);
-                    result
-                }
-            })
-            .collect()
-    }
-
-    pub fn invalidate(&mut self) {
-        self.eval_cache.clear();
-    }
-
-    pub fn invalidate_term(&mut self, term: TermId) {
-        self.eval_cache.remove(&term);
-    }
-
-    #[must_use]
-    pub fn cache_stats(&self) -> (u64, u64) {
-        (self.cache_hits, self.cache_misses)
-    }
-
-    #[must_use]
-    pub fn cache_size(&self) -> usize {
-        self.eval_cache.len()
-    }
-
-    #[must_use]
-    pub fn model_size(&self) -> usize {
-        self.model.size()
-    }
-
-    #[must_use]
-    pub fn is_cached(&self, term: TermId) -> bool {
-        self.eval_cache.contains_key(&term)
-    }
-
-    #[must_use]
-    pub fn into_model(self) -> Model {
-        self.model
     }
 }

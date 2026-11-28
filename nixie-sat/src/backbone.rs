@@ -10,7 +10,6 @@
 //! - "Efficient Backbone Computation" (Kullmann)
 
 use crate::literal::Lit;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Statistics for backbone computation

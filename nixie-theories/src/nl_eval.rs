@@ -34,7 +34,6 @@
 
 use crate::prelude::BTreeMap;
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_bigint::BigInt;

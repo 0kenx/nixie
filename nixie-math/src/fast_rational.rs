@@ -19,7 +19,6 @@
 //!   equal and hashes the same regardless of representation.
 //! - `Ord` is a total order consistent with rational ordering.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use core::fmt;

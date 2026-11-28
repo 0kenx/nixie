@@ -9,7 +9,6 @@
 //! - Deduplication of redundant propagations
 //! - Statistics tracking for tuning
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::TheoryId;
 use nixie_core::ast::TermId;

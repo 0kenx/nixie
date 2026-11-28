@@ -6,7 +6,6 @@
 
 use super::super::{TermId, TermKind, TermManager};
 use super::{DistributeStep, is_literal};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 
@@ -92,7 +91,10 @@ fn run_to_cnf(
 }
 
 /// Dispatch one [`CnfStep`].
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+)]
 fn run_cnf_step(
     step: CnfStep,
     manager: &mut TermManager,

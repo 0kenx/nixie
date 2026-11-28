@@ -406,7 +406,6 @@ pub mod no_std {
                 }
 
                 /// Sets the value and returns the old one.
-                #[allow(dead_code)]
                 pub fn replace(&self, value: $t) -> $t {
                     self.0.swap(value, core::sync::atomic::Ordering::Relaxed)
                 }

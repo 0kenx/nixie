@@ -1,7 +1,9 @@
 //! Helper functions for polynomial operations.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::types::*;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

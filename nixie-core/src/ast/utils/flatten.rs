@@ -25,7 +25,6 @@
 //! conversion.
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::{SmallVec, smallvec};
 

@@ -9,7 +9,6 @@ use crate::literal::{Lit, Var};
 /// 2. **Conquer Phase**: Solve each cube in parallel using CDCL
 ///
 /// This approach is particularly effective for hard combinatorial problems.
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// A cube represents a partial assignment (conjunction of literals).
@@ -279,17 +278,6 @@ impl CubeGenerator {
         }
 
         best_var
-    }
-
-    /// Estimates the difficulty of a cube based on its size and depth.
-    #[allow(dead_code)]
-    fn estimate_difficulty(&self, cube: &Cube) -> f64 {
-        // Smaller cubes are generally harder (less constrained)
-        let size_factor = 1.0 / (cube.len() as f64 + 1.0);
-        // Deeper cubes represent more specific search spaces
-        let depth_factor = cube.depth as f64;
-
-        size_factor * depth_factor
     }
 
     /// Returns the current configuration.

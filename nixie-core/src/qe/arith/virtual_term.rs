@@ -34,7 +34,6 @@
 use super::lra;
 use crate::ast::{TermId, TermManager};
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_traits::Signed;
 

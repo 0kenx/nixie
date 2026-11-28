@@ -66,12 +66,23 @@ authors = ["0kenx"]
 license = "Apache-2.0"
 repository = "https://github.com/0kenx/nixie"
 
+# `dead_code` and `unused_variables` are warnings (issue #58): every member
+# inherits this table (`[lints] workspace = true`), so `just lint`'s
+# `-D warnings` fails on a dead item or an unused binding in any crate. What
+# `pub` hides from rustc, `scripts/unreachable_pub.py` counts.
 [workspace.lints.rust]
-unused_variables = "allow"
-dead_code = "allow"
+unused_variables = "warn"
+dead_code = "warn"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
+# `expect` and `panic!` are warnings (issue #58): every one in the library
+# crates carries a message saying which invariant failed, and the gate keeps
+# the two lints at `warn` (`just lint`) so they stay visible in every run.
+# An intentional one is written `#[expect(clippy::expect_used, reason = "…")]`
+# – reviewed once, silent after; `unwrap()` is denied outright.
+expect_used = "warn"
+panic = "warn"
 too_many_arguments = "allow"
 type_complexity = "allow"
 collapsible_if = "allow"

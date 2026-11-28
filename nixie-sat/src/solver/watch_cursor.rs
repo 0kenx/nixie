@@ -18,7 +18,10 @@ pub(super) struct Entry<'c, 'a, const COMPACT: bool> {
 
 impl<'a> WatchCursor<'a, false> {
     #[inline]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     pub(super) fn new(watches: &'a mut [Watcher]) -> Self {
         let begin = watches.as_mut_ptr();
         Self {
@@ -45,7 +48,10 @@ impl<'a, const COMPACT: bool> WatchCursor<'a, COMPACT> {
     }
 
     #[inline]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     pub(super) fn next(&mut self) -> Option<Entry<'_, 'a, COMPACT>> {
         if self.read == self.end {
             return None;
@@ -82,7 +88,10 @@ impl<'a, const COMPACT: bool> WatchCursor<'a, COMPACT> {
     /// Publish the kept prefix plus the untouched remainder on early conflict.
     /// The returned pointer belongs to the original slice and is never read.
     #[inline]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     pub(super) fn finish(self) -> *mut Watcher {
         if !COMPACT {
             return self.end;
@@ -109,7 +118,10 @@ impl<const COMPACT: bool> Entry<'_, '_, COMPACT> {
     }
 
     #[inline]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     pub(super) fn keep(self, blocker: Option<Lit>) {
         // SAFETY: next established write < read <= end. Consuming this token
         // permits exactly one keep, and its exclusive borrow prevents another
@@ -137,11 +149,12 @@ mod tests {
     use super::*;
     use crate::clause::ClauseId;
     use crate::memory::ClauseRef;
-    #[allow(unused_imports)]
-    use crate::prelude::*;
 
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     fn cursor_keeps_removes_and_copies_every_unvisited_suffix() {
         for len in 0..=7 {
             for mask in 0..1usize << len {
@@ -187,7 +200,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     fn cursor_prefix_first_last_holes_and_empty_transitions() {
         for len in 0..=7 {
             for hole in 0..=len {

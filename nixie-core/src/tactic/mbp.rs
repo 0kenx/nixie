@@ -20,7 +20,6 @@
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -159,9 +158,6 @@ pub struct MbpEngine<'a> {
     manager: &'a mut TermManager,
     /// Configuration
     config: MbpConfig,
-    /// Cache for evaluated terms (reserved for future optimization)
-    #[allow(dead_code)]
-    eval_cache: FxHashMap<TermId, TermId>,
 }
 
 impl<'a> MbpEngine<'a> {
@@ -172,11 +168,7 @@ impl<'a> MbpEngine<'a> {
 
     /// Create with custom configuration
     pub fn with_config(manager: &'a mut TermManager, config: MbpConfig) -> Self {
-        Self {
-            manager,
-            config,
-            eval_cache: FxHashMap::default(),
-        }
+        Self { manager, config }
     }
 
     /// Project variables from a formula using model-based projection

@@ -62,7 +62,7 @@ impl Portfolio {
     }
 
     /// Select tactics to run in parallel
-    pub fn select_tactics(&self, features: &FormulaFeatures) -> Vec<TacticId> {
+    pub fn select_tactics(&self, _features: &FormulaFeatures) -> Vec<TacticId> {
         // For now, return first N tactics
         // In full implementation, use ML to select best tactics
         (0..self.config.num_parallel).collect()

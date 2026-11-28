@@ -4,7 +4,6 @@
 //! combination axioms are needed. Values and scheduling arithmetic are exact.
 //! See `docs/CP.md` for semantics, propagation strength and the trust contract.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::user_propagator::{Consequence, PropagatorContext, PropagatorResult, UserPropagator};
 use nixie_core::ast::{TermId, TermManager};

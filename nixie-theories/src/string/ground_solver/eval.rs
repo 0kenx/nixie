@@ -52,7 +52,6 @@
 //! decides how much work an unknown operand saves.
 
 use super::{MAX_EVAL_DEPTH, ModelBuilder, Val, int_to_str, saturating_index, str_to_int};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::string::regex_membership::{ReplaceReMode, compile_regex, replace_re};
 use nixie_core::ast::{TermId, TermKind, str_fold};

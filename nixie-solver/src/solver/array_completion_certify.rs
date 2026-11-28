@@ -9,7 +9,6 @@
 //! Read-only references: upstream 0.3.4 array_completion_certify and Z3's
 //! model/model_evaluator.cpp. Published-model formatting is checked separately.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -835,7 +834,6 @@ impl Goal {
     /// Whether the universal `universal` (listed at `position`) is certified
     /// true under `substitution`: by the point split over an infinite index
     /// sort where it applies (`split`), else by the validity query.
-    #[allow(clippy::too_many_arguments)]
     fn universal_certified(
         &self,
         solver: &Solver,

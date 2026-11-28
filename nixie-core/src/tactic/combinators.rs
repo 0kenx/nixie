@@ -4,7 +4,6 @@ use super::core::*;
 use crate::error::Result;
 #[cfg(feature = "std")]
 use crate::prelude::Arc;
-#[allow(unused_imports)]
 use crate::prelude::*;
 #[cfg(feature = "std")]
 use core::cell::RefCell;

@@ -63,7 +63,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Capture-avoiding substitution of the variable named `var_name` by

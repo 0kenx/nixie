@@ -13,7 +13,6 @@
 
 use crate::clause::{ClauseDatabase, ClauseId};
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::proof::DratWriter;
 

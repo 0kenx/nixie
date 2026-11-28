@@ -11,7 +11,6 @@
 //! quantifier polarities are correctly determined before replacement.
 
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermManager;

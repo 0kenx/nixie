@@ -4,7 +4,6 @@ use super::super::lexer::TokenKind;
 use super::{AttributeValue, Command, Parser};
 use crate::ast::{RoundingMode, TermId};
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 #[cfg(feature = "profiling")]
 use crate::profiling::{ProfilingCategory, ScopedTimer};
@@ -1016,14 +1015,8 @@ impl<'a> Parser<'a> {
                 }
 
                 // Register function definition
-                self.function_defs.insert(
-                    name.clone(),
-                    super::DefinedFun {
-                        param_vars,
-                        params: params.clone(),
-                        body,
-                    },
-                );
+                self.function_defs
+                    .insert(name.clone(), super::DefinedFun { param_vars, body });
 
                 // For nullary define-fun, inline it directly as a binding.
                 // Because that inlining is a *substitution* at every later

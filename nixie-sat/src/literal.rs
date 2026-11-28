@@ -1,7 +1,5 @@
 //! Literals and Variables
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 use core::ops::Not;
 
 /// A variable in the SAT formula

@@ -4,7 +4,6 @@
 //! to reduce the search space by exploiting structural symmetries.
 
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Represents a permutation of variables

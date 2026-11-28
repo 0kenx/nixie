@@ -38,8 +38,6 @@
 //! trajectories).  What is open is a *gating policy* for the mid-search
 //! rounds, not an unconditional flip.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 use crate::solver::{RestartStrategy, SolverConfig};
 
 /// Preset categories for different problem types

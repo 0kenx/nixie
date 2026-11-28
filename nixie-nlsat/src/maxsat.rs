@@ -285,19 +285,6 @@ impl MaxSatSolver {
         }
     }
 
-    /// Collect assumptions for the current iteration.
-    #[allow(dead_code)]
-    fn collect_assumptions(&self) -> Vec<Literal> {
-        let mut assumptions = Vec::new();
-        for soft in &self.soft_constraints {
-            if let Some(relax_var) = soft.relax_var {
-                // Assume the negation (try to satisfy the soft constraint)
-                assumptions.push(Literal::negative(relax_var));
-            }
-        }
-        assumptions
-    }
-
     /// Calculate the true cost of the solver's current model: the sum of
     /// weights of soft constraints whose relaxation variable is assigned
     /// `true` (meaning the original, unrelaxed clause was NOT required to
@@ -325,50 +312,6 @@ impl MaxSatSolver {
             .get_model()
             .map(|model| model.bool_values.into_iter().collect())
             .unwrap_or_default()
-    }
-
-    /// Extract unsat core from the solver.
-    #[allow(dead_code)]
-    fn extract_core(&self) -> Vec<BoolVar> {
-        // Get the actual unsat core from the solver
-        self.solver
-            .get_unsat_core()
-            .iter()
-            .map(|&id| id as BoolVar)
-            .collect()
-    }
-
-    /// Process an unsat core.
-    #[allow(dead_code)]
-    fn process_core(&mut self, core: &[BoolVar]) {
-        if core.is_empty() {
-            return;
-        }
-
-        // Find minimum weight in the core
-        let min_weight = core
-            .iter()
-            .filter_map(|&var| {
-                self.soft_constraints
-                    .iter()
-                    .find(|s| s.relax_var == Some(var))
-                    .map(|s| s.weight)
-            })
-            .min()
-            .unwrap_or(1);
-
-        // Update lower bound
-        self.stats.lower_bound += min_weight;
-
-        // Create a new relaxation variable for the core
-        // In a full implementation, we would add cardinality constraints here
-    }
-
-    /// Update the lower bound.
-    #[allow(dead_code)]
-    fn update_lower_bound(&mut self) {
-        // Lower bound is accumulated from core weights
-        // Already updated in process_core
     }
 
     /// Get statistics.

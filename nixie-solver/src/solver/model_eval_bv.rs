@@ -5,9 +5,11 @@
 //! stack and one memo, including certificate equalities. Arithmetic stays in
 //! `nixie_core::ast::bv_fold`; malformed width combinations decline.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::EvalVal;
 use super::model_eval::EvalOutcome;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::ast::bv_fold;
 use num_bigint::BigInt;
@@ -345,7 +347,10 @@ mod tests {
                     if negative {
                         // Re-introduce the `b` sign bits the logical shift
                         // dropped: the top `b` bits of the `width`-bit word.
-                        #[allow(clippy::cast_possible_truncation)]
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "the value is range-checked by the caller before the cast"
+                        )]
                         let kept = mask(width - b as u32);
                         shifted | (m ^ kept)
                     } else {

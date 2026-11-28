@@ -21,9 +21,11 @@
 //!   oriented by term order (`postRewriteFfEq`) – that last rule lives in
 //!   `mk_eq` (builder.rs), like the other equality folds.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::super::term::{TermId, TermKind};
 use super::TermManager;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use crate::sort::SortId;
 use crate::sort::field::FieldId;

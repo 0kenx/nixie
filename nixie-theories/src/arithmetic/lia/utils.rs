@@ -1,8 +1,10 @@
 //! Utility and conflict tracking methods for LIA solver
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::super::simplex::{LinExpr, VarId};
 use super::types::{IntBound, LiaSolver};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::error::Result;
 use num_rational::Rational64;

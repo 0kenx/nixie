@@ -35,7 +35,6 @@ pub use implicant::{ImplicantConfig, ImplicantExtractor, PrimeImplicant};
 use crate::ast::{RoundingMode, TermId};
 use crate::interner::Spur;
 use crate::prelude::HashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::{SortId, SortKind, SortManager};
 use num_rational::Rational64;

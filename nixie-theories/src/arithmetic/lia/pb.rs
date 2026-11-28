@@ -1,7 +1,9 @@
 //! Pseudo-Boolean constraint solver
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::helpers::gcd;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 
 /// Pseudo-Boolean constraint solver for 0-1 linear constraints

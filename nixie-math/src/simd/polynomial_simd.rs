@@ -3,7 +3,6 @@
 //! Provides vectorized polynomial arithmetic for improved performance
 //! on dense polynomials.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::ops::{Add, Div, Mul, Sub};
 use num_traits::{One, Zero};
@@ -134,8 +133,6 @@ where
 /// Fast polynomial evaluation using precomputed powers (for multiple evaluations).
 pub struct PolyEvaluator<T> {
     coeffs: Vec<T>,
-    #[allow(dead_code)]
-    precomputed_powers: Vec<Vec<T>>,
 }
 
 impl<T> PolyEvaluator<T>
@@ -144,10 +141,7 @@ where
 {
     /// Create evaluator with precomputation.
     pub fn new(coeffs: Vec<T>) -> Self {
-        Self {
-            coeffs,
-            precomputed_powers: Vec::new(),
-        }
+        Self { coeffs }
     }
 
     /// Evaluate at a point.

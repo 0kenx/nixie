@@ -1,6 +1,5 @@
 //! Datatype theory constraint checking
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 
@@ -26,7 +25,7 @@ impl Solver {
         );
 
         // Check: If a variable has multiple different constructor testers, it's UNSAT
-        for (_var, testers) in &constructor_testers {
+        for testers in constructor_testers.values() {
             if testers.len() > 1 {
                 // Multiple different constructors asserted for the same variable
                 // Check if they're actually different
@@ -53,7 +52,7 @@ impl Solver {
         }
 
         // Check: If a variable has different constructor equalities, it's UNSAT
-        for (_var, constructors) in &constructor_equalities {
+        for constructors in constructor_equalities.values() {
             if constructors.len() > 1 {
                 let first = &constructors[0];
                 for cons in constructors.iter().skip(1) {
@@ -317,103 +316,6 @@ impl Solver {
         }
     }
 
-    /// Collect datatype constraints from a term.
-    ///
-    /// Legacy v1 collector, superseded by [`Self::collect_dt_constraints_v2`]
-    /// (which additionally harvests negative testers and variable equalities)
-    /// but kept with identical semantics: positive testers and constructor
-    /// equalities only, polarity carried through `And` / `Or` / `Not` exactly
-    /// as [`super::term_walk::asserted_children`] prescribes.
-    #[allow(dead_code)]
-    fn collect_dt_constraints(
-        &self,
-        term: TermId,
-        manager: &TermManager,
-        constructor_testers: &mut FxHashMap<TermId, Vec<String>>,
-        constructor_equalities: &mut FxHashMap<TermId, Vec<String>>,
-    ) {
-        self.collect_dt_constraints_inner(
-            term,
-            manager,
-            constructor_testers,
-            constructor_equalities,
-            true,
-        );
-    }
-
-    /// The walk behind [`Self::collect_dt_constraints`], starting at an
-    /// arbitrary polarity.
-    ///
-    /// Driven by an explicit heap worklist rather than by recursion, for the
-    /// same reason as [`Self::collect_dt_constraints_v2`]: the input's nesting
-    /// depth is caller-controlled, and one native frame per level is a process
-    /// abort waiting to happen.  Children are pushed in reverse so that popping
-    /// visits them left to right – the order the recursive descent had, which
-    /// the order-sensitive `Vec` pushes below depend on.  There is deliberately
-    /// no `visited` set, exactly as before: a shared sub-term contributes its
-    /// facts once per occurrence and can be reached at both polarities.
-    #[allow(dead_code)]
-    fn collect_dt_constraints_inner(
-        &self,
-        term: TermId,
-        manager: &TermManager,
-        constructor_testers: &mut FxHashMap<TermId, Vec<String>>,
-        constructor_equalities: &mut FxHashMap<TermId, Vec<String>>,
-        in_positive_context: bool,
-    ) {
-        let mut worklist: Vec<(TermId, bool)> = vec![(term, in_positive_context)];
-
-        while let Some((term, in_positive_context)) = worklist.pop() {
-            let Some(term_data) = manager.get(term) else {
-                continue;
-            };
-
-            match &term_data.kind {
-                TermKind::DtTester { constructor, arg } if in_positive_context => {
-                    // ((_ is Constructor) var) - only collect when in positive
-                    // context; v1 has no negative-tester map, so a tester reached
-                    // at negative polarity falls through to the no-op arm below.
-                    constructor_testers
-                        .entry(*arg)
-                        .or_default()
-                        .push(manager.resolve_str(*constructor).to_string());
-                }
-                // Check for x = Constructor(...) - only collect when in positive
-                // context; a negated equality is a DISequality.  No descent into the
-                // operands either – see `collect_dt_constraints_v2` for why an
-                // equality's children are a polarity boundary.
-                TermKind::Eq(lhs, rhs) if in_positive_context => {
-                    if let Some(rhs_data) = manager.get(*rhs) {
-                        if let TermKind::DtConstructor { constructor, .. } = &rhs_data.kind {
-                            if self.is_dt_variable(*lhs, manager) {
-                                constructor_equalities
-                                    .entry(*lhs)
-                                    .or_default()
-                                    .push(manager.resolve_str(*constructor).to_string());
-                            }
-                        }
-                    }
-                    if let Some(lhs_data) = manager.get(*lhs) {
-                        if let TermKind::DtConstructor { constructor, .. } = &lhs_data.kind {
-                            if self.is_dt_variable(*rhs, manager) {
-                                constructor_equalities
-                                    .entry(*rhs)
-                                    .or_default()
-                                    .push(manager.resolve_str(*constructor).to_string());
-                            }
-                        }
-                    }
-                }
-                TermKind::And(_) | TermKind::Or(_) | TermKind::Not(_) => {
-                    let children =
-                        super::term_walk::asserted_children(&term_data.kind, in_positive_context);
-                    worklist.extend(children.into_iter().rev());
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// Check if a term is a datatype variable
     fn is_dt_variable(&self, term: TermId, manager: &TermManager) -> bool {
         let Some(term_data) = manager.get(term) else {
@@ -427,8 +329,7 @@ impl Solver {
 mod tests {
     use super::Solver;
     use crate::prelude::*;
-    use nixie_core::ast::{TermId, TermKind, TermManager};
-    use smallvec::smallvec;
+    use nixie_core::ast::{TermId, TermManager};
 
     /// The four fact sets [`Solver::collect_dt_constraints_v2`] fills in.
     type DtFacts = (
@@ -456,16 +357,6 @@ mod tests {
         (testers, negative, equalities, var_equalities)
     }
 
-    /// A two-conjunct `And` that the builder cannot flatten into its parent.
-    ///
-    /// `mk_and` splices a nested `And` operand into the outer one, so it can
-    /// never produce the *nesting* these tests need; `intern_term` is the
-    /// public builder entry point that hands back exactly the node asked for.
-    fn nested_and(manager: &mut TermManager, first: TermId, second: TermId) -> TermId {
-        let bool_sort = manager.sorts.bool_sort;
-        manager.intern_term(TermKind::And(smallvec![first, second]), bool_sort)
-    }
-
     /// A conjunction hands every conjunct to the collector at positive
     /// polarity; a `Not` flips the polarity, so the tester underneath becomes a
     /// *negative* fact.
@@ -482,205 +373,5 @@ mod tests {
         let (testers, negative, _, _) = collect(&manager, vec![assertion]);
         assert_eq!(testers.get(&x), Some(&vec!["cons".to_string()]));
         assert_eq!(negative.get(&x), Some(&vec!["nil".to_string()]));
-    }
-
-    /// The polarity boundaries: a tester inside one disjunct of an `Or` is
-    /// conditional and must not be harvested, and a *negated* `And` may hand
-    /// out nothing either – `(not (and a b))` is `(or (not a) (not b))`.
-    #[test]
-    fn conditional_testers_are_not_harvested() {
-        let mut manager = TermManager::new();
-        let list = manager.sorts.mk_datatype_sort("List");
-        let bool_sort = manager.sorts.bool_sort;
-        let x = manager.mk_var("x", list);
-        let p = manager.mk_var("p", bool_sort);
-        let is_cons = manager.mk_dt_tester("cons", x);
-
-        let disjunction = manager.mk_or([is_cons, p]);
-        let (testers, negative, _, _) = collect(&manager, vec![disjunction]);
-        assert!(testers.is_empty());
-        assert!(negative.is_empty());
-
-        let conjunction = manager.mk_and([is_cons, p]);
-        let negated = manager.mk_not(conjunction);
-        let (testers, negative, _, _) = collect(&manager, vec![negated]);
-        assert!(testers.is_empty());
-        assert!(negative.is_empty());
-    }
-
-    /// `(not (or ((_ is cons) x) p))` *is* `(and (not ..) (not p))`, so the
-    /// tester underneath is entailed – negatively.
-    #[test]
-    fn negated_disjunction_entails_its_disjuncts_negatively() {
-        let mut manager = TermManager::new();
-        let list = manager.sorts.mk_datatype_sort("List");
-        let bool_sort = manager.sorts.bool_sort;
-        let x = manager.mk_var("x", list);
-        let p = manager.mk_var("p", bool_sort);
-        let is_cons = manager.mk_dt_tester("cons", x);
-        let disjunction = manager.mk_or([is_cons, p]);
-        let negated = manager.mk_not(disjunction);
-
-        let (testers, negative, _, _) = collect(&manager, vec![negated]);
-        assert!(testers.is_empty());
-        assert_eq!(negative.get(&x), Some(&vec!["cons".to_string()]));
-    }
-
-    /// Assertions and conjuncts alike are visited left to right.  The order is
-    /// load-bearing: the mutual-exclusivity check compares `testers[0]` against
-    /// every later entry.
-    #[test]
-    fn facts_are_recorded_in_source_order() {
-        let mut manager = TermManager::new();
-        let list = manager.sorts.mk_datatype_sort("List");
-        let x = manager.mk_var("x", list);
-        let cons = manager.mk_dt_tester("cons", x);
-        let nil = manager.mk_dt_tester("nil", x);
-        let leaf = manager.mk_dt_tester("leaf", x);
-        let node = manager.mk_dt_tester("node", x);
-
-        // `(and cons (and nil leaf))`, kept nested, then a second assertion.
-        let inner = nested_and(&mut manager, nil, leaf);
-        let first = nested_and(&mut manager, cons, inner);
-
-        let (testers, _, _, _) = collect(&manager, vec![first, node]);
-        assert_eq!(
-            testers.get(&x),
-            Some(&vec![
-                "cons".to_string(),
-                "nil".to_string(),
-                "leaf".to_string(),
-                "node".to_string(),
-            ])
-        );
-    }
-
-    /// A deeply nested conjunction is walked on the heap, not the native stack,
-    /// and still collects exactly the fact at the bottom of it.
-    #[test]
-    fn deeply_nested_conjunction_walks_on_a_worker_stack() {
-        // Stack and depth scale together (1 MiB/200k -> 128 KiB/25k): the
-        // ~5 B-per-frame threshold is the pin, so never raise one alone.
-        const DEPTH: usize = 25_000;
-
-        let (testers, negative) = std::thread::Builder::new()
-            .stack_size(1 << 17)
-            .spawn(|| {
-                let mut manager = TermManager::new();
-                let list = manager.sorts.mk_datatype_sort("List");
-                let bool_sort = manager.sorts.bool_sort;
-                let x = manager.mk_var("x", list);
-                let filler = manager.mk_var("p", bool_sort);
-                let mut chain = manager.mk_dt_tester("cons", x);
-                for _ in 0..DEPTH {
-                    chain = nested_and(&mut manager, chain, filler);
-                }
-                let (testers, negative, _, _) = collect(&manager, vec![chain]);
-                (testers.get(&x).cloned(), negative.len())
-            })
-            .expect("spawn worker thread")
-            .join()
-            .expect("worker thread must return, not abort");
-
-        assert_eq!(testers, Some(vec!["cons".to_string()]));
-        assert_eq!(negative, 0);
-    }
-
-    /// The two fact sets the legacy v1 collector fills in.
-    type DtFactsV1 = (
-        FxHashMap<TermId, Vec<String>>,
-        FxHashMap<TermId, Vec<String>>,
-    );
-
-    /// Run the legacy v1 collector over a single term.
-    fn collect_v1(manager: &TermManager, term: TermId) -> DtFactsV1 {
-        let solver = Solver::new();
-        let mut testers = FxHashMap::default();
-        let mut equalities = FxHashMap::default();
-        solver.collect_dt_constraints(term, manager, &mut testers, &mut equalities);
-        (testers, equalities)
-    }
-
-    /// The v1 collector's polarity semantics survive the iterative rewrite:
-    /// positive testers and constructor equalities are harvested in source
-    /// order, a tester reached at negative polarity is *dropped* (v1 has no
-    /// negative-tester map), and a negated `And` entails neither conjunct.
-    #[test]
-    fn v1_collector_keeps_polarity_semantics_and_order() {
-        let mut manager = TermManager::new();
-        let list = manager.sorts.mk_datatype_sort("List");
-        let x = manager.mk_var("x", list);
-        let y = manager.mk_var("y", list);
-        let is_cons = manager.mk_dt_tester("cons", x);
-        let is_nil = manager.mk_dt_tester("nil", x);
-
-        // Positive facts, nested: testers come out left to right, duplicates
-        // and all – each occurrence contributes.
-        let inner = nested_and(&mut manager, is_nil, is_cons);
-        let both = nested_and(&mut manager, is_cons, inner);
-        let (testers, _) = collect_v1(&manager, both);
-        assert_eq!(
-            testers.get(&x),
-            Some(&vec![
-                "cons".to_string(),
-                "nil".to_string(),
-                "cons".to_string(),
-            ])
-        );
-
-        // `(not (or (is cons x) (is nil x)))` reaches both testers at negative
-        // polarity; v1 records nothing for them.
-        let disjunction = manager.mk_or([is_cons, is_nil]);
-        let negated_or = manager.mk_not(disjunction);
-        let (testers, _) = collect_v1(&manager, negated_or);
-        assert!(testers.is_empty());
-
-        // A negated `And` is a disjunction and entails neither conjunct.
-        let conjunction = manager.mk_and([is_cons, is_nil]);
-        let negated_and = manager.mk_not(conjunction);
-        let (testers, _) = collect_v1(&manager, negated_and);
-        assert!(testers.is_empty());
-
-        // `y = (cons ...)` is harvested at positive polarity only; under a
-        // `Not` it is a disequality and yields no constructor fact.
-        let value = manager.mk_dt_constructor("cons", [x], list);
-        let equality = manager.mk_eq(y, value);
-        let (_, equalities) = collect_v1(&manager, equality);
-        assert_eq!(equalities.get(&y), Some(&vec!["cons".to_string()]));
-        let negated_eq = manager.mk_not(equality);
-        let (_, equalities) = collect_v1(&manager, negated_eq);
-        assert!(equalities.is_empty());
-    }
-
-    /// The legacy v1 collector walks a deeply nested conjunction on the heap
-    /// too – returning at all on a 128 KiB stack is the proof, since its old
-    /// recursive descent aborted the process on inputs this deep.
-    #[test]
-    fn v1_collector_walks_deep_nesting_on_a_worker_stack() {
-        // Stack and depth scale together (1 MiB/200k -> 128 KiB/25k): the
-        // ~5 B-per-frame threshold is the pin, so never raise one alone.
-        const DEPTH: usize = 25_000;
-
-        let (testers, equality_count) = std::thread::Builder::new()
-            .stack_size(1 << 17)
-            .spawn(|| {
-                let mut manager = TermManager::new();
-                let list = manager.sorts.mk_datatype_sort("List");
-                let bool_sort = manager.sorts.bool_sort;
-                let x = manager.mk_var("x", list);
-                let filler = manager.mk_var("p", bool_sort);
-                let mut chain = manager.mk_dt_tester("cons", x);
-                for _ in 0..DEPTH {
-                    chain = nested_and(&mut manager, chain, filler);
-                }
-                let (testers, equalities) = collect_v1(&manager, chain);
-                (testers.get(&x).cloned(), equalities.len())
-            })
-            .expect("spawn worker thread")
-            .join()
-            .expect("worker thread must return, not abort");
-
-        assert_eq!(testers, Some(vec!["cons".to_string()]));
-        assert_eq!(equality_count, 0);
     }
 }

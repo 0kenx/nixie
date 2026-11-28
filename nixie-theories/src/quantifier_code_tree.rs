@@ -34,7 +34,6 @@
 //! - Z3's `muz/rel/dl_mk_filter_rules.cpp` and `ast/pattern/pattern_inference.cpp`
 //! - Simplify's E-matching implementation
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
@@ -350,7 +349,6 @@ impl CodeTree {
     }
 
     /// Compile one pattern node, queueing its operands.
-    #[allow(clippy::too_many_arguments)]
     fn compile_term_node(
         &self,
         term: TermId,

@@ -46,7 +46,6 @@
 //! different statement from "the justification was lost".
 
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use smallvec::SmallVec;
@@ -179,17 +178,6 @@ impl DerivedReasons {
             slot.literals.retain(|&mut (_term, d)| d <= depth);
             true
         });
-    }
-
-    /// The absolute scope depth of the EUF / arithmetic / bit-vector solvers.
-    ///
-    /// Test-only: this counter is the one place the solvers' true depth is
-    /// tracked across `TheoryManager` lifetimes, so it is what
-    /// `crate::solver::scope_rebase_tests` reads to assert that
-    /// `Solver::rebase_theory_state` really did return them to the base scope.
-    #[cfg(test)]
-    pub(crate) fn depth(&self) -> usize {
-        self.depth
     }
 
     /// Forget every explanation and return to the base scope.

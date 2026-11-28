@@ -92,8 +92,6 @@
 //! inherit both properties for free.
 
 use super::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
-use crate::prelude::*;
 use smallvec::SmallVec;
 
 mod cnf;

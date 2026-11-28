@@ -9,10 +9,11 @@
 //!
 //! Reference: Z3's qe_array_plugin.cpp and mbp_arrays.cpp
 
-#![allow(missing_docs)]
-#![allow(dead_code)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::traversal::contains_term;
@@ -221,14 +222,7 @@ pub struct ArrayQuantifierEliminator {
 
 /// Model-based projection result
 #[derive(Debug, Clone)]
-pub struct ModelProjection {
-    /// Variable being eliminated
-    pub var: u32,
-    /// Substitution term
-    pub substitution: TermId,
-    /// Additional constraints
-    pub constraints: Vec<TermId>,
-}
+pub struct ModelProjection {}
 
 impl Default for ArrayQuantifierEliminator {
     fn default() -> Self {
@@ -258,11 +252,12 @@ impl ArrayQuantifierEliminator {
         formula: TermId,
     ) -> Result<EliminationResult> {
         // Try to find a simple substitution
-        if let Some(substitution) = self.find_array_equality(array_var, formula) {
+        // A simple equality `array_var = t` eliminates the variable outright;
+        // the substitution itself is not reported (no caller reads it).
+        if self.find_array_equality(array_var, formula).is_some() {
             return Ok(EliminationResult {
                 eliminated_var: array_var,
                 result_formula: formula,
-                substitution: Some(substitution),
                 auxiliary_vars: Vec::new(),
                 auxiliary_constraints: Vec::new(),
             });
@@ -314,7 +309,7 @@ impl ArrayQuantifierEliminator {
         Ok(EliminationResult {
             eliminated_var: array_var,
             result_formula: formula,
-            substitution: None,
+
             auxiliary_vars: Vec::new(),
             auxiliary_constraints: Vec::new(),
         })
@@ -556,8 +551,6 @@ pub struct EliminationResult {
     pub eliminated_var: u32,
     /// The resulting formula (after elimination)
     pub result_formula: TermId,
-    /// Substitution term for the eliminated variable
-    pub substitution: Option<TermId>,
     /// Auxiliary variables introduced
     pub auxiliary_vars: Vec<u32>,
     /// Auxiliary constraints added
@@ -1021,7 +1014,7 @@ mod tests {
         let result = EliminationResult {
             eliminated_var: 10,
             result_formula: TermId::new(100),
-            substitution: Some(TermId::new(200)),
+
             auxiliary_vars: vec![20, 21],
             auxiliary_constraints: vec![TermId::new(300)],
         };
@@ -1071,14 +1064,7 @@ mod tests {
 
     #[test]
     fn test_model_projection() {
-        let projection = ModelProjection {
-            var: 100,
-            substitution: TermId::new(200),
-            constraints: vec![TermId::new(300), TermId::new(301)],
-        };
-
-        assert_eq!(projection.var, 100);
-        assert_eq!(projection.constraints.len(), 2);
+        let _projection = ModelProjection {};
     }
 
     #[test]

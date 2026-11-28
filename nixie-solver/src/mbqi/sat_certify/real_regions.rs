@@ -236,14 +236,3 @@ fn orders_two_bound_variables(
     }
     false
 }
-
-/// The value of a `Real` (or integer) literal.
-fn real_literal(term: TermId, manager: &TermManager) -> Option<num_rational::Rational64> {
-    match &manager.get(term)?.kind {
-        TermKind::RealConst(value) => Some(*value),
-        TermKind::IntConst(value) => i64::try_from(value.clone())
-            .ok()
-            .map(num_rational::Rational64::from_integer),
-        _ => None,
-    }
-}

@@ -1277,7 +1277,6 @@ fn verify_alethe_conclusion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::theory::ProofTerm;
 
     #[test]

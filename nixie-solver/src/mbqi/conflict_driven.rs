@@ -10,10 +10,10 @@
 //! - Prioritize instances that are likely to resolve or contribute to conflicts
 //! - Keep a relevance score that decays over time (activity-style aging)
 
-#![allow(missing_docs)]
-#![allow(dead_code)]
-
-#[allow(unused_imports)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
@@ -861,7 +861,6 @@ mod tests {
         }
     }
     use nixie_core::interner::Key;
-    use smallvec::SmallVec;
 
     /// Run `f` on a dedicated 128 KiB stack: overflow aborts the process, so
     /// returning at all is part of the assertion.
@@ -943,14 +942,6 @@ mod tests {
             analysis.ground_values.get(&int_sort).map(Vec::as_slice),
             Some(&[forty_two][..])
         );
-    }
-
-    fn make_qf(term_id: u32, body_id: u32, var_names: &[usize]) -> QuantifiedFormula {
-        let bound_vars: SmallVec<[(Spur, SortId); 4]> = var_names
-            .iter()
-            .map(|&n| (Spur::try_from_usize(n).expect("valid spur"), SortId::new(0)))
-            .collect();
-        QuantifiedFormula::new(TermId::new(term_id), bound_vars, TermId::new(body_id), true)
     }
 
     #[test]

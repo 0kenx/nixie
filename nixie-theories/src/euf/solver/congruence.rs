@@ -6,11 +6,13 @@
 //! queue; the explanation side lives in [`super::explain`] and the term/instance
 //! bookkeeping in the parent module.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::{
     DiseqPairTrailEntry, ENode, ENodeFingerprint, EqAtomWatch, EufSolver, FunctionProperties,
     MergeEdge, MergeReason, SigTrailEntry, ordered_pair,
 };
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use core::mem;
 use smallvec::SmallVec;

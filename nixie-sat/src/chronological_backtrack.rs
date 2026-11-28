@@ -39,10 +39,11 @@
 //! - CaDiCaL solver implementation
 //! - MapleSAT chronological backtracking
 
-// Chronological backtracking implementation
-
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
+// Chronological backtracking implementation
 
 /// Configuration for chronological backtracking.
 #[derive(Debug, Clone)]
@@ -113,9 +114,6 @@ pub enum BacktrackDecision {
 struct BacktrackHistoryEntry {
     /// Was this a chronological backtrack?
     was_chrono: bool,
-    /// Conflict LBD.
-    #[allow(dead_code)]
-    lbd: u32,
 }
 
 /// Chronological backtracking decision engine.
@@ -177,7 +175,7 @@ impl ChronoBacktrackEngine {
         // Check distance threshold
         if distance < self.config.min_distance {
             self.stats.nonchrono_backjumps += 1;
-            self.record_decision(false, clause_lbd);
+            self.record_decision(false);
             return BacktrackDecision::NonChronological {
                 target_level: asserting_level,
             };
@@ -186,7 +184,7 @@ impl ChronoBacktrackEngine {
         // Check LBD threshold (only use chrono for good clauses)
         if clause_lbd > self.config.max_lbd {
             self.stats.nonchrono_backjumps += 1;
-            self.record_decision(false, clause_lbd);
+            self.record_decision(false);
             return BacktrackDecision::NonChronological {
                 target_level: asserting_level,
             };
@@ -197,7 +195,7 @@ impl ChronoBacktrackEngine {
             self.stats.locality_triggers += 1;
             self.stats.chrono_backtracks += 1;
             self.stats.levels_saved += distance.saturating_sub(1) as u64;
-            self.record_decision(true, clause_lbd);
+            self.record_decision(true);
 
             // Backtrack one level chronologically
             return BacktrackDecision::Chronological {
@@ -215,7 +213,7 @@ impl ChronoBacktrackEngine {
         let target = conflict_level.saturating_sub(max_chrono_dist.min(distance));
         self.stats.levels_saved += (conflict_level - target) as u64;
 
-        self.record_decision(true, clause_lbd);
+        self.record_decision(true);
 
         BacktrackDecision::Chronological {
             target_level: target.max(asserting_level),
@@ -244,8 +242,8 @@ impl ChronoBacktrackEngine {
     }
 
     /// Record a backtrack decision in history.
-    fn record_decision(&mut self, was_chrono: bool, lbd: u32) {
-        self.history.push(BacktrackHistoryEntry { was_chrono, lbd });
+    fn record_decision(&mut self, was_chrono: bool) {
+        self.history.push(BacktrackHistoryEntry { was_chrono });
 
         // Keep history bounded
         if self.history.len() > self.config.locality_window * 2 {
@@ -367,30 +365,13 @@ mod tests {
 
         // Make several chronological decisions to build locality
         for _ in 0..5 {
-            engine.record_decision(true, 3);
+            engine.record_decision(true);
         }
 
         assert!(engine.should_use_locality());
 
         engine.clear_history();
         assert!(!engine.should_use_locality());
-    }
-
-    #[test]
-    fn test_history_management() {
-        let config = ChronoBacktrackConfig {
-            locality_window: 10,
-            ..Default::default()
-        };
-        let mut engine = ChronoBacktrackEngine::with_config(config);
-
-        // Add many entries
-        for i in 0..50 {
-            engine.record_decision(i % 2 == 0, (i % 10) as u32);
-        }
-
-        // History should be bounded
-        assert!(engine.history.len() <= 20); // 2 * locality_window
     }
 
     #[test]

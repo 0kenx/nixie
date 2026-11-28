@@ -6,9 +6,11 @@
 //! - Clause tier optimization
 //! - Memory compaction
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::clause::{ClauseDatabase, ClauseId, ClauseTier};
 use crate::literal::LBool;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 
 /// Statistics for clause maintenance operations

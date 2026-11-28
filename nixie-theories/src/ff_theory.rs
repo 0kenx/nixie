@@ -46,7 +46,6 @@
 
 mod binary;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -807,7 +806,6 @@ fn encode_generators<'f>(
     assertions: &[TermId],
     budget_steps: u64,
 ) -> Result<(Encoder<'f>, Vec<FrontGen>), FfOutcome> {
-    #[allow(clippy::let_and_return)]
     let mut enc = Encoder::new(f, field);
     let mut generators: Vec<FrontGen> = Vec::new();
     for (index, &assertion) in assertions.iter().enumerate() {

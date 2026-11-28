@@ -15,7 +15,6 @@
 
 use crate::clause::{ClauseDatabase, ClauseId};
 use crate::literal::Lit;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

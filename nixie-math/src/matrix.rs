@@ -4,7 +4,6 @@
 //! for linear programming solvers, including Gaussian elimination, LU decomposition,
 //! and linear system solving.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use num_rational::Rational64;
@@ -128,7 +127,10 @@ impl Matrix {
     }
 
     /// Matrix-vector multiplication: returns A * v
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     pub fn mul_vec(&self, v: &[Rational64]) -> Vec<Rational64> {
         assert_eq!(
             v.len(),
@@ -271,7 +273,10 @@ impl Matrix {
 
     /// Solves a linear system Ax = b using Gaussian elimination with back substitution.
     /// Returns None if the system has no unique solution.
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     pub fn solve(&self, b: &[Rational64]) -> Option<Vec<Rational64>> {
         assert_eq!(
             b.len(),
@@ -780,7 +785,10 @@ impl SparseMatrix {
     }
 
     /// Sparse matrix-vector multiplication: returns A * v
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     pub fn mul_vec(&self, v: &[Rational64]) -> Vec<Rational64> {
         assert_eq!(
             v.len(),
@@ -866,7 +874,10 @@ impl SparseMatrix {
 
         // Build row pointers for transpose
         result.row_ptr[0] = 0;
-        #[allow(clippy::needless_range_loop)]
+        #[allow(
+            clippy::needless_range_loop,
+            reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+        )]
         for i in 0..self.cols {
             result.row_ptr[i + 1] = result.row_ptr[i] + col_counts[i];
         }

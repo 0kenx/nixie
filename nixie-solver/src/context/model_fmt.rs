@@ -7,7 +7,6 @@
 //! being a child of `context`, they retain full access to `Context`'s private
 //! fields.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::SolverResult;
 use nixie_core::ast::{TermId, TermKind};

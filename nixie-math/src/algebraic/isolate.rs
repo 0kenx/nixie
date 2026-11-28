@@ -15,7 +15,6 @@
 //! - Z3's `math/polynomial/algebraic_numbers.cpp`
 
 use crate::polynomial::root_counting::Polynomial;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

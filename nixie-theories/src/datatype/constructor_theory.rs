@@ -1,5 +1,5 @@
 //! Constructor Theory for Algebraic Datatypes.
-#![allow(missing_docs, dead_code)] // Under development
+#![allow(missing_docs, reason = "Under development")]
 //!
 //! Implements reasoning about constructor terms including:
 //! - Constructor disjointness
@@ -7,7 +7,6 @@
 //! - Exhaustiveness checking
 //! - Structural induction
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 

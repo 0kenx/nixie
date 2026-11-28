@@ -8,7 +8,6 @@
 //!
 //! Reference: Z3's array cardinality reasoning and finite model finding
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermId;

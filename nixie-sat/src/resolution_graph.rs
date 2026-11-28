@@ -12,7 +12,6 @@
 //! - Resolution pattern detection for better learning
 
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Node in the resolution graph

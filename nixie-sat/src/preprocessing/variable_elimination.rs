@@ -1,12 +1,11 @@
 //! Advanced Variable Elimination for SAT Preprocessing.
-#![allow(dead_code, clippy::ptr_arg)] // Under development
+#![allow(clippy::ptr_arg, reason = "Under development")]
 //!
 //! Implements sophisticated variable elimination techniques including:
 //! - Bounded Variable Elimination (BVE)
 //! - Asymmetric Variable Elimination
 //! - Resolution-based elimination with cost analysis
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::{Clause, Lit, Var};
 
@@ -374,14 +373,12 @@ impl VariableEliminator {
 }
 
 /// Asymmetric variable elimination.
-pub struct AsymmetricEliminator {
-    config: EliminationConfig,
-}
+pub struct AsymmetricEliminator {}
 
 impl AsymmetricEliminator {
     /// Create a new asymmetric eliminator.
-    pub fn new(config: EliminationConfig) -> Self {
-        Self { config }
+    pub fn new(_config: EliminationConfig) -> Self {
+        Self {}
     }
 
     /// Perform asymmetric elimination.

@@ -7,7 +7,6 @@
 //! - Character class membership
 //! - ASCII/Unicode character classification
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_core::error::{NixieError, Result};

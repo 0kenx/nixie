@@ -3,7 +3,6 @@
 use super::super::lexer::TokenKind;
 use super::Parser;
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 #[cfg(feature = "std")]

@@ -11,8 +11,6 @@
 //!
 //! Reference: Z3's delta_rational implementation.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 use core::cmp::Ordering;
 use core::fmt;
 use core::ops::{Add, Neg, Sub};

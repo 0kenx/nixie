@@ -39,7 +39,6 @@
 //! McMillan, "Interpolation and SAT-based Model Checking" (2003).
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 

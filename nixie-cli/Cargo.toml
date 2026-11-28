@@ -56,8 +56,8 @@ rustc-hash = { workspace = true, features = ["std"] }
 # fixture this crate's DIMACS test reads is tracked xz-compressed.
 nixie-testcorpus = { path = "../nixie-testcorpus" }
 
-[lints.clippy]
-unwrap_used = "deny"
+[lints]
+workspace = true
 
 [features]
 default = []

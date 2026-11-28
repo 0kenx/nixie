@@ -5,7 +5,6 @@
 
 use super::super::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use smallvec::SmallVec;
@@ -185,7 +184,10 @@ fn run_to_nnf(
     cache.get(&(term_id, negate)).copied().unwrap_or(term_id)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+)]
 fn run_nnf_step(
     step: NnfStep,
     manager: &mut TermManager,

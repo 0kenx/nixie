@@ -4,7 +4,6 @@
 //! This module provides a unified view of all solver statistics with
 //! formatted output for analysis and debugging.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::SolverStats;
 use core::fmt;

@@ -382,14 +382,12 @@ pub enum ParseError {
 /// CHC parser state
 pub struct ChcParser<'a> {
     /// Term manager
-    #[allow(dead_code)]
     terms: &'a mut TermManager,
     /// CHC system being built
     system: ChcSystem,
     /// Predicate name to ID mapping
     predicates: HashMap<String, PredId>,
     /// Variable name to term ID mapping (local to current rule)
-    #[allow(dead_code)]
     variables: HashMap<String, TermId>,
     /// Current nesting depth of [`ChcParser::parse_term`].
     term_depth: usize,
@@ -1017,7 +1015,6 @@ impl<'a> ChcParser<'a> {
     }
 
     /// Add an init rule (helper for programmatic construction)
-    #[allow(clippy::too_many_arguments)]
     pub fn add_init_rule(
         &mut self,
         vars: impl IntoIterator<Item = (String, nixie_core::SortId)>,
@@ -1030,7 +1027,6 @@ impl<'a> ChcParser<'a> {
     }
 
     /// Add a transition rule (helper for programmatic construction)
-    #[allow(clippy::too_many_arguments)]
     pub fn add_transition_rule(
         &mut self,
         vars: impl IntoIterator<Item = (String, nixie_core::SortId)>,

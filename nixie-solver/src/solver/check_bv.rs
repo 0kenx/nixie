@@ -1,9 +1,7 @@
 //! Bitvector theory constraint checking
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
-use num_traits::ToPrimitive;
 
 use super::Solver;
 
@@ -354,7 +352,6 @@ impl Solver {
     /// There is deliberately no `visited` set: the recursive version had none,
     /// and a shared sub-term genuinely does contribute its facts once per
     /// occurrence.
-    #[allow(clippy::too_many_arguments)]
     fn collect_bv_constraints(
         &self,
         manager: &TermManager,
@@ -476,53 +473,6 @@ impl Solver {
             Some((value.clone(), *width))
         } else {
             None
-        }
-    }
-
-    /// Get FP literal value from a RealToFp conversion
-    #[allow(dead_code)]
-    pub(crate) fn get_fp_literal_value(&self, term: TermId, manager: &TermManager) -> Option<f64> {
-        let term_data = manager.get(term)?;
-        match &term_data.kind {
-            // Handle RealToFp conversion: ((_ to_fp eb sb) rm real)
-            TermKind::RealToFp { arg, .. } => {
-                // Get the real value from the argument
-                let arg_data = manager.get(*arg)?;
-                if let TermKind::RealConst(r) = &arg_data.kind {
-                    r.to_f64()
-                } else {
-                    None
-                }
-            }
-            // Handle direct FpLit
-            TermKind::FpLit {
-                sign,
-                exp,
-                sig,
-                eb,
-                sb,
-            } => {
-                // Convert FP components to f64 (simplified - for Float32/Float64)
-                // This is a simplified conversion that works for common cases
-                if *eb == 8 && *sb == 24 {
-                    // Float32
-                    let sign_bit = if *sign { 1u32 << 31 } else { 0 };
-                    let exp_bits = (exp.to_u32().unwrap_or(0) & 0xFF) << 23;
-                    let sig_bits = sig.to_u32().unwrap_or(0) & 0x7FFFFF;
-                    let bits = sign_bit | exp_bits | sig_bits;
-                    Some(f32::from_bits(bits) as f64)
-                } else if *eb == 11 && *sb == 53 {
-                    // Float64
-                    let sign_bit = if *sign { 1u64 << 63 } else { 0 };
-                    let exp_bits = (exp.to_u64().unwrap_or(0) & 0x7FF) << 52;
-                    let sig_bits = sig.to_u64().unwrap_or(0) & 0xFFFFFFFFFFFFF;
-                    let bits = sign_bit | exp_bits | sig_bits;
-                    Some(f64::from_bits(bits))
-                } else {
-                    None
-                }
-            }
-            _ => None,
         }
     }
 }
@@ -663,7 +613,11 @@ mod tests {
 /// mismatch is the mis-encoded circuit. Gated behind NIXIE_AUDIT_NLZBS so CI
 /// skips it without the external corpus.
 #[cfg(test)]
-#[allow(clippy::needless_range_loop, clippy::manual_memcpy)]
+#[allow(
+    clippy::needless_range_loop,
+    clippy::manual_memcpy,
+    reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+)]
 mod nlz_audit {
     use crate::context::Context;
     use crate::solver::SolverResult;
@@ -945,7 +899,4 @@ mod nlz_audit {
             processed.len()
         );
     }
-
-    #[allow(dead_code)]
-    fn unused(_: Option<u128>) {}
 }

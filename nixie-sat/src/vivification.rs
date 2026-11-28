@@ -18,7 +18,6 @@
 
 use crate::clause::{Clause, ClauseDatabase, ClauseId};
 use crate::literal::{LBool, Lit};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Statistics for vivification

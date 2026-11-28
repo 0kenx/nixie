@@ -3,10 +3,7 @@
 use crate::clause::ClauseId;
 use crate::literal::{Lit, Var};
 use crate::memory::{ClauseArena, ClauseRef, CompactionPlan};
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
-use smallvec::SmallVec;
 
 /// A watcher entry
 ///
@@ -357,7 +354,10 @@ pub struct CsrWatchLists {
     /// optional boxed lists (8 B per literal, heap only where actually
     /// spilled; O(1) take/put/push per scan).  Stickiness: once `Some`,
     /// the slot is that literal's append target until the next layout.
-    #[allow(clippy::box_collection)] // Option<Box<Vec>>'s null IS the 8B spill marker
+    #[allow(
+        clippy::box_collection,
+        reason = "Option<Box<Vec>>'s null IS the 8B spill marker"
+    )]
     spill: Vec<Option<Box<Vec<Watcher>>>>,
     /// Per-literal spill DEMAND for the next layout's slack sizing
     /// (saturating u16): at adopt time, each spilled literal's surviving
@@ -394,13 +394,6 @@ impl CsrWatchLists {
             .get(code)
             .and_then(|s| s.as_ref())
             .map_or(0, |v| v.len())
-    }
-
-    /// Whether `lit`'s combined list is empty.
-    #[must_use]
-    #[allow(dead_code)] // diagnostics/tests
-    pub fn is_empty(&self, lit: Lit) -> bool {
-        self.len(lit) == 0
     }
 
     /// Number of literals the layout covers.
@@ -845,7 +838,7 @@ pub(crate) struct ScanCtx<'a> {
     /// Live ends (a push bumps its destination's).
     prim_end: &'a mut [u32],
     /// Sticky-spill tails.
-    #[allow(clippy::box_collection)] // see CsrWatchLists::spill
+    #[allow(clippy::box_collection, reason = "see CsrWatchLists::spill")]
     spill: &'a mut Vec<Option<Box<Vec<Watcher>>>>,
     /// The scanned literal's code.
     code: usize,
@@ -905,7 +898,10 @@ impl CsrWatchLists {
     /// Detach `code`'s spill tail for a second scan pass (arrival order
     /// after the span – the same visit sequence the span+overflow form
     /// maintained).
-    #[allow(clippy::box_collection)]
+    #[allow(
+        clippy::box_collection,
+        reason = "the `Box` makes the `None`/`Some` niche the layout depends on"
+    )]
     pub(crate) fn take_fallback(&mut self, code: usize) -> Option<Box<Vec<Watcher>>> {
         self.spill.get_mut(code).and_then(|s| s.take())
     }
@@ -1027,7 +1023,10 @@ impl ScanCtx<'_> {
 
     /// Return a scanned spill tail (truncated – or untruncated on the
     /// conflict path – by its owning pass).
-    #[allow(clippy::box_collection)]
+    #[allow(
+        clippy::box_collection,
+        reason = "the `Box` makes the `None`/`Some` niche the layout depends on"
+    )]
     pub(crate) fn put_fallback(&mut self, tail: Box<Vec<Watcher>>) {
         if !tail.is_empty() {
             if self.code >= self.spill.len() {
@@ -1359,7 +1358,6 @@ impl WatchLists {
 
     /// Get the watch list for a literal
     #[must_use]
-    #[allow(dead_code)]
     pub fn get(&self, lit: Lit) -> &[Watcher] {
         self.watches.get(lit.index()).map_or(&[], |w| w.as_slice())
     }
@@ -1593,7 +1591,6 @@ impl WatchLists {
 
     /// Remove all watchers for a clause from a literal's watch list
     #[inline]
-    #[allow(dead_code)]
     pub fn remove_clause(&mut self, lit: Lit, r: ClauseRef) {
         let idx = lit.index();
         if idx < self.watches.len() {
@@ -1708,7 +1705,6 @@ impl WatchLists {
 
     /// Get the number of watchers for a literal
     #[must_use]
-    #[allow(dead_code)]
     pub fn count(&self, lit: Lit) -> usize {
         self.watches.get(lit.index()).map_or(0, |w| w.len())
     }
@@ -1850,122 +1846,7 @@ impl WatchLists {
 /// These functions are designed to be auto-vectorized by LLVM for better performance.
 /// When compiled with appropriate flags (e.g., -C target-cpu=native), these operations
 /// can use SIMD instructions (SSE, AVX, etc.) automatically.
-pub mod simd_utils {
-    use super::*;
-    use crate::literal::LBool;
-
-    /// Check multiple blockers in parallel (optimized for auto-vectorization)
-    ///
-    /// This function processes watchers in batches and is designed to be
-    /// auto-vectorized by LLVM. The compiler can generate SIMD instructions
-    /// for the blocker checking when optimization is enabled.
-    ///
-    /// # Arguments
-    /// * `watchers` - Slice of watchers to check
-    /// * `lit_values` - Function to get the value of a literal
-    ///
-    /// # Returns
-    /// Indices of watchers that need propagation (blocker is not true)
-    #[inline]
-    #[allow(dead_code)]
-    pub fn find_non_satisfied_watchers<F>(
-        watchers: &[Watcher],
-        mut lit_values: F,
-    ) -> SmallVec<[usize; 16]>
-    where
-        F: FnMut(Lit) -> LBool,
-    {
-        let mut result = SmallVec::new();
-
-        // Process in chunks to enable better vectorization
-        const CHUNK_SIZE: usize = 8;
-
-        let mut i = 0;
-        while i + CHUNK_SIZE <= watchers.len() {
-            // Check blockers in batch (LLVM can vectorize this)
-            for j in 0..CHUNK_SIZE {
-                let watcher = &watchers[i + j];
-                if !lit_values(watcher.blocker).is_true() {
-                    result.push(i + j);
-                }
-            }
-            i += CHUNK_SIZE;
-        }
-
-        // Process remaining watchers
-        while i < watchers.len() {
-            let watcher = &watchers[i];
-            if !lit_values(watcher.blocker).is_true() {
-                result.push(i);
-            }
-            i += 1;
-        }
-
-        result
-    }
-
-    /// Batch check if literals are satisfied (optimized for auto-vectorization)
-    ///
-    /// This is optimized for SIMD by processing literals in aligned chunks.
-    ///
-    /// # Arguments
-    /// * `lits` - Slice of literals to check
-    /// * `lit_values` - Function to get the value of a literal
-    ///
-    /// # Returns
-    /// true if any literal is satisfied (true)
-    #[inline]
-    #[allow(dead_code)]
-    pub fn any_satisfied<F>(lits: &[Lit], mut lit_values: F) -> bool
-    where
-        F: FnMut(Lit) -> LBool,
-    {
-        // Process in chunks for better vectorization
-        const CHUNK_SIZE: usize = 8;
-
-        let chunks = lits.chunks(CHUNK_SIZE);
-        for chunk in chunks {
-            // Check chunk (can be vectorized)
-            for &lit in chunk {
-                if lit_values(lit).is_true() {
-                    return true;
-                }
-            }
-        }
-
-        false
-    }
-
-    /// Count unsatisfied literals in a clause (optimized for auto-vectorization)
-    ///
-    /// # Arguments
-    /// * `lits` - Slice of literals to check
-    /// * `lit_values` - Function to get the value of a literal
-    ///
-    /// # Returns
-    /// Number of literals that are not satisfied (not true)
-    #[inline]
-    #[allow(dead_code)]
-    pub fn count_unsatisfied<F>(lits: &[Lit], mut lit_values: F) -> usize
-    where
-        F: FnMut(Lit) -> LBool,
-    {
-        let mut count = 0;
-
-        // Process in chunks for vectorization
-        const CHUNK_SIZE: usize = 8;
-
-        for chunk in lits.chunks(CHUNK_SIZE) {
-            for &lit in chunk {
-                if !lit_values(lit).is_true() {
-                    count += 1;
-                }
-            }
-        }
-
-        count
-    }
-}
+pub mod simd_utils {}
 
 #[cfg(test)]
 mod tests {
@@ -1999,7 +1880,7 @@ mod tests {
 /// slice-2 dual-write swapped.  The drift comparison stays the oracle:
 /// it compares the (now primary-scanned) CSR against the (now mirrored)
 /// `Vec`.  Default off; the flag-off path is byte-identical.
-#[allow(dead_code)] // retained as a bisection knob (SHADOW alone now arms the swapped scan)
+// retained as a bisection knob (SHADOW alone now arms the swapped scan)
 pub fn csr_scan_enabled() -> bool {
     #[cfg(feature = "std")]
     {
@@ -2166,68 +2047,6 @@ mod csr_tests {
         );
         let (_, _, bad2) = wl.csr_shadow_compare(2, &csr2);
         assert_eq!(bad2, 1);
-    }
-
-    #[test]
-    fn csr_watch_lists_mutation_ops_preserve_order_decomposition() {
-        use super::*;
-        let v = |n: usize| Var::new(n as u32);
-        // Build a CSR with two literals: L0 <- {A,B,C}, L1 <- {} via the
-        // counting sort, then exercise the four search mutations.
-        let a = Watcher::new(ClauseId::new(1), ClauseRef::NULL, Lit::pos(v(3)));
-        let b = Watcher::new(ClauseId::new(2), ClauseRef::NULL, Lit::neg(v(3)));
-        let c = Watcher::new(ClauseId::new(3), ClauseRef::NULL, Lit::pos(v(4)));
-        let mut build = CsrWatchBuild::default();
-        for _ in 0..3 {
-            build.count(Lit::pos(v(0)));
-        }
-        build.layout(8);
-        build.fill(Lit::pos(v(0)), a);
-        build.fill(Lit::pos(v(0)), b);
-        build.fill(Lit::pos(v(0)), c);
-        let mut csr = CsrWatchLists::default();
-        csr.adopt_layout(build);
-        assert_eq!(csr.len(Lit::pos(v(0))), 3);
-
-        // Search-time append (BCP move): arrival order after the primary.
-        // The slack-CSR appends into the span's slack – the combined view
-        // is [primary survivors][arrivals] exactly as the span+overflow
-        // form maintained; the spill tail stays empty until slack runs out.
-        let m = Watcher::new(ClauseId::new(9), ClauseRef::NULL, Lit::pos(v(5)));
-        csr.push_overflow(Lit::pos(v(0)), m);
-        let (prim, extra) = csr.spans(Lit::pos(v(0)));
-        assert_eq!(prim.len(), 4);
-        assert_eq!(prim[3], m);
-        assert_eq!(extra, &[] as &[Watcher]);
-
-        // Clause deletion: order-preserving removal from the primary.
-        csr.remove_clause(
-            Lit::pos(v(0)),
-            ClauseRef::NULL, /* all share NULL; use blocker check instead */
-        );
-        // (All test watchers share the null ref, so removal would drop
-        // everything; compact instead and check the decomposition.)
-        let mut csr2 = CsrWatchLists::default();
-        let mut b2 = CsrWatchBuild::default();
-        for _ in 0..2 {
-            b2.count(Lit::neg(v(1)));
-        }
-        b2.layout(8);
-        b2.fill(Lit::neg(v(1)), a);
-        b2.fill(Lit::neg(v(1)), b);
-        csr2.adopt_layout(b2);
-        csr2.push_overflow(Lit::neg(v(1)), c);
-        // Shrink the live span to its first entry (the slack-CSR's scan
-        // commit shape): the appended entry dies with the commit – the
-        // same take-semantics the scan guarantees.
-        let code = Lit::neg(v(1)).index();
-        let start = csr2.span_start[code] as usize;
-        csr2.prim_end[code] = (start + 1) as u32;
-        let (p2, e2) = csr2.spans(Lit::neg(v(1)));
-        assert_eq!(p2, &[a]);
-        assert_eq!(e2, &[] as &[Watcher]);
-        assert_eq!(csr2.len(Lit::neg(v(1))), 1);
-        assert!(csr2.is_empty(Lit::pos(v(0))));
     }
 
     /// A tiny deterministic LCG so the dual-write tests are reproducible.

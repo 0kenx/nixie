@@ -14,7 +14,6 @@
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::super::value::{ValueSort, rational_literal, value_sort};

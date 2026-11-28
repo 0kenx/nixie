@@ -65,7 +65,6 @@
 
 mod eval;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::SolverResult;
 use nixie_core::ast::traversal::get_children;

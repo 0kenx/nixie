@@ -1,5 +1,4 @@
 //! CAD Base Case (R^1 Decomposition).
-#![allow(dead_code, unused_assignments)] // Under development - CAD not yet fully integrated
 //!
 //! The base case of cylindrical algebraic decomposition handles univariate
 //! polynomials over R^1. This phase isolates real roots and decomposes the
@@ -19,7 +18,6 @@
 
 use super::lifting::{Cell, CellType};
 use crate::ast::TermId;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -55,8 +53,6 @@ pub struct BaseStats {
 
 /// CAD base case engine for R^1.
 pub struct BaseCase {
-    /// Configuration.
-    config: BaseConfig,
     /// Statistics.
     stats: BaseStats,
 }
@@ -64,8 +60,8 @@ pub struct BaseCase {
 impl BaseCase {
     /// Create a new base case engine.
     pub fn new(config: BaseConfig) -> Self {
+        let _ = config;
         Self {
-            config,
             stats: BaseStats::default(),
         }
     }
@@ -123,7 +119,6 @@ impl BaseCase {
                 cell_type: CellType::Sector,
                 index: cell_index,
             });
-            cell_index += 1;
         } else {
             // Sector before first root: (-inf, r_0)
             cells.push(Cell {

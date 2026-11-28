@@ -88,14 +88,11 @@ pub struct EnhancedRc2Stats {
 
 /// A stratum of soft clauses with the same weight.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 struct WeightStratum {
     /// The weight for this stratum.
     weight: Weight,
     /// Soft clause IDs in this stratum.
     clauses: Vec<u32>,
-    /// Relaxation literals for clauses in this stratum.
-    relax_lits: Vec<Lit>,
 }
 
 /// Enhanced RC2 solver with advanced optimizations.
@@ -201,17 +198,7 @@ impl EnhancedRc2Solver {
         self.soft_clauses.insert(id, (clause, weight));
     }
 
-    /// Allocate a new SAT variable.
-    #[allow(dead_code)]
-    fn allocate_var(&mut self) -> Var {
-        let var = Var::new(self.next_var);
-        self.next_var += 1;
-        // Note: SAT solver automatically handles variable allocation
-        var
-    }
-
     /// Build weight strata for stratified solving.
-    #[allow(dead_code)]
     fn build_strata(&mut self) {
         let mut weight_map: FxHashMap<Weight, Vec<u32>> = FxHashMap::default();
 
@@ -226,12 +213,9 @@ impl EnhancedRc2Solver {
 
         for weight in weights {
             let clause_ids = weight_map.remove(&weight).unwrap_or_default();
-            let relax_lits = Vec::new(); // Will be populated during solving
-
             self.strata.push(WeightStratum {
                 weight,
                 clauses: clause_ids,
-                relax_lits,
             });
         }
 
@@ -241,7 +225,6 @@ impl EnhancedRc2Solver {
     /// Trim a core by removing redundant literals.
     ///
     /// A literal is redundant if removing it still yields an unsatisfiable core.
-    #[allow(dead_code)]
     fn trim_core(&mut self, core: &mut Vec<Lit>) {
         if !self.config.enable_core_trimming {
             return;
@@ -281,15 +264,6 @@ impl EnhancedRc2Solver {
         }
 
         self.stats.core_extraction_time_us += start.elapsed().as_micros() as u64;
-    }
-
-    /// Detect if cores are disjoint (no shared relaxation variables).
-    #[allow(dead_code)]
-    fn are_cores_disjoint(&self, core1: &[Lit], core2: &[Lit]) -> bool {
-        let set1: FxHashSet<Lit> = core1.iter().copied().collect();
-        let set2: FxHashSet<Lit> = core2.iter().copied().collect();
-
-        set1.is_disjoint(&set2)
     }
 
     /// Get current cost.
@@ -496,61 +470,5 @@ mod tests {
 
         assert_eq!(solver.soft_clauses.len(), 1);
         assert_eq!(solver.next_soft_id, 1);
-    }
-
-    #[test]
-    fn test_build_strata() {
-        let mut solver = EnhancedRc2Solver::new();
-
-        // Add soft clauses with different weights
-        solver.add_soft([lit(0, true)], Weight::one());
-        solver.add_soft([lit(1, true)], Weight::from(2));
-        solver.add_soft([lit(2, true)], Weight::one());
-
-        solver.build_strata();
-
-        // Should have 2 strata (weight 1 and weight 2)
-        assert_eq!(solver.strata.len(), 2);
-        assert!(solver.stats.strata_processed >= 2);
-    }
-
-    #[test]
-    fn test_are_cores_disjoint() {
-        let solver = EnhancedRc2Solver::new();
-
-        let core1 = vec![lit(0, true), lit(1, false)];
-        let core2 = vec![lit(2, true), lit(3, false)];
-        let core3 = vec![lit(1, false), lit(4, true)];
-
-        // core1 and core2 are disjoint
-        assert!(solver.are_cores_disjoint(&core1, &core2));
-
-        // core1 and core3 share lit(1, false)
-        assert!(!solver.are_cores_disjoint(&core1, &core3));
-    }
-
-    #[test]
-    fn test_allocate_var() {
-        let mut solver = EnhancedRc2Solver::new();
-
-        let var1 = solver.allocate_var();
-        let var2 = solver.allocate_var();
-
-        assert_eq!(var1.index(), 0);
-        assert_eq!(var2.index(), 1);
-        assert_eq!(solver.next_var, 2);
-    }
-
-    #[test]
-    fn test_stats_reset() {
-        let mut solver = EnhancedRc2Solver::new();
-
-        solver.stats.cores_found = 100;
-        solver.stats.cores_trimmed = 50;
-
-        solver.reset_stats();
-
-        assert_eq!(solver.stats().cores_found, 0);
-        assert_eq!(solver.stats().cores_trimmed, 0);
     }
 }

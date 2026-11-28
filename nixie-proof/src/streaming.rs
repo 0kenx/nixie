@@ -233,9 +233,6 @@ pub struct StreamingProofBuilder {
     node_map: FxHashMap<ProofNodeId, usize>,
     /// Current proof
     proof: Proof,
-    /// Stream configuration (reserved for future use)
-    #[allow(dead_code)]
-    config: StreamConfig,
 }
 
 impl Default for StreamingProofBuilder {
@@ -251,17 +248,15 @@ impl StreamingProofBuilder {
             nodes: Vec::new(),
             node_map: FxHashMap::default(),
             proof: Proof::new(),
-            config: StreamConfig::default(),
         }
     }
 
     /// Create with custom configuration.
-    pub fn with_config(config: StreamConfig) -> Self {
+    pub fn with_config(_config: StreamConfig) -> Self {
         Self {
             nodes: Vec::new(),
             node_map: FxHashMap::default(),
             proof: Proof::new(),
-            config,
         }
     }
 

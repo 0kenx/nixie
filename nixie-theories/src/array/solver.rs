@@ -3,7 +3,6 @@
 //! Implements the theory of extensional arrays using a combination
 //! of read-over-write axioms and a delayed lemma approach.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 use nixie_core::ast::TermId;
@@ -33,17 +32,11 @@ struct StoreOp {
 
 /// An array term (either a base array or a store result)
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 enum ArrayTerm {
     /// A base array variable
-    Base(u32),
-    /// A store operation result
-    Store {
-        /// The underlying array
-        base: u32,
-        /// The store operation that created this
-        store: StoreOp,
-    },
+    Base,
+    /// A store operation result (the chain's shape is not consulted)
+    Store,
 }
 
 /// A pending lemma to be instantiated
@@ -193,7 +186,7 @@ impl ArraySolver {
     pub fn intern_array(&mut self, term: TermId) -> u32 {
         let node = self.intern(term);
         if self.arrays[node as usize].is_none() {
-            self.arrays[node as usize] = Some(ArrayTerm::Base(node));
+            self.arrays[node as usize] = Some(ArrayTerm::Base);
         }
         node
     }
@@ -219,7 +212,7 @@ impl ArraySolver {
             value,
         };
         self.stores.push((node, store));
-        self.arrays[node as usize] = Some(ArrayTerm::Store { base: array, store });
+        self.arrays[node as usize] = Some(ArrayTerm::Store);
 
         // Add read-over-write-same lemma
         self.pending_lemmas.push(PendingLemma::ReadOverWriteSame {

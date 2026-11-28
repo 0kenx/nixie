@@ -343,12 +343,6 @@ impl OmtSolver {
         &self.stats
     }
 
-    /// Check if all constraints are satisfied by an assignment
-    #[allow(dead_code)]
-    fn check_constraints(&self, assignment: &FxHashMap<u32, BigRational>) -> bool {
-        self.constraints.iter().all(|c| c.is_satisfied(assignment))
-    }
-
     /// Evaluate an objective on an assignment
     fn evaluate_objective(
         &self,

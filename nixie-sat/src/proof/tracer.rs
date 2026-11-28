@@ -27,15 +27,14 @@ pub enum ConclusionType {
     Constraint = 4,
 }
 
-pub const CONFLICT: ConclusionType = ConclusionType::Conflict;
-pub const ASSUMPTIONS: ConclusionType = ConclusionType::Assumptions;
-pub const CONSTRAINT: ConclusionType = ConclusionType::Constraint;
-
 /// The abstract proof-tracer interface (`class Tracer`).
 ///
 /// Mirrors `tracer.hpp`: every method carries the upstream signature and
 /// defaults to a no-op so a tracer overrides only the events it needs.
-#[allow(unused_variables)]
+#[allow(
+    unused_variables,
+    reason = "the default methods are no-ops; their parameters document each event's payload"
+)]
 pub trait Tracer {
     // ======== lifecycle ========
 

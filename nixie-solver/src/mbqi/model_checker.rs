@@ -81,7 +81,6 @@ use smallvec::SmallVec;
 use super::QuantifiedFormula;
 use super::model_completion::{CompletedModel, FunctionEntry, FunctionInterpretation};
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::resource_limits::ResourceLimits;
 use crate::{Solver, SolverResult};
@@ -391,11 +390,6 @@ impl ModelChecker {
     /// Cumulative aux conflicts spent so far (diagnostic).
     pub(crate) fn cumulative_aux_conflicts(&self) -> u64 {
         self.conflicts_spent
-    }
-
-    /// The signature of a completed model (see [`completed_model_signature`]).
-    pub(crate) fn signature_of(&self, model: &CompletedModel) -> u64 {
-        completed_model_signature(model)
     }
 
     /// Whether `quantifier` was falsified under this exact model.
@@ -1396,72 +1390,6 @@ pub(crate) fn eval_completed_structural(
     eval.eval(term, manager)
 }
 
-/// Whether the completed body still applies some *Bool-valued* function at
-/// a position whose arguments mention a bound variable – the vacuity shape
-/// the closed-world else-search exists for (`member(x, s)` with symbolic
-/// `x`).  Cheap structural scan over the already-built body, so the retry
-/// costs nothing on arithmetic goals.
-fn body_uses_bool_fn_at_symbolic_position(
-    body: TermId,
-    model: &CompletedModel,
-    manager: &TermManager,
-) -> bool {
-    let mut bool_fns: FxHashSet<Spur> = FxHashSet::default();
-    for (&func, interp) in &model.function_interps {
-        if interp.range == manager.sorts.bool_sort {
-            bool_fns.insert(func);
-        }
-    }
-    if bool_fns.is_empty() {
-        return false;
-    }
-    // Walk with the bound-variable names unknown here; approximate by
-    // treating every Var as symbolic (over-approximation only gates a
-    // *retry*, never a verdict).
-    let mut stack = vec![body];
-    let mut visited: FxHashSet<TermId> = FxHashSet::default();
-    while let Some(term) = stack.pop() {
-        if !visited.insert(term) || visited.len() > 20_000 {
-            return false;
-        }
-        let Some(node) = manager.get(term) else {
-            continue;
-        };
-        if let TermKind::Apply { func, args } = &node.kind
-            && bool_fns.contains(func)
-            && args.iter().any(|&a| term_mentions_var(a, manager))
-        {
-            return true;
-        }
-        let mut children: SmallVec<[TermId; 4]> = SmallVec::new();
-        push_children(&node.kind, &mut children);
-        stack.extend(children.iter().copied());
-    }
-    false
-}
-
-/// Whether `term` contains any `Var` node (an over-approximation of
-/// "mentions a bound variable" – see [`body_uses_bool_fn_at_symbolic_position`]).
-fn term_mentions_var(term: TermId, manager: &TermManager) -> bool {
-    let mut stack = vec![term];
-    let mut visited: FxHashSet<TermId> = FxHashSet::default();
-    while let Some(t) = stack.pop() {
-        if !visited.insert(t) || visited.len() > 20_000 {
-            return false;
-        }
-        let Some(node) = manager.get(t) else {
-            continue;
-        };
-        if matches!(node.kind, TermKind::Var(_)) {
-            return true;
-        }
-        let mut children: SmallVec<[TermId; 4]> = SmallVec::new();
-        push_children(&node.kind, &mut children);
-        stack.extend(children.iter().copied());
-    }
-    false
-}
-
 /// A value-sensitive signature of the completed model: every (term, value)
 /// pair and every function entry is hashed.  A length/count pair cannot see
 /// a value *flip* (a lemma committing `member(sk,b) = true` over the same
@@ -1889,12 +1817,6 @@ impl<'a> CompletionEval<'a> {
         let evidence = core::mem::take(&mut eval.commitments);
         let consulted = core::mem::take(&mut eval.else_consulted);
         (result, evidence, eval.free_choice, consulted)
-    }
-
-    /// The functions whose `else` default the recorded evaluation
-    /// consulted (see [`CompletionEval::else_consulted`]).
-    fn consulted_else_defaults(&self) -> Vec<Spur> {
-        self.else_consulted.iter().copied().collect()
     }
 
     /// Record a commitment: the ground atom `term` resolved to `value`.

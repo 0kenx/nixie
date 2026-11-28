@@ -18,7 +18,6 @@ use super::commands::RmOperand;
 use super::terms::Plan;
 use crate::ast::{RoundingMode, TermId, TermKind};
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortKind;
 use num_bigint::BigInt;

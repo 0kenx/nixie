@@ -2,7 +2,6 @@
 
 use crate::ast::{TermId, TermManager};
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// A goal represents a formula to be solved
@@ -253,5 +252,3 @@ pub trait Tactic: Send + Sync {
 // implementations (`tactic::ctx_simplify::StatelessCtxSolverSimplifyTactic`
 // is the live "ctx-solver-simplify" tactic).
 pub mod ctx_simplify;
-pub mod elim_unconstrained;
-pub mod split_clause;

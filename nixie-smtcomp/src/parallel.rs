@@ -525,7 +525,7 @@ mod tests {
             progress_count_clone.fetch_add(1, Ordering::Relaxed);
         });
 
-        let runner =
+        let _runner =
             ParallelRunner::new(ParallelConfig::new(Duration::from_secs(10)).with_num_threads(2));
         let config = ParallelConfig {
             progress_interval: 2,

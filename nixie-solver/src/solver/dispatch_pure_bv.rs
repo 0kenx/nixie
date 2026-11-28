@@ -44,7 +44,6 @@
 //!   dispatch has no LRAT chain for the main solver's clause numbering).
 
 use crate::SolverResult;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::Solver;
 use crate::solver::types::Model;

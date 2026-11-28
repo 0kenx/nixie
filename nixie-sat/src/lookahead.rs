@@ -23,7 +23,6 @@
 
 use crate::clause::ClauseDatabase;
 use crate::literal::{LBool, Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Look-ahead branching heuristic type

@@ -3,7 +3,6 @@
 //! it.
 
 use super::Solver;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::types::{Model, SolverResult};
 use nixie_core::ast::{TermId, TermKind, TermManager};

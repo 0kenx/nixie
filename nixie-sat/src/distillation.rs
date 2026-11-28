@@ -11,9 +11,11 @@
 //! - If we can derive C\{L} (clause without L), then L is redundant
 //! - Remove L from C
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::clause::{ClauseDatabase, ClauseId};
 use crate::literal::{LBool, Lit};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use crate::trail::Trail;
 use crate::watched::WatchLists;
@@ -32,18 +34,14 @@ pub struct DistillationStats {
 
 /// Clause distillation manager
 pub struct Distillation {
-    /// Maximum propagation depth
-    #[allow(dead_code)]
-    max_depth: u32,
     /// Statistics
     stats: DistillationStats,
 }
 
 impl Distillation {
     /// Create a new distillation manager
-    pub fn new(max_depth: u32) -> Self {
+    pub fn new(_max_depth: u32) -> Self {
         Self {
-            max_depth,
             stats: DistillationStats::default(),
         }
     }
@@ -57,7 +55,6 @@ impl Distillation {
     /// Try to distill a single clause
     ///
     /// Returns true if the clause was strengthened or deleted
-    #[allow(clippy::too_many_arguments)]
     pub fn distill_clause(
         &mut self,
         clause_id: ClauseId,
@@ -108,7 +105,6 @@ impl Distillation {
     }
 
     /// Try to remove a literal from a clause through limited propagation
-    #[allow(clippy::too_many_arguments)]
     fn try_remove_literal(
         &self,
         lit: Lit,
@@ -209,12 +205,6 @@ mod tests {
         let stats = distill.stats();
         assert_eq!(stats.clauses_distilled, 0);
         assert_eq!(stats.literals_removed, 0);
-    }
-
-    #[test]
-    fn test_distillation_creation() {
-        let distill = Distillation::new(5);
-        assert_eq!(distill.max_depth, 5);
     }
 
     #[test]

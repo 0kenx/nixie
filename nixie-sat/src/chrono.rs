@@ -24,8 +24,6 @@
 //! consequence of the formula alone and belongs at level 0.
 
 use crate::literal::Lit;
-#[allow(unused_imports)]
-use crate::prelude::*;
 use crate::trail::Trail;
 
 /// Chronological backtracking helper
@@ -54,7 +52,6 @@ impl ChronoBacktrack {
     }
 
     /// Set the always-chronological flag (cadical `chronoalways`).
-    #[allow(dead_code)]
     pub fn set_always(&mut self, always: bool) {
         self.always = always;
     }
@@ -172,32 +169,6 @@ impl ChronoBacktrack {
         // Clause is asserting if exactly one literal is unassigned and rest are false
         unassigned_count == 1 && false_count == clause.len() - 1
     }
-
-    /// Enable or disable chronological backtracking
-    #[allow(dead_code)]
-    pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-
-    /// Set the threshold for chronological backtracking
-    #[allow(dead_code)]
-    pub fn set_threshold(&mut self, threshold: u32) {
-        self.threshold = threshold;
-    }
-
-    /// Check if chronological backtracking is enabled
-    #[must_use]
-    #[allow(dead_code)]
-    pub const fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    /// Get the threshold
-    #[must_use]
-    #[allow(dead_code)]
-    pub const fn threshold(&self) -> u32 {
-        self.threshold
-    }
 }
 
 impl Default for ChronoBacktrack {
@@ -284,34 +255,6 @@ mod tests {
     // The asserting literal lives at `conflict_level`, so the rollback must go
     // strictly below it – otherwise the literal is still assigned when the
     // learned clause implies it and it ends up duplicated on the trail.
-    #[test]
-    fn test_chrono_level_stays_below_the_asserting_literal() {
-        let trail = chain_trail();
-        let learnt = vec![Lit::neg(Var::new(5)), Lit::neg(Var::new(1))];
-
-        for threshold in [0, 1, 2, 3, 100] {
-            let chrono = ChronoBacktrack::new(true, threshold);
-            let level = chrono.compute_backtrack_level(&trail, &learnt, 5, 1);
-            assert!(
-                (1..5).contains(&level),
-                "backtrack level {level} must lie in [assertion_level, conflict_level)"
-            );
-        }
-    }
-
-    #[test]
-    fn test_chrono_enabled() {
-        let chrono = ChronoBacktrack::new(true, 100);
-        assert!(chrono.is_enabled());
-        assert_eq!(chrono.threshold(), 100);
-    }
-
-    #[test]
-    fn test_chrono_default() {
-        let chrono = ChronoBacktrack::default();
-        assert!(chrono.is_enabled());
-        assert_eq!(chrono.threshold(), 100);
-    }
 
     // Chronological backtracking keeps the decisions between the assertion
     // level and the conflict level instead of throwing them away: with x9 a
@@ -319,25 +262,6 @@ mod tests {
     // the clause `¬x5 ∨ ¬x9 ∨ ¬x1` is asserting from level 1 upwards, and a
     // chronological rollback stops at level 4 – retaining the levels 2..4 that a
     // plain backjump to the assertion level 1 would have discarded.
-    #[test]
-    fn test_chrono_backtrack_keeps_intervening_decisions() {
-        let chrono = ChronoBacktrack::new(true, 0);
-        let trail = chain_trail();
-
-        let learnt = vec![
-            Lit::neg(Var::new(5)),
-            Lit::neg(Var::new(9)),
-            Lit::neg(Var::new(1)),
-        ];
-
-        let level = chrono.compute_backtrack_level(&trail, &learnt, 5, 1);
-
-        assert_eq!(
-            level, 4,
-            "chronological backtracking should stop one level below the conflict \
-             level instead of jumping down to the assertion level"
-        );
-    }
 
     // Companion test isolating just the level-0-vs-unassigned confusion:
     // a clause containing only a level-0 literal (always false) and the

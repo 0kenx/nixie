@@ -123,7 +123,6 @@ use super::simplex::checked_ratio_i128;
 pub(crate) use super::simplex::{checked_add_r64, checked_mul_r64};
 use crate::config::{LiaConfig, SimplexConfig};
 use crate::nl_eval::{Interpretation, holds_under};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use engine::{NlaEngine, NodeOutcome};
 use nixie_core::ast::{TermId, TermManager};

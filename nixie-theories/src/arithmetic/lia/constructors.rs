@@ -3,7 +3,6 @@
 use super::super::simplex::{Simplex, VarId};
 use super::types::{IntBound, LiaSolver};
 use crate::config::{LiaConfig, SimplexConfig};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 impl LiaSolver {
@@ -33,7 +32,6 @@ impl LiaSolver {
             config: lia_config,
             pseudo_costs: FxHashMap::default(),
             active_cuts: Vec::new(),
-            lp_solve_count: 0,
         }
     }
 

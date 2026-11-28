@@ -94,7 +94,10 @@ impl Solver {
                         // SAFETY: graph literals belong to this session's
                         // fixed domain. The immediately preceding read proves
                         // undefined; no callback/unassignment can intervene.
-                        #[allow(unsafe_code)]
+                        #[allow(
+                            unsafe_code,
+                            reason = "the SAFETY comment on the block states the invariant it upholds"
+                        )]
                         unsafe {
                             assign_undefined(values, &mut queue, implied, reason)
                         };

@@ -15,7 +15,6 @@ use num_bigint::BigInt;
 use num_traits::{Euclid, One, Zero};
 use smallvec::SmallVec;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::harvest::supported_children;
@@ -492,7 +491,6 @@ fn quant_enter(
 
 /// Advance one quantifier iteration: fold in the previous body verdict, then
 /// either bind the next domain element or publish the accumulated result.
-#[allow(clippy::too_many_arguments)]
 fn quant_iter(
     machine: &mut Machine,
     term: TermId,

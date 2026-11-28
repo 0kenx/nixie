@@ -4,7 +4,6 @@ use super::core::*;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
 use crate::prelude::Rc;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

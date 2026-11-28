@@ -4,11 +4,9 @@
 //! membership testing during SMT solving.
 
 use super::unicode::UnicodeCategory;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
-use smallvec::SmallVec;
 
 /// Regular expression operation kinds
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -847,177 +845,6 @@ fn derivative_of(root: Arc<Regex>, c: char) -> Arc<Regex> {
     carry.unwrap_or_else(Regex::none)
 }
 
-/// A regex derivative cache for efficient repeated derivative computation
-#[allow(dead_code)]
-#[derive(Debug, Default)]
-pub struct DerivativeCache {
-    /// Cache: (regex, char) -> derivative.
-    ///
-    /// Keyed by the actual `Regex` value (which derives `Eq`/`Hash`), not a
-    /// raw pre-computed `u64` hash: using a bare hash AS the map key means
-    /// any hash collision between two DIFFERENT regexes silently returns
-    /// the wrong cached derivative (no equality check ever happens, since
-    /// the original regex value isn't retained to check against). Keying
-    /// on the value itself lets `FxHashMap`'s normal collision handling
-    /// (hash bucket + `Eq` verification) do this correctly.
-    cache: FxHashMap<(Regex, char), Arc<Regex>>,
-}
-
-#[allow(dead_code)]
-impl DerivativeCache {
-    /// Create a new derivative cache
-    pub fn new() -> Self {
-        Self {
-            cache: FxHashMap::default(),
-        }
-    }
-
-    /// Get or compute derivative
-    pub fn derivative(&mut self, r: &Arc<Regex>, c: char) -> Arc<Regex> {
-        let key = ((**r).clone(), c);
-
-        if let Some(d) = self.cache.get(&key) {
-            return d.clone();
-        }
-
-        let d = r.derivative(c);
-        self.cache.insert(key, d.clone());
-        d
-    }
-
-    /// Clear the cache
-    pub fn clear(&mut self) {
-        self.cache.clear();
-    }
-}
-
-/// State in an automaton derived from a regex
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct AutomatonState {
-    /// The regex representing this state
-    pub regex: Arc<Regex>,
-    /// State ID
-    pub id: u32,
-    /// Whether this is an accepting state
-    pub accepting: bool,
-}
-
-/// A DFA built from a regex using derivative-based construction
-#[allow(dead_code)]
-#[derive(Debug)]
-pub struct RegexAutomaton {
-    /// All states
-    states: Vec<AutomatonState>,
-    /// Transition table: state_id -> [(char_range, target_state_id)]
-    transitions: Vec<SmallVec<[(char, char, u32); 8]>>,
-    /// Regex to state ID mapping.
-    ///
-    /// Keyed by the regex *value*, not by a bare `u64` hash: a bare hash as
-    /// the key has no equality check behind it, so two different regexes that
-    /// collide silently become the same DFA state and the automaton then
-    /// accepts the wrong language. (Same defect, same fix as
-    /// [`DerivativeCache`].) With the cached subtree hash on [`Regex`] this
-    /// costs no more than the hash-keyed version did.
-    regex_to_state: FxHashMap<Regex, u32>,
-    /// Initial state ID
-    initial: u32,
-    /// Derivative cache
-    cache: DerivativeCache,
-}
-
-#[allow(dead_code)]
-impl RegexAutomaton {
-    /// Build a DFA from a regex (lazy construction)
-    pub fn new(regex: Arc<Regex>) -> Self {
-        let initial_accepting = regex.is_nullable();
-
-        let mut regex_to_state = FxHashMap::default();
-        regex_to_state.insert((*regex).clone(), 0);
-
-        Self {
-            states: vec![AutomatonState {
-                regex,
-                id: 0,
-                accepting: initial_accepting,
-            }],
-            transitions: vec![SmallVec::new()],
-            regex_to_state,
-            initial: 0,
-            cache: DerivativeCache::new(),
-        }
-    }
-
-    /// Get or create state for a regex
-    fn get_or_create_state(&mut self, regex: Arc<Regex>) -> u32 {
-        if let Some(&id) = self.regex_to_state.get(&*regex) {
-            return id;
-        }
-
-        let id = self.states.len() as u32;
-        let accepting = regex.is_nullable();
-        let key = (*regex).clone();
-        self.states.push(AutomatonState {
-            regex,
-            id,
-            accepting,
-        });
-        self.transitions.push(SmallVec::new());
-        self.regex_to_state.insert(key, id);
-        id
-    }
-
-    /// Get transition for a character, computing derivatives lazily
-    pub fn transition(&mut self, state: u32, c: char) -> u32 {
-        // Check existing transitions
-        for &(lo, hi, target) in &self.transitions[state as usize] {
-            if c >= lo && c <= hi {
-                return target;
-            }
-        }
-
-        // Compute derivative
-        let regex = self.states[state as usize].regex.clone();
-        let derivative = self.cache.derivative(&regex, c);
-
-        if derivative.is_empty() {
-            // Create dead state if needed
-            let dead = self.get_or_create_state(Regex::none());
-            self.transitions[state as usize].push((c, c, dead));
-            return dead;
-        }
-
-        let target = self.get_or_create_state(derivative);
-        self.transitions[state as usize].push((c, c, target));
-        target
-    }
-
-    /// Check if a string is accepted
-    pub fn accepts(&mut self, s: &str) -> bool {
-        let mut current = self.initial;
-        for c in s.chars() {
-            current = self.transition(current, c);
-            // Early exit on dead state
-            if self.states[current as usize].regex.is_empty() {
-                return false;
-            }
-        }
-        self.states[current as usize].accepting
-    }
-
-    /// Check if a state is accepting
-    pub fn is_accepting(&self, state: u32) -> bool {
-        self.states.get(state as usize).is_some_and(|s| s.accepting)
-    }
-
-    /// Check if a state is dead (rejects all strings)
-    pub fn is_dead(&self, state: u32) -> bool {
-        self.states
-            .get(state as usize)
-            .is_none_or(|s| s.regex.is_empty())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1140,17 +967,6 @@ mod tests {
     }
 
     #[test]
-    fn test_automaton() {
-        let r = Regex::star(Regex::union(vec![Regex::char('a'), Regex::char('b')]));
-        let mut dfa = RegexAutomaton::new(r);
-        assert!(dfa.accepts(""));
-        assert!(dfa.accepts("a"));
-        assert!(dfa.accepts("ab"));
-        assert!(dfa.accepts("aabbab"));
-        assert!(!dfa.accepts("c"));
-    }
-
-    #[test]
     fn test_email_like_pattern() {
         // Simplified email pattern: \w+@\w+\.\w+
         let word_char = Regex::union(vec![
@@ -1179,36 +995,6 @@ mod tests {
     // silently share (and return each other's) cached derivative. This
     // constructs two structurally different regexes and confirms each
     // gets its own, independently-correct cached derivative.
-    #[test]
-    fn audit_derivative_cache_distinguishes_different_regexes() {
-        let mut cache = DerivativeCache::new();
-
-        let a = Regex::char('a');
-        let b = Regex::char('b');
-
-        let d_a = cache.derivative(&a, 'a');
-        let d_b = cache.derivative(&b, 'b');
-
-        // derivative of `a` w.r.t. 'a' is epsilon (nullable, matches "").
-        assert!(d_a.matches(""));
-        // derivative of `b` w.r.t. 'b' is ALSO epsilon -- but it must have
-        // been computed independently (from `b`, not misappropriated from
-        // the cached entry for `a`), and cross-checking against the wrong
-        // *source* regex is exactly the failure mode a hash collision (or
-        // a cache bug) would produce.
-        assert!(d_b.matches(""));
-
-        // A derivative that should NOT match must not do so because of a
-        // cache mix-up: derivative of `a` w.r.t. 'b' is the empty language.
-        let d_a_wrt_b = cache.derivative(&a, 'b');
-        assert!(!d_a_wrt_b.matches(""));
-        assert!(!d_a_wrt_b.matches("a"));
-
-        // Re-querying the same (regex, char) pair must return the SAME
-        // (cached) derivative rather than recomputing something different.
-        let d_a_again = cache.derivative(&a, 'a');
-        assert_eq!(*d_a_again, *d_a);
-    }
 
     // Audit regression (theories-string): `Regex::union`/`Regex::inter`
     // used to canonicalize operand order via

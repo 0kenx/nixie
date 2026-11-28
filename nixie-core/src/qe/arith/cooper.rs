@@ -25,7 +25,6 @@
 //! returning a wrong or unchanged result.
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -767,7 +766,6 @@ impl CooperEliminator {
     }
 
     /// Classify a comparison atom `lhs REL rhs` (with `REL = rel0`).
-    #[allow(clippy::too_many_arguments)]
     fn classify_cmp(
         &self,
         atom: TermId,

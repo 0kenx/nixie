@@ -8,9 +8,11 @@
 //! - "Chaff: Engineering an Efficient SAT Solver" (VSIDS)
 //! - "Glucose: Combining Fast Local Search and Heuristics"
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::clause::ClauseId;
 use crate::literal::Var;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 
 /// Statistics for activity management

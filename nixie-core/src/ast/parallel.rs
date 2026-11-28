@@ -7,8 +7,6 @@
 //! Reference: Rust's rayon library for data parallelism
 
 use crate::ast::TermId;
-#[allow(unused_imports)]
-use crate::prelude::*;
 use rayon::prelude::*;
 
 /// Threshold for parallelization (terms below this are processed sequentially)

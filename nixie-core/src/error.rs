@@ -1,6 +1,5 @@
 //! Error types for Nixie
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use thiserror::Error;
 

@@ -1,9 +1,11 @@
 //\! Presolve optimizations for LIA solver
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::super::simplex::{LinExpr, VarId};
 use super::helpers::gcd;
 use super::types::{IntBound, LiaSolver};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::error::Result;
 use num_rational::Rational64;
@@ -39,17 +41,6 @@ impl LiaSolver {
                         let ceil_val = current_val.ceil();
                         if ceil_val > Rational64::from_integer(*lb) {
                             // Could tighten the lower bound
-                            // (In production, would update bounds here)
-                        }
-                    }
-                }
-                IntBound::Upper(ub) => {
-                    // Integer variables have integer upper bounds
-                    if !current_val.is_integer() && current_val < Rational64::from_integer(*ub) {
-                        // The integer value must be at most floor(current_val)
-                        let floor_val = current_val.floor();
-                        if floor_val < Rational64::from_integer(*ub) {
-                            // Could tighten the upper bound
                             // (In production, would update bounds here)
                         }
                     }
@@ -138,7 +129,6 @@ impl LiaSolver {
     ///
     /// For example, if we have "2x + 3y <= 10" and "x" only appears here,
     /// we can derive bounds on x and potentially eliminate it.
-    #[allow(dead_code)]
     pub fn eliminate_singleton_var(&mut self, _var: VarId) -> bool {
         // Placeholder for singleton variable elimination
         // In a full implementation:

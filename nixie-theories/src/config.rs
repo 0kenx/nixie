@@ -4,8 +4,6 @@
 //! resource limits, algorithmic choices, and optimization strategies
 //! across all theory solvers.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 #[cfg(feature = "std")]
 use core::time::Duration;
 

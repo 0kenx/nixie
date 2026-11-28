@@ -9,7 +9,6 @@
 
 use crate::clause::ClauseId;
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// GF(2) row representation using bit vectors for efficient XOR operations

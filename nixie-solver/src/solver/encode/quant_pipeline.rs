@@ -5,7 +5,6 @@
 //! list. A worklist handles newly closed nested binders without native recursion.
 
 use super::{Solver, binder_row, finite_expand, quant_guard};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::trail::TrailOp;
 use nixie_core::ast::{TermId, TermKind, TermManager};

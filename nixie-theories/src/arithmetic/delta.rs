@@ -9,7 +9,6 @@
 //! - `x < c` becomes `x <= c - δ` (represented as (c, -1))
 //! - `x > c` becomes `x >= c + δ` (represented as (c, 1))
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use core::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};

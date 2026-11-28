@@ -10,7 +10,6 @@
 //! 5. Reassembles the result as a conjunction of normalized atoms.
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

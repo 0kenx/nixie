@@ -2,8 +2,10 @@
 //!
 //! Implements maximize and minimize operations for LRA using the Simplex tableau.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::simplex::{LinExpr, Simplex, SimplexOptStatus, VarId};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::error::Result;
 use num_rational::Rational64;

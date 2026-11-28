@@ -12,7 +12,6 @@
 
 use super::super::term::{TermId, TermKind};
 use super::TermManager;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// `ite` nodes one lift may rebuild (and the bound on the product of the two

@@ -61,7 +61,6 @@
 //! `theory_array_base.cpp` (`mk_interface_eqs`, `new_diseq_eh`,
 //! `set_prop_upward`).
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::SortKind;
 use nixie_core::ast::{TermId, TermKind, TermManager, get_children};
@@ -1788,7 +1787,6 @@ struct ReadCongruence<'a> {
 /// arrays need not be eagerly unfolded (the clause decides them), which is the
 /// lever that makes a depth-60 `storecomm` chain one flat clause instead of a
 /// 60-deep unfolding.
-#[allow(clippy::too_many_arguments)]
 fn build_extensionality_and_congruence(
     manager: &mut TermManager,
     collected: &ArrayStructure,

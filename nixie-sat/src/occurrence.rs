@@ -11,9 +11,11 @@
 //! - "Effective Preprocessing in SAT Through Variable and Clause Elimination"
 //! - "Bounded Variable Elimination in Simple Sat Solvers"
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::clause::ClauseId;
 use crate::literal::Lit;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

@@ -3,15 +3,11 @@
 //! This module provides data structures and algorithms for resolution-based
 //! SAT proofs, including binary resolution, unit propagation, and clause learning.
 
-use std::collections::HashMap;
 use std::fmt;
 
 /// A literal in a SAT clause (positive or negative variable).
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Literal(pub i32);
-
-#[allow(dead_code)]
 impl Literal {
     /// Create a positive literal.
     #[must_use]
@@ -51,14 +47,11 @@ impl fmt::Display for Literal {
 }
 
 /// A clause (disjunction of literals).
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Clause {
     /// Literals in the clause.
     pub literals: Vec<Literal>,
 }
-
-#[allow(dead_code)]
 impl Clause {
     /// Create a new clause.
     #[must_use]
@@ -72,12 +65,6 @@ impl Clause {
         Self {
             literals: Vec::new(),
         }
-    }
-
-    /// Check if the clause is empty (contradiction).
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.literals.is_empty()
     }
 
     /// Check if the clause is a unit clause (single literal).
@@ -116,224 +103,6 @@ impl fmt::Display for Clause {
     }
 }
 
-/// Resolution proof step ID.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ResolutionStepId(pub u32);
-
-impl fmt::Display for ResolutionStepId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "r{}", self.0)
-    }
-}
-
-/// A resolution proof step.
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct ResolutionStep {
-    /// Step identifier.
-    pub id: ResolutionStepId,
-    /// The clause derived by this step.
-    pub clause: Clause,
-    /// Rule used.
-    pub rule: ResolutionRule,
-    /// Premise step IDs.
-    pub premises: Vec<ResolutionStepId>,
-    /// Pivot literal (for resolution).
-    pub pivot: Option<Literal>,
-}
-
-/// Resolution proof rules.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResolutionRule {
-    /// Input clause (axiom).
-    Input,
-    /// Binary resolution.
-    Resolution,
-    /// Unit propagation (special case of resolution).
-    UnitPropagation,
-    /// Clause learning (from conflict).
-    Learn,
-}
-
-impl fmt::Display for ResolutionRule {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Input => write!(f, "input"),
-            Self::Resolution => write!(f, "resolution"),
-            Self::UnitPropagation => write!(f, "unit_prop"),
-            Self::Learn => write!(f, "learn"),
-        }
-    }
-}
-
-/// A resolution proof.
-#[allow(dead_code)]
-#[derive(Debug, Default)]
-pub struct ResolutionProof {
-    /// All steps in the proof.
-    steps: Vec<ResolutionStep>,
-    /// Next available step ID.
-    next_id: u32,
-    /// Mapping from clauses to step IDs (for deduplication).
-    clause_map: HashMap<Clause, ResolutionStepId>,
-}
-
-#[allow(dead_code)]
-impl ResolutionProof {
-    /// Create a new empty resolution proof.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            steps: Vec::new(),
-            next_id: 0,
-            clause_map: HashMap::new(),
-        }
-    }
-
-    /// Add an input clause.
-    pub fn add_input(&mut self, clause: Clause) -> ResolutionStepId {
-        if let Some(&id) = self.clause_map.get(&clause) {
-            return id;
-        }
-
-        let id = ResolutionStepId(self.next_id);
-        self.next_id += 1;
-
-        self.steps.push(ResolutionStep {
-            id,
-            clause: clause.clone(),
-            rule: ResolutionRule::Input,
-            premises: Vec::new(),
-            pivot: None,
-        });
-
-        self.clause_map.insert(clause, id);
-        id
-    }
-
-    /// Add a resolution step.
-    ///
-    /// Resolves two clauses on a pivot literal.
-    pub fn resolve(
-        &mut self,
-        c1: ResolutionStepId,
-        c2: ResolutionStepId,
-        pivot: Literal,
-    ) -> Result<ResolutionStepId, String> {
-        let clause1 = self.get_clause(c1).ok_or("Invalid premise 1")?;
-        let clause2 = self.get_clause(c2).ok_or("Invalid premise 2")?;
-
-        // Check that c1 contains pivot and c2 contains ~pivot
-        if !clause1.contains(pivot) {
-            return Err(format!("Clause {} does not contain pivot {}", c1, pivot));
-        }
-        if !clause2.contains(pivot.negate()) {
-            return Err(format!(
-                "Clause {} does not contain negated pivot {}",
-                c2,
-                pivot.negate()
-            ));
-        }
-
-        // Compute resolvent: (c1 \ {pivot}) ∪ (c2 \ {~pivot}).
-        //
-        // Only the pivot pair (pivot / ~pivot) is removed here. If the
-        // resulting clause happens to contain some *other* complementary
-        // pair (e.g. resolving on `a` between {a, b} and {~a, ~b}), the
-        // resolvent {b, ~b} is a tautology, not the empty clause: it must
-        // be kept as-is. Silently deleting non-pivot complementary
-        // literals would fabricate a stronger (spuriously empty) clause
-        // than the premises actually justify – see PF-03. Non-pivot
-        // literals are still deduplicated when they are exact repeats.
-        let mut resolvent_lits: Vec<Literal> = Vec::new();
-
-        for &lit in &clause1.literals {
-            if lit != pivot && !resolvent_lits.contains(&lit) {
-                resolvent_lits.push(lit);
-            }
-        }
-
-        for &lit in &clause2.literals {
-            if lit != pivot.negate() && !resolvent_lits.contains(&lit) {
-                resolvent_lits.push(lit);
-            }
-        }
-
-        let resolvent = Clause::new(resolvent_lits);
-
-        // Check if we already have this clause
-        if let Some(&id) = self.clause_map.get(&resolvent) {
-            return Ok(id);
-        }
-
-        let id = ResolutionStepId(self.next_id);
-        self.next_id += 1;
-
-        self.steps.push(ResolutionStep {
-            id,
-            clause: resolvent.clone(),
-            rule: ResolutionRule::Resolution,
-            premises: vec![c1, c2],
-            pivot: Some(pivot),
-        });
-
-        self.clause_map.insert(resolvent, id);
-        Ok(id)
-    }
-
-    /// Add a unit propagation step.
-    pub fn unit_propagate(
-        &mut self,
-        unit_clause: ResolutionStepId,
-        clause: ResolutionStepId,
-    ) -> Result<ResolutionStepId, String> {
-        let unit = self.get_clause(unit_clause).ok_or("Invalid unit clause")?;
-
-        let Some(pivot) = unit.unit_literal() else {
-            return Err("First premise must be a unit clause".to_string());
-        };
-        self.resolve(unit_clause, clause, pivot)
-    }
-
-    /// Get a clause by step ID.
-    #[must_use]
-    pub fn get_clause(&self, id: ResolutionStepId) -> Option<&Clause> {
-        self.steps.get(id.0 as usize).map(|step| &step.clause)
-    }
-
-    /// Get a step by ID.
-    #[must_use]
-    pub fn get_step(&self, id: ResolutionStepId) -> Option<&ResolutionStep> {
-        self.steps.get(id.0 as usize)
-    }
-
-    /// Get all steps.
-    #[must_use]
-    pub fn steps(&self) -> &[ResolutionStep] {
-        &self.steps
-    }
-
-    /// Get the number of steps.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.steps.len()
-    }
-
-    /// Check if the proof is empty.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.steps.is_empty()
-    }
-
-    /// Check if the proof derives the empty clause (proves UNSAT).
-    #[must_use]
-    pub fn derives_empty_clause(&self) -> bool {
-        self.steps.iter().any(|step| step.clause.is_empty())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,164 +129,10 @@ mod tests {
     }
 
     #[test]
-    fn test_clause_creation() {
-        let clause = Clause::new(vec![Literal::pos(1), Literal::neg(2)]);
-        assert_eq!(clause.literals.len(), 2);
-        assert!(!clause.is_empty());
-        assert!(!clause.is_unit());
-    }
-
-    #[test]
-    fn test_empty_clause() {
-        let clause = Clause::empty();
-        assert!(clause.is_empty());
-        assert!(!clause.is_unit());
-    }
-
-    #[test]
     fn test_unit_clause() {
         let clause = Clause::new(vec![Literal::pos(1)]);
         assert!(clause.is_unit());
         assert_eq!(clause.unit_literal(), Some(Literal::pos(1)));
-    }
-
-    #[test]
-    fn test_resolution_proof_input() {
-        let mut proof = ResolutionProof::new();
-        let clause = Clause::new(vec![Literal::pos(1), Literal::neg(2)]);
-        let id = proof.add_input(clause.clone());
-
-        assert_eq!(proof.len(), 1);
-        assert_eq!(proof.get_clause(id), Some(&clause));
-    }
-
-    #[test]
-    fn test_resolution_simple() {
-        let mut proof = ResolutionProof::new();
-
-        // Add clauses: (x ∨ y) and (~x ∨ z)
-        let c1 = proof.add_input(Clause::new(vec![Literal::pos(1), Literal::pos(2)]));
-        let c2 = proof.add_input(Clause::new(vec![Literal::neg(1), Literal::pos(3)]));
-
-        // Resolve on x
-        let result = proof.resolve(c1, c2, Literal::pos(1));
-        assert!(result.is_ok());
-
-        let resolvent_id = result.expect("test operation should succeed");
-        let resolvent = proof
-            .get_clause(resolvent_id)
-            .expect("test operation should succeed");
-
-        // Should get (y ∨ z)
-        assert_eq!(resolvent.literals.len(), 2);
-        assert!(resolvent.contains(Literal::pos(2)));
-        assert!(resolvent.contains(Literal::pos(3)));
-    }
-
-    #[test]
-    fn test_resolution_to_empty() {
-        let mut proof = ResolutionProof::new();
-
-        // Add clauses: x and ~x
-        let c1 = proof.add_input(Clause::new(vec![Literal::pos(1)]));
-        let c2 = proof.add_input(Clause::new(vec![Literal::neg(1)]));
-
-        // Resolve to get empty clause
-        let result = proof.resolve(c1, c2, Literal::pos(1));
-        assert!(result.is_ok());
-
-        let empty_id = result.expect("test operation should succeed");
-        let empty = proof
-            .get_clause(empty_id)
-            .expect("test operation should succeed");
-
-        assert!(empty.is_empty());
-        assert!(proof.derives_empty_clause());
-    }
-
-    #[test]
-    fn test_unit_propagation() {
-        let mut proof = ResolutionProof::new();
-
-        // Unit clause: x
-        let unit = proof.add_input(Clause::new(vec![Literal::pos(1)]));
-        // Clause: (~x ∨ y)
-        let clause = proof.add_input(Clause::new(vec![Literal::neg(1), Literal::pos(2)]));
-
-        // Unit propagate
-        let result = proof.unit_propagate(unit, clause);
-        assert!(result.is_ok());
-
-        let derived = result.expect("test operation should succeed");
-        let derived_clause = proof
-            .get_clause(derived)
-            .expect("test operation should succeed");
-
-        // Should derive y
-        assert!(derived_clause.is_unit());
-        assert_eq!(derived_clause.unit_literal(), Some(Literal::pos(2)));
-    }
-
-    #[test]
-    fn test_resolution_ab_notac_yields_b_or_c() {
-        let mut proof = ResolutionProof::new();
-
-        // (a ∨ b)
-        let c1 = proof.add_input(Clause::new(vec![Literal::pos(1), Literal::pos(2)]));
-        // (~a ∨ c)
-        let c2 = proof.add_input(Clause::new(vec![Literal::neg(1), Literal::pos(3)]));
-
-        let resolvent_id = proof
-            .resolve(c1, c2, Literal::pos(1))
-            .expect("resolution on pivot a should succeed");
-        let resolvent = proof
-            .get_clause(resolvent_id)
-            .expect("resolvent clause should exist");
-
-        // Should be exactly (b ∨ c), nothing more, nothing less.
-        assert_eq!(resolvent.literals.len(), 2);
-        assert!(resolvent.contains(Literal::pos(2)));
-        assert!(resolvent.contains(Literal::pos(3)));
-        assert!(!resolvent.is_empty());
-    }
-
-    #[test]
-    fn test_resolution_keeps_non_pivot_tautology() {
-        // PF-03 regression: resolving {a, b} with {~a, ~b} on pivot `a`
-        // must NOT drop the non-pivot complementary pair (b, ~b). The
-        // premises (a ∨ b) ∧ (~a ∨ ~b) are satisfiable (e.g. a=true,
-        // b=false), so the resolvent must not be the empty clause.
-        let mut proof = ResolutionProof::new();
-
-        let c1 = proof.add_input(Clause::new(vec![Literal::pos(1), Literal::pos(2)]));
-        let c2 = proof.add_input(Clause::new(vec![Literal::neg(1), Literal::neg(2)]));
-
-        let resolvent_id = proof
-            .resolve(c1, c2, Literal::pos(1))
-            .expect("resolution on pivot a should succeed");
-        let resolvent = proof
-            .get_clause(resolvent_id)
-            .expect("resolvent clause should exist");
-
-        // The resolvent must be the tautology (b ∨ ~b), not the empty
-        // clause; a solver must never report UNSAT here.
-        assert!(!resolvent.is_empty());
-        assert_eq!(resolvent.literals.len(), 2);
-        assert!(resolvent.contains(Literal::pos(2)));
-        assert!(resolvent.contains(Literal::neg(2)));
-        assert!(!proof.derives_empty_clause());
-    }
-
-    #[test]
-    fn test_resolution_invalid_pivot() {
-        let mut proof = ResolutionProof::new();
-
-        let c1 = proof.add_input(Clause::new(vec![Literal::pos(1), Literal::pos(2)]));
-        let c2 = proof.add_input(Clause::new(vec![Literal::pos(3), Literal::pos(4)]));
-
-        // Try to resolve on literal not in clauses
-        let result = proof.resolve(c1, c2, Literal::pos(5));
-        assert!(result.is_err());
     }
 
     // Property-based tests
@@ -542,9 +157,6 @@ mod tests {
         }
 
         // Strategy for generating clauses
-        fn clause() -> impl Strategy<Value = Clause> {
-            prop::collection::vec(literal(), 0..6).prop_map(Clause::new)
-        }
 
         proptest! {
             /// Negating a literal twice gives the original
@@ -574,22 +186,6 @@ mod tests {
                 prop_assert_ne!(pos.is_positive(), neg.is_positive());
             }
 
-            /// Adding input always increases proof size
-            #[test]
-            fn prop_add_input_increases_size(c in clause()) {
-                let mut proof = ResolutionProof::new();
-                let initial_len = proof.len();
-                proof.add_input(c);
-                prop_assert!(proof.len() > initial_len);
-            }
-
-            /// Empty clause check is consistent
-            #[test]
-            fn prop_empty_clause_check(literals in prop::collection::vec(literal(), 0..5)) {
-                let clause = Clause::new(literals.clone());
-                prop_assert_eq!(clause.is_empty(), literals.is_empty());
-            }
-
             /// Unit clause has exactly one literal
             #[test]
             fn prop_unit_clause_one_literal(lit in literal()) {
@@ -614,57 +210,6 @@ mod tests {
                     // Just check that the clause contains the literal
                     let _ = clause.contains(*lit);
                 }
-            }
-
-            /// Resolution with invalid pivot fails
-            #[test]
-            fn prop_resolution_invalid_pivot(
-                c1 in clause(),
-                c2 in clause(),
-                pivot_var in var_id()
-            ) {
-                let mut proof = ResolutionProof::new();
-                let id1 = proof.add_input(c1.clone());
-                let id2 = proof.add_input(c2.clone());
-
-                let pivot = Literal::pos(pivot_var);
-
-                // If pivot is not in both clauses with opposite signs, resolution should fail
-                let has_pos = c1.contains(pivot) && c2.contains(pivot.negate());
-                let has_neg = c1.contains(pivot.negate()) && c2.contains(pivot);
-
-                if !has_pos && !has_neg {
-                    let result = proof.resolve(id1, id2, pivot);
-                    // Either succeeds (if clauses happen to have the right literals) or fails
-                    // We just verify it doesn't panic
-                    let _ = result;
-                }
-            }
-
-            /// Resolving unit clauses reduces literal count
-            #[test]
-            fn prop_unit_resolution_reduces(var in var_id()) {
-                let mut proof = ResolutionProof::new();
-                let c1 = proof.add_input(Clause::new(vec![Literal::pos(var)]));
-                let c2 = proof.add_input(Clause::new(vec![Literal::neg(var)]));
-
-                let result = proof.resolve(c1, c2, Literal::pos(var));
-                if let Ok(resolvent_id) = result {
-                    let resolvent = proof.get_clause(resolvent_id).expect("test operation should succeed");
-                    prop_assert!(resolvent.is_empty());
-                }
-            }
-
-            /// Adding same clause multiple times may deduplicate
-            #[test]
-            fn prop_duplicate_clauses_dedup(c in clause()) {
-                let mut proof = ResolutionProof::new();
-                proof.add_input(c.clone());
-                let len1 = proof.len();
-                proof.add_input(c);
-                let len2 = proof.len();
-                // Due to deduplication, second add might not increase size
-                prop_assert!(len2 >= len1);
             }
 
             /// Clause with complementary literals (tautology)

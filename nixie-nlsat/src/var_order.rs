@@ -353,13 +353,6 @@ impl OrderingAnalyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use num_bigint::BigInt;
-    use num_rational::BigRational;
-
-    #[allow(dead_code)]
-    fn rat(n: i64) -> BigRational {
-        BigRational::from_integer(BigInt::from(n))
-    }
 
     #[test]
     fn test_static_ordering() {

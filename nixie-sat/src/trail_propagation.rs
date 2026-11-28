@@ -1,7 +1,9 @@
 //! A fixed-domain propagation session. Truth bytes and assignment-only state
 //! have disjoint borrows, so a watch scan need not retain queue/metadata bases.
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::{ClauseId, LBool, Lit, Reason, Trail, VarInfo};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 
 pub(crate) struct PropagationTrail<'a> {
@@ -44,7 +46,10 @@ impl Trail {
 
 /// The same valid solver-literal domain contract as Trail::lit_val_hot.
 #[inline]
-#[allow(unsafe_code)]
+#[allow(
+    unsafe_code,
+    reason = "the SAFETY comment on the block states the invariant it upholds"
+)]
 pub(crate) fn propagation_value(values: &[i8], lit: Lit) -> i8 {
     debug_assert!(lit.index() < values.len());
     // SAFETY: Solver grows both truth signs before constructing any watch,
@@ -62,7 +67,10 @@ pub(crate) fn prefetch_watch_payload<T>(slice: &[T]) {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        #[allow(unsafe_code)]
+        #[allow(
+            unsafe_code,
+            reason = "the SAFETY comment on the block states the invariant it upholds"
+        )]
         unsafe {
             core::arch::x86_64::_mm_prefetch(
                 slice.as_ptr().cast::<i8>(),
@@ -79,7 +87,10 @@ pub(crate) fn prefetch_watch_payload<T>(slice: &[T]) {
 /// lit must be in-domain and currently undefined. No variable may be unassigned
 /// during the session; thus the reserved additional capacity bounds appends.
 #[inline]
-#[allow(unsafe_code)]
+#[allow(
+    unsafe_code,
+    reason = "the SAFETY comment on the block states the invariant it upholds"
+)]
 pub(crate) unsafe fn assign_undefined(
     values: &mut [i8],
     queue: &mut PropagationQueue<'_>,
@@ -103,7 +114,10 @@ pub(crate) unsafe fn assign_undefined(
 
 impl PropagationQueue<'_> {
     #[inline]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     pub(crate) fn next(&mut self) -> Option<Lit> {
         if self.head >= self.initialized {
             return None;
@@ -127,7 +141,10 @@ impl PropagationQueue<'_> {
     // Assignment-only state stays behind this leaf rather than competing
     // with the arena/value bases in every blocker and tail-literal visit.
     #[inline(never)]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     unsafe fn append(&mut self, lit: Lit, reason: ClauseId) {
         let idx = lit.var().index();
         debug_assert!(idx < self.info.len());
@@ -155,7 +172,10 @@ impl PropagationQueue<'_> {
 
 impl Drop for PropagationQueue<'_> {
     #[inline]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     fn drop(&mut self) {
         // SAFETY: every slot below initialized has been initialized, and no
         // slot exceeds the reserved allocation. Lit is Copy with no destructor.
@@ -170,7 +190,10 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     fn session_queue_matches_scalar_with_duplicates_requeue_and_reborrow() {
         for n in [0, 1, 5, 65] {
             let mut trail = Trail::new(n);
@@ -216,7 +239,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     fn session_queue_unwind_publishes_initialized_prefix_and_head() {
         let mut trail = Trail::new(3);
         let mut scalar = Trail::new(3);

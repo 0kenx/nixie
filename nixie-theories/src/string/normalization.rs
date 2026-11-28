@@ -16,7 +16,6 @@
 //! (assert (= (str.norm nfc s1) s2))
 //! ```
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_core::error::{NixieError, Result};
@@ -186,9 +185,6 @@ pub struct UnicodeNormalizer {
     decompositions: FxHashMap<char, Decomposition>,
     /// Composition mappings (for NFC/NFKC)
     compositions: FxHashMap<(char, char), char>,
-    /// Composition exclusions
-    #[allow(dead_code)]
-    excluded: FxHashMap<char, bool>,
 }
 
 impl UnicodeNormalizer {
@@ -197,7 +193,6 @@ impl UnicodeNormalizer {
         let mut normalizer = Self {
             decompositions: FxHashMap::default(),
             compositions: FxHashMap::default(),
-            excluded: FxHashMap::default(),
         };
         normalizer.init_mappings();
         normalizer

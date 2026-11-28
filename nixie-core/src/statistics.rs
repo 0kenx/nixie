@@ -3,7 +3,6 @@
 //! This module provides structures for collecting and reporting
 //! various solver statistics like decisions, propagations, conflicts, etc.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_time::{Duration, Instant};
 

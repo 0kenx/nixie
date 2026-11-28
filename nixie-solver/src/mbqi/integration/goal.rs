@@ -2,7 +2,9 @@
 //! an array index position's relevant set (`#P2b-60`; see
 //! `mbqi::sat_certify::unnamed_region`).
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 

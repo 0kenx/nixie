@@ -9,7 +9,6 @@
 //! This is particularly important for SMT solvers where the same sub-terms
 //! appear many times across different constraints.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::hash::Hash;
 use nixie_core::ast::TermId;

@@ -4,8 +4,6 @@
 //! [`super`] for the module layout. Pure code motion.
 
 use crate::ast::{TermId, TermManager};
-#[allow(unused_imports)]
-use crate::prelude::*;
 
 use crate::tactic::Goal;
 

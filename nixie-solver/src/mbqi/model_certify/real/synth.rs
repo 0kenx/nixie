@@ -22,7 +22,6 @@ use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
 use num_traits::Zero;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::super::value::{CertValue, literal_value, rational_literal};

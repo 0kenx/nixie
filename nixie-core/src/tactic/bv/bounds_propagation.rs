@@ -5,7 +5,6 @@
 //! unsigned intervals `[lo, hi]` ⊆ `[0, 2^width - 1]`.
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, Zero};

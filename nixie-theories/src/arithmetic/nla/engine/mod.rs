@@ -62,7 +62,6 @@ use super::lemmas::{self, Box2, Lemma, LemmaScope};
 use super::linearize::{LinAtom, LinAtomKind, Linearization, Monic};
 use super::monomial_bounds::{self, Interval, PropOutcome};
 use super::{NlaConfig, checked_add_r64, checked_mul_r64, checked_recip_r64};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::Rational64;

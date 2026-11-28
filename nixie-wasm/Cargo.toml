@@ -81,5 +81,5 @@ harness = false
 name = "bundle_size"
 harness = false
 
-[lints.clippy]
-unwrap_used = "deny"
+[lints]
+workspace = true

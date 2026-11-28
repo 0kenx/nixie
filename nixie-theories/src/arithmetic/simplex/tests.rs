@@ -1,8 +1,6 @@
 //! Auto-generated test module (consolidated from inline `#[cfg(test)] mod` blocks)
 
 use crate::arithmetic::delta::DeltaRational;
-#[allow(unused_imports)]
-use crate::prelude::*;
 use num_rational::Rational64;
 
 use super::*;

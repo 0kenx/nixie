@@ -17,7 +17,6 @@
 
 use super::TermManager;
 use crate::ast::term::{TermId, TermKind};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use smallvec::SmallVec;

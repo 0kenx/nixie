@@ -7,3 +7,14 @@ allow-expect-in-tests = true
 # `std::time::Instant` (a re-export, by design), so the lint flags every
 # legitimate `nixie_time::Instant::now()` as well. The gate is a path grep
 # instead: `just clock-gate`, run by `just lint` and `just verify`.
+
+# The panic policy (issue #58). `unwrap_used` is denied in every crate
+# (`[workspace.lints.clippy]`); `expect_used` and `panic` are `warn`, so each
+# `.expect("…")` / `panic!("…")` in the library crates is visible on every
+# `just lint` run and carries a message naming the invariant that failed. An
+# intentional one is marked in place and reviewed once:
+#
+#     #[expect(clippy::expect_used, reason = "the parser guaranteed a sorted map")]
+#
+# `allow-unwrap-in-tests` / `allow-expect-in-tests` at the top of this file
+# keep test code out of both counts.

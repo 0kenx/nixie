@@ -25,7 +25,6 @@
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::tactic::{Goal, Tactic, TacticResult};
 use num_bigint::BigInt;
@@ -100,10 +99,6 @@ enum CardExtractData {
     Gt(TermId, TermId),
     Eq(TermId, TermId),
     And(Vec<TermId>),
-    #[allow(dead_code)]
-    Or(Vec<TermId>),
-    #[allow(dead_code)]
-    Not(TermId),
     Other,
 }
 
@@ -688,35 +683,21 @@ impl<'a> Lia2CardTactic<'a> {
 
         sum
     }
-
-    /// Create an auxiliary boolean variable
-    #[allow(dead_code)]
-    fn mk_aux_var(&mut self) -> TermId {
-        let bool_sort = self.manager.sorts.bool_sort;
-        let name = crate::reserved::reserved_name("cardaux", &self.aux_var_counter.to_string());
-        self.aux_var_counter += 1;
-        self.manager.mk_var(&name, bool_sort)
-    }
 }
 
 /// Stateless wrapper for tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessLia2CardTactic {
-    #[allow(dead_code)]
-    config: Lia2CardConfig,
-}
+pub struct StatelessLia2CardTactic {}
 
 impl StatelessLia2CardTactic {
     /// Create a new stateless wrapper
     pub fn new() -> Self {
-        Self {
-            config: Lia2CardConfig::default(),
-        }
+        Self {}
     }
 
     /// Create with custom configuration
-    pub fn with_config(config: Lia2CardConfig) -> Self {
-        Self { config }
+    pub fn with_config(_config: Lia2CardConfig) -> Self {
+        Self {}
     }
 }
 

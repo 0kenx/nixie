@@ -132,9 +132,6 @@ pub enum TemplateStructure {
 pub struct HypothesisGenerator {
     /// Templates to try
     templates: Vec<HypothesisTemplate>,
-    /// Maximum number of hypotheses to generate
-    #[allow(dead_code)]
-    max_hypotheses: usize,
 }
 
 impl HypothesisGenerator {
@@ -142,7 +139,6 @@ impl HypothesisGenerator {
     pub fn new() -> Self {
         Self {
             templates: Vec::new(),
-            max_hypotheses: 100,
         }
     }
 
@@ -345,7 +341,6 @@ impl Default for HypothesisGenerator {
 }
 
 /// Abductive solver combining PDR with abduction
-#[allow(dead_code)]
 pub struct AbductiveSolver<'a> {
     /// Term manager
     terms: &'a mut TermManager,
@@ -465,10 +460,9 @@ impl PreconditionSynthesizer {
 /// Invariant synthesizer
 ///
 /// Synthesizes loop invariants using abductive reasoning.
-#[allow(dead_code)]
 pub struct InvariantSynthesizer {
     /// Template generator
-    generator: HypothesisGenerator,
+
     /// Positive examples (states that should be in invariant)
     positive_examples: HashSet<TermId>,
     /// Negative examples (states that should not be in invariant)
@@ -479,7 +473,6 @@ impl InvariantSynthesizer {
     /// Create a new invariant synthesizer
     pub fn new() -> Self {
         Self {
-            generator: HypothesisGenerator::new(),
             positive_examples: HashSet::new(),
             negative_examples: HashSet::new(),
         }
@@ -563,13 +556,6 @@ mod tests {
         assert_eq!(hyp.formula, TermId(1));
         assert_eq!(hyp.score, 0.9);
         assert_eq!(hyp.origin, HypothesisOrigin::TemplateInstantiation);
-    }
-
-    #[test]
-    fn test_hypothesis_generator() {
-        let generator = HypothesisGenerator::new();
-        assert_eq!(generator.templates.len(), 0);
-        assert_eq!(generator.max_hypotheses, 100);
     }
 
     #[test]

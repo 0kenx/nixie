@@ -22,7 +22,6 @@
 //! let result = solver.check();
 //! ```
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// A literal identifier (variable with polarity)

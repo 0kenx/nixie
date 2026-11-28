@@ -6,7 +6,6 @@
 //! queried.
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Evaluation state for a lazily evaluated term

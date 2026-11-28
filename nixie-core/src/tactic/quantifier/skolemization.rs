@@ -6,7 +6,6 @@
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use smallvec::SmallVec;
@@ -354,7 +353,6 @@ impl<'a> SkolemizationTactic<'a> {
 
     /// Handle an effectively-universal quantifier: keep the binder, add its
     /// variables to the governing set, and queue the body.
-    #[allow(clippy::too_many_arguments)]
     fn push_universal(
         frames: &mut Vec<SkFrame>,
         term_id: TermId,

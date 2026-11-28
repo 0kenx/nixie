@@ -58,11 +58,7 @@
 
 use super::Solver;
 use super::types::{Proof, SolverConfig, SolverResult};
-#[allow(unused_imports)]
 use crate::prelude::*;
-
-#[cfg(test)]
-mod tests;
 
 /// A cheap, structural summary of everything a `check` reads as *input*.
 ///

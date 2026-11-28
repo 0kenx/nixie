@@ -23,7 +23,6 @@ mod apply;
 use crate::ast::{TermId, TermManager};
 use crate::error::Result;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 

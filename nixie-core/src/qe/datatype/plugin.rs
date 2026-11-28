@@ -25,7 +25,6 @@
 
 use crate::Sort;
 use crate::ast::{TermId, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 

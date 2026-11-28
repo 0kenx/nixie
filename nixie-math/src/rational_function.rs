@@ -9,8 +9,10 @@
 //! - Control theory and signal processing
 //! - Approximation theory
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::polynomial::{Polynomial, Var};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use core::ops::{Add, Div, Mul, Neg, Sub};
 use num_rational::BigRational;

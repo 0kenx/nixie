@@ -66,7 +66,6 @@
 /// Literal encoding: `2*idx + sign`, `u32::MAX` = invalid.
 pub(crate) const INVALID: u32 = u32::MAX;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -243,7 +242,6 @@ fn next_random64(generator: &mut u64) -> u64 {
 /// [`Kitten::shuffle_clauses`] (itself part of the ported API surface;
 /// exercised by the kitten unit tests) and by the sweeper's optional
 /// randomized frontier (`NIXIE_SWEEP_RAND`, kissat `sweeprand`).
-#[allow(dead_code)]
 #[inline]
 pub(crate) fn pick_random(generator: &mut u64, l: u32, r: u32) -> u32 {
     debug_assert!(l <= r);
@@ -261,7 +259,7 @@ pub(crate) fn pick_random(generator: &mut u64, l: u32, r: u32) -> u32 {
 }
 
 impl Kitten {
-    // The `#[allow(dead_code)]` markers below cover the parts of the
+    // The `` markers below cover the parts of the
     // `kitten.h` API contract this port carries for parity that the
     // sweeper does not exercise (they are exercised by the unit tests:
     // `flip_phases`, `shuffle_clauses`, `unit`, `binary`, `failed`,
@@ -699,7 +697,8 @@ impl Kitten {
     }
 
     /// Flip every phase (`kitten_flip_phases`).
-    #[allow(dead_code)]
+    // Test-suite accessors: the search itself never reads them (issue #58).
+    #[cfg(test)]
     pub(crate) fn flip_phases(&mut self) {
         for p in self.phases.iter_mut().take(self.size / 2) {
             *p ^= 1;
@@ -707,7 +706,8 @@ impl Kitten {
     }
 
     /// Remove the tick limit (`kitten_no_ticks_limit`).
-    #[allow(dead_code)]
+    // Test-suite accessors: the search itself never reads them (issue #58).
+    #[cfg(test)]
     pub(crate) fn no_ticks_limit(&mut self) {
         self.ticks_limit = u64::MAX;
     }
@@ -736,7 +736,6 @@ impl Kitten {
 
     /// Shuffle decision order, watch lists and units
     /// (`kitten_shuffle_clauses`). Only valid while unsolved.
-    #[allow(dead_code)]
     pub(crate) fn shuffle_clauses(&mut self) {
         // Contract guard: kissat aborts on `REQUIRE_STATUS (0)` misuse;
         // an honest no-op (nothing shuffled) is the non-aborting
@@ -840,13 +839,15 @@ impl Kitten {
     }
 
     /// Add a unit (`kitten_unit`).
-    #[allow(dead_code)]
+    // Test-suite accessors: the search itself never reads them (issue #58).
+    #[cfg(test)]
     pub(crate) fn unit(&mut self, lit: u32) {
         self.clause(&[lit]);
     }
 
     /// Add a binary (`kitten_binary`).
-    #[allow(dead_code)]
+    // Test-suite accessors: the search itself never reads them (issue #58).
+    #[cfg(test)]
     pub(crate) fn binary(&mut self, a: u32, b: u32) {
         self.clause(&[a, b]);
     }
@@ -1636,7 +1637,8 @@ impl Kitten {
     }
 
     /// Whether the external literal is a failed assumption (status 20).
-    #[allow(dead_code)]
+    // Test-suite accessors: the search itself never reads them (issue #58).
+    #[cfg(test)]
     pub(crate) fn failed(&self, elit: u32) -> bool {
         // `REQUIRE_STATUS (20)`: outside an inconsistent solve there are
         // no failed assumptions – `false` is the honest answer.
@@ -1781,7 +1783,6 @@ impl Kitten {
     /// sweeper does not consume it (exercised by the unit tests). A
     /// future `definition.c` port (gate extraction for definition-based
     /// elimination) is its consumer.
-    #[allow(dead_code)]
     pub(crate) fn traverse_core_ids(&self, mut traverse: impl FnMut(u32)) {
         debug_assert!(
             self.status == Status::InconsistentCore,
@@ -1811,7 +1812,6 @@ impl Kitten {
     ///
     /// Part of the `kitten.h` API contract carried for parity; the
     /// sweeper does not consume it (exercised by the unit tests).
-    #[allow(dead_code)]
     pub(crate) fn shrink_to_clausal_core(&mut self) {
         debug_assert!(
             self.status == Status::InconsistentCore,

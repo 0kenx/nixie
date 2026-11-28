@@ -1142,7 +1142,6 @@ impl Lcg {
 /// Generate one random typed QF_LIA term over the fixed vocabulary
 /// `x, y : Int`, `p, q : Bool`, biased toward the rule surfaces: ites with
 /// constant branches, equalities and comparisons against constants.
-#[allow(clippy::type_complexity)]
 fn gen_fuzz_term(m: &mut TermManager, rng: &mut Lcg, want_bool: bool, depth: u32) -> TermId {
     use num_bigint::BigInt;
     if depth == 0 {

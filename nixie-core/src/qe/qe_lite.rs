@@ -22,7 +22,6 @@
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 

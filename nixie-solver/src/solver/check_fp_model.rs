@@ -57,7 +57,6 @@
 //! still dominates an unknown sibling, and skipped operands were pure – only
 //! the work profile differs, and the memo keeps that linear in DAG size.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use nixie_theories::fp::ieee754_full::{Ieee754Engine, convert_format};
@@ -112,7 +111,6 @@ enum Task<Op> {
 /// Kept alive by the unit tests (`eval_real` wrapper) even though the
 /// production `RealToFp` path now evaluates exact rationals instead
 /// (`fp_fold::eval_rational`).
-#[allow(dead_code)]
 enum RealOp {
     Neg(TermId),
     Sub(TermId, TermId),

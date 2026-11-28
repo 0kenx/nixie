@@ -41,58 +41,6 @@ impl Solver {
         }
     }
 
-    /// Add pigeonhole exclusion clauses for integer-domain terms.
-    ///
-    /// For every pair of terms (x, y) where we have an active disequality
-    /// `not(= x y)` and both have bounded integer domains [L, U],
-    /// add `Not(Eq(x, k)) OR Not(Eq(y, k))` for each value k in the domain.
-    /// This SAT-level encoding directly captures the pigeonhole principle.
-    #[allow(dead_code)]
-    pub(super) fn add_pigeonhole_exclusions(&mut self, manager: &mut TermManager) {
-        // Collect domain information: term -> (lo, hi)
-        let mut domains: FxHashMap<TermId, (i64, i64)> = FxHashMap::default();
-        // Collect disequality pairs
-        let mut diseq_pairs: Vec<(TermId, TermId)> = Vec::new();
-
-        // Scan all encoded terms for domain bounds and disequalities
-        for &tid in self.arith_terms.iter() {
-            // Already tracked -- skip
-            let _ = tid;
-        }
-
-        // Scan assertions for the patterns we need
-        for &aterm in &self.assertions {
-            self.scan_for_pigeonhole(aterm, manager, &mut domains, &mut diseq_pairs);
-        }
-
-        // Also scan SAT clause implications -- check unit-propagated terms
-        // by scanning the term->var mapping for known domain/diseq patterns
-        for (&tid, _) in self.term_to_var.iter() {
-            self.scan_for_pigeonhole(tid, manager, &mut domains, &mut diseq_pairs);
-        }
-
-        // For each disequality pair where both have domains, add exclusion
-        for &(x, y) in &diseq_pairs {
-            let x_domain = domains.get(&x).copied();
-            let y_domain = domains.get(&y).copied();
-            if let (Some((x_lo, x_hi)), Some((y_lo, y_hi))) = (x_domain, y_domain) {
-                let lo = x_lo.max(y_lo);
-                let hi = x_hi.min(y_hi);
-                if hi >= lo && (hi - lo) <= 20 {
-                    for v in lo..=hi {
-                        let val = manager.mk_int(BigInt::from(v));
-                        let eq_x = manager.mk_eq(x, val);
-                        let eq_y = manager.mk_eq(y, val);
-                        let lit_x = self.encode(eq_x, manager);
-                        let lit_y = self.encode(eq_y, manager);
-                        // Not(Eq(x, k)) OR Not(Eq(y, k))
-                        let _ = self.sat.add_clause([lit_x.negate(), lit_y.negate()]);
-                    }
-                }
-            }
-        }
-    }
-
     /// Scan `term` for bounded integer domains and disequality pairs that a
     /// pigeonhole encoding can exploit.
     ///
@@ -200,61 +148,6 @@ impl Solver {
                     }
                 }
                 _ => {}
-            }
-        }
-    }
-
-    /// Add explicit pairwise equality decisions for all select terms
-    /// tracked by the arithmetic solver.  For each pair of select terms
-    /// `select(a, i)` and `select(a, j)` with the same array, add the
-    /// tautological clause `Eq(s_i, s_j) OR Not(Eq(s_i, s_j))`.  This
-    /// forces the SAT solver to decide the equality, enabling theory
-    /// propagation for pigeonhole-style contradictions.
-    #[allow(dead_code)]
-    pub(super) fn add_select_equality_splits(&mut self, manager: &mut TermManager) {
-        // Collect all select terms from the arith terms set
-        let select_terms: Vec<(TermId, TermId, TermId)> = self
-            .arith_terms
-            .iter()
-            .filter_map(|&tid| {
-                let t = manager.get(tid)?;
-                if let TermKind::Select(array, index) = &t.kind {
-                    Some((tid, *array, *index))
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        // For each pair of selects on the same array, add equality split
-        for i in 0..select_terms.len() {
-            for j in (i + 1)..select_terms.len() {
-                let (s_i, arr_i, _) = select_terms[i];
-                let (s_j, arr_j, _) = select_terms[j];
-                if arr_i != arr_j {
-                    continue;
-                }
-                // Add: Eq(s_i, s_j) OR Not(Eq(s_i, s_j))
-                // This is a tautology, but it forces the SAT solver to
-                // assign a truth value to Eq(s_i, s_j), enabling the
-                // theory solver to detect conflicts.
-                let eq = manager.mk_eq(s_i, s_j);
-                let eq_lit = self.encode(eq, manager);
-                // The tautological clause is always satisfied, but the
-                // important side effect is that Eq(s_i, s_j) now has a
-                // SAT variable. The SAT solver must decide it.
-                let _ = self.sat.add_clause([eq_lit, eq_lit.negate()]);
-
-                // Also add the disequality split: if they're unequal,
-                // they must be ordered.
-                let lt = manager.mk_lt(s_i, s_j);
-                let gt = manager.mk_gt(s_i, s_j);
-                let lt_lit = self.encode(lt, manager);
-                let gt_lit = self.encode(gt, manager);
-                let neq_lit = eq_lit.negate();
-                // Not(Eq(s_i, s_j)) => Lt(s_i, s_j) OR Gt(s_i, s_j)
-                let _ = self.sat.add_clause([eq_lit, lt_lit, gt_lit]);
-                let _ = neq_lit;
             }
         }
     }

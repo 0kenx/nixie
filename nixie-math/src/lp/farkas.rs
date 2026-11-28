@@ -16,7 +16,6 @@
 //! - Schrijver: "Theory of Linear and Integer Programming" (1986)
 //! - Z3's `math/lp/lp_farkas.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

@@ -5,9 +5,8 @@
 //! - Negated membership (str ∉ regex)
 //! - Regex intersection and complement
 //! - Length-aware regex solving
-#![allow(missing_docs)] // Under development - documentation in progress
+#![allow(missing_docs, reason = "Under development - documentation in progress")]
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// String variable identifier

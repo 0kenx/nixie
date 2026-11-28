@@ -14,7 +14,6 @@
 //! - "The Simplex Method" (Chvátal, 1983)
 //! - "Implementing the Simplex Method" (Bixby, 2002)
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::One;

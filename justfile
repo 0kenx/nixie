@@ -50,8 +50,12 @@ test-all:
 
 # ======== Lint / Format / Audit ========
 
+# `--force-warn clippy::expect_used --force-warn clippy::panic`: the two stay
+# warnings in the gate (visible on every run, never silent) even after
+# `-D warnings`, as the workspace lint table says; everything else that warns
+# is an error. `--force-warn` is what makes a lint immune to the blanket deny.
 lint:
-    cargo clippy --workspace --all-features --all-targets -- -D warnings
+    cargo clippy --workspace --all-features --all-targets -- -D warnings --force-warn clippy::expect_used --force-warn clippy::panic
     cargo deny check bans
     just clock-gate
     just env-gate
@@ -111,6 +115,20 @@ comment-clean:
 audit:
     cargo deny check
 
+# Unreachable public API (issue #58): `dead_code` cannot see a `pub` item
+# reachable from a crate root, so an exported item nothing in the workspace
+# names is invisible to every other gate. `scripts/unreachable_pub.py` is a
+# name scan (8+ characters, not named by any other crate's sources): a
+# report, and a ratchet – the count may fall freely and may not rise above
+# the ceiling recorded here. Most of it is the published library surface;
+# what is not is found by reading the report, not by the number.
+audit-pub:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/unreachable_pub.py --crates
+    python3 scripts/unreachable_pub.py --fail-over 5440 > /dev/null
+    echo "unreachable public API: at or below 5440 (ratchet)"
+
 # ======== Docs / Verify ========
 
 doc:
@@ -118,7 +136,11 @@ doc:
 
 verify:
     cargo build --workspace --all-features
-    cargo clippy --workspace --all-features --all-targets -- -D warnings
+    cargo clippy --workspace --all-features --all-targets -- -D warnings --force-warn clippy::expect_used --force-warn clippy::panic
+    # Dead code is a warning in every member (`[workspace.lints.rust]`, inherited
+    # by all), so the clippy line above already fails on it; this is the same
+    # gate said plainly, at the rustc level (issue #58).
+    RUSTFLAGS="-W dead_code -W unused_variables -W unused_imports -W unused_mut -W unreachable_code" cargo check --workspace --all-features --all-targets
     cargo fmt --all -- --check
     cargo doc --workspace --no-deps --all-features
     just clock-gate

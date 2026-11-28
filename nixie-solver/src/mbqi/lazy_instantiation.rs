@@ -11,7 +11,6 @@
 //! - **Cost-Guided**: Prioritize instantiations by estimated cost
 //! - **Incremental**: Add instantiations incrementally with backtracking
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
@@ -478,7 +477,6 @@ impl LazyInstantiator {
             if quantifier.is_universal && quantifier.can_instantiate() {
                 self.pending_queue.push_back(PendingInstantiation {
                     quantifier: quantifier.clone(),
-                    priority: quantifier.priority_score(),
                 });
             }
         }
@@ -734,7 +732,6 @@ impl Default for LazyInstantiator {
 #[derive(Debug, Clone)]
 struct PendingInstantiation {
     quantifier: QuantifiedFormula,
-    priority: f64,
 }
 
 /// A scored instantiation for priority queue

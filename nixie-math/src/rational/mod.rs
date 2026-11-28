@@ -3,7 +3,6 @@
 //! This module provides utility functions for working with rational numbers
 //! beyond what the `num_rational` crate offers.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use num_bigint::BigInt;

@@ -15,7 +15,6 @@
 //! - Basu et al.: "Algorithms in Real Algebraic Geometry" (2006)
 //! - Z3's `math/realclosure/`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

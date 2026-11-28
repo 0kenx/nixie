@@ -53,7 +53,6 @@ use crate::clause::{ClauseDatabase, ClauseId};
 use crate::literal::{LBool, Lit, Var};
 use crate::lrb::LRB;
 use crate::memory_opt::{MemoryAction, MemoryOptimizer};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::restart_model::{GlueAverages, Reluctant};
 use crate::trail::{Reason, Trail};
@@ -1816,12 +1815,6 @@ pub struct Solver {
     /// Stabilization phase counter (drives the quadratic switch-interval
     /// growth).
     pub(super) stabphases: u64,
-    /// Conflict count at which to next switch stable/focused mode.
-    ///
-    /// Legacy: the tick-based schedule (`lim_stabilize`) drives the actual
-    /// transitions; retained for inspection but not read by the search.
-    #[allow(dead_code)]
-    pub(super) next_stabilize: u64,
     /// Per-mode glue averages (current/saved), swapped on stable/focused
     /// transitions (cadical `swap_averages`).
     pub(super) glue_current: GlueAverages,
@@ -2353,7 +2346,6 @@ pub struct Solver {
     /// [`MF_ADDED`]|[`MF_SEEN`]. Grown only while `lrat` is on.
     pub(super) lrat_flags: Vec<u8>,
     /// Literals marked during minimization, for flag cleanup (`minimized`).
-    #[allow(dead_code)]
     pub(super) lrat_minimized: Vec<i32>,
     /// Per-decision-level count of literals marked `seen` during the current
     /// conflict analysis (cadical `Level::seen.count`). Feeds Don Knuth's
@@ -2548,7 +2540,7 @@ impl Solver {
         let chrono_enabled = config.enable_chronological_backtrack;
         let chrono_threshold = config.chrono_backtrack_threshold;
         let chrono_always = config.chrono_always;
-        let stabilize_base = config.stabilize_base;
+        let _stabilize_base = config.stabilize_base;
         let elim_interval = config.elim_interval;
 
         Self {
@@ -2624,7 +2616,7 @@ impl Solver {
             luby_index: 0,
             stable: false,
             stabphases: 0,
-            next_stabilize: stabilize_base,
+
             glue_current: GlueAverages::new(),
             last_restart_conflict: 0,
             restart_gap_ema: 100.0,
@@ -4619,7 +4611,10 @@ impl Solver {
     }
 
     /// Literal slice of a live clause (env-gated CNF-dump tooling).
-    #[allow(clippy::redundant_slicing)] // SmallVec needs the explicit slice
+    #[allow(
+        clippy::redundant_slicing,
+        reason = "SmallVec needs the explicit slice"
+    )]
     pub fn debug_clause_lits(
         &self,
         cid: crate::clause::ClauseId,

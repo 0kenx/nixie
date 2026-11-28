@@ -20,7 +20,6 @@
 
 use super::{RewriteContext, RewriteResult, Rewriter};
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
@@ -308,7 +307,10 @@ pub enum Sign {
 
 impl Sign {
     /// Negate the sign
-    #[allow(clippy::should_implement_trait)]
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "the name states the operation; the standard trait's signature would not fit the return type"
+    )]
     pub fn neg(self) -> Self {
         match self {
             Sign::Positive => Sign::Negative,
@@ -321,7 +323,10 @@ impl Sign {
     }
 
     /// Multiply two signs
-    #[allow(clippy::should_implement_trait)]
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "the name states the operation; the standard trait's signature would not fit the return type"
+    )]
     pub fn mul(self, other: Self) -> Self {
         match (self, other) {
             (Sign::Zero, _) | (_, Sign::Zero) => Sign::Zero,
@@ -387,7 +392,10 @@ impl NlaRewriter {
     }
 
     /// Convert a term to polynomial representation
-    #[allow(clippy::only_used_in_recursion)]
+    #[allow(
+        clippy::only_used_in_recursion,
+        reason = "the parameter is unused in this arm but is the recursion's invariant shape, kept so every arm has the same signature"
+    )]
     fn term_to_polynomial(&self, term: TermId, manager: &TermManager) -> Option<NlaPolynomial> {
         let t = manager.get(term)?;
 

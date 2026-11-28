@@ -38,8 +38,6 @@
 //! is caught by `printed_check` and printed without them.
 
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 
 /// A literal's value, as the key the minting avoids collisions on.

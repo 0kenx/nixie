@@ -193,7 +193,6 @@ pub enum Cmp {
 /// One constraint `root ⋈ rhs`, with the δ-weakened bound precomputed.
 /// `rhs` is carried for diagnostics; the decided bound is the precomputed
 /// `rhs_interval`.
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) struct Constraint {
     /// Node whose value is compared.
@@ -327,7 +326,10 @@ impl TransProblem {
     /// fragment (Apply, Select, numeric ite, datatypes, …): the caller must
     /// answer `Unknown` for the whole goal, never solve a weaker problem
     /// than the one it was given.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+    )]
     pub fn intern_term(
         &mut self,
         term: nixie_core::ast::TermId,

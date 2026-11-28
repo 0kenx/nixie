@@ -2,8 +2,6 @@
 //!
 //! Runs multiple solver configurations in parallel and returns the first result.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 use crate::{Clause, Solver, SolverResult};
 use core::sync::atomic::{AtomicBool, Ordering};
 use nixie_time::{Duration, Instant};

@@ -17,7 +17,6 @@
 //! - Z3's `math/polynomial/polynomial.cpp` (sparse mode)
 
 use super::{Monomial, MonomialOrder, Polynomial, Term, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::{One, Zero};

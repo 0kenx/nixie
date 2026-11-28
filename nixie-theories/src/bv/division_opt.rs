@@ -46,7 +46,6 @@
 //! - "Computer Arithmetic Algorithms" (Koren, 2002)
 
 use super::aig::{AigCircuit, AigEdge};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Configuration for division optimization

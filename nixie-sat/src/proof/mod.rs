@@ -21,9 +21,6 @@
 // The tracer API mirrors cadical's full `Tracer`/`Proof` surface verbatim; many
 // methods/events are part of the public contract even before the solver emits
 // them, so dead code here is expected.
-#![allow(dead_code)]
-
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 #[cfg(feature = "std")]
@@ -432,20 +429,6 @@ impl Proof {
     }
 
     // ======== helpers used by the solver to gather a clause's external form ========
-
-    /// Push a literal onto the scratch clause buffer (mirrors
-    /// `Proof::add_literal`). Kept `pub(super)` for the solver.
-    #[inline]
-    pub(super) fn push_lit(&mut self, lit: i32) {
-        self.clause.push(lit);
-    }
-
-    /// Borrow the scratch clause as a slice (e.g. to hand a literal set to a
-    /// delete/derived fan-out without re-allocating a `Vec`).
-    #[inline]
-    pub(super) fn scratch(&self) -> &[i32] {
-        &self.clause
-    }
 }
 
 impl Default for Proof {

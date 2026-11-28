@@ -2,7 +2,9 @@
 //!
 //! Provides vectorized operations on numerical arrays.
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use core::ops::{Add, Mul};
 use num_traits::Zero;

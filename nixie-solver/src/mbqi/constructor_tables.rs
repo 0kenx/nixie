@@ -92,7 +92,6 @@ use smallvec::SmallVec;
 
 use super::QuantifiedFormula;
 use super::model_completion::{CompletedModel, FunctionEntry, FunctionInterpretation};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Cap on the range universe size a constructor table is computed over.

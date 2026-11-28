@@ -8,7 +8,6 @@
 //! - Positive literal i represents variable i, negative -i represents NOT i
 
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::{Solver, SolverResult};
 use core::fmt;

@@ -51,7 +51,6 @@
 use crate::arithmetic::ArithSolver;
 use crate::euf::EufSolver;
 use crate::lru_cache::LruCache;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 use nixie_core::ast::TermId;

@@ -12,6 +12,9 @@ publish = false
 # crates the solver's tests do. `cargo build --release` run from this
 # directory still selects this package alone.
 
+[lints]
+workspace = true
+
 [features]
 bcp-regions = ["dep:nixie-sat", "nixie-sat/bcp-regions"]
 clause-traffic = ["dep:nixie-sat", "nixie-sat/clause-traffic"]

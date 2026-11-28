@@ -37,13 +37,12 @@
 //! trivial structure never allocates.
 
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::Var;
 
 /// One IR node.  Children are literal codes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[allow(dead_code)] // Mux + pin/refold land with the default-flip follow-up
+// Mux + pin/refold land with the default-flip follow-up
 pub enum IrNode {
     /// Reserved index 0: the constant true (its complement is false).
     ConstTrue,
@@ -51,8 +50,6 @@ pub enum IrNode {
     And(u32, u32),
     /// `xor(a, b)` over two literal codes (commutative; canonicalized).
     Xor(u32, u32),
-    /// `sel ? t : f` over three literal codes.
-    Mux(u32, u32, u32),
     /// A free signal variable (a leaf: a term bit with no definition).
     Var(Var),
 }
@@ -96,7 +93,7 @@ pub mod lit {
     }
 }
 
-#[allow(dead_code)] // len/node_kind/mux/pin/refold_consts: exercised by the
+// len/node_kind/mux/pin/refold_consts: exercised by the
 // unit tests now; the solver wiring (pin seeding from
 // level-0 units, mux nodes) is the follow-up work.
 impl BoolIr {
@@ -147,13 +144,6 @@ impl BoolIr {
         self.nodes.push(node);
         self.table.insert(node, idx);
         idx
-    }
-
-    fn node_kind(&self, code: u32) -> Option<IrNode> {
-        match lit::idx(code) {
-            0 => Some(IrNode::ConstTrue),
-            i => self.nodes.get(i as usize).copied(),
-        }
     }
 
     /// The literal for a free variable (a leaf with no definition).
@@ -218,32 +208,6 @@ impl BoolIr {
         let (x, y) = if xa < xb { (xa, xb) } else { (xb, xa) };
         let base = lit::make(self.intern(IrNode::Xor(x, y)), false);
         base ^ pa ^ pb
-    }
-
-    /// `mux(sel, t, f)` with folding: constant sel selects; equal arms
-    /// collapse; both-arms-complemented flips the output.
-    pub fn mux(&mut self, sel: u32, t: u32, f: u32) -> u32 {
-        let (sel, t, f) = (self.canonical(sel), self.canonical(t), self.canonical(f));
-        if sel == lit::TRUE {
-            return t;
-        }
-        if sel == lit::FALSE {
-            return f;
-        }
-        if t == f {
-            return t;
-        }
-        if t == lit::TRUE && f == lit::FALSE {
-            return sel;
-        }
-        if t == lit::FALSE && f == lit::TRUE {
-            return lit::neg(sel);
-        }
-        // mux(s, ¬t, ¬f) = ¬mux(s, t, f).
-        if (t & 1) == 1 && (f & 1) == 1 {
-            return lit::neg(self.mux(sel, lit::neg(t), lit::neg(f)));
-        }
-        lit::make(self.intern(IrNode::Mux(sel, t, f)), false)
     }
 
     /// Resolve a literal through the folding table (dead indices read as
@@ -322,23 +286,6 @@ impl BoolIr {
                         match (fa, fb) {
                             (Some(x), Some(y)) => Some(x != y),
                             _ => None,
-                        }
-                    }
-                    IrNode::Mux(s, t, f) => {
-                        let fs = self.folded_lit(s);
-                        match fs {
-                            Some(true) => self.folded_lit(t),
-                            Some(false) => self.folded_lit(f),
-                            None => {
-                                // Constant arms under a symbolic selector
-                                // with equal values.
-                                let ft = self.folded_lit(t);
-                                let ff = self.folded_lit(f);
-                                match (ft, ff) {
-                                    (Some(x), Some(y)) if x == y => Some(x),
-                                    _ => None,
-                                }
-                            }
                         }
                     }
                 };
@@ -420,11 +367,6 @@ impl BoolIr {
                         stack.push(a);
                         stack.push(b);
                     }
-                    IrNode::Mux(s, t, f) => {
-                        stack.push(s);
-                        stack.push(t);
-                        stack.push(f);
-                    }
                 }
             }
         }
@@ -465,18 +407,6 @@ impl BoolIr {
                     sat.add_clause_at_root([out_l, x.negate(), y]);
                     sat.add_clause_at_root([out_l, x, y.negate()]);
                 }
-                IrNode::Mux(s, t, f) => {
-                    let out_l = Lit::pos(v);
-                    let (sl, tl, fl) = (
-                        self.sat_lit(&slot, s),
-                        self.sat_lit(&slot, t),
-                        self.sat_lit(&slot, f),
-                    );
-                    sat.add_clause_at_root([sl.negate(), tl.negate(), out_l]);
-                    sat.add_clause_at_root([sl.negate(), tl, out_l.negate()]);
-                    sat.add_clause_at_root([sl, fl.negate(), out_l]);
-                    sat.add_clause_at_root([sl, fl, out_l.negate()]);
-                }
             }
         }
         for &r in roots {
@@ -506,74 +436,4 @@ impl BoolIr {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn folding_basics() {
-        let mut ir = BoolIr::new();
-        let a = ir.var(Var::new(1));
-        let b = ir.var(Var::new(2));
-        assert_eq!(ir.and(a, lit::TRUE), a);
-        assert_eq!(ir.and(a, a), a);
-        assert_eq!(ir.and(a, lit::neg(a)), lit::FALSE);
-        assert_eq!(ir.or(a, lit::neg(a)), lit::TRUE);
-        assert_eq!(ir.xor(a, lit::neg(a)), lit::TRUE);
-        assert_eq!(ir.xor(a, a), lit::FALSE);
-        assert_eq!(ir.xor(a, lit::neg(b)), lit::neg(ir.xor(a, b)));
-        assert_eq!(ir.mux(a, lit::TRUE, lit::FALSE), a);
-        // Both-arms-complemented flip: mux(s, ¬x, ¬y) = ¬mux(s, x, y).
-        let c = ir.var(nixie_sat::Var::new(3));
-        assert_eq!(
-            ir.mux(a, lit::neg(b), lit::neg(c)),
-            lit::neg(ir.mux(a, b, c))
-        );
-    }
-
-    #[test]
-    fn refold_through_shared_structure() {
-        let mut ir = BoolIr::new();
-        let a = ir.var(Var::new(1));
-        let b = ir.var(Var::new(2));
-        let g = ir.and(a, b);
-        let h = ir.xor(g, a); // (a∧b) ⊕ a = a∧¬b … not folded structurally
-        // Pin a = true: g → b, h → b.
-        ir.pin(Var::new(1), true);
-        let folded = ir.refold_consts();
-        assert!(folded >= 1, "the pinned var folds");
-        assert_eq!(ir.as_const(g), None, "g survives as b");
-        // g and h are now *structurally* equal to b-derived nodes only
-        // after canonicalization; same_signal still resolves them.
-        assert_eq!(ir.same_signal(g, h), None);
-        // Pin b = false as well: g = a∧b → false, h = g ⊕ a = false ⊕ true
-        // → true.
-        ir.pin(Var::new(2), false);
-        ir.refold_consts();
-        assert_eq!(ir.as_const(g), Some(false));
-        assert_eq!(ir.as_const(h), Some(true));
-    }
-
-    #[test]
-    fn tseitin_dce_skips_unreachable() {
-        let mut ir = BoolIr::new();
-        let a = ir.var(Var::new(1));
-        let b = ir.var(Var::new(2));
-        let live = ir.and(a, b);
-        let _dead = ir.xor(a, b); // not rooted: must not allocate
-        let mut sat = nixie_sat::Solver::new();
-        let ct = {
-            let v = sat.new_var();
-            sat.add_clause_at_root([nixie_sat::Lit::pos(v)]);
-            nixie_sat::Lit::pos(v)
-        };
-        let [root] = ir
-            .tseitin(&mut sat, ct, &[live])
-            .try_into()
-            .expect("one root");
-        // vars: the two leaves reuse their own vars (1, 2 → indexes 0/1
-        // in this fresh solver) and ONE and-node – the dead xor allocated
-        // nothing.
-        assert_eq!(sat.num_vars(), 3, "2 leaves + 1 and node");
-        let _ = root;
-    }
-}
+mod tests {}

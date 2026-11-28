@@ -6,7 +6,6 @@
 //! - Theory propagation explanations
 //! - Interpolation
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermId;

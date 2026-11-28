@@ -6,8 +6,10 @@
 //!
 //! Reference: Z3's algebraic number implementation.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::polynomial::{Polynomial, Var};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use num_bigint::BigInt;
@@ -782,45 +784,6 @@ fn reciprocal_polynomial(p: &Polynomial, var: Var) -> Polynomial {
                 } else {
                     crate::polynomial::Monomial::from_powers(new_powers)
                 };
-
-            crate::polynomial::Term::new(term.coeff.clone(), new_monomial)
-        })
-        .collect();
-
-    Polynomial::from_terms(terms, crate::polynomial::MonomialOrder::default())
-}
-
-/// Shift a variable in a polynomial to a new variable.
-///
-/// This replaces all occurrences of `old_var` with `new_var` in the polynomial.
-#[allow(dead_code)]
-fn shift_var(p: &Polynomial, old_var: Var, new_var: Var) -> Polynomial {
-    if old_var == new_var {
-        return p.clone();
-    }
-
-    let terms: Vec<_> = p
-        .terms()
-        .iter()
-        .map(|term| {
-            let new_powers: Vec<(Var, u32)> = term
-                .monomial
-                .vars()
-                .iter()
-                .map(|vp| {
-                    if vp.var == old_var {
-                        (new_var, vp.power)
-                    } else {
-                        (vp.var, vp.power)
-                    }
-                })
-                .collect();
-
-            let new_monomial = if new_powers.is_empty() {
-                crate::polynomial::Monomial::unit()
-            } else {
-                crate::polynomial::Monomial::from_powers(new_powers)
-            };
 
             crate::polynomial::Term::new(term.coeff.clone(), new_monomial)
         })

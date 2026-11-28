@@ -6,7 +6,6 @@
 //! - Prefix/suffix/contains constraints
 //! - Concatenation reasoning
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_traits::{One, Zero};

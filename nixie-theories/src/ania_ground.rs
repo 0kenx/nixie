@@ -10,7 +10,6 @@
 //! and on residual `ite`/`select` still present under arith after purification.
 
 use crate::nl_dispatch::NlDispatchResult;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::SortKind;
@@ -420,7 +419,6 @@ fn partial_atoms_ok(
 }
 
 /// `Some(true)` sat, `Some(false)` unsat (subtree exhausted), `None` budget.
-#[allow(clippy::too_many_arguments)]
 fn search_rec(
     pos: usize,
     domains: &[(TermId, i64, i64)],
@@ -578,7 +576,6 @@ enum CmpKind {
     Gt,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_assertion(
     term: TermId,
     manager: &TermManager,
@@ -617,7 +614,6 @@ fn collect_assertion(
     Some(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_atom(
     term: TermId,
     manager: &TermManager,
@@ -1369,7 +1365,6 @@ pub fn eval_assertions_true(
 mod publication_regressions {
     use super::*;
 
-    #[allow(clippy::too_many_arguments)]
     fn search(
         manager: &TermManager,
         domains: &[(TermId, i64, i64)],

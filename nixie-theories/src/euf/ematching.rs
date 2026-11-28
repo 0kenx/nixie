@@ -44,7 +44,6 @@
 //! - Ge & de Moura, "Complete Instantiation for Quantified Formulas in SMT" (2009)
 //! - Z3's `src/smt/smt_quantifier.cpp` and `src/smt/smt_model_based_quantifier.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermId;
@@ -1008,39 +1007,14 @@ impl EMatchEngine {
 /// A code tree is a compiled representation of patterns that allows for
 /// efficient matching against the E-graph.
 #[derive(Debug)]
-pub struct CodeTree {
-    /// Root of the code tree
-    #[allow(dead_code)]
-    root: CodeTreeNode,
-}
-
-#[derive(Debug)]
-#[allow(dead_code)]
-enum CodeTreeNode {
-    /// Match a function application
-    Match {
-        func: TermId,
-        children: Vec<CodeTreeNode>,
-    },
-    /// Bind a variable
-    Bind {
-        var: VarId,
-        child: Box<CodeTreeNode>,
-    },
-    /// Yield an instantiation
-    Yield { formula: TermId },
-}
+pub struct CodeTree {}
 
 impl CodeTree {
     /// Build a code tree from patterns
     #[must_use]
     pub fn build(_patterns: &[Pattern]) -> Self {
         // Placeholder for code tree construction
-        Self {
-            root: CodeTreeNode::Yield {
-                formula: TermId::new(0),
-            },
-        }
+        Self {}
     }
 
     /// Execute the code tree

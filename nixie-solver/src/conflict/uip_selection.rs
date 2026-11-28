@@ -1,5 +1,5 @@
 //! UIP (Unique Implication Point) Selection for Conflict Analysis.
-#![allow(dead_code)] // Under development
+// Under development
 //!
 //! Identifies UIPs in the implication graph for effective clause learning.
 //!
@@ -15,7 +15,6 @@
 //! - "Chaff: Engineering an Efficient SAT Solver" (Moskewicz et al., 2001)
 //! - Z3's `sat/sat_cut_simplifier.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::Lit;
 
@@ -311,13 +310,6 @@ impl UipSelector {
         }
 
         None
-    }
-
-    /// Update average distance statistics.
-    fn update_distance_stats(&mut self, distance: usize) {
-        let count = self.stats.uips_found;
-        let old_avg = self.stats.avg_distance;
-        self.stats.avg_distance = (old_avg * (count - 1) as f64 + distance as f64) / count as f64;
     }
 
     /// Clear the implication graph.

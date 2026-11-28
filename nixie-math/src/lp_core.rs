@@ -40,7 +40,6 @@ pub use crate::lp::farkas::{
 };
 
 use crate::fast_rational::FastRational;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::simplex::{BoundType, SimplexResult, SimplexTableau};
 use core::cmp::Ordering;
@@ -323,9 +322,6 @@ impl Constraint {
 struct BBNode {
     /// Node ID
     id: usize,
-    /// Parent node ID (for tree reconstruction)
-    #[allow(dead_code)]
-    parent: Option<usize>,
     /// Depth in the tree
     depth: usize,
     /// Lower bound from LP relaxation
@@ -593,7 +589,7 @@ impl LPSolver {
 
         let root_node = BBNode {
             id: 0,
-            parent: None,
+
             depth: 0,
             lower_bound: root_obj.clone(),
             fixings: FxHashMap::default(),
@@ -655,7 +651,7 @@ impl LPSolver {
                 if let LPResult::Optimal { values, objective } = left_result {
                     let left_node = BBNode {
                         id: node_count,
-                        parent: Some(node.id),
+
                         depth: node.depth + 1,
                         lower_bound: objective,
                         fixings: left_fixings,
@@ -673,7 +669,7 @@ impl LPSolver {
                 if let LPResult::Optimal { values, objective } = right_result {
                     let right_node = BBNode {
                         id: node_count,
-                        parent: Some(node.id),
+
                         depth: node.depth + 1,
                         lower_bound: objective,
                         fixings: right_fixings,

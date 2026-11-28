@@ -1926,7 +1926,6 @@ impl Solver {
         let mut total_shrunken: u64 = 0;
         let mut total_minimized: u64 = 0;
         let trace = self.shrink_trace_enabled();
-        #[allow(clippy::default_constructed_unit_structs)]
         let mut dbg = ShrinkTraceDbg {
             learnt_len: n,
             ..ShrinkTraceDbg::default()

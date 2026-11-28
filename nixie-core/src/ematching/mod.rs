@@ -81,9 +81,11 @@ pub use trigger::{
     Trigger, TriggerConfig, TriggerGenerator, TriggerQuality, TriggerSelection, TriggerStats,
 };
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::ast::{TermId, TermManager};
 use crate::error::Result;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 
 /// Main E-matching facade providing a unified interface
@@ -93,9 +95,6 @@ pub struct EmatchingEngine {
     engine: EmatchEngine,
     /// Trigger generator
     trigger_gen: TriggerGenerator,
-    /// Configuration
-    #[allow(dead_code)]
-    config: EmatchingConfig,
 }
 
 /// Configuration for the E-matching system
@@ -134,7 +133,6 @@ impl EmatchingEngine {
         Self {
             engine: EmatchEngine::new(config.ematch.clone()),
             trigger_gen: TriggerGenerator::new(config.trigger.clone()),
-            config,
         }
     }
 

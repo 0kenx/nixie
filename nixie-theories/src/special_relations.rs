@@ -16,7 +16,6 @@
 //! - **LeftTree**: R(y,x) ∧ R(z,x) → R(y,z) ∨ R(z,y)
 //! - **RightTree**: R(x,y) ∧ R(x,z) → R(y,z) ∨ R(z,y)
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::SortId;
 use nixie_core::ast::TermId;

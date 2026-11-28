@@ -16,7 +16,6 @@
 //! - Z3's `tactic/smtlogics_tactics.cpp` (array tactics)
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Array identifier.

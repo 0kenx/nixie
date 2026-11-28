@@ -4,7 +4,6 @@
 //! according to user-defined or built-in rewrite rules.
 
 use super::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// A rewrite rule that transforms a term

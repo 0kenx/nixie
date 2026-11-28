@@ -2,7 +2,6 @@
 
 use super::helpers::*;
 use super::types::*;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::simd::polynomial_simd::{poly_add_coeffs, poly_dot_product, poly_mul_scalar};
 use num_bigint::BigInt;

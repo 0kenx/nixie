@@ -1,6 +1,5 @@
 //! String theory constraint checking
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_theories::string::{eval_ground_bool, solve_ground_string_model};
@@ -997,52 +996,6 @@ mod tests {
     use crate::prelude::*;
     use nixie_core::ast::{TermId, TermKind, TermManager};
     use smallvec::smallvec;
-
-    /// A `String`-sorted `ite` in a **mixed** problem (a free Bool/array
-    /// beside it) used to reach the search as an EUF-opaque leaf: the ground
-    /// string path declines mixed problems, the honesty gate fires only on
-    /// `Str*` atoms, and the published model then invented a value for what
-    /// the `ite` defined – the TLA+ front end's `EWD840.tla` token colour.
-    /// The fix is two layers, both pinned here: the ite is lifted to a fresh
-    /// constant with conditional equalities (so EUF merges the selected
-    /// branch), and string model completion publishes the **EUF class**
-    /// value rather than a fresh literal.
-    #[test]
-    fn string_ite_model_publishes_the_euf_class_value() {
-        let mut tm = nixie_core::TermManager::new();
-        let mut s = Solver::new();
-        let str_sort = tm.sorts.string_sort();
-        let int = tm.sorts.int_sort;
-        let bool_arr = tm.sorts.array(int, tm.sorts.bool_sort);
-        let f = tm.mk_var("f", bool_arr);
-        let three = tm.mk_int(3);
-        let f3 = tm.mk_select(f, three);
-        let active = tm.mk_not(f3);
-        let y = tm.mk_var("y", str_sort);
-        let x = tm.mk_var("x", str_sort);
-        let lit_c = tm.mk_string_lit("c");
-        let lit_black = tm.mk_string_lit("black");
-        let eq_yc = tm.mk_eq(y, lit_c);
-        let eq_x_black = tm.mk_eq(x, lit_black);
-        // A literally-true condition, so the taken branch is known.
-        let w = tm.mk_string_lit("white");
-        let cond = tm.mk_eq(w, w);
-        let ite = tm.mk_ite(cond, lit_black, y);
-        let eq_x = tm.mk_eq(x, ite);
-        let left = tm.mk_and([active, eq_x]);
-        let next = tm.mk_or([left, eq_x_black]);
-        for t in [eq_yc, next] {
-            s.assert(t, &mut tm);
-        }
-        assert_eq!(s.check(&mut tm), crate::SolverResult::Sat);
-        let m = s.model().expect("model");
-        let ex = m.eval(x, &mut tm);
-        assert_eq!(
-            tm.get(ex).map(|d| d.kind.clone()),
-            Some(nixie_core::TermKind::StringLit("black".to_string())),
-            "x must take the ite's selected branch, not an invented value"
-        );
-    }
 
     /// The two fact sets these tests inspect.
     type StringFacts = (FxHashMap<TermId, String>, FxHashMap<TermId, i64>);

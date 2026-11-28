@@ -24,7 +24,6 @@
 //! - de Moura & Bjørner: "Z3: An Efficient SMT Solver" (TACAS 2008)
 //! - Z3's `smt/theory_explanation.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_sat::Lit;
 

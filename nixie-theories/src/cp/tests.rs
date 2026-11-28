@@ -1,4 +1,7 @@
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "test code: a failed expectation is the failure being reported"
+)]
 
 use super::*;
 use crate::user_propagator::UserPropagatorManager;

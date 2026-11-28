@@ -7,7 +7,6 @@
 //! - Worklist-based congruence closure
 //! - Theory propagation hooks
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 
@@ -214,14 +213,9 @@ struct ContextState {
 
 /// Undo entry for backtracking
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 enum UndoEntry {
     /// Undo a union
     Union { child: EClassId, old_parent: u32 },
-    /// Remove an E-node from a class
-    RemoveNode { class: EClassId, node: ENode },
-    /// Remove a parent link
-    RemoveParent { class: EClassId, parent: EClassId },
 }
 
 /// Theory propagator trait
@@ -496,14 +490,6 @@ impl EGraph {
                         match entry {
                             UndoEntry::Union { child, old_parent } => {
                                 self.parent[child.raw() as usize] = old_parent;
-                            }
-                            UndoEntry::RemoveNode { class, node } => {
-                                self.classes[class.raw() as usize]
-                                    .nodes
-                                    .retain(|n| n != &node);
-                            }
-                            UndoEntry::RemoveParent { class, parent } => {
-                                self.classes[class.raw() as usize].parents.remove(&parent);
                             }
                         }
                     }

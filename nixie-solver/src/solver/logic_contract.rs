@@ -19,7 +19,6 @@
 //! pin exactly the failure modes substring decoding produces (an invented
 //! name containing "NIA" must not install the nonlinear backend).
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::{SortId, SortKind};

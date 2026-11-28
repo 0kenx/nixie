@@ -35,7 +35,6 @@
 // ```
 
 use crate::literal::{LBool, Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::{Solver, SolverResult};
 use smallvec::SmallVec;

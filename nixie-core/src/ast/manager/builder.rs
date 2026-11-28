@@ -1,7 +1,6 @@
 //! Term builder methods for TermManager – all mk_* constructors
 
 use super::super::term::{RoundingMode, TermId, TermKind};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::{SortId, SortKind};
 use num_bigint::BigInt;

@@ -62,7 +62,6 @@ mod synth;
 use nixie_core::ast::{TermId, TermManager};
 use nixie_core::interner::Spur;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::value::ValueSort;

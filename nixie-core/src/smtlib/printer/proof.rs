@@ -6,7 +6,6 @@
 //! method's doc comment for why both of those matter.
 
 use crate::ast::{proof::Proof, proof::ProofRule};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt::Write;
 

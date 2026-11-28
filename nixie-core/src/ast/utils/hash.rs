@@ -35,7 +35,6 @@
 use crate::ast::term::MatchCase;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 use rustc_hash::FxHasher;

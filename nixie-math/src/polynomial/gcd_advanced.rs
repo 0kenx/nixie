@@ -11,8 +11,10 @@
 //! - von zur Gathen & Gerhard: "Modern Computer Algebra" (1999)
 //! - Z3's `math/polynomial/polynomial_gcd.cpp`
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::{Polynomial, Term};
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

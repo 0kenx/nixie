@@ -14,7 +14,6 @@
 //! PB: 3*x + 2*y + z >= 5
 //! ```
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 

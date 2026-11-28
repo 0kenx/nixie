@@ -40,7 +40,6 @@
 //! - Z3's conflict analysis in `sat/sat_solver.cpp`
 
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

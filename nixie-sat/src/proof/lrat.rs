@@ -21,7 +21,6 @@
 //! (little-endian base-128), exactly as upstream's `put_binary_lit` /
 //! `put_binary_id`.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 #[cfg(feature = "std")]
 use std::fs::File;

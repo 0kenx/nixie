@@ -11,8 +11,6 @@
 
 use crate::clause::Clause;
 use crate::literal::Lit;
-#[allow(unused_imports)]
-use crate::prelude::*;
 use smallvec::SmallVec;
 use std::sync::{Arc, Mutex};
 

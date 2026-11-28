@@ -1,7 +1,6 @@
 //\! Basic SMT-LIB2 printer
 
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::{SortId, SortKind};
 use core::cell::Cell;

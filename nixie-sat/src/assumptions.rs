@@ -4,7 +4,6 @@
 //! including assumption levels, tracking, and efficient core extraction.
 
 use crate::literal::Lit;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::{Solver, SolverResult};
 

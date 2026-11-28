@@ -41,7 +41,6 @@
 //! - "Boolean Satisfiability in Electronic Design Automation" (Kuehlmann et al.)
 
 use super::aig::{AigCircuit, AigEdge, AigNode, NodeId};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_core::error::{NixieError, Result};
@@ -507,7 +506,10 @@ impl AdvancedBitBlaster {
     }
 
     /// Wallace tree multiplication (parallel reduction)
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     fn encode_mul_wallace(&mut self, a: &[AigEdge], b: &[AigEdge]) -> Vec<AigEdge> {
         let width = a.len();
 

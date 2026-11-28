@@ -8,7 +8,6 @@
 //! a virtual source to each node).
 
 use super::graph::{ConstraintGraph, DiffEdge, DiffVar};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::Rational64;
 

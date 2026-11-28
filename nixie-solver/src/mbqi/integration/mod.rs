@@ -3,9 +3,11 @@
 //! This module handles the integration of MBQI with the main SMT solver.
 //! It provides callbacks, communication interfaces, and coordination logic.
 
-#![allow(missing_docs)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::traversal::collect_free_vars_including_patterns;
@@ -18,7 +20,6 @@ use smallvec::SmallVec;
 
 use super::conflict_driven::ConflictScores;
 use super::counterexample::CounterExampleGenerator;
-use super::finite_model::FiniteModelFinder;
 use super::heuristics::MBQIBudget;
 use super::instantiation::InstantiationEngine;
 use super::lazy_instantiation::LazyInstantiator;
@@ -34,17 +35,6 @@ mod goal;
 mod search_state;
 
 pub use search_state::MbqiSearchCheckpoint;
-
-/// Upper bound on the number of candidate values the counterexample generator
-/// enumerates per bound variable.
-///
-/// This MUST stay in sync with
-/// [`CounterExampleGenerator::max_candidates_per_var`](super::counterexample).
-/// It is used to decide whether a *finite* domain (e.g. a small uninterpreted
-/// sort universe) was enumerated *exhaustively*: only then can the absence of a
-/// counterexample be reported as a genuine `Satisfied` (sat) result. A finite
-/// sample over an infinite or incompletely-enumerated domain proves nothing.
-const FINITE_ENUM_LIMIT: usize = 10;
 
 /// Upper bound on the number of candidate *tuples* (cartesian-product
 /// combinations across all bound variables) the counterexample generator
@@ -102,8 +92,6 @@ pub struct MBQIIntegration {
     instantiation_engine: InstantiationEngine,
     /// Lazy instantiator
     lazy_instantiator: LazyInstantiator,
-    /// Finite model finder
-    finite_model_finder: FiniteModelFinder,
     /// Counterexample generator
     cex_generator: CounterExampleGenerator,
     /// Z3-style nested-solver model checker (see `model_checker`)
@@ -205,7 +193,7 @@ impl MBQIIntegration {
             publication_candidate: None,
             instantiation_engine: InstantiationEngine::new(),
             lazy_instantiator: LazyInstantiator::new(),
-            finite_model_finder: FiniteModelFinder::new(),
+
             cex_generator: CounterExampleGenerator::new(),
             model_checker: ModelChecker::new(),
             model_repair_clauses: Vec::new(),
@@ -1605,76 +1593,6 @@ impl MBQIIntegration {
             }
         }
         true
-    }
-
-    /// Whether a single sort denotes a finite domain that the counterexample
-    /// generator enumerates exhaustively (see [`FINITE_ENUM_LIMIT`]).
-    ///
-    /// A sort is "finitely exhausted" exactly when
-    /// [`sort_candidate_count`](Self::sort_candidate_count) yields a bounded
-    /// per-variable candidate count.
-    fn sort_finitely_exhausted(
-        &self,
-        sort: SortId,
-        model: &CompletedModel,
-        manager: &TermManager,
-    ) -> bool {
-        self.sort_candidate_count(sort, model, manager).is_some()
-    }
-
-    /// Upper bound on the number of distinct candidate values the counterexample
-    /// generator enumerates for a bound variable of `sort`, or `None` when the
-    /// sort is not exhaustively enumerable (infinite, only sampled, or a
-    /// universe larger than [`FINITE_ENUM_LIMIT`]).
-    ///
-    /// The returned count is a sound *upper* bound on the length of the
-    /// per-variable candidate list built by
-    /// [`CounterExampleGenerator::build_candidate_lists`](super::counterexample)
-    /// (universe elements plus same-sort model values, truncated to
-    /// [`FINITE_ENUM_LIMIT`]).  Using an upper bound keeps the product test in
-    /// [`all_domains_finitely_exhausted`](Self::all_domains_finitely_exhausted)
-    /// conservative: if the bound fits the combination cap, the real enumeration
-    /// does too, so no tuple is silently skipped.
-    fn sort_candidate_count(
-        &self,
-        sort: SortId,
-        model: &CompletedModel,
-        manager: &TermManager,
-    ) -> Option<usize> {
-        let s = manager.sorts.get(sort)?;
-        match &s.kind {
-            // Bool has exactly two elements (true / false), both always present
-            // in the generator's default candidate list; same-sort model values
-            // can only ever be true or false, so the list never exceeds 2.
-            SortKind::Bool => Some(2),
-            // An uninterpreted sort is finite only when the completed model has
-            // pinned a finite universe for it, small enough that every element
-            // survives the generator's `FINITE_ENUM_LIMIT` truncation.  The
-            // candidate list is `universe ∪ {same-sort model values}` (dupes
-            // dropped) truncated to `FINITE_ENUM_LIMIT`; `universe.len() +
-            // model-value count` is a sound upper bound on its length.
-            SortKind::Uninterpreted(_) => {
-                let universe = model.universe(sort)?;
-                if universe.is_empty() || universe.len() > FINITE_ENUM_LIMIT {
-                    return None;
-                }
-                let model_values = model
-                    .assignments
-                    .keys()
-                    .filter(|&&term| manager.get(term).is_some_and(|t| t.sort == sort))
-                    .count();
-                Some(
-                    universe
-                        .len()
-                        .saturating_add(model_values)
-                        .min(FINITE_ENUM_LIMIT),
-                )
-            }
-            // Int / Real / String are infinite; BitVec / FloatingPoint /
-            // Array / Datatype / parametric sorts are not exhaustively
-            // enumerated by the finite candidate sampler.
-            _ => None,
-        }
     }
 
     /// Clear the deduplication cache so that fresh instantiations (e.g.

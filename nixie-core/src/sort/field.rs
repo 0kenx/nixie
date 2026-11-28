@@ -13,7 +13,6 @@
 //! include the defining polynomial; equal cardinality does not imply equality.
 //! `modulus(id)` intentionally remains PRIME ONLY, fencing off legacy algebra.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};

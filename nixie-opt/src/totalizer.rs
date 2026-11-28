@@ -547,9 +547,6 @@ fn encode_sequential_counter(
 /// Reference: Batcher's odd-even merge sort
 #[derive(Debug)]
 pub struct CardinalityNetwork {
-    /// Input literals
-    #[allow(dead_code)]
-    inputs: Vec<Lit>,
     /// Output literals (outputs\[i\] = "at least i+1 inputs are true")
     outputs: Vec<Lit>,
     /// Generated clauses
@@ -563,7 +560,6 @@ impl CardinalityNetwork {
     pub fn new(inputs: Vec<Lit>, next_var: u32) -> Self {
         let n = inputs.len();
         let mut network = Self {
-            inputs: inputs.clone(),
             outputs: Vec::new(),
             clauses: Vec::new(),
             next_var,

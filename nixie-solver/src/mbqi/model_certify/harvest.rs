@@ -15,7 +15,6 @@ use nixie_core::interner::Spur;
 use num_bigint::BigInt;
 use smallvec::SmallVec;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::value::{CertValue, ValueSort, literal_value, value_sort};

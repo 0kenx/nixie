@@ -16,7 +16,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::tactic::core::{Goal, SolveResult, Tactic, TacticResult};
 use core::fmt;

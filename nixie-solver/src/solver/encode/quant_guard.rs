@@ -98,7 +98,6 @@ use nixie_core::ast::traversal::get_children;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::reserved::reserved_name;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::super::term_walk::asserted_children;

@@ -383,8 +383,8 @@ impl SvgPlot {
         y_off: u32,
         plot_w: u32,
         plot_h: u32,
-        x_max: f64,
-        y_max: f64,
+        _x_max: f64,
+        _y_max: f64,
     ) -> String {
         let mut svg = String::new();
 

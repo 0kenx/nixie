@@ -29,34 +29,6 @@ impl DeletionDecision {
     }
 }
 
-/// For priority queue (max-heap, we want to keep high-priority clauses)
-#[derive(Debug, Clone, Copy)]
-struct ClausePriority {
-    clause_id: ClauseId,
-    priority: f64,
-}
-
-impl PartialEq for ClausePriority {
-    fn eq(&self, other: &Self) -> bool {
-        self.priority == other.priority
-    }
-}
-
-impl Eq for ClausePriority {}
-
-impl PartialOrd for ClausePriority {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        // Reverse for min-heap behavior
-        other.priority.partial_cmp(&self.priority)
-    }
-}
-
-impl Ord for ClausePriority {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.partial_cmp(other).unwrap_or(Ordering::Equal)
-    }
-}
-
 /// Deletion policy configuration
 #[derive(Debug, Clone)]
 pub struct DeletionConfig {
@@ -157,7 +129,7 @@ impl DeletionPolicy {
     }
 
     /// Compute priority for a clause (lower = more likely to delete)
-    fn compute_priority(&mut self, clause_id: ClauseId, features: &ClauseFeatures) -> (f64, bool) {
+    fn compute_priority(&mut self, _clause_id: ClauseId, features: &ClauseFeatures) -> (f64, bool) {
         // Check if it's a glue clause (LBD <= 2)
         let lbd = if !features.features.is_empty() {
             (features.features[0] * 20.0) as usize

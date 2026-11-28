@@ -13,7 +13,6 @@
 
 use crate::clause::{ClauseDatabase, ClauseId, ClauseTier};
 use crate::literal::Lit;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Statistics for dynamic LBD updates

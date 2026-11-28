@@ -22,9 +22,6 @@
 //! let monitor = ResourceMonitor::new(limits);
 //! ```
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 /// Which resource limit was exhausted
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceExhausted {

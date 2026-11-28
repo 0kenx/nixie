@@ -62,7 +62,6 @@ use crate::ast::traversal::get_children;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::{NixieError, Result};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use smallvec::SmallVec;
@@ -433,7 +432,6 @@ fn unshadowed(
 /// Expand a `Forall`/`Exists` node: open a scope for the body and its trigger
 /// patterns (which are siblings of the body, in the same binder scope) under
 /// the unshadowed bindings.
-#[allow(clippy::too_many_arguments)]
 fn expand_quantifier(
     id: TermId,
     scope: usize,
@@ -537,7 +535,10 @@ fn expand_let(
 /// E-matching instantiation means emitting a lemma in which the quantified
 /// variable is still free. Listing every variant makes a newly added one a
 /// compile error instead of a fresh instance of that bug.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+)]
 fn rebuild(
     manager: &mut TermManager,
     scope: &ApplyScope,

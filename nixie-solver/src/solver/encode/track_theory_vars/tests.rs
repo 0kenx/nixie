@@ -63,7 +63,10 @@ struct Corpus {
 /// and non-numeric variants of `Apply`/`Select`/`DtSelector`, and a sample of
 /// the kinds the walk deliberately does not descend into (`Store`, `Implies`,
 /// `Xor`, `Distinct`, `Let`, `StrLen`).
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+)]
 fn build_corpus(manager: &mut TermManager, rounds: usize) -> Corpus {
     let int_sort = manager.sorts.int_sort;
     let real_sort = manager.sorts.real_sort;

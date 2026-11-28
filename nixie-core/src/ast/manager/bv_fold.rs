@@ -44,9 +44,6 @@
 
 use num_bigint::{BigInt, Sign};
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 /// Reduce `value` into the unsigned bit-vector range `[0, 2^width)`.
 ///
 /// A bit-vector value is unsigned by definition, so anything outside that

@@ -12,7 +12,6 @@ use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
 use num_traits::{One, Signed, Zero};
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::affine::{Affine, Partition, Piecewise, Rat, align};

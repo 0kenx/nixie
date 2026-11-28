@@ -20,7 +20,6 @@
 //! definitional CNF separate from its distribution-based counterpart.
 
 use super::super::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

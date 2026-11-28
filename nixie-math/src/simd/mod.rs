@@ -11,9 +11,6 @@
 //! are gated behind the `std` feature rather than being silently reduced to
 //! a stub.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 #[cfg(feature = "std")]
 pub mod matrix_simd;
 pub mod polynomial_simd;

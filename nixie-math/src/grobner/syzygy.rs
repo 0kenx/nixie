@@ -8,11 +8,10 @@
 //! - Critical pair management
 
 use crate::polynomial::{Monomial, MonomialOrder, Polynomial, Term, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use num_rational::BigRational;
-use num_traits::{One, Zero};
+use num_traits::One;
 
 /// Syzygy computer for Gröbner basis algorithms.
 pub struct SyzygyComputer {
@@ -373,30 +372,6 @@ impl SyzygyComputer {
         Monomial::from_powers(pairs)
     }
 
-    /// Monomial GCD (per-variable min of exponents).
-    #[allow(dead_code)]
-    fn monomial_gcd(m1: &Monomial, m2: &Monomial) -> Monomial {
-        Monomial::from_powers(m1.vars().iter().filter_map(|vp1| {
-            m2.vars()
-                .iter()
-                .find(|vp2| vp2.var == vp1.var)
-                .map(|vp2| (vp1.var, vp1.power.min(vp2.power)))
-        }))
-    }
-
-    /// Monomial multiplication (exponent sums – `from_powers` sums).
-    /// Kept real (not stubbed) for any future caller; the criteria no
-    /// longer use it since the vacuous `lcm == product` check went.
-    #[allow(dead_code)]
-    fn monomial_mul(m1: &Monomial, m2: &Monomial) -> Monomial {
-        Monomial::from_powers(
-            m1.vars()
-                .iter()
-                .map(|vp| (vp.var, vp.power))
-                .chain(m2.vars().iter().map(|vp| (vp.var, vp.power))),
-        )
-    }
-
     /// Monomial division (saturating exponent differences).
     fn monomial_div(m1: &Monomial, m2: &Monomial) -> Monomial {
         Monomial::from_powers(m1.vars().iter().filter_map(|vp1| {
@@ -479,25 +454,16 @@ impl Default for SyzygyComputer {
 // for from_monomial), which made `compute_s_polynomial` compute
 // fi - fj with no scaling and `create_syzygy` fabricate coefficients
 // – garbage through every path that used them (2026-09-18).
-#[allow(dead_code)]
 trait PolynomialSyzygy {
     fn sugar_degree(&self) -> usize;
-    fn mul_monomial(&self, m: &Monomial) -> Polynomial;
     fn mul_scalar(&self, s: &BigRational) -> Polynomial;
     fn from_monomial(m: Monomial, coeff: BigRational) -> Polynomial;
-    fn zero() -> Polynomial;
 }
-
-#[allow(dead_code)]
 impl PolynomialSyzygy for Polynomial {
     fn sugar_degree(&self) -> usize {
         // The sugar heuristic approximated by total degree (as before –
         // an approximation, not a correctness matter).
         self.total_degree() as usize
-    }
-
-    fn mul_monomial(&self, m: &Monomial) -> Polynomial {
-        Polynomial::mul_monomial(self, m)
     }
 
     fn mul_scalar(&self, s: &BigRational) -> Polynomial {
@@ -506,10 +472,6 @@ impl PolynomialSyzygy for Polynomial {
 
     fn from_monomial(m: Monomial, coeff: BigRational) -> Polynomial {
         Polynomial::from_terms([Term { coeff, monomial: m }], MonomialOrder::default())
-    }
-
-    fn zero() -> Polynomial {
-        Polynomial::constant(BigRational::zero())
     }
 }
 

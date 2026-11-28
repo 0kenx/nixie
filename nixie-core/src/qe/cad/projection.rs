@@ -18,7 +18,6 @@
 //! - Z3's `qe/qe_arith_plugin.cpp`
 
 use crate::Term;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Variable identifier.

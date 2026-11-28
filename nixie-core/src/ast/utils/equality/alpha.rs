@@ -103,7 +103,6 @@
 use super::shape;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// The bound-variable correspondence accumulated while descending through

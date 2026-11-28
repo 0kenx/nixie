@@ -5,7 +5,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::ground_terms::GroundTermCollector;

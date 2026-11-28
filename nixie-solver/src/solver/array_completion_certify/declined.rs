@@ -39,7 +39,6 @@
 //! valid body is valid.  What it changes is only which goals get a
 //! certificate at all.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -303,7 +302,6 @@ impl Goal {
     /// Certify the positive-polarity `exists` `existential` true under
     /// `substitution` (the completion, the pins, the fixed ground values) by
     /// a witness among the goal's points.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn certify_existential(
         &self,
         solver: &crate::solver::Solver,

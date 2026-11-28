@@ -185,7 +185,10 @@ impl DratProof {
     /// The text is the same as [`Self::write_text`] produces; it is built
     /// directly into a `String`, so no I/O or UTF-8 conversion step is involved.
     #[must_use]
-    #[allow(clippy::inherent_to_string)]
+    #[allow(
+        clippy::inherent_to_string,
+        reason = "the `to_*` name returns a structured type, not the `Display` text `to_string` would suggest"
+    )]
     pub fn to_string(&self) -> String {
         let mut out = String::new();
         for step in &self.steps {

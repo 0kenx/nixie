@@ -1,10 +1,9 @@
 //! SMT-LIB2 Parser
-#![allow(clippy::while_let_loop)] // Parser uses explicit loop control
+#![allow(clippy::while_let_loop, reason = "Parser uses explicit loop control")]
 
-use super::lexer::{Lexer, TokenKind};
+use super::lexer::Lexer;
 use crate::ast::{TermId, TermManager};
 use crate::error::{NixieError, Result};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use num_rational::Rational64;
@@ -233,9 +232,6 @@ pub enum Command {
 pub(super) struct DefinedFun {
     /// Parameter variables exactly as bound while parsing the body.
     pub(super) param_vars: Vec<TermId>,
-    /// `(name, sort-string)` pairs (for `Command::DefineFun` / introspection).
-    #[allow(dead_code)]
-    pub(super) params: Vec<(String, String)>,
     /// Function body term (may mention `param_vars`).
     pub(super) body: TermId,
 }
@@ -249,7 +245,6 @@ pub struct Parser<'a> {
     /// Declared constants
     pub(super) constants: FxHashMap<String, SortId>,
     /// Declared functions
-    #[allow(dead_code)]
     pub(super) functions: FxHashMap<String, (Vec<SortId>, SortId)>,
     /// Sort aliases from define-sort
     pub(super) sort_aliases: FxHashMap<String, (Vec<String>, String)>,
@@ -266,11 +261,7 @@ pub struct Parser<'a> {
     pub(super) rec_function_defs: FxHashMap<String, RecFunDecl>,
     /// Term annotations (term -> attributes)
     pub(super) annotations: FxHashMap<TermId, Vec<Attribute>>,
-    /// Error recovery mode enabled
-    #[allow(dead_code)]
-    pub(super) recovery_mode: bool,
     /// Collected errors during parsing
-    #[allow(dead_code)]
     pub(super) errors: Vec<NixieError>,
     /// Datatype constructor names -> (datatype_sort, arity/selector_info)
     /// For nullary constructors (enums), the Vec is empty
@@ -329,7 +320,6 @@ impl<'a> Parser<'a> {
             function_defs: FxHashMap::default(),
             rec_function_defs: FxHashMap::default(),
             annotations: FxHashMap::default(),
-            recovery_mode: false,
             errors: Vec::new(),
             dt_constructors: FxHashMap::default(),
             dt_selectors: FxHashMap::default(),
@@ -357,7 +347,6 @@ impl<'a> Parser<'a> {
     /// Seed further symbols incrementally with [`Parser::seed_declaration`] /
     /// [`Parser::seed_function`].
     ///
-    #[allow(dead_code)]
     pub fn with_context<I>(input: &'a str, manager: &'a mut TermManager, declarations: I) -> Self
     where
         I: IntoIterator<Item = (String, SortId)>,
@@ -381,7 +370,6 @@ impl<'a> Parser<'a> {
     /// [`Parser::parse_term`]. Seeded symbols resolve
     /// with their true sort; unseeded symbols keep whatever undeclared-symbol
     /// behavior the parser's mode dictates.
-    #[allow(dead_code)]
     pub fn seed_declaration(&mut self, name: impl Into<String>, sort: SortId) -> &mut Self {
         self.constants.insert(name.into(), sort);
         self
@@ -390,7 +378,6 @@ impl<'a> Parser<'a> {
     /// Pre-register a declared function symbol with its parameter sorts and
     /// return sort, so that applications like `(f x)` are built with the correct
     /// result sort instead of defaulting to `Bool`.
-    #[allow(dead_code)]
     pub fn seed_function(
         &mut self,
         name: impl Into<String>,
@@ -419,14 +406,12 @@ impl<'a> Parser<'a> {
     /// (`false`), an unknown symbol in a bare term is minted as a fresh
     /// `Bool`-sorted variable. Embedders parsing an isolated fragment against a
     /// seeded context typically want strict resolution.
-    #[allow(dead_code)]
     pub fn set_strict_symbols(&mut self, strict: bool) -> &mut Self {
         self.script_mode = strict;
         self
     }
 
     /// Create a new parser with error recovery enabled
-    #[allow(dead_code)]
     pub fn with_recovery(input: &'a str, manager: &'a mut TermManager) -> Self {
         Self {
             lexer: Lexer::new(input),
@@ -438,7 +423,6 @@ impl<'a> Parser<'a> {
             function_defs: FxHashMap::default(),
             rec_function_defs: FxHashMap::default(),
             annotations: FxHashMap::default(),
-            recovery_mode: true,
             errors: Vec::new(),
             dt_constructors: FxHashMap::default(),
             dt_selectors: FxHashMap::default(),
@@ -448,44 +432,16 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Record an error and optionally continue parsing
-    #[allow(dead_code)]
-    fn record_error(&mut self, error: NixieError) -> Result<()> {
-        if self.recovery_mode {
-            self.errors.push(error);
-            Ok(())
-        } else {
-            Err(error)
-        }
-    }
-
     /// Get all collected errors
     #[must_use]
-    #[allow(dead_code)]
     pub fn get_errors(&self) -> &[NixieError] {
         &self.errors
     }
 
     /// Check if any errors were collected
     #[must_use]
-    #[allow(dead_code)]
     pub fn has_errors(&self) -> bool {
         !self.errors.is_empty()
-    }
-
-    /// Synchronize parser state after an error
-    /// Skips tokens until we find a safe synchronization point
-    #[allow(dead_code)]
-    fn synchronize(&mut self) {
-        let mut depth = 1;
-        while depth > 0 {
-            match self.lexer.next_token().map(|t| t.kind) {
-                Some(TokenKind::LParen) => depth += 1,
-                Some(TokenKind::RParen) => depth -= 1,
-                Some(TokenKind::Eof) | None => break,
-                _ => {}
-            }
-        }
     }
 }
 

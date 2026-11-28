@@ -42,7 +42,9 @@
 //! algebraic model with sort defaults, which would print a model that does
 //! not satisfy the assertions.
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

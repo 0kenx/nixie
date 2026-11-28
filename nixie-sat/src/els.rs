@@ -14,7 +14,6 @@
 
 use crate::clause::ClauseDatabase;
 use crate::literal::Lit;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Statistics for equivalent literal substitution

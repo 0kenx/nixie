@@ -9,7 +9,6 @@
 
 use crate::clause::{ClauseDatabase, ClauseId};
 use crate::literal::{Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Occurrence list: maps literals to clauses containing them
@@ -354,7 +353,6 @@ impl Preprocessor {
     /// Eliminate a variable by resolving all pairs of clauses containing v and ~v,
     /// but only if the number of resulting clauses is not too large.
     /// Returns the number of variables eliminated.
-    #[allow(dead_code)]
     pub fn variable_elimination(&mut self, clauses: &mut ClauseDatabase, limit: usize) -> usize {
         let mut eliminated = 0;
         self.build_occurrences(clauses);
@@ -599,7 +597,6 @@ impl Preprocessor {
     /// where x is a fresh variable. This can reduce total clause size and improve solving.
     ///
     /// Returns the number of variables added.
-    #[allow(dead_code)]
     pub fn bounded_variable_addition(
         &mut self,
         clauses: &mut ClauseDatabase,

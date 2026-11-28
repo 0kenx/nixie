@@ -6,7 +6,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Relevancy score for a term
@@ -273,12 +272,6 @@ impl RelevancyPropagator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::TermManager;
-
-    #[allow(dead_code)]
-    fn setup() -> TermManager {
-        TermManager::new()
-    }
 
     #[test]
     fn test_relevancy_score() {

@@ -14,7 +14,6 @@
 use crate::literal::Lit;
 #[cfg(test)]
 use crate::literal::Var;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::Solver;
 use smallvec::SmallVec;

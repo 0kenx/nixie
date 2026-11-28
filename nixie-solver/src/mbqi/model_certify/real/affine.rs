@@ -11,7 +11,6 @@
 use num_rational::BigRational;
 use num_traits::{One, Zero};
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// The exact rational the real engine computes with.

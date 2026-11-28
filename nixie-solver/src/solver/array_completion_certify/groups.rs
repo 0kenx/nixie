@@ -17,9 +17,11 @@
 //! installed, and that certificate is the soundness argument, exactly as for
 //! a single search.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
+use crate::prelude::*;
 use nixie_core::ast::{TermId, TermManager};
 
 use super::Goal;

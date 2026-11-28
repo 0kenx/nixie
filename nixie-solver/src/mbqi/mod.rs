@@ -42,10 +42,10 @@
 //! - `heuristics`: MBQI-specific heuristics and strategies
 //! - `macros`: Macro definitions and utilities
 
-#![allow(missing_docs)]
-#![allow(dead_code)]
-
-#[allow(unused_imports)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermId;

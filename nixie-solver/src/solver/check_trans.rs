@@ -29,7 +29,6 @@
 //! * everything else is `Unknown`.
 
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::tactic::AckermannizeTactic;
@@ -545,7 +544,10 @@ impl TransBuild {
     /// Tseitin-encode `term` under polarity `pos`.  Explicit stack, no
     /// native recursion over user DAGs (AGENTS.md); `pending` carries
     /// child results to the combine frames in argument order.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+    )]
     fn tseitin(&mut self, term: TermId, manager: &mut TermManager, pos: bool) -> TseitinOut {
         enum Frame {
             Encode(TermId, bool),

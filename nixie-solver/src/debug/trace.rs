@@ -17,7 +17,6 @@
 //!
 //! - Z3's `util/trace.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Escape a string for embedding inside a JSON string literal.

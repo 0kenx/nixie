@@ -3,12 +3,14 @@
 //! Provides `optimize_linexpr` for minimizing a linear expression over the
 //! current feasible region using the primal simplex method with Bland's rule.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::delta::DeltaRational;
 use super::simplex::{
     LinExpr, Simplex, SnapBound, VarId, checked_add_r64, checked_div_r64, checked_mul_r64,
     checked_sub_r64,
 };
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::Zero;

@@ -32,7 +32,6 @@ mod eval;
 
 use super::regex::Regex;
 use super::regex_membership::{WordSearch, compile_regex, search_word};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager, str_fold};
 use num_bigint::{BigInt, Sign};

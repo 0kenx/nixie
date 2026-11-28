@@ -7,7 +7,6 @@
 //! - Loop detection to prevent infinite exploration
 
 use super::solver::{StringAtom, StringExpr, WordEquation};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use smallvec::SmallVec;
 

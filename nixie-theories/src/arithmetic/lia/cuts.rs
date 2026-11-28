@@ -11,12 +11,14 @@
 //! sound and complete decision procedure for LIA, so a missing cut only forgoes
 //! an optional strengthening.
 
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use super::super::simplex::{
     LinExpr, VarId, checked_add_r64, checked_div_r64, checked_mul_r64, checked_sub_r64,
 };
 use super::helpers::gcd;
 use super::types::LiaSolver;
-#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::{One, Zero};

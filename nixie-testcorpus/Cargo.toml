@@ -8,11 +8,9 @@ repository.workspace = true
 publish = false
 description = "Shared, loud-by-default loader for the gitignored external test corpora (worktree-safe)"
 
-[lints.clippy]
-unwrap_used = "deny"
+[lints]
+workspace = true
 
-# std only: path/env helpers must behave identically everywhere and never
-# add dependency churn to the test graph.
 [dependencies]
 # `.xz` fixtures and the SAT Competition's `.cnf.xz` instances are
 # decompressed on read; the workspace's pure-Rust compression family.

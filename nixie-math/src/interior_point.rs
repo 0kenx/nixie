@@ -13,7 +13,6 @@
 //! Reference: Z3's optimization components and standard optimization texts.
 
 use crate::matrix::Matrix;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::{One, Signed, Zero};
@@ -88,7 +87,10 @@ impl InteriorPointSolver {
     /// Solve the linear program using primal-dual interior point method.
     ///
     /// This implements a simplified version of Mehrotra's predictor-corrector algorithm.
-    #[allow(clippy::needless_range_loop)]
+    #[allow(
+        clippy::needless_range_loop,
+        reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
+    )]
     pub fn solve(&self) -> IPResult {
         let m = self.a.nrows();
         let n = self.a.ncols();
@@ -187,7 +189,6 @@ impl InteriorPointSolver {
     ///
     /// In a full implementation, this would solve the KKT system using
     /// Cholesky factorization or other efficient methods.
-    #[allow(clippy::too_many_arguments)]
     fn compute_newton_direction(
         &self,
         x: &[Rational64],

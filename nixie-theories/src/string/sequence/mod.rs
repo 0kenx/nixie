@@ -10,7 +10,6 @@
 //! - seq.indexof: Find first occurrence
 //! - seq.last_indexof: Find last occurrence
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 #[cfg(not(feature = "std"))]
 use alloc::vec::IntoIter as VecIntoIter;
@@ -654,9 +653,6 @@ pub struct SeqConstraintGen {
     constraints: Vec<SeqConstraint>,
     /// Next fresh variable ID
     next_var: u32,
-    /// Variable bounds (var -> (lower, upper))
-    #[allow(dead_code)]
-    bounds: FxHashMap<u32, (Option<i64>, Option<i64>)>,
 }
 
 impl SeqConstraintGen {
@@ -665,7 +661,6 @@ impl SeqConstraintGen {
         Self {
             constraints: Vec::new(),
             next_var: 0,
-            bounds: FxHashMap::default(),
         }
     }
 

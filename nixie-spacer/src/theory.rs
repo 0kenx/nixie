@@ -490,7 +490,6 @@ impl TheoryIntegration {
     }
 
     /// Extract theory-specific witnesses from a model
-    #[allow(dead_code)]
     pub fn extract_witness(term: TermId, sort: SortId, manager: &TermManager) -> Option<Witness> {
         // Extract concrete values for different theories
         // For LIA: Extract integer/real values

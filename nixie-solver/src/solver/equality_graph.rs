@@ -28,7 +28,6 @@
 //! the long chain-conflict clauses that cause the original exponential blowup.
 
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::Solver;
 use nixie_core::ast::{TermId, TermKind, TermManager};

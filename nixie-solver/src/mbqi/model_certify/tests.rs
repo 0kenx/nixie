@@ -7,7 +7,6 @@
 use nixie_core::ast::{TermId, TermManager};
 use nixie_core::sort::SortId;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::certify;

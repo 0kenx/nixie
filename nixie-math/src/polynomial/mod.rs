@@ -31,7 +31,9 @@ pub use types::{Monomial, MonomialOrder, NULL_VAR, Term, Var, VarPower};
 // Re-export public utility functions
 pub use helpers::rational_sqrt;
 
-#[allow(unused_imports)]
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use core::ops::{Add, Mul, Neg, Sub};
 use num_traits::Signed;

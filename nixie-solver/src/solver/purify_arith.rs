@@ -18,7 +18,6 @@
 //! structure via the interface equalities.
 
 use crate::prelude::FxHashMap;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::SortId;
@@ -28,9 +27,6 @@ use nixie_core::sort::SortId;
 pub struct PurifyResult {
     /// Assertion rewritten so every arith context is pure.
     pub term: TermId,
-    /// Interface equalities `(fresh_const, original_foreign_term)`.
-    #[allow(dead_code)]
-    pub interface: Vec<(TermId, TermId)>,
 }
 
 /// Fresh-name counter shared across assertions in one solver.
@@ -113,10 +109,7 @@ pub fn purify_assertion(
     let rewritten = purify_rec(term, manager, state, &mut interface, false);
     // Conjoin interface equalities so array/EUF see `c = select(...)` etc.
     if interface.is_empty() {
-        return PurifyResult {
-            term: rewritten,
-            interface,
-        };
+        return PurifyResult { term: rewritten };
     }
     let mut parts = vec![rewritten];
     for &(fresh, orig) in &interface {
@@ -127,7 +120,7 @@ pub fn purify_assertion(
     } else {
         manager.mk_and(parts)
     };
-    PurifyResult { term, interface }
+    PurifyResult { term }
 }
 
 fn purify_rec(
@@ -321,89 +314,12 @@ fn allocate_fresh(
     fresh
 }
 
-/// True when a top-level assertion is purely array/UF structure (not arithmetic).
-#[allow(dead_code)]
-pub fn is_array_structural_assertion(term: TermId, manager: &TermManager) -> bool {
-    let Some(t) = manager.get(term) else {
-        return false;
-    };
-    match &t.kind {
-        TermKind::Eq(a, b) => {
-            let as_ = manager.get(*a).map(|x| x.sort);
-            let bs = manager.get(*b).map(|x| x.sort);
-            as_.is_some_and(|s| is_array_sort(manager, s))
-                || bs.is_some_and(|s| is_array_sort(manager, s))
-        }
-        TermKind::And(args) => args
-            .iter()
-            .all(|&a| is_array_structural_assertion(a, manager)),
-        _ => false,
-    }
-}
-
-/// True when atom is an interface naming `var = foreign` (or swapped).
-#[allow(dead_code)]
-pub fn is_interface_equality(term: TermId, manager: &TermManager) -> bool {
-    let Some(t) = manager.get(term) else {
-        return false;
-    };
-    let TermKind::Eq(a, b) = &t.kind else {
-        return false;
-    };
-    is_var_like(manager, *a) && is_foreign_numeric(manager, *b)
-        || is_var_like(manager, *b) && is_foreign_numeric(manager, *a)
-}
-
-fn is_var_like(manager: &TermManager, t: TermId) -> bool {
-    manager
-        .get(t)
-        .is_some_and(|n| matches!(n.kind, TermKind::Var(_)))
-}
-
-fn is_foreign_numeric(manager: &TermManager, t: TermId) -> bool {
-    let Some(n) = manager.get(t) else {
-        return false;
-    };
-    if !is_numeric_sort(manager, n.sort) {
-        return false;
-    }
-    !is_arith_constructor(&n.kind)
-        || matches!(
-            n.kind,
-            TermKind::Select(_, _) | TermKind::Apply { .. } | TermKind::Store(_, _, _)
-        )
-}
-
 #[cfg(test)]
 #[cfg(feature = "nlsat")]
 mod tests {
     use super::*;
     use nixie_core::ast::TermManager;
     use nixie_theories::nlsat::{NlDispatchResult, dispatch_nia_constraints};
-
-    #[test]
-    fn purifies_select_product() {
-        let mut tm = TermManager::new();
-        let int_s = tm.sorts.int_sort;
-        let arr_s = tm.sorts.array(int_s, int_s);
-        let a = tm.mk_var("A", arr_s);
-        let b = tm.mk_var("B", arr_s);
-        let i = tm.mk_var("i", int_s);
-        let j = tm.mk_var("j", int_s);
-        let sa = tm.mk_select(a, i);
-        let sb = tm.mk_select(b, j);
-        let prod = tm.mk_mul(vec![sa, sb]);
-        let six = tm.mk_int(6);
-        let eq = tm.mk_eq(prod, six);
-
-        let mut state = PurifyState::new();
-        let r = purify_assertion(eq, &mut tm, &mut state);
-        assert_eq!(r.interface.len(), 2, "two selects → two interface vars");
-        assert!(
-            !term_has_select_under_mul(r.term, &tm),
-            "arith product must be pure after purification"
-        );
-    }
 
     #[test]
     fn purified_select_box_unsat_via_nia() {
@@ -437,44 +353,5 @@ mod tests {
             Some(NlDispatchResult::Unsat),
             "purified select box product 7 must be NIA-unsat"
         );
-    }
-
-    fn term_has_select_under_mul(term: TermId, tm: &TermManager) -> bool {
-        let mut stack = vec![(term, false)];
-        while let Some((id, in_mul)) = stack.pop() {
-            let Some(n) = tm.get(id) else { continue };
-            match &n.kind {
-                TermKind::Mul(args) => {
-                    for &a in args {
-                        stack.push((a, true));
-                    }
-                }
-                TermKind::Select(_, _) if in_mul => return true,
-                TermKind::Add(args) | TermKind::And(args) | TermKind::Or(args) => {
-                    for &a in args {
-                        stack.push((a, in_mul));
-                    }
-                }
-                TermKind::Eq(a, b)
-                | TermKind::Sub(a, b)
-                | TermKind::Div(a, b)
-                | TermKind::Mod(a, b)
-                | TermKind::Lt(a, b)
-                | TermKind::Le(a, b)
-                | TermKind::Gt(a, b)
-                | TermKind::Ge(a, b) => {
-                    stack.push((*a, in_mul));
-                    stack.push((*b, in_mul));
-                }
-                TermKind::Neg(a) | TermKind::Not(a) => stack.push((*a, in_mul)),
-                TermKind::Ite(c, a, b) => {
-                    stack.push((*c, false));
-                    stack.push((*a, in_mul));
-                    stack.push((*b, in_mul));
-                }
-                _ => {}
-            }
-        }
-        false
     }
 }

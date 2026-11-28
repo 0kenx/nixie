@@ -80,22 +80,7 @@ use num_traits::ToPrimitive;
 
 use super::term_walk::collect_structural_children;
 
-/// Mirror of Z3's `smt::config_mode` (the three entry points into `setup`).
-///
-/// Only [`ConfigMode::Logic`] is logic-string-driven; the other two collect
-/// [`StaticFeatures`] first.  nixie always collects features and lets the logic
-/// string act as the coarse router, so this enum is here for documentation.
-#[allow(dead_code)] // faithful Z3 port; reserved for future setup-mode routing
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigMode {
-    /// Install theories from user params only.
-    Basic,
-    /// `CFG_LOGIC`: configure from `set-logic` alone (`setup_default`).
-    Logic,
-    /// `CFG_AUTO` (Z3 default under `auto_config`): collect features, then run
-    /// the logic-named `setup_QF_X(st)`.
-    Auto,
-}
+// faithful Z3 port; reserved for future setup-mode routing
 
 /// Static feature vector collected from the asserted formulas.
 ///
@@ -262,20 +247,14 @@ impl StaticFeatures {
 
     /// `st.is_dense()`: the DL-graph-is-dense heuristic from
     /// `static_features::is_dense`.
-    #[allow(dead_code)] // faithful Z3 port; reserved for dense-DL solver routing
+    // faithful Z3 port; reserved for dense-DL solver routing
     #[must_use]
     pub fn is_dense(&self) -> bool {
         self.num_uninterpreted_constants < 1000
             && (self.num_arith_eqs + self.num_arith_ineqs) > self.num_uninterpreted_constants * 9
     }
 
-    /// `arith_k_sum_is_small()`: all numerals fit a small-int DL solver.
-    /// Z3 uses `m_arith_k_sum < INT_MAX / 8`.
-    #[allow(dead_code)] // faithful Z3 port; reserved for small-int DL solver routing
-    #[must_use]
-    pub fn arith_k_sum_is_small(&self) -> bool {
-        self.arith_k_sum_abs < (u32::MAX as u64) / 8
-    }
+    // faithful Z3 port; reserved for small-int DL solver routing
 
     /// `has_uf()`: at least one uninterpreted function symbol of arity > 0.
     #[must_use]
@@ -283,86 +262,11 @@ impl StaticFeatures {
         self.num_uninterpreted_functions > 0
     }
 
-    /// `num_non_uf_theories()`: count of distinct non-UF theory families seen.
-    #[allow(dead_code)] // faithful Z3 port; used by `inferred_logic`
-    #[must_use]
-    pub fn num_non_uf_theories(&self) -> u32 {
-        let mut n = 0;
-        if self.has_arith {
-            n += 1;
-        }
-        if self.has_bv {
-            n += 1;
-        }
-        if self.has_array {
-            n += 1;
-        }
-        if self.has_set {
-            n += 1;
-        }
-        if self.has_dt {
-            n += 1;
-        }
-        if self.has_fp {
-            n += 1;
-        }
-        if self.has_string {
-            n += 1;
-        }
-        if self.has_ff {
-            n += 1;
-        }
-        n
-    }
+    // faithful Z3 port; used by `inferred_logic`
 
-    /// `num_theories()`: non-UF theories plus one if there is any UF.
-    #[allow(dead_code)] // faithful Z3 port; mirrors `setup_unknown(st)` theory counting
-    #[must_use]
-    pub fn num_theories(&self) -> u32 {
-        self.num_non_uf_theories() + u32::from(self.has_uf())
-    }
+    // faithful Z3 port; mirrors `setup_unknown(st)` theory counting
 
-    /// The logic the formula's *features* imply, independent of the declared
-    /// logic string – the `setup_unknown(st)` classification.  Returns `None`
-    /// when the features do not single out one of the recognisable shapes
-    /// (matching Z3's fall-through to the generic `setup_unknown()`).
-    ///
-    /// Exposed for diagnostics and for future auto-logic inference; the knob
-    /// decisions in `setup_*` do not depend on it.
-    #[allow(dead_code)] // diagnostics / future auto-logic inference
-    #[must_use]
-    pub fn inferred_logic(&self) -> Option<&'static str> {
-        // Quantified ⇒ defer to the quantifier-aware setup paths (AUFLIA / …);
-        // nixie's MBQI/e-matching handles those uniformly, so we do not pretend
-        // to a finer classification here.
-        if self.num_quantifiers > 0 {
-            return None;
-        }
-        // Direct port of `setup_unknown(st)`'s theory-shape cascade.  Note
-        // `num_theories()` includes UF as one theory, so pure DL is 1 theory
-        // and DL + UF is 2 – exactly Z3's `num_theories() == 1` / `== 2` tests.
-        if self.num_non_uf_theories() == 0 {
-            return Some("QF_UF");
-        }
-        if self.num_theories() == 1 && self.is_diff_logic() {
-            if self.has_real && !self.has_int {
-                return Some("QF_RDL");
-            }
-            if !self.has_real && self.has_int {
-                return Some("QF_IDL");
-            }
-            return None;
-        }
-        if self.num_theories() == 2
-            && self.has_uf()
-            && self.is_diff_logic()
-            && !self.has_real
-            && self.has_int
-        {
-            return Some("QF_UFIDL");
-        }
-        None
-    }
+    // diagnostics / future auto-logic inference
 
     // ========  ========
     // The walk.  Direct port of process_root / process_all / pre_process /
@@ -1010,43 +914,6 @@ mod tests {
 
     fn features(m: &TermManager, assertions: &[TermId]) -> StaticFeatures {
         StaticFeatures::collect(m, assertions)
-    }
-
-    #[test]
-    fn pure_idl_is_diff_and_not_uf() {
-        let mut m = TermManager::new();
-        let x = int_var(&mut m, "x");
-        let y = int_var(&mut m, "y");
-        // (<= (- x y) 5)
-        let five = m.mk_int(5);
-        let xy = m.mk_sub(x, y);
-        let le = m.mk_le(xy, five);
-        let st = features(&m, &[le]);
-        assert!(st.is_diff_logic());
-        assert!(st.is_in_diff_logic());
-        assert!(!st.has_uf());
-        assert!(st.has_int);
-        assert!(!st.has_real);
-        assert_eq!(st.num_arith_ineqs, 1);
-        assert_eq!(st.num_diff_ineqs, 1);
-        assert_eq!(st.num_uninterpreted_constants, 2);
-        assert_eq!(st.inferred_logic(), Some("QF_IDL"));
-    }
-
-    #[test]
-    fn ufidl_shape_detected_from_features() {
-        let mut m = TermManager::new();
-        let x = int_var(&mut m, "x");
-        let y = int_var(&mut m, "y");
-        // f : Int -> Int,  (<= (- (f x) y) 5)
-        let fx = m.mk_apply("f", [x], m.sorts.int_sort);
-        let five = m.mk_int(5);
-        let fy = m.mk_sub(fx, y);
-        let le = m.mk_le(fy, five);
-        let st = features(&m, &[le]);
-        assert!(st.is_diff_logic());
-        assert!(st.has_uf());
-        assert_eq!(st.inferred_logic(), Some("QF_UFIDL"));
     }
 
     #[test]

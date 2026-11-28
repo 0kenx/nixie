@@ -40,7 +40,6 @@
 
 use super::*;
 use crate::literal::LBool;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 pub(super) use super::equiv::SubstOutcome;

@@ -4,7 +4,6 @@
 //! Proofs can be represented as resolution trees or natural deduction proofs.
 
 use crate::ast::TermId;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Unique identifier for a proof node

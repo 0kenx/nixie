@@ -1,12 +1,14 @@
 //! VSIDS (Variable State Independent Decaying Sum) branching heuristic
 
 use crate::literal::Var;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// VSIDS branching heuristic
 #[derive(Debug)]
-#[allow(clippy::upper_case_acronyms)]
+#[allow(
+    clippy::upper_case_acronyms,
+    reason = "the acronym is the term's name in the literature it comes from; spelling it out would hide it"
+)]
 pub struct VSIDS {
     /// Activity score for each variable
     activity: Vec<f64>,
@@ -43,13 +45,11 @@ impl VSIDS {
 
     /// Get the activity of a variable
     #[must_use]
-    #[allow(dead_code)]
     pub fn activity(&self, var: Var) -> f64 {
         self.activity.get(var.index()).copied().unwrap_or(0.0)
     }
 
     /// Bump the activity of a variable
-    #[allow(dead_code)]
     pub fn bump(&mut self, var: Var) {
         let idx = var.index();
         if idx >= self.activity.len() {
@@ -244,13 +244,6 @@ impl VSIDS {
             self.heap.push(var);
             self.heap_pos[i] = pos;
         }
-    }
-
-    /// Get the number of variables in the heap
-    #[must_use]
-    #[allow(dead_code)]
-    pub fn heap_size(&self) -> usize {
-        self.heap.len()
     }
 
     /// Clear the VSIDS state

@@ -132,12 +132,6 @@ extern crate alloc;
 mod env;
 mod prelude;
 
-// The crate root's own diagnostics print through the prelude's `eprintln!`
-// (the real macro under `std`, a no-op without an OS).
-#[cfg(not(feature = "std"))]
-#[allow(unused_imports)]
-use crate::prelude::eprintln;
-
 // ======== Always-available modules (no_std compatible) ========
 mod activity;
 mod agility;
@@ -1061,10 +1055,9 @@ pub static DIAG_VMTF_SCAN: core::sync::atomic::AtomicU64 = core::sync::atomic::A
 #[doc(hidden)]
 pub mod diag_bcp {
     #[cfg(not(feature = "std"))]
-    #[allow(unused_imports)]
-    use crate::prelude::eprintln;
-
     use core::sync::atomic::{AtomicU64, Ordering};
+    #[cfg(feature = "std")]
+    use std::sync::atomic::{AtomicU64, Ordering};
     macro_rules! bcp_diag {
         ($name:ident, $doc:literal) => {
             #[doc = $doc]
@@ -1091,9 +1084,6 @@ pub mod diag_bcp {
     /// Conflict-analysis anatomy (same gating; sizes the analyze-side
     /// levers the 2026-09-07 throughput study names).
     pub mod analysis {
-        #[cfg(not(feature = "std"))]
-        #[allow(unused_imports)]
-        use super::eprintln;
 
         use core::sync::atomic::{AtomicU64, Ordering};
         macro_rules! an_diag {

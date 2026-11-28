@@ -6,9 +6,6 @@
 //! - GCD-based infeasibility detection
 //! - Integer bound propagation
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 mod branching;
 mod constraints;
 mod constructors;
@@ -35,7 +32,7 @@ impl Default for LiaSolver {
 }
 #[cfg(test)]
 mod tests {
-    use super::helpers::{extended_gcd, gcd, lcm};
+    use super::helpers::gcd;
     use super::*;
     use crate::arithmetic::simplex::LinExpr;
     use num_rational::Rational64;
@@ -48,38 +45,6 @@ mod tests {
         assert_eq!(gcd(100, 50), 50);
         assert_eq!(gcd(0, 5), 5);
         assert_eq!(gcd(5, 0), 5);
-    }
-
-    #[test]
-    fn test_lcm() {
-        assert_eq!(lcm(12, 8), 24);
-        assert_eq!(lcm(17, 13), 221);
-        assert_eq!(lcm(100, 50), 100);
-    }
-
-    #[test]
-    fn test_extended_gcd() {
-        let (g, x, y) = extended_gcd(12, 8);
-        assert_eq!(g, 4);
-        assert_eq!(12 * x + 8 * y, g);
-    }
-
-    #[test]
-    fn test_gcd_infeasibility() {
-        // 2x + 4y = 3 is infeasible (gcd(2,4) = 2, which doesn't divide 3)
-        assert!(LiaSolver::check_gcd_infeasibility(&[2, 4], 3));
-
-        // 2x + 4y = 6 is feasible
-        assert!(!LiaSolver::check_gcd_infeasibility(&[2, 4], 6));
-    }
-
-    #[test]
-    fn test_tighten_bound() {
-        // 2x + 4y <= 7 can be tightened to 2x + 4y <= 6
-        assert_eq!(LiaSolver::tighten_bound(&[2, 4], 7), 6);
-
-        // 3x + 6y <= 10 can be tightened to 3x + 6y <= 9
-        assert_eq!(LiaSolver::tighten_bound(&[3, 6], 10), 9);
     }
 
     #[test]
@@ -359,5 +324,14 @@ mod tests {
         // Should delete old cuts with no activity (deleted count is valid)
         let _ = deleted;
         assert!(solver.active_cuts.len() <= 3); // All or some may be deleted
+    }
+
+    #[test]
+    fn test_gcd_infeasibility() {
+        // 2x + 4y = 3 is infeasible (gcd(2,4) = 2, which doesn't divide 3)
+        assert!(LiaSolver::check_gcd_infeasibility(&[2, 4], 3));
+
+        // 2x + 4y = 6 is feasible
+        assert!(!LiaSolver::check_gcd_infeasibility(&[2, 4], 6));
     }
 }

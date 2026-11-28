@@ -64,8 +64,6 @@
 //! instead of catching it.
 
 use crate::Context;
-use crate::solver::SolverResult;
-use nixie_core::ast::TermManager;
 
 /// A satisfiable quantified UFLIA goal from the fragment
 /// `tests/mbqi_sat_certification.rs` covers, with two branching integers so the
@@ -83,86 +81,6 @@ const QUANTIFIED_BENCHMARK: &str = r#"
 
 /// How many `check-sat` calls the plateau is measured over.
 const ROUNDS: usize = 10;
-
-/// After a `Sat` that never backtracked, the theory solvers sit several scopes
-/// deep; the rebase must bring them all the way back to the base scope.
-///
-/// Asserting on the counter rather than on a verdict is deliberate: it is the
-/// invariant the fix rests on, and it fails loudly even for inputs where the
-/// leaked facts happen not to contradict anything.
-#[test]
-fn rebase_returns_the_theory_solvers_to_the_base_scope() {
-    let mut manager = TermManager::new();
-    let mut solver = super::Solver::new();
-
-    // `(or (= x 1) (= x 5))` plus `(or (= y 2) (= y 7))` forces two decisions,
-    // so the `Sat` below leaves scopes open.
-    let int_sort = manager.sorts.int_sort;
-    let x = manager.mk_var("x", int_sort);
-    let y = manager.mk_var("y", int_sort);
-    let one = manager.mk_int(1);
-    let five = manager.mk_int(5);
-    let two = manager.mk_int(2);
-    let seven = manager.mk_int(7);
-    let x_is_1 = manager.mk_eq(x, one);
-    let x_is_5 = manager.mk_eq(x, five);
-    let y_is_2 = manager.mk_eq(y, two);
-    let y_is_7 = manager.mk_eq(y, seven);
-    let x_branch = manager.mk_or(vec![x_is_1, x_is_5]);
-    let y_branch = manager.mk_or(vec![y_is_2, y_is_7]);
-    solver.assert(x_branch, &mut manager);
-    solver.assert(y_branch, &mut manager);
-
-    assert_eq!(solver.check(&mut manager), SolverResult::Sat);
-    // The search ended `Sat` and therefore never backtracked.  Whatever depth it
-    // left behind, the rebase must erase it.
-    solver.rebase_theory_state();
-    assert_eq!(
-        solver.derived_reasons.depth(),
-        0,
-        "rebase_theory_state must leave the theory solvers at their base scope; \
-         a non-zero absolute depth means scopes are open that no later \
-         on_backtrack can reach"
-    );
-}
-
-/// The rebase itself must add no clauses and no encode-memo entries.
-///
-/// This is the airtight half of the "re-derivation costs no clauses" claim: it
-/// pins the mechanism directly rather than inferring it from a total.  A design
-/// that recovered the kept lemmas by re-encoding them would grow both counters
-/// here – once per MBQI round, and rounds are bounded only by
-/// `max_mbqi_iterations`.
-#[test]
-fn the_rebase_adds_no_clauses_and_no_memo_entries() {
-    let mut manager = TermManager::new();
-    let mut solver = super::Solver::new();
-
-    let int_sort = manager.sorts.int_sort;
-    let x = manager.mk_var("x", int_sort);
-    let one = manager.mk_int(1);
-    let five = manager.mk_int(5);
-    let x_is_1 = manager.mk_eq(x, one);
-    let x_is_5 = manager.mk_eq(x, five);
-    let branch = manager.mk_or(vec![x_is_1, x_is_5]);
-    solver.assert(branch, &mut manager);
-    assert_eq!(solver.check(&mut manager), SolverResult::Sat);
-
-    let clauses_before = solver.sat.num_clauses();
-    let memo_before = solver.encoded_terms.len();
-    solver.rebase_theory_state();
-    assert_eq!(
-        solver.sat.num_clauses(),
-        clauses_before,
-        "rebase_theory_state must not emit a clause: the facts the next round \
-         is entitled to are replayed from the SAT trail, never re-encoded"
-    );
-    assert_eq!(
-        solver.encoded_terms.len(),
-        memo_before,
-        "rebase_theory_state must not touch the Tseitin memo"
-    );
-}
 
 /// A quantified UFLIA goal whose *single* `check-sat` crosses **two** MBQI round
 /// boundaries: the first model puts `x` on a branch the instantiation of

@@ -135,7 +135,10 @@ impl Formula {
 
     /// Create a negation.
     #[must_use]
-    #[allow(clippy::should_implement_trait)]
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "the name states the operation; the standard trait's signature would not fit the return type"
+    )]
     pub fn not(f: Formula) -> Self {
         Self::Not(Box::new(f))
     }

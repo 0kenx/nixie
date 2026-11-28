@@ -79,7 +79,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// One cell of the persistent goal list.
@@ -282,7 +281,10 @@ impl<'a> BacktrackMatcher<'a> {
     /// costs an instantiation, it does not admit a wrong one -- and widening
     /// it would change which matches exist, which this conversion
     /// deliberately does not do.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+    )]
     fn solve_goal(&mut self, pattern: TermId, ground: TermId, manager: &TermManager) -> bool {
         let (Some(pattern_term), Some(ground_term)) = (manager.get(pattern), manager.get(ground))
         else {

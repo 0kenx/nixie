@@ -17,7 +17,6 @@
 //! - Z3's `qe/qe_arith.cpp`
 
 /// Variable identifier.
-#[allow(unused_imports)]
 use crate::prelude::*;
 /// Variable identifier for Omega test.
 pub type VarId = usize;

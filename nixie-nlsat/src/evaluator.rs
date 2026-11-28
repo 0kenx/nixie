@@ -96,9 +96,6 @@ impl Sign {
 
 /// Polynomial evaluator.
 pub struct Evaluator {
-    /// Configuration.
-    #[allow(dead_code)]
-    config: EvaluatorConfig,
     /// Cache: polynomial hash + assignment -> value
     value_cache: HashMap<u64, BigRational>,
     /// Cache: polynomial hash + assignment -> sign
@@ -116,9 +113,8 @@ impl Evaluator {
     }
 
     /// Create a new evaluator with the given configuration.
-    pub fn with_config(config: EvaluatorConfig) -> Self {
+    pub fn with_config(_config: EvaluatorConfig) -> Self {
         Self {
-            config,
             value_cache: HashMap::new(),
             sign_cache: HashMap::new(),
             num_evaluations: 0,

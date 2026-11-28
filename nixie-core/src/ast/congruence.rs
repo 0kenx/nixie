@@ -13,7 +13,6 @@
 use crate::ast::traversal::get_children;
 use crate::ast::{RoundingMode, TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::mem::Discriminant;
 use smallvec::SmallVec;
@@ -372,27 +371,6 @@ impl CongruenceClosure {
             current = parent;
         }
         current
-    }
-
-    /// Find with path halving (lighter compression that's easier to undo)
-    #[allow(dead_code)]
-    fn find_with_halving(&mut self, term: TermId) -> TermId {
-        let mut current = term;
-        loop {
-            let parent = match self.parent.get(&current) {
-                Some(&p) if p != current => p,
-                _ => return current,
-            };
-
-            // Path halving: make current point to grandparent
-            if let Some(&grandparent) = self.parent.get(&parent)
-                && grandparent != parent
-            {
-                self.parent.insert(current, grandparent);
-            }
-
-            current = parent;
-        }
     }
 
     /// Check if two terms are in the same equivalence class

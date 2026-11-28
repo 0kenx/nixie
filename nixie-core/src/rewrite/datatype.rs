@@ -16,7 +16,6 @@ use super::{RewriteContext, RewriteResult, Rewriter};
 use crate::SortId;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Datatype rewriter for ADT simplification
@@ -75,26 +74,6 @@ impl DatatypeRewriter {
             return false;
         };
         matches!(t.kind, TermKind::DtConstructor { .. })
-    }
-
-    /// Get constructor name from a constructor application
-    #[allow(dead_code)]
-    fn get_constructor_name(&self, term: TermId, manager: &TermManager) -> Option<Spur> {
-        let t = manager.get(term)?;
-        match &t.kind {
-            TermKind::DtConstructor { constructor, .. } => Some(*constructor),
-            _ => None,
-        }
-    }
-
-    /// Get constructor arguments
-    #[allow(dead_code)]
-    fn get_constructor_args(&self, term: TermId, manager: &TermManager) -> Option<Vec<TermId>> {
-        let t = manager.get(term)?;
-        match &t.kind {
-            TermKind::DtConstructor { args, .. } => Some(args.to_vec()),
-            _ => None,
-        }
     }
 
     /// Find the index of a selector within a constructor

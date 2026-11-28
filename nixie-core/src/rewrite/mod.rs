@@ -40,7 +40,6 @@ pub mod string;
 pub mod uf;
 
 use crate::ast::{TermId, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt::Debug;
 

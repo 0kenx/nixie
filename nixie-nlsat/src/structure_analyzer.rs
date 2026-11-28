@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 // NLSAT status (0.3.0): pub(crate), not part of the public API. WIRED: the
 // solver classifies the problem once during preprocessing
 // (`solver::inprocess::classify_problem`) and uses the classification for
@@ -20,9 +19,8 @@
 //!
 //! Reference: Z3's preprocessing and problem classification strategies
 
-use nixie_math::polynomial::{Polynomial, Var};
+use nixie_math::polynomial::Polynomial;
 use rustc_hash::FxHashSet;
-use std::collections::HashMap;
 
 /// Classification of a polynomial constraint problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,24 +46,10 @@ pub enum ProblemClass {
 /// Detailed statistics about problem structure.
 #[derive(Debug, Clone)]
 pub struct StructureStats {
-    /// Total number of constraints.
-    pub num_constraints: usize,
     /// Total number of variables.
     pub num_variables: usize,
     /// Maximum degree across all polynomials.
     pub max_degree: usize,
-    /// Average degree of polynomials.
-    pub avg_degree: f64,
-    /// Maximum number of variables in any single constraint.
-    pub max_vars_per_constraint: usize,
-    /// Average number of variables per constraint.
-    pub avg_vars_per_constraint: f64,
-    /// Number of linear constraints (degree ≤ 1).
-    pub num_linear: usize,
-    /// Number of quadratic constraints (degree ≤ 2).
-    pub num_quadratic: usize,
-    /// Number of univariate constraints.
-    pub num_univariate: usize,
     /// Sparsity ratio (average vars per constraint / total vars).
     pub sparsity_ratio: f64,
 }
@@ -136,18 +120,6 @@ impl StructureAnalyzer {
         self.stats = None; // Invalidate cache
     }
 
-    /// Add multiple polynomials to analyze.
-    pub fn add_polynomials(&mut self, polys: Vec<Polynomial>) {
-        self.polynomials.extend(polys);
-        self.stats = None; // Invalidate cache
-    }
-
-    /// Clear all polynomials.
-    pub fn clear(&mut self) {
-        self.polynomials.clear();
-        self.stats = None;
-    }
-
     /// Analyze the problem structure and return statistics.
     pub fn analyze(&mut self) -> &StructureStats {
         // Take the cached value (or compute it when there is none) and put it
@@ -163,20 +135,11 @@ impl StructureAnalyzer {
     fn compute_stats(&self) -> StructureStats {
         if self.polynomials.is_empty() {
             return StructureStats {
-                num_constraints: 0,
                 num_variables: 0,
                 max_degree: 0,
-                avg_degree: 0.0,
-                max_vars_per_constraint: 0,
-                avg_vars_per_constraint: 0.0,
-                num_linear: 0,
-                num_quadratic: 0,
-                num_univariate: 0,
                 sparsity_ratio: 0.0,
             };
         }
-
-        let num_constraints = self.polynomials.len();
 
         // Collect all variables
         let mut all_vars = FxHashSet::default();
@@ -184,43 +147,15 @@ impl StructureAnalyzer {
             all_vars.extend(poly.vars());
         }
         let num_variables = all_vars.len();
+        let num_constraints = self.polynomials.len();
 
-        // Analyze degrees
+        // Analyze degrees and variable occurrences
         let mut max_degree = 0;
-        let mut total_degree = 0;
-        let mut num_linear = 0;
-        let mut num_quadratic = 0;
-        let mut num_univariate = 0;
-
-        for poly in &self.polynomials {
-            let degree = poly.total_degree() as usize;
-            max_degree = max_degree.max(degree);
-            total_degree += degree;
-
-            if degree <= 1 {
-                num_linear += 1;
-            }
-            if degree <= 2 {
-                num_quadratic += 1;
-            }
-
-            if poly.vars().len() <= 1 {
-                num_univariate += 1;
-            }
-        }
-
-        let avg_degree = total_degree as f64 / num_constraints as f64;
-
-        // Analyze variable occurrences
-        let mut max_vars_per_constraint = 0;
         let mut total_vars = 0;
-
         for poly in &self.polynomials {
-            let var_count = poly.vars().len();
-            max_vars_per_constraint = max_vars_per_constraint.max(var_count);
-            total_vars += var_count;
+            max_degree = max_degree.max(poly.total_degree() as usize);
+            total_vars += poly.vars().len();
         }
-
         let avg_vars_per_constraint = total_vars as f64 / num_constraints as f64;
 
         let sparsity_ratio = if num_variables > 0 {
@@ -230,15 +165,8 @@ impl StructureAnalyzer {
         };
 
         StructureStats {
-            num_constraints,
             num_variables,
             max_degree,
-            avg_degree,
-            max_vars_per_constraint,
-            avg_vars_per_constraint,
-            num_linear,
-            num_quadratic,
-            num_univariate,
             sparsity_ratio,
         }
     }
@@ -247,101 +175,12 @@ impl StructureAnalyzer {
     pub fn classify(&mut self) -> ProblemClass {
         self.analyze().classify()
     }
-
-    /// Get variable connectivity (which variables appear together).
-    pub fn variable_connectivity(&self) -> HashMap<Var, FxHashSet<Var>> {
-        let mut connectivity: HashMap<Var, FxHashSet<Var>> = HashMap::new();
-
-        for poly in &self.polynomials {
-            let vars = poly.vars();
-            for &v1 in &vars {
-                let entry = connectivity.entry(v1).or_default();
-                for &v2 in &vars {
-                    if v1 != v2 {
-                        entry.insert(v2);
-                    }
-                }
-            }
-        }
-
-        connectivity
-    }
-
-    /// Find independent variable groups (connected components).
-    pub fn find_independent_groups(&self) -> Vec<Vec<Var>> {
-        let connectivity = self.variable_connectivity();
-        let mut visited = FxHashSet::default();
-        let mut groups = Vec::new();
-
-        for &var in connectivity.keys() {
-            if visited.contains(&var) {
-                continue;
-            }
-
-            // BFS to find connected component
-            let mut group = Vec::new();
-            let mut queue = vec![var];
-            visited.insert(var);
-
-            while let Some(current) = queue.pop() {
-                group.push(current);
-
-                if let Some(neighbors) = connectivity.get(&current) {
-                    for &neighbor in neighbors {
-                        if !visited.contains(&neighbor) {
-                            visited.insert(neighbor);
-                            queue.push(neighbor);
-                        }
-                    }
-                }
-            }
-
-            groups.push(group);
-        }
-
-        groups
-    }
-
-    /// Get recommendation for which solving strategy to use.
-    pub fn recommend_strategy(&mut self) -> SolverStrategy {
-        let class = self.classify();
-        let stats = self.analyze();
-
-        match class {
-            ProblemClass::Linear => SolverStrategy::Simplex,
-            ProblemClass::Univariate => SolverStrategy::RootIsolation,
-            ProblemClass::Quadratic if stats.num_variables <= 5 => SolverStrategy::DirectCAD,
-            ProblemClass::LowDegree if stats.is_sparse() => SolverStrategy::IncrementalCAD,
-            ProblemClass::Sparse => SolverStrategy::LazyLifting,
-            ProblemClass::Dense | ProblemClass::HighDegree => SolverStrategy::VirtualSubstitution,
-            _ => SolverStrategy::StandardCAD,
-        }
-    }
 }
 
 impl Default for StructureAnalyzer {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Recommended solver strategy based on problem structure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SolverStrategy {
-    /// Use simplex method (linear arithmetic).
-    Simplex,
-    /// Use root isolation (univariate).
-    RootIsolation,
-    /// Use direct CAD (small problems).
-    DirectCAD,
-    /// Use standard CAD with full projection.
-    StandardCAD,
-    /// Use incremental CAD with backtracking.
-    IncrementalCAD,
-    /// Use lazy lifting (only lift needed cells).
-    LazyLifting,
-    /// Use virtual substitution (high-degree problems).
-    VirtualSubstitution,
 }
 
 #[cfg(test)]
@@ -433,77 +272,5 @@ mod tests {
         let stats = analyzer.analyze();
         // With 20 variables and average of 2 per constraint, sparsity = 2/20 = 0.1 < 0.3
         assert!(stats.is_sparse());
-    }
-
-    #[test]
-    fn test_variable_connectivity() {
-        let mut analyzer = StructureAnalyzer::new();
-
-        // x + y
-        let x = Polynomial::from_var(0);
-        let y = Polynomial::from_var(1);
-        analyzer.add_polynomial(Polynomial::add(&x, &y));
-
-        // y + z
-        let z = Polynomial::from_var(2);
-        analyzer.add_polynomial(Polynomial::add(&y, &z));
-
-        let connectivity = analyzer.variable_connectivity();
-        assert!(
-            connectivity
-                .get(&0)
-                .expect("key should exist in map")
-                .contains(&1)
-        );
-        assert!(
-            connectivity
-                .get(&1)
-                .expect("key should exist in map")
-                .contains(&0)
-        );
-        assert!(
-            connectivity
-                .get(&1)
-                .expect("key should exist in map")
-                .contains(&2)
-        );
-    }
-
-    #[test]
-    fn test_independent_groups() {
-        let mut analyzer = StructureAnalyzer::new();
-
-        // Group 1: x + y
-        let x = Polynomial::from_var(0);
-        let y = Polynomial::from_var(1);
-        analyzer.add_polynomial(Polynomial::add(&x, &y));
-
-        // Group 2: z + w (independent)
-        let z = Polynomial::from_var(2);
-        let w = Polynomial::from_var(3);
-        analyzer.add_polynomial(Polynomial::add(&z, &w));
-
-        let groups = analyzer.find_independent_groups();
-        assert_eq!(groups.len(), 2);
-    }
-
-    #[test]
-    fn test_strategy_recommendation() {
-        let mut analyzer = StructureAnalyzer::new();
-
-        // Linear problem
-        let x = Polynomial::from_var(0);
-        let y = Polynomial::from_var(1);
-        analyzer.add_polynomial(Polynomial::add(&x, &y));
-
-        assert_eq!(analyzer.recommend_strategy(), SolverStrategy::Simplex);
-    }
-
-    #[test]
-    fn test_clear() {
-        let mut analyzer = StructureAnalyzer::new();
-        analyzer.add_polynomial(Polynomial::from_var(0));
-        analyzer.clear();
-        assert_eq!(analyzer.polynomials.len(), 0);
     }
 }

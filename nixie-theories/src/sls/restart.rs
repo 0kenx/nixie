@@ -36,9 +36,6 @@ pub struct RestartManager {
     restart_count: u32,
     /// Luby sequence state
     luby_index: u32,
-    /// Base unit for Luby
-    #[allow(dead_code)]
-    luby_unit: u64,
     /// Recent conflict counts (for adaptive)
     recent_conflicts: Vec<u32>,
     /// LBD queue (for Glucose-like)
@@ -48,7 +45,7 @@ pub struct RestartManager {
 impl RestartManager {
     /// Create a new restart manager
     pub fn new(strategy: RestartStrategy) -> Self {
-        let (threshold, luby_unit) = match strategy {
+        let (threshold, _luby_unit) = match strategy {
             RestartStrategy::None => (u64::MAX, 1),
             RestartStrategy::Fixed(n) => (n, n),
             RestartStrategy::Geometric(base, _) => (base, base),
@@ -62,7 +59,6 @@ impl RestartManager {
             current_threshold: threshold,
             restart_count: 0,
             luby_index: 1,
-            luby_unit,
             recent_conflicts: Vec::new(),
             lbd_queue: Vec::new(),
         }
@@ -136,7 +132,10 @@ impl RestartManager {
     }
 
     /// Luby sequence: 1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8, ...
-    #[allow(clippy::only_used_in_recursion)]
+    #[allow(
+        clippy::only_used_in_recursion,
+        reason = "the parameter is unused in this arm but is the recursion's invariant shape, kept so every arm has the same signature"
+    )]
     pub(super) fn luby(&self, i: u32) -> u32 {
         if i == 0 {
             return 1;

@@ -1,6 +1,5 @@
 //! Model and unsat core building
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::{SortId, SortKind};
@@ -1023,7 +1022,7 @@ impl Solver {
         const DT_SIZE_PREFIX: &str = super::dt_axioms::DT_SIZE_MEASURE;
         // (measured term, size var) for every encoded measure variable.
         let mut pairs: Vec<(TermId, TermId)> = Vec::new();
-        for (&t, _) in self.term_to_var.iter() {
+        for &t in self.term_to_var.keys() {
             let Some(TermKind::Var(name)) = manager.get(t).map(|n| &n.kind) else {
                 continue;
             };
@@ -1795,7 +1794,6 @@ impl Solver {
     /// Open one datatype term of the reconstruction: either its value is
     /// already decided on the spot, or a constructor application must be
     /// assembled from its fields.
-    #[allow(clippy::too_many_arguments)]
     fn open_dt_value(
         &self,
         term: TermId,

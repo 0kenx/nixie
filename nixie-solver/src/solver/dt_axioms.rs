@@ -78,7 +78,6 @@
 //! `accessor(Ci(a⃗)) = aj` reduction, and enforces the same acyclicity
 //! condition with an occurs check.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::SortId;

@@ -30,7 +30,6 @@
 //! - Implementation inspired by Z3's `smt/theory_lra.cpp` preprocessing
 
 use super::simplex::{LinExpr, VarId};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::{One, Zero};

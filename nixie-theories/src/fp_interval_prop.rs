@@ -31,7 +31,6 @@
 //! - Z3's `fpa/fpa2bv_converter.cpp` and interval reasoning
 //! - Brain et al.: "An Automatable Formal Semantics for IEEE-754 Floating-Point Arithmetic" (2015)
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 

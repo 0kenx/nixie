@@ -13,7 +13,6 @@ pub mod inference;
 
 use field::{FieldDesc, FieldError, FieldId, FieldTable};
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use portable_atomic::{AtomicU32, Ordering};
 

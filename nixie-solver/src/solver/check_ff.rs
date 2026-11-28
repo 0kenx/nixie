@@ -858,11 +858,10 @@ impl<'a> FfTseitin<'a> {
             Expand(TermId),
             Combine(CombineKind, usize, TermId),
         }
-        #[allow(dead_code)]
         enum CombineKind {
             Not,
-            And(usize),
-            Or(usize),
+            And,
+            Or,
             Xor,
             Implies,
             Ite,
@@ -906,21 +905,13 @@ impl<'a> FfTseitin<'a> {
                             stack.push(Frame::Expand(term_arg(term, 0)?));
                         }
                         TermKind::And(children) => {
-                            stack.push(Frame::Combine(
-                                CombineKind::And(children.len()),
-                                children.len(),
-                                x,
-                            ));
+                            stack.push(Frame::Combine(CombineKind::And, children.len(), x));
                             for &c in children.iter().rev() {
                                 stack.push(Frame::Expand(c));
                             }
                         }
                         TermKind::Or(children) => {
-                            stack.push(Frame::Combine(
-                                CombineKind::Or(children.len()),
-                                children.len(),
-                                x,
-                            ));
+                            stack.push(Frame::Combine(CombineKind::Or, children.len(), x));
                             for &c in children.iter().rev() {
                                 stack.push(Frame::Expand(c));
                             }
@@ -959,11 +950,7 @@ impl<'a> FfTseitin<'a> {
                                 .enumerate()
                                 .flat_map(|(i, &a)| args[i + 1..].iter().map(move |&b| (a, b)))
                                 .collect();
-                            stack.push(Frame::Combine(
-                                CombineKind::And(pairs.len()),
-                                pairs.len(),
-                                x,
-                            ));
+                            stack.push(Frame::Combine(CombineKind::And, pairs.len(), x));
                             for &(a, b) in pairs.iter().rev() {
                                 // Each conjunct is ¬(a = b), an ordinary
                                 // term: its own encoding, shared with every
@@ -986,7 +973,7 @@ impl<'a> FfTseitin<'a> {
                         results.split_off(results.len() - n).into_iter().collect();
                     let lit = match kind {
                         CombineKind::Not => operands[0].negate(),
-                        CombineKind::And(_) => {
+                        CombineKind::And => {
                             let v = self.sat.new_var();
                             for &l in &operands {
                                 // v -> l : ¬v ∨ l
@@ -999,7 +986,7 @@ impl<'a> FfTseitin<'a> {
                             self.sat.add_clause(clause);
                             Lit::pos(v)
                         }
-                        CombineKind::Or(_) => {
+                        CombineKind::Or => {
                             let v = self.sat.new_var();
                             for &l in &operands {
                                 // l -> v : ¬l ∨ v
@@ -2387,7 +2374,7 @@ mod fragment_tests {
         // atom is, and false when every atom is.
         sat.add_clause([root_lit]);
         assert_eq!(sat.solve(), nixie_sat::SolverResult::Sat);
-        for (_, &var) in atoms.iter() {
+        for &var in atoms.values() {
             sat.add_clause([Lit::neg(var)]);
         }
         assert_eq!(sat.solve(), nixie_sat::SolverResult::Unsat);

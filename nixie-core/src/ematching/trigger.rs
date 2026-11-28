@@ -19,7 +19,6 @@
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::{NixieError, Result};
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 use core::fmt;

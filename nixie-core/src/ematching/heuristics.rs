@@ -1,7 +1,6 @@
 //! Instantiation heuristics for E-matching
 
 use crate::ast::TermId;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Configuration for instantiation heuristics
@@ -54,15 +53,12 @@ pub trait InstantiationHeuristic {
 
 /// Greedy heuristic
 #[derive(Debug)]
-pub struct GreedyHeuristic {
-    #[allow(dead_code)]
-    config: HeuristicConfig,
-}
+pub struct GreedyHeuristic {}
 
 impl GreedyHeuristic {
     /// Create a new greedy heuristic with the given configuration
-    pub fn new(config: HeuristicConfig) -> Self {
-        Self { config }
+    pub fn new(_config: HeuristicConfig) -> Self {
+        Self {}
     }
 }
 
@@ -89,16 +85,13 @@ impl InstantiationHeuristic for GreedyHeuristic {
 /// Conflict-driven heuristic
 #[derive(Debug)]
 pub struct ConflictDrivenHeuristic {
-    #[allow(dead_code)]
-    config: HeuristicConfig,
     conflict_terms: FxHashSet<TermId>,
 }
 
 impl ConflictDrivenHeuristic {
     /// Create a new conflict-driven heuristic with the given configuration
-    pub fn new(config: HeuristicConfig) -> Self {
+    pub fn new(_config: HeuristicConfig) -> Self {
         Self {
-            config,
             conflict_terms: FxHashSet::default(),
         }
     }

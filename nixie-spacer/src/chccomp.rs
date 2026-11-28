@@ -369,32 +369,6 @@ impl<'a> ChcCompParser<'a> {
             _ => None,
         }
     }
-
-    /// Extract predicate ID from a term (for simple cases)
-    #[allow(dead_code)]
-    fn extract_predicate_app(&mut self, _term: TermId) -> Option<PredId> {
-        // Placeholder: would need to look up the predicate by term
-        // This requires tracking predicate symbols
-        None
-    }
-
-    /// Look up predicate by function symbol term
-    #[allow(dead_code)]
-    fn lookup_predicate_by_term(&self, func: TermId) -> Option<PredId> {
-        use nixie_core::ast::TermKind;
-
-        // Get the function symbol name from the term
-        let func_term = self.terms.get(func)?;
-
-        match &func_term.kind {
-            TermKind::Var(name_spur) => {
-                // Resolve Spur to string and look up by name
-                let name = self.terms.resolve_str(*name_spur).to_string();
-                self.func_to_pred.get(&name).copied()
-            }
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]

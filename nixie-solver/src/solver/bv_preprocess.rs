@@ -49,7 +49,6 @@
 //! `flatten_product`, bitwise chains) are worklist loops, never native
 //! recursion, per the repository-wide stack-safety rule.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_bigint::BigInt;
@@ -152,7 +151,7 @@ impl BvPreprocessor {
     /// uses in non-liftable positions; its comparisons still lift through
     /// the surrounding structure.  `concat` stops it as well (its result
     /// is not width 1).
-    #[allow(clippy::wrong_self_convention)] // `to_bool` is a conversion on
+    #[allow(clippy::wrong_self_convention, reason = "`to_bool` is a conversion on")]
     // the *term* argument; the receiver is only the memo carrier.
     fn to_bool(&mut self, term: &TermId, manager: &mut TermManager) -> Option<TermId> {
         if let Some(cached) = self.bool_memo.get(term) {

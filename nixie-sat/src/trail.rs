@@ -2,7 +2,6 @@
 
 use crate::clause::ClauseId;
 use crate::literal::{LBool, Lit, Var};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 #[path = "trail_propagation.rs"]
@@ -32,7 +31,6 @@ pub struct VarInfo {
     /// Reason for assignment
     pub reason: Reason,
     /// Position in trail
-    #[allow(dead_code)]
     pub trail_idx: u32,
 }
 
@@ -154,7 +152,10 @@ impl Trail {
     /// propagate `lit_val` bucket (~3 % of search time on noL,
     /// 2026-08-21); `debug_assert!` retains the check in dev builds.
     /// Scope discipline: propagation-scan call sites only.
-    #[allow(unsafe_code)]
+    #[allow(
+        unsafe_code,
+        reason = "the SAFETY comment on the block states the invariant it upholds"
+    )]
     #[inline]
     pub fn lit_val_hot(&self, lit: Lit) -> i8 {
         debug_assert!((lit.code() as usize) < self.values.len());

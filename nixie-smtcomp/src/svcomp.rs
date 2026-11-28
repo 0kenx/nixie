@@ -79,8 +79,6 @@ struct SvCompTaskYaml {
 /// A single verification property entry in an SV-COMP task
 #[derive(Debug, Deserialize)]
 struct SvCompProperty {
-    /// Path to the `.prp` property file
-    property_file: Option<String>,
     /// Expected verdict for this property (`"true"` or `"false"`)
     expected_verdict: Option<String>,
 }
@@ -390,11 +388,9 @@ mod tests {
         let top = Some("true".to_string());
         let props = Some(vec![
             SvCompProperty {
-                property_file: None,
                 expected_verdict: Some("false".to_string()),
             },
             SvCompProperty {
-                property_file: None,
                 expected_verdict: Some("false".to_string()),
             },
         ]);
@@ -407,11 +403,9 @@ mod tests {
         let top = Some("true".to_string());
         let props = Some(vec![
             SvCompProperty {
-                property_file: None,
                 expected_verdict: Some("true".to_string()),
             },
             SvCompProperty {
-                property_file: None,
                 expected_verdict: Some("false".to_string()),
             },
         ]);

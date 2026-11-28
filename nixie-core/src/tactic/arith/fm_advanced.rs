@@ -1,5 +1,8 @@
 //! Advanced Fourier-Motzkin Elimination Tactic.
-#![allow(clippy::needless_range_loop)] // Algorithm uses explicit indexing
+#![allow(
+    clippy::needless_range_loop,
+    reason = "Algorithm uses explicit indexing"
+)]
 //!
 //! This tactic implements enhanced Fourier-Motzkin variable elimination
 //! for linear real arithmetic with optimizations to reduce blowup.
@@ -33,7 +36,6 @@
 //! - Dantzig & Eaves: "Fourier-Motzkin Elimination and Its Dual" (1973)
 //! - Z3's `tactic/arith/fm_tactic.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

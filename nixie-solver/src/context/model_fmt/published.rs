@@ -40,8 +40,6 @@
 //! is (decision (40)).
 
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 
 /// What the last `sat` publishes; reset by every check and by every command

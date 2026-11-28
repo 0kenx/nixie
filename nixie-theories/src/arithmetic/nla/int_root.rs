@@ -31,8 +31,6 @@
 //! clamped: a weaker bound is always sound, a wrong one never is.
 
 use super::monomial_bounds::{Bound, Interval};
-#[allow(unused_imports)]
-use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::Rational64;
 use num_traits::{One, Signed, Zero};

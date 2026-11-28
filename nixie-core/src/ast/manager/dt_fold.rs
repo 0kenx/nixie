@@ -19,7 +19,6 @@ use super::super::term::{TermId, TermKind};
 use super::super::traversal::get_children;
 use super::TermManager;
 use crate::interner::Spur;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::sort::SortId;
 
@@ -215,7 +214,6 @@ impl TermManager {
 mod tests {
     use super::super::TermManager;
     use crate::ast::term::TermKind;
-    #[allow(unused_imports)]
     use crate::prelude::*;
     use crate::sort::{DataTypeConstructor, SortId};
     use smallvec::smallvec;

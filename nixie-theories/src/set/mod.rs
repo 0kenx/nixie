@@ -42,8 +42,10 @@
 //! - "Decision Procedures for Set Constraints" (Zarba, 2004)
 //! - "Complete Decision Procedures for Satisfiability Problems" (Cantone et al.)
 
-#![allow(missing_docs)]
-#[allow(unused_imports)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 use crate::prelude::*;
 
 mod cardinality;

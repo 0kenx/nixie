@@ -10,7 +10,6 @@
 //!
 //! Reference: Z3's portfolio solver and modern SAT competition solvers
 
-use crate::clause::Clause;
 use crate::restart::RestartStrategy;
 use crate::solver::{AtomId, NlsatSolver, SolverResult};
 use crate::types::{Atom, AtomKind, Literal};
@@ -66,9 +65,6 @@ pub struct PortfolioStats {
 /// Shared clause database for portfolio solvers.
 #[derive(Debug)]
 struct SharedClauseDB {
-    /// Clauses to be shared.
-    #[allow(dead_code)]
-    clauses: Mutex<Vec<(usize, Clause)>>, // (source_solver_id, clause)
     /// Total number of shared clauses.
     total_shared: AtomicUsize,
 }
@@ -76,38 +72,8 @@ struct SharedClauseDB {
 impl SharedClauseDB {
     fn new() -> Self {
         Self {
-            clauses: Mutex::new(Vec::new()),
             total_shared: AtomicUsize::new(0),
         }
-    }
-
-    /// Add a clause to share from a solver.
-    #[allow(dead_code)]
-    fn share_clause(&self, solver_id: usize, clause: Clause) {
-        // The guarded queue's only mutations are this `push` of one whole
-        // entry and the whole-queue `clear` in `get_shared_clauses`; neither
-        // can leave a partial entry behind, so a poisoned lock still guards a
-        // queue of whole entries and `into_inner` reads it as it is.
-        let mut clauses = self.clauses.lock().unwrap_or_else(PoisonError::into_inner);
-        clauses.push((solver_id, clause));
-        self.total_shared.fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// Get clauses shared by other solvers (not from this solver).
-    #[allow(dead_code)]
-    fn get_shared_clauses(&self, solver_id: usize) -> Vec<Clause> {
-        // As in `share_clause`: the queue only ever gains whole entries or is
-        // cleared whole (a panic while the entries below are cloned happens
-        // before the `clear`), so a poisoned lock guards whole entries.
-        let mut clauses = self.clauses.lock().unwrap_or_else(PoisonError::into_inner);
-        let result: Vec<_> = clauses
-            .iter()
-            .filter(|(id, _)| *id != solver_id)
-            .map(|(_, c)| c.clone())
-            .collect();
-        // Clear after reading
-        clauses.clear();
-        result
     }
 
     fn total_shared(&self) -> usize {
@@ -601,106 +567,6 @@ impl PortfolioSolver {
         NlsatSolver::with_config(solver_config)
     }
 
-    /// Run a single solver instance with clause sharing, returning a real
-    /// [`PortfolioResult`] (model / unsat core extracted from the solver) or
-    /// `None` if this worker cannot decide the problem within its budget.
-    ///
-    /// [`NlsatSolver::solve`] already returns a *definitive* result, so this
-    /// does not spin re-running an identical search. On `Unknown` the only way a
-    /// re-solve can change the outcome is if freshly-imported shared clauses
-    /// (from other workers) tightened this worker's problem, so we exchange
-    /// clauses and retry a bounded number of rounds (`share_interval`), then
-    /// honestly give up with `None` rather than looping forever or fabricating a
-    /// verdict. This replaces the previous stub that returned empty models/cores
-    /// and aborted after a hard-coded 10 conflicts.
-    #[allow(dead_code)]
-    #[allow(clippy::too_many_arguments)]
-    fn run_single_solver(
-        &self,
-        solver_id: usize,
-        mut solver: NlsatSolver,
-        shared_db: Arc<SharedClauseDB>,
-        terminated: Arc<AtomicBool>,
-        enable_sharing: bool,
-        share_interval: usize,
-        max_shared_lbd: u32,
-    ) -> Option<PortfolioResult> {
-        // Real (non-fabricated) unsat cores require core extraction to be on.
-        solver.set_unsat_core_extraction(true);
-
-        // Bound on clause-exchange rounds; never spin unboundedly.
-        let max_rounds = share_interval.max(1);
-
-        for _ in 0..max_rounds {
-            // Another worker already found a result.
-            if terminated.load(Ordering::Relaxed) {
-                return None;
-            }
-
-            match solver.solve() {
-                SolverResult::Sat => {
-                    terminated.store(true, Ordering::Relaxed);
-                    return Some(PortfolioResult::Sat {
-                        solver_id,
-                        model: Self::extract_sat_model(&solver),
-                    });
-                }
-                SolverResult::Unsat => {
-                    terminated.store(true, Ordering::Relaxed);
-                    return Some(PortfolioResult::Unsat {
-                        solver_id,
-                        core: Self::extract_core_literals(&solver),
-                    });
-                }
-                SolverResult::Unknown => {
-                    // A bare re-solve reproduces the same Unknown; only newly
-                    // imported shared clauses can help. Without sharing there is
-                    // nothing more to try, so report honestly.
-                    if !enable_sharing {
-                        return None;
-                    }
-                    self.share_learned_clauses(solver_id, &solver, &shared_db, max_shared_lbd);
-                    self.import_shared_clauses(solver_id, &mut solver, &shared_db);
-                }
-            }
-        }
-
-        // Budget exhausted without a definitive answer.
-        None
-    }
-
-    /// Share learned clauses with good LBD to other solvers.
-    #[allow(dead_code)]
-    fn share_learned_clauses(
-        &self,
-        solver_id: usize,
-        solver: &NlsatSolver,
-        shared_db: &Arc<SharedClauseDB>,
-        max_lbd: u32,
-    ) {
-        // Get clauses from the solver
-        for clause in solver.clauses().clauses() {
-            if clause.is_learned() && clause.lbd() <= max_lbd {
-                shared_db.share_clause(solver_id, clause.clone());
-            }
-        }
-    }
-
-    /// Import shared clauses from other solvers.
-    #[allow(dead_code)]
-    fn import_shared_clauses(
-        &self,
-        solver_id: usize,
-        solver: &mut NlsatSolver,
-        shared_db: &Arc<SharedClauseDB>,
-    ) {
-        let clauses = shared_db.get_shared_clauses(solver_id);
-        for clause in clauses {
-            // Add the shared clause to this solver
-            solver.add_clause(clause.literals().to_vec());
-        }
-    }
-
     /// Get statistics.
     pub fn stats(&self) -> &PortfolioStats {
         &self.stats
@@ -736,155 +602,9 @@ mod tests {
         assert_eq!(config.max_shared_lbd, 8);
     }
 
-    #[test]
-    fn test_shared_clause_db() {
-        let db = SharedClauseDB::new();
-
-        // Solver 0 shares a clause
-        let clause = Clause::new(vec![Literal::positive(1)], 1, false, 0);
-        db.share_clause(0, clause.clone());
-
-        assert_eq!(db.total_shared(), 1);
-
-        // Solver 1 gets the shared clause
-        let shared = db.get_shared_clauses(1);
-        assert_eq!(shared.len(), 1);
-
-        // After getting, the queue is cleared
-        let shared2 = db.get_shared_clauses(1);
-        assert_eq!(shared2.len(), 0);
-    }
-
-    #[test]
-    fn test_portfolio_solver_new() {
-        let solver = NlsatSolver::new();
-        let config = PortfolioConfig::default();
-        let portfolio = PortfolioSolver::new(config, solver);
-
-        assert_eq!(portfolio.stats.num_solvers, 0);
-        assert!(portfolio.stats.winning_solver.is_none());
-    }
-
     // Regression: `run_single_solver` previously returned `model: Vec::new()` on
     // Sat, `core: Vec::new()` on Unsat, and gave up after a hard-coded 10
     // conflicts. It must now return a real (non-empty) model / core.
-    #[test]
-    fn test_run_single_solver_returns_real_model() {
-        // Worker problem: x > 0 (SAT).
-        let mut worker = NlsatSolver::new();
-        let atom = worker.new_ineq_atom(Polynomial::from_var(0), AtomKind::Gt);
-        worker.add_clause(vec![worker.atom_literal(atom, true)]);
-
-        let portfolio = PortfolioSolver::new(PortfolioConfig::default(), NlsatSolver::new());
-        let terminated = Arc::new(AtomicBool::new(false));
-        let shared = Arc::new(SharedClauseDB::new());
-
-        match portfolio.run_single_solver(0, worker, shared, terminated, false, 4, 8) {
-            Some(PortfolioResult::Sat { model, .. }) => {
-                assert!(
-                    !model.is_empty(),
-                    "run_single_solver must return a real (non-empty) model, not the empty stub"
-                );
-            }
-            other => panic!("expected Sat with a real model, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn test_run_single_solver_returns_real_core() {
-        // Worker problem: the classic 2-variable UNSAT core
-        // (a ∨ b) ∧ (¬a ∨ b) ∧ (a ∨ ¬b) ∧ (¬a ∨ ¬b), which is decided by
-        // search (not at clause-add time) so conflict analysis records the core.
-        let mut worker = NlsatSolver::new();
-        let a = worker.new_bool_var();
-        let b = worker.new_bool_var();
-        worker.add_clause(vec![Literal::positive(a), Literal::positive(b)]);
-        worker.add_clause(vec![Literal::negative(a), Literal::positive(b)]);
-        worker.add_clause(vec![Literal::positive(a), Literal::negative(b)]);
-        worker.add_clause(vec![Literal::negative(a), Literal::negative(b)]);
-
-        let portfolio = PortfolioSolver::new(PortfolioConfig::default(), NlsatSolver::new());
-        let terminated = Arc::new(AtomicBool::new(false));
-        let shared = Arc::new(SharedClauseDB::new());
-
-        match portfolio.run_single_solver(0, worker, shared, terminated, false, 4, 8) {
-            Some(PortfolioResult::Unsat { core, .. }) => {
-                assert!(
-                    !core.is_empty(),
-                    "run_single_solver must return a real (non-empty) unsat core"
-                );
-            }
-            other => panic!("expected Unsat with a real core, got {other:?}"),
-        }
-    }
-
-    /// Regression test for the audit finding: `run_parallel_solvers` used
-    /// to spawn fresh `NlsatSolver::new()` workers and never copy the base
-    /// problem's clauses into them, so an empty (trivially `Sat`) problem
-    /// was solved instead – `PortfolioSolver::solve()` reported `Sat` for
-    /// every input, including directly contradictory (UNSAT) ones.
-    #[test]
-    fn test_portfolio_solve_reports_unsat_for_unsat_problem() {
-        let mut base = NlsatSolver::new();
-        let v = base.new_bool_var();
-        // v AND NOT v: directly unsatisfiable.
-        base.add_clause(vec![Literal::positive(v)]);
-        base.add_clause(vec![Literal::negative(v)]);
-
-        let config = PortfolioConfig {
-            num_solvers: 3,
-            timeout: None,
-            ..PortfolioConfig::default()
-        };
-        let mut portfolio = PortfolioSolver::new(config, base);
-        let result = portfolio.solve();
-
-        assert!(
-            matches!(result, PortfolioResult::Unsat { .. }),
-            "expected Unsat for a directly contradictory base problem, got {result:?}"
-        );
-    }
-
-    /// Regression test: a genuinely satisfiable base problem must produce
-    /// a real model (not the old hardcoded empty `Vec::new()`) that
-    /// actually satisfies the asserted clauses.
-    #[test]
-    fn test_portfolio_solve_finds_real_sat_model() {
-        let mut base = NlsatSolver::new();
-        let v1 = base.new_bool_var();
-        let v2 = base.new_bool_var();
-        // v1 AND (NOT v1 OR v2)  =>  v1 = true, v2 = true is forced.
-        base.add_clause(vec![Literal::positive(v1)]);
-        base.add_clause(vec![Literal::negative(v1), Literal::positive(v2)]);
-
-        let config = PortfolioConfig {
-            num_solvers: 3,
-            timeout: None,
-            ..PortfolioConfig::default()
-        };
-        let mut portfolio = PortfolioSolver::new(config, base);
-        let result = portfolio.solve();
-
-        match result {
-            PortfolioResult::Sat { model, .. } => {
-                let v1_val = model
-                    .iter()
-                    .find(|(lit, _)| lit.var() == v1)
-                    .map(|(_, v)| *v);
-                let v2_val = model
-                    .iter()
-                    .find(|(lit, _)| lit.var() == v2)
-                    .map(|(_, v)| *v);
-                assert_eq!(v1_val, Some(true), "model must actually satisfy `v1`");
-                assert_eq!(
-                    v2_val,
-                    Some(true),
-                    "model must actually satisfy `NOT v1 OR v2` given v1 = true"
-                );
-            }
-            other => panic!("expected Sat with a real, non-empty model, got {other:?}"),
-        }
-    }
 
     /// Regression test: with a nonzero timeout, `solve()` must return
     /// promptly (well within the deadline plus solving time) rather than
@@ -1011,5 +731,75 @@ mod tests {
             configs.len(),
             "every worker seed must be distinct"
         );
+    }
+
+    #[test]
+    fn test_portfolio_solver_new() {
+        let solver = NlsatSolver::new();
+        let config = PortfolioConfig::default();
+        let portfolio = PortfolioSolver::new(config, solver);
+
+        assert_eq!(portfolio.stats.num_solvers, 0);
+        assert!(portfolio.stats.winning_solver.is_none());
+    }
+
+    #[test]
+    fn test_portfolio_solve_reports_unsat_for_unsat_problem() {
+        let mut base = NlsatSolver::new();
+        let v = base.new_bool_var();
+        // v AND NOT v: directly unsatisfiable.
+        base.add_clause(vec![Literal::positive(v)]);
+        base.add_clause(vec![Literal::negative(v)]);
+
+        let config = PortfolioConfig {
+            num_solvers: 3,
+            timeout: None,
+            ..PortfolioConfig::default()
+        };
+        let mut portfolio = PortfolioSolver::new(config, base);
+        let result = portfolio.solve();
+
+        assert!(
+            matches!(result, PortfolioResult::Unsat { .. }),
+            "expected Unsat for a directly contradictory base problem, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_portfolio_solve_finds_real_sat_model() {
+        let mut base = NlsatSolver::new();
+        let v1 = base.new_bool_var();
+        let v2 = base.new_bool_var();
+        // v1 AND (NOT v1 OR v2)  =>  v1 = true, v2 = true is forced.
+        base.add_clause(vec![Literal::positive(v1)]);
+        base.add_clause(vec![Literal::negative(v1), Literal::positive(v2)]);
+
+        let config = PortfolioConfig {
+            num_solvers: 3,
+            timeout: None,
+            ..PortfolioConfig::default()
+        };
+        let mut portfolio = PortfolioSolver::new(config, base);
+        let result = portfolio.solve();
+
+        match result {
+            PortfolioResult::Sat { model, .. } => {
+                let v1_val = model
+                    .iter()
+                    .find(|(lit, _)| lit.var() == v1)
+                    .map(|(_, v)| *v);
+                let v2_val = model
+                    .iter()
+                    .find(|(lit, _)| lit.var() == v2)
+                    .map(|(_, v)| *v);
+                assert_eq!(v1_val, Some(true), "model must actually satisfy `v1`");
+                assert_eq!(
+                    v2_val,
+                    Some(true),
+                    "model must actually satisfy `NOT v1 OR v2` given v1 = true"
+                );
+            }
+            other => panic!("expected Sat with a real, non-empty model, got {other:?}"),
+        }
     }
 }

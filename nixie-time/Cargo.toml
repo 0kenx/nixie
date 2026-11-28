@@ -20,5 +20,5 @@ default = ["std"]
 # clock at all) selects the frozen stubs. See `src/lib.rs`.
 std = []
 
-[lints.clippy]
-unwrap_used = "deny"
+[lints]
+workspace = true

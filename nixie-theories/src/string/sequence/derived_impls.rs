@@ -5,7 +5,6 @@
 //! three are hand-written here instead of derived.
 
 use super::{IntExpr, SeqExpr};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// One step of the iterative [`Clone`] walk for the mutually recursive

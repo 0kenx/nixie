@@ -5,7 +5,6 @@ use super::probe::Probe;
 use crate::ast::normal_forms::{to_cnf_tseitin, to_nnf};
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_integer::Integer;
 use num_rational::Rational64;
@@ -417,9 +416,6 @@ impl Coefficient {
 /// lit₁ ∨ lit₂ ∨ ... ∨ (Σ aᵢxᵢ ≤ c)
 #[derive(Debug, Clone)]
 struct LinearConstraint {
-    /// Unique identifier (reserved for future use)
-    #[allow(dead_code)]
-    id: usize,
     /// Coefficients for each variable (indexed by variable id)
     /// Only non-zero coefficients are stored
     coefficients: crate::prelude::FxHashMap<TermId, Coefficient>,
@@ -434,9 +430,8 @@ struct LinearConstraint {
 }
 
 impl LinearConstraint {
-    fn new(id: usize) -> Self {
+    fn new(_id: usize) -> Self {
         Self {
-            id,
             coefficients: crate::prelude::FxHashMap::default(),
             constant: Coefficient::zero(),
             strict: false,

@@ -4,7 +4,6 @@
 //! which can then be efficiently converted to CNF for SAT solving.
 
 use super::aig::{AigCircuit, AigEdge};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_sat::{Solver as SatSolver, Var};

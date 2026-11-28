@@ -4,7 +4,6 @@
 //! x is represented by two nodes: x⁺ (positive) and x⁻ (negative).
 
 use crate::arithmetic::BigDeltaRational;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use num_rational::{BigRational, Rational64};

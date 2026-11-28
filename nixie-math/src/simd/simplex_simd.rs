@@ -1,9 +1,11 @@
 //! SIMD-Optimized Simplex Algorithm.
-#![allow(clippy::needless_range_loop)] // Simplex algorithm uses explicit indexing
+#![allow(
+    clippy::needless_range_loop,
+    reason = "Simplex algorithm uses explicit indexing"
+)]
 //!
 //! Provides cache-friendly simplex operations for linear programming.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::ops::{Add, Div, Mul, Sub};
 use num_traits::Float;

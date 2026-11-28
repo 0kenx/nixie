@@ -73,7 +73,6 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use smallvec::SmallVec;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Default cap on the number of ground instances a single quantifier may be

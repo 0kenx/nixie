@@ -98,7 +98,10 @@ impl InterpolantTerm {
 
     /// Create a negation
     #[must_use]
-    #[allow(clippy::should_implement_trait)]
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "the name states the operation; the standard trait's signature would not fit the return type"
+    )]
     pub fn not(mut term: Self) -> Self {
         // `mem::replace` rather than a by-value destructure: `InterpolantTerm`
         // has a manual `Drop` (see below), so its fields cannot be moved out.

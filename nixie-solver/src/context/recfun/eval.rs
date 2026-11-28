@@ -35,7 +35,6 @@
 //! The walk carries its own heap stack. Term depth is input-controlled, so
 //! native recursion is not an option.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::solver::Model;
 use nixie_core::ast::traversal::get_children;

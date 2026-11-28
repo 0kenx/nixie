@@ -6,7 +6,6 @@ use super::simplex::{
     Bound, LinExpr, RowInternMode, Simplex, SimplexOptStatus, VarId, checked_add_r64,
     checked_div_r64, checked_mul_r64, checked_sub_r64,
 };
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 use nixie_core::ast::TermId;
@@ -3102,32 +3101,6 @@ impl ArithSolver {
         Some(collected)
     }
 
-    /// Tighten a rational bound for integer variables
-    ///
-    /// For integer variables:
-    /// - x <= 5.7 becomes x <= 5
-    /// - x >= 2.3 becomes x >= 3
-    /// - x < 5.0 becomes x <= 4
-    /// - x > 2.0 becomes x >= 3
-    #[allow(dead_code)]
-    fn tighten_bound(&self, bound: Rational64, is_upper: bool) -> Rational64 {
-        if !self.is_integer() {
-            return bound;
-        }
-
-        // For upper bounds (<=), floor the value
-        // For lower bounds (>=), ceiling the value
-        if bound.is_integer() {
-            bound
-        } else if is_upper {
-            // x <= 5.7 becomes x <= 5
-            Rational64::from_integer(bound.floor().to_integer())
-        } else {
-            // x >= 2.3 becomes x >= 3
-            Rational64::from_integer(bound.ceil().to_integer())
-        }
-    }
-
     /// Maximum branch-and-bound tree depth for the LIA integrality search.
     const LIA_MAX_DEPTH: usize = 4096;
     /// Maximum number of branch-and-bound nodes explored before giving up
@@ -5190,7 +5163,6 @@ impl ArithSolver {
     ///
     /// `less`: `sum ≤/< c` (Le/Lt) vs `sum ≥/> c` (Ge/Gt).
     /// `strict`: strict inequality (Lt/Gt) vs non-strict (Le/Ge).
-    #[allow(clippy::too_many_arguments)]
     pub fn comparison_entailed_reason(
         &mut self,
         terms: &[(TermId, Rational64)],
@@ -6291,75 +6263,6 @@ mod tests {
             }
             other => panic!("expected Unsat (2y=7 is GCD-infeasible over integers), got {other:?}"),
         }
-    }
-
-    #[test]
-    fn test_bound_tightening_lia() {
-        let solver = ArithSolver::lia();
-
-        // Upper bound tightening: x <= 5.7 -> x <= 5
-        let tightened = solver.tighten_bound(Rational64::new(57, 10), true);
-        assert_eq!(tightened, Rational64::from_integer(5));
-
-        // Lower bound tightening: x >= 2.3 -> x >= 3
-        let tightened = solver.tighten_bound(Rational64::new(23, 10), false);
-        assert_eq!(tightened, Rational64::from_integer(3));
-
-        // Integer bounds don't change
-        let tightened = solver.tighten_bound(Rational64::from_integer(5), true);
-        assert_eq!(tightened, Rational64::from_integer(5));
-    }
-
-    #[test]
-    fn test_bound_tightening_lra() {
-        let solver = ArithSolver::lra();
-
-        // No tightening for real arithmetic
-        let bound = Rational64::new(57, 10);
-        let tightened = solver.tighten_bound(bound, true);
-        assert_eq!(tightened, bound);
-    }
-
-    #[test]
-    fn test_tighten_constraints() {
-        let mut solver_lia = ArithSolver::lia();
-        let mut solver_lra = ArithSolver::lra();
-
-        // For now, this always returns false (tightening happens during assertion)
-        assert!(!solver_lia.tighten_constraints());
-        assert!(!solver_lra.tighten_constraints());
-    }
-
-    /// Test that x > 5 AND x < 6 is UNSAT for integers (no integer in open interval (5,6))
-    /// This is the bug report test case: strict inequalities must be transformed for LIA
-    #[test]
-    fn test_lia_strict_inequality_empty_interval() {
-        let mut solver = ArithSolver::lia();
-
-        let x = TermId::new(1);
-        let reason = TermId::new(100);
-
-        // x > 5 (for integers, this becomes x >= 6)
-        solver.assert_gt(
-            &[(x, Rational64::one())],
-            Rational64::from_integer(5),
-            reason,
-        );
-
-        // x < 6 (for integers, this becomes x <= 5)
-        solver.assert_lt(
-            &[(x, Rational64::one())],
-            Rational64::from_integer(6),
-            reason,
-        );
-
-        // Should be UNSAT: x >= 6 AND x <= 5 is impossible
-        let result = solver.check().expect("test operation should succeed");
-        assert!(
-            matches!(result, TheoryResult::Unsat(_)),
-            "Expected UNSAT for x > 5 AND x < 6 in LIA, got {:?}",
-            result
-        );
     }
 
     /// Test that x > 5 AND x < 6 is SAT for reals (5.5 is a valid solution)

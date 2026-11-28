@@ -4,7 +4,6 @@
 //! polynomial splitting fields and solvability by radicals.
 
 use super::field_extension::ExtensionId;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_rational::BigRational;
 use num_traits::{One, Zero};

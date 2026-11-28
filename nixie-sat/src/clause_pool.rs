@@ -5,11 +5,12 @@
 //! of the matching size before falling back to fresh allocation. This reduces
 //! allocator pressure during long CDCL searches with frequent clause deletion.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
+// The names this module uses come from `std`'s prelude under `std` and
+// from the crate prelude without it (the glob is unused under `std`).
 use crate::clause::{Clause, ClauseTier};
 use crate::literal::Lit;
+#[cfg(not(feature = "std"))]
+use crate::prelude::*;
 use smallvec::SmallVec;
 
 /// Size bucket boundaries for the clause pool.

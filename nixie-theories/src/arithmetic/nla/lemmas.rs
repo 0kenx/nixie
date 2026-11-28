@@ -32,8 +32,6 @@
 use super::super::simplex::{LinExpr, VarId};
 use super::linearize::{LinAtom, LinAtomKind};
 use super::{checked_add_r64, checked_mul_r64, checked_neg_r64};
-#[allow(unused_imports)]
-use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::Zero;
 use smallvec::SmallVec;
@@ -55,7 +53,6 @@ pub(crate) enum LemmaScope {
 /// emit (see the note above [`order`]). They are part of the enum's meaning
 /// rather than of its current use, so the allow is on the type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[allow(dead_code)]
 pub(crate) enum LemmaFamily {
     /// Sign of a product from the signs of its factors.
     Sign,
@@ -65,12 +62,6 @@ pub(crate) enum LemmaFamily {
     Neutral,
     /// `|xy| >= |y|` when `|x| >= 1`.
     Proportion,
-    /// Multiplying an inequality by a positive quantity preserves it.
-    Order,
-    /// Products of ordered non-negative quantities stay ordered.
-    Monotonicity,
-    /// The bilinear tangent plane at a point.
-    Tangent,
     /// The four McCormick envelopes of a bilinear term over a box.
     McCormick,
 }
@@ -91,21 +82,15 @@ pub(crate) struct Lemma {
     pub(crate) atoms: SmallVec<[LinAtom; 4]>,
     /// Whether the lemma survives a backtrack.
     pub(crate) scope: LemmaScope,
-    /// The construction it came from. Carried for debugging and for the
-    /// dedup/progress accounting a future cascade will want; the current
-    /// driver keys nothing off it.
-    #[allow(dead_code)]
-    pub(crate) family: LemmaFamily,
     /// Tags of the bounds the caller used to establish the premises.
     pub(crate) premises: SmallVec<[u32; 4]>,
 }
 
 impl Lemma {
-    fn branch(family: LemmaFamily, premises: &[u32], atoms: SmallVec<[LinAtom; 4]>) -> Self {
+    fn branch(_family: LemmaFamily, premises: &[u32], atoms: SmallVec<[LinAtom; 4]>) -> Self {
         Self {
             atoms,
             scope: LemmaScope::BranchLocal,
-            family,
             premises: premises.iter().copied().collect(),
         }
     }
@@ -250,89 +235,10 @@ pub(crate) fn proportion(
 // the pairing pass that will use them is a scheduled follow-up and re-deriving
 // the (delicate) sign conventions later would be pure waste.
 //
-// `#[allow(dead_code)]` here is scoped to exactly the two items it excuses,
+// `` here is scoped to exactly the two items it excuses,
 // not to the module, so anything else that falls out of use still shows up.
 
-/// `a <= b ∧ c > 0 ⟹ ac <= bc`, emitted as `ac - bc <= 0` over the two
-/// product variables.
-///
-/// Strictly branch-local: it holds only under the sign context that
-/// established `c > 0`, and the ordering premise on `a` and `b`.
-#[allow(dead_code)]
-pub(crate) fn order(prod_ac: VarId, prod_bc: VarId, premises: &[u32]) -> Option<Lemma> {
-    let a = atom(
-        LinAtomKind::Le,
-        &[(prod_ac, one()), (prod_bc, checked_neg_r64(one())?)],
-        Rational64::zero(),
-    )?;
-    Some(Lemma::branch(
-        LemmaFamily::Order,
-        premises,
-        smallvec::smallvec![a],
-    ))
-}
-
-/// `0 <= a <= b ∧ 0 <= c <= d ⟹ ac <= bd`, emitted as `ac - bd <= 0`.
-///
-/// Unused for the same reason as [`order`]; see the note above it.
-#[allow(dead_code)]
-pub(crate) fn monotonicity(prod_ac: VarId, prod_bd: VarId, premises: &[u32]) -> Option<Lemma> {
-    let a = atom(
-        LinAtomKind::Le,
-        &[(prod_ac, one()), (prod_bd, checked_neg_r64(one())?)],
-        Rational64::zero(),
-    )?;
-    Some(Lemma::branch(
-        LemmaFamily::Monotonicity,
-        premises,
-        smallvec::smallvec![a],
-    ))
-}
-
 // ======== tangents ========
-
-/// The bilinear tangent plane at `(a, b)` for `v = x * y`.
-///
-/// `v - b·x - a·y + a·b` *is* `(x - a)(y - b)`, so the plane sits below the
-/// surface exactly where that product is non-negative. `above` selects which
-/// half the caller has established: `true` for `(x-a)(y-b) >= 0` (giving
-/// `v >= b·x + a·y - a·b`), `false` for the other side.
-///
-/// Currently unused: the engine relaxes a bilinear term with the four
-/// [`mccormick`] envelopes, which over a finite box are strictly tighter (they
-/// are the convex and concave hulls). This constructor is what a *boxless*
-/// bilinear term would need – the caller establishes the sign of
-/// `(x-a)(y-b)` itself instead of reading a box – and is kept for that case.
-#[allow(dead_code)]
-pub(crate) fn tangent(
-    v: VarId,
-    x: VarId,
-    y: VarId,
-    a: Rational64,
-    b: Rational64,
-    above: bool,
-    premises: &[u32],
-) -> Option<Lemma> {
-    let kind = if above {
-        LinAtomKind::Ge
-    } else {
-        LinAtomKind::Le
-    };
-    let at = atom(
-        kind,
-        &[
-            (v, one()),
-            (x, checked_neg_r64(b)?),
-            (y, checked_neg_r64(a)?),
-        ],
-        checked_mul_r64(a, b)?,
-    )?;
-    Some(Lemma::branch(
-        LemmaFamily::Tangent,
-        premises,
-        smallvec::smallvec![at],
-    ))
-}
 
 /// The square tangent `v = x² ⟹ v >= 2a·x - a²`, emitted as
 /// `v - 2a·x + a² >= 0`.
@@ -351,7 +257,7 @@ pub(crate) fn square_tangent(v: VarId, x: VarId, a: Rational64) -> Option<Lemma>
     Some(Lemma {
         atoms: smallvec::smallvec![at],
         scope: LemmaScope::Global,
-        family: LemmaFamily::Tangent,
+
         premises: SmallVec::new(),
     })
 }

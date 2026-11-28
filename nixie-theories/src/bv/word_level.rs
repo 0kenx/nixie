@@ -46,10 +46,12 @@
 //! - "Bit-Vector Rewriting with Automatic Rule Generation" (Niemetz et al.)
 //! - "Precise Widening Operators for Bit-Vectors" (Brauer et al.)
 
-#![allow(missing_docs)]
+#![allow(
+    missing_docs,
+    reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
+)]
 
 use super::propagator::Interval;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 use nixie_core::error::Result;

@@ -28,7 +28,6 @@
 //! Learned clauses only prune; a buggy clause can at worst miss a model or slow
 //! the search, never produce a wrong answer.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::Rational64;
@@ -1004,19 +1003,6 @@ impl<'a> CdclSolver<'a> {
         }
     }
 
-    /// Whether every integer variable's Simplex value is integral, and the
-    /// monomial variables equal the product of their factors.
-    #[allow(dead_code)]
-    fn integer_consistent(&self) -> bool {
-        for (&t, &vid) in &self.var {
-            if !self.simplex.value(vid).is_integer() {
-                let _ = t;
-                return false;
-            }
-        }
-        true
-    }
-
     /// An unassigned comparison atom (a formula atom `Le/Lt/Ge/Gt/Eq` over
     /// polynomials), as a positive literal to decide. Skips degenerate `Tru`
     /// atoms (aux gates / free Booleans, which carry no constraint) and split
@@ -1120,7 +1106,10 @@ impl<'a> CdclSolver<'a> {
 
     // ======== Main loop ========
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
+    )]
     fn solve(
         &mut self,
         assertions: &[TermId],
@@ -1480,7 +1469,6 @@ fn concrete_sat(
 /// Returns `(learnt, backtrack_level)`; an empty `learnt` signals a level-0
 /// conflict (the conflict clause has no level>0 literal to resolve – the caller
 /// must treat that as a genuine unsat only if it is an original clause).
-#[allow(dead_code)]
 fn analyze_1uip(
     clauses: &[Vec<i32>],
     value: &[i8],

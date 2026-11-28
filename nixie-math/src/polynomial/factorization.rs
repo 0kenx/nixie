@@ -1,12 +1,10 @@
 //! Polynomial Factorization Algorithms.
-#![allow(unused_assignments)] // Algorithm placeholder
 //!
 //! Implements multivariate polynomial factorization including:
 //! - Berlekamp-Zassenhaus algorithm
 //! - Hensel lifting
 //! - Multivariate factorization via Kronecker substitution
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -96,7 +94,7 @@ impl PolynomialFactorizer {
 
         // Compute derivative
         let mut f = poly.to_vec();
-        let mut df = Self::derivative(&f);
+        let df = Self::derivative(&f);
 
         // GCD of f and f'
         let mut g = Self::gcd(&f, &df);
@@ -118,7 +116,6 @@ impl PolynomialFactorizer {
             }
 
             f = g;
-            df = Self::derivative(&f);
             g = h;
             i += 1;
 

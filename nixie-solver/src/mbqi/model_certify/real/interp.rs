@@ -10,7 +10,6 @@
 
 use nixie_core::interner::Spur;
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 use super::affine::{Affine, Rat};

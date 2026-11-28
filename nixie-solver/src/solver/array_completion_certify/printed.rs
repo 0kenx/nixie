@@ -17,7 +17,6 @@
 //! evaluation finds one, the point it fails at.  The verdict is untouched
 //! (decision (40)): the search's own `sat` claim stands.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermManager};

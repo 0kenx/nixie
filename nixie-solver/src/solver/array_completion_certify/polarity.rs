@@ -31,7 +31,6 @@
 //! or an uninterpreted argument (both polarities) is certified `true` as
 //! before; only which value is tried depends on the polarity.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};

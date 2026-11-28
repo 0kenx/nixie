@@ -1,5 +1,5 @@
 //! Advanced Multivariate Polynomial GCD
-#![allow(missing_docs)] // Under development
+#![allow(missing_docs, reason = "Under development")]
 //!
 //! This module implements sophisticated algorithms for computing the greatest
 //! common divisor (GCD) of multivariate polynomials:
@@ -8,7 +8,6 @@
 //! - Heuristic GCD for sparse polynomials
 //! - Content and primitive part computation
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;

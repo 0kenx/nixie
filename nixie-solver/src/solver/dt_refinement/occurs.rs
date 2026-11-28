@@ -20,7 +20,6 @@
 //! application is impossible: `¬E` is an instance of a
 //! theorem of the datatype theory (acyclicity), valid at every assertion level.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};

@@ -1,9 +1,7 @@
 //! Clause representation and database
 
 use crate::literal::Lit;
-#[allow(unused_imports)]
 use crate::memory::{ClauseArena, ClauseRef, ClauseView};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::watched::WatchLists;
 

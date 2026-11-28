@@ -35,7 +35,6 @@ mod interpretation;
 use super::model_eval_bv::{self, BvBinaryOp, BvCompareOp};
 use super::types::Model;
 use super::{EvalVal, Solver, encode_depth_limit};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_rational::Rational64;
@@ -1068,55 +1067,7 @@ fn cmp_strict(x: Rational64, y: Rational64, less: bool) -> EvalOutcome {
 }
 
 impl Solver {
-    /// Soundness gate: may the freshly built model be reported as `Sat`?
-    ///
-    /// Returns `true` when it may not, for either of two reasons:
-    ///
-    /// * a top-level assertion evaluates to a concrete `false` under the model
-    ///   – the model provably violates it (this is the case the name refers
-    ///   to); or
-    /// * a top-level assertion could not be evaluated *at all* because the
-    ///   evaluator's fixed-width arithmetic could not represent an intermediate
-    ///   result ([`EvalOutcome::Unrepresentable`]).
-    ///
-    /// The second reason is the conservative direction, and which direction is
-    /// conservative here is worth spelling out.  A `false` answer from this
-    /// function is consumed as "go ahead and report `Sat`"; a `true` answer
-    /// costs only precision, because the caller then answers `Unknown`, which
-    /// is always a legal verdict.  So when the gate cannot evaluate an
-    /// assertion it must not conclude that the model satisfies it.  Doing the
-    /// opposite is precisely the bug the checked arithmetic removes: an
-    /// overflowing `(< (+ 2^62 2^62) 0)` wrapped to `true` in release, and the
-    /// gate waved through a model that genuinely falsifies the assertion.
-    ///
-    /// [`EvalOutcome::Undetermined`] is emphatically *not* treated that way.
-    /// The key to the gate's usefulness is where leaf numeric values come from:
-    /// an Int/Real variable is read from the *arithmetic solver*
-    /// (`arith.value`), which reports `None` for a variable it does not
-    /// actually constrain.  That `None` propagates to `Undetermined` and never
-    /// triggers a downgrade – so a `distinct` / comparison over variables that
-    /// `build_model` merely *defaulted* to 0 (a genuinely satisfiable formula)
-    /// is never mistaken for a violation.  Combined with the strict-inequality
-    /// boundary softening (see [`cmp_strict`]), the gate only fires on a
-    /// witness the theory genuinely determined yet the assignment falsifies –
-    /// the signature of the SAT core committing an inconsistent trail (e.g. a
-    /// clause reported satisfied whose every disjunct is false).  In that case
-    /// the reported `Sat` is spurious and the solver answers `Unknown` instead.
-    /// The assertion-level half of the gate alone, for the repair hook's
-    /// which-half-refuted discrimination.
-    #[allow(dead_code)] // used by the repair hook when the collision half lands with a clause emitter
-    pub(super) fn refuted_by_assertion_only(&self, manager: &TermManager) -> bool {
-        let Some(model) = self.model.as_ref() else {
-            return false;
-        };
-        let mut pass_memo: FxHashMap<(TermId, u32), EvalOutcome> = FxHashMap::default();
-        self.assertions.iter().any(|&assertion| {
-            matches!(
-                self.eval_assertion_settled(assertion, model, manager, &mut pass_memo),
-                EvalOutcome::Value(EvalVal::Bool(false)) | EvalOutcome::Unrepresentable
-            )
-        })
-    }
+    // used by the repair hook when the collision half lands with a clause emitter
 
     pub(super) fn model_refutes_assertions(&self, manager: &TermManager) -> bool {
         !matches!(self.model_refutation_kind(manager), ModelRefutation::No)

@@ -21,7 +21,6 @@
 
 use super::{RewriteContext, RewriteResult, Rewriter};
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Configuration for regex rewriting
@@ -70,9 +69,6 @@ pub enum RegexLang {
 /// Regular expression rewriter
 #[derive(Debug)]
 pub struct RegexRewriter {
-    /// Configuration (reserved for future use)
-    #[allow(dead_code)]
-    config: RegexRewriterConfig,
     /// Known empty regexes
     empty_cache: FxHashSet<TermId>,
     /// Known full regexes
@@ -88,9 +84,8 @@ impl RegexRewriter {
     }
 
     /// Create with specific configuration
-    pub fn with_config(config: RegexRewriterConfig) -> Self {
+    pub fn with_config(_config: RegexRewriterConfig) -> Self {
         Self {
-            config,
             empty_cache: FxHashSet::default(),
             full_cache: FxHashSet::default(),
             epsilon_cache: FxHashSet::default(),

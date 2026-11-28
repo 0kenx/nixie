@@ -11,9 +11,8 @@
 //! - Wolsey (1998): "Integer Programming"
 //! - CPLEX and Gurobi MIP solvers
 
-use super::cutting_planes::{CuttingPlaneConfig, CuttingPlaneGenerator};
+use super::cutting_planes::CuttingPlaneConfig;
 use super::dual_simplex::{DualSimplexResult, DualSimplexSolver as DualSimplex};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 use num_rational::BigRational;
@@ -163,9 +162,6 @@ pub struct BranchCutSolver {
     best_solution: Option<FxHashMap<VarId, BigRational>>,
     /// Best integer objective value.
     best_value: Option<BigRational>,
-    /// Cutting plane generator.
-    #[allow(dead_code)]
-    cut_generator: CuttingPlaneGenerator,
     /// Statistics.
     stats: BranchCutStats,
 }
@@ -174,7 +170,7 @@ impl BranchCutSolver {
     /// Create a new branch-and-cut solver.
     pub fn new(config: BranchCutConfig, var_types: Vec<VarType>) -> Self {
         // Collect integer variable IDs
-        let integer_vars: crate::prelude::FxHashSet<VarId> = var_types
+        let _integer_vars: crate::prelude::FxHashSet<VarId> = var_types
             .iter()
             .enumerate()
             .filter_map(|(i, &vt)| {
@@ -187,7 +183,6 @@ impl BranchCutSolver {
             .collect();
 
         Self {
-            cut_generator: CuttingPlaneGenerator::new(integer_vars),
             config,
             var_types,
             nodes: BinaryHeap::new(),

@@ -57,7 +57,6 @@ fn s6_scan_trace_add(kind: S6ScanKind, n: u64) {
 use super::delta::{BigDeltaRational, BoundValue, DeltaRational};
 use crate::config::SimplexConfig;
 use crate::prelude::Arc;
-#[allow(unused_imports)]
 use crate::prelude::*;
 #[cfg(feature = "profiling")]
 use nixie_core::profiling::{ProfilingCategory, ScopedTimer};
@@ -1479,7 +1478,6 @@ impl SnapBound {
 
 /// Bound type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum BoundType {
     /// No bound
     None,
@@ -4097,7 +4095,6 @@ impl Simplex {
     /// (change in objective) / (change in constraint violation)
     ///
     /// For now, we use a simple rule: choose the first eligible variable (Bland's rule for dual)
-    #[allow(dead_code)]
     fn find_dual_pivot_col(&self, leaving_var: VarId, bound: &Bound) -> Option<VarId> {
         let terms = self.row_term_signs(leaving_var)?;
         let mut best_var = None;

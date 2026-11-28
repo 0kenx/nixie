@@ -13,7 +13,6 @@
 use super::EvalResult;
 use crate::ast::{TermId, str_fold};
 use crate::model::Value;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::Rational64;

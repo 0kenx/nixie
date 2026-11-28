@@ -1,6 +1,5 @@
 //! Term encoding (Tseitin transformation) for the SMT solver
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager, collect_subterms, get_children};
 use nixie_core::sort::{SortId, SortKind};
@@ -229,7 +228,7 @@ impl Solver {
 
         let var = self.sat.new_var();
         self.term_to_var.insert(term, var);
-        self.trail.push(TrailOp::VarCreated { var, term });
+        self.trail.push(TrailOp::VarCreated { term });
 
         while self.var_to_term.len() <= var.index() {
             self.var_to_term.push(TermId::new(0));
@@ -261,10 +260,9 @@ impl Solver {
     /// `named_assertions` is only ever searched by `index` (never assumed dense
     /// or aligned with `assertions`), so filling it in for every assertion
     /// changes no lookup.
-    fn record_assertion_identity(&mut self, term: TermId, name: Option<String>, index: usize) {
+    fn record_assertion_identity(&mut self, _term: TermId, name: Option<String>, index: usize) {
         let na_index = self.named_assertions.len();
         self.named_assertions.push(NamedAssertion {
-            term,
             name,
             index: index as u32,
         });
@@ -1516,10 +1514,7 @@ impl Solver {
         let purified = if purify {
             super::purify_arith::purify_assertion(term, manager, &mut self.arith_purify)
         } else {
-            super::purify_arith::PurifyResult {
-                term,
-                interface: Vec::new(),
-            }
+            super::purify_arith::PurifyResult { term }
         };
         let term = purified.term;
 
@@ -5170,46 +5165,6 @@ impl Solver {
         }
 
         ge2.map_or(Lit::neg(first.var()), Lit::pos)
-    }
-
-    /// Scan all Constraint::Eq entries in var_to_constraint that are currently
-    /// assigned False by the SAT model and add arithmetic splits `(lhs < rhs)
-    /// OR (lhs > rhs)` for each.  This ensures ArithSolver knows about
-    /// disequalities that arise from SAT-level implication propagation (e.g.
-    /// from MBQI-generated instantiations like `(=> (= f(a) f(b)) (= a b))`).
-    #[allow(dead_code)]
-    pub(super) fn add_arith_diseq_splits_for_sat_model(&mut self, manager: &mut TermManager) {
-        use super::types::Constraint;
-        use nixie_sat::LBool;
-
-        let pairs: Vec<(TermId, TermId)> = self
-            .var_to_constraint
-            .iter()
-            .filter_map(|(&var, constraint)| {
-                if let Constraint::Eq(lhs, rhs) = constraint {
-                    // Only Int or Real sorts
-                    let lhs_is_numeric = manager.get(*lhs).is_some_and(|lt| {
-                        lt.sort == manager.sorts.int_sort || lt.sort == manager.sorts.real_sort
-                    });
-                    if lhs_is_numeric && self.sat.model_value(var) == LBool::False {
-                        Some((*lhs, *rhs))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        for (lhs, rhs) in pairs {
-            let lt_term = manager.mk_lt(lhs, rhs);
-            let gt_term = manager.mk_gt(lhs, rhs);
-            // Only add if the clause isn't already a tautology or unit-forced
-            let lt_lit = self.encode(lt_term, manager);
-            let gt_lit = self.encode(gt_term, manager);
-            self.sat.add_clause([lt_lit, gt_lit]);
-        }
     }
 
     /// Add the arithmetic trichotomy clause `(a = b) OR (a < b) OR (a > b)` for

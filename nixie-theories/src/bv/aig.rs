@@ -36,7 +36,6 @@
 //! - Een & Sörensson, "Translating Pseudo-Boolean Constraints into SAT" (2006)
 //! - Z3's `src/sat/sat_aig_cuts.cpp` and `src/sat/sat_aig_finder.cpp`
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_sat::{Lit, Solver as SatSolver, Var};

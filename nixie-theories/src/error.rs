@@ -3,7 +3,6 @@
 //! This module defines a comprehensive error type hierarchy for
 //! all theory solvers, providing better error handling and diagnostics.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use nixie_core::ast::TermId;

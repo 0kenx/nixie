@@ -4,7 +4,6 @@
 //! based on how recently it participated in conflicts.
 
 use crate::literal::Var;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::cmp::Ordering;
 
@@ -41,7 +40,10 @@ impl Ord for VarScore {
 
 /// CHB branching heuristic
 #[derive(Debug, Clone)]
-#[allow(clippy::upper_case_acronyms)]
+#[allow(
+    clippy::upper_case_acronyms,
+    reason = "the acronym is the term's name in the literature it comes from; spelling it out would hide it"
+)]
 pub struct CHB {
     /// Variable scores based on conflict history
     scores: Vec<f64>,
@@ -90,20 +92,6 @@ impl CHB {
         }
     }
 
-    /// Bump the score of a variable (participated in conflict)
-    #[allow(dead_code)]
-    pub fn bump(&mut self, var: Var) {
-        let idx = var.index();
-        if idx >= self.scores.len() {
-            return;
-        }
-
-        self.scores[idx] += self.step_size;
-
-        // If variable is in heap, we need to rebuild it (lazy approach)
-        // In practice, we'd want a more efficient updateable heap
-    }
-
     /// Bump a batch of variables at once.
     ///
     /// More efficient than calling `bump()` individually because we only
@@ -140,7 +128,6 @@ impl CHB {
     }
 
     /// Check if a variable is in the heap
-    #[allow(dead_code)]
     pub fn contains(&self, var: Var) -> bool {
         let idx = var.index();
         idx < self.in_heap.len() && self.in_heap[idx]
@@ -170,51 +157,4 @@ impl CHB {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_chb_basic() {
-        let mut chb = CHB::new(10);
-        let v0 = Var::new(0);
-        let v1 = Var::new(1);
-
-        chb.insert(v0);
-        chb.insert(v1);
-
-        chb.bump(v1);
-        chb.bump(v1);
-
-        // Check scores
-        assert!(chb.scores[1] > chb.scores[0]);
-
-        // Rebuild to ensure heap reflects current scores
-        chb.rebuild_heap();
-
-        // v1 should have higher score and be returned first
-        let first = chb.pop_max();
-        let second = chb.pop_max();
-
-        // After 2 bumps, v1 should have score 0.8, v0 should have score 0.0
-        // So v1 should be first
-        assert_eq!(first, Some(v1));
-        assert_eq!(second, Some(v0));
-    }
-
-    #[test]
-    fn test_chb_decay() {
-        let mut chb = CHB::new(10);
-        let initial_step = chb.step_size;
-
-        chb.decay();
-        assert!(chb.step_size < initial_step);
-
-        // Decay many times
-        for _ in 0..10000 {
-            chb.decay();
-        }
-
-        // Should not go below minimum
-        assert!(chb.step_size >= chb.min_step_size);
-    }
-}
+mod tests {}

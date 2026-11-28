@@ -22,7 +22,6 @@
 //! - Z3's `smt/smt_relevancy.cpp`
 
 /// Literal type (variable + polarity).
-#[allow(unused_imports)]
 use crate::prelude::*;
 /// Literal type (variable + polarity).
 pub type Lit = i32;

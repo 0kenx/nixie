@@ -4,7 +4,6 @@
 //! for better cache locality and reduced allocation overhead.
 
 use super::term::Term;
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 /// Size of each chunk in the pool (in number of terms)
@@ -56,12 +55,6 @@ impl Chunk {
     /// Get a term by index within this chunk
     fn get(&self, idx: usize) -> Option<&Term> {
         self.terms.get(idx)
-    }
-
-    /// Check if this chunk is full
-    #[allow(dead_code)]
-    fn is_full(&self) -> bool {
-        self.used >= self.terms.capacity()
     }
 
     /// Get the number of used slots

@@ -67,7 +67,6 @@
 //! Reference: none -- unlike most of this crate, this is Nixie's own
 //! incomplete FP conflict search rather than a port of a single Z3 routine.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use num_traits::ToPrimitive;
@@ -94,7 +93,6 @@ impl Solver {
     /// Collect FP constraints from a term (extended version with additional
     /// tracking), driven by an explicit worklist -- see the module doc for why
     /// this single function now covers what used to be two.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn collect_fp_constraints_extended(
         &self,
         term: TermId,

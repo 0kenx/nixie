@@ -24,7 +24,6 @@
 //! empty intersections).
 
 use super::regex::{Regex, RegexOp};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 

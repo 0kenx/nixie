@@ -3,9 +3,6 @@
 //! Terms are arena-allocated and referenced via `TermId` indices.
 //! This provides cache-friendly access and cheap copies.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-
 #[cfg(feature = "arena")]
 pub mod arena;
 pub mod congruence;

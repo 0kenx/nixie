@@ -5,7 +5,6 @@
 use super::{Model, ModelEvaluator, Value};
 use crate::ast::traversal::get_children;
 use crate::ast::{TermId, TermKind, TermManager};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 

@@ -7,7 +7,6 @@
 //! - Learned clause database management
 //! - Clause subsumption and strengthening
 
-#[allow(unused_imports)]
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermManager};
 
@@ -30,9 +29,6 @@ pub struct ClauseLearner {
 pub struct ImplicationGraph {
     /// Nodes: variable → implication node
     nodes: FxHashMap<TermId, ImplicationNode>,
-    /// Adjacency list: variable → predecessors
-    #[allow(dead_code)]
-    predecessors: FxHashMap<TermId, Vec<TermId>>,
     /// Decision levels: variable → level
     levels: FxHashMap<TermId, usize>,
     /// Current decision level
@@ -96,9 +92,6 @@ pub struct ClauseMinimizer {
     seen: FxHashSet<TermId>,
     /// Variables to analyze
     analyze_stack: Vec<TermId>,
-    /// Minimization cache
-    #[allow(dead_code)]
-    cache: FxHashMap<TermId, bool>,
 }
 
 /// Configuration for clause learning.
@@ -605,7 +598,6 @@ impl ImplicationGraph {
     pub fn new() -> Self {
         Self {
             nodes: FxHashMap::default(),
-            predecessors: FxHashMap::default(),
             levels: FxHashMap::default(),
             current_level: 0,
         }
@@ -750,7 +742,6 @@ impl ClauseMinimizer {
         Self {
             seen: FxHashSet::default(),
             analyze_stack: Vec::new(),
-            cache: FxHashMap::default(),
         }
     }
 

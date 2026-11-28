@@ -7,7 +7,6 @@ mod domain;
 mod tests;
 
 use super::{Solver, SolverResult, types::Model};
-#[allow(unused_imports)]
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use circuit::{Circuit, Expr};

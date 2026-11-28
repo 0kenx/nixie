@@ -10,7 +10,6 @@
 //! Reference: Z3's `math/simplex/` directory and standard LP textbooks.
 
 use crate::fast_rational::FastRational;
-#[allow(unused_imports)]
 use crate::prelude::*;
 use core::fmt;
 use num_bigint::BigInt;

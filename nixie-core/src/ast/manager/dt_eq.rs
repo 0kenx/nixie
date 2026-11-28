@@ -7,7 +7,6 @@
 
 use super::TermManager;
 use crate::ast::{TermId, TermKind};
-#[allow(unused_imports)]
 use crate::prelude::*;
 
 type Pair = (TermId, TermId);
