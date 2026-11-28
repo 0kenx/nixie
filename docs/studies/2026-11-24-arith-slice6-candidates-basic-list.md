@@ -14,7 +14,7 @@ standard bar. Paired instruction counts vs `03832ace`:
 | QF_UFLIA wisas xs_10_20 | 81.82 G | 78.15 G | 0.955 |
 | QF_AUFLIA dlx-pc (budget 2 000) | 23.53 G | 22.80 G | 0.969 |
 | QF_ANIA avg20 | 10.13 G | 10.01 G | 0.988 |
-| the other 11 cells | — | — | 0.998–1.005 |
+| the other 11 cells | – | – | 0.998–1.005 |
 | geomean (17 cells) | | | **0.9499** |
 
 Cumulative over the session's three rounds vs the start `61fbec68`: wisa
@@ -23,15 +23,15 @@ dlx-pc 0.418, avg20 0.976; geomean over the 17 cells ≈ **0.89**.
 ## Method: a text profile, and why the earlier numbers were misread
 
 `perf record` does not work in this sandbox (`perf stat` does), so the
-profile came from the CLI's `pprof-signal` guard — extended here with
+profile came from the CLI's `pprof-signal` guard – extended here with
 `NIXIE_PPROF_TEXT=<path>` (`nixie-cli`): the sampled stacks as collapsed text,
-leaf-first, every frame — inlined ones included — suffixed `@file:line`.
+leaf-first, every frame – inlined ones included – suffixed `@file:line`.
 `llvm-cxxfilt` demangles the Rust v0 names; the analysis scripts lived in the
 session scratch (`collapsed.py`, `stacks.py`). This is the first profile in
 the repo with *inline-accurate* attribution on the SMT path, and it matters:
 
 * The symbol-level view put 15 % of a wisa run in
-  `DeltaRational::from_rational` — a two-field constructor. The inline view
+  `DeltaRational::from_rational` – a two-field constructor. The inline view
   showed those PCs were the inlined body of `derive_basic_bound`'s
   accumulation, i.e. rational arithmetic, not the constructor.
 * The inline view then put **20 % of wisa in `Arc::drop`** inside
@@ -55,19 +55,19 @@ a `derive_stamp` hash probe even when the row's inputs had not changed.
 A row's derivations read exactly: its content (`rows_ver`), the crossing
 epoch (`cross_ver`), the bound versions of its basic and of every row
 variable, and `int_vars.len()`. So a pass can derive something new only if a
-global input changed since the previous pass — every row is then a candidate
-— or one of those bound versions bumped. Every bump already flows through
+global input changed since the previous pass – every row is then a candidate
+– or one of those bound versions bumped. Every bump already flows through
 `note_bound_change` or the pop-restore loop; both now call
 `s6_mark_rows_of(var)`, which marks `var`'s own row (when basic) and the rows
 of the basics in its column (`columns`, the exact index of narrow rows
 referencing `var`). The pass visits the marked rows in `tableau` order,
-so the store sequence — and with it the application order of stored bounds —
+so the store sequence – and with it the application order of stored bounds –
 is the historical one.
 
 With the candidate set exact, the per-row stamp machinery was dead weight:
 `row_stamp`, the `derive_stamp` map (made dense for one build, then deleted)
 and the wide loop's never-compared stamp are gone. The wide loop still visits
-every wide row (no marks for it) — unchanged behaviour.
+every wide row (no marks for it) – unchanged behaviour.
 
 `slice6_consider` takes the pass's two mutable destinations (the store queue
 and the pending crossing) as parameters, so every derivation runs behind
@@ -76,16 +76,16 @@ materialized in place first, exactly where the historical `row_lin` did.
 
 ### 2. `find_violating` scans a dense basic list
 
-The selection is the smallest violating basic id — it needs the key set of
+The selection is the smallest violating basic id – it needs the key set of
 `tableau`, not its buckets. `basic_list` / `basic_pos` keep that key set as a
 compact list (O(1) membership, swap-removal) at the eight `tableau`
 membership sites, and `find_violating` iterates it. **The first cut was
-wrong**: a single-line `grep 'tableau\.insert('` finds five of the eight —
-rustfmt had split three calls across lines (`self.tableau\n .insert(`) — and
+wrong**: a single-line `grep 'tableau\.insert('` finds five of the eight –
+rustfmt had split three calls across lines (`self.tableau\n .insert(`) – and
 the A/B harness answered `sat → unknown` on five cells. The debug-build
 oracle (`basic_list.len() == tableau.len()`) found the next drift: the test
-scaffolding writes `tableau` directly. The list now self-heals — a length
-mismatch rebuilds it from the key set — so correctness never rests on the
+scaffolding writes `tableau` directly. The list now self-heals – a length
+mismatch rebuilds it from the key set – so correctness never rests on the
 incremental maintenance, and the arithmetic tests (262, debug) run against
 the same code path as production.
 

@@ -1985,9 +1985,9 @@ impl Encoder {
             // `{t \in Threads : …}` in `Init`, where the base is a literal.
             Kera::Filter { var, set, pred } if self.set_encoding == SetEncoding::Native => {
                 // A filter over an infinite **integer** set whose predicate
-                // bounds the binder from both sides by ground literals —
+                // bounds the binder from both sides by ground literals –
                 // `{v \in Int : v >= 0 /\ v <= 50}`, Apalache's `Range`
-                // idiom in its liveness cells — has exactly the ground range
+                // idiom in its liveness cells – has exactly the ground range
                 // for members. The predicate is still evaluated per candidate
                 // below (`present`), so a bound read wrong could only ever
                 // *offer* a non-member, never drop one; and no two-sided

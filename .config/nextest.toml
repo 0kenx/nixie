@@ -27,9 +27,9 @@ nixie-cli-subprocess = { max-threads = 1 }
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 3 }
 
-# Tighter budget for CI: fail fast on a stuck test instead of burning the job's wall clock.
-[profile.ci]
-slow-timeout = { period = "60s", terminate-after = 2 }
+# There is no CI: the gate is `just verify` and `just test`, run locally
+# before a landing (README, "Checks"). The `[profile.ci]` that used to sit
+# here was invoked by nothing in the tree, so it is gone (issue #70).
 
 # The cxs-bp non-convex-gap canary is a known-slow DEBUG-profile soundness
 # guard (release: ~25 s; debug under load: several minutes). It is not a

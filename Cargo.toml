@@ -165,6 +165,7 @@ js-sys = "0.3"
 # Compression (OxiARC - Pure Rust)
 oxiarc-deflate = "0.4.2"
 oxiarc-brotli = "0.4.2"
+oxiarc-lzma = "0.4.2"
 
 # PDF (Pure Rust)
 pdf-writer = "0.15"

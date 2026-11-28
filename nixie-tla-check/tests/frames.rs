@@ -433,7 +433,7 @@ Inv == \A n \in DOMAIN token : token[n] > 0
     assert_eq!(claim(src, "Inv"), Outcome::NoViolationWithin(2));
 }
 
-// ---- issue #29: temporal properties as lassoes ----
+// ======== issue #29: temporal properties as lassoes ========
 
 /// Lasso checks go through the same `claim`-shaped helper, but with the
 /// temporal entry point; the outcome is the ordinary one – a violating

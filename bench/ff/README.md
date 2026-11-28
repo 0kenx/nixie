@@ -30,4 +30,11 @@ The `chain` family's generator is now in-repo: `gen_chain.py <n_vars>
 the passes are load-bearing, a naive stride-6 ring chains the RREF
 eliminations globally and the window decomposition sees nothing
 window-shaped). `bn254_chain_planted_{512x768,1024x1536}.smt2` were
-generated with it (seeds 0xcafe0001 / 0xbeef0001).
+generated with it (seeds 0xcafe0001 / 0xbeef0001), and it reproduces
+both byte for byte. The 1024x1536 file (1.1 MB) is not tracked – no
+file over 1 MB outside `docs/` is (issue #70) – so regenerate it before
+an `ff-1024` measurement:
+
+```bash
+python3 bench/ff/gen_chain.py 1024 0xbeef0001 bench/ff/bn254_chain_planted_1024x1536.smt2
+```

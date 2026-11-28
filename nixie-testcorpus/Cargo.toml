@@ -14,3 +14,6 @@ unwrap_used = "deny"
 # std only: path/env helpers must behave identically everywhere and never
 # add dependency churn to the test graph.
 [dependencies]
+# `.xz` fixtures and the SAT Competition's `.cnf.xz` instances are
+# decompressed on read; the workspace's pure-Rust compression family.
+oxiarc-lzma = { workspace = true }

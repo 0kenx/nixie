@@ -22,11 +22,8 @@
 use nixie_sat::{Lit, Solver, SolverResult, Var};
 
 fn parse_and_solve(max_conflicts: u64) -> SolverResult {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/summle_x4044.cnf"
-    );
-    let text = std::fs::read_to_string(path).expect("fixture readable");
+    // Tracked xz-compressed (3.9 MB plain); the corpus loader decompresses it.
+    let text = nixie_testcorpus::read("nixie-sat/tests/fixtures/summle_x4044.cnf.xz");
 
     let mut solver = Solver::new();
     for line in text.lines() {

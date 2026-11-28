@@ -1596,7 +1596,7 @@ pub struct Simplex {
     /// Slice-6 candidate bookkeeping (see `propagate_bounds_in`): rows a
     /// `bound_ver` bump marked (indexed by basic variable), the "every row
     /// is a candidate" flag (`reset`), and the global derivation inputs as
-    /// last seen by a pass — a change in either makes the next pass visit all.
+    /// last seen by a pass – a change in either makes the next pass visit all.
     s6_mark: Vec<bool>,
     s6_all: bool,
     s6_last_globals: Option<(u64, u64, usize)>,
@@ -1713,11 +1713,11 @@ pub struct Simplex {
     row_scope_marks: Vec<usize>,
     /// Basic variables
     basic: Vec<bool>,
-    /// The narrow tableau's basics as a compact list — exactly the key set
-    /// of `tableau` — with a dense position index for O(1) membership and
+    /// The narrow tableau's basics as a compact list – exactly the key set
+    /// of `tableau` – with a dense position index for O(1) membership and
     /// swap-removal. `find_violating` walked `tableau.keys()` once per
     /// feasibility pivot (a hash-table scan over every bucket: 8 % of a
-    /// wisa run) for a selection — the smallest violating id — that needs
+    /// wisa run) for a selection – the smallest violating id – that needs
     /// only the key set. Maintained at the four `tableau` membership sites.
     basic_list: Vec<VarId>,
     basic_pos: Vec<u32>,
@@ -4140,7 +4140,7 @@ impl Simplex {
         }
     }
 
-    /// Rebuild the compact basic list from the tableau's key set — the
+    /// Rebuild the compact basic list from the tableau's key set – the
     /// self-healing path when a direct `tableau` write bypassed the
     /// membership sites (the test scaffolding constructs rows that way);
     /// correctness never rests on the incremental maintenance alone.
@@ -6081,7 +6081,7 @@ impl Simplex {
         self.propagated.clear();
         // Candidate set for this pass. The fixpoint caller re-runs a pass
         // while it stores something (up to 16 passes per check), and each
-        // pass visited EVERY tableau row — paying, per visit, an
+        // pass visited EVERY tableau row – paying, per visit, an
         // `Arc<LinExpr>` clone/drop pair, a derivation-input sum and a
         // stamp-map probe even when the input sum then said "unchanged".
         // What a row's derivations read: its content (`rows_ver`), the
@@ -6089,11 +6089,11 @@ impl Simplex {
         // of every row variable, and the integer-variable set size. So a
         // pass can derive something new for a row only if a GLOBAL input
         // changed since the previous pass (every row is a candidate then)
-        // or one of those bound versions bumped — and every bump
+        // or one of those bound versions bumped – and every bump
         // (`note_bound_change`, the pop restore) marks exactly the rows that
         // read it (`s6_mark_rows_of`). Skipping a non-candidate is therefore
         // identical to the historical stamp-unchanged `continue`, and the
-        // visit order (`tableau` order) — hence the store sequence — is the
+        // visit order (`tableau` order) – hence the store sequence – is the
         // historical one.
         let globals = (self.rows_ver, self.cross_ver, int_vars.len());
         let all = self.s6_all || self.s6_last_globals != Some(globals);
@@ -6171,7 +6171,7 @@ impl Simplex {
         }
         // Materialize the candidates' `Int` rows in place first (the
         // historical `row_lin` did this for every visited row), so the
-        // derivations below read borrowed canonical views — no `Arc`
+        // derivations below read borrowed canonical views – no `Arc`
         // traffic per visit.
         for &var in &dir1_cands {
             if matches!(self.tableau.get(&var), Some(TableRow::Int(_))) {
@@ -6187,7 +6187,7 @@ impl Simplex {
 
         // NARROW direction-2 over the short rows. A candidate IS a row whose
         // derivation inputs changed (the candidate argument above), so the
-        // narrow loops derive unconditionally — the historical per-visit
+        // narrow loops derive unconditionally – the historical per-visit
         // input sum and compare are redundant with the marks.
         for &basic_var in &dir2_cands {
             let Some(expr) = self.row_lin_view(basic_var) else {
@@ -6232,7 +6232,7 @@ impl Simplex {
         }
 
         // NARROW direction-1: every candidate row's basic bound (derived
-        // unconditionally — same candidate argument).
+        // unconditionally – same candidate argument).
         for &basic_var in &dir1_cands {
             let Some(expr) = self.row_lin_view(basic_var) else {
                 continue;

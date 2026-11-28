@@ -2184,7 +2184,7 @@ struct ProfDump {
     path: std::path::PathBuf,
     /// `NIXIE_PPROF_TEXT=<path>`: also write the sampled stacks as
     /// collapsed text (`root;...;leaf <samples>`, one stack per line,
-    /// most-sampled first) — the form `awk`/`sort` can attribute without
+    /// most-sampled first) – the form `awk`/`sort` can attribute without
     /// reading an SVG. Opt-in, so the default dump stays a single file.
     text_path: Option<std::path::PathBuf>,
 }

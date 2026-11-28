@@ -549,8 +549,8 @@ impl Kera {
 /// The temporal **structure** of a temporal-level formula, with its
 /// state-level leaves already lowered to the kernel (issue #29).
 ///
-/// The kernel deliberately has no temporal operators — they describe
-/// behaviours, not states — so a liveness property never *is* a kernel
+/// The kernel deliberately has no temporal operators – they describe
+/// behaviours, not states – so a liveness property never *is* a kernel
 /// term. This tree is what the lowerer hands back instead: the propositional
 /// skeleton over `[]`/`<>`, with every leaf an ordinary state predicate that
 /// the ordinary lowering (inlining, instance substitution, typing) produced.

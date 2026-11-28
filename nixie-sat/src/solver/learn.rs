@@ -3390,9 +3390,9 @@ impl Solver {
         // (the incremental query's own encoding) sit in the same database
         // and the same binary graph, the scope's level-0 units are on the
         // trail, and the theory's atom view is scoped too. Gating the
-        // individual passes on scope ownership — excluding scope-owned
+        // individual passes on scope ownership – excluding scope-owned
         // subsumers in the subsumption round, scope-owned edges in
-        // transitive reduction — left the wrong answer in place; skipping
+        // transitive reduction – left the wrong answer in place; skipping
         // the subsumption or the vivification pass alone removed it. The
         // interaction is not clause-local (the final database and the
         // level-0 trail were both verified consistent), so the round is

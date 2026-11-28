@@ -6,8 +6,9 @@ binary over a **pinned** SMT-LIB sample and diffs every verdict against z3, so
 two builds / two PRs are compared over exactly the same instances.
 
 **The `smt-lib/` corpus is not in git** (`.gitignore`d – it is ~100k external
-benchmark files). Fetch SMT-LIB under `smt-lib/` before running; the harness
-fails fast with instructions if it is absent.
+benchmark files). Fetch SMT-LIB under `smt-lib/` before running – the one
+page that says how is `docs/CORPORA.md`; the harness fails fast with
+instructions if it is absent.
 
 ## The pinned sample
 

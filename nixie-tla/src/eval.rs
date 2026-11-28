@@ -459,7 +459,7 @@ impl Evaluator {
             Kera::Filter { var, set, pred } => {
                 // A filter over a **standard infinite set** has a finite
                 // value exactly when its predicate bounds the binder by
-                // ground literals — `{v \in Int : v >= 0 /\ v <= 50}`,
+                // ground literals – `{v \in Int : v >= 0 /\ v <= 50}`,
                 // Apalache's `Range` idiom. That ground range is enumerated
                 // and every element is still tested by the predicate, so a
                 // bound read wrongly could only ever offer a non-member

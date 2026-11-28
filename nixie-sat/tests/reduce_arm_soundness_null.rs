@@ -26,12 +26,12 @@ use nixie_sat::{ConfigPreset, DimacsParser, Solver, SolverResult};
 fn solve_with_env() -> SolverResult {
     let mut solver = Solver::with_config(ConfigPreset::CaDiCaL.config());
     let mut parser = DimacsParser::new();
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/constraints_17_0.4_1.sanitized.cnf"
-    );
+    // The fixture is tracked xz-compressed (28.8 MB plain; no file over
+    // 1 MB is in git – issue #70); the corpus loader decompresses it.
+    let cnf =
+        nixie_testcorpus::read("nixie-sat/tests/fixtures/constraints_17_0.4_1.sanitized.cnf.xz");
     parser
-        .parse_file(path, &mut solver)
+        .parse_reader(std::io::BufReader::new(cnf.as_bytes()), &mut solver)
         .expect("parse constraints_17");
     solver.solve()
 }

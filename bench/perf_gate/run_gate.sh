@@ -54,11 +54,30 @@ for xz in "$SCRIPT_DIR"/corpus/*.cnf.xz; do
     [ -s "$out" ] || xz -dc "$xz" > "$out"
     FILES+=("$out")
 done
-# Optional external extensions (big instances, gitignored corpora).
+# Optional external extensions (big instances, gitignored corpora). A list
+# line is a path relative to the workspace root (no machine-specific
+# absolute paths in git); an `.xz` instance is decompressed into .cache/
+# like the tracked corpus; a line whose plain name is absent but whose
+# `.xz` twin is present (or vice versa) follows the twin, so a corpus kept
+# either way serves (satcomp2025/main_2025 is kept mixed; see
+# docs/CORPORA.md).
+ROOT="$SCRIPT_DIR/../.."
 for ext in "$SCRIPT_DIR"/external.d/*.list; do
     [ -e "$ext" ] || break
     while read -r p; do
-        [ -f "$p" ] && FILES+=("$p")
+        [ -n "$p" ] || continue
+        case "$p" in \#*) continue ;; esac
+        case "$p" in /*) ;; *) p="$ROOT/$p" ;; esac
+        if [ ! -f "$p" ] && [ -f "$p.xz" ]; then p="$p.xz"; fi
+        if [ ! -f "$p" ] && [ -f "${p%.xz}" ]; then p="${p%.xz}"; fi
+        [ -f "$p" ] || continue
+        case "$p" in
+            *.xz)
+                out="$CACHE/$(basename "${p%.xz}")"
+                [ -s "$out" ] || xz -dc "$p" > "$out"
+                FILES+=("$out") ;;
+            *) FILES+=("$p") ;;
+        esac
     done < "$ext"
 done
 [ "${#FILES[@]}" -ge 3 ] || { echo "error: corpus too small" >&2; exit 2; }

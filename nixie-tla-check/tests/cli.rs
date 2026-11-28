@@ -1417,7 +1417,7 @@ Safety == year < 100
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// ---- issue #29: `--temporal` ----
+// ======== issue #29: `--temporal` ========
 
 const CYCLE: &str = r"
 ---- MODULE Cycle ----

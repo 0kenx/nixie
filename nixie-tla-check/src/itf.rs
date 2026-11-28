@@ -108,7 +108,7 @@ pub fn to_itf(trace: &Trace, vars: &[String], params: &[String], meta: &Meta) ->
     }
     root.insert("vars".to_string(), json!(vars));
     // ADR-015: a lasso's loop, as the index of the state the last state
-    // returns to. Only present on a lasso — an ordinary trace has no loop,
+    // returns to. Only present on a lasso – an ordinary trace has no loop,
     // and a `loop: null` would read as "looked for one and found none".
     if let Some(l) = meta.loop_start {
         root.insert("loop".to_string(), json!(l));

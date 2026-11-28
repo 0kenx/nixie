@@ -1,4 +1,9 @@
 # Optional big-signal instances (gitignored corpora; skipped when absent).
-/media/data/proj/nixie/satcomp2025/main_2025/7cf696bae2c50af38414b61b8d92581a-GP_105_308_40.cnf
-/media/data/proj/nixie/satcomp2025/main_2025/54d496c14fd2461642ef6be5341b297b-hwmcc17miters-xits-iso-6s163.sanitized.cnf
-/media/data/proj/nixie/satcomp2025/main_2025/873786afab7757a9f216da0724d91ecd-hwmcc17miters-xits-iso-6s299b685.sanitized.cnf
+# Paths are relative to the workspace root, as `.cnf` or `.cnf.xz`,
+# whichever the checkout kept (docs/CORPORA.md). The first is the perf
+# gate's 6s299 cell: 2.5 MB compressed, so it is not tracked (issue #70);
+# the eight tracked instances stay in corpus/.
+satcomp2025/main_2025/1576e239e1c17939f24688a12fb10fae-6s299b685_Iter22.cnf
+satcomp2025/main_2025/7cf696bae2c50af38414b61b8d92581a-GP_105_308_40.cnf
+satcomp2025/main_2025/54d496c14fd2461642ef6be5341b297b-hwmcc17miters-xits-iso-6s163.sanitized.cnf
+satcomp2025/main_2025/873786afab7757a9f216da0724d91ecd-hwmcc17miters-xits-iso-6s299b685.sanitized.cnf

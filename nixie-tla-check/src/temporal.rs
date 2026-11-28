@@ -137,7 +137,7 @@ pub fn encode(
     let in_loop = v(IN_LOOP);
     let in_loop_p = prime(Rc::clone(&in_loop));
 
-    // ---- the tableau ----
+    // ======== the tableau ========
     let mut t = Tableau::default();
     let root = t.build_root(prop);
 
@@ -169,12 +169,12 @@ pub fn encode(
         saved.push((v(n), v(&format!("{SAVED}{n}"))));
     }
 
-    // ---- Init ----
+    // ======== Init ========
     let mut init_parts: Vec<KeraRef> = vec![init, eq(Rc::clone(&in_loop), Kera::Bool(false).rc())];
     init_parts.extend(saved.iter().map(|(x, s)| eq(Rc::clone(s), Rc::clone(x))));
     init_parts.extend(t.init.iter().cloned());
 
-    // ---- Next ----
+    // ======== Next ========
     let mut next_parts: Vec<KeraRef> = vec![
         next,
         // `__InLoop' \in BOOLEAN /\ __InLoop => __InLoop'`
@@ -197,7 +197,7 @@ pub fn encode(
     }
     next_parts.extend(t.next.iter().cloned());
 
-    // ---- fairness (issue #47) ----
+    // ======== fairness (issue #47) ========
     //
     // `__fair_taken_i` accumulates "a loop step took the action", in
     // positive polarity throughout: it starts FALSE and only ever grows. It
@@ -220,13 +220,13 @@ pub fn encode(
         ));
     }
 
-    // ---- LoopOK ----
+    // ======== LoopOK ========
     let mut ok_parts: Vec<KeraRef> = vec![Rc::clone(&in_loop)];
     ok_parts.extend(saved.iter().map(|(x, s)| eq(Rc::clone(x), Rc::clone(s))));
     ok_parts.extend(t.close.iter().cloned());
     let loop_ok = and(ok_parts);
 
-    // ---- the invariant ----
+    // ======== the invariant ========
     let invariant = implies(Rc::clone(&loop_ok), Rc::clone(&root.init));
 
     Lasso {

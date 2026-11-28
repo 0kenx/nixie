@@ -1193,11 +1193,14 @@ fn dimacs_preset_cadical_summle_x4044_stays_sat() {
     // The historic BVE false-UNSAT reproducer (processor.rs fast-path note):
     // `summle_X4044.cnf` is SAT; under `--preset cadical` (BVE enabled, the
     // standing-table configuration) an `unsat` here is a soundness bug.
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../nixie-sat/tests/fixtures/summle_x4044.cnf");
-    if !fixture.exists() {
-        panic!("fixture missing: {}", fixture.display());
-    }
+    // The fixture is tracked xz-compressed (3.9 MB plain; issue #70); the
+    // corpus loader decompresses it, and the binary reads the plain copy.
+    let fixture = common::TempPath::reserve("cli_integration", "cnf");
+    std::fs::write(
+        fixture.path(),
+        nixie_testcorpus::read_bytes("nixie-sat/tests/fixtures/summle_x4044.cnf.xz"),
+    )
+    .expect("write decompressed fixture");
     let output = Command::new(nixie_bin())
         .arg("--dimacs")
         .arg("--preset")

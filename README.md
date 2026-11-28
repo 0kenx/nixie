@@ -30,6 +30,12 @@ just verify                                   # build, clippy, fmt, docs, and th
 
 Rust 1.88+, edition 2024.
 
+`just test` reads two gitignored corpora (SMT-LIB, SAT Competition) for
+some soundness pins; [`docs/CORPORA.md`](docs/CORPORA.md) is the one page
+that says how to fetch them, and what a fresh clone can run without them.
+There is no CI configuration: the merge gate is `just verify` and `just
+test`, run locally before a landing.
+
 ## Crates
 
 | Crate | Role |

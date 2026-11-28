@@ -51,6 +51,11 @@ tower = { workspace = true }
 tower-http = { workspace = true }
 rustc-hash = { workspace = true, features = ["std"] }
 
+[dev-dependencies]
+# The one way a test obtains its input (docs/CORPORA.md): the nixie-sat
+# fixture this crate's DIMACS test reads is tracked xz-compressed.
+nixie-testcorpus = { path = "../nixie-testcorpus" }
+
 [lints.clippy]
 unwrap_used = "deny"
 
