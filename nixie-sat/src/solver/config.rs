@@ -1,0 +1,472 @@
+//! `Solver`: the config half of the implementation, split out of the parent
+//! module so that file holds the struct, the configuration and construction only
+//! (issue #64).
+
+use super::*;
+
+impl Solver {
+    /// Attach a cooperative interrupt flag.
+    ///
+    /// While solving, the CDCL loop periodically checks this flag; if another
+    /// thread sets it to `true`, the current `solve*` call abandons the search
+    /// and returns [`SolverResult::Unknown`]. Combined with
+    /// [`Solver::set_max_conflicts`], this lets callers bound solving by both
+    /// wall-clock time (via an external timer that sets the flag) and work.
+    pub fn set_interrupt(&mut self, flag: Arc<AtomicBool>) {
+        self.interrupt = Some(flag);
+    }
+
+    /// Set the conflict budget (`None` clears it). When set, the CDCL search
+    /// loop returns [`SolverResult::Unknown`] once the budget is reached.
+    pub fn set_max_conflicts(&mut self, max_conflicts: Option<u64>) {
+        self.max_conflicts = max_conflicts;
+    }
+
+    /// Test/differential override for the analyze-time OTFS arm
+    /// (`NIXIE_OTFS`): the env flag is cached in a process-global
+    /// `OnceLock`, so paired on/off runs inside one test process need a
+    /// per-solver switch. `Some(false)` also lets a caller force the arm
+    /// off in a process that set the env for other solvers.
+    #[doc(hidden)]
+    pub fn set_otfs(&mut self, on: bool) {
+        self.otfs_override = Some(on);
+    }
+
+    /// Test/differential override for the AND-gate elimination arm
+    /// (`NIXIE_AND_GATES`) – same rationale as [`Self::set_otfs`].
+    #[doc(hidden)]
+    pub fn set_and_gates(&mut self, on: bool) {
+        self.and_gates_override = Some(on);
+    }
+
+    /// Test/differential override for the eager-subsumption arm
+    /// (`NIXIE_EAGER_SUB`) – same rationale as [`Self::set_otfs`].
+    #[doc(hidden)]
+    pub fn set_eager_sub(&mut self, on: bool) {
+        self.eager_sub_override = Some(on);
+    }
+
+    /// Set the decision budget (`None` clears it). When set, the CDCL search
+    /// loop returns [`SolverResult::Unknown`] once the budget is reached.
+    ///
+    /// Same cumulative-counter caveat as [`Solver::set_max_conflicts`]: the
+    /// budget is compared against [`SolverStats::decisions`].
+    pub fn set_max_decisions(&mut self, max_decisions: Option<u64>) {
+        self.max_decisions = max_decisions;
+    }
+
+    /// Set a wall-clock deadline for the search (`None` clears it).
+    ///
+    /// Polled from `should_stop_search`, at most once per
+    /// 256 polls so the hot loop does not read the clock
+    /// on every iteration; the throttle is reset here so a freshly-set deadline
+    /// is checked on the very first poll. When the deadline has passed, the
+    /// search returns [`SolverResult::Unknown`].
+    ///
+    /// Deliberately **not** `cfg`-gated on `std`: `nixie_time::Instant` exists on
+    /// every target. Where no clock exists (`wasm32-unknown-unknown`, or a
+    /// `--no-default-features` build) the clock is frozen at t = 0, so the
+    /// deadline never fires and this is a documented no-op – such callers
+    /// should bound the search with [`Solver::set_max_conflicts`] /
+    /// [`Solver::set_max_decisions`] instead. See the `nixie_time` crate docs.
+    pub fn set_deadline(&mut self, deadline: Option<nixie_time::Instant>) {
+        self.deadline = deadline;
+        self.deadline_poll_countdown = 0;
+    }
+
+    /// The absolute decision ceiling of the active query, if bounded.
+    #[must_use]
+    pub fn max_decisions(&self) -> Option<u64> {
+        self.max_decisions
+    }
+
+    /// The current conflict budget ([`Self::set_max_conflicts`]); `None`
+    /// means unlimited.  Portfolio drivers use it to compose per-arm caps
+    /// with a caller-supplied global budget.
+    #[must_use]
+    pub fn max_conflicts(&self) -> Option<u64> {
+        self.max_conflicts
+    }
+
+    /// Update the search-schedule fields on a **live** solver (the portfolio
+    /// driver's diversity levers).
+    ///
+    /// `restart_strategy`, `enable_inprocessing` and `inprocessing_interval`
+    /// are read live by the restart and inprocessing schedules
+    /// (`Solver::restart`, `Solver::handle_clause_deletion_and_restart`) –
+    /// not baked at construction – so re-setting them between solves changes
+    /// the next solve's search behaviour. This closes the gap where a caller
+    /// replacing a configuration through a higher layer (SMT
+    /// `set_solver_config`, portfolio strategies) got these fields stored
+    /// but never consumed, because this engine had already been built.
+    ///
+    /// Construction-time state is deliberately untouched: chronological-
+    /// backtracking thresholds, the initial stabilization schedule and the
+    /// eliminator's limits are seeded into helper structures by
+    /// [`Solver::with_config`], and re-setting those mid-flight would desync
+    /// their bookkeeping.
+    pub fn update_search_config(
+        &mut self,
+        restart_strategy: RestartStrategy,
+        enable_inprocessing: bool,
+        inprocessing_interval: u64,
+    ) {
+        self.config.restart_strategy = restart_strategy;
+        self.config.enable_inprocessing = enable_inprocessing;
+        self.config.inprocessing_interval = inprocessing_interval;
+    }
+
+    /// Read-only view of the live solver configuration.
+    #[must_use]
+    pub fn config(&self) -> &SolverConfig {
+        &self.config
+    }
+
+    /// Set the preferred (default) decision phase for a variable.
+    ///
+    /// Used by theory-combination axiomatization (the z3-style "triangle"
+    /// axioms `(t1=t2) ⟺ (t1≤t2 ∧ t1≥t2)`): biasing the equality atom toward
+    /// `true` (`try_true_first`) makes CDCL prefer merging shared terms, so the
+    /// arithmetic solver's consistency check (`check`) – not fragile reason
+    /// extraction – drives theory combination.
+    pub fn set_preferred_phase(&mut self, var: Var, phase: bool) {
+        let idx = var.index();
+        if idx < self.phase.len() {
+            self.phase[idx] = phase;
+        }
+        if idx < self.best_phase.len() {
+            self.best_phase[idx] = phase;
+        }
+        if idx < self.target_phase.len() {
+            self.target_phase[idx] = phase;
+        }
+    }
+
+    /// Batch-bump a set of variables in every active branching structure.
+    pub fn bump_decision_hint(&mut self, vars: &[Var]) {
+        if vars.is_empty() {
+            return;
+        }
+        self.vsids.bump_batch(vars);
+        if self.config.use_chb_branching {
+            self.chb.bump_batch(vars);
+        }
+        if self.config.use_vmtf {
+            for &v in vars {
+                self.vmtf.bump(v, |v| self.trail.is_assigned(v));
+            }
+        }
+    }
+
+    /// Set a theory-derived deterministic decision phase for `var`.
+    ///
+    /// This is stronger than [`Self::set_preferred_phase`] only as a search
+    /// heuristic: random polarity and global rephasing do not replace it.
+    /// It does not assign the variable or constrain the Boolean problem.
+    pub fn set_deterministic_phase(&mut self, var: Var, phase: bool) {
+        if let Some(slot) = self.deterministic_phase.get_mut(var.index()) {
+            *slot = Some(phase);
+        }
+        self.set_preferred_phase(var, phase);
+    }
+
+    /// Choose a decision polarity, honoring a coherent theory posture before
+    /// the generic randomized phase-saving heuristic.
+    /// cadical `decide_phase (idx, target)`: forced (theory-deterministic)
+    /// phase first, then the target phase while it is active (stable mode
+    /// under the default `target = 1`, always under `target = 2`), then the
+    /// saved phase.  The random-polarity perturbation is an Nixie extension
+    /// applied on top of the cadical source polarity, exactly where it used
+    /// to apply to the saved phase alone.
+    pub(crate) fn decision_polarity(&mut self, var: Var) -> bool {
+        if let Some(phase) = self.deterministic_phase.get(var.index()).copied().flatten() {
+            return phase;
+        }
+        if self.config.sat_caching != 0
+            && self.sat_caching_sat_phase
+            && let Some(&phase) = self.sat_caching_phase.get(var.index())
+        {
+            return if self.config.sat_caching == 2 {
+                !phase
+            } else {
+                phase
+            };
+        }
+        let source = if self.target_phase_active() {
+            self.target_phase.get(var.index()).copied()
+        } else {
+            None
+        };
+        let rand_p = if self.stable {
+            self.config
+                .random_polarity_prob_stable
+                .unwrap_or(self.config.random_polarity_prob)
+        } else {
+            self.config.random_polarity_prob
+        };
+        if self.rand_bool(rand_p) {
+            self.rand_bool(0.5)
+        } else {
+            source
+                .or_else(|| self.phase.get(var.index()).copied())
+                .unwrap_or(false)
+        }
+    }
+
+    /// cadical `const bool target = (opts.target > 1 || (stable && opts.target))`.
+    pub(crate) fn target_phase_active(&self) -> bool {
+        self.config.target > 1 || (self.stable && self.config.target == 1)
+    }
+
+    /// Raise VSIDS activity so `var` is decided early.
+    ///
+    /// Used after finite-domain case-splits on table indices: once those
+    /// equalities are fixed, lookup tables unit-propagate and the remaining
+    /// arithmetic is nearly determined.
+    pub fn bump_var_activity(&mut self, var: Var, times: u32) {
+        if !self.vsids.contains(var) {
+            self.vsids.insert(var);
+        }
+        for _ in 0..times {
+            self.vsids.bump(var);
+        }
+    }
+
+    /// Install (or replace) an external branching heuristic.
+    pub fn set_external_branching(&mut self, h: crate::solver::BoxedBranchingHeuristic) {
+        self.config.external_branching = Some(h);
+    }
+
+    /// Variables to decide before VSIDS (highest priority first).
+    ///
+    /// Finite-domain table-index equalities: O(|priority|) per decision instead
+    /// of scanning all unassigned vars via external branching.
+    pub fn set_domain_priority(&mut self, vars: Vec<Var>) {
+        self.domain_priority = vars;
+    }
+
+    /// Returns `true` when the search must stop early: the conflict budget has
+    /// been reached, a caller deadline expired, or an interrupt was raised.
+    #[inline]
+    pub(crate) fn should_stop_search(&mut self) -> bool {
+        if let Some(max) = self.max_conflicts
+            && self.stats.conflicts >= max
+        {
+            return true;
+        }
+        if let Some(max) = self.max_decisions
+            && self.stats.decisions >= max
+        {
+            return true;
+        }
+        if let Some(flag) = &self.interrupt
+            && flag.load(Ordering::Relaxed)
+        {
+            return true;
+        }
+        if let Some(deadline) = self.deadline {
+            if self.deadline_poll_countdown == 0 {
+                self.deadline_poll_countdown = 255;
+                if nixie_time::Instant::now() >= deadline {
+                    return true;
+                }
+            } else {
+                self.deadline_poll_countdown -= 1;
+            }
+        }
+        false
+    }
+
+    /// Create a new variable
+    pub fn new_var(&mut self) -> Var {
+        assert!(
+            self.num_vars <= Var::MAX_INDEX as usize,
+            "SAT variable limit exceeded"
+        );
+        let var = Var::new(self.num_vars as u32);
+        self.num_vars += 1;
+        self.trail.resize(self.num_vars);
+        self.watches.resize(self.num_vars);
+        self.binary_graph.resize(self.num_vars);
+        self.vsids.insert(var);
+        self.chb.insert(var);
+        self.vmtf.resize(self.num_vars);
+        self.lrb.resize(self.num_vars);
+        self.grow_var_tables();
+        var
+    }
+
+    /// Slack-grow the Solver-owned per-var/per-literal state tables to
+    /// cover `num_vars` (the [`WatchLists::resize`] rationale, applied to
+    /// the rest of `new_var`'s tables): every reader of these arrays is
+    /// either bounds-guarded (absent slot reads as the default) or
+    /// indexes a semantically-existing var, and `len >= num_vars` holds
+    /// at every point, so views taken anywhere stay in bounds.  The
+    /// per-var call is then usually one bounds check per table; the
+    /// zero-writes arrive as rare sequential bursts instead of ~15
+    /// scattered single elements per created var (addendum 32's
+    /// `new_var` cache-miss storm).
+    pub(crate) fn grow_var_tables(&mut self) {
+        const VAR_TABLE_SLACK: usize = 64;
+        let n = self.num_vars + VAR_TABLE_SLACK;
+        if self.seen.len() < n {
+            self.seen.resize(n, false);
+        }
+        if self.model.len() < n {
+            self.model.resize(n, LBool::Undef);
+        }
+        if self.phase.len() < n {
+            self.phase.resize(n, false); // Default phase: negative
+        }
+        if self.deterministic_phase.len() < n {
+            self.deterministic_phase.resize(n, None);
+        }
+        if self.best_phase.len() < n {
+            self.best_phase.resize(n, false);
+        }
+        if self.target_phase.len() < n {
+            self.target_phase.resize(n, false);
+        }
+        if self.sat_caching_phase.len() < n {
+            self.sat_caching_phase.resize(n, false);
+        }
+        // Enough for decision levels (bounded by num_vars).
+        if self.level_marks.len() < n {
+            self.level_marks.resize(n, 0);
+        }
+        // Per-decision-level `seen` statistics (cadical `Level::seen`).
+        if self.seen_level_count.len() < n {
+            self.seen_level_count.resize(n, 0);
+            self.seen_level_trail.resize(n, u32::MAX);
+        }
+        // `lrat_flags`: KEEP/POISON/REMOVABLE minimization flags (see
+        // `conflict.rs`), used by BOTH minimizers – with the table empty
+        // the plain minimizer degenerates to keeping every literal.
+        // `unit_clauses_idx` only while an LRAT tracer is connected.
+        // Both per-LITERAL (x2).
+        if self.lrat && self.unit_clauses_idx.len() < 2 * n {
+            self.unit_clauses_idx.resize(2 * n, 0);
+        }
+        if self.lrat_flags.len() < 2 * n {
+            self.lrat_flags.resize(2 * n, 0);
+        }
+        // Elimination state (candidates marked lazily; pre-search marks
+        // everything).
+        if self.elim_mark.len() < n {
+            self.elim_mark.resize(n, false);
+        }
+        if self.elim_var_flag.len() < n {
+            self.elim_var_flag.resize(n, false);
+        }
+        if self.probe_propfixed.len() < 2 * n {
+            self.probe_propfixed.resize(2 * n, -1);
+        }
+    }
+
+    /// Export the current SAT problem (every live clause plus every level-0
+    /// trail literal as a unit clause) in DIMACS int-literal encoding
+    /// (1-based, sign = polarity), together with the variable count. Used to
+    /// hand the problem to an external SAT backend.
+    pub fn export_problem_dimacs(&self) -> (usize, Vec<Vec<i32>>) {
+        let mut clauses: Vec<Vec<i32>> = Vec::new();
+        // Level-0 trail literals are the unconditional assertions; an external
+        // solver needs them as unit clauses.
+        for lit in self.trail.assignments() {
+            if self.trail.level(lit.var()) == 0 {
+                clauses.push(vec![lit.to_dimacs()]);
+            }
+        }
+        for id in self.clauses.iter_ids() {
+            let Some(c) = self.clauses.get(id) else {
+                continue;
+            };
+            if c.deleted {
+                continue;
+            }
+            clauses.push(c.lits.iter().map(|l| l.to_dimacs()).collect());
+        }
+        (self.num_vars, clauses)
+    }
+
+    /// Create `n` new variables in one call (bulk `new_var`).
+    ///
+    /// Same final state as `n` sequential [`Self::new_var`] calls – every
+    /// per-variable/per-literal table is grown once to the final size with
+    /// the same fill values, then the two heap structures (`vsids`, `chb`)
+    /// get the same per-var insertions in the same order (all-equal
+    /// activities make each insertion O(1), so the loop is cheap) – but
+    /// without the per-call `resize` traffic.  Sequential growth of ~25
+    /// tables one variable at a time measured 18.6 s of wall on a
+    /// 9.4M-variable DIMACS header (2 µs/var: amortized-doubling reallocs
+    /// and their page-fault storms dominate huge-formula load); the bulk
+    /// form is one resize per table.  Trajectories are bit-identical: no
+    /// value any pass can observe differs (the tables' contents are the
+    /// fills `new_var` itself writes, and the heap insertion order is
+    /// unchanged).
+    pub fn new_vars_bulk(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let old = self.num_vars;
+        assert!(
+            n <= (Var::MAX_INDEX as usize + 1).saturating_sub(old),
+            "SAT variable limit exceeded"
+        );
+        let target = old + n;
+        self.num_vars = target;
+        self.trail.resize(target);
+        self.watches.resize(target);
+        self.binary_graph.resize(target);
+        self.vmtf.resize(target);
+        self.lrb.resize(target);
+        // num_vars was already set to `target` above, so this covers the
+        // whole batch in one slack step.
+        self.grow_var_tables();
+        for i in old..target {
+            let var = Var::new(i as u32);
+            self.vsids.insert(var);
+            self.chb.insert(var);
+        }
+    }
+
+    /// Ensure we have at least n variables
+    pub fn ensure_vars(&mut self, n: usize) {
+        while self.num_vars < n {
+            self.new_var();
+        }
+    }
+
+    /// Study knob (doc-hidden measurement API): arm or disarm the
+    /// equivalence-substitution pass after construction – the ELS-gate
+    /// study decides its per-instance gate after parse
+    /// (`docs/studies/2026-09-06-els-gate-density-study.md`). Not a public
+    /// configuration surface.
+    #[doc(hidden)]
+    pub fn set_enable_equiv_substitution(&mut self, on: bool) {
+        self.config.enable_equiv_substitution = on;
+    }
+
+    /// Force pure-VSIDS branching with no stable/focused schedule (legacy
+    /// posture used by the difference-logic routing; see
+    /// `route_branching_from_features`).
+    pub fn set_branching_vsids(&mut self) {
+        self.config.use_vmtf = false;
+        self.config.use_lrb_branching = false;
+        self.config.use_chb_branching = false;
+        self.config.enable_stabilize = false;
+    }
+
+    /// Set the PRNG seed for the decision/polarity/rephase random stream.
+    ///
+    /// Resets `rng_state` to the new seed so it takes effect immediately
+    /// (not just after the next `reset()`); `reset()` then keeps
+    /// restoring *this* seed, so per-seed trajectories stay reproducible
+    /// across repeated solves.  This is the knob the benchmarking
+    /// discipline (docs/BENCHMARKING.md §power) needs for seed
+    /// replication: without it, every CLI measurement is a single
+    /// trajectory sample.
+    pub fn set_rng_seed(&mut self, seed: u64) {
+        self.rng_seed = seed;
+        self.rng_state = seed;
+    }
+}

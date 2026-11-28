@@ -1,0 +1,2017 @@
+//! `Lowerer`: the frames half of the implementation, split out of the parent
+//! module so that file holds the struct, the configuration and construction only
+//! (issue #64).
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    /// The lowering walk over a pre-seeded frame stack; [`Self::lower`] with
+    /// one `Expand` frame, and [`Self::lower_named`]'s open-instance path
+    /// with the instance frames an unprefixed member needs.
+    pub(crate) fn run_frames(&mut self, stack: Vec<Frame<'a>>, root_span: Span) -> Result<KeraRef> {
+        let mut stack = stack;
+        let mut values: Vec<KeraRef> = Vec::new();
+        let mut steps = 0usize;
+
+        while let Some(frame) = stack.pop() {
+            // Inlining splices a definition's body in at every use, so a term
+            // can be enormous without being deep. The budget bounds total work
+            // and exists only to keep a pathological input from exhausting
+            // memory.
+            steps += 1;
+            if steps > self.step_budget {
+                return Err(LowerError::new(
+                    LowerErrorKind::BudgetExhausted {
+                        limit: self.step_budget,
+                    },
+                    root_span,
+                ));
+            }
+            match frame {
+                Frame::PushScope(s) => self.scopes.push(s),
+                Frame::BindMappedFold {
+                    p0,
+                    p1,
+                    elem,
+                    acc,
+                    indices,
+                } => {
+                    // The function is the value this frame's expansion put
+                    // directly beneath it: the body reads it as `fun[elem]`,
+                    // and the collection is its `DOMAIN` – or the surface
+                    // index set, lowered like any other expression.
+                    let Some(fun) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "a fold over a function",
+                            "internal: missing the function to fold over",
+                            root_span,
+                        ));
+                    };
+                    let read = Kera::FunApp(Rc::clone(&fun), Kera::Var(elem).rc()).rc();
+                    let mut scope = HashMap::new();
+                    scope.insert(p0, Binding::Value(read));
+                    scope.insert(p1, Binding::Value(Kera::Var(acc).rc()));
+                    self.scopes.push(scope);
+                    match indices {
+                        Some(ix) => stack.push(Frame::Expand(ix)),
+                        None => {
+                            let dom = Kera::Domain(fun).rc();
+                            stack.push(Frame::Kera(dom));
+                        }
+                    }
+                }
+                Frame::PopScope => {
+                    self.scopes.pop();
+                }
+                Frame::BindExceptAt { path_len, before } => {
+                    // `@` in the k-th update of `[f EXCEPT !p1 = v1, !p2 = v2]`
+                    // denotes the **partially updated** function applied at
+                    // this update's path – not the original `f`, and certainly
+                    // not the previous update's value.
+                    //
+                    // TLC settles it: `[[a |-> 1] EXCEPT !.a = 5, !.a = @ + 100].a`
+                    // is 105, not 101, so `@` sees the 5. That follows from
+                    // the language definition, where the multi-update form is
+                    // an abbreviation for nested single updates and `@` in
+                    // `[g EXCEPT ![c] = e]` denotes `g[c]`.
+                    //
+                    // The old code took the function to be a fixed
+                    // `path_len + 1` below the top of the value stack. That
+                    // holds only for the *first* update; by the second, the
+                    // first update's indices and value sit in between, so it
+                    // picked up `v1` and lowered `@` to `v1[c2]`. Silent, and
+                    // a wrong value rather than a refusal – it typed as a
+                    // record where a model value belonged, which is how it
+                    // was found.
+                    let n = values.len();
+                    let skipped: usize = before.iter().map(|p| p + 1).sum();
+                    let base_at = n
+                        .checked_sub(path_len)
+                        .and_then(|i| i.checked_sub(skipped))
+                        .and_then(|i| i.checked_sub(1));
+                    let Some(base_at) = base_at else {
+                        return Err(LowerError::unsupported(
+                            "an `EXCEPT` update",
+                            "internal: the function being updated was not on the stack",
+                            root_span,
+                        ));
+                    };
+                    let Some(mut acc) = values.get(base_at).cloned() else {
+                        return Err(LowerError::unsupported(
+                            "an `EXCEPT` update",
+                            "internal: the function being updated was not on the stack",
+                            root_span,
+                        ));
+                    };
+                    // Replay the earlier updates, exactly as `build_except`
+                    // will, so `@` sees what they wrote.
+                    let mut cursor = base_at + 1;
+                    for pl in &before {
+                        let Some(path) = values.get(cursor..cursor + pl).map(<[KeraRef]>::to_vec)
+                        else {
+                            break;
+                        };
+                        let Some(value) = values.get(cursor + pl).cloned() else {
+                            break;
+                        };
+                        acc = nest_except(acc, &path, value, root_span)?;
+                        cursor += pl + 1;
+                    }
+                    let mut at = acc;
+                    for k in 0..path_len {
+                        let Some(idx) = values.get(cursor + k) else {
+                            break;
+                        };
+                        at = Kera::FunApp(at, Rc::clone(idx)).rc();
+                    }
+                    let mut scope = HashMap::new();
+                    scope.insert("@".to_string(), Binding::Value(at));
+                    self.scopes.push(scope);
+                }
+                Frame::CacheStore(name) => {
+                    if let Some(v) = values.last() {
+                        self.cache.insert(name, Rc::clone(v));
+                    }
+                }
+                Frame::Inline {
+                    name,
+                    params,
+                    body,
+                    span,
+                    cache_as,
+                } => {
+                    if self.inline_depth >= self.max_inline_depth {
+                        // A RECURSIVE-declared (or self-referential)
+                        // definition hitting the limit is not "too deep",
+                        // it is *infinite*: the named diagnostic says what
+                        // to do instead, in Apalache's own terms.
+                        if self.recursive_names.contains(&name) {
+                            return Err(LowerError::unsupported(
+                                &format!("the recursive operator `{name}`"),
+                                "recursive operators have no finite inlining; Apalache \
+                                 dropped them too – spell the recursion as ApaFoldSet / \
+                                 ApaFoldSeqLeft, or as a recursive function",
+                                span,
+                            ));
+                        }
+                        return Err(LowerError::new(
+                            LowerErrorKind::InlineLimit {
+                                name,
+                                limit: self.max_inline_depth,
+                            },
+                            span,
+                        ));
+                    }
+                    let mut scope = HashMap::new();
+                    for (p, arity) in params.iter().rev() {
+                        if *arity > 0 {
+                            // Bound by `expand` as an operator, not a value.
+                            continue;
+                        }
+                        let Some(v) = values.pop() else {
+                            return Err(LowerError::new(
+                                LowerErrorKind::Arity {
+                                    name: name.clone(),
+                                    expected: params.len(),
+                                    found: 0,
+                                },
+                                span,
+                            ));
+                        };
+                        scope.insert(p.clone(), Binding::Value(v));
+                    }
+                    if let Some(extra) = self.pending_ops.remove(&span.start.offset) {
+                        for (k, v) in extra {
+                            scope.insert(k, v);
+                        }
+                    }
+                    self.inline_depth += 1;
+                    self.scopes.push(scope);
+                    if let Some(key) = cache_as {
+                        stack.push(Frame::CacheStore(key));
+                    }
+                    stack.push(Frame::PopInline);
+                    stack.push(Frame::Expand(body));
+                }
+                Frame::PopInline => {
+                    self.scopes.pop();
+                    self.inline_depth = self.inline_depth.saturating_sub(1);
+                }
+                Frame::PushLiteral(v) => values.push(v),
+                Frame::BuildTuple(n) => {
+                    let at = values.len().checked_sub(n).ok_or_else(|| {
+                        LowerError::unsupported(
+                            "an `EXCEPT` index",
+                            "internal: missing index expressions",
+                            root_span,
+                        )
+                    })?;
+                    let parts: Vec<KeraRef> = values.split_off(at);
+                    values.push(Kera::Tuple(parts).rc());
+                }
+                Frame::PushInstanceCtx {
+                    module,
+                    subst_names,
+                    subst_ops,
+                    member_params,
+                } => {
+                    // Arguments were pushed last, so they come off first.
+                    let mut scope = HashMap::new();
+                    for (p, arity) in member_params.iter().rev() {
+                        if *arity > 0 {
+                            continue;
+                        }
+                        let Some(v) = values.pop() else {
+                            return Err(LowerError::unsupported(
+                                "an instance member application",
+                                "internal: missing argument",
+                                root_span,
+                            ));
+                        };
+                        scope.insert(p.clone(), Binding::Value(v));
+                    }
+                    let mut subst = HashMap::new();
+                    for n in subst_names.iter().rev() {
+                        let Some(v) = values.pop() else {
+                            return Err(LowerError::unsupported(
+                                "an `INSTANCE` substitution",
+                                "internal: missing replacement",
+                                root_span,
+                            ));
+                        };
+                        subst.insert(n.clone(), v);
+                    }
+                    // Every substituted name – `WITH` replacements and
+                    // implicit same-named symbols alike – arrives as a value
+                    // pushed by `push_instance_body`; the resolution rules
+                    // (enclosing instance, `.cfg` constant, definition,
+                    // declared symbol, hard error) live in
+                    // `resolve_implicit`, where the spans still point at the
+                    // instance rather than at a late name error.
+                    let ops: HashMap<String, Def<'a>> = subst_ops.into_iter().collect();
+                    self.ctx.push(Rc::new(InstanceCtx { module, subst, ops }));
+                    self.scopes.push(scope);
+                }
+                Frame::PopInstanceCtx => {
+                    self.ctx.pop();
+                    self.scopes.pop();
+                }
+                Frame::PopLetDefs(saved_defs, saved_insts) => {
+                    self.exit_let((saved_defs, saved_insts))
+                }
+                // `f[x \in S] == e` at a use site: it denotes a *value*, so
+                // it expands as `[x \in S |-> e]`.
+                //
+                // `f[x \in S, y \in T] == e` is a function of one variable
+                // ranging over `S \X T`, exactly as the expression form
+                // `[x \in S, y \in T |-> e]` already was – the two differ
+                // only in where they are written, and lowering them
+                // differently was the whole defect. Nesting binders instead
+                // would be a different function: one that returns a function.
+                Frame::PopRecursion(name) => {
+                    self.recursing.remove(&name);
+                }
+                Frame::ExpandFun(name, bounds, body) => {
+                    // Self-referential? Then the body must be lowered with the
+                    // name *free*, and the result is a `RecFun` rather than an
+                    // ordinary function constructor.
+                    let recursive = mentions_name(body, &name);
+                    if recursive {
+                        self.recursing.insert(name.clone());
+                        stack.push(Frame::PopRecursion(name.clone()));
+                    }
+                    let total: usize = bounds.iter().map(|b| b.patterns.len()).sum();
+                    let mut scope = HashMap::new();
+                    let var = if total == 1 {
+                        let mut first = None;
+                        for b in bounds {
+                            for p in &b.patterns {
+                                first = Some(self.bind_pattern(p, &mut scope));
+                            }
+                        }
+                        first
+                    } else if total == 0 {
+                        None
+                    } else {
+                        Some(self.bind_product(bounds, &mut scope))
+                    };
+                    let Some(var) = var else {
+                        return Err(LowerError::unsupported(
+                            "a function definition with no bound variable",
+                            "internal",
+                            root_span,
+                        ));
+                    };
+                    // The recursive name is a binder like any other, so it
+                    // gets a fresh one and the body sees the fresh name
+                    // through its scope: two recursive functions called
+                    // `f` in sibling `LET`s would otherwise lower with the
+                    // *same* binder, and inference – which keys free names
+                    // by name – would fuse two unrelated functions into
+                    // one variable. The binder-uniqueness check exists to
+                    // make that impossible to reintroduce.
+                    let rec_name = recursive.then(|| self.fresh_name(&name));
+                    if let Some(rn) = &rec_name {
+                        scope.insert(name.clone(), Binding::Value(Kera::Var(rn.clone()).rc()));
+                    }
+                    stack.push(Frame::BuildFun {
+                        var,
+                        domains: total,
+                        recursive: rec_name,
+                    });
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(body));
+                    stack.push(Frame::PushScope(scope));
+                    for b in bounds.iter().rev() {
+                        for _ in 0..b.patterns.len() {
+                            stack.push(Frame::Expand(&b.domain));
+                        }
+                    }
+                }
+                Frame::BuildFun {
+                    var,
+                    domains,
+                    recursive,
+                } => {
+                    let Some(body) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "a function definition",
+                            "internal: missing body",
+                            root_span,
+                        ));
+                    };
+                    let mut doms = Vec::with_capacity(domains);
+                    for _ in 0..domains {
+                        let Some(d) = values.pop() else {
+                            return Err(LowerError::unsupported(
+                                "a function definition",
+                                "internal: missing domain",
+                                root_span,
+                            ));
+                        };
+                        doms.push(d);
+                    }
+                    doms.reverse();
+                    let set = if doms.len() == 1 {
+                        doms.swap_remove(0)
+                    } else {
+                        Kera::Times(doms).rc()
+                    };
+                    values.push(match recursive {
+                        Some(name) => Kera::RecFun {
+                            name,
+                            var,
+                            set,
+                            body,
+                        }
+                        .rc(),
+                        None => Kera::FunDef { var, set, body }.rc(),
+                    });
+                }
+                Frame::BuildBagOfAll { acc, elem, out } => {
+                    let (Some(f_of_elem), Some(bag)) = (values.pop(), values.pop()) else {
+                        return Err(LowerError::unsupported(
+                            "`BagOfAll`",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    // `B[elem]`: the copies carried over for this element.
+                    let copies = Kera::FunApp(bag.clone(), Kera::Var(elem.clone()).rc()).rc();
+                    // `[out \\in {F(elem)} |-> B[elem]]`: the singleton bag.
+                    let single = Kera::FunDef {
+                        var: out,
+                        set: Kera::SetEnum(vec![f_of_elem]).rc(),
+                        body: copies,
+                    }
+                    .rc();
+                    // `acc (+) single`, through the same `\\oplus` desugaring
+                    // every bag addition takes, so encoders and the evaluator
+                    // see one shape.
+                    let step = self
+                        .bag_desugar("\\oplus", &[Kera::Var(acc.clone()).rc(), single])
+                        .ok_or_else(|| {
+                            LowerError::unsupported(
+                                "`BagOfAll`",
+                                "internal: bag addition has no lowering",
+                                root_span,
+                            )
+                        })?;
+                    values.push(
+                        Kera::Fold {
+                            over: FoldOver::Set,
+                            acc,
+                            elem,
+                            base: self.builtin_constant("EmptyBag").ok_or_else(|| {
+                                LowerError::unsupported(
+                                    "`BagOfAll`",
+                                    "internal: EmptyBag has no lowering",
+                                    root_span,
+                                )
+                            })?,
+                            collection: Kera::Domain(bag).rc(),
+                            body: step,
+                        }
+                        .rc(),
+                    );
+                }
+                Frame::BuildSelectSeq { acc, elem } => {
+                    let (Some(f_of_elem), Some(seq)) = (values.pop(), values.pop()) else {
+                        return Err(LowerError::unsupported(
+                            "`SelectSeq`",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    let keep = Kera::Ite(
+                        f_of_elem,
+                        Kera::Opaque(
+                            Name("Append".into()),
+                            vec![Kera::Var(acc.clone()).rc(), Kera::Var(elem.clone()).rc()],
+                        )
+                        .rc(),
+                        Kera::Var(acc.clone()).rc(),
+                    )
+                    .rc();
+                    values.push(
+                        Kera::Fold {
+                            over: FoldOver::SeqLeft,
+                            acc,
+                            elem,
+                            base: Kera::Tuple(Vec::new()).rc(),
+                            collection: seq,
+                            body: keep,
+                        }
+                        .rc(),
+                    );
+                }
+                Frame::BuildBuiltinOp { sym, span } => {
+                    let (Some(y), Some(x)) = (values.pop(), values.pop()) else {
+                        return Err(LowerError::unsupported(
+                            "a built-in operator argument",
+                            "internal: missing children",
+                            span,
+                        ));
+                    };
+                    let built = build_infix(sym, x, y, span, &mut self.fresh)?;
+                    values.push(built);
+                }
+                Frame::Kera(k) => values.push(k),
+                Frame::BuildFunAsSeq => {
+                    let (Some(len), Some(f)) = (values.pop(), values.pop()) else {
+                        return Err(LowerError::unsupported(
+                            "`FunAsSeq`",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    values.push(Kera::Opaque(Name("FunAsSeq".into()), vec![f, len]).rc());
+                }
+                Frame::BuildVariant { tag } => {
+                    let Some(value) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "`Variant`",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    values.push(Kera::Variant { tag, value }.rc());
+                }
+                Frame::BuildVariantTag => {
+                    let Some(v) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "`VariantTag`",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    values.push(Kera::VariantTag(v).rc());
+                }
+                Frame::BuildVariantGet { tag, has_else } => {
+                    let else_v = if has_else { values.pop() } else { None };
+                    let Some(v) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "`VariantGet*`",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    if has_else && else_v.is_none() {
+                        return Err(LowerError::unsupported(
+                            "`VariantGetOrElse`",
+                            "internal: missing the default",
+                            root_span,
+                        ));
+                    }
+                    values.push(
+                        Kera::VariantGet {
+                            tag,
+                            value: v,
+                            or_else: else_v,
+                        }
+                        .rc(),
+                    );
+                }
+                Frame::BuildVariantFilter { tag } => {
+                    let Some(set) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "`VariantFilter`",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    values.push(Kera::VariantFilter { tag, set }.rc());
+                }
+                Frame::BuildMkSeq { var, n } => {
+                    let Some(body) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "`MkSeq`",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    let lo = Kera::Int("1".into()).rc();
+                    let hi = Kera::Int(n.to_string()).rc();
+                    values.push(
+                        Kera::FunDef {
+                            var,
+                            set: Kera::Range(lo, hi).rc(),
+                            body,
+                        }
+                        .rc(),
+                    );
+                }
+                Frame::BuildFold { over, acc, elem } => {
+                    let (Some(body), Some(collection), Some(base)) =
+                        (values.pop(), values.pop(), values.pop())
+                    else {
+                        return Err(LowerError::unsupported(
+                            "a fold",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    values.push(
+                        Kera::Fold {
+                            over,
+                            acc,
+                            elem,
+                            base,
+                            collection,
+                            body,
+                        }
+                        .rc(),
+                    );
+                }
+                Frame::Build(e, n) => {
+                    let built = self.build(e, &mut values, n)?;
+                    values.push(built);
+                }
+                Frame::Expand(e) => self.expand(e, &mut stack, &mut values)?,
+            }
+        }
+
+        values.pop().ok_or_else(|| {
+            LowerError::unsupported(
+                "this expression",
+                "internal: lowering produced no value",
+                root_span,
+            )
+        })
+    }
+
+    /// Bind one bound group, producing the scope entries and the binder name.
+    ///
+    /// A plain pattern binds a fresh name directly. A tuple pattern binds one
+    /// fresh name and projects the components out of it, which is what keeps
+    /// every kernel binder single-variable.
+    pub(crate) fn bind_pattern(
+        &mut self,
+        pat: &Pattern,
+        scope: &mut HashMap<String, Binding<'a>>,
+    ) -> Name {
+        match pat {
+            Pattern::Name(id) => {
+                let fresh = self.fresh_name(&id.name);
+                scope.insert(id.name.clone(), Binding::Bound(fresh.clone()));
+                fresh
+            }
+            Pattern::Tuple(ids) => {
+                let fresh = self.fresh_name("tuple");
+                let tv = Kera::Var(fresh.clone()).rc();
+                for (i, id) in ids.iter().enumerate() {
+                    let idx = Kera::Int((i + 1).to_string()).rc();
+                    scope.insert(
+                        id.name.clone(),
+                        Binding::Value(Kera::FunApp(Rc::clone(&tv), idx).rc()),
+                    );
+                }
+                fresh
+            }
+        }
+    }
+
+    /// Push the frames for a chain of binders over `bounds`, ending in `body`.
+    ///
+    /// `make` turns (var, set, body) into the kernel node, so the same
+    /// machinery serves `\A`, `\E`, `{x \in S : p}`, `{e : x \in S}` and
+    /// `[x \in S |-> e]`.
+    pub(crate) fn expand_binder_chain(
+        &mut self,
+        expr: &'a Expr,
+        bounds: &'a [Bound],
+        body: &'a Expr,
+        stack: &mut Vec<Frame<'a>>,
+    ) {
+        // Children pushed, in evaluation order: every domain, then the body.
+        // `Build` rebuilds the chain from them.
+        let total: usize = bounds.iter().map(|b| b.patterns.len()).sum();
+        let mut scope = HashMap::new();
+        let mut names = Vec::with_capacity(total);
+        for b in bounds {
+            for p in &b.patterns {
+                names.push(self.bind_pattern(p, &mut scope));
+            }
+        }
+        self.binder_names.insert(expr.span.start.offset, names);
+
+        stack.push(Frame::Build(expr, total + 1));
+        stack.push(Frame::PopScope);
+        stack.push(Frame::Expand(body));
+        stack.push(Frame::PushScope(scope));
+        // Domains are outside the binder's scope.
+        for b in bounds.iter().rev() {
+            for _ in 0..b.patterns.len() {
+                stack.push(Frame::Expand(&b.domain));
+            }
+        }
+    }
+
+    /// Bind one fresh variable standing for a *tuple* of the `bounds`'
+    /// variables, with each original name bound to its projection, and return
+    /// that variable.
+    ///
+    /// Shared by every multi-variable binder, and shared on purpose: the
+    /// projection rule is a semantic decision (`x` is component `i` of the
+    /// bound tuple, counting across all the bounds, and a tuple pattern
+    /// projects again inside that), and two copies of it would be two
+    /// semantics to keep in agreement.
+    pub(crate) fn bind_product(
+        &mut self,
+        bounds: &'a [Bound],
+        scope: &mut HashMap<String, Binding<'a>>,
+    ) -> Name {
+        let tv = self.fresh_name("arg");
+        let tvar = Kera::Var(tv.clone()).rc();
+        let mut i = 0usize;
+        for b in bounds {
+            for p in &b.patterns {
+                i += 1;
+                let proj = Kera::FunApp(Rc::clone(&tvar), Kera::Int(i.to_string()).rc()).rc();
+                match p {
+                    Pattern::Name(id) => {
+                        scope.insert(id.name.clone(), Binding::Value(proj));
+                    }
+                    Pattern::Tuple(ids) => {
+                        for (j, id) in ids.iter().enumerate() {
+                            let inner =
+                                Kera::FunApp(Rc::clone(&proj), Kera::Int((j + 1).to_string()).rc())
+                                    .rc();
+                            scope.insert(id.name.clone(), Binding::Value(inner));
+                        }
+                    }
+                }
+            }
+        }
+        tv
+    }
+
+    /// Bind one fresh variable over the product of `bounds`, projecting the
+    /// components out of it.
+    ///
+    /// Shared by `[x \in S, y \in T |-> e]` and `{e : x \in S, y \in T}`:
+    /// both range over every *combination*, and both must end up with a single
+    /// kernel binder. Nesting binders instead is wrong for the set map – it
+    /// yields a set of sets – and wrong for the function, whose domain is the
+    /// product.
+    pub(crate) fn expand_product_binder(
+        &mut self,
+        e: &'a Expr,
+        bounds: &'a [Bound],
+        body: &'a Expr,
+        stack: &mut Vec<Frame<'a>>,
+    ) {
+        let total: usize = bounds.iter().map(|b| b.patterns.len()).sum();
+        let mut scope = HashMap::new();
+        let tv = self.bind_product(bounds, &mut scope);
+        self.binder_names.insert(e.span.start.offset, vec![tv]);
+        stack.push(Frame::Build(e, total + 1));
+        stack.push(Frame::PopScope);
+        stack.push(Frame::Expand(body));
+        stack.push(Frame::PushScope(scope));
+        for b in bounds.iter().rev() {
+            for _ in 0..b.patterns.len() {
+                stack.push(Frame::Expand(&b.domain));
+            }
+        }
+    }
+
+    /// Whether this application is one of Apalache's folds rather than a
+    /// definition that happens to share the name.
+    ///
+    /// The `Apa` prefix exists to reserve these names, so in practice the
+    /// answer is yes. What this guards is the one case where it is not – and
+    /// it cannot simply defer whenever a definition exists, because
+    /// `Apalache.tla` defines both names itself, `RECURSIVE`, and deferring
+    /// would defer to *that*. So a definition wins only when the application
+    /// does not look like a fold: its first argument is not a two-parameter
+    /// operator, and no reading of it as a fold was ever going to work.
+    pub(crate) fn folds_here(&self, name: &str, args: &'a [Expr]) -> bool {
+        if self.lookup(name).is_none() && !self.defs.contains_key(name) {
+            return true;
+        }
+        let Some(first) = args.first() else {
+            return false;
+        };
+        matches!(
+            self.as_operator(first),
+            Some(Binding::Op { params, .. }) if params.len() == 2
+        )
+    }
+
+    /// Lower `ApaFoldSet(Op, base, S)` / `ApaFoldSeqLeft(Op, base, seq)`.
+    ///
+    /// The operator's body is lowered **once**, with its two parameters left
+    /// free and renamed to fresh names; [`Kera::Fold`] records which names
+    /// they are, and whoever consumes the fold binds them. Lowering it once is
+    /// the point: a set's members are not known here, so there is nothing to
+    /// unroll against, and the encoder is where the candidate list lives.
+    ///
+    /// The parameters are renamed rather than kept because the body is lowered
+    /// into a term that may sit inside an enclosing binder. Every binder
+    /// lowering introduces is unique, and a fold's parameters have to join that
+    /// discipline: otherwise a fold under `\E p \in S` whose operator also
+    /// calls a parameter `p` would capture it.
+    pub(crate) fn expand_fold(
+        &mut self,
+        e: &'a Expr,
+        over: FoldOver,
+        args: &'a [Expr],
+        span: Span,
+        stack: &mut Vec<Frame<'a>>,
+    ) -> Result<()> {
+        self.expand_fold_with(e, over, args, false, span, stack)
+    }
+
+    /// The fold expansion proper, with the community modules' argument
+    /// order available: their folds (`FoldSet`, `FoldSeq`, …) accumulate in
+    /// the operator's **right** parameter – `op(element, accumulator)` –
+    /// where `ApaFoldSet`/`ApaFoldSeqLeft` accumulate in the left, so the
+    /// rewire binds the parameters the other way around rather than
+    /// synthesizing a swapped operator.
+    pub(crate) fn expand_fold_with(
+        &mut self,
+        e: &'a Expr,
+        over: FoldOver,
+        args: &'a [Expr],
+        swapped: bool,
+        span: Span,
+        stack: &mut Vec<Frame<'a>>,
+    ) -> Result<()> {
+        let [op, base, collection] = args else {
+            return Err(LowerError::unsupported(
+                "a fold",
+                "internal: a fold takes three arguments",
+                span,
+            ));
+        };
+        let Some(Binding::Op { params, body }) = self.as_operator(op) else {
+            return Err(LowerError::unsupported(
+                "this fold",
+                "its first argument must be an operator: pass a defined \
+                 two-parameter operator or a `LAMBDA`",
+                op.span,
+            ));
+        };
+        if params.len() != 2 {
+            return Err(LowerError::new(
+                LowerErrorKind::Arity {
+                    name: "the folding operator".into(),
+                    expected: 2,
+                    found: params.len(),
+                },
+                op.span,
+            ));
+        }
+        if params.iter().any(|(_, arity)| *arity > 0) {
+            return Err(LowerError::unsupported(
+                "this fold",
+                "its operator takes an operator of its own, which the kernel \
+                 has no way to carry",
+                op.span,
+            ));
+        }
+        let acc = self.fresh_name(&params[0].0);
+        let elem = self.fresh_name(&params[1].0);
+        let mut scope = HashMap::new();
+        if swapped {
+            scope.insert(
+                params[0].0.clone(),
+                Binding::Value(Kera::Var(elem.clone()).rc()),
+            );
+            scope.insert(
+                params[1].0.clone(),
+                Binding::Value(Kera::Var(acc.clone()).rc()),
+            );
+        } else {
+            scope.insert(
+                params[0].0.clone(),
+                Binding::Value(Kera::Var(acc.clone()).rc()),
+            );
+            scope.insert(
+                params[1].0.clone(),
+                Binding::Value(Kera::Var(elem.clone()).rc()),
+            );
+        }
+        self.binder_names
+            .insert(e.span.start.offset, vec![acc.clone(), elem.clone()]);
+        stack.push(Frame::BuildFold { over, acc, elem });
+        stack.push(Frame::PopScope);
+        stack.push(Frame::Expand(body));
+        stack.push(Frame::PushScope(scope));
+        stack.push(Frame::Expand(collection));
+        stack.push(Frame::Expand(base));
+        Ok(())
+    }
+
+    /// Make a `LET`'s definitions visible for the body that follows –
+    /// operators, functions and named instances, each shadowing what it
+    /// shadows – and return what [`Self::exit_let`] restores afterwards.
+    pub(crate) fn enter_let(
+        &mut self,
+        defs: &'a [nixie_tla_syntax::ast::Unit],
+    ) -> Result<LetScope<'a>> {
+        let mut saved: Vec<(String, Option<Def<'a>>)> = Vec::new();
+        let mut saved_insts: Vec<(String, Option<Instantiation<'a>>)> = Vec::new();
+        for d in defs {
+            match &d.kind {
+                UnitKind::OpDef {
+                    name, params, body, ..
+                } => {
+                    let def = Def {
+                        params: params
+                            .iter()
+                            .map(|p| (p.name.name.clone(), p.arity))
+                            .collect(),
+                        body,
+                        cacheable: false,
+                    };
+                    saved.push((name.name.clone(), self.defs.insert(name.name.clone(), def)));
+                }
+                UnitKind::FnDef {
+                    name, bounds, body, ..
+                } => {
+                    self.funs
+                        .insert(name.name.clone(), (bounds.as_slice(), body));
+                    saved.push((name.name.clone(), None));
+                }
+                // `LET M == INSTANCE A [WITH …] IN …`: the instance is
+                // scoped exactly like the definitions around it –
+                // visible in the `IN` body, restored afterwards, and
+                // shadowing a module-level instance of the same name
+                // for that extent. test59.tla's `Next` is the case.
+                UnitKind::ModuleDef {
+                    name,
+                    params,
+                    instance,
+                    ..
+                } => {
+                    let Some(target) = self.modules.get(&instance.module.name).copied() else {
+                        return Err(LowerError::unsupported(
+                            &format!("`{}`!…", name.name),
+                            &format!(
+                                "the instantiated module `{}` was not found on the \
+                                     search path",
+                                instance.module.name
+                            ),
+                            d.span,
+                        ));
+                    };
+                    let inst = Instantiation {
+                        module: target,
+                        // The declaring scope is the module the walk
+                        // is inside (or an instance member of it);
+                        // recorded at use time, not here, because at
+                        // this point only the frames know.
+                        source: None,
+                        with: instance
+                            .substitutions
+                            .iter()
+                            .map(|(n, e)| (n.name.clone(), e))
+                            .collect(),
+                        params: params.iter().map(|p| p.name.name.clone()).collect(),
+                        builtin: false,
+                    };
+                    saved_insts.push((
+                        name.name.clone(),
+                        self.instances.insert(name.name.clone(), inst),
+                    ));
+                }
+                // A bare `INSTANCE M` unit cannot appear inside a
+                // `LET` (its grammar is `name == INSTANCE …`), and the
+                // parser cannot produce it there. If that ever
+                // changes, refusing is the honest outcome – dropping
+                // it silently would surface much later as a
+                // name-resolution error pointing at the use.
+                UnitKind::Instance { .. } => {
+                    return Err(LowerError::unsupported(
+                        "an `INSTANCE` inside `LET`",
+                        "a `LET`-scoped instance must be named, `M == INSTANCE …`",
+                        d.span,
+                    ));
+                }
+                UnitKind::Recursive(_) => {
+                    return Err(LowerError::unsupported(
+                        "`RECURSIVE` inside `LET`",
+                        "a recursive operator has no finite unfolding; rewrite it as a \
+                             fold over a finite set, or a function `[x \\in S |-> …]`",
+                        d.span,
+                    ));
+                }
+                UnitKind::ConstantDecl(_)
+                | UnitKind::VariableDecl(_)
+                | UnitKind::Extends(_)
+                | UnitKind::Assume { .. }
+                | UnitKind::Theorem { .. }
+                | UnitKind::ProofDirective(_)
+                | UnitKind::Separator
+                | UnitKind::Submodule(_) => {}
+            }
+        }
+        Ok((saved, saved_insts))
+    }
+
+    /// Restore the bindings a `LET`'s definitions shadowed, in the same order.
+    pub(crate) fn exit_let(&mut self, (saved_defs, saved_insts): LetScope<'a>) {
+        for (name, prev) in saved_defs {
+            match prev {
+                Some(d) => {
+                    self.defs.insert(name, d);
+                }
+                None => {
+                    self.defs.remove(&name);
+                    self.funs.remove(&name);
+                }
+            }
+        }
+        for (name, prev) in saved_insts {
+            match prev {
+                Some(i) => {
+                    self.instances.insert(name, i);
+                }
+                None => {
+                    self.instances.remove(&name);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn expand(
+        &mut self,
+        e: &'a Expr,
+        stack: &mut Vec<Frame<'a>>,
+        values: &mut Vec<KeraRef>,
+    ) -> Result<()> {
+        let span = e.span;
+        match &e.kind {
+            ExprKind::Int { base, digits } => {
+                let Some(dec) = digits_to_decimal(*base, digits) else {
+                    return Err(LowerError::unsupported(
+                        "this numeral",
+                        "its digits are not valid in the base it was written in",
+                        span,
+                    ));
+                };
+                values.push(Kera::Int(dec).rc());
+            }
+            ExprKind::Str(s) => values.push(Kera::Str(s.clone()).rc()),
+            ExprKind::Real(_) => {
+                return Err(LowerError::unsupported(
+                    "a real literal",
+                    "the kernel has no real numbers; use integers, or `Reals` arithmetic \
+                     once it is encoded",
+                    span,
+                ));
+            }
+            ExprKind::At => match self.lookup("@") {
+                Some(Binding::Value(v)) => values.push(v),
+                _ => {
+                    return Err(LowerError::unsupported(
+                        "`@`",
+                        "it may only appear inside an `EXCEPT` update",
+                        span,
+                    ));
+                }
+            },
+            ExprKind::Name(q) => {
+                // `A!op` through an `INSTANCE` of a built-in module: the
+                // built-in `op`, resolved as the bare name below.
+                let through_builtin = q.is_qualified()
+                    && q.path
+                        .first()
+                        .is_some_and(|i| self.is_builtin_instance(&i.name));
+                if q.is_qualified() && !through_builtin {
+                    let names: Vec<&str> = q.path.iter().map(|i| i.name.as_str()).collect();
+                    let (Some(inst), Some(member)) = (names.first(), names.get(1)) else {
+                        return Err(LowerError::unsupported(
+                            "an instance-qualified name",
+                            "internal: malformed path",
+                            span,
+                        ));
+                    };
+                    if names.len() > 2 {
+                        return Err(LowerError::unsupported(
+                            &format!("`{}`", names.join("!")),
+                            "chained instance qualifiers are not resolved yet",
+                            span,
+                        ));
+                    }
+                    return self.push_instance_member(inst, member, &[], span, stack);
+                }
+                let Some(id) = q.base() else {
+                    return Err(LowerError::unsupported("an empty name", "internal", span));
+                };
+                // Inside an instance, a bare name means the instantiated
+                // module's symbol under that instance's substitution -- never
+                // the instantiating module's same-named symbol.
+                if self.lookup(&id.name).is_none()
+                    && let Some(res) = self.ctx_resolve(&id.name)
+                {
+                    match res {
+                        CtxResolution::Value(v) => values.push(v),
+                        CtxResolution::Def(def) if def.params.is_empty() => {
+                            stack.push(Frame::Inline {
+                                name: id.name.clone(),
+                                params: Vec::new(),
+                                body: def.body,
+                                span,
+                                cache_as: None,
+                            });
+                        }
+                        CtxResolution::Def(def) => {
+                            return Err(LowerError::new(
+                                LowerErrorKind::Arity {
+                                    name: id.name.clone(),
+                                    expected: def.params.len(),
+                                    found: 0,
+                                },
+                                span,
+                            ));
+                        }
+                    }
+                    return Ok(());
+                }
+                match self.lookup(&id.name) {
+                    Some(Binding::Value(v)) => values.push(v),
+                    Some(Binding::Bound(n)) => values.push(Kera::Var(n).rc()),
+                    // An operator parameter has no value of its own; only an
+                    // application of it does.
+                    Some(Binding::Op { params, .. }) => {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: id.name.clone(),
+                                expected: params.len(),
+                                found: 0,
+                            },
+                            span,
+                        ));
+                    }
+                    Some(Binding::BuiltinOp(_)) => {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: id.name.clone(),
+                                expected: 2,
+                                found: 0,
+                            },
+                            span,
+                        ));
+                    }
+                    // A value the TLC configuration pinned (`CONSTANT N = 3`).
+                    // Substituted here rather than asserted as `N = 3`
+                    // downstream, because that is what the configuration
+                    // *means* – TLC replaces the constant – and because an
+                    // equation the solver knows does not help the encoder:
+                    // `1..N` needs a literal bound to have a candidate list at
+                    // all, and an assumption arrives far too late for that.
+                    None if self.constants.contains_key(&id.name) => {
+                        if let Some(v) = self.constants.get(&id.name) {
+                            values.push(Rc::clone(v));
+                        }
+                    }
+                    None => match self.defs.get(&id.name).cloned() {
+                        Some(def) if def.params.is_empty() => {
+                            // Only a module-level definition may be shared,
+                            // and only outside an instance, where the
+                            // substitution would change what the body means.
+                            let shareable = def.cacheable && self.ctx.is_empty();
+                            if shareable && let Some(v) = self.cache.get(&id.name) {
+                                values.push(Rc::clone(v));
+                                return Ok(());
+                            }
+                            stack.push(Frame::Inline {
+                                name: id.name.clone(),
+                                params: Vec::new(),
+                                body: def.body,
+                                span,
+                                cache_as: shareable.then(|| id.name.clone()),
+                            });
+                        }
+                        // An operator named but not applied: it is being
+                        // passed to something whose signature we do not know
+                        // (an unresolved standard-module operator such as
+                        // `ApaFoldSet`). Recorded as a zero-argument opaque
+                        // reference so the operator's identity survives; the
+                        // encoder must recognise it or decline.
+                        Some(_) => {
+                            values.push(Kera::Opaque(Name(id.name.clone()), Vec::new()).rc())
+                        }
+                        None => match self.funs.get(&id.name).cloned() {
+                            // A reference from *inside* the definition is the
+                            // recursion itself: kept as a free name, which
+                            // `Kera::RecFun` binds.
+                            Some(_) if self.recursing.contains(&id.name) => {
+                                values.push(Kera::Var(Name(id.name.clone())).rc());
+                            }
+                            Some((bounds, body)) => {
+                                stack.push(Frame::ExpandFun(id.name.clone(), bounds, body));
+                            }
+                            None if self.builtin_constant_probe(&id.name) => {
+                                if let Some(v) = self.builtin_constant(&id.name) {
+                                    values.push(v);
+                                }
+                            }
+                            None => {
+                                // An unnamed `INSTANCE M WITH …` makes M's
+                                // members visible without a prefix.
+                                let open = self.open_instances.iter().find(|i| {
+                                    self.module_defs
+                                        .get(&i.module.name.name)
+                                        .is_some_and(|d| d.contains_key(&id.name))
+                                });
+                                match open.cloned() {
+                                    Some(inst) => {
+                                        self.push_instance_body(&inst, &id.name, &[], span, stack)?;
+                                    }
+                                    None => values.push(Kera::Var(Name(id.name.clone())).rc()),
+                                }
+                            }
+                        },
+                    },
+                }
+            }
+            ExprKind::Apply { head, args } => {
+                // `A!op(args)` through an `INSTANCE` of a built-in module is
+                // the built-in `op(args)`: no module to look through, so the
+                // name's last part resolves as a bare one would.
+                let through_builtin = head
+                    .path
+                    .first()
+                    .is_some_and(|q| self.is_builtin_instance(&q.name));
+                if head.is_qualified() && !through_builtin {
+                    let names: Vec<&str> = head.path.iter().map(|i| i.name.as_str()).collect();
+                    let (Some(inst), Some(member)) = (names.first(), names.get(1)) else {
+                        return Err(LowerError::unsupported(
+                            "an instance-qualified application",
+                            "internal: malformed path",
+                            span,
+                        ));
+                    };
+                    if names.len() > 2 {
+                        return Err(LowerError::unsupported(
+                            &format!("`{}`", names.join("!")),
+                            "chained instance qualifiers are not resolved yet",
+                            span,
+                        ));
+                    }
+                    let arg_refs: Vec<&'a Expr> = args.iter().collect();
+                    return self.push_instance_member(inst, member, &arg_refs, span, stack);
+                }
+                let Some(id) = head.base() else {
+                    return Err(LowerError::unsupported("an empty name", "internal", span));
+                };
+                // Apalache's folds take an *operator* as their first argument,
+                // and they are intercepted here rather than resolved. Two
+                // reasons, both load-bearing:
+                //
+                // * `Apalache.tla` defines them `RECURSIVE`, peeling one
+                //   `CHOOSE __x \in __S` at a time. Inlining that reaches the
+                //   depth limit, so the specification does not lower at all
+                //   wherever that module is on the search path.
+                // * Unresolved, the operator argument lowered to a bare
+                //   `Opaque(name, [])`: the *identity* survived and the body
+                //   did not, so nothing downstream could apply it.
+                //
+                // A local `LET` or a parameter of the same name still wins, so
+                // a specification that defines its own `ApaFoldSet` keeps it.
+                if !head.is_qualified()
+                    && let Some(over) = fold_kind(&id.name, args.len())
+                    && self.folds_here(&id.name, args)
+                {
+                    return self.expand_fold(e, over, args, span, stack);
+                }
+                // `BagOfAll(F, B)`, through Apalache's own rewire
+                // (`__rewire_bags_in_apalache.tla`): a fold over `DOMAIN B`
+                // adding `[y \\in {F(e)} |-> B[e]]` to the accumulator. A
+                // local definition of the same name still wins, exactly as
+                // for the folds.
+                // `SelectSeq(seq, F(_))` – Apalache's rewire to a left fold
+                // that appends the elements `F` accepts. A local definition
+                // of the same name still wins, exactly as for the folds.
+                if !head.is_qualified()
+                    && id.name == "SelectSeq"
+                    && args.len() == 2
+                    && self.lookup("SelectSeq").is_none()
+                    && !self.defs.contains_key("SelectSeq")
+                {
+                    let [seq, test] = args.as_slice() else {
+                        return Err(LowerError::unsupported(
+                            "`SelectSeq`",
+                            "internal: wrong argument count",
+                            span,
+                        ));
+                    };
+                    let Some(Binding::Op { params, body }) = self.as_operator(test) else {
+                        return Err(LowerError::unsupported(
+                            "`SelectSeq`",
+                            "its second argument must be an operator: pass a defined \
+                             operator name or a `LAMBDA`",
+                            test.span,
+                        ));
+                    };
+                    if params.len() != 1 {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: "SelectSeq's operator".into(),
+                                expected: 1,
+                                found: params.len(),
+                            },
+                            test.span,
+                        ));
+                    }
+                    let acc = self.fresh_name("sel_acc");
+                    let elem = self.fresh_name("sel_e");
+                    let mut tscope = HashMap::new();
+                    tscope.insert(
+                        params[0].0.clone(),
+                        Binding::Value(Kera::Var(elem.clone()).rc()),
+                    );
+                    stack.push(Frame::BuildSelectSeq { acc, elem });
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(body));
+                    stack.push(Frame::PushScope(tscope));
+                    stack.push(Frame::Expand(seq));
+                    return Ok(());
+                }
+                // `Repeat(F, N, x)`: N-fold application of F, with the step
+                // index – Apalache's `RepeatRule` – as ONE ordered fold over
+                // the literal sequence `<<1..N>>`, **literal N in 0..=64
+                // only** (a symbolic count has no finite unfolding, and
+                // Apalache errors on non-constant counts too). A sequence
+                // fold, not a set fold: F need not be commutative, and the
+                // order `Repeat` defines is the step order.
+                if !head.is_qualified()
+                    && id.name == "Repeat"
+                    && args.len() == 3
+                    && self.lookup("Repeat").is_none()
+                    && !self.defs.contains_key("Repeat")
+                {
+                    let [op, count, start] = args.as_slice() else {
+                        return Err(LowerError::unsupported(
+                            "`Repeat`",
+                            "internal: wrong argument count",
+                            span,
+                        ));
+                    };
+                    let Some(Binding::Op { params, body }) = self.as_operator(op) else {
+                        return Err(LowerError::unsupported(
+                            "`Repeat`",
+                            "its first argument must be an operator: pass a defined \
+                             operator name or a `LAMBDA`",
+                            op.span,
+                        ));
+                    };
+                    if params.len() != 2 {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: "Repeat's operator".into(),
+                                expected: 2,
+                                found: params.len(),
+                            },
+                            op.span,
+                        ));
+                    }
+                    let Some(n_big) = self.ground_int_expr(count) else {
+                        return Err(LowerError::unsupported(
+                            "`Repeat`",
+                            "its count must be a literal (a symbolic count has no finite \
+                             unfolding, and Apalache errors on it too)",
+                            count.span,
+                        ));
+                    };
+                    let Some(n) = self.int_of(&n_big) else {
+                        return Err(LowerError::unsupported(
+                            "`Repeat`",
+                            "a count outside the unfolding budget",
+                            count.span,
+                        ));
+                    };
+                    if !(0..=64).contains(&n) {
+                        return Err(LowerError::unsupported(
+                            "`Repeat`",
+                            "a count outside 0..=64 (the unfolding budget)",
+                            count.span,
+                        ));
+                    }
+                    let acc = self.fresh_name("rep_acc");
+                    let elem = self.fresh_name("rep_i");
+                    let items: Vec<KeraRef> =
+                        (1..=n).map(|k| Kera::Int(k.to_string()).rc()).collect();
+                    let mut scope = HashMap::new();
+                    scope.insert(
+                        params[0].0.clone(),
+                        Binding::Value(Kera::Var(acc.clone()).rc()),
+                    );
+                    scope.insert(
+                        params[1].0.clone(),
+                        Binding::Value(Kera::Var(elem.clone()).rc()),
+                    );
+                    self.binder_names
+                        .insert(e.span.start.offset, vec![acc.clone(), elem.clone()]);
+                    stack.push(Frame::BuildFold {
+                        over: FoldOver::SeqLeft,
+                        acc,
+                        elem,
+                    });
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(body));
+                    stack.push(Frame::PushScope(scope));
+                    stack.push(Frame::Kera(Kera::Tuple(items).rc()));
+                    stack.push(Frame::Expand(start));
+                    return Ok(());
+                }
+                // `MkSeq(N, F)`: `[i \\in 1..N |-> F(i)]`, literal N only,
+                // the operator intercepted here so `as_operator` can bind it
+                // while it is still an `Expr`.
+                if !head.is_qualified()
+                    && id.name == "MkSeq"
+                    && args.len() == 2
+                    && self.lookup("MkSeq").is_none()
+                    && !self.defs.contains_key("MkSeq")
+                {
+                    let [count, op] = args.as_slice() else {
+                        return Err(LowerError::unsupported(
+                            "`MkSeq`",
+                            "internal: wrong argument count",
+                            span,
+                        ));
+                    };
+                    let Some(Binding::Op { params, body }) = self.as_operator(op) else {
+                        return Err(LowerError::unsupported(
+                            "`MkSeq`",
+                            "its second argument must be an operator: pass a defined \
+                             operator name or a `LAMBDA`",
+                            op.span,
+                        ));
+                    };
+                    if params.len() != 1 {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: "MkSeq's operator".into(),
+                                expected: 1,
+                                found: params.len(),
+                            },
+                            op.span,
+                        ));
+                    }
+                    let Some(n_big) = self.ground_int_expr(count) else {
+                        return Err(LowerError::unsupported(
+                            "`MkSeq`",
+                            "its length must be a literal (a symbolic length has no enumerable \
+                             domain)",
+                            count.span,
+                        ));
+                    };
+                    let Some(n) = self.int_of(&n_big) else {
+                        return Err(LowerError::unsupported(
+                            "`MkSeq`",
+                            "a length outside the budget",
+                            count.span,
+                        ));
+                    };
+                    if !(0..=4096).contains(&n) {
+                        return Err(LowerError::unsupported(
+                            "`MkSeq`",
+                            "a length outside 0..=4096 (the budget)",
+                            count.span,
+                        ));
+                    }
+                    let var = self.fresh_name("apa_i");
+                    let mut scope = HashMap::new();
+                    scope.insert(
+                        params[0].0.clone(),
+                        Binding::Value(Kera::Var(var.clone()).rc()),
+                    );
+                    stack.push(Frame::BuildMkSeq { var, n });
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(body));
+                    stack.push(Frame::PushScope(scope));
+                    return Ok(());
+                }
+                // The `Variants` module's operators (issue #17), intercepted
+                // where the application **looks like** the typed operator:
+                // a string-literal tag and the matching arity. The module's
+                // own untyped definitions still win otherwise – a local
+                // definition of the same name that does not look like the
+                // builtin keeps its meaning, the same rule `folds_here`
+                // applies.
+                if !head.is_qualified()
+                    && let Some(vk) = variant_kind(&id.name, args)
+                {
+                    match vk {
+                        VariantCall::Variant => {
+                            let [tag, value] = args.as_slice() else {
+                                return Err(LowerError::unsupported(
+                                    "`Variant`",
+                                    "internal: wrong argument count",
+                                    span,
+                                ));
+                            };
+                            let Some(tag_lit) = self.ground_str_expr(tag) else {
+                                return Err(LowerError::unsupported(
+                                    "`Variant`",
+                                    "its tag must be a string literal – a computed tag names \\
+                                     no constructor",
+                                    tag.span,
+                                ));
+                            };
+                            stack.push(Frame::BuildVariant { tag: tag_lit });
+                            stack.push(Frame::Expand(value));
+                            return Ok(());
+                        }
+                        VariantCall::Tag => {
+                            let [v] = args.as_slice() else {
+                                return Err(LowerError::unsupported(
+                                    "`VariantTag`",
+                                    "internal: wrong argument count",
+                                    span,
+                                ));
+                            };
+                            stack.push(Frame::BuildVariantTag);
+                            stack.push(Frame::Expand(v));
+                            return Ok(());
+                        }
+                        VariantCall::GetUnsafe | VariantCall::GetOrElse => {
+                            let get_else = matches!(vk, VariantCall::GetOrElse);
+                            let (tag, v, default) = match args.as_slice() {
+                                [tag, v] => (tag, v, None),
+                                [tag, v, d] => (tag, v, Some(d)),
+                                _ => {
+                                    return Err(LowerError::unsupported(
+                                        "`VariantGet*`",
+                                        "internal: wrong argument count",
+                                        span,
+                                    ));
+                                }
+                            };
+                            let Some(tag_lit) = self.ground_str_expr(tag) else {
+                                return Err(LowerError::unsupported(
+                                    "`VariantGet*`",
+                                    "its tag must be a string literal",
+                                    tag.span,
+                                ));
+                            };
+                            stack.push(Frame::BuildVariantGet {
+                                tag: tag_lit,
+                                has_else: get_else,
+                            });
+                            if let Some(d) = default {
+                                stack.push(Frame::Expand(d));
+                            }
+                            stack.push(Frame::Expand(v));
+                            return Ok(());
+                        }
+                        VariantCall::Filter => {
+                            let [tag, set] = args.as_slice() else {
+                                return Err(LowerError::unsupported(
+                                    "`VariantFilter`",
+                                    "internal: wrong argument count",
+                                    span,
+                                ));
+                            };
+                            let Some(tag_lit) = self.ground_str_expr(tag) else {
+                                return Err(LowerError::unsupported(
+                                    "`VariantFilter`",
+                                    "its tag must be a string literal",
+                                    tag.span,
+                                ));
+                            };
+                            stack.push(Frame::BuildVariantFilter { tag: tag_lit });
+                            stack.push(Frame::Expand(set));
+                            return Ok(());
+                        }
+                    }
+                }
+                // `FunAsSeq(f, len[, capacity])` – Apalache's cast of a
+                // function's `1..len` prefix to a sequence. Lowered as one
+                // kernel operator the encoder builds exactly (a window over
+                // the function's own array), so `len` may be symbolic. The
+                // capacity is a hint Apalache's encoding needs and this one
+                // does not – the window's length already makes reads past
+                // `len` dead – so it is accepted and inert here, never
+                // silently reinterpreted.
+                if !head.is_qualified()
+                    && id.name == "FunAsSeq"
+                    && (args.len() == 2 || args.len() == 3)
+                    && self.lookup("FunAsSeq").is_none()
+                    && !self.defs.contains_key("FunAsSeq")
+                {
+                    let (f, len): (&'a Expr, &'a Expr) = match args.as_slice() {
+                        [f, len, _cap] => (f, len),
+                        [f, len] => (f, len),
+                        _ => {
+                            return Err(LowerError::unsupported(
+                                "`FunAsSeq`",
+                                "internal: wrong argument count",
+                                span,
+                            ));
+                        }
+                    };
+                    stack.push(Frame::BuildFunAsSeq);
+                    stack.push(Frame::Expand(len));
+                    stack.push(Frame::Expand(f));
+                    return Ok(());
+                }
+                // The community modules' folds, rewired exactly as
+                // Apalache's `__rewire_*` modules rewire them:
+                //
+                // * `FoldSet(op, base, S)` (FiniteSetsExt) and
+                //   `FoldSeq(op, base, seq)` (SequencesExt) accumulate in
+                //   the operator's **right** parameter – `op(x, acc)` – so
+                //   they are the kernel folds with the parameters bound the
+                //   other way around.
+                // * `FoldFunction(op, base, f)` / `FoldFunctionOnSet(op,
+                //   base, f, I)` (Functions) fold over the *values* `f[x]`
+                //   for `x \in I` (`DOMAIN f` for the former).
+                //
+                // A local definition of the same name still wins when the
+                // application does not look like the fold – the same rule
+                // `folds_here` applies to `ApaFoldSet`.
+                if !head.is_qualified()
+                    && matches!(
+                        (id.name.as_str(), args.len()),
+                        ("FoldSet", 3)
+                            | ("FoldSeq", 3)
+                            | ("FoldFunction", 3)
+                            | ("FoldFunctionOnSet", 4)
+                    )
+                    && self.folds_here(&id.name, args)
+                {
+                    match (id.name.as_str(), args.len()) {
+                        ("FoldSet", 3) => {
+                            self.expand_fold_with(e, FoldOver::Set, args, true, span, stack)?;
+                            return Ok(());
+                        }
+                        ("FoldSeq", 3) => {
+                            self.expand_fold_with(e, FoldOver::SeqLeft, args, true, span, stack)?;
+                            return Ok(());
+                        }
+                        ("FoldFunction", 3) => {
+                            let [op, base, fun] = args.as_slice() else {
+                                return Err(LowerError::unsupported(
+                                    "`FoldFunction`",
+                                    "internal: wrong argument count",
+                                    span,
+                                ));
+                            };
+                            self.expand_mapped_fold(e, op, base, fun, None, stack)?;
+                            return Ok(());
+                        }
+                        ("FoldFunctionOnSet", 4) => {
+                            let [op, base, fun, indices] = args.as_slice() else {
+                                return Err(LowerError::unsupported(
+                                    "`FoldFunctionOnSet`",
+                                    "internal: wrong argument count",
+                                    span,
+                                ));
+                            };
+                            self.expand_mapped_fold(e, op, base, fun, Some(indices), stack)?;
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
+                }
+                if !head.is_qualified()
+                    && id.name == "BagOfAll"
+                    && args.len() == 2
+                    && self.lookup("BagOfAll").is_none()
+                    && !self.defs.contains_key("BagOfAll")
+                {
+                    let [f, bag] = args.as_slice() else {
+                        return Err(LowerError::unsupported(
+                            "`BagOfAll`",
+                            "internal: wrong argument count",
+                            span,
+                        ));
+                    };
+                    let Some(Binding::Op { params, body }) = self.as_operator(f) else {
+                        return Err(LowerError::unsupported(
+                            "`BagOfAll`",
+                            "its first argument must be an operator: pass a defined                              operator name or a `LAMBDA`",
+                            f.span,
+                        ));
+                    };
+                    if params.len() != 1 {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: "BagOfAll's operator".into(),
+                                expected: 1,
+                                found: params.len(),
+                            },
+                            f.span,
+                        ));
+                    }
+                    let acc = self.fresh_name("bag_acc");
+                    let elem = self.fresh_name("bag_e");
+                    let out = self.fresh_name("bag_out");
+                    // `F(elem)`: F's body lowered once, its parameter bound to
+                    // the fold's element name.
+                    let mut fscope = HashMap::new();
+                    fscope.insert(
+                        params[0].0.clone(),
+                        Binding::Value(Kera::Var(elem.clone()).rc()),
+                    );
+                    stack.push(Frame::BuildBagOfAll { acc, elem, out });
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(body));
+                    stack.push(Frame::PushScope(fscope));
+                    stack.push(Frame::Expand(bag));
+                    return Ok(());
+                }
+                // A parameter bound to a value cannot be applied: higher-order
+                // parameters are inlined as values, and applying one needs the
+                // operator itself, not its level.
+                // Inside an instance, an application resolves against the
+                // instantiated module first.
+                if self.lookup(&id.name).is_none()
+                    && let Some(CtxResolution::Def(def)) = self.ctx_resolve(&id.name)
+                    && def.params.len() == args.len()
+                {
+                    stack.push(Frame::Inline {
+                        name: id.name.clone(),
+                        params: def.params.clone(),
+                        body: def.body,
+                        span,
+                        cache_as: None,
+                    });
+                    for a in args.iter().rev() {
+                        stack.push(Frame::Expand(a));
+                    }
+                    return Ok(());
+                }
+                // A parameter bound to a built-in symbol applies directly:
+                // `Op(a, b)` with `Op` = `+` is the infix `+`, exactly.
+                if let Some(Binding::BuiltinOp(sym)) = self.lookup(&id.name) {
+                    let [x, y] = args.as_slice() else {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: format!("the operator `{sym}`"),
+                                expected: 2,
+                                found: args.len(),
+                            },
+                            span,
+                        ));
+                    };
+                    stack.push(Frame::BuildBuiltinOp { sym, span });
+                    stack.push(Frame::Expand(y));
+                    stack.push(Frame::Expand(x));
+                    return Ok(());
+                }
+                // An operator *parameter* shadows a global definition.
+                let bound_op = match self.lookup(&id.name) {
+                    Some(Binding::Op { params, body }) => Some(Def {
+                        params,
+                        body,
+                        cacheable: false,
+                    }),
+                    _ => None,
+                };
+                let resolved = bound_op.or_else(|| self.defs.get(&id.name).cloned());
+                match resolved {
+                    Some(def) if def.params.len() == args.len() => {
+                        let mut ops: Vec<(String, Binding<'a>)> = Vec::new();
+                        let mut value_args: Vec<&'a Expr> = Vec::new();
+                        for ((pname, arity), arg) in def.params.iter().zip(args.iter()) {
+                            if *arity == 0 {
+                                value_args.push(arg);
+                                continue;
+                            }
+                            let Some(b) = self.as_operator(arg) else {
+                                return Err(LowerError::unsupported(
+                                    "this higher-order argument",
+                                    "a parameter declared as `F(_)` takes an operator: pass a \
+                                     defined operator name or a `LAMBDA`",
+                                    arg.span,
+                                ));
+                            };
+                            ops.push((pname.clone(), b));
+                        }
+                        if !ops.is_empty() {
+                            self.pending_ops.insert(span.start.offset, ops);
+                        }
+                        stack.push(Frame::Inline {
+                            name: id.name.clone(),
+                            params: def.params.clone(),
+                            body: def.body,
+                            span,
+                            cache_as: None,
+                        });
+                        for a in value_args.into_iter().rev() {
+                            stack.push(Frame::Expand(a));
+                        }
+                    }
+                    Some(def) => {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: id.name.clone(),
+                                expected: def.params.len(),
+                                found: args.len(),
+                            },
+                            span,
+                        ));
+                    }
+                    None => {
+                        stack.push(Frame::Build(e, args.len()));
+                        for a in args.iter().rev() {
+                            stack.push(Frame::Expand(a));
+                        }
+                    }
+                }
+            }
+            ExprKind::Quant { kind, bounds, body } => {
+                if matches!(kind, QuantKind::TemporalForall | QuantKind::TemporalExists) {
+                    return Err(LowerError::unsupported(
+                        "a temporal quantifier (`\\AA` / `\\EE`)",
+                        "it quantifies over behaviours, which is spec structure rather than \
+                         a kernel expression",
+                        span,
+                    ));
+                }
+                self.expand_binder_chain(e, bounds, body, stack);
+            }
+            ExprKind::UnboundedQuant { .. } => {
+                return Err(LowerError::unsupported(
+                    "an unbounded quantifier",
+                    "give the bound variable a set to range over, as `\\A x \\in S : …`",
+                    span,
+                ));
+            }
+            ExprKind::Choose {
+                pattern,
+                domain,
+                body,
+            } => {
+                let mut scope = HashMap::new();
+                let Some(domain) = domain else {
+                    // `CHOOSE x : P` is legal TLA+ and the standard idiom for
+                    // a fresh value (`None == CHOOSE v : v \notin Values`), so
+                    // the kernel carries it rather than rejecting it.
+                    let name = self.bind_pattern(pattern, &mut scope);
+                    self.binder_names.insert(span.start.offset, vec![name]);
+                    stack.push(Frame::Build(e, 1));
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(body));
+                    stack.push(Frame::PushScope(scope));
+                    return Ok(());
+                };
+                let name = self.bind_pattern(pattern, &mut scope);
+                self.binder_names.insert(span.start.offset, vec![name]);
+                stack.push(Frame::Build(e, 2));
+                stack.push(Frame::PopScope);
+                stack.push(Frame::Expand(body));
+                stack.push(Frame::PushScope(scope));
+                stack.push(Frame::Expand(domain));
+            }
+            ExprKind::SetFilter {
+                pattern,
+                domain,
+                pred,
+            } => {
+                let mut scope = HashMap::new();
+                let name = self.bind_pattern(pattern, &mut scope);
+                self.binder_names.insert(span.start.offset, vec![name]);
+                stack.push(Frame::Build(e, 2));
+                stack.push(Frame::PopScope);
+                stack.push(Frame::Expand(pred));
+                stack.push(Frame::PushScope(scope));
+                stack.push(Frame::Expand(domain));
+            }
+            ExprKind::SetMap { expr, bounds } => {
+                let total: usize = bounds.iter().map(|b| b.patterns.len()).sum();
+                if total == 1 {
+                    self.expand_binder_chain(e, bounds, expr, stack);
+                } else {
+                    // `{e : x \in S, y \in T}` collects `e` over every
+                    // *combination*, giving one flat set. Nesting the binders
+                    // instead produced a set of sets – `{{<<1, 2>>}}` where
+                    // TLC gives `{<<1, 2>>}`. One variable ranges over the
+                    // product and the components are projected out, the same
+                    // shape a multi-variable function constructor uses.
+                    self.expand_product_binder(e, bounds, expr, stack);
+                }
+            }
+            ExprKind::FnConstruct { bounds, body } => {
+                let total: usize = bounds.iter().map(|b| b.patterns.len()).sum();
+                if total == 1 {
+                    self.expand_binder_chain(e, bounds, body, stack);
+                } else {
+                    self.expand_product_binder(e, bounds, body, stack);
+                }
+            }
+            // A subscripted action: its action and its subscript, lowered
+            // like any binary node's operands. `build` makes a step term of
+            // them where the temporal walk asked for one (`action_leaves`)
+            // and refuses the node by name everywhere else, as it always did.
+            ExprKind::Action {
+                body, subscript, ..
+            } => {
+                stack.push(Frame::Build(e, 2));
+                stack.push(Frame::Expand(subscript));
+                stack.push(Frame::Expand(body));
+            }
+            ExprKind::Let { defs, body } => {
+                let (saved, saved_insts) = self.enter_let(defs)?;
+                stack.push(Frame::PopLetDefs(saved, saved_insts));
+                stack.push(Frame::Expand(body));
+            }
+            ExprKind::Except { base, updates } => {
+                // Children, in order: the base, then per update every index
+                // expression followed by the replacement value. `@` is bound
+                // around each value by a `BindExceptAt` frame.
+                let nchildren: usize = 1 + updates.iter().map(|u| 1 + u.path.len()).sum::<usize>();
+                stack.push(Frame::Build(e, nchildren));
+                // Each update needs to know the shape of the ones before it,
+                // both to find the function on the shared value stack and to
+                // rebuild what `@` refers to. Collected forwards, then used as
+                // the frames are pushed in reverse.
+                let path_lens: Vec<usize> = updates.iter().map(|u| u.path.len()).collect();
+                for (k, u) in updates.iter().enumerate().rev() {
+                    let path_len = path_lens.get(k).copied().unwrap_or(0);
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(&u.value));
+                    stack.push(Frame::BindExceptAt {
+                        path_len,
+                        before: path_lens.get(..k).unwrap_or(&[]).to_vec(),
+                    });
+                    for sel in u.path.iter().rev() {
+                        match sel {
+                            // One selector is one *index*, and `![i, j]` is a
+                            // single application of a function of two
+                            // arguments – which in TLA+ is a function of the
+                            // pair. Flattening it into two steps reads it as
+                            // `f[i][j]`, a different function and a different
+                            // value; TLC gives
+                            // `[f EXCEPT ![1,2] = 99][<<1,2>>] = 99`, not a
+                            // nested update. `ExprKind::FnApply` already
+                            // builds the tuple, so this is also what makes the
+                            // two agree.
+                            ExceptSel::Index(ix) if ix.len() == 1 => {
+                                for i in ix {
+                                    stack.push(Frame::Expand(i));
+                                }
+                            }
+                            ExceptSel::Index(ix) => {
+                                stack.push(Frame::BuildTuple(ix.len()));
+                                for i in ix.iter().rev() {
+                                    stack.push(Frame::Expand(i));
+                                }
+                            }
+                            ExceptSel::Field(f) => {
+                                stack.push(Frame::PushLiteral(Kera::Str(f.name.clone()).rc()));
+                            }
+                        }
+                    }
+                }
+                stack.push(Frame::Expand(base));
+            }
+            // A higher-order *parameter* whose spelling is an operator
+            // symbol – `Foo(a, _--_) == a -- 0`, applied at `a -- 0` – binds
+            // the operator passed at the call site (`Foo(7, +)`, `Foo(7,
+            // ++)`, a `LAMBDA`). Scope wins over a module-level definition of
+            // the same spelling, which is what shadowing means and what the
+            // application path already does for named parameters. test42.tla
+            // is the case.
+            ExprKind::Infix { op, lhs, rhs, .. }
+                if matches!(
+                    self.lookup(op.as_str()),
+                    Some(Binding::Op { .. }) | Some(Binding::BuiltinOp(_))
+                ) =>
+            {
+                match self.lookup(op.as_str()) {
+                    Some(Binding::BuiltinOp(sym)) => {
+                        stack.push(Frame::BuildBuiltinOp { sym, span });
+                        stack.push(Frame::Expand(rhs));
+                        stack.push(Frame::Expand(lhs));
+                    }
+                    Some(Binding::Op { params, body }) if params.len() == 2 => {
+                        stack.push(Frame::Inline {
+                            name: op.clone(),
+                            params,
+                            body,
+                            span,
+                            cache_as: None,
+                        });
+                        stack.push(Frame::Expand(rhs));
+                        stack.push(Frame::Expand(lhs));
+                    }
+                    Some(Binding::Op { params, .. }) => {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: op.clone(),
+                                expected: params.len(),
+                                found: 2,
+                            },
+                            span,
+                        ));
+                    }
+                    // The guard admits exactly the shapes above; reaching
+                    // this arm means a binding vanished mid-walk, which is
+                    // an internal defect to report, never to guess around.
+                    _ => {
+                        return Err(LowerError::unsupported(
+                            &format!("the operator `{op}`"),
+                            "internal: its operator binding disappeared from scope mid-walk",
+                            span,
+                        ));
+                    }
+                }
+            }
+            ExprKind::Prefix { op, operand, .. } | ExprKind::Postfix { op, operand, .. }
+                if matches!(self.lookup(op.as_str()), Some(Binding::Op { .. })) =>
+            {
+                match self.lookup(op.as_str()) {
+                    Some(Binding::Op { params, body }) if params.len() == 1 => {
+                        stack.push(Frame::Inline {
+                            name: op.clone(),
+                            params,
+                            body,
+                            span,
+                            cache_as: None,
+                        });
+                        stack.push(Frame::Expand(operand));
+                    }
+                    Some(Binding::Op { params, .. }) => {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: op.clone(),
+                                expected: params.len(),
+                                found: 1,
+                            },
+                            span,
+                        ));
+                    }
+                    // A built-in operator symbol is always binary, so a
+                    // prefix/postfix use of one can only be this internal
+                    // defect; report it rather than guessing a meaning.
+                    _ => {
+                        return Err(LowerError::unsupported(
+                            &format!("the operator `{op}`"),
+                            "internal: its operator binding disappeared from scope mid-walk",
+                            span,
+                        ));
+                    }
+                }
+            }
+            // A user-defined operator symbol: `a \oplus b == …`, `-. z == …`.
+            // The definition is registered under its spelling, so it must be
+            // consulted before the built-in rules – otherwise every spec that
+            // defines an infix operator fails to lower.
+            ExprKind::Infix { op, lhs, rhs, .. } if self.defs.contains_key(op.as_str()) => {
+                self.push_symbol_inline(op, &[lhs, rhs], span, stack)?;
+            }
+            ExprKind::Prefix { op, operand, .. } | ExprKind::Postfix { op, operand, .. }
+                if self.defs.contains_key(op.as_str()) =>
+            {
+                self.push_symbol_inline(op, &[operand], span, stack)?;
+            }
+            // Everything else is "lower the children, then build".
+            _ => {
+                let kids = surface_children(e);
+                stack.push(Frame::Build(e, kids.len()));
+                for c in kids.into_iter().rev() {
+                    stack.push(Frame::Expand(c));
+                }
+            }
+        }
+        Ok(())
+    }
+}

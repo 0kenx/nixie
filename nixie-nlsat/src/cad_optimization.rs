@@ -44,4 +44,4 @@
 
 //! - Z3's `nlsat_solver.cpp` implementation
 #[cfg(test)]
-mod tests {}
+mod tests;

@@ -20,4 +20,4 @@
 
 //! Reference: Z3's caching strategies in nlsat_evaluator and theory solvers
 #[cfg(test)]
-mod tests {}
+mod tests;

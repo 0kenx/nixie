@@ -18,4 +18,4 @@
 
 //! Reference: Techniques from numerical root-finding and interval arithmetic
 #[cfg(test)]
-mod tests {}
+mod tests;

@@ -13,4 +13,4 @@
 //! Reference: "March SAT solver" and related lookahead SAT solvers
 
 #[cfg(test)]
-mod tests {}
+mod tests;

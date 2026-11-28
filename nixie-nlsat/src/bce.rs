@@ -12,4 +12,4 @@
 
 //! Reference: Blocked clause elimination by M. Järvisalo, A. Biere, and M. Heule
 #[cfg(test)]
-mod tests {}
+mod tests;

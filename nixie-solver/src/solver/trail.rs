@@ -530,4 +530,4 @@ impl super::Solver {
 /// with a `TermId`-keyed visited set – see `collect`'s doc comment for the
 /// full rationale.
 #[cfg(test)]
-mod tests {}
+mod tests;

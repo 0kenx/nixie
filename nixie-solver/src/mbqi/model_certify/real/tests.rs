@@ -7,8 +7,16 @@ use num_rational::Rational64;
 use crate::prelude::*;
 
 use super::affine::Rat;
+use super::harvest;
 use super::synth::{affine_in, detect_macros};
-use super::{certify, harvest};
+
+fn certify(
+    assertions: &[TermId],
+    assignments: &FxHashMap<TermId, TermId>,
+    manager: &TermManager,
+) -> bool {
+    super::certified_interpretation(assertions, assignments, manager).is_some()
+}
 
 /// A goal builder: a term manager plus the sorts the fragment uses.
 struct Goal {

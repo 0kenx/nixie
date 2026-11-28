@@ -162,4 +162,4 @@ impl Default for TheoryConflictTracker {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests;

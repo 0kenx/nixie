@@ -1098,36 +1098,7 @@ impl WasmSolver {
 /// here. The `NotSupported`/parse-error paths are covered by the
 /// wasm32-gated integration tests instead.
 #[cfg(test)]
-mod eliminate_quantifiers_tests {
-    use crate::WasmSolver;
-
-    #[test]
-    fn eliminates_trivial_exists_true_to_true() {
-        let mut solver = WasmSolver::new();
-        let result = solver
-            .eliminate_quantifiers("(exists ((y Int)) true)")
-            .expect("trivial exists-true should eliminate to true");
-        assert_eq!(result, "true");
-    }
-
-    #[test]
-    fn eliminates_trivial_forall_true_to_true() {
-        let mut solver = WasmSolver::new();
-        let result = solver
-            .eliminate_quantifiers("(forall ((y Int)) true)")
-            .expect("trivial forall-true should eliminate to true");
-        assert_eq!(result, "true");
-    }
-
-    #[test]
-    fn quantifier_free_formula_passes_through_unchanged() {
-        let mut solver = WasmSolver::new();
-        let result = solver
-            .eliminate_quantifiers("(> 1 0)")
-            .expect("quantifier-free formula should pass through as-is");
-        assert_eq!(result, "(> 1 0)");
-    }
-}
+mod eliminate_quantifiers_tests;
 
 /// Native (non-wasm32) regression tests for `minimize`/`maximize`/
 /// `assertSoft`'s success paths -- these methods return `Result<(), JsValue>`
@@ -1149,78 +1120,7 @@ mod eliminate_quantifiers_tests {
 /// That is what routes it to the rejection instead of letting it through as an
 /// objective term with the definition silently dropped.
 #[cfg(test)]
-mod objective_term_guard_tests {
-    use nixie_core::ast::TermManager;
-    use nixie_core::smtlib::{Command, parse_script};
-
-    #[test]
-    fn a_recursive_definition_never_parses_as_an_objective_term() {
-        let mut terms = TermManager::new();
-        let script = "(define-fun-rec f ((n Int)) Int (ite (<= n 0) 0 (f (- n 1))))";
-        let commands = parse_script(script, &mut terms).expect("define-fun-rec parses");
-        assert!(
-            matches!(commands.last(), Some(Command::DefineFunsRec(_))),
-            "a recursive definition must surface as its own command"
-        );
-        assert!(
-            !matches!(commands.last(), Some(Command::Simplify(_))),
-            "it must never reach parse_objective_term's accepted arm"
-        );
-    }
-}
+mod objective_term_guard_tests;
 
 #[cfg(test)]
-mod objective_registration_tests {
-    use crate::WasmSolver;
-
-    #[test]
-    fn minimize_accepts_declared_int_constant() {
-        let mut solver = WasmSolver::new();
-        solver.set_logic("QF_LIA");
-        solver
-            .declare_const("x", "Int")
-            .expect("declare_const should succeed");
-        solver
-            .assert_formula("(>= x 0)")
-            .expect("assert_formula should succeed");
-        solver
-            .minimize("x")
-            .expect("minimize on a declared Int constant should succeed");
-    }
-
-    #[test]
-    fn maximize_accepts_arithmetic_expression_over_declared_constants() {
-        let mut solver = WasmSolver::new();
-        solver.set_logic("QF_LIA");
-        solver.declare_const("x", "Int").unwrap();
-        solver.declare_const("y", "Int").unwrap();
-        solver.assert_formula("(>= x 0)").unwrap();
-        solver.assert_formula("(>= y 0)").unwrap();
-        solver
-            .maximize("(+ x y)")
-            .expect("maximize over declared Int constants should succeed");
-    }
-
-    #[test]
-    fn assert_soft_accepts_declared_bool_constant() {
-        let mut solver = WasmSolver::new();
-        solver.set_logic("QF_UF");
-        solver.declare_const("p", "Bool").unwrap();
-        solver
-            .assert_soft("p", "10")
-            .expect("assertSoft on a declared Bool constant should succeed");
-    }
-
-    #[test]
-    fn multiple_objectives_accumulate_without_error() {
-        let mut solver = WasmSolver::new();
-        solver.set_logic("QF_LIA");
-        solver.declare_const("x", "Int").unwrap();
-        solver.declare_const("y", "Int").unwrap();
-        solver.assert_formula("(>= x 0)").unwrap();
-        solver.assert_formula("(>= y 0)").unwrap();
-        solver.maximize("x").unwrap();
-        solver.maximize("y").unwrap();
-        solver.minimize("(+ x y)").unwrap();
-    }
-}
+mod objective_registration_tests;

@@ -24,12 +24,4 @@ pub struct TrainingStats {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_training_stats_default() {
-        let stats = TrainingStats::default();
-        assert_eq!(stats.num_examples, 0);
-    }
-}
+mod tests;

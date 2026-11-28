@@ -91,4 +91,4 @@ impl WitnessLedger {
 impl NlsatSolver {}
 
 #[cfg(test)]
-mod tests {}
+mod tests;

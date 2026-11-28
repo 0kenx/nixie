@@ -21,4 +21,4 @@
 //! - Alethe proof format for SMT
 
 #[cfg(test)]
-mod tests {}
+mod tests;

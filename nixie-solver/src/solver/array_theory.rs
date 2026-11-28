@@ -197,4 +197,4 @@ pub(crate) struct ArrayTheoryScope {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests;

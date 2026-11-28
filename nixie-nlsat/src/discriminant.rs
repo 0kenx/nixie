@@ -17,4 +17,4 @@
 
 //! Reference: Z3's CAD implementation and classical algebraic geometry
 #[cfg(test)]
-mod tests {}
+mod tests;

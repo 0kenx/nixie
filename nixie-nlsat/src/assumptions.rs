@@ -12,4 +12,4 @@
 
 //! Reference: Modern SMT solvers' incremental interfaces
 #[cfg(test)]
-mod tests {}
+mod tests;

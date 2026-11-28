@@ -49,13 +49,4 @@ pub struct RestartFeedback {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_restart_decision() {
-        let decision = RestartDecision::new(true, 0.8, 100.0);
-        assert!(decision.should_restart);
-        assert!(decision.is_confident(0.7));
-    }
-}
+mod tests;

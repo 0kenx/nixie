@@ -225,9 +225,4 @@ pub use nixie_proof as proof;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn test_version() {
-        assert!(!super::VERSION.is_empty());
-    }
-}
+mod tests;

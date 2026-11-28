@@ -143,4 +143,4 @@ impl fmt::Debug for BvArray2UfTactic {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests;

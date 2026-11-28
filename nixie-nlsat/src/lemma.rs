@@ -11,4 +11,4 @@
 
 //! Reference: Z3's `nlsat/nlsat_explain.h`
 #[cfg(test)]
-mod tests {}
+mod tests;

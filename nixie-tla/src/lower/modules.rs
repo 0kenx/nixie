@@ -1,0 +1,708 @@
+//! `Lowerer`: the modules half of the implementation, split out of the parent
+//! module so that file holds the struct, the configuration and construction only
+//! (issue #64).
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    /// Register every operator definition in `module` for inlining.
+    ///
+    /// Definitions are registered in source order, so a later definition can
+    /// use an earlier one – which is all TLA+ permits anyway.
+    pub fn add_module(&mut self, module: &'a Module) {
+        self.index_module(module);
+        for unit in &module.units {
+            self.add_unit(unit);
+        }
+    }
+
+    /// Index a module without making its definitions visible.
+    ///
+    /// Visibility is the whole point of the distinction. A module reached only
+    /// through `INSTANCE` must **not** contribute to the flat name space: its
+    /// definitions mean something only under that instance's substitution, and
+    /// letting them resolve directly would silently use the *unsubstituted*
+    /// body – reading the wrong module's variables.
+    pub fn index_module(&mut self, module: &'a Module) {
+        self.modules.insert(module.name.name.clone(), module);
+        // Nested modules are registered in their own right, and FIRST:
+        // `I == INSTANCE inner` names one, and an `INSTANCE` unit in this
+        // module resolves its target while `add_instance_unit` walks the
+        // units below. Before this they were silently invisible – the
+        // instance target was never found and `add_instance_unit` returned
+        // quietly, the exact silent-gap shape this codebase refuses
+        // elsewhere. Registering is safe because an instance target
+        // resolves *only* through the instance machinery: a nested module's
+        // definitions never join the flat name space.
+        for unit in &module.units {
+            if let UnitKind::Submodule(sub) = &unit.kind {
+                self.index_module(sub);
+            }
+        }
+        for unit in &module.units {
+            self.add_instance_unit(module, unit);
+        }
+        // A per-module view, so that a definition reached through an instance
+        // resolves its own module's names rather than the root's.
+        let mut own: HashMap<String, Def<'a>> = HashMap::new();
+        for unit in &module.units {
+            if let UnitKind::OpDef {
+                name, params, body, ..
+            } = &unit.kind
+            {
+                own.insert(
+                    name.name.clone(),
+                    Def {
+                        params: params
+                            .iter()
+                            .map(|p| (p.name.name.clone(), p.arity))
+                            .collect(),
+                        body,
+                        cacheable: true,
+                    },
+                );
+            }
+        }
+        self.module_defs.insert(module.name.name.clone(), own);
+    }
+
+    pub(crate) fn add_instance_unit(&mut self, module: &'a Module, unit: &'a Unit) {
+        let (name, params, instance) = match &unit.kind {
+            UnitKind::ModuleDef {
+                name,
+                params,
+                instance,
+                ..
+            } => (
+                Some(name.name.clone()),
+                params.iter().map(|p| p.name.name.clone()).collect(),
+                instance,
+            ),
+            UnitKind::Instance { instance, .. } => (None, Vec::new(), instance),
+            _ => return,
+        };
+        let Some(target) = self.modules.get(&instance.module.name).copied() else {
+            // An `INSTANCE` of a **built-in** module – `INSTANCE Apalache`
+            // (`TestSequencesExt.tla`), `INSTANCE Bags` inside the
+            // community `BagsExt` – has no text to look through, and needs
+            // none: its members are the built-in operators, which a bare
+            // name already lowers. Registered with the instantiating module
+            // as a stand-in that is never looked through (see
+            // [`Instantiation::builtin`]); a `WITH` clause on it substitutes
+            // for nothing the module declares, and is reported.
+            if builtin_module(&instance.module.name) {
+                if !instance.substitutions.is_empty() {
+                    self.builtin_with
+                        .push((instance.module.name.clone(), unit.span));
+                }
+                let inst = Instantiation {
+                    module,
+                    source: Some(module),
+                    with: Vec::new(),
+                    params,
+                    builtin: true,
+                };
+                match name {
+                    Some(n) => {
+                        self.instances.insert(n, inst);
+                    }
+                    None => self.open_instances.push(inst),
+                }
+                return;
+            }
+            // The instantiated module was not loaded. That is an error to
+            // report *now*, at registration, with the instance's own span –
+            // a use of it would fail much later with a name error that
+            // points at the use, not at the cause. (The previous behaviour
+            // – return quietly and let a use fail – is exactly the
+            // silent-fallthrough class AGENTS.md opens with.)
+            self.missing_instances
+                .push((instance.module.name.clone(), unit.span));
+            return;
+        };
+        let inst = Instantiation {
+            module: target,
+            source: Some(module),
+            with: instance
+                .substitutions
+                .iter()
+                .map(|(n, e)| (n.name.clone(), e))
+                .collect(),
+            params,
+            builtin: false,
+        };
+        match name {
+            Some(n) => {
+                self.instances.insert(n, inst);
+            }
+            None => self.open_instances.push(inst),
+        }
+    }
+
+    pub(crate) fn add_unit(&mut self, unit: &'a Unit) {
+        match &unit.kind {
+            UnitKind::OpDef {
+                name, params, body, ..
+            } => {
+                self.defs.insert(
+                    name.name.clone(),
+                    Def {
+                        params: params
+                            .iter()
+                            .map(|p| (p.name.name.clone(), p.arity))
+                            .collect(),
+                        body,
+                        cacheable: true,
+                    },
+                );
+            }
+            // A function definition `f[x \in S] == e` denotes the function
+            // itself, not an operator, so it is expanded as `[x \in S |-> e]`
+            // wherever `f` is used.
+            UnitKind::FnDef {
+                name, bounds, body, ..
+            } => {
+                self.funs
+                    .insert(name.name.clone(), (bounds.as_slice(), body));
+            }
+            UnitKind::ConstantDecl(_)
+            | UnitKind::VariableDecl(_)
+            | UnitKind::Recursive(_)
+            | UnitKind::Extends(_)
+            | UnitKind::Instance { .. }
+            | UnitKind::ModuleDef { .. }
+            | UnitKind::Assume { .. }
+            | UnitKind::Theorem { .. }
+            | UnitKind::ProofDirective(_)
+            | UnitKind::Separator
+            | UnitKind::Submodule(_) => {}
+        }
+    }
+
+    /// Register every module of a loaded spec, dependency-first.
+    ///
+    /// Without this a spec's imports are invisible and `Sequences`' `\o`,
+    /// `TLC`'s `:>` and every operator a module extends fail to lower. The
+    /// order matters: `LoadedSpec::modules` is dependency-first, so the root's
+    /// own definitions are registered last and shadow anything it extends –
+    /// which is what TLA+ means by overriding.
+    /// The \`INSTANCE\` targets that could not be resolved, with their
+    /// spans. Empty is the good case; a non-empty list is the caller's to
+    /// report, because it names a defect in the specification (a module
+    /// that was never defined), not a limitation of the checker.
+    #[must_use]
+    pub fn missing_instances(&self) -> &[(String, Span)] {
+        &self.missing_instances
+    }
+
+    /// Every `INSTANCE` the lowering cannot honour, with the reason: a
+    /// target that never resolved, or a `WITH` clause on a built-in module.
+    pub fn instance_problems(&self) -> Vec<(String, Span, String)> {
+        self.missing_instances
+            .iter()
+            .map(|(n, s)| {
+                (
+                    n.clone(),
+                    *s,
+                    "is neither defined in this file nor loaded from the search path".to_string(),
+                )
+            })
+            .chain(self.builtin_with.iter().map(|(n, s)| {
+                (
+                    n.clone(),
+                    *s,
+                    "is a built-in module: it declares nothing a `WITH` clause could substitute"
+                        .to_string(),
+                )
+            }))
+            .collect()
+    }
+
+    /// Note every `RECURSIVE`-declared name and every self-referential
+    /// definition, so the inline limit can name recursion as the cause.
+    pub(crate) fn collect_recursive(&mut self, module: &'a Module) {
+        for unit in &module.units {
+            if let UnitKind::Recursive(decls) = &unit.kind {
+                for d in decls {
+                    self.recursive_names.insert(d.name.name.clone());
+                }
+            }
+            if let UnitKind::OpDef { name, body, .. } = &unit.kind
+                && mentions_name(body, &name.name)
+            {
+                self.recursive_names.insert(name.name.clone());
+            }
+            if let UnitKind::Submodule(sub) = &unit.kind {
+                self.collect_recursive(sub);
+            }
+        }
+    }
+
+    /// Index every module of a loaded specification: modules first, then
+    /// instances, then the recursion census. Called once per
+    /// []; a second call would re-register the same names, which
+    /// is harmless but wasted.
+    pub fn add_spec(&mut self, spec: &'a nixie_tla_syntax::LoadedSpec) {
+        // Two passes: every module must be findable before any `INSTANCE` is
+        // resolved, since a module may instantiate one that appears later.
+        for (name, module) in &spec.modules {
+            self.modules.insert(name.clone(), module);
+        }
+        for (_, module) in &spec.modules {
+            self.index_module(module);
+            self.collect_recursive(module);
+        }
+        // Only the root and what it *extends* contribute visible names.
+        // `EXTENDS` re-exports, so the closure is taken transitively; an
+        // `INSTANCE` target reached along the way does not join it.
+        let mut visible: Vec<&str> = vec![spec.root.as_str()];
+        let mut i = 0;
+        while i < visible.len() {
+            let Some((_, m)) = spec.modules.iter().find(|(n, _)| n == visible[i]) else {
+                i += 1;
+                continue;
+            };
+            for dep in m.extends() {
+                if !visible.iter().any(|v| *v == dep.name) {
+                    visible.push(&dep.name);
+                }
+            }
+            i += 1;
+        }
+        // Dependency-first, so the root's own definitions are registered last
+        // and shadow anything it extends – which is what overriding means.
+        for (name, module) in &spec.modules {
+            if visible.iter().any(|v| *v == name) {
+                for unit in &module.units {
+                    self.add_unit(unit);
+                }
+            }
+        }
+    }
+
+    /// Lower the body of the named top-level definition.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LowerErrorKind::Unsupported`] if there is no such definition,
+    /// or the first lowering error.
+    /// Whether `qualifier` names an `INSTANCE` of a built-in module, whose
+    /// members are the built-in operators (see [`Instantiation::builtin`]).
+    pub(crate) fn is_builtin_instance(&self, qualifier: &str) -> bool {
+        self.instances.get(qualifier).is_some_and(|i| i.builtin)
+    }
+
+    /// Whether `name` is a nullary member of some **unnamed** instance –
+    /// visible unprefixed, which is what a role names.
+    #[must_use]
+    pub fn open_instances_visible(&self, name: &str) -> bool {
+        self.open_instances.iter().any(|i| {
+            !i.builtin
+                && self
+                    .module_defs
+                    .get(&i.module.name.name)
+                    .is_some_and(|m| m.get(name).is_some_and(|d| d.params.is_empty()))
+        })
+    }
+
+    /// Inline a user-defined operator that was written in operator position.
+    pub(crate) fn push_symbol_inline(
+        &mut self,
+        op: &str,
+        args: &[&'a Expr],
+        span: Span,
+        stack: &mut Vec<Frame<'a>>,
+    ) -> Result<()> {
+        let Some(def) = self.defs.get(op).cloned() else {
+            return Err(LowerError::unsupported(
+                &format!("the operator `{op}`"),
+                "internal: it was reported as defined but is not",
+                span,
+            ));
+        };
+        if def.params.len() != args.len() {
+            return Err(LowerError::new(
+                LowerErrorKind::Arity {
+                    name: op.to_string(),
+                    expected: def.params.len(),
+                    found: args.len(),
+                },
+                span,
+            ));
+        }
+        stack.push(Frame::Inline {
+            name: op.to_string(),
+            params: def.params.clone(),
+            body: def.body,
+            span,
+            cache_as: None,
+        });
+        for a in args.iter().rev() {
+            stack.push(Frame::Expand(a));
+        }
+        Ok(())
+    }
+
+    /// Push the frames that look through `inst` at its member `member`,
+    /// applied to `args`.
+    pub(crate) fn push_instance_member(
+        &mut self,
+        inst_name: &str,
+        member: &str,
+        args: &[&'a Expr],
+        span: Span,
+        stack: &mut Vec<Frame<'a>>,
+    ) -> Result<()> {
+        let Some(inst) = self.instances.get(inst_name).cloned() else {
+            return Err(LowerError::unsupported(
+                &format!("`{inst_name}!{member}`"),
+                "no `INSTANCE` with that name is in scope, or the instantiated module was \
+                 not found on the search path",
+                span,
+            ));
+        };
+        if !inst.params.is_empty() {
+            return Err(LowerError::unsupported(
+                &format!("`{inst_name}!{member}`"),
+                "a parameterised instance must be applied, as `I(e)!Op`",
+                span,
+            ));
+        }
+        self.push_instance_body(&inst, member, args, span, stack)
+    }
+
+    pub(crate) fn push_instance_body(
+        &mut self,
+        inst: &Instantiation<'a>,
+        member: &str,
+        args: &[&'a Expr],
+        span: Span,
+        stack: &mut Vec<Frame<'a>>,
+    ) -> Result<()> {
+        let target = inst.module;
+        let Some(def) = self
+            .module_defs
+            .get(&target.name.name)
+            .and_then(|m| m.get(member))
+            .cloned()
+        else {
+            return Err(LowerError::unsupported(
+                &format!("`{member}`"),
+                &format!(
+                    "module `{}` has no operator definition with that name",
+                    target.name.name
+                ),
+                span,
+            ));
+        };
+        if def.params.len() != args.len() {
+            return Err(LowerError::new(
+                LowerErrorKind::Arity {
+                    name: member.to_string(),
+                    expected: def.params.len(),
+                    found: args.len(),
+                },
+                span,
+            ));
+        }
+        self.push_instance_frames(inst, def.params.clone(), def.body, args, span, stack)
+    }
+
+    /// The frames that look through `inst`'s module and then expand `body`
+    /// **in that module's scope**: every declared constant and variable of
+    /// the module substituted (see [`Self::resolve_implicit`]), the member's
+    /// own parameters bound to `args`, the instance context pushed, and
+    /// `body` expanded under it.
+    ///
+    /// `body` is a member's definition when a role names one, or a formula
+    /// the specification writes inline (`[Next \/ Terminate]_v`) when it
+    /// does not; `member_params` is empty for the latter.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_instance_frames(
+        &mut self,
+        inst: &Instantiation<'a>,
+        member_params: Vec<(String, usize)>,
+        body: &'a Expr,
+        args: &[&'a Expr],
+        span: Span,
+        stack: &mut Vec<Frame<'a>>,
+    ) -> Result<()> {
+        let target = inst.module;
+
+        // Every constant and variable the instantiated module declares must be
+        // substituted: explicitly by `WITH`, or implicitly by the same-named
+        // symbol at the instance's declaring scope. Leaving one unsubstituted
+        // would silently read the *wrong* module's symbol – and the old
+        // fallback here did exactly that, minting a free kernel variable for
+        // any name it could not resolve, which the solver then treated as
+        // unconstrained. test59.tla is the shape that exposed it: the
+        // `LET x == y+1` before `M == INSTANCE test59a` is the same-named
+        // symbol test59a's `VARIABLE x` implicitly substitutes to.
+        let declared: Vec<String> = target
+            .constants()
+            .iter()
+            .map(|d| d.name.name.clone())
+            .chain(target.variables().iter().map(|v| v.name.clone()))
+            .collect();
+        // A declared **operator** constant (`CONSTANT P(_, _)`) is replaced
+        // by an operator, not a value: `INSTANCE ConstantOperator WITH
+        // AreGood <- Equal` makes every `AreGood(a, b)` inside the module
+        // `Equal(a, b)`. Lowered as a value, the replacement was an opaque
+        // `AreGood` the encoder had no rule for (`ConstantOperatorImpl.tla`).
+        let arity_of = |n: &str| -> usize {
+            target
+                .constants()
+                .iter()
+                .find(|d| d.name.name == n)
+                .map_or(0, |d| d.arity)
+        };
+        let mut subst_names: Vec<String> = Vec::new();
+        let mut subst_sources: Vec<SubstSource<'a>> = Vec::new();
+        let mut subst_ops: Vec<(String, Def<'a>)> = Vec::new();
+        for (n, e) in &inst.with {
+            if arity_of(n) > 0 {
+                let def = self.operator_replacement(e, n, arity_of(n), span)?;
+                subst_ops.push((n.clone(), def));
+                continue;
+            }
+            subst_names.push(n.clone());
+            subst_sources.push(SubstSource::Expr(e));
+        }
+        for d in declared {
+            if subst_names.contains(&d) || subst_ops.iter().any(|(n, _)| n == &d) {
+                continue;
+            }
+            match self.resolve_implicit(&d, inst, span)? {
+                SubstSource::Op(def) => subst_ops.push((d, def)),
+                src => {
+                    subst_names.push(d);
+                    subst_sources.push(src);
+                }
+            }
+        }
+
+        stack.push(Frame::PopInstanceCtx);
+        stack.push(Frame::Expand(body));
+        stack.push(Frame::PushInstanceCtx {
+            module: target,
+            subst_names,
+            subst_ops,
+            member_params,
+        });
+        // Arguments last so they are on top of the value stack.
+        for a in args.iter().rev() {
+            stack.push(Frame::Expand(a));
+        }
+        for src in subst_sources.into_iter().rev() {
+            match src {
+                SubstSource::Expr(e) => stack.push(Frame::Expand(e)),
+                SubstSource::Value(v) => stack.push(Frame::PushLiteral(v)),
+                SubstSource::Fun(name, bounds, body) => {
+                    stack.push(Frame::ExpandFun(name, bounds, body));
+                }
+                SubstSource::Op(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve one *implicit* substitution: a declared name of the
+    /// instantiated module that no `WITH` clause covers. The replacement is
+    /// the same-named symbol at the instance's declaring scope, in the same
+    /// order a bare name there would resolve:
+    ///
+    /// 1. an enclosing instance's substitution (nested instances compose);
+    /// 2. a `.cfg`-pinned constant;
+    /// 3. a visible nullary definition – module-level, or `LET`-scoped when
+    ///    the instance itself sits in that `LET`;
+    /// 4. a visible function definition `f[x \\in S] == e`;
+    /// 5. a variable or constant the declaring module itself declares,
+    ///    which lowers as the free kernel name of that symbol;
+    /// 6. nothing – a hard error. The specification is ill-formed (TLA+
+    ///    requires every declared name to be substituted), and inventing a
+    ///    value here would fabricate a verdict.
+    pub(crate) fn resolve_implicit(
+        &self,
+        name: &str,
+        inst: &Instantiation<'a>,
+        span: Span,
+    ) -> Result<SubstSource<'a>> {
+        // The declaring scope: the module the instance unit lives in, or –
+        // for a `LET`-scoped instance – the module (or instance member) the
+        // lowering walk is currently inside.
+        let source = inst
+            .source
+            .or_else(|| self.ctx.last().map(|c| c.module))
+            .or(self.lower_module);
+        if let Some(v) = self.ctx.last().and_then(|c| c.subst.get(name)) {
+            return Ok(SubstSource::Value(Rc::clone(v)));
+        }
+        // An operator substituted by an enclosing instance composes too.
+        if let Some(def) = self.ctx.last().and_then(|c| c.ops.get(name)) {
+            return Ok(SubstSource::Op(def.clone()));
+        }
+        if let Some(v) = self.constants.get(name) {
+            return Ok(SubstSource::Value(Rc::clone(v)));
+        }
+        if let Some(def) = self.defs.get(name) {
+            if def.params.is_empty() {
+                return Ok(SubstSource::Expr(def.body));
+            }
+            // A same-named operator for a declared operator constant – the
+            // implicit form of `WITH P <- Q`.
+            let arity = inst
+                .module
+                .constants()
+                .iter()
+                .find(|d| d.name.name == *name)
+                .map_or(0, |d| d.arity);
+            if arity > 0 {
+                return self
+                    .check_replacement_arity(def, name, arity, span)
+                    .map(SubstSource::Op);
+            }
+            return Err(LowerError::unsupported(
+                &format!("`{name}`"),
+                &format!(
+                    "it substitutes for a declared value of module `{}`, but is an \
+                     operator of {} argument(s); `WITH {name} <- \\dots` must name a value",
+                    inst.module.name.name,
+                    def.params.len()
+                ),
+                span,
+            ));
+        }
+        if let Some(&(bounds, body)) = self.funs.get(name) {
+            return Ok(SubstSource::Fun(name.to_string(), bounds, body));
+        }
+        if let Some(m) = source
+            && self.declares_in_closure(m, name)
+        {
+            return Ok(SubstSource::Value(Kera::Var(Name(name.to_string())).rc()));
+        }
+        Err(LowerError::unsupported(
+            &format!("`{name}`"),
+            &format!(
+                "module `{}` declares it and no `WITH` replacement or same-named \
+                 symbol is in scope at the instance",
+                inst.module.name.name
+            ),
+            span,
+        ))
+    }
+
+    /// Is `name` declared as a constant or variable of `m`, or of any module
+    /// `m` transitively extends? `EXTENDS` re-exports declarations, so a
+    /// declaration reached through it is as good as `m`'s own.
+    pub(crate) fn declares_in_closure(&self, m: &'a Module, name: &str) -> bool {
+        let mut work: Vec<&'a Module> = vec![m];
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        while let Some(cur) = work.pop() {
+            if !seen.insert(cur.name.name.as_str()) {
+                continue;
+            }
+            let declared = cur.constants().iter().any(|d| d.name.name == name)
+                || cur.variables().iter().any(|v| v.name == name);
+            if declared {
+                return true;
+            }
+            for e in cur.extends() {
+                if let Some(em) = self.modules.get(&e.name) {
+                    work.push(em);
+                }
+            }
+        }
+        false
+    }
+
+    /// The operator a `WITH` replacement names, for a declared operator
+    /// constant of `arity` arguments: an operator definition in scope, an
+    /// operator parameter, or a `LAMBDA`. Its parameters must match the
+    /// declared arity; anything else is reported at the instance.
+    pub(crate) fn operator_replacement(
+        &self,
+        e: &'a Expr,
+        name: &str,
+        arity: usize,
+        span: Span,
+    ) -> Result<Def<'a>> {
+        let mut kind = e;
+        while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &kind.kind {
+            kind = inner;
+        }
+        match &kind.kind {
+            ExprKind::Name(q) if !q.is_qualified() => {
+                let id = q.base().expect("a name has a base");
+                if let Some(def) = self.defs.get(&id.name) {
+                    return if def.params.is_empty() {
+                        Err(LowerError::unsupported(
+                            &format!("`{name}`"),
+                            &format!(
+                                "it is declared with {arity} argument(s) in the instantiated \
+                                 module, and the operator substituting for it takes none"
+                            ),
+                            span,
+                        ))
+                    } else {
+                        self.check_replacement_arity(def, name, arity, span)
+                    };
+                }
+                if let Some(Binding::Op { params, body }) = self.lookup(&id.name) {
+                    let def = Def {
+                        params: params.clone(),
+                        body,
+                        cacheable: false,
+                    };
+                    return self.check_replacement_arity(&def, name, arity, span);
+                }
+                Err(LowerError::unsupported(
+                    &format!("`{name}`"),
+                    "it is declared an operator in the instantiated module; the operator \
+                     substituting for it must be a defined operator name or a `LAMBDA`",
+                    span,
+                ))
+            }
+            ExprKind::Lambda { params, body } => {
+                let def = Def {
+                    params: params.iter().map(|p| (p.name.clone(), 0)).collect(),
+                    body,
+                    cacheable: false,
+                };
+                self.check_replacement_arity(&def, name, arity, span)
+            }
+            _ => Err(LowerError::unsupported(
+                &format!("`{name}`"),
+                &format!(
+                    "it is declared with {arity} argument(s) in the instantiated module, so \
+                     the operator substituting for it must take as many"
+                ),
+                span,
+            )),
+        }
+    }
+
+    /// A replacement operator's arity against the declared one.
+    pub(crate) fn check_replacement_arity(
+        &self,
+        def: &Def<'a>,
+        name: &str,
+        arity: usize,
+        span: Span,
+    ) -> Result<Def<'a>> {
+        if def.params.len() != arity {
+            return Err(LowerError::new(
+                LowerErrorKind::Arity {
+                    name: name.to_string(),
+                    expected: arity,
+                    found: def.params.len(),
+                },
+                span,
+            ));
+        }
+        Ok(Def {
+            params: def.params.clone(),
+            body: def.body,
+            cacheable: false,
+        })
+    }
+}

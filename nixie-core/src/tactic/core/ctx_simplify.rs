@@ -16,4 +16,4 @@
 //! - Z3's `tactic/core/ctx_simplify_tactic.cpp`
 
 #[cfg(test)]
-mod tests {}
+mod tests;

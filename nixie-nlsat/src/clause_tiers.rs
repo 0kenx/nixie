@@ -15,4 +15,4 @@
 
 //! Reference: CaDiCaL and Glucose tier-based clause management
 #[cfg(test)]
-mod tests {}
+mod tests;

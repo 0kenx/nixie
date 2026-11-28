@@ -81,4 +81,4 @@ impl Default for Vivifier {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests;

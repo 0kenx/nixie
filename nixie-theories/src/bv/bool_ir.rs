@@ -436,4 +436,4 @@ impl BoolIr {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests;

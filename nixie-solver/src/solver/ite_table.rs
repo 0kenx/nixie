@@ -955,4 +955,4 @@ fn note_le(
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests;

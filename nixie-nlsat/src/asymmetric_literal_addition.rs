@@ -11,4 +11,4 @@
 
 //! Reference: "Asymmetric Branching" by Heule et al. (SAT 2011)
 #[cfg(test)]
-mod tests {}
+mod tests;

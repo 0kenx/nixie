@@ -13,4 +13,4 @@
 //! Reference: SAT preprocessing techniques, particularly MiniSat's simplification.
 
 #[cfg(test)]
-mod tests {}
+mod tests;

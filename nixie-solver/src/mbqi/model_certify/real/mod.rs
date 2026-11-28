@@ -79,15 +79,6 @@ const MAX_COMBINATIONS: usize = 512;
 /// Declines immediately – before any search – on a goal outside the real
 /// fragment, so the integer certifier and this one never share a goal and each
 /// verdict rests on the completeness argument written for its own domain.
-#[cfg(test)]
-fn certify(
-    assertions: &[TermId],
-    assignments: &FxHashMap<TermId, TermId>,
-    manager: &TermManager,
-) -> bool {
-    certified_interpretation(assertions, assignments, manager).is_some()
-}
-
 pub(super) fn certified_interpretation(
     assertions: &[TermId],
     assignments: &FxHashMap<TermId, TermId>,

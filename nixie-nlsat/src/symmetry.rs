@@ -19,4 +19,4 @@
 
 //! Reference: Symmetry breaking in SAT/SMT solving literature
 #[cfg(test)]
-mod tests {}
+mod tests;

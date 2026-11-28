@@ -135,40 +135,7 @@ pub fn drat_clause_to_sat(clause: &Clause) -> Vec<nixie_sat::Lit> {
 }
 
 #[cfg(all(test, feature = "sat-integration"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_proof_recording_solver_creation() {
-        let solver = ProofRecordingSolver::new();
-        assert!(solver.get_proof().is_none());
-    }
-
-    #[test]
-    fn test_enable_proof() {
-        let mut solver = ProofRecordingSolver::new();
-        solver.enable_proof();
-        assert!(solver.get_proof().is_some());
-    }
-
-    #[test]
-    fn test_disable_proof() {
-        let mut solver = ProofRecordingSolver::new();
-        solver.enable_proof();
-        solver.disable_proof();
-        assert!(solver.get_proof().is_none());
-    }
-
-    #[test]
-    fn test_take_proof() {
-        let mut solver = ProofRecordingSolver::new();
-        solver.enable_proof();
-
-        let proof = solver.take_proof();
-        assert!(proof.is_some());
-        assert!(solver.get_proof().is_none());
-    }
-}
+mod tests;
 
 #[cfg(not(feature = "sat-integration"))]
 mod placeholder {

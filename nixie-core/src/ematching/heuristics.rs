@@ -175,12 +175,4 @@ impl InstantiationHeuristic for HybridHeuristic {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_config_default() {
-        let config = HeuristicConfig::default();
-        assert_eq!(config.strategy, HeuristicStrategy::Hybrid);
-    }
-}
+mod tests;

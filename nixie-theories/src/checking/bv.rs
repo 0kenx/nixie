@@ -124,12 +124,4 @@ impl TheoryChecker for BvChecker {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_bv_checker_creation() {
-        let checker = BvChecker::new();
-        assert_eq!(checker.name(), "bitvector");
-    }
-}
+mod tests;

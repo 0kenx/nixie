@@ -113,16 +113,4 @@ pub enum ModelError {
 pub type ModelResult<T> = Result<T, ModelError>;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_model_error_display() {
-        let err = ModelError::DimensionMismatch {
-            expected: 10,
-            got: 5,
-        };
-        assert!(err.to_string().contains("10"));
-        assert!(err.to_string().contains("5"));
-    }
-}
+mod tests;

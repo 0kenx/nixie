@@ -1021,65 +1021,7 @@ fn is_perfect_square(n: u64) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_is_perfect_square() {
-        assert!(is_perfect_square(0));
-        assert!(is_perfect_square(1));
-        assert!(is_perfect_square(4));
-        assert!(is_perfect_square(9));
-        assert!(is_perfect_square(16));
-        assert!(is_perfect_square(25));
-        assert!(!is_perfect_square(2));
-        assert!(!is_perfect_square(3));
-        assert!(!is_perfect_square(5));
-        assert!(!is_perfect_square(6));
-        assert!(!is_perfect_square(7));
-        assert!(!is_perfect_square(8));
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod publication_numeric_regressions {
-    use super::*;
-    use num_bigint::BigInt;
-
-    #[test]
-    fn wide_real_witnesses_are_never_rounded_or_defaulted() {
-        let mut manager = TermManager::new();
-        let solver = Solver::new();
-        for value in [
-            BigRational::new(BigInt::from(1) << 130usize, BigInt::from(3)),
-            BigRational::new(BigInt::from(1), BigInt::from(1) << 130usize),
-            BigRational::new(-(BigInt::from(1) << 130usize), BigInt::from(7)),
-        ] {
-            let term = big_rational_to_real_term(&mut manager, &value);
-            assert_eq!(
-                manager.get(term).map(|n| n.sort),
-                Some(manager.sorts.real_sort)
-            );
-            let read = super::super::array_completion_certify::evaluate_closed_value_pure(
-                &solver, term, &manager,
-            );
-            assert_eq!(read.and_then(|v| v.to_big()), Some(value));
-        }
-    }
-
-    #[test]
-    fn fractional_integer_witnesses_are_rejected_before_installation() {
-        let mut manager = TermManager::new();
-        let x = manager.mk_var("x", manager.sorts.int_sort);
-        let mut solver = Solver::new();
-        let witness = NlSatModel {
-            assignments: std::collections::HashMap::from([(
-                x,
-                BigRational::new(1.into(), 2.into()),
-            )]),
-            ..NlSatModel::default()
-        };
-        assert!(!solver.install_nl_model(witness, &mut manager));
-        assert!(solver.model.is_none());
-    }
-}
+mod publication_numeric_regressions;

@@ -24,4 +24,4 @@
 //! - "Incremental CAD" techniques from SMT literature
 
 #[cfg(test)]
-mod tests {}
+mod tests;

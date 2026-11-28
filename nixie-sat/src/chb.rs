@@ -157,4 +157,4 @@ impl CHB {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests;

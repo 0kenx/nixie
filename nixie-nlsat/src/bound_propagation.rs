@@ -21,9 +21,4 @@
 // ========  ========
 
 #[cfg(test)]
-mod tests {
-
-    // ========  ========
-    // Tests for propagate_polynomial
-    // ========  ========
-}
+mod tests;

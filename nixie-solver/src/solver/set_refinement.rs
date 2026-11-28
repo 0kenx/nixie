@@ -97,4 +97,4 @@ impl Solver {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests;

@@ -12,4 +12,4 @@
 //! Reference: "Chronological Backtracking" by Nadel & Ryvchin (SAT 2018)
 
 #[cfg(test)]
-mod tests {}
+mod tests;

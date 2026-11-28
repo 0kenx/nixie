@@ -46,13 +46,4 @@ pub struct ClauseFeedback {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_usefulness_prediction() {
-        let pred = UsefulnessPrediction::new(0.8, 0.9);
-        assert!(pred.should_keep);
-        assert!(pred.score > 0.5);
-    }
-}
+mod tests;
