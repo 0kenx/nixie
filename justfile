@@ -59,6 +59,7 @@ lint:
     cargo deny check bans
     just clock-gate
     just env-gate
+    just doc-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -145,6 +146,7 @@ verify:
     cargo doc --workspace --no-deps --all-features
     just clock-gate
     just env-gate
+    just doc-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -213,6 +215,14 @@ env-gate:
         exit 1
     fi
     python3 scripts/gen_environment_doc.py --check
+
+# `docs/ARCHITECTURE.md`'s crate section (count, roles, dependency edges,
+# default build) is generated from `cargo metadata` (issue #68): the page
+# cannot drift from the manifests.
+doc-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/gen_architecture_deps.py --check
 
 # ======== Perf ========
 

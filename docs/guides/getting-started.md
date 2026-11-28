@@ -490,8 +490,11 @@ See the `examples/` directory for more:
 
 ## Next Steps
 
-- Read the [Architecture Guide](../architecture/solver-architecture.md)
-- Explore [Theory Combination](../architecture/theory-combination.md)
+- Read the [Architecture Guide](../ARCHITECTURE.md) – its crate section is
+  generated from `cargo metadata`, and its decision log records the why
+- Explore [Theory Combination](../architecture/theory-combination.md), the
+  record of the design the solver does not run (the one it runs is
+  `TheoryManager`; see decision 0006)
 - Check [API Documentation](https://docs.rs/nixie)
 - Join the community at [GitHub](https://github.com/0kenx/nixie)
 
