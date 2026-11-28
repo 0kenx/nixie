@@ -1,54 +1,34 @@
 # nixie-math
 
-[![Version](https://img.shields.io/badge/version-0.3.2-blue)](https://github.com/0kenx/nixie)
-[![Status](https://img.shields.io/badge/status-stable-green)]()
+The exact mathematics under the arithmetic theories, the real-closure and
+finite-field engines, and the transcendental enclosure: arbitrary-precision
+rationals (and SMT-LIB `div`/`mod` semantics in one place), revised and
+parametric simplex, linear programming with cutting planes, polynomials
+with GCD and factorization, Gröbner bases, algebraic numbers and root
+isolation, intervals, rigorous enclosures of `exp`, `log`, `sin`, `cos`,
+`atan`, `sqrt`, prime fields with deterministic root finding and a
+Gröbner tracer, and decision diagrams.
 
-Mathematical foundations for the Nixie SMT solver.
-
-## Overview
-
-This crate provides Pure Rust implementations of mathematical algorithms required for SMT solving. It serves as the foundation for arithmetic theories (LRA, LIA, NRA, NIA) and optimization.
-
-## Modules
-
-| Module | Description | Z3 Reference |
-|:-------|:------------|:-------------|
-| `simplex` | Simplex algorithm for linear programming | `math/simplex/` |
-| `polynomial` | Polynomial arithmetic | `math/polynomial/` |
-| `interval` | Interval arithmetic for bounds | `math/interval/` |
-| `rational` | Arbitrary precision rationals | - |
-| `grobner` | Gröbner basis computation | `math/grobner/` |
-| `realclosure` | Real closed field arithmetic | `math/realclosure/` |
-
-## Usage
+- Specification: [`spec/system/foundations.md`](../spec/system/foundations.md) §2.
 
 ```rust
-use nixie_math::simplex::Simplex;
-use nixie_math::polynomial::Polynomial;
-use nixie_math::interval::Interval;
+use nixie_math::polynomial::{Polynomial, Var};
+
+let x: Var = 0;
+let p = Polynomial::from_var(x);
+let p_squared = p.clone() * p.clone();     // x²
 ```
 
-## Status (v0.3.1)
+Exactness is not optional where a verdict depends on it: a floating-point
+approximation may guide a heuristic, never decide a conflict, a model
+value or a bound. Without the `std` feature the crate builds as `no_std` +
+`alloc`; only the modules that need floating-point or operating-system
+facilities `core` lacks are unavailable there.
 
-| Metric | Value |
-|:-------|:------|
-| Tests | 753 passing |
-| Rust LoC | 28,968 (78 files) |
-| Public API items | 1,070 |
-| `todo!`/`unimplemented!` | 0 |
-| Status | Stable |
+## Build
 
-0.3.1: multivariate polynomial GCD in `polynomial` now uses a real primitive
-polynomial-remainder-sequence (PRS) algorithm with pseudo-division, replacing
-the earlier stub.
-
-## Design Principles
-
-- **Pure Rust**: No C/C++ dependencies
-- **Generic**: Works with various numeric types
-- **Incremental**: Supports incremental updates for SMT integration
-- **Efficient**: Optimized for SMT workloads
+`cargo build -p nixie-math`.
 
 ## License
 
-Apache-2.0
+Apache-2.0.

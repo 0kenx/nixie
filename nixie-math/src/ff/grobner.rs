@@ -1,4 +1,4 @@
-//! Gröbner bases over 𝔽_p (`docs/FF_THEORY_DESIGN.md` §4.5–4.7): Buchberger
+//! Gröbner bases over 𝔽_p (`agent/memory/guides/finite-fields.md` §4.5–4.7): Buchberger
 //! with the Gebauer–Möller pair criteria and the normal selection strategy,
 //! degrevlex for the UNSAT test; a **cofactor tracer** threading
 //! `g = Σ cᵢ fᵢ` through every S-polynomial and reduction step; the
@@ -43,7 +43,7 @@ use num_bigint::BigUint;
     reason = "the body indexes several parallel slices by the same `i`; an iterator chain would need to `zip` them and still borrow one mutably"
 )]
 /// Faugère's F4 over 𝔽_p (the Phase-7 lever; see
-/// `docs/studies/2026-09-18-ff-f4.md` for the pre-registration, the
+/// `agent/memory/studies/2026-09-18-ff-f4.md` for the pre-registration, the
 /// engine bug the validation surfaced, and the prototype's bug log).
 /// Computes the same object as [`grobner_basis`] – a degrevlex Gröbner
 /// basis of `⟨inputs⟩` – by replacing the per-pair S-polynomial loop

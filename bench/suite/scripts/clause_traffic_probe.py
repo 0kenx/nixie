@@ -7,7 +7,7 @@ clause-traffic`, cache as precompile/<sha>/cnf_solve-traffic) and set
 DIAG=1 (this script does) for the stats_solve-style stdout the controls
 were recorded with.
 Instrumented timings do not measure throughput. See the registered protocol
-in docs/studies/2026-09-08-learned-clause-traffic.md.
+in agent/memory/studies/2026-09-08-learned-clause-traffic.md.
 """
 import argparse
 import datetime

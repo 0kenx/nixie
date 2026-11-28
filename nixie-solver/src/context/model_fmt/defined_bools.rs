@@ -23,7 +23,7 @@ use super::*;
 /// 148.8 M now, where most rows have no definition at all.  One render
 /// now shares one lazily built map: collection is paid once, on the
 /// first row that reaches the arm, and each row's lookup is expected
-/// O(1) (`docs/studies/2026-11-27-five-walks-paid-once.md`).
+/// O(1) (`agent/memory/studies/2026-11-27-five-walks-paid-once.md`).
 ///
 /// The map is render-local on purpose – `model_rows` takes `&self`, and
 /// the answer depends on the solver model being printed, which a later

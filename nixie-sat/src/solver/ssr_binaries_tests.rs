@@ -1,6 +1,6 @@
 //! Tests for the ternary×binary SSR cascade (`extract_binary_resolvents`)
 //! and the pre-search ELS fixpoint arm – both default-off study machinery
-//! (2026-09-18, `docs/studies/2026-09-18-ssr-binaries.md`).
+//! (2026-09-18, `agent/memory/studies/2026-09-18-ssr-binaries.md`).
 
 use super::*;
 use crate::test_knobs;

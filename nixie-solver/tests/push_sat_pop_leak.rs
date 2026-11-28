@@ -15,7 +15,7 @@
 //! (check-sat)         ; MUST be unsat; the bug answers sat
 //! ```
 //!
-//! # Evidence trail (2026-08-27 session, `docs/studies/2026-08-27-v0.3.3-port.md`)
+//! # Evidence trail (2026-08-27 session, `agent/memory/studies/2026-08-27-v0.3.3-port.md`)
 //!
 //! * Reproduces on **pristine main** (`845c53b`) – not a port regression.
 //! * Pure-Bool shapes (no arithmetic) are **correct** – the SAT core's

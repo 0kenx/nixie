@@ -107,7 +107,7 @@ impl Solver {
             }
         }
         // Study-B matched null (`NIXIE_WARMUP_NULL=1`, see
-        // docs/studies/2026-09-06-walk-warmup-study.md): the identical pass
+        // agent/memory/studies/2026-09-06-walk-warmup-study.md): the identical pass
         // – same decisions, same propagation work, same schedule – but every
         // phase bit it writes is inverted. The physical perturbation (a
         // full phase-array rewrite before the walk round) is unchanged and
@@ -783,7 +783,7 @@ impl Solver {
         // `== 0 ||` disjunct re-assigned on *every* later walk, hiding
         // completions that had actually happened (found while studying the
         // zero-broken shadowing below – see
-        // `docs/studies/2026-08-30-analyze-quadratics.md`).
+        // `agent/memory/studies/2026-08-30-analyze-quadratics.md`).
         if minimum < stats.walk.minimum {
             stats.walk.minimum = minimum;
         }

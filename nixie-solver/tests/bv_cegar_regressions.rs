@@ -1,5 +1,5 @@
 //! CEGAR bvmul-abstraction regressions (Niemetz/Preiner/Zohar slice;
-//! study `docs/studies/2026-08-bv-mul-cegar.md`).
+//! study `agent/memory/studies/2026-08-bv-mul-cegar.md`).
 //!
 //! Every `Sat` here is only reported after the exact-product consistency
 //! check AND the whole-assertion model validation, so these pin both

@@ -171,7 +171,7 @@ pub enum Command {
     /// Z3's `declare-rel`/`rule` extension-command precedent for non-
     /// standard theories): `(declare-fsm <name> <num-states>
     /// <alphabet-size>)`. States are `0..num-states`, symbols
-    /// `0..alphabet-size`; see `docs/FSM.md`.
+    /// `0..alphabet-size`; see `agent/memory/guides/fsm-constraints.md`.
     DeclareFsm {
         /// Automaton name.
         name: String,

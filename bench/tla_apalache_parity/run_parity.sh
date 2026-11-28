@@ -14,7 +14,13 @@
 #   Inconclusive                                 – Unknown/timeout on either side
 #   Declined                                     – nixie exits 75/120/150
 # Inconclusive and Declined NEVER count as a match and are reported separately.
-# Agree-Violation additionally requires equal counterexample length.
+# Agree-Violation additionally requires equal counterexample length, with two
+# documented exceptions that are the oracle's (METHODOLOGY.md, "Known oracle
+# defects"): a temporal cell whose Nixie lasso is one step shorter
+# (Agree-Violation-Shorter, its tableau's Init defect) and a stuttering lasso
+# (Agree-Violation-Stuttering / OracleDefect-Stuttering: its LoopEncoder
+# builds the lasso over `Next` alone, where TLA+'s `[Next]_v` behaviours may
+# stutter – issue #51).
 #
 # Exit non-zero on any MISMATCH or on zero compared cells.
 
@@ -80,7 +86,7 @@ run_cell () {  # $1 arm-binary  $2 out-dir  rest: argv
   ( cd "$WORK" && taskset -c 0-7 timeout 300 "$bin" "$@" >"$out/stdout" 2>"$out/stderr"; echo "$?" >"$out/code" ) || echo 124 >"$out/code"
 }
 
-n=0; agree_ok=0; agree_viol=0; agree_shorter=0; agree_dl=0; agree_ref=0; mismatch=0; inconclusive=0; declined=0; oracle_failed=0
+n=0; agree_ok=0; agree_viol=0; agree_shorter=0; agree_stutter=0; defect_stutter=0; agree_dl=0; agree_ref=0; mismatch=0; inconclusive=0; declined=0; oracle_failed=0
 python3 - "$CELLS_JSON" <<'PY' > "$LINES"
 import json, sys
 # One field for the options: `argv` is `mode, options…, spec`, and the spec
@@ -165,6 +171,18 @@ while IFS=$'\x1f' read -r id mode argv_prefix spec expected; do
   }
   a_v="$(verdict "$a_code" "$WORK/apalache.out")"
   x_v="$(verdict "$x_code" "$WORK/nixie/stdout")"
+  # Nixie's first counterexample line, its length, and whether the lasso's
+  # loop stutters (issue #51; `; the loop stutters` on the line): a
+  # behaviour of `Init /\ [][Next]_v` that stays in one state forever,
+  # which the oracle's lasso – over `Next` alone – cannot represent. Read
+  # once per cell, for every branch: a stale value from the previous cell
+  # classed two `Error`s as mismatches on the first run of this comparator.
+  # (`|| true` on the grep: no match is an empty length, not the exit
+  # `set -o pipefail` would give the assignment – and the script.)
+  x_line="$(grep -m1 -E '^[[:space:]]*counterexample 1: (a lasso of )?[0-9]+ step' "$WORK/nixie/stdout" 2>/dev/null || true)"
+  x_len="$(printf '%s\n' "$x_line" | sed -E 's/^[[:space:]]*counterexample 1: (a lasso of )?([0-9]+) step.*/\2/')"
+  x_stut=0
+  printf '%s\n' "$x_line" | grep -q 'the loop stutters' && x_stut=1
 
   cls=Inconclusive
   case "$x_v" in Exit75|Exit120|Exit150|Refused) cls=Declined;; esac
@@ -178,8 +196,6 @@ while IFS=$'\x1f' read -r id mode argv_prefix spec expected; do
     # state as `State N: state invariant … violated.`; Nixie as
     # `counterexample 1: N step(s)`. A length neither output names (a
     # deadlock, a lasso) is not held against the cell.
-    # (`|| true` on the grep: no match is an empty length, not the exit
-    # `set -o pipefail` would give the assignment – and the script.)
     # An action invariant is violated on a transition: Apalache reports it at
     # the state the transition leaves ("State 0: action invariant ..."), Nixie
     # as the step taken ("1 step(s)") - the same counterexample, counted from
@@ -191,10 +207,7 @@ while IFS=$'\x1f' read -r id mode argv_prefix spec expected; do
     esac
     # A lasso is `counterexample 1: a lasso of N step(s) …`, the same count
     # of steps as the plain form, and indented under the temporal pass that
-    # found it. Neither was read – the pattern was anchored at column 0 to
-    # the plain form – so no temporal cell's length was ever held against
-    # the oracle's.
-    x_len="$({ grep -m1 -E '^[[:space:]]*counterexample 1: (a lasso of )?[0-9]+ step' "$WORK/nixie/stdout" 2>/dev/null || true; } | sed -E 's/^[[:space:]]*counterexample 1: (a lasso of )?([0-9]+) step.*/\2/')"
+    # found it (read above, with `x_stut`).
     if [ -n "$a_len" ] && [ -n "$x_len" ] && [ "$a_len" != "$x_len" ]; then
       # The one length disagreement the methodology documents as an oracle
       # defect: its `TableauEncoder` fixes a box's unroll at `Init` beside
@@ -205,7 +218,9 @@ while IFS=$'\x1f' read -r id mode argv_prefix spec expected; do
       # `NestedTemporalInBool`'s `FalseLiveness`: 2 steps against 3). A
       # temporal cell, both `Error`, exactly one step shorter, and the
       # shorter trace replayed step by step – anything else is a mismatch.
-      if printf '%s' "$argv_prefix" | grep -q -- '--temporal=' \
+      if [ "$x_stut" = 1 ] && grep -q 'independently replayed: yes' "$WORK/nixie/stdout"; then
+        cls=Agree-Violation-Stuttering; agree_stutter=$((agree_stutter+1))
+      elif printf '%s' "$argv_prefix" | grep -q -- '--temporal=' \
          && [ "$x_len" = "$((a_len - 1))" ] \
          && grep -q 'independently replayed: yes' "$WORK/nixie/stdout"; then
         cls=Agree-Violation-Shorter; agree_shorter=$((agree_shorter+1))
@@ -213,6 +228,13 @@ while IFS=$'\x1f' read -r id mode argv_prefix spec expected; do
         cls=Agree-Violation-DiffLength; mismatch=$((mismatch+1))
       fi
     else cls=Agree-Violation; agree_viol=$((agree_viol+1)); fi
+  # The oracle's lasso has no stuttering step: a "Liveness" property that
+  # holds of every non-stuttering cycle and fails on a behaviour that
+  # stutters in its first state is `NoError` for it and `Error` for TLA+
+  # (TLC) and for Nixie, whose replayed counterexample stutters.
+  elif [ "$x_v" = Error ] && [ "$x_stut" = 1 ] \
+       && grep -q 'independently replayed: yes' "$WORK/nixie/stdout" \
+       && { [ "$a_v" = NoError ] || [ "$a_v" = TooShort ]; }; then cls=OracleDefect-Stuttering; defect_stutter=$((defect_stutter+1));
   elif [ "$a_v" = Deadlock ] && [ "$x_v" = Deadlock ]; then cls=Agree-Deadlock; agree_dl=$((agree_dl+1));
   # Both refuse the cell with the same non-verdict exit code (a malformed
   # configuration, say): an agreement that it cannot be checked, reported
@@ -238,6 +260,8 @@ echo "cells compared : $n"
 echo "  Agree-Ok     : $agree_ok"
 echo "  Agree-Viol.  : $agree_viol"
 echo "  Agree-Viol.-Shorter : $agree_shorter   (a temporal cell, Nixie's lasso one step shorter than the oracle's, replayed: the oracle's known tableau defect)"
+echo "  Agree-Viol.-Stutter : $agree_stutter   (both Error; Nixie's replayed lasso stutters, so its length is not the oracle's: issue #51)"
+echo "  OracleDef.-Stutter  : $defect_stutter   (oracle NoError, Nixie Error on a replayed stuttering lasso: the oracle's lasso has no stuttering step, TLA+'s behaviours do – a known oracle defect, issue #51)"
 echo "  Agree-Deadlk : $agree_dl"
 echo "  Agree-Refus. : $agree_ref"
 echo "  Declined     : $declined"

@@ -1053,7 +1053,7 @@ fn process_single_file(
             }
             let mut sat = nixie_sat::Solver::with_config(sat_config);
             // `NIXIE_SAT_SEED=<u64>`: seed replication for benchmarking
-            // (docs/BENCHMARKING.md - a single trajectory is one sample of
+            // (agent/memory/guides/benchmarking.md - a single trajectory is one sample of
             // a chaotic system).  Read once per solve, not per decision.
             if let Ok(seed) = std::env::var("NIXIE_SAT_SEED")
                 && let Ok(seed) = seed.trim().parse::<u64>()

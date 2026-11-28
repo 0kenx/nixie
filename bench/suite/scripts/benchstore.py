@@ -7,7 +7,7 @@ per machine). A measurement is identified by its join key:
     (host, git sha, binary sha256, suite, instance sha256, config id, seed)
 
 Once a cell exists it must be reused, never re-run; experiments only execute
-the cells `missing` reports. See docs/BENCHMARKING.md section 9.
+the cells `missing` reports. See agent/memory/guides/benchmarking.md section 9.
 
 Commands:
   record  RECORD.json        validate a record and file it into the store

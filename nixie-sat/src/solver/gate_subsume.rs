@@ -1,6 +1,6 @@
 //! Gate-modulo forward subsumption inside the equivalence-closure round –
 //! a port of kissat `congruence.c:forward_subsume_matching_clauses`
-//! (2026-09-21 slice; `docs/studies/2026-09-18-ite-gate-congruence.md`
+//! (2026-09-21 slice; `agent/memory/studies/2026-09-18-ite-gate-congruence.md`
 //! measured kissat retiring **108,484 clauses = 44 % of tried** through
 //! the repr-canonicalized literals on `bv_ILA` before search starts).
 //!

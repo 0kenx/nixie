@@ -71,7 +71,7 @@ threads-required = 1
 # load. The prior audit convergence run took 250s and the follow-up exceeded
 # 300s. Keep every assertion/repetition and use the same bounded 10x60s
 # budget as the arrangement canary. See the verification history in
-# docs/studies/2026-09-22-theory-completeness.md.
+# agent/memory/studies/2026-09-22-theory-completeness.md.
 [[profile.default.overrides]]
 filter = '''
 test(re_running_the_search_on_an_unchanged_goal_converges) |

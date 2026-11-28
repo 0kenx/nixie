@@ -758,7 +758,7 @@ impl MBQIIntegration {
         // Set), and surface in the nested checks as free compound terms
         // (`union(u!3, u!3)`) the walk can never reproduce – the exact
         // walk-vs-aux divergence that stalled the set family (see
-        // `docs/studies/2026-09-14-model-finder-constructor-tables.md`).
+        // `agent/memory/studies/2026-09-14-model-finder-constructor-tables.md`).
         let mut tuples: Vec<SmallVec<[TermId; 4]>> = Vec::new();
         let n = sets.len();
         // Axis -> sort class, class -> its axes.

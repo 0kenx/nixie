@@ -563,7 +563,7 @@ impl Solver {
 /// DEFAULT ON since the 2026-09-21 par-2 flip (the composed stack:
 /// par-2 0.642 on the standing corpus – WS 0.20x, frb 0.55x wall vs
 /// Carry's +1.4 s absolute; see
-/// `docs/studies/2026-09-21-gate-subsumption-class-units.md`); the
+/// `agent/memory/studies/2026-09-21-gate-subsumption-class-units.md`); the
 /// `NIXIE_SSR_BIN=0` opt-out preserves the old default.
 #[cfg(test)]
 pub(super) fn ssr_binaries_enabled() -> bool {

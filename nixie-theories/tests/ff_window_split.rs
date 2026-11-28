@@ -1,7 +1,7 @@
 //! The §6.5 window-decomposition regressions: locality-structured
 //! planted systems whose verdict can only come from the variable-subset
 //! windows + worklist exchange + union cascade. Ground truth is the
-//! planted witness (`docs/FF_THEORY_DESIGN.md` §10.3): any `unsat` on a
+//! planted witness (`agent/memory/guides/finite-fields.md` §10.3): any `unsat` on a
 //! planted system is a hard failure; the model must validate exactly.
 //!
 //! ROUTING, the part small tests could never pin before: the systems

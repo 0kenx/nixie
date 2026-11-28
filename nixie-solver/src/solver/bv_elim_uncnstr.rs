@@ -37,7 +37,7 @@
 //! never be asserted "alongside" the originals like the
 //! equivalence-preserving preprocessor: a non-implied rewrite would refute
 //! satisfiable goals – precisely the ring-elimination lesson of
-//! `docs/studies/2026-09-07-bv-dispatch-unification.md`.
+//! `agent/memory/studies/2026-09-07-bv-dispatch-unification.md`.
 //!
 //! # Deviations from Z3 (each with its surjectivity argument)
 //!

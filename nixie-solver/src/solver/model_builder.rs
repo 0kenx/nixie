@@ -161,7 +161,7 @@ impl Solver {
                 // is a constant in the arithmetic sense, so the code below
                 // skips it – and then nothing in the model answers for `x`,
                 // and every `select` through it is unreducible. That is what
-                // `docs/studies/2026-09-14-no-model-for-array-variables.md`
+                // `agent/memory/studies/2026-09-14-no-model-for-array-variables.md`
                 // recorded: an array-sorted variable had no value at all.
                 //
                 // The equality is assigned *true* in this model, so the two
@@ -175,7 +175,7 @@ impl Solver {
                 // terms only, so a string-sorted name fell through and took a
                 // default of `""` later – a model value contradicting the very
                 // assertion that pinned it, which is what
-                // `docs/studies/2026-09-14-model-completion-overrides-\
+                // `agent/memory/studies/2026-09-14-model-completion-overrides-\
                 // datatype-fields.md` recorded.
                 {
                     let lit = |t: TermId| {
@@ -305,7 +305,7 @@ impl Solver {
         // denote the same array and recording one as the other's value
         // states exactly what the query forced – the same justification the
         // store arm runs under, and the one
-        // `docs/studies/2026-09-14-no-model-for-array-variables.md` gives for
+        // `agent/memory/studies/2026-09-14-no-model-for-array-variables.md` gives for
         // chains. Without this pass an UNCHANGED-style variable – `x@2 =
         // x@1`, no store anywhere – has no value at all, every read of it is
         // unreducible, and a reader completing it (the TLA+ trace decoder)

@@ -59,7 +59,7 @@ impl Solver {
     /// checks is kept: the asserted and lemma clauses, the Tseitin memo, the
     /// registered quantifiers, and any candidate registered outside a check.
     /// Audit accessors for the in-process false-sat circuit audit
-    /// (`check_bv::nlz_audit`; see docs/handovers/2026-09-09-bv-false-sat.md).
+    /// (`check_bv::nlz_audit`; see agent/memory/handoffs/2026-09-09-bv-false-sat.md).
     #[cfg(test)]
     pub(crate) fn trail_lit_value_audit(&self, lit: nixie_sat::Lit) -> nixie_sat::LBool {
         use nixie_sat::LBool;

@@ -276,7 +276,7 @@ fn support_with(
 /// decisions – 235 of them ending in a complete assignment the arithmetic
 /// final check refuted, two literals at a time. With the pins read, the same
 /// query is a handful of propagations (measured in
-/// `docs/studies/2026-11-27-set-pinned-pairs.md`).
+/// `agent/memory/studies/2026-11-27-set-pinned-pairs.md`).
 fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> Pins {
     let mut eqs: Vec<(TermId, TermId)> = Vec::new();
     let mut seen: FxHashSet<TermId> = FxHashSet::default();

@@ -104,7 +104,7 @@ pub struct WatchLists {
     /// next propagate of that literal, matching lazy ghost removal ticks.
     ghost_debt: Vec<u32>,
     /// Maintained CSR shadow (`NIXIE_CSR_SHADOW=1`, slices 1.5-3 of the
-    /// CSR-watches migration – `docs/studies/2026-09-13-csr-watches-kickoff.md`).
+    /// CSR-watches migration – `agent/memory/studies/2026-09-13-csr-watches-kickoff.md`).
     /// `None` on default paths: every mirror below is a single None-check,
     /// and nothing on a default path constructs one.
     csr: Option<CsrWatchLists>,
@@ -201,7 +201,7 @@ impl From<&PackedCsrSnapshot> for CsrWatchLists {
 /// The CSR-form watch build (count → layout → fill), the `RoundOccs`
 /// pattern (`solver/eliminate.rs`) adapted to [`Watcher`] entries –
 /// slice 1 of the CSR-watches migration
-/// (`docs/studies/2026-09-13-csr-watches-kickoff.md`).
+/// (`agent/memory/studies/2026-09-13-csr-watches-kickoff.md`).
 /// Validation infrastructure only: nothing reads it on any default path.
 #[derive(Debug, Default)]
 pub struct CsrWatchBuild {
@@ -284,7 +284,7 @@ impl CsrWatchBuild {
 
 /// The per-scan mirror state carried between `begin_scan` and `end_scan`
 /// (the dual-write BCP scan, slice 2 of the CSR-watches migration –
-/// `docs/studies/2026-09-13-csr-watches-kickoff.md`).
+/// `agent/memory/studies/2026-09-13-csr-watches-kickoff.md`).
 ///
 /// `read` counts *notified* entries. The notifying scan visits entries in
 /// list order exactly once each, so `read` is the scan's read cursor in
@@ -1536,7 +1536,7 @@ impl WatchLists {
     }
 
     /// CSR shadow validation (`NIXIE_CSR_SHADOW=1`, slice 1 of the
-    /// CSR-watches migration – `docs/studies/2026-09-13-csr-watches-kickoff.md`).
+    /// CSR-watches migration – `agent/memory/studies/2026-09-13-csr-watches-kickoff.md`).
     ///
     /// Rebuilds the watch state **independently** as a CSR (two sweeps:
     /// count → layout → fill, the `RoundOccs` pattern) from the caller's
@@ -1896,7 +1896,7 @@ pub fn csr_read_enabled() -> bool {
 
 /// `NIXIE_CSR_SHADOW=1`: run the CSR shadow validation at every watch
 /// rebuild (slice 1 of the CSR-watches migration – see
-/// `docs/studies/2026-09-13-csr-watches-kickoff.md`).  Diagnostic only:
+/// `agent/memory/studies/2026-09-13-csr-watches-kickoff.md`).  Diagnostic only:
 /// the flag adds two validation sweeps per rebuild and never feeds any
 /// solver decision.
 pub fn csr_shadow_enabled() -> bool {

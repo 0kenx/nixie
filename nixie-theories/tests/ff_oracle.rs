@@ -1,4 +1,4 @@
-//! The Phase-3 exit-criterion oracle (`docs/FF_THEORY_DESIGN.md` §10.2):
+//! The Phase-3 exit-criterion oracle (`agent/memory/guides/finite-fields.md` §10.2):
 //! random conjunctive systems over tiny primes, every verdict compared
 //! against exhaustive enumeration of all `pⁿ` points – a *complete*
 //! oracle. Any disagreement is a wrong answer at n = 1.

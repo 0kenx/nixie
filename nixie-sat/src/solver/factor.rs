@@ -19,7 +19,7 @@
 //! *matched* clauses survive into the new link (`matches[i]` indexes the
 //! previous link's list), so the pattern sets `A_j` shrink organically –
 //! kissat's incremental chain, not a bulk co-occurrence intersection (the
-//! measured-negative shapes listed in `docs/handovers/`).
+//! measured-negative shapes listed in `agent/memory/handoffs/`).
 //!
 //! `best_quotient` then evaluates every prefix cut `p`: with `n = |q_p|`
 //! matched patterns and `p+1` factors, the rewrite deletes `(p+1)·n` clauses
@@ -53,7 +53,7 @@
 //!
 //! # Variable schedule – the handover doc's reading is inverted
 //!
-//! `docs/handovers/2026-09-07-factor-port.md` says kissat "pushes the fresh
+//! `agent/memory/handoffs/2026-09-07-factor-port.md` says kissat "pushes the fresh
 //! hub to the FRONT of the VMTF queue, making it the next decision".  The
 //! source says the opposite: `adjust_scores_and_phases_of_fresh_variables`
 //! dequeues each fresh variable, relinks it at `queue->first` – the

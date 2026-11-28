@@ -214,7 +214,7 @@ pub struct Context {
     proof_log_path: Option<PathBuf>,
     /// FSM declarations (`declare-fsm`/`fsm.*` commands), in script order;
     /// the accumulated model is (re)built and registered lazily at the
-    /// first solving/asserting command (`docs/FSM.md`). Retained across
+    /// first solving/asserting command (`agent/memory/guides/fsm-constraints.md`). Retained across
     /// `reset-assertions` (declarations survive; the registration itself
     /// is dropped by `Solver::reset` and rebuilt on demand), cleared by
     /// `reset`.

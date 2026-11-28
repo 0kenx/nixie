@@ -8,7 +8,7 @@
 //! vertices (all `2^(n²)` digraphs including self-loops), exhaustive
 //! acyclicity classification, brute-forced partial-assignment verdicts,
 //! scope lifecycle, and independent re-validation of every returned model
-//! with a naive closure oracle. Semantics reference: `docs/GRAPH.md`.
+//! with a naive closure oracle. Semantics reference: `agent/memory/guides/graph-constraints.md`.
 
 use nixie_core::ast::{TermId, TermManager};
 use nixie_solver::{Solver, SolverResult};
@@ -790,7 +790,7 @@ fn register_graph_helper_installs_constraints() {
     assert!(solver2.register_graph(empty, &mut tm2).is_ok());
 }
 
-/// The realistic network-policy scenario from `docs/GRAPH.md`, kept
+/// The realistic network-policy scenario from `agent/memory/guides/graph-constraints.md`, kept
 /// executable: segmentation (an internet-facing tier isolated from the
 /// database tier while the application tier reaches it), plus an acyclic
 /// deployment-dependency overlay. Transititivity is what the solver must

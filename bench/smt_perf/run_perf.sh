@@ -2,7 +2,7 @@
 # Standing SMT-side performance table – nixie vs z3 on QF_LIA / QF_BV
 # slices, deterministic counters as the metric.
 #
-# Why this exists (docs/handovers/2026-09-18-mbqi-persistent-model.md,
+# Why this exists (agent/memory/handoffs/2026-09-18-mbqi-persistent-model.md,
 # continuations): the parity suite's wall-clock columns are
 # harness-contaminated and mean nothing; the SMT side had no standing
 # perf reference at all.  This is that reference:

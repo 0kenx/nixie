@@ -1,7 +1,7 @@
 //! Unified bit-blasting: BV gate circuits built into the **main** SAT core.
 //!
 //! Stage 1 of the BV-circuit unification campaign
-//! (`docs/handovers/2026-09-07-bv-unification.md`, Option A).  In the
+//! (`agent/memory/handoffs/2026-09-07-bv-unification.md`, Option A).  In the
 //! historical architecture `BvSolver` owns an embedded SAT instance; BV atoms
 //! are free Booleans to the main CDCL core, the theory manager replays each
 //! assignment into the embedded solver, and only at the next theory check
@@ -122,7 +122,7 @@ impl Solver {
     /// the dispatch; default on – stage 4 of the campaign, flipped by the
     /// pre-registered corpus measurement: geomean 1.36× over the committed
     /// 300-file sample, zero verdict mismatches, +10/−5 timeouts at 30 s;
-    /// see `docs/studies/2026-09-07-bv-dispatch-unification.md`).
+    /// see `agent/memory/studies/2026-09-07-bv-dispatch-unification.md`).
     ///
     /// Routing declines the dispatch for goals the unified window can own
     /// (see [`Self::bv_unified_window_open`]); ring-dominated goals keep

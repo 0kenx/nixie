@@ -1,5 +1,5 @@
 //! End-to-end `QF_UFFF` regressions – the Phase-6-remainder exit
-//! criteria from `docs/FF_THEORY_DESIGN.md` §11: FF ⊕ EUF by polite
+//! criteria from `agent/memory/guides/finite-fields.md` §11: FF ⊕ EUF by polite
 //! combination, every `sat` carrying a congruence-consistent model,
 //! congruence and cardinality refutations answering `unsat`, and the
 //! honesty gates (`unknown`) for shapes the combination does not own.

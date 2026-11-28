@@ -15,7 +15,7 @@ impl Solver {
         }
         // Env-gated term sidecar for the CNF dump: NIXIE_DUMP_TERMS=<path>
         // writes term -> bits/atom-var mappings (see the NIXIE_DUMP_CNF
-        // hook in nixie-sat; docs/handovers/2026-09-09-bv-false-sat.md).
+        // hook in nixie-sat; agent/memory/handoffs/2026-09-09-bv-false-sat.md).
         #[cfg(feature = "std")]
         if let Ok(path) = crate::env::get("NIXIE_DUMP_TERMS") {
             use std::fmt::Write as _;
@@ -1968,7 +1968,7 @@ impl Solver {
                     // found CDCL learning one conflict at a time (the RoW
                     // guard equalities `eq(v,v)`: 23 k of 58 k classified
                     // theory lemmas on memory-alias-s0-large; see
-                    // docs/studies/2026-09-07-memory-alias-arrangement-gap.md).
+                    // agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md).
                     // Bounded by the atoms that already exist (created by
                     // the refinement's asserted instances), never C(n,2);
                     // both operand orders probed (hash-consing interns
@@ -2294,7 +2294,7 @@ impl Solver {
                         // the pair in every later candidate, and the loop
                         // stalled into a sound `Unknown` (measured at n = 40
                         // free variables; the root cause is recorded in
-                        // docs/studies/2026-09-distinct-theory-owned-sorts.md).
+                        // agent/memory/studies/2026-09-distinct-theory-owned-sorts.md).
                         // With the clause, CDCL commits each arrangement
                         // monotonically: `=` true merges into EUF (congruence
                         // refutes or accepts), `=` false forces a strict

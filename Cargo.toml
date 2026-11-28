@@ -103,7 +103,7 @@ nixie-core = { version = "0.3.2", path = "nixie-core", default-features = false 
 # clock (see nixie-time/src/lib.rs). Depends on nothing, sits below nixie-math.
 nixie-time = { version = "0.3.2", path = "nixie-time", default-features = false }
 # TLA+ front end: pure-Rust SANY replacement. Leaf crate, depends on no other
-# nixie crate (see docs/TLA_FRONTEND_DESIGN.md).
+# nixie crate (see agent/memory/guides/tla-frontend-design.md).
 nixie-tla-syntax = { version = "0.3.2", path = "nixie-tla-syntax" }
 # TLA+ IR: the KerA kernel and lowering from surface syntax.
 nixie-tla = { version = "0.3.2", path = "nixie-tla" }

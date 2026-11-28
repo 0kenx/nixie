@@ -1,4 +1,4 @@
-//! Incremental array-theory state – Stage 5 of `docs/ARRAY_THEORY_PLAN.md`.
+//! Incremental array-theory state – Stage 5 of `agent/memory/handoffs/2026-09-array-theory-plan.md`.
 //!
 //! Indexed bookkeeping for the CDCL(T) array theory, mirroring Z3's
 //! `theory_array_full::var_data_full`: for each array term it records the

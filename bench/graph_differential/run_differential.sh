@@ -4,7 +4,7 @@
 #
 # Both solvers see the same instance; verdicts must agree. The subset and the
 # one deliberate semantics split (self-pair reach: MonoSAT reflexive vs
-# Nixie strict) are documented in docs/studies/2026-09-19-graph-constraints.md
+# Nixie strict) are documented in agent/memory/studies/2026-09-19-graph-constraints.md
 # and enforced by the GNF driver, which rejects self-pair reach loudly.
 #
 # Usage:

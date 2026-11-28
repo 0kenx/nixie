@@ -790,7 +790,7 @@ pub struct ModelCompleter {
     pub(crate) last_round_fresh_mints: usize,
 
     /// **The persistent structure** (z3's proto-model-as-search-object –
-    /// see `docs/studies/2026-09-14-model-finder-constructor-tables.md`,
+    /// see `agent/memory/studies/2026-09-14-model-finder-constructor-tables.md`,
     /// the 2026-09-18 rewrite).  Once a goal's constructor tables exist,
     /// the completed model stops being rebuilt per round from
     /// `partial_model`: the structure survives across rounds and each

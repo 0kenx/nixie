@@ -10,7 +10,7 @@
 //! `enable_inprocessing: true` with the **effort-scheduled** round bundle
 //! (cadical `SET_EFFORT_LIMIT` budgets, log-growing interval, budgeted
 //! vivify – the `sched-vivon` arm of
-//! `docs/studies/2026-09-07-inproc-effort-schedule.md`: 0.83× conflicts
+//! `agent/memory/studies/2026-09-07-inproc-effort-schedule.md`: 0.83× conflicts
 //! geomean corpus-wide at 5 seeds, P(solve) tied, 0 mismatches).
 //! Other presets keep it off.  The soundness history below stands: an
 //! earlier version of this note attributed the off-default to a soundness
@@ -24,11 +24,11 @@
 //! 2026-08-25: `pigeonhole(4..9, 3..8)` × interval {1, 97, 5000} all answer
 //! `Unsat` in debug *and* release, and 80 satcomp files under
 //! `INPROCESS=1` show **0 verdict mismatches against a real `cadical`**
-//! (see `docs/studies/2026-08-inprocessing-soundness-recheck.md`).
+//! (see `agent/memory/studies/2026-08-inprocessing-soundness-recheck.md`).
 //!
 //! The presets stay off for the *performance* reason, most recently
 //! re-measured on the 54-file standing corpus with deterministic
-//! counters (2026-09-04, `docs/studies/2026-09-04-inprocessing-standing-
+//! counters (2026-09-04, `agent/memory/studies/2026-09-04-inprocessing-standing-
 //! corpus.md`): solved-at-cap 50 → 42 under the full bundle, with a
 //! strongly bimodal per-file effect – the periodic mid-search inprocess
 //! rounds win 2–6× conflicts-to-verdict on the clause-DB-heavy tail
@@ -143,7 +143,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: false,
             enable_xor_reasoning: false,
             restart_interval: 100,
@@ -216,7 +216,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: false,
             enable_xor_reasoning: false,
             restart_interval: 50,
@@ -289,7 +289,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: false,
             enable_xor_reasoning: false,
             restart_interval: 200,
@@ -362,7 +362,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: false,
             enable_xor_reasoning: false,
             restart_interval: 80,
@@ -435,7 +435,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: false,
             enable_xor_reasoning: false,
             restart_interval: 30,
@@ -508,7 +508,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: false,
             enable_xor_reasoning: false,
             restart_interval: 500,
@@ -577,7 +577,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: false,
             enable_xor_reasoning: false,
             restart_interval: 100,
@@ -646,7 +646,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: false,
             enable_xor_reasoning: false,
             restart_interval: 100,
@@ -715,7 +715,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
             // x the 30-instance corpus, conflicts geomean 0.632, solved 268
             // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
@@ -723,7 +723,7 @@ impl ConfigPreset {
             // solved; the mid-search rounds stay off - they measured 60x
             // wall at zero introductions on b21/b22, see
             // `factor_mid_rounds_enabled` and
-            // docs/studies/2026-09-18-factor-presearch.md).
+            // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: true,
             enable_xor_reasoning: false,
             restart_interval: 100,
@@ -749,7 +749,7 @@ impl ConfigPreset {
             // geomean corpus-wide at 5 seeds (sat 0.837 / unsat 0.813),
             // P(solve) statistically tied (191 vs 194, sign p=0.71),
             // 0 verdict mismatches over 810 paired cells + 68k fuzz +
-            // z3-parity clean (docs/studies/
+            // z3-parity clean (agent/memory/studies/
             // 2026-09-07-inproc-effort-schedule.md).  Opt-out knobs:
             // NIXIE_INPROC_SCHED=0 (legacy flat schedule),
             // NIXIE_INPROC_VIVSKIP=1 (cadical vivifythresh skip).  The ELS
@@ -760,7 +760,7 @@ impl ConfigPreset {
             // by default in CaDiCaL. Bundled with BVE below this recovers the
             // elimination-heavy families the 2026-08-17 study left off by
             // default (measured 2026-08-21, instructions-to-verdict, see
-            // docs/studies/sat-elimination-port.md): 6s167-opt 118.6G -> 46.9G,
+            // agent/memory/studies/sat-elimination-port.md): 6s167-opt 118.6G -> 46.9G,
             // mrpp 109.1G -> 46.0G, frb65 120.1G -> 38.5G, stable-300 245.2G ->
             // 81.8G, summle_X4044 115.2G -> 62.9G, plus 3 timeout->solved flips
             // at the 25s cap. Known regressions (kept, family view): x9-09054

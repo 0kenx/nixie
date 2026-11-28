@@ -23,7 +23,7 @@
 //!   outward – to `f64`.
 //! * **Totalized semantics, documented per function.**  SMT demands total
 //!   functions.  `log(x)` for `x ≤ 0` is `−∞`; `sqrt(x)` for `x < 0` is `0`
-//!   (the dReal-style totalizations, see `docs/TRANS.md`).  These choices only
+//!   (the dReal-style totalizations, see `agent/memory/guides/transcendental.md`).  These choices only
 //!   ever make constraints *harder* to satisfy with out-of-domain arguments
 //!   and are applied consistently in evaluation and pruning.
 //!

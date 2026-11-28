@@ -333,7 +333,7 @@ pub struct Solver {
     /// arithmetic, so a `false` assignment never became a strict bound: the
     /// tableau stayed free to give the two sides equal values.  That is the
     /// wrong `sat` in
-    /// `docs/studies/2026-09-14-array-index-equality-from-arithmetic.md`.
+    /// `agent/memory/studies/2026-09-14-array-index-equality-from-arithmetic.md`.
     pub(super) pending_numeric_eq_splits: Vec<(TermId, TermId)>,
     /// Re-entrancy guard for the pending-split drain: `add_arith_trichotomy_clause`
     /// itself calls `encode`, and the outer `while` loop owns the queue.
@@ -595,7 +595,7 @@ pub struct Solver {
     /// derivation in [`Solver::derive_parity_lemmas`] runs at the next
     /// `check_core` entry after a bump – never per theory check (the
     /// measured failure mode; see
-    /// `docs/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
+    /// `agent/memory/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
     pub(super) parity_generation: u64,
     /// Value of [`Solver::parity_generation`] at the last derivation.
     pub(super) parity_last_derived: u64,
@@ -659,7 +659,7 @@ pub struct Solver {
     /// * constant **array indices** of `select`/`store`, which are pinned
     ///   rather than purified because the array theory matches indices by
     ///   `TermId` – congruence then closes `select(A, n) = select(A, 1)`
-    ///   (see `docs/studies/2026-09-14-array-index-entailed-equal-to-a-constant.md`).
+    ///   (see `agent/memory/studies/2026-09-14-array-index-entailed-equal-to-a-constant.md`).
     pub(super) interface_const_pins: FxHashMap<TermId, Rational64>,
     /// Care-graph split pairs for trailed dedup.
     pub(super) care_split_pairs: FxHashSet<(TermId, TermId)>,
@@ -798,7 +798,7 @@ pub struct Solver {
     replaced_candidate: Option<array_completion_certify::ReplacedCandidate>,
     candidate_certified_as_printed: bool,
     /// Incremental array-theory bookkeeping (Stage 1 of
-    /// `docs/ARRAY_THEORY_PLAN.md`): every `select(array, index)` term
+    /// `agent/memory/handoffs/2026-09-array-theory-plan.md`): every `select(array, index)` term
     /// internalised by the encoder, recorded as `(select_term, array, index)`.
     /// Populated at encode time and retracted on `pop`/`reset` via the trail.
     /// Pure bookkeeping for now – no propagation – so Stages 2–5 can react to
@@ -1487,7 +1487,7 @@ impl Solver {
 
 /// Whether freeze-set collapse is enabled: **default on** under the relaxed
 /// landing rule (sound by construction + screening with no regress – see
-/// `docs/studies/2026-08-freeze-set-collapse.md`); `NIXIE_FREEZE_COLLAPSE=0`
+/// `agent/memory/studies/2026-08-freeze-set-collapse.md`); `NIXIE_FREEZE_COLLAPSE=0`
 /// disables it for A/B.
 pub(crate) fn freeze_collapse_enabled() -> bool {
     // Memoized: consulted per check over the constraint vocabulary, and env

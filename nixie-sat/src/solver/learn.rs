@@ -166,7 +166,7 @@ pub(super) fn inproc_round_trace_enabled() -> bool {
 /// **Default ON** since 2026-09-07 (user-directed landing of the
 /// `sched-vivon` arm: 0.83× conflicts geomean corpus-wide at 5 seeds,
 /// P(solve) statistically tied, 0 verdict mismatches – see
-/// `docs/studies/2026-09-07-inproc-effort-schedule.md`).  cadical
+/// `agent/memory/studies/2026-09-07-inproc-effort-schedule.md`).  cadical
 /// `SET_EFFORT_LIMIT` shape: each mid-search round's pass budgets are a
 /// fixed per-mille of the search work since the last round, and the round
 /// interval grows `interval × log10(rounds + 9)`.  `NIXIE_INPROC_SCHED=0`
@@ -494,12 +494,12 @@ impl Solver {
         // walk glue instead – same work, same distribution, same timing, no
         // current-conflict information – so a measured win can be attributed
         // to the walk glue's semantics rather than to the noise level or the
-        // trajectory reshuffling the change induces (docs/BENCHMARKING.md).
+        // trajectory reshuffling the change induces (agent/memory/guides/benchmarking.md).
         let ema_glue = if crate::glue_null_enabled() {
             self.analysis_walk_glue_prev
         } else if crate::glue_legacy_enabled() {
             // A/B switch for the study: the pre-port EMA input (the stored
-            // clause's LBD) – see docs/studies.
+            // clause's LBD) – see agent/memory/studies.
             lbd
         } else {
             self.analysis_walk_glue
@@ -1225,7 +1225,7 @@ impl Solver {
         let mut to_delete: Vec<ClauseId> = Vec::new();
         if !candidates.is_empty() {
             // Study arm (`NIXIE_REDUCE_BY_USED`, pre-registered in
-            // docs/studies/2026-09-02-retention-signal.md): retention
+            // agent/memory/studies/2026-09-02-retention-signal.md): retention
             // *signal* experiment – rank least-used-first instead of
             // worst-glue-first, same schedule, same deletion counts, same
             // tier protection. The 2026-08-22 reduce study measured random
@@ -1234,7 +1234,7 @@ impl Solver {
             // replacement signal. Off by default.
             let by_used = crate::reduce_by_used_enabled();
             // Adaptive arm (`NIXIE_REDUCE_ADAPT` / `NIXIE_REDUCE_ADAPT_NULL`,
-            // pre-registered in docs/studies/2026-09-02-adaptive-retention.md):
+            // pre-registered in agent/memory/studies/2026-09-02-adaptive-retention.md):
             // rank by glue only when glue actually ranks usage among the
             // candidates – the best-glue quartile must have a higher mean
             // used-stamp than the worst-glue quartile. The null inverts the
@@ -1555,7 +1555,7 @@ impl Solver {
     }
 
     /// Clause-arena reclamation (standing-gap lever 1,
-    /// `docs/studies/2026-09-01-standing-vs-kissat-gap-decomposition.md`):
+    /// `agent/memory/studies/2026-09-01-standing-vs-kissat-gap-decomposition.md`):
     /// relocate live clauses downward in place (kissat-style sweep),
     /// dropping deleted slots and shrink padding, and rewriting the refs
     /// table and every watcher's arena slot in place. Called from both reduce paths every
@@ -1609,7 +1609,7 @@ impl Solver {
     /// searches regress deeply (Timetable and noL-11-14 go from solving to
     /// 90 s timeouts) - the trade measured net -1 on the 54-file corpus at
     /// the 40 s cap. See the root-sweep section of
-    /// `docs/studies/2026-08-30-analyze-quadratics.md`.
+    /// `agent/memory/studies/2026-08-30-analyze-quadratics.md`.
     pub(super) fn sweep_root_fixed_clauses(&mut self) {
         // Destructive-simplification gate, mirroring
         // [`Solver::elimination_allowed`]: a retired original is gone from
@@ -2374,7 +2374,7 @@ impl Solver {
                             // flip-all port regressed 13,762 violated clauses on
                             // the b21 repro – our push side differs from
                             // cadical's somewhere upstream; see
-                            // docs/studies/2026-09-18-fold-dedup-false-sat.md.
+                            // agent/memory/studies/2026-09-18-fold-dedup-false-sat.md.
                             let witness_true = match *slot {
                                 LBool::True => witness.is_pos(),
                                 LBool::False => witness.is_neg(),

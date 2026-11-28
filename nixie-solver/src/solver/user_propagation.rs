@@ -128,7 +128,7 @@ impl Solver {
     /// vocabulary and current truth of reasons, but the client is responsible
     /// for their logical validity. Callbacks receive search push/pop events.
     /// Equality/disequality events and branching hints are not wired here;
-    /// watch explicit Boolean equality atoms instead. See `docs/CP.md`.
+    /// watch explicit Boolean equality atoms instead. See `agent/memory/guides/cp-constraints.md`.
     pub fn register_user_propagator(
         &mut self,
         propagator: Box<dyn UserPropagator>,
@@ -185,7 +185,7 @@ impl Solver {
     /// Registration follows [`Self::register_user_propagator`]'s lifecycle.
     /// Graph registrations are trusted client callbacks without independent
     /// certificates: certified and proof-producing checks fail closed to
-    /// `Unknown` for them. See `docs/GRAPH.md`.
+    /// `Unknown` for them. See `agent/memory/guides/graph-constraints.md`.
     pub fn register_graph(
         &mut self,
         mut model: nixie_theories::graph::GraphModel,
@@ -219,7 +219,7 @@ impl Solver {
     /// certificates: certified and proof-producing checks fail closed to
     /// `Unknown` for them. Ordinary solving is complete for the fragment,
     /// and returned models are replayed through the propagator before
-    /// being reported. See `docs/FSM.md`.
+    /// being reported. See `agent/memory/guides/fsm-constraints.md`.
     pub fn register_fsm(
         &mut self,
         mut model: nixie_theories::fsm::FsmModel,

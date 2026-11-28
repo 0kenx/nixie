@@ -1,6 +1,6 @@
 //! Exhaustive brute-force oracle for `QF_UFFF` – the finite-field
 //! combination's replacement for a Z3 differential (Z3 has no finite-
-//! field theory; see `docs/FF_THEORY_DESIGN.md` §10).
+//! field theory; see `agent/memory/guides/finite-fields.md` §10).
 //!
 //! For randomly generated goals over tiny primes, the ground truth is
 //! computed by enumerating **every** model: every assignment of the

@@ -47,7 +47,7 @@ pub(super) use super::equiv::SubstOutcome;
 /// `NIXIE_LOG_ELIMDTL=1`: per-variable elimination decision trace, the
 /// differential-instrumentation counterpart of cadical's verbose=3 LOG
 /// lines (`trying to eliminate`, outcome, per-pair classes).  See
-/// `docs/studies/2026-09-13-elim-bound-growth.md` (phase-1 yield gap).
+/// `agent/memory/studies/2026-09-13-elim-bound-growth.md` (phase-1 yield gap).
 pub(super) fn elim_dtl_enabled() -> bool {
     #[cfg(feature = "std")]
     {

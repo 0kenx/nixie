@@ -43,7 +43,7 @@ impl Solver {
 
     /// Write the current formula as DIMACS – the env-gated blast-vs-search
     /// split tool (`NIXIE_DUMP_CNF`; see
-    /// `docs/handovers/2026-09-09-bv-false-sat.md`).
+    /// `agent/memory/handoffs/2026-09-09-bv-false-sat.md`).
     #[cfg(feature = "std")]
     pub fn debug_dump_cnf(&self, path: &str) {
         use std::fmt::Write as _;
@@ -104,7 +104,7 @@ impl Solver {
     /// which indices?" – the observation that separates era-crossing from
     /// clause-removal hypotheses, and the one that resolved the net's
     /// false-positive mode (BVE/ELS elimination; see
-    /// `docs/studies/2026-09-11-bv-constflow-results.md`, appendix).
+    /// `agent/memory/studies/2026-09-11-bv-constflow-results.md`, appendix).
     #[cfg(any(debug_assertions, test))]
     pub fn debug_clauses_containing(&self, var: Var) -> Vec<Vec<Lit>> {
         let mut out: Vec<Vec<Lit>> = Vec::new();

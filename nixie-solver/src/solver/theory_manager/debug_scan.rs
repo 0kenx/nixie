@@ -3,7 +3,7 @@
 //! At a `Sat` verdict, walk every assigned theory atom and report the first
 //! one the final theory model violates – the diagnostic used to hunt the
 //! negated-atom enforcement holes (see
-//! `docs/studies/2026-08-arithmetic-negated-atoms-false-sat.md`). Split into
+//! `agent/memory/studies/2026-08-arithmetic-negated-atoms-false-sat.md`). Split into
 //! its own module to keep the parent under the workspace line limit.
 //!
 //! Semantics note (the first version of this scanner got this wrong, which

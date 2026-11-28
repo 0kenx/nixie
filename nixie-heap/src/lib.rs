@@ -3,7 +3,7 @@
 //! Locations and values are mathematical integers; location zero is nil and
 //! cannot be allocated. `emp` describes exactly the empty heap. A points-to
 //! describes exactly one cell. Separating conjunction accepts only heaplets;
-//! classical Boolean connectives accept their reifications. See `docs/HEAP.md`
+//! classical Boolean connectives accept their reifications. See `agent/memory/guides/heap.md`
 //! for the reduction, completeness argument, and deliberately excluded syntax.
 
 use nixie_core::ast::{TermId, TermManager};

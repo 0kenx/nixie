@@ -1,142 +1,39 @@
 # nixie-cli
 
-Command-line interface for Nixie SMT solver.
+The `nixie` binary: batch solving of SMT-LIB, DIMACS, QDIMACS, TPTP and WCNF
+inputs, an interactive REPL, watch mode, the SMT-COMP output mode, model
+enumeration and counting, unsat cores, proof logging and offline
+verification, certified mode, analysis and formatting modes, and – as Cargo
+features off by default – an LSP server, a REST/WebSocket server with a live
+dashboard, the SMT-COMP report and the learned tactic selection
+(ADR [0013](../spec/ADRs/0013-cli-features.md)).
 
-## Installation
+- Specification: [`spec/system/cli.md`](../spec/system/cli.md).
+- Guide: [`agent/memory/guides/getting-started.md`](../agent/memory/guides/getting-started.md) §3.
 
-From crates.io:
-
-```bash
-cargo install nixie-cli
+```sh
+nixie problem.smt2               # SMT-LIB responses on stdout, diagnostics on stderr
+nixie -i                         # the REPL
+nixie --preset thorough problem.smt2
+nixie --dimacs problem.cnf       # DIMACS; --maxsat file.wcnf for MaxSAT
+nixie --certified-mode problem.smt2
+nixie --completions bash
 ```
 
-Or build from source:
+The exit status is `0` when every input was processed to its end and `1`
+when one could not be; an `(error …)` inside a script is a response, not an
+exit.
 
-```bash
-git clone https://github.com/0kenx/nixie
-cd nixie/nixie-cli
-cargo build --release
-# Binary will be at: target/release/nixie
+## Build and install
+
+```sh
+cargo build -p nixie-cli                        # the solve-only binary
+cargo build -p nixie-cli --features all-fronts  # every front door
+cargo install --path nixie-cli                  # installs the default
 ```
 
-## Usage
-
-### Solve SMT-LIB2 Files
-
-```bash
-# Solve a single file
-nixie input.smt2
-
-# Solve multiple files
-nixie file1.smt2 file2.smt2 file3.smt2
-
-# Read from stdin
-cat input.smt2 | nixie -
-```
-
-### Interactive Mode
-
-```bash
-nixie --interactive
-
-# Or use short flag
-nixie -i
-```
-
-In interactive mode, enter SMT-LIB2 commands directly:
-
-```
-nixie> (set-logic QF_LIA)
-nixie> (declare-const x Int)
-nixie> (assert (> x 0))
-nixie> (check-sat)
-sat
-nixie> (exit)
-```
-
-### Options
-
-```
-USAGE:
-    nixie [OPTIONS] [FILES]...
-
-ARGS:
-    <FILES>...    Input SMT-LIB2 files (use - for stdin)
-
-OPTIONS:
-    -i, --interactive    Run in interactive mode
-    -v, --verbose        Enable verbose output
-    -t, --timeout <MS>   Set timeout in milliseconds
-        --certified-mode Require an independently checked result certificate
-    -h, --help           Print help information
-    -V, --version        Print version information
-```
-
-### Certified mode
-
-`nixie --certified-mode input.smt2` applies a fail-closed exit gate. A `sat`
-candidate is returned only after the original assertion DAG evaluates to true
-under the concrete model, using cached exact integer, rational, and bit-vector
-operations. An `unsat` candidate is currently returned only when the
-propositional skeleton is contradictory without theory semantics: Nixie
-independently builds a complete Tseitin encoding, generates an LRAT refutation,
-and checks that refutation in process. A result whose certificate cannot be
-constructed or completely checked is reported as `unknown`.
-
-The checker design and current trusted boundary are documented in
-[`docs/CERTIFIED_MODE.md`](../docs/CERTIFIED_MODE.md).
-
-The command-line policy cannot be disabled by commands in the input script.
-Library users can select the same reversible SMT option with
-`(set-option :certified-mode true)`, or call `Context::require_certified_mode()`
-for the non-downgradable embedding policy.
-
-## Examples
-
-### Basic Satisfiability
-
-```bash
-echo '
-(set-logic QF_LIA)
-(declare-const x Int)
-(assert (> x 0))
-(assert (< x 10))
-(check-sat)
-' | nixie -
-```
-
-Output:
-```
-sat
-```
-
-### Unsatisfiable Problem
-
-```bash
-echo '
-(set-logic QF_LIA)
-(declare-const x Int)
-(assert (> x 10))
-(assert (< x 5))
-(check-sat)
-' | nixie -
-```
-
-Output:
-```
-unsat
-```
-
-## Exit Codes
-
-| Code | Meaning |
-|------|---------|
-| 0    | Success (satisfiable or completed) |
-| 1    | Unsatisfiable |
-| 2    | Unknown/Timeout |
-| 3    | Parse error |
-| 4    | Other error |
+A flag whose feature is missing exits with a message naming the feature.
 
 ## License
 
-Apache-2.0
+Apache-2.0.

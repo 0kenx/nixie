@@ -3,7 +3,7 @@
 This suite measures the implemented `HeapSolver` API, which reduces exact integer
 heaplets to LIA and Boolean constraints. It is **not** a native separation-logic
 procedure, and has no list-segment (`ls`) or inductive-predicate support. See
-[the fragment specification](../../docs/HEAP.md). No search heuristic is changed;
+[the fragment specification](../../agent/memory/guides/heap.md). No search heuristic is changed;
 these cross-solver comparisons describe implementations, not a causal heuristic
 improvement. A matched-null experiment would be required for a heuristic claim.
 
@@ -117,7 +117,7 @@ required CVC5 constant-array option and perf's NUL-terminated FIFO acknowledgeme
 
 `compare_optimization.py` runs the fixed baseline / identity-substitution /
 specialized matrix specified in
-[the optimization preregistration](../../docs/studies/2026-09-22-heap-definition-optimization.md).
+[the optimization preregistration](../../agent/memory/studies/2026-09-22-heap-definition-optimization.md).
 Pass `--baseline` and `--driver` absolute binary paths, plus the same reference
 and store options as above. The measured `run.py worker` is unchanged; reference
 versions are recorded but reference performance cells are reused from the prior
@@ -135,7 +135,7 @@ reported separately from seeds 0–9. Unknown results never enter paired costs.
 
 `anchor_experiment.py` runs the fixed baseline / retained-pair control /
 reduced-encoding experiment in the
-[anchor preregistration](../../docs/studies/2026-09-22-heap-anchor-reduction.md).
+[anchor preregistration](../../agent/memory/studies/2026-09-22-heap-anchor-reduction.md).
 It accepts the same baseline/driver/reference/store options as the earlier
 comparison. The driver uses `HEAP_PERF_ANCHOR_REDUNDANCY=1` for the control;
 `comparisons COUNT` reports actual map-comparison construction calls.
@@ -166,7 +166,7 @@ or the new library (`heap_perf_next` example); build both as standalone clients
 with identical release profiles as recorded in the study.
 
 The fixed six-arm matrix, targets, controls, seeds, resource caps and once-only
-recovery rules are [preregistered here](../../docs/studies/2026-09-22-heap-four-optimizations.md).
+recovery rules are [preregistered here](../../agent/memory/studies/2026-09-22-heap-four-optimizations.md).
 Run `python3 -m unittest discover -s bench/heap_perf -p 'test_*.py'` for harness
 checks. From a clean committed checkout, run `python3 bench/heap_perf/next_experiment.py
 --baseline /absolute/cached/old/heap_perf_next --driver /absolute/cached/new/heap_perf_next

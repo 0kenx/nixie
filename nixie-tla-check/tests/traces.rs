@@ -171,7 +171,7 @@ Inv  == r.a = 2
 /// `<<1, "">>`: the solver's model had no value for a string-sorted term
 /// pinned only by an equality, so a default was installed that contradicted
 /// the assertion. The replay caught it, and
-/// `docs/studies/2026-09-14-model-completion-overrides-datatype-fields.md`
+/// `agent/memory/studies/2026-09-14-model-completion-overrides-datatype-fields.md`
 /// records the fix.
 #[test]
 fn a_tuple_valued_variable_decodes() {
@@ -195,7 +195,7 @@ Inv  == t[1] = 2
 /// impossible: an array-sorted term had no model value at all and
 /// `Model::eval` could not reduce a `select`, so every point looked
 /// unconstrained and came back as the sort's default. See
-/// `docs/studies/2026-09-14-no-model-for-array-variables.md`.
+/// `agent/memory/studies/2026-09-14-no-model-for-array-variables.md`.
 #[test]
 fn a_function_built_by_init_decodes() {
     let st = states(

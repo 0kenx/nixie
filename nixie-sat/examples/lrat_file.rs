@@ -30,7 +30,7 @@ fn main() {
     let bve = args.iter().any(|a| a == "--bve");
     if let Some(sd) = flag_value(&args, "--seed") {
         // Study knob: re-seed the solver RNG (trajectory-variance frames
-        // for LRAT-mode comparisons; see docs/BENCHMARKING.md).
+        // for LRAT-mode comparisons; see agent/memory/guides/benchmarking.md).
         // Parsed before solver construction below via a closure-scoped var.
         SEED_OVERRIDE.set(sd.parse::<u64>().unwrap_or(0)).ok();
     }

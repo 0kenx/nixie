@@ -1578,7 +1578,7 @@ fn rephase_incremental_push_pop_stays_consistent() {
 /// clause-management fixes (retire reason fixups + binary-edge purge, DRAT
 /// deletion completion, subsumption promotion, deletion-aware arena reads)
 /// closed it; the doc was re-verified 2026-08-25 (see
-/// `docs/studies/2026-08-inprocessing-soundness-recheck.md`).  If this test
+/// `agent/memory/studies/2026-08-inprocessing-soundness-recheck.md`).  If this test
 /// ever fails, presets must be re-audited before anything else ships.
 #[test]
 fn pigeonhole_inprocessing_interval_1_stays_unsat() {

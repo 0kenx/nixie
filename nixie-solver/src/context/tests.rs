@@ -651,7 +651,7 @@ fn ordinary_reset_restores_certified_option_default() {
     );
 }
 
-// ======== FSM command surface (docs/FSM.md) ========
+// ======== FSM command surface (agent/memory/guides/fsm-constraints.md) ========
 
 /// A full synthesis script: positive and negative examples over a
 /// stay/move automaton, solved through the SMT-LIB command surface,

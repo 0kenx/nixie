@@ -1,4 +1,4 @@
-//! Prime finite fields 𝔽_p for the `QF_FF` theory (`docs/FF_THEORY_DESIGN.md` §4.1).
+//! Prime finite fields 𝔽_p for the `QF_FF` theory (`agent/memory/guides/finite-fields.md` §4.1).
 //!
 //! Elements are stored in Montgomery form (`a·R mod p`, `R = 2^{64·n}`) over
 //! 64-bit limbs, `SmallVec<[u64; 4]>` so the ZK primes (BN254 / BLS12-381

@@ -16,7 +16,7 @@
 //! What is left here are switches that *change what the solver does*
 //! (an A/B arm, a schedule), cached once per process. No test toggles them
 //! mid-process (verified: no test references them), so caching cannot change
-//! observable behaviour beyond the cost. `docs/ENVIRONMENT.md` lists them.
+//! observable behaviour beyond the cost. `agent/memory/guides/environment.md` lists them.
 
 #![cfg(feature = "std")]
 #![cfg_attr(not(test), allow(unused))]

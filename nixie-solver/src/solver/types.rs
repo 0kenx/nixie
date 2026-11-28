@@ -353,7 +353,7 @@ pub struct SolverConfig {
     /// units of 1e-9 (`(set-option :delta …)`; default 0.001 → 1_000_000)
     /// because `SolverConfig` is `Eq` (the verdict cache compares it by
     /// value).  A constraint `e ⋀ c` is decided against the weakened bound
-    /// `c ± δ·(1+|c|)`.  See `docs/TRANS.md`.
+    /// `c ± δ·(1+|c|)`.  See `agent/memory/guides/transcendental.md`.
     pub trans_delta_nanos: i64,
     /// The transcendental theory's branch-node budget
     /// (`(set-option :trans-max-branches …)`; default 100_000).  Budget
@@ -840,7 +840,7 @@ impl Model {
                     // array term cannot answer: a `select` evaluates to
                     // itself, so every point of a function looks
                     // unconstrained even when a `store` chain pins it. That
-                    // is what `docs/studies/2026-09-14-no-model-for-array-\
+                    // is what `agent/memory/studies/2026-09-14-no-model-for-array-\
                     // variables.md` recorded, and it is what a TLA+ sequence
                     // -- a length and a `store` chain -- needs in order to be
                     // read back out of a model at all.

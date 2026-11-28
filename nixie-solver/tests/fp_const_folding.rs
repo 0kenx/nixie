@@ -1,7 +1,7 @@
 //! Regression: FP constant semantics at the solver level.
 //!
 //! Covers the two FP rungs landed 2026-09-08 (see
-//! `docs/studies/2026-09-08-fp-const-folding.md`):
+//! `agent/memory/studies/2026-09-08-fp-const-folding.md`):
 //!
 //! 1. **Bit-pattern value marks on FP literals**: SMT-LIB `=` on floats is
 //!    *datum identity* – `(_ +zero e s) ≠ (_ -zero e s)`, distinct finite

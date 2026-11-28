@@ -1,105 +1,30 @@
-# nixie-ml – Machine Learning-Guided Heuristics for Nixie
+# nixie-ml
 
-Machine learning-guided heuristics for the Nixie SMT solver, providing adaptive branching, clause deletion, restart policies, and tactic selection driven by learned models trained on solving experience.
+Learned heuristics and the tactic selector: the models (`DecisionTree`,
+`LinearModel`, `NeuralNetwork`), the learners for branching, restarts and
+clause deletion, the selector (`TacticSelector`, `MlTacticEngine`,
+`Portfolio` over `FormulaFeatures`), and the training loop
+(`DataCollector`, `OfflineTrainer`, `OnlineLearner`).
 
-| Metric | Value |
-|:-------|:------|
-| Version | 0.3.1 |
-| Status | Alpha |
-| Tests | 175 passing |
-| Source Files | 29 |
-| Rust LoC | ~6,042 |
-| Public API | 296 items |
-| `todo!`/`unimplemented!` | 0 |
-
-## Features
-
-- **ML-Enhanced VSIDS Branching** – learned variable selection augments classical VSIDS scores with feature-based predictions
-- **Adaptive Clause Deletion** – usefulness predictor scores learned clauses; poor clauses are pruned earlier to reduce memory pressure
-- **Adaptive Restart Policies** – online-learned policy selects among restart schedules based on solver state signals
-- **Formula Classification and Tactic Selection** – extracts formula features to pick the best solving strategy from a portfolio before search begins
-- **Online Learning** – solver decisions and outcomes update models incrementally during a run
-- **Offline Training** – batch trainer consumes collected solve traces to pre-train models for persistent deployment
-- **Pure Rust** – no C/C++, no FFI; all model types (linear, decision tree, neural network) are implemented natively
-
-## Architecture
-
-| Module | Description |
-|:-------|:------------|
-| `branching` | ML-enhanced VSIDS: feature extraction, online learner, VSIDS integration |
-| `clause_learning` | Clause usefulness predictor and ML-driven deletion policy |
-| `models` | Internal model types: linear model, decision tree, neural network, tensor, activations, loss, optimizer |
-| `restarts` | Adaptive restart policy: policy learner, online adaptation to solver state |
-| `tactic` | Formula feature extraction, tactic portfolio, strategy selector |
-| `training` | Data collection from solver runs, offline batch trainer, online learning pipeline |
-
-## Quick Start
-
-Add `nixie-ml` to your workspace member and enable it from `nixie-solver`:
-
-```toml
-[dependencies]
-nixie-ml = { workspace = true }
-```
-
-### Enabling ML Branching
+- Specification: [`spec/system/tooling.md`](../spec/system/tooling.md) §1,
+  [`spec/system/measurement.md`](../spec/system/measurement.md).
 
 ```rust
-use nixie_ml::branching::{MlVsids, BranchingFeatures};
-use nixie_ml::training::online_learning::OnlineLearner;
+use nixie_ml::Prediction;
 
-// Build an ML-enhanced VSIDS heuristic
-let learner = OnlineLearner::default();
-let mut ml_vsids = MlVsids::new(learner);
-
-// Feed solver state features and obtain a branching decision
-let features = BranchingFeatures::from_solver_state(&state);
-let decision = ml_vsids.select_literal(&features);
+let p: Prediction<u32> = Prediction::new(1, 0.9);
+assert!(p.is_confident(0.5));          // below the threshold the default posture is used
 ```
 
-### Tactic Selection
+A prediction never changes a verdict: it chooses a posture, an order or a
+budget, and carries its confidence. The CLI's `--ml-tactic-selection`
+(feature `ml`) is off by default; enabling a learned heuristic by default is
+a measurement-protocol decision.
 
-```rust
-use nixie_ml::tactic::{FormulaFeatures, TacticSelector, TacticPortfolio};
+## Build
 
-let portfolio = TacticPortfolio::default();
-let selector = TacticSelector::new(portfolio);
-
-let features = FormulaFeatures::extract(&formula);
-let tactic = selector.select(&features);
-tactic.apply(&mut solver)?;
-```
-
-### Offline Training
-
-```rust
-use nixie_ml::training::{DataCollector, OfflineTrainer};
-
-// Collect solve traces
-let mut collector = DataCollector::new();
-collector.record_run(&solve_result);
-
-// Train a model from collected data
-let trainer = OfflineTrainer::default();
-let model = trainer.train(collector.dataset())?;
-model.save("branching_model.json")?;
-```
-
-## Benchmarks
-
-Two criterion benchmark suites are included under `benches/`:
-
-| Benchmark | Measures |
-|:----------|:---------|
-| `ml_overhead` | Wall-clock overhead introduced by ML prediction calls during a solve |
-| `prediction_accuracy` | Branching prediction accuracy against a ground-truth optimal policy |
-
-Run with:
-
-```sh
-cargo bench -p nixie-ml
-```
+`cargo build -p nixie-ml`; `#![forbid(unsafe_code)]`.
 
 ## License
 
-Apache-2.0 – Copyright COOLJAPAN OU (Team Kitasan)
+Apache-2.0.

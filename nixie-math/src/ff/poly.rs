@@ -1,4 +1,4 @@
-//! Sparse multivariate polynomials over 𝔽_p (`docs/FF_THEORY_DESIGN.md` §4.4).
+//! Sparse multivariate polynomials over 𝔽_p (`agent/memory/guides/finite-fields.md` §4.4).
 //!
 //! A polynomial is a map from monomials (exponent vectors, reusing the
 //! coefficient-agnostic parts of `nixie_math::polynomial::Monomial`) to

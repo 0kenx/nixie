@@ -104,7 +104,7 @@ impl ArithSolver {
     /// bar** (12 seeds × 3 arms: 42 genuine recoveries, all 40 sat models
     /// z3-validated by binding + negation, zero wrong verdicts, the matched
     /// null dominated 42-vs-28, armed differentials clean – see
-    /// `docs/studies/2026-09-20-lia-branch-lemma-channel.md`).  Set
+    /// `agent/memory/studies/2026-09-20-lia-branch-lemma-channel.md`).  Set
     /// `NIXIE_LIA_BRANCH_LEMMA=0` to restore the unarmed search (the
     /// pre-flip default).
     pub(crate) fn lia_branch_channel_on() -> bool {
@@ -493,7 +493,7 @@ impl ArithSolver {
     /// satisfying assignments for feasible systems – the class
     /// branch-and-bound cannot close (unbounded pure-equality systems such
     /// as the parity obligations; see
-    /// `docs/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
+    /// `agent/memory/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
     ///
     /// A pure function of `int_equalities`; callers memoize via
     /// [`ArithSolver::int_eq_cache`].  Guards (system size,

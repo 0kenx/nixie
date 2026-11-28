@@ -1,6 +1,6 @@
 //! Tests for the BVE-after-fold skip policy (`NIXIE_FOLD_BVE_SKIP`) –
 //! the 2026-09-21 slice of the SSR-binaries study §5
-//! (`docs/studies/2026-09-18-ssr-binaries.md`): when the pre-search ELS
+//! (`agent/memory/studies/2026-09-18-ssr-binaries.md`): when the pre-search ELS
 //! fixpoint collapsed the formula beyond the threshold, the unconditional
 //! phase-1 elimination is consumed without running.  Default off =
 //! bit-identical.  All arms drive the policy through `test_knobs`

@@ -87,7 +87,7 @@ fn wide_literals_reach_the_solver_intact() {
 /// `BigInt` constant folding in `TermManager::mk_add` (and checked
 /// accumulation behind it); reproduced without any TLA+ by
 /// `examples/widerepro.rs`, written up in
-/// `docs/studies/2026-09-13-lia-wide-literal-arithmetic.md`.
+/// `agent/memory/studies/2026-09-13-lia-wide-literal-arithmetic.md`.
 #[test]
 fn wide_literals_above_i64_max() {
     for body in [

@@ -1,7 +1,7 @@
 //! Parser acceptance tests.
 //!
 //! These are the seed of the parser differential suite described in
-//! `docs/TLA_FRONTEND_DESIGN.md` §5: every construct here is one the Apalache
+//! `agent/memory/guides/tla-frontend-design.md` §5: every construct here is one the Apalache
 //! fragment requires, and every rejection is one that must stay a rejection.
 
 use nixie_tla_syntax::ast::*;

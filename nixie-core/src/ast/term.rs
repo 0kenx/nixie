@@ -135,7 +135,7 @@ pub enum TermKind {
     // Transcendental functions over the reals (`Real -> Real`).  These make
     // the constraint language undecidable; the transcendental theory answers
     // them with dReal-style delta-satisfiability (interval constraint
-    // propagation – `nixie-theories/src/trans/`, `docs/TRANS.md`), never by
+    // propagation – `nixie-theories/src/trans/`, `agent/memory/guides/transcendental.md`), never by
     // pretending they are linear.
     /// `e^x`
     Exp(TermId),

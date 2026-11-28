@@ -1,5 +1,5 @@
 //! Batch congruence closure over finite-field-sorted terms – the EUF half
-//! of the `QF_UFFF` combination (`docs/FF_THEORY_DESIGN.md` §7).
+//! of the `QF_UFFF` combination (`agent/memory/guides/finite-fields.md` §7).
 //!
 //! The pure-`QF_FF` dispatch treats an uninterpreted application with an
 //! FF result sort (`f : 𝔽pⁿ → 𝔽p`) as an **opaque ring variable**; the

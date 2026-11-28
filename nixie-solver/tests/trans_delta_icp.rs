@@ -1,6 +1,6 @@
 //! Transcendental theory (δ-ICP) integration tests.
 //!
-//! Every verdict here is a soundness contract (see `docs/TRANS.md`):
+//! Every verdict here is a soundness contract (see `agent/memory/guides/transcendental.md`):
 //!
 //! * `unsat` answers must be TRUE refutations – δ-unsat implies unsat;
 //! * `delta-sat` answers must come with a witness whose published values
@@ -253,7 +253,7 @@ fn trig_identity_contradiction_unbounded_is_unknown() {
     // The same identity over ALL of ℝ cannot be refuted by bisection (a
     // periodic function over an unbounded ray never runs out of boxes) –
     // the honest verdict is `unknown`, never a guess.  dReal shares this
-    // limitation; see docs/TRANS.md.
+    // limitation; see agent/memory/guides/transcendental.md.
     let r = run_sat(
         r#"(set-logic QF_NRT)
         (declare-const x Real)

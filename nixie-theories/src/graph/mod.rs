@@ -62,7 +62,7 @@
 //!   all-edges CSRs are built once per backtrack epoch and traversed
 //!   skipping currently-false edges, with backward-closure and cycle memos
 //!   kept exactly valid by witness-checked dirty-marking and localized
-//!   repair (`ViewCache`; the scheme is documented in `docs/GRAPH.md`).
+//!   repair (`ViewCache`; the scheme is documented in `agent/memory/guides/graph-constraints.md`).
 //!   A backtrack ends the epoch: the next run re-reads the fixations from
 //!   the manager, so no deletion handling is ever wrong – the re-read is
 //!   the cost of a pop.
@@ -72,7 +72,7 @@
 //! Graph registrations are *trusted client callbacks*: like arbitrary user
 //! propagators, they carry no independently checkable certificate, so
 //! proof-producing and certified checks fail closed to `Unknown`
-//! (see `docs/CP.md`'s callback trust contract). Ordinary (non-certified)
+//! (see `agent/memory/guides/cp-constraints.md`'s callback trust contract). Ordinary (non-certified)
 //! solving is complete for this fragment, and returned models are
 //! independently replayed through the propagator before being reported.
 //!

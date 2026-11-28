@@ -768,7 +768,7 @@ impl ClauseArena {
     /// reclaim deleted slots *and* shrink padding. This is the real
     /// implementation of the compaction the reduce loop has always called
     /// (it was an empty stub until 2026-09; see
-    /// `docs/studies/2026-09-01-standing-vs-kissat-gap-decomposition.md`).
+    /// `agent/memory/studies/2026-09-01-standing-vs-kissat-gap-decomposition.md`).
     ///
     /// * `slots` must list **every** slot the database has ever allocated,
     ///   indexed by clause id – the database's `refs` table is exactly

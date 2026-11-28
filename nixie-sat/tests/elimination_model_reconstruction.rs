@@ -1,5 +1,5 @@
 //! Model-reconstruction regression for elimination/ELS obligations
-//! (2026-09-13, `docs/studies/2026-09-13-extstack-reconstruction.md`).
+//! (2026-09-13, `agent/memory/studies/2026-09-13-extstack-reconstruction.md`).
 //!
 //! The bug class this file pins: `save_model` used to reconstruct
 //! BVE-eliminated variables from a *positive-side* record (`bve_def`) plus a

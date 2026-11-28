@@ -15,7 +15,7 @@
 //! has to prove/refute the equality – this is the layer where the
 //! historical wide-width bugs lived (`bv_wide_soundness.rs`) and where the
 //! reverted structural-rewriting study left a latent, un-root-caused
-//! width-126 interaction (`docs/studies/2026-09-10-bv-structural-rewriting-screen.md`,
+//! width-126 interaction (`agent/memory/studies/2026-09-10-bv-structural-rewriting-screen.md`,
 //! revival path item 1).  The width pool below is chosen around every
 //! limb boundary (63/64/65, 125/126/127) and odd small widths.
 //!

@@ -90,7 +90,7 @@ through the same checker):
   standard `x[self] := …` multiprocess shape): CLOSED 2026-09-23, in three
   stacked steps – the set-pair budget (named cap at 256), the equality-only
   array false-`sat` fix (eager axiom-1 self-reads; see
-  `docs/studies/2026-09-23-equality-only-array-false-sat.md`), and
+  `agent/memory/studies/2026-09-23-equality-only-array-false-sat.md`), and
   branch-consistent don't-care completion in the trace decoder (the model's
   store chains and aliases are walked before any default). The shape now
   answers `Violation { step: 4 }` with a **replayed** counterexample –

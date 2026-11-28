@@ -114,7 +114,7 @@ python3 bench/cp_perf/reference.py report --root precompile \
 Add `--first-seed 10` to runs and report for held-out confirmation. The Z3
 record's source revision identifies the benchmark-driving Nixie checkout;
 Z3 itself is identified by its actual version and binary hash. See the
-[study](../../docs/studies/2026-09-22-cp-scheduling-bounds.md) for limitations,
+[study](../../agent/memory/studies/2026-09-22-cp-scheduling-bounds.md) for limitations,
 model-check accounting and results. Run harness tests with
 `python3 -m unittest discover -s bench/cp_perf -p 'test_reference.py'`.
 
@@ -129,7 +129,7 @@ seven families. For the larger-case grid use:
 --family unknown --family present --family sparse --first-seed 10
 ```
 
-The [larger-case study](../../docs/studies/2026-09-23-cp-larger-cases.md)
+The [larger-case study](../../agent/memory/studies/2026-09-23-cp-larger-cases.md)
 records all source/binary identities, reused cells, profiles and per-seed data.
 For its baseline-only Z3 comparison, pass the same frozen Nixie revision as
 both `--baseline` and `--treatment` to the existing report command; the

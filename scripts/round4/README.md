@@ -26,7 +26,7 @@ python3 scripts/round4/camp14.py "$RUN/corpus" \
 
 Every judged report records the actual Z3 version. Unknowns and timeouts are
 inconclusive, not agreements. Preserve results and seed manifests; do not rerun
-an existing measurement cell. Follow [the benchmarking guide](../../docs/BENCHMARKING.md)
+an existing measurement cell. Follow [the benchmarking guide](../../agent/memory/guides/benchmarking.md)
 for experiments, including matched nulls for heuristic comparisons. Campaigns
 use at most two workers and must run after builds and test suites finish.
 

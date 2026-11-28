@@ -261,7 +261,7 @@ impl Solver {
             // changes the search trajectory, which makes every before/after
             // measurement a different-search comparison. Any correction here
             // must go through the matched-null methodology in
-            // docs/BENCHMARKING.md first.
+            // agent/memory/guides/benchmarking.md first.
             //
             // Binary clauses left the watch lists (BIG-authoritative BCP,
             // 2026-09) but MUST still be counted here: the phantom counter

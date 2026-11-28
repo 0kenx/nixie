@@ -22,7 +22,7 @@ wasm-opt = false
 # The one size lever. `nlsat` is a real dependency edge
 # (`nixie-solver/nlsat` -> `nixie-theories/nlsat` -> the `nixie-nlsat` crate):
 # dropping it removes compiled code – 194,260 raw / 68,268 gzip bytes on a
-# comparably shaped shim (docs/UPSTREAM_PORTS.md) – and costs completeness
+# comparably shaped shim (agent/memory/studies/upstream-ports.md) – and costs completeness
 # on nonlinear arithmetic: a QF_NIA/NRA goal that needs the
 # cell-decomposition core answers `unknown`, never a wrong verdict. Linear
 # theories are unaffected. The Cargo idiom for the small build is the

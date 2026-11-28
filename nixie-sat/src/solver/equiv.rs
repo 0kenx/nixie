@@ -663,7 +663,7 @@ impl Solver {
     pub(super) fn rebuild_watches_and_binary_graph(&mut self) {
         let num_vars = self.num_vars;
         // CSR dual-write drifted-state validation (slice 2,
-        // `docs/studies/2026-09-13-csr-watches-kickoff.md`): before either
+        // `agent/memory/studies/2026-09-13-csr-watches-kickoff.md`): before either
         // representation resets, the shadow – maintained since the previous
         // rebuild through every BCP scan (keep/remove/move) and every
         // cold-path mutation (attach, deletion, relocation, rollback) –

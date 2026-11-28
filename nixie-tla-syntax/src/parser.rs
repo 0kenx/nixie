@@ -2,7 +2,7 @@
 //!
 //! # Why layout lives here and not in the lexer
 //!
-//! `docs/TLA_FRONTEND_DESIGN.md` §1.1 proposed handling junction lists as a
+//! `agent/memory/guides/tla-frontend-design.md` §1.1 proposed handling junction lists as a
 //! Haskell-style token-stream transformer that inserts virtual brackets, so
 //! that the grammar proper stays context-free. **Implementation found that
 //! this does not work**, and the reason is worth recording.
@@ -2013,7 +2013,7 @@ impl Parser {
     ///
     /// `{a, b}` has no top-level `:`; `{x \in S : P}` has a `\in` before its
     /// `:`; `{e : x \in S}` does not. This is the arbitrary lookahead that
-    /// `docs/TLA_FRONTEND_DESIGN.md` §1.0 names as an obstacle to LR(1) – a
+    /// `agent/memory/guides/tla-frontend-design.md` §1.0 names as an obstacle to LR(1) – a
     /// Pratt parser can simply look.
     fn parse_brace(&mut self, start: Span) -> Result<Expr> {
         self.expect_sym("{")?;

@@ -35,6 +35,8 @@ for agreeing violations – equal counterexample length.
 | `Agree-Violation` | both `Error` (exit 12) with equal counterexample length; a difference is a `MISMATCH`. Both tools search lengths in increasing order, so each one's first counterexample is the shortest. An *action* invariant is counted from the transition Apalache names it at (`State N`) plus one, which is the step Nixie reports |
 | `Agree-Deadlock` | both `Deadlock` |
 | `Agree-Refused` | both refuse the cell with the same non-verdict exit code |
+| `Agree-Violation-Stuttering` | both `Error`, and Nixie's replayed lasso **stutters** (issue #51): the oracle's lasso has no stuttering step, so no length of its counterexample is comparable; not a match and not a mismatch |
+| `OracleDefect-Stuttering` | oracle `NoError`/`ExecutionsTooShort`, Nixie `Error` on a replayed **stuttering** lasso: TLA+'s behaviours may stutter, the oracle's cannot – a known oracle defect, apart from `OracleFailed` because it is decided on both sides |
 | `MISMATCH` | same cell, different verdict class |
 | `Inconclusive` | `Unknown` or timeout (124) on either side |
 | `Declined` | Nixie 75/120/150, or 255 with no outcome line (a refused option, a missing role): it could not evaluate the cell |
@@ -67,6 +69,41 @@ new store is meant (a re-pin). And never rebuild the Nixie binary into a
 path a running harness is spawning it from: a cell launched during the
 swap loses its output – on 2026-11-27 five cells lost their lasso line
 that way and were classed without their length.
+
+## The 26 `--temporal` cells with stuttering modelled (2026-11-28)
+
+`main` with issue #51's default (the lasso over `Next \/ UNCHANGED v`),
+pinned oracle 0.63.0, cached, every `--temporal` cell of the corpus:
+
+| class | count |
+|---|---:|
+| Agree-Ok | 5 |
+| Agree-Violation | 2 |
+| Agree-Violation-Shorter | 0 |
+| Agree-Violation-Stuttering | 8 |
+| OracleDefect-Stuttering | 11 |
+| Declined / Inconclusive / OracleFailed | 0 |
+| **MISMATCH** | **0** |
+
+* Every Nixie `Error` was replayed step by step; every one classed
+  `Stuttering` is a one-step lasso whose loop stutters.
+* **The two `Inconclusive` cells are decided.** `NoLoopsNoProblems` (the
+  `Range`-over-`Int` family that timed out at every length, #29's remaining
+  four): its `Liveness` property `[](x > 50 => <>[](y > 50))` is violated by
+  the behaviour that stutters in a state with `x > 50`, `y <= 50` – found at
+  length 1. So is `LongPrefix`'s `Liveness`, `Unknown` before.
+* The cells the oracle's `FalseLiveness` and Nixie agree on in *length*
+  are now two: `NoTemporalOperatorsInTemporalProp`'s `ExplicitInvariant`
+  and `TemporalPropsOverActions`'s `FalseLiveness` (a four-state cycle,
+  shorter than any stuttering lasso can be: the prefix itself breaks the
+  property). The two `Agree-Violation-Shorter` cells of the earlier standing
+  (`LetIn`'s and `NestedTemporalInBool`'s `FalseLiveness`) are
+  `Agree-Violation-Stuttering` now: the shortest violating lasso is the
+  stuttering one, one step, against the oracle's three.
+* Under `--no-stutter` the lasso is the one the 2026-11-27 standing was
+  measured with (Agree-Ok 7, Agree-Violation 7, Agree-Violation-Shorter 2,
+  Inconclusive 2): the encoding is byte-identical with the stuttering
+  disjunct absent.
 
 ## Standing result (2026-11-27, second pass, all 253 cells)
 
@@ -276,6 +313,19 @@ before the harness fixes below and is superseded.
 * **`Agree-Violation` did not compare lengths** although this document said
   it did. It does now, with the action-invariant rule above.
 
+### Fixed 2026-11-28
+
+* **A stuttering lasso was a `MISMATCH`.** With stuttering modelled
+  (issue #51) the comparator read `NoError`/`Error` on eleven cells and
+  a length disagreement on eight as mismatches: the oracle's lasso has no
+  stuttering step. `x_stut` (read off `; the loop stutters` on Nixie's
+  counterexample line) now classes them apart (above). The first version
+  of that read set the variable inside the `Error`/`Error` branch only, so
+  under `set -u` a `NoError`/`Error` cell aborted the script, and where an
+  earlier cell had left it bound its stale value classed the cell: two
+  cells were counted mismatches on a stuttering counterexample they
+  printed. Read once per cell now, before any branch.
+
 ### Fixed 2026-11-27
 
 * **A spec's sibling modules did not come along.** Only a spec in a
@@ -343,7 +393,7 @@ before the harness fixes below and is superseded.
   `Agree-Violation` length changed, the shape being absent from the 26
   `--temporal` cells. A cell whose Nixie counterexample is one step
   shorter than the oracle's on a temporal property is this defect, not a
-  mismatch. Detail: `docs/studies/2026-11-27-tla-47-fairness.md`.
+  mismatch. Detail: `agent/memory/studies/2026-11-27-tla-47-fairness.md`.
   **Reproducers (2026-11-27):** `LetIn.tla --temporal=FalseLiveness` and
   `NestedTemporalInBool.tla --temporal=FalseLiveness` – `<>(x + y = 2)` and
   `<>[](x > 5)` on the swap cycle `(0, 1) ↔ (1, 0)`, false on every lasso.
@@ -355,14 +405,28 @@ before the harness fixes below and is superseded.
   `Error`, Nixie one step shorter, its trace independently replayed – as
   `Agree-Violation-Shorter`, apart from `MISMATCH`; any other length
   disagreement on a temporal cell is a mismatch.
-* **No stuttering in the lasso, on either side.** `LoopEncoder` conjoins
-  the loop logic with `Next` as is, so a behaviour that stutters forever –
-  which every `Init /\ [][Next]_v` specification has – is not a behaviour
-  of the encoded system. That is why `ManyBoxes`/`LongLoops`/
-  `NoLoopsNoProblems` "Liveness" pass on a cycle whose first state
-  violates the property once stuttering is allowed. Parity is kept (the
-  lasso is built the same way); whether to model stuttering is an open
-  semantic question for the drop-in contract.
+* **No stuttering in the lasso, on the oracle's side – decided 2026-11-28
+  (issue #51).** `LoopEncoder` conjoins the loop logic with `Next` as is, so
+  a behaviour that stutters forever – which every `Init /\ [][Next]_v`
+  specification has – is not a behaviour of its encoded system. Nixie's
+  lasso now carries the stuttering step (`Next \/ UNCHANGED v`, the `v` of
+  the formula's `[Next]_v`; every variable under `INIT`/`NEXT`), which is
+  TLA+'s reading and TLC's: `ManyBoxes`/`LongLoops`/`NoLoopsNoProblems`
+  "Liveness" pass on a cycle whose first state violates the property once
+  stuttering is allowed, and TLC reports the stuttering counterexample.
+  The comparator therefore has two classes apart from `MISMATCH`:
+  `OracleDefect-Stuttering` (oracle `NoError`, Nixie `Error` on a replayed
+  stuttering lasso) and `Agree-Violation-Stuttering` (both `Error`, Nixie's
+  replayed lasso stutters, its length not the oracle's). **Reproducers:**
+  the `Liveness` cells of `LongPrefix`, `LongLoops` (×1),
+  `NoLoopsNoProblems` (×1), `ManyBoxes`, `ManyDiamonds`, `DiamondBox`,
+  `BoxDiamond`, `NestedTemporalInBool`, `TemporalPropsOverActions` and
+  `LetIn` – 11 cells, each a one-step lasso stuttering in a state the
+  property's `[]<>`/`<>[]` operand falsifies; and the `FalseLiveness` cells
+  of the first eight of those, where both tools find a violation and only
+  Nixie's is the one-step stutter. `--no-stutter` builds the lasso as the
+  oracle does, for a parity run of the other kind. Detail:
+  `agent/memory/studies/2026-11-28-tla-51-stuttering.md`.
 * Candidates to confirm and add: `Deadlock712` ("Apalache may miss a
   deadlock", their issue 712); `InfDomFun` (expected violation but
   `f[0] = 42` appears to hold).

@@ -60,7 +60,7 @@
 //! Derived once per *assertion generation* (bumped by `assert` /
 //! `assert_named` / `pop`), consumed at the next `check_core` entry – never
 //! per theory check.  Per-check recomputation is the measured failure mode
-//! (see `docs/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
+//! (see `agent/memory/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
 //!
 //! Every quantity is bounded (row/column/lemma/width caps, evaluation depth
 //! cap); exceeding a cap emits nothing – a missed lemma is the status quo,

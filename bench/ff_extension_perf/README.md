@@ -106,7 +106,7 @@ archived duplicate attempts discovered in the initial runner.
 
 ## Completed results and checks
 
-The [study](../../docs/studies/2026-09-22-ff-extension-perf.md) records the
+The [study](../../agent/memory/studies/2026-09-22-ff-extension-perf.md) records the
 controlled optimization, fresh-seed confirmation, Z3 comparison, limitations
 and all verification attempts. Aggregate CSVs are committed beside it; raw
 cells remain in the per-machine result store. Rebuild reports without

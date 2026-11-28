@@ -49,7 +49,7 @@
 //! # Totalized semantics
 //!
 //! `log(x ≤ 0) = −∞` and `sqrt(x < 0) = 0` (dReal's totalizations,
-//! `docs/TRANS.md`); `exp`, `sin`, `cos`, `atan` are total.  Division by an
+//! `agent/memory/guides/transcendental.md`); `exp`, `sin`, `cos`, `atan` are total.  Division by an
 //! interval containing 0 evaluates to the whole line (a sound
 //! over-approximation) and *blocks* verification of any constraint whose
 //! value flows through it.

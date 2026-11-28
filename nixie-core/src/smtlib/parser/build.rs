@@ -41,7 +41,7 @@ pub(super) fn operand_plan(op: &str) -> Option<Plan> {
             | "int.to.str" | "str.from_int" | "str.to_re" | "str.to.re" | "re.*" | "re.+"
             | "re.opt" | "re.comp" | "ff.neg" | "seq.unit" | "seq.len"
             // Transcendentals over the reals (dReal-style surface; the
-            // delta-ICP theory owns them – see docs/TRANS.md).
+            // delta-ICP theory owns them – see agent/memory/guides/transcendental.md).
             | "exp" | "log" | "sin" | "cos" | "atan" | "sqrt"
             | "set.card" | "set.complement" | "set.choose" | "set.is_empty"
             | "set.is_singleton" | "set.singleton"
@@ -1019,7 +1019,7 @@ impl Parser<'_> {
             // honest rejection. `bag.partition` stays an honest parse-level
             // rejection: its result is a *tuple of bags*, a sort family
             // this surface does not build (see
-            // `docs/handovers/2026-09-19-next-session.md`).
+            // `agent/memory/handoffs/2026-09-19-next-session.md`).
             "bag.fold" => {
                 return Err(NixieError::ParseError {
                     position: self.lexer.position(),

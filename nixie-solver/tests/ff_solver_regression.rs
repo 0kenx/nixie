@@ -1,5 +1,5 @@
 //! End-to-end `QF_FF` regressions through `Context::execute_script` – the
-//! Phase-3/4 exit criteria from `docs/FF_THEORY_DESIGN.md` §11: conjunctive
+//! Phase-3/4 exit criteria from `agent/memory/guides/finite-fields.md` §11: conjunctive
 //! goals (Phase 3) and goals with Boolean structure over FF atoms
 //! (Phase 4, the lazy DPLL(T)), every `sat` carrying a model whose values
 //! print as `#f<v>m<p>` literals, and the honesty gates answering
@@ -163,7 +163,7 @@ fn bitsum_solves() {
 fn mixed_logic_is_rejected_by_the_contract() {
     // Phase-1-5 scope: `QF_FF` permits FF + Bool structure only, and the
     // logic contract rejects arithmetic-in-FF inputs at assert time –
-    // the designed behaviour (docs/FF_THEORY_DESIGN.md §3.4), safer than
+    // the designed behaviour (agent/memory/guides/finite-fields.md §3.4), safer than
     // answering: a mixed goal can never be silently half-solved.
     let mut ctx = Context::new();
     let err = ctx

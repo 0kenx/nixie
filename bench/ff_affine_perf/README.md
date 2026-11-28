@@ -1,7 +1,7 @@
 # Binary affine hard cases versus Z3
 
 Protocol, references, acceptance criteria and results:
-[study](../../docs/studies/2026-09-23-ff-affine.md).
+[study](../../agent/memory/studies/2026-09-23-ff-affine.md).
 `workload.py` fixes 13 families and an independent coefficient-array model
 oracle. Seeds 0..9 are initial; 10..19 are fresh confirmation. Unknown is
 unsolved and is excluded from solved cost ratios.

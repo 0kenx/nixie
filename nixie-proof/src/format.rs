@@ -16,7 +16,7 @@ use std::fmt;
 /// [`ProofFormat::name`], and the export itself is a free function per
 /// format – [`crate::export_to_coq`], [`crate::export_to_lean3`],
 /// [`crate::export_to_isabelle`]. A new format is a new variant plus a new
-/// `export_to_*` function; `docs/ARCHITECTURE.md` §5 reproduces this
+/// `export_to_*` function; `spec/system/architecture.md` §5 reproduces this
 /// example.
 ///
 /// ```

@@ -3,7 +3,7 @@
 //!
 //! Two lazy-lemma gaps closed together (found via the QF_ANIA `avg40`
 //! false-SAT; see
-//! `docs/studies/2026-08-arithmetic-negated-atoms-false-sat.md`):
+//! `agent/memory/studies/2026-08-arithmetic-negated-atoms-false-sat.md`):
 //!
 //! 1. **Constant-function arrays**: `((as const S) v)` parses as a qualified
 //!    `Apply` – an opaque array term unless recognized.  The axiom

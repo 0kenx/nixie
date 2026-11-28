@@ -2,7 +2,7 @@
 //!
 //! Domains use Boolean value indicators, so no new SMT-LIB syntax or theory
 //! combination axioms are needed. Values and scheduling arithmetic are exact.
-//! See `docs/CP.md` for semantics, propagation strength and the trust contract.
+//! See `agent/memory/guides/cp-constraints.md` for semantics, propagation strength and the trust contract.
 
 use crate::prelude::*;
 use crate::user_propagator::{Consequence, PropagatorContext, PropagatorResult, UserPropagator};

@@ -1,134 +1,47 @@
 # nixie-sat
 
-CDCL SAT solver implementation for Nixie.
+The CDCL SAT solver the orchestrator drives: two-watched-literal
+propagation, First-UIP conflict analysis with clause minimization, VSIDS-
+style branching with phase saving, restarts, a quality-managed learned
+clause database, preprocessing and in-processing, incremental solving under
+assumptions, DRAT/LRAT proof logging, AllSAT, backbone, and the parallel
+drivers that run independent cores. It also holds the workspace's one
+DIMACS reader and writer.
 
-## Overview
+- Specification: [`spec/system/sat-core.md`](../spec/system/sat-core.md).
 
-This crate implements a modern Conflict-Driven Clause Learning (CDCL) SAT solver with:
-
-- **Two-Watched Literals** - Efficient unit propagation
-- **VSIDS** - Variable State Independent Decaying Sum branching heuristic
-- **Clause Learning** - First-UIP conflict analysis
-- **Incremental Solving** - Push/pop for assumption-based solving
-
-## Architecture
-
-```
-┌─────────────────────────────────────────┐
-│              Solver                     │
-├─────────────────────────────────────────┤
-│  ┌─────────┐  ┌─────────┐  ┌─────────┐  │
-│  │  Trail  │  │ Watched │  │  VSIDS  │  │
-│  │         │  │  Lists  │  │         │  │
-│  └─────────┘  └─────────┘  └─────────┘  │
-├─────────────────────────────────────────┤
-│           Clause Database               │
-└─────────────────────────────────────────┘
-```
-
-## Usage
+## Use
 
 ```rust
-use nixie_sat::{Solver, SolverResult, Lit, Var};
+use nixie_sat::{ConfigPreset, Lit, Solver, SolverResult};
 
-let mut solver = Solver::new();
-
-// Create variables
+let mut solver = Solver::new();                       // or Solver::with_config(ConfigPreset::CaDiCaL.config())
 let x = solver.new_var();
 let y = solver.new_var();
-let z = solver.new_var();
-
-// Add clauses: (x OR y) AND (NOT x OR z) AND (NOT y OR NOT z)
 solver.add_clause([Lit::pos(x), Lit::pos(y)]);
-solver.add_clause([Lit::neg(x), Lit::pos(z)]);
-solver.add_clause([Lit::neg(y), Lit::neg(z)]);
-
-match solver.solve() {
-    SolverResult::Sat => {
-        let model = solver.model();
-        println!("SAT: {:?}", model);
-    }
-    SolverResult::Unsat => println!("UNSAT"),
-    SolverResult::Unknown => println!("UNKNOWN"),
-}
+solver.add_clause([Lit::neg(x), Lit::neg(y)]);
+assert_eq!(solver.solve(), SolverResult::Sat);
+let (result, _) = solver.solve_with_assumptions(&[Lit::neg(x)]);
+assert_eq!(result, SolverResult::Sat);
 ```
 
-## Explicit relation-solving example
+The search core is single-threaded and deterministic for a configuration
+and a seed; `parallel` and `portfolio` run independent solvers share-
+nothing on top of that contract. In-processing is off in every preset
+except `CaDiCaL` (ADR [0003](../spec/ADRs/0003-inprocessing-off.md)).
 
-For DIMACS inputs containing dense eight-variable functional relations,
-`cnf_solve` can apply the existing exact relation transformer in memory:
+## DIMACS
 
-```bash
-cargo build --release -p nixie-sat --example cnf_solve
-NIXIE_RELATION_FACTOR=1 target/release/examples/cnf_solve input.cnf
-```
+`nixie_sat::dimacs::{DimacsCnf, QDimacsCnf, DimacsParser, DimacsWriter}`
+are the one DIMACS readers and writer of the workspace; the CLI's DIMACS
+commands go through them.
 
-This optional mode checks the transformation before solving and validates
-every SAT model against the original CNF. Transformation limits fall back
-to the original formula. It does not export an UNSAT proof over the original
-input; use the standalone `relation_factor` certificate pipeline when proof
-files are required. See the [implementation and measured whole-path cost](../docs/studies/2026-09-09-direct-relation-solve.md).
+## Build
 
-## Modules
-
-### `literal`
-
-Literal and variable representation:
-- `Var` - Variable index
-- `Lit` - Signed literal (variable + polarity)
-- `LBool` - Three-valued logic (True, False, Undef)
-
-### `clause`
-
-Clause representation and database:
-- `Clause` - Immutable clause with literals
-- `ClauseRef` - Reference to clause in database
-- `ClauseDatabase` - Storage for all clauses
-
-### `trail`
-
-Assignment trail for backtracking:
-- Decision levels
-- Propagation reasons
-- Efficient backtracking
-
-### `watched`
-
-Two-watched literal scheme:
-- O(1) watch updates during propagation
-- Lazy watch list maintenance
-
-### `vsids`
-
-VSIDS branching heuristic:
-- Activity-based variable selection
-- Exponential decay
-- Conflict-driven bumping
-
-## Performance
-
-The solver is optimized for:
-- Cache-friendly clause storage
-- Minimal allocations during solving
-- Fast unit propagation via two-watched literals
-
-## Status (v0.3.1)
-
-| Metric | Value |
-|:-------|:------|
-| Version | 0.3.1 |
-| Status | Stable |
-| Tests | 778 passing |
-| Source files | 89 |
-| Public API items | 1,147+ |
-
-0.3.1 hardening: hyper-binary-resolution clauses are now registered in the
-learned/assertion ledgers (previously unreclaimable by clause-DB reduction,
-`forget`, or `pop`, which could grow a goal's clause count unboundedly across
-repeated push/pop+check cycles).
-
-*Last updated: 2026-07-31*
+`cargo build -p nixie-sat`; without the `std` feature the crate builds as
+`no_std` + `alloc`. The crate `#![deny(unsafe_code)]`, with the clause
+arena as the documented exception.
 
 ## License
 
-Apache-2.0
+Apache-2.0.

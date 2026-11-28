@@ -3,7 +3,7 @@
 //! The pairwise encoding of `distinct(a_1..a_n)` mints C(n,2) disequality
 //! atoms; at large n that quadratic atom set is the bottleneck the
 //! BV-circuit unification campaign measured
-//! (`docs/studies/2026-09-distinct-theory-owned-sorts.md`, Attack 3).  The
+//! (`agent/memory/studies/2026-09-distinct-theory-owned-sorts.md`, Attack 3).  The
 //! order encoding instead *sorts* the arguments with a Batcher bitonic
 //! network of `bvule`-comparators (O(n log² n) comparators, zero
 //! disequality atoms) and constrains the sorted outputs to be strictly

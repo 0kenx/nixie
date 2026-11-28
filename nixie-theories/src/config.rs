@@ -23,7 +23,7 @@ pub struct SimplexConfig {
     /// hits its budget/overflow) it falls back to the standard driver from
     /// the current basis, and ALL conflicts still come from the existing
     /// exact explanation path – no new certificate surface.  Default off
-    /// (see docs/studies/2026-08-soi-simplex.md).
+    /// (see agent/memory/studies/2026-08-soi-simplex.md).
     pub enable_soi: bool,
 }
 

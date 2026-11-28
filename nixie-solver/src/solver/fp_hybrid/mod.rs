@@ -1,5 +1,5 @@
 //! FP class/order propagation followed by monotone refinement of symbolic
-//! arithmetic into exact BV circuits. See docs/FP_HYBRID.md for the contract.
+//! arithmetic into exact BV circuits. See agent/memory/guides/fp-hybrid.md for the contract.
 
 mod circuit;
 mod domain;

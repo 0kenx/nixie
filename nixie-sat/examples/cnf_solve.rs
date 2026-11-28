@@ -393,7 +393,7 @@ fn config_from_env() -> nixie_sat::SolverConfig {
 /// Former `cnf_instrumented` output: solver counters and rates on stderr,
 /// used to separate *search quality* (conflicts needed) from *raw speed*
 /// (propagations/sec). Informational only – wall time is never a policy
-/// input (see docs/BENCHMARKING.md).
+/// input (see agent/memory/guides/benchmarking.md).
 fn print_stats_block(solver: &Solver, dt: f64) {
     let s = solver.stats();
     eprintln!(
@@ -440,7 +440,7 @@ fn print_stats_block(solver: &Solver, dt: f64) {
 }
 
 /// Former `stats_solve` output: the search-shape diagnostics block the
-/// studies in `docs/studies/` compare (conflicts, decisions,
+/// studies in `agent/memory/studies/` compare (conflicts, decisions,
 /// propagations, restarts, LBD average, per-mode ticks, stabilization
 /// switches, reason origins). Byte-compatible with the former harness.
 fn print_diag_block(solver: &Solver, result: SolverResult) {
@@ -574,7 +574,7 @@ fn main() {
 
     let config = config_from_env();
 
-    // Study-A gate (2026-09-06, docs/studies/2026-09-06-els-gate-density-study.md):
+    // Study-A gate (2026-09-06, agent/memory/studies/2026-09-06-els-gate-density-study.md):
     // "ELS fires iff a per-instance scalar crosses K". The scalar's source
     // is the semantic content under test: `gates` (congruence-gate count,
     // the treatment) or `hash` (sha256 of the instance file, the matched

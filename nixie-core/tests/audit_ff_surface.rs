@@ -2,7 +2,7 @@
 //! sorts, literals, operators, printing round-trips, and the honest
 //! refusals (composite modulus, malformed literals, arity/type errors).
 //!
-//! Design reference: `docs/FF_THEORY_DESIGN.md` §2–3; surface syntax
+//! Design reference: `agent/memory/guides/finite-fields.md` §2–3; surface syntax
 //! mirrors cvc5's `smt2_term_parser.cpp` exactly.
 
 use nixie_core::ast::{TermKind, TermManager};

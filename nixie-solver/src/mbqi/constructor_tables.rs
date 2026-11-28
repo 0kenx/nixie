@@ -38,7 +38,7 @@
 //!   mint: the table already answers every compound point.
 //!
 //! # Design requirements (proven by the 2026-09-14 experiments –
-//!   `docs/studies/2026-09-14-uflra-handoff-executed.md`)
+//!   `agent/memory/studies/2026-09-14-uflra-handoff-executed.md`)
 //!
 //! * **One globally-consistent interpretation per round.**  The tables are
 //!   computed *inside* `ModelCompleter::complete` and stored on the

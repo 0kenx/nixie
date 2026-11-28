@@ -1297,7 +1297,7 @@ impl Solver {
             TermKind::Select(_, _) | TermKind::Store(_, _, _) => {
                 // Array operations - theory terms
                 self.has_array_ops = true;
-                // Stage 1 array-theory bookkeeping (docs/ARRAY_THEORY_PLAN.md):
+                // Stage 1 array-theory bookkeeping (agent/memory/handoffs/2026-09-array-theory-plan.md):
                 // record the read/write structure so the incremental theory
                 // (stages 2–5) can react to it during search.  Pure
                 // bookkeeping; no behaviour change.

@@ -1,5 +1,5 @@
 //! Regression tests for the BV-circuit unification campaign, Option A
-//! stage 1 (`docs/handovers/2026-09-07-bv-unification.md`,
+//! stage 1 (`agent/memory/handoffs/2026-09-07-bv-unification.md`,
 //! `nixie-solver/src/solver/bv_unified.rs`).
 //!
 //! The unified path is taken when a *mixed* goal (BV atoms plus something the

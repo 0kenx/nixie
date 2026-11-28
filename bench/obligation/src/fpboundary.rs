@@ -13,7 +13,7 @@
 //!
 //! The family is the standing descendant of the one-session differential
 //! battery that found three FP bug classes
-//! (`docs/studies/2026-09-08-fp-const-folding.md`): datum identity of `=`
+//! (`agent/memory/studies/2026-09-08-fp-const-folding.md`): datum identity of `=`
 //! on floats, directed-mode gradual underflow, and SMT-LIB `fp.min`/`fp.max`
 //! ties.
 //!

@@ -6,7 +6,7 @@ use super::*;
 
 impl TheoryManager<'_> {
     /// Array read-over-write theory propagation (Stage 5 of
-    /// `docs/ARRAY_THEORY_PLAN.md`): for every indexed
+    /// `agent/memory/handoffs/2026-09-array-theory-plan.md`): for every indexed
     /// `select(store(b, i, v), j)`:
     ///   * read-over-write-SAME: if `i = j` in EUF, the axiom forces
     ///     `select = v`;
@@ -322,7 +322,7 @@ impl TheoryManager<'_> {
         // negated `=` atom keeps apart) – that merge never happens,
         // congruence never fires, and a full assignment whose arrangement was
         // never jointly checked gets accepted: the pete false-SATs (see
-        // `docs/studies/2026-08-arithmetic-negated-atoms-false-sat.md`).
+        // `agent/memory/studies/2026-08-arithmetic-negated-atoms-false-sat.md`).
         //
         // For each model-equal, EUF-distinct interface pair, merge
         // tentatively inside a scope.  A conflict proves `C ⊢ x ≠ y` for the

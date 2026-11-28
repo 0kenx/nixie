@@ -1,7 +1,7 @@
 //! `define-fun-rec` / `define-funs-rec`: registry plus the fuel-bounded
 //! unfolding driver that discharges the definitional axiom.
 //!
-//! Adapted to this tree; the port is recorded in `docs/UPSTREAM_PORTS.md`.
+//! Adapted to this tree; the port is recorded in `agent/memory/studies/upstream-ports.md`.
 //!
 //! # What a recursive definition means here
 //!

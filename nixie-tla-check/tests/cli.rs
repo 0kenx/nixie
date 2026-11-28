@@ -1452,12 +1452,14 @@ fn a_violating_lasso_is_exit_12_with_a_loop_field() {
     assert!(r.out.contains("a lasso of"), "{}", r.out);
     let file = std::fs::read_to_string(dir.join("violation1.itf.json")).expect("the ITF file");
     let doc: serde_json::Value = serde_json::from_str(&file).expect("JSON");
-    // The shortest lasso: `s0 -> s1 -> s0`, the loop starting in the first
-    // state (`__InLoop` turns true on the step into it). It used to be
-    // found one step longer, rotated to start in `s1`: the tableau fixed
-    // `unroll` at `Init` as well as by its step-0 equation, and for a loop
-    // starting in the first state the two contradict each other whenever
-    // a `[]` argument is false there (`temporal.rs`).
+    // The loop starts in the second state (`__InLoop` turns true on the
+    // step into it, and the last state returns to it). The property is
+    // false in the first state, so the shortest lasso is the stuttering
+    // one, `s0 -> s0'` (issue #51); the two-step one `s0 -> s1 -> s0` it
+    // used to be was found one step longer, rotated to start in `s1`: the
+    // tableau fixed `unroll` at `Init` as well as by its step-0 equation,
+    // and for a loop starting in the first state the two contradict each
+    // other whenever a `[]` argument is false there (`temporal.rs`).
     assert_eq!(doc["loop"], serde_json::json!(1), "{doc}");
     // The spec's variables and `__InLoop` are shown; the tableau's
     // bookkeeping is not.
@@ -1787,5 +1789,168 @@ Never == [](x = 1)
         spec.to_str().expect("a path"),
     ]);
     assert_eq!(r.code, 12, "stderr: {}", r.err);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ======== issue #51: stuttering in the lasso ========
+
+/// A TLA+ behaviour may stutter forever in any state, so a liveness
+/// property without a fairness assumption is violated by the behaviour
+/// that does – which TLC reports. The lasso carries the stuttering step,
+/// the counterexample line says the loop stutters, and the ITF trace is
+/// the one state repeated.
+#[test]
+fn a_stuttering_loop_is_a_counterexample_and_says_so() {
+    let dir = scratch("stutter");
+    let spec = write_spec(
+        &dir,
+        "Climb",
+        r"
+---- MODULE Climb ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x' = x + 1
+EventuallyTwo == <>(x = 2)
+====
+",
+    );
+    let r = run(&[
+        "check",
+        "--temporal=EventuallyTwo",
+        "--length=4",
+        &format!("--out-dir={}", dir.display()),
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 12, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out.contains("counterexample 1: a lasso of 1 step(s) whose last state returns to \
+                        state 1, violating `EventuallyTwo`; the loop stutters"),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("The outcome is: Error"), "{}", r.out);
+    let doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("violation1.itf.json")).expect("the ITF file"),
+    )
+    .expect("JSON");
+    assert_eq!(doc["loop"], serde_json::json!(1), "{doc}");
+    assert_eq!(doc["states"].as_array().expect("states").len(), 2, "{doc}");
+
+    // `--no-stutter`: Apalache's lasso, over `Next` alone. The answer is
+    // the oracle's – and says which transition relation it is about.
+    let r = run(&[
+        "check",
+        "--temporal=EventuallyTwo",
+        "--length=4",
+        "--no-stutter",
+        // The property alone: one pass, whose outcome line is its own.
+        "--no-deadlock",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out.contains(
+            "Checking liveness without stuttering steps (--no-stutter, Apalache's semantics); \
+             TLA+'s `Init /\\ [][Next]_v` behaviours may stutter"
+        ),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains(
+            "no lasso of 4 step(s) or fewer without stuttering violates \
+             `EventuallyTwo` (--no-stutter: Apalache's semantics; TLA+'s behaviours may \
+             stutter); this is a bound, not a proof that the property holds"
+        ),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains(
+            "The outcome is: NoError (no violating lasso within the bound, stuttering steps \
+             not modelled: --no-stutter)"
+        ),
+        "{}",
+        r.out
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A fairness assumption rules a stuttering loop out where its action is
+/// enabled: under `WF_x(Step)` the behaviour that stutters in `x = 0` is
+/// not a behaviour of the specification, and the one that climbs to 1 and
+/// stays satisfies the property.
+#[test]
+fn fairness_rules_the_stuttering_loop_out() {
+    let dir = scratch("stutter-fair");
+    let spec = write_spec(
+        &dir,
+        "Once",
+        r"
+---- MODULE Once ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Step == x < 1 /\ x' = x + 1
+Next == Step \/ (x = 1 /\ x' = x)
+Spec == Init /\ [][Next]_x
+FairSpec == Init /\ [][Next]_x /\ WF_x(Step)
+EventuallyOne == <>(x = 1)
+====
+",
+    );
+    std::fs::write(dir.join("Once.cfg"), "SPECIFICATION Spec\n").expect("cfg");
+    let r = run(&[
+        "check",
+        &format!("--config={}", dir.join("Once.cfg").display()),
+        "--temporal=EventuallyOne",
+        "--length=3",
+        "--no-deadlock",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 12, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(r.out.contains("; the loop stutters"), "{}", r.out);
+    std::fs::write(dir.join("Once.cfg"), "SPECIFICATION FairSpec\n").expect("cfg");
+    let r = run(&[
+        "check",
+        &format!("--config={}", dir.join("Once.cfg").display()),
+        "--temporal=EventuallyOne",
+        "--length=3",
+        "--no-deadlock",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out.contains("no lasso of 3 step(s) or fewer violates `EventuallyOne`"),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains("satisfies the specification's fairness assumptions"),
+        "{}",
+        r.out
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `--no-stutter` is meaningful for a temporal property only; beside
+/// invariants it changes nothing and says nothing false: the invariants pass
+/// runs as it always did.
+#[test]
+fn no_stutter_changes_nothing_for_invariants() {
+    let dir = scratch("no-stutter-inv");
+    let spec = write_spec(&dir, "Counter", COUNTER);
+    let r = run(&[
+        "check",
+        "--inv=Inv",
+        "--length=2",
+        "--no-stutter",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(r.out.contains("no counterexample of 2 step(s) or fewer"), "{}", r.out);
+    assert!(r.out.contains("The outcome is: NoError"), "{}", r.out);
+    assert!(!r.out.contains("stutter"), "{}", r.out);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,7 +1,7 @@
 //! Root finding in 𝔽_p: Rabin's distinct-degree + deterministic
 //! equal-degree splitting (Cantor–Zassenhaus).
 //!
-//! Mirrors cvc5's `uni_roots.cpp` (`docs/FF_THEORY_DESIGN.md` §4.3) with
+//! Mirrors cvc5's `uni_roots.cpp` (`agent/memory/guides/finite-fields.md` §4.3) with
 //! one deliberate deviation: **the splitting shifts walk `a = 0, 1, 2, …`
 //! deterministically** instead of being sampled at random. The sequence is
 //! complete (an equal-degree product splits for at most `d` of the `p`

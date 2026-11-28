@@ -514,7 +514,7 @@ impl Solver {
     }
 
     /// The tiered per-mode schedule (`NIXIE_TIERED`, pre-registered in
-    /// `docs/studies/2026-09-12-tiered-schedule-port.md`): kissat `mode.c`.
+    /// `agent/memory/studies/2026-09-12-tiered-schedule-port.md`): kissat `mode.c`.
     ///
     /// - focused phases are *conflict*-budgeted: `modeinit` (1e3) first,
     ///   then `modeint(1e3) × count × log10(count+9)⁴` conflicts

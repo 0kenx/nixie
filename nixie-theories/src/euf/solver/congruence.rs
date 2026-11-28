@@ -420,7 +420,7 @@ impl EufSolver {
             //    `ordered_pair`, misses it.  That is a known defect of the
             //    index, unchanged here and recorded with its fix and what
             //    the fix exposes in
-            //    `docs/studies/2026-11-26-losing-class-list-model-rows-ground-collector.md`;
+            //    `agent/memory/studies/2026-11-26-losing-class-list-model-rows-ground-collector.md`;
             // 2. test for violation: both endpoints in one class ⟺ the pair
             //    just collapsed to `(R, R)`;
             // 3. copy the entry onto `new_root`'s list so later merges keep

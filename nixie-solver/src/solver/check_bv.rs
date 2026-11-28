@@ -480,7 +480,7 @@ impl Solver {
 #[cfg(test)]
 mod tests;
 
-/// False-sat circuit audit (worktree tool, `docs/handovers/2026-09-09-bv-false-sat.md`).
+/// False-sat circuit audit (worktree tool, `agent/memory/handoffs/2026-09-09-bv-false-sat.md`).
 /// Solves the nlzbs128 reproducer in-process, then walks the blasted term DAG
 /// bottom-up under the solver's OWN model, comparing each term's circuit bits
 /// with the exact function of its (already-verified) children. The first
@@ -531,7 +531,7 @@ mod nlz_audit {
         assert_ne!(
             verdict,
             SolverResult::Sat,
-            "nlzbs128 false-sat is back (see docs/handovers/2026-09-09-bv-false-sat.md)"
+            "nlzbs128 false-sat is back (see agent/memory/handoffs/2026-09-09-bv-false-sat.md)"
         );
         if verdict != SolverResult::Sat {
             tracing::debug!("no false sat to audit (fixed)");

@@ -1,7 +1,7 @@
 //! Regressions for the wide-literal / integer-mode arithmetic defects found
 //! by the TLA+ front end's encoder cross-check (2026-09-13) and fixed the
 //! same week.  Every case here is builder-level (no TLA+ involved): see
-//! `docs/studies/2026-09-13-lia-wide-literal-arithmetic.md` for the original
+//! `agent/memory/studies/2026-09-13-lia-wide-literal-arithmetic.md` for the original
 //! reproductions and the fix layering.
 //!
 //! Four defects, one root theme – *the width and integrality of arithmetic
@@ -621,7 +621,7 @@ fn stale_assignment_never_drives_false_unsat() {
     let mut ctx = Context::new();
     let out = ctx
         .execute_script(include_str!(
-            "../../docs/studies/assets/2026-09-15/false-unsat-f1.smt2"
+            "../../agent/memory/studies/assets/2026-09-15/false-unsat-f1.smt2"
         ))
         .expect("script executes");
     let last = out.last().map(String::as_str).unwrap_or("");
@@ -816,7 +816,7 @@ fn rescaled_row_slack_never_drives_false_unsat() {
     let mut ctx = Context::new();
     let out = ctx
         .execute_script(include_str!(
-            "../../docs/studies/assets/2026-09-17/false-unsat-fi1.smt2"
+            "../../agent/memory/studies/assets/2026-09-17/false-unsat-fi1.smt2"
         ))
         .expect("script executes");
     let last = out.last().map(String::as_str).unwrap_or("");
@@ -980,7 +980,7 @@ fn div_by_one_folds_and_the_gcd_refutation_decides() {
 }
 
 /// The item-69 false `unsat` (2026-09-18, seed-20261102 mixed-fuzz instance
-/// 17; bytes preserved under `docs/studies/assets/2026-09-18/`).  z3: `sat`;
+/// 17; bytes preserved under `agent/memory/studies/assets/2026-09-18/`).  z3: `sat`;
 /// nixie answered `unsat` from the first commit that had the machinery
 /// (`5c8bf7a8`) through `ee8caf48`.
 ///
@@ -1004,7 +1004,7 @@ fn div_by_one_folds_and_the_gcd_refutation_decides() {
 /// UN-IGNORED 2026-09-18: the derivation stamps (row-level incremental
 /// propagation, landed in `010f0e7e`) removed the redundant re-derivation
 /// that made this ~1180 s (see
-/// `docs/studies/2026-09-18-rehome-wide-rational-blowup.md`), and the
+/// `agent/memory/studies/2026-09-18-rehome-wide-rational-blowup.md`), and the
 /// checked branch-range subtraction closed the debug-profile overflow the
 /// new trajectory exposed – ~80 s in this profile now. Still slow enough
 /// to deserve its raised budget below.

@@ -220,7 +220,7 @@ fn strings_are_atoms() {
 /// with string elements those guards are string equalities. Two gaps made
 /// them undecidable: `mk_eq` did not fold distinct string literals, and EUF
 /// never marked string literals as distinguished values. Both are fixed; see
-/// `docs/studies/2026-09-13-string-literal-distinctness-false-sat.md` and
+/// `agent/memory/studies/2026-09-13-string-literal-distinctness-false-sat.md` and
 /// `examples/strite.rs`, which reproduces the whole family with no TLA+.
 ///
 /// The encoding was deliberately never reshaped to dodge the `ite`: that would

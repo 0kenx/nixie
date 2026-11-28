@@ -60,7 +60,7 @@ rustc-hash = { workspace = true, features = ["std"] }
 nixie-opt = { workspace = true }
 
 [dev-dependencies]
-# The one way a test obtains its input (docs/CORPORA.md): the nixie-sat
+# The one way a test obtains its input (agent/memory/guides/corpora.md): the nixie-sat
 # fixture this crate's DIMACS test reads is tracked xz-compressed.
 nixie-testcorpus = { path = "../nixie-testcorpus" }
 

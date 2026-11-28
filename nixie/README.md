@@ -1,119 +1,64 @@
-# Nixie
+# nixie
 
-Next-Generation SMT Solver in Pure Rust
+The meta-crate: one dependency that brings in Nixie's library stack – the
+term language, the SAT core, the theory solvers, the CDCL(T) orchestrator,
+and, by feature, nonlinear arithmetic, MaxSAT, the CHC engine and proof
+logging. It contains no solver code of its own beyond the `easy` module.
 
-[![Crates.io](https://img.shields.io/crates/v/nixie.svg)](https://crates.io/crates/nixie)
-[![Documentation](https://docs.rs/nixie/badge.svg)](https://docs.rs/nixie)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/0kenx/nixie/blob/main/LICENSE)
+- Specification: [`spec/system/architecture.md`](../spec/system/architecture.md)
+  (the stack and its layers), [`spec/system/solver.md`](../spec/system/solver.md)
+  (the API's contract).
+- Guide: [`agent/memory/guides/getting-started.md`](../agent/memory/guides/getting-started.md).
 
-> **Version**: 0.3.1 | **Status**: Meta-crate | **Tests**: 25
-
-## About
-
-**Nixie** is a high-performance SMT (Satisfiability Modulo Theories) solver written entirely in Pure Rust,
-designed to achieve feature parity with [Z3](https://github.com/Z3Prover/z3) while leveraging Rust's safety,
-performance, and concurrency features.
-
-Nixie tracks honest, non-fabricated parity against a real Z3 binary via `bench/z3_parity`: **168/168 Correct, 0 Wrong, 0 Inconclusive, 0 Timeout, 0 Error** on the extended 19-logic / 168-benchmark differential suite against a real z3 4.15.4 binary under the honest comparator (Unknown never counts as a match). All 19 logic families are at 100% of the differential parity suite. See the [README](../README.md) and [bench/z3_parity](../bench/z3_parity) for current status and known limitations before relying on it for production workloads.
-
-## Features
-
-- **Pure Rust Implementation**: No C/C++ dependencies, complete memory safety
-- **Z3-Compatible**: Extensive theory support and familiar API patterns
-- **High Performance**: Optimized SAT core with advanced heuristics
-- **Modular Design**: Use only what you need via feature flags
-- **SMT-LIB2 Support**: Full parser and printer for standard format
-- **WebAssembly Ready**: Run in browsers via WASM bindings
-
-## Quick Start
-
-### Installation
-
-Add Nixie to your `Cargo.toml`:
+## Use
 
 ```toml
 [dependencies]
-nixie = "0.3.1"  # Default: std + core solver
+nixie = "0.3"                                          # std + nlsat
+nixie = { version = "0.3", default-features = false }  # no_std + alloc
+nixie = { version = "0.3", features = ["optimization", "spacer"] }
 ```
 
-With specific features:
+| Feature | Default | Adds |
+|---|---|---|
+| `std` | yes | the operating system: environment, clock, files, threads, proof logging |
+| `nlsat` | yes | nonlinear real arithmetic by cell decomposition (implies `std`) |
+| `optimization` | | `nixie-opt`, the MaxSAT stack (implies `std`); optimization over SMT formulas is always there, in `nixie_solver::optimization` |
+| `spacer` | | `nixie-spacer`, the CHC/PDR engine (implies `std`) |
+| `standard`, `full` | | `nlsat` + `optimization`, and `spacer` for `full` |
 
-```toml
-[dependencies]
-nixie = { version = "0.3.1", features = ["nlsat", "optimization"] }
-```
-
-All features:
-
-```toml
-[dependencies]
-nixie = { version = "0.3.1", features = ["full"] }
-```
-
-### Basic Usage
+The core solver (`Solver`, `TermManager`) is not behind a feature.
 
 ```rust
-use nixie::{Solver, TermManager, SolverResult};
+use nixie::{Solver, SolverResult, TermManager};
 use num_bigint::BigInt;
 
 let mut solver = Solver::new();
+solver.set_logic("QF_LIA");
 let mut tm = TermManager::new();
 
-// Create variables
 let x = tm.mk_var("x", tm.sorts.int_sort);
 let y = tm.mk_var("y", tm.sorts.int_sort);
-
-// x + y = 10
 let sum = tm.mk_add([x, y]);
-let ten = tm.mk_int(BigInt::from(10));
-let eq = tm.mk_eq(sum, ten);
+let eq = tm.mk_eq(sum, tm.mk_int(BigInt::from(10)));
+let gt = tm.mk_gt(x, tm.mk_int(5));
 
-// x > 5
-let five = tm.mk_int(BigInt::from(5));
-let gt = tm.mk_gt(x, five);
-
-// Assert and solve
 solver.assert(eq, &mut tm);
 solver.assert(gt, &mut tm);
 
-match solver.check(&mut tm) {
-    SolverResult::Sat => println!("SAT"),
-    SolverResult::Unsat => println!("UNSAT"),
-    SolverResult::Unknown => println!("Unknown"),
-}
+assert_eq!(solver.check(&mut tm), SolverResult::Sat);
 ```
 
-## Feature Flags
+`nixie::core`, `nixie::math`, `nixie::sat`, `nixie::solver`,
+`nixie::theories` (and `nixie::nlsat`, `nixie::opt`, `nixie::spacer`,
+`nixie::proof` under their features) are the member crates, re-exported;
+`nixie::easy::EasySolver` is the one-liner builder for small goals.
 
-| Feature | Description | Default |
-|---------|-------------|---------|
-| `std` | Operating-system services for the solver: environment, clock, files, threads, proof logging (`no_std` + `alloc` without it) | ✓ |
-| `nlsat` | Nonlinear real arithmetic by cell decomposition (implies `std`) | ✓ |
-| `optimization` | MaxSAT (`nixie-opt`; implies `std`) – OMT over SMT formulas is always there, in `nixie_solver::optimization` | |
-| `spacer` | CHC solver for verification (implies `std`) | |
-| `standard` | Common features (`nlsat` + `optimization`) | |
-| `full` | All features (`standard` + `spacer`) | |
+## Build
 
-Note: the core SAT/theory solver (`Solver`, `TermManager`) is always available – it is not gated behind a `solver` feature.
-
-## Theory Support
-
-- **EUF**: Equality and uninterpreted functions
-- **LRA**: Linear real arithmetic
-- **LIA**: Linear integer arithmetic
-- **NRA**: Nonlinear real arithmetic (with `nlsat` feature)
-- **Arrays**: Theory of arrays
-- **BitVectors**: Bit-precise reasoning
-- **Strings**: String operations with regex
-- **Datatypes**: Algebraic data types
-- **Floating-Point**: IEEE 754 semantics
-
-## Documentation
-
-- [API Documentation](https://docs.rs/nixie)
-- [GitHub Repository](https://github.com/0kenx/nixie)
-- [Examples](https://github.com/0kenx/nixie/tree/main/nixie/examples)
+Part of the workspace; `cargo build -p nixie` or a bare `cargo build` (the
+meta-crate is a default member).
 
 ## License
 
-Licensed under Apache License 2.0 ([LICENSE](https://github.com/0kenx/nixie/blob/main/LICENSE)).
+Apache-2.0.

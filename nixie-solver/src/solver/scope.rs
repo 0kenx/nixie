@@ -615,7 +615,7 @@ impl Solver {
     /// makes the answer `Unknown`, never a `Sat` the theory did not give.
     ///
     /// Nothing in the theory manager changes for a theory added this way;
-    /// `docs/ARCHITECTURE.md` §5 reproduces this example.
+    /// `spec/system/architecture.md` §5 reproduces this example.
     ///
     /// # Example
     ///

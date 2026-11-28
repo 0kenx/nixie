@@ -1,5 +1,5 @@
 //! Eager whole-problem finite-field dispatch (`QF_FF`, Phase 3 of
-//! `docs/FF_THEORY_DESIGN.md` §7): decides pure conjunctive goals by
+//! `agent/memory/guides/finite-fields.md` §7): decides pure conjunctive goals by
 //! handing every field's literal slice to
 //! [`nixie_theories::ff_theory::check_conjunction`], modelled on
 //! `dispatch_nl_solver`. Goals with Boolean structure beyond a

@@ -510,7 +510,7 @@ impl Solver {
             // form ((>= f) (or) (< f)), carrying none of the LP-point
             // information.  If the null recovers as much as the treatment,
             // the recovery is the minting perturbation, not the branch
-            // semantics (docs/BENCHMARKING.md §2).
+            // semantics (agent/memory/guides/benchmarking.md §2).
             let k_total = if Self::lia_branch_null() {
                 num_bigint::BigInt::from(rhs_big)
             } else {

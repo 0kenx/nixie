@@ -40,7 +40,7 @@ use crate::clause::{ClauseId, ClauseTier};
 ///   2026-09-07)**: identical machinery, but the flagged set is a fresh
 ///   random slice of the literal space each round (same size as the
 ///   natural marking rate).  Measured on the 54-file corpus x 5 seeds
-///   (`docs/studies/2026-09-07-inproc-effort-schedule.md`): conflicts
+///   (`agent/memory/studies/2026-09-07-inproc-effort-schedule.md`): conflicts
 ///   geomean **0.908x vs full** and wall **0.910x** (the recency arm
 ///   measured 1.08x – T/N 1.153, the recency semantic is negative at our
 ///   round cadence), P(solve) 179 vs 176, 0 verdict mismatches over 1060

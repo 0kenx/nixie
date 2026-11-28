@@ -58,7 +58,7 @@
 //!   round). Default **on** since the 2026-09-08 characterization
 //!   (enablement rule: structural soundness + 10-seed paired
 //!   differential +35 solved at cap, 0 verdict disagreements; see
-//!   `docs/studies/2026-09-08-kitten-sweep-port-calibration.md`).
+//!   `agent/memory/studies/2026-09-08-kitten-sweep-port-calibration.md`).
 //!   Unset/`1`: on.
 //! * `NIXIE_SWEEP_NULL=1` – matched null: identical machinery, budgets
 //!   and candidate *set*, but the candidate *ranking* is scrambled by a
@@ -90,7 +90,7 @@
 //!   the calibrated 400-per-mille round budget the clause-denser
 //!   environments swept 4x fewer variables per round and cost −7
 //!   solved cells corpus-wide (see
-//!   `docs/studies/2026-09-09-kitten-sweep-audit-closure.md`); the
+//!   `agent/memory/studies/2026-09-09-kitten-sweep-audit-closure.md`); the
 //!   yield gap vs kissat stands until an effort-scale study pairs dense
 //!   environments with a kissat-scale budget.
 //! * The per-solve tick cap is re-armed after every per-variable
@@ -1266,7 +1266,7 @@ impl Solver {
                 // round budget the ~5x clause-dense environments cut the
                 // variables swept per round from 144 to 55 on si2-class
                 // files and cost -7 solved cells corpus-wide (screen data
-                // in docs/studies/2026-09-09-kitten-sweep-audit-closure.md).
+                // in agent/memory/studies/2026-09-09-kitten-sweep-audit-closure.md).
                 // The two-per-clause propagation watch lists are a sound
                 // (strictly smaller) environment source; the yield gap vs
                 // kissat stands until an effort-scale study pairs dense

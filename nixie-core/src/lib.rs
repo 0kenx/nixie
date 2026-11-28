@@ -137,7 +137,7 @@ extern crate alloc;
 /// the same call sites and every gated path takes its "off" branch – exactly
 /// as on `wasm32-unknown-unknown`, where there is no environment either.
 /// The typed `Config` structs remain the public interface; the knobs are
-/// diagnostics and experiment switches, listed in `docs/ENVIRONMENT.md`.
+/// diagnostics and experiment switches, listed in `agent/memory/guides/environment.md`.
 pub mod env {
     /// Why a [`get`] lookup failed.
     #[cfg(feature = "std")]

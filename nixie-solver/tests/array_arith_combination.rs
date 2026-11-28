@@ -5,7 +5,7 @@
 //! clause, and `process_constraint`'s negative-`Eq` branch informs EUF and the
 //! bit-vector solver but not the simplex – so a `false` assignment never
 //! became a strict bound and the tableau was free to set `n1 = 1` anyway. See
-//! `docs/studies/2026-09-14-array-index-equality-from-arithmetic.md`; the
+//! `agent/memory/studies/2026-09-14-array-index-equality-from-arithmetic.md`; the
 //! structural guard is
 //! `solver::tests::every_numeric_equality_atom_carries_its_trichotomy`.
 //!

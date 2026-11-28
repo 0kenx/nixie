@@ -4,7 +4,7 @@
 //! value that mentions its own name.
 //!
 //! Both regressions came out of the TLA+ two-array BMC arc
-//! (`docs/handovers/2026-09-22-dom-pair-budget-handoff.md`): a trace decoder
+//! (`agent/memory/handoffs/2026-09-22-dom-pair-budget-handoff.md`): a trace decoder
 //! completing never-read array points from the model found (1) walks that
 //! broke on alias assignments, so every don't-care defaulted, and (2) an
 //! EUF-overwrite pass that re-valued `x@0` with `store(x@0, 1, 1)` – a value

@@ -15,7 +15,7 @@
 //!   analysis (and extended per minimized literal), id-based deletions, and the
 //!   empty clause on UNSAT. Level-0 propagations are flushed to explicit
 //!   derived units so the chain invariant holds. The LRAT proof is verified by
-//!   `lrat-check` (vendored under `tools/`). See the `proof` module for the
+//!   pure-Rust LRAT checker (`nixie-proof`'s `lrat_check`). See the `proof` module for the
 //!   tracer/dispatcher architecture (faithful port of cadical's
 //!   `Proof`/`Tracer`).
 //! - Local search integration
@@ -257,7 +257,7 @@ pub use chronological_backtrack::{
     BacktrackDecision, ChronoBacktrackConfig, ChronoBacktrackEngine, ChronoBacktrackStats,
 };
 /// Matched-null switch for the probe-ranking experiment (see
-/// `docs/studies/`): cached env probe, read once per process.
+/// `agent/memory/studies/`): cached env probe, read once per process.
 #[doc(hidden)]
 pub fn probe_null_enabled() -> bool {
     use crate::prelude::OnceLock;
@@ -297,7 +297,7 @@ pub fn root_sweep_strip_enabled() -> bool {
 /// (10-seed paired differential: +35 solved at cap, 0 verdict
 /// disagreements, conflicts 0.949x, wall 0.728x; ranking measured
 /// neutral vs its matched null - see
-/// `docs/studies/2026-09-08-kitten-sweep-port-calibration.md`).
+/// `agent/memory/studies/2026-09-08-kitten-sweep-port-calibration.md`).
 /// `NIXIE_SWEEP=0` restores the pre-port default for A/B.
 #[doc(hidden)]
 pub fn kitten_sweep_enabled() -> bool {
@@ -343,7 +343,7 @@ pub fn kitten_sweep_rand_enabled() -> bool {
 /// (`NIXIE_DEFINITIONS=1`) – kissat's `definitions` option, port of
 /// `definition.c` (`kissat_find_definition`). kissat defaults this on;
 /// nixie defaults **off** until the arm clears the benchmarking
-/// discipline (`docs/BENCHMARKING.md`) – the structural gate detectors
+/// discipline (`agent/memory/guides/benchmarking.md`) – the structural gate detectors
 /// (equivalences/ands/if-then-else) that front-run the kitten in kissat
 /// are not ported, so every candidate pays one bounded kitten solve
 /// (≤ `definitionticks` = 1e6 ticks, ≤ 64 M ticks per elimination phase).
@@ -534,7 +534,7 @@ pub(crate) mod test_knobs {
 }
 
 /// A/B switch for the walk-objective fixed-literal study (see the
-/// zero-broken section of `docs/studies/2026-08-30-analyze-quadratics.md`):
+/// zero-broken section of `agent/memory/studies/2026-08-30-analyze-quadratics.md`):
 /// when set, the walk's objective strips fixed-false literals from
 /// participating clauses instead of excluding those clauses (cadical
 /// walk-objective parity after garbage collection).  Default OFF – the
@@ -549,7 +549,7 @@ pub fn walk_strip_fixed_enabled() -> bool {
 }
 
 /// Matched-null switch for the walk-warmup study
-/// (`docs/studies/2026-09-06-walk-warmup-study.md`): when set, the warmup
+/// (`agent/memory/studies/2026-09-06-walk-warmup-study.md`): when set, the warmup
 /// pass runs identically but inverts every phase bit it writes – the same
 /// full-array rewrite at the same schedule with no propagation-derived
 /// information. Consumes no RNG draws, so the treatment/null arms keep
@@ -564,7 +564,7 @@ pub fn warmup_null_enabled() -> bool {
 }
 
 /// Matched-null switch for the analysis-walk-glue restart-EMA experiment
-/// (see `docs/studies/`): when set, the restart EMAs receive the *previous*
+/// (see `agent/memory/studies/`): when set, the restart EMAs receive the *previous*
 /// conflict's walk glue instead of the current one – same distribution,
 /// same timing, no current-conflict information.
 #[doc(hidden)]
@@ -577,7 +577,7 @@ pub fn glue_null_enabled() -> bool {
 
 /// A/B switch for the walk-glue restart-EMA port: when set, the EMAs keep
 /// receiving the pre-port input (the stored clause's LBD).  Used by the seed
-/// study to attribute the restart-cadence effect (see `docs/studies/`).
+/// study to attribute the restart-cadence effect (see `agent/memory/studies/`).
 #[doc(hidden)]
 pub fn glue_legacy_enabled() -> bool {
     use crate::prelude::OnceLock;
@@ -600,7 +600,7 @@ pub fn chrono_reuse_null_enabled() -> bool {
 }
 
 /// Matched-null switch for the clause-shrinking experiment (see
-/// `docs/studies/`): when set, the full shrink walk runs (same work, same
+/// `agent/memory/studies/`): when set, the full shrink walk runs (same work, same
 /// side effects) but its result is discarded and the plain recursive
 /// minimizer produces the stored clause – isolating the semantic content of
 /// block-UIP shrinking from its cost and trajectory reshuffling.
@@ -656,7 +656,7 @@ pub fn shrink_null_enabled() -> bool {
 }
 
 /// Treatment switch for the cadical `bump_variable` mode-gating port (see
-/// `docs/studies/2026-08-sat-mode-gated-bumping.md`): when set, conflict
+/// `agent/memory/studies/2026-08-sat-mode-gated-bumping.md`): when set, conflict
 /// bumps reach only the *active* mode's decision structure – scores
 /// (VSIDS/EVSIDS) in stable mode, the VMTF queue in focused mode – exactly
 /// like `Internal::bump_variable`'s `if (use_scores ())` split. The default
@@ -690,7 +690,7 @@ pub fn bump_mode_gate_null_enabled() -> bool {
 
 /// Treatment switch for the kissat-shaped retention arm
 /// (`NIXIE_KISSAT_REDUCE`, follow-up #3 of
-/// `docs/studies/2026-09-07-inproc-effort-schedule.md`): rides the cadical
+/// `agent/memory/studies/2026-09-07-inproc-effort-schedule.md`): rides the cadical
 /// reduce port's schedule/candidate machinery with kissat's two structural
 /// deltas – dynamic usage-quantile tier bounds (`tier1`/`tier2` at the 50 %/
 /// 90 % points of the per-mode used-by-glue histogram, kissat `tiers.c`) and
@@ -708,7 +708,7 @@ pub fn kissat_reduce_enabled() -> bool {
 }
 
 /// Treatment switch for the cadical `reduce.cpp` port (see
-/// `docs/studies/2026-08-sat-cadical-reduce.md`): schedule-driven clause-database
+/// `agent/memory/studies/2026-08-sat-cadical-reduce.md`): schedule-driven clause-database
 /// reduction (first at conflict 300, then `reduceint * sqrt(conflicts)`
 /// apart) with glue/used-tiered retention, replacing the fixed-12000-conflict
 /// tier-percentage reduce.
@@ -735,7 +735,7 @@ pub fn cadical_reduce_null_enabled() -> bool {
 }
 
 /// Adaptive retention arm (`NIXIE_REDUCE_ADAPT=1`, see
-/// `docs/studies/2026-09-02-adaptive-retention.md`): rank reduce
+/// `agent/memory/studies/2026-09-02-adaptive-retention.md`): rank reduce
 /// candidates by usage only when the glue signal is uninformative over
 /// the candidate set (best-glue quartile no more used than the worst-glue
 /// quartile). Pairs with [`reduce_adapt_null_enabled`] as its inverted
@@ -761,7 +761,7 @@ pub fn reduce_adapt_null_enabled() -> bool {
 }
 
 /// Retention-signal study arm (`NIXIE_REDUCE_BY_USED=1`, see
-/// `docs/studies/2026-09-02-retention-signal.md`): rank reduce candidates
+/// `agent/memory/studies/2026-09-02-retention-signal.md`): rank reduce candidates
 /// least-used-first instead of worst-glue-first. Same schedule, counts and
 /// tier protection; pairs with `NIXIE_CADICAL_REDUCE_NULL` as its matched
 /// null. Default off.
@@ -775,7 +775,7 @@ pub fn reduce_by_used_enabled() -> bool {
 }
 
 /// Clause-arena compaction (standing-gap lever 1,
-/// `docs/studies/2026-09-01-standing-vs-kissat-gap-decomposition.md`):
+/// `agent/memory/studies/2026-09-01-standing-vs-kissat-gap-decomposition.md`):
 /// ON by default. `NIXIE_NO_ARENA_COMPACT=1` disables – the A/B switch for
 /// measuring the reclamation (the operation is trajectory-neutral by
 /// construction, so no matched null is needed; the switch exists for RSS
@@ -790,7 +790,7 @@ pub fn arena_compact_enabled() -> bool {
 }
 
 /// Treatment switch for the cadical `stabilizing ()` schedule port (see
-/// `docs/studies/2026-08-sat-stabilize-schedule.md`): the first
+/// `agent/memory/studies/2026-08-sat-stabilize-schedule.md`): the first
 /// focused/stable switch fires at `stabilizeinit` (1000) **conflicts**; the
 /// increment is then *measured* as phase 1's consumed ticks, and each later
 /// phase lasts `inc x stabphases^2` ticks. Replaces the historical fixed
@@ -817,7 +817,7 @@ pub fn stab_null_enabled() -> bool {
 }
 
 /// The tiered per-mode schedule arm (`NIXIE_TIERED=1`): the kissat-shaped
-/// mode/restart/rephase system of `docs/studies/2026-09-12-tiered-schedule-port.md`.
+/// mode/restart/rephase system of `agent/memory/studies/2026-09-12-tiered-schedule-port.md`.
 /// Conflict-budgeted focused phases (1e3 x count x log10(count+9)^4),
 /// tick-budgeted stable phases (previous focused phase's ticks), no EMA swap
 /// on switches, growing min-gap on focused Glucose restarts, stable-only
@@ -892,7 +892,7 @@ pub fn elim_subfix_enabled() -> bool {
 /// `skip_elim_phase_one`) – on gate-dense families the phase's mass
 /// resolution re-entangles what the fold untangled (bv_ILA: 355K conflicts
 /// with the phase vs 155-172K without any BVE on the same folded formula;
-/// `docs/studies/2026-09-18-ssr-binaries.md` §4-5). Default off =
+/// `agent/memory/studies/2026-09-18-ssr-binaries.md` §4-5). Default off =
 /// bit-identical. Returns `(armed, pct)`.
 #[doc(hidden)]
 #[cfg(test)]
@@ -1218,7 +1218,7 @@ pub fn restart_maxgap() -> Option<u64> {
 /// the stall threshold is computed from a pseudo-randomly *reordered*
 /// history of the same restart gaps – same physical trigger, same gap
 /// magnitudes and window, no current-stall information
-/// (docs/studies/2026-09-07-throughput-campaign.md, T1).
+/// (agent/memory/studies/2026-09-07-throughput-campaign.md, T1).
 #[doc(hidden)]
 pub fn restart_stall_null_enabled() -> bool {
     use crate::prelude::OnceLock;

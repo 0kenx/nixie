@@ -62,11 +62,11 @@ enum Sig {
 /// The default [`Embedded`] target is `BvSolver`'s own SAT instance – the
 /// historical architecture, in which bit-blasted circuits live in a private
 /// solver that the theory manager drives once per asserted atom ("lazy"
-/// bit-blasting; see `docs/studies/2026-09-distinct-theory-owned-sorts.md`,
+/// bit-blasting; see `agent/memory/studies/2026-09-distinct-theory-owned-sorts.md`,
 /// Attack 3, for the measured cost of that interleaving).
 ///
 /// [`External`] is the *unified* mode of the BV-circuit unification campaign
-/// (`docs/handovers/2026-09-07-bv-unification.md`): while an external
+/// (`agent/memory/handoffs/2026-09-07-bv-unification.md`): while an external
 /// instance is installed (see [`BvSolver::build_with`]), every `new_var` /
 /// `add_clause` the builders perform lands in the **caller's** solver – the
 /// main CDCL(T) core – so gate circuits propagate natively during the main
@@ -365,7 +365,7 @@ pub struct BvSolver {
     /// families – the `bitrev` chain: 1.3–2× faster at every width 256–4096 –
     /// but the campaign aggregate measured −1 cell at the 25 s cap
     /// (`uclid/std_bv_formula` 20 s → 33 s), so it ships off by default.
-    /// See `docs/studies/2026-09-11-bv-constflow-results.md`.
+    /// See `agent/memory/studies/2026-09-11-bv-constflow-results.md`.
     const_flow_enabled: bool,
 }
 
@@ -474,7 +474,7 @@ impl BvSolver {
     /// embedded instance.
     ///
     /// This is the seam of the BV-circuit unification campaign
-    /// (`docs/handovers/2026-09-07-bv-unification.md`): the gate constructors
+    /// (`agent/memory/handoffs/2026-09-07-bv-unification.md`): the gate constructors
     /// stay exactly as they are – they already funnel through `self.sat` /
     /// `self.const_true` / `self.const_false` – and this method repoints those
     /// three at the caller's instance for the window.  Memo tables
@@ -2454,7 +2454,7 @@ impl BvSolver {
     /// fresh one and re-emitting the Tseitin clauses – the eager analog of
     /// Z3 building its blast circuits over the hash-consed expression DAG.
     /// Measured default-flip evidence (2026-11-15, see
-    /// `docs/studies/2026-11-15-bv-andfold-soundness-and-termrules.md`):
+    /// `agent/memory/studies/2026-11-15-bv-andfold-soundness-and-termrules.md`):
     /// stratified QF_BV sample 145→149 (Sage2 timeouts crossing at
     /// deterministic 1.7–6× speedups) and a 150-instance miter/hardware
     /// screen 88→91 (the historically `GATE_SH`-closed `smulov2bw*` cells),
@@ -3202,7 +3202,7 @@ impl BvSolver {
             // re-read bit `i % 64` of the constant – a silent wrong-bit
             // encode.  This was the nlzbs128 false-sat: `bvsub` at width 128
             // encoded `-b = ~b + 2^64 + 1` instead of `~b + 1`
-            // (docs/handovers/2026-09-09-bv-false-sat.md).
+            // (agent/memory/handoffs/2026-09-09-bv-false-sat.md).
             let const_bit = i < 64 && ((constant >> i) & 1) == 1;
             let (sum, next_carry) =
                 self.gate_full_adder(ai, if const_bit { Sig::True } else { Sig::False }, carry);

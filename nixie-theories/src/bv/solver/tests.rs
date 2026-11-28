@@ -480,7 +480,7 @@ fn lshr_const64_forces_zero_high_bits() {
 /// nlzbs128 false-sat regression: `bvsub` at width > 64 must encode
 /// `a − b = a + ~b + 1` **exactly** – the u64 shift wrap in
 /// `encode_add_const` used to add a spurious `2^64`, so wide subtractions
-/// computed a different function (docs/handovers/2026-09-09-bv-false-sat.md).
+/// computed a different function (agent/memory/handoffs/2026-09-09-bv-false-sat.md).
 #[test]
 fn bvsub_wide_matches_exact_semantics() {
     // (a, b) samples exercising low/high bit interactions at width 128.
@@ -736,7 +736,7 @@ fn model_equalities_never_merge_different_bitvector_sorts() {
 /// order – must share one signal, and distinct inputs must never alias.
 /// This is the mechanism behind the 2026-11-15 default flip (Sage2
 /// timeouts crossing at 1.7–6×, `smulov2bw*` closures; see
-/// `docs/studies/2026-11-15-bv-andfold-soundness-and-termrules.md`).
+/// `agent/memory/studies/2026-11-15-bv-andfold-soundness-and-termrules.md`).
 #[test]
 fn gate_structural_hashing_shares_identical_gates() {
     let mut s = BvSolver::new();

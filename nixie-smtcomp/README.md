@@ -1,90 +1,36 @@
 # nixie-smtcomp
 
-SMT-COMP benchmark infrastructure for Nixie SMT solver.
+The SMT-COMP entry tooling: the benchmark loader (`Loader`, `LoaderConfig`,
+the SV-COMP reader), logic detection (`detect_logic`, `detect_theory_bits`),
+the runner with memory and time limits and parallel execution
+(`ParallelRunner`, `MemoryLimiter`), resumption of an interrupted run, the
+virtual-best solver, filtering and sampling, the model verifier
+(`ModelVerifier`), the result reporter and the statistics, the submission
+packager, and the reports (HTML, PDF, plots, the regression tracker, the CI
+integration, the live dashboard and its WebSocket).
 
-## Overview
-
-This crate provides tools for running SMT-COMP benchmarks and evaluating Nixie performance:
-
-- **Benchmark Runner** - Execute SMT-LIB2 benchmark files
-- **Statistics** - Collect and analyze solving statistics
-- **Regression Testing** - Track performance changes
-- **Parallel Execution** - Run benchmarks concurrently
-- **Reporting** - Generate HTML reports and plots
-
-## Modules
-
-| Module | Description |
-|:-------|:------------|
-| `benchmark` | Benchmark execution and timing |
-| `loader` | SMT-LIB2 benchmark file loading |
-| `parallel` | Parallel benchmark execution with rayon |
-| `statistics` | Statistical analysis of results |
-| `regression` | Performance regression detection |
-| `filtering` | Benchmark filtering and selection |
-| `sampling` | Random benchmark sampling |
-| `reporter` | Result reporting utilities |
-| `html_report` | HTML report generation |
-| `plotting` | Result visualization |
-| `dashboard` | Interactive dashboard |
-| `starexec` | StarExec format compatibility |
-| `virtual_best` | Virtual best solver computation |
-| `memory` | Memory usage tracking |
-| `model_verify` | Model verification |
-| `ci_integration` | CI/CD integration |
-| `resumption` | Resume interrupted runs |
-
-## Usage
+- Specification: [`spec/system/tooling.md`](../spec/system/tooling.md) §2.
 
 ```rust
-use nixie_smtcomp::{BenchmarkRunner, BenchmarkConfig};
+use nixie_smtcomp::{Loader, LoaderConfig, Reporter, Runner};
+use std::time::Duration;
 
-let config = BenchmarkConfig {
-    timeout_ms: 30000,
-    memory_limit_mb: 4096,
-    parallel_jobs: 4,
-    ..Default::default()
-};
+let config = LoaderConfig::new("/path/to/benchmarks").with_logics(vec!["QF_LIA".to_string()]).with_max_files(100);
+let loader = Loader::new(config);
+let benchmarks = loader.discover().expect("Failed to discover benchmarks");
 
-let runner = BenchmarkRunner::new(config);
-let results = runner.run_directory("benchmarks/QF_LIA/")?;
+let runner = Runner::with_timeout(Duration::from_secs(60));
+let results = runner.run_from_meta(&benchmarks, &loader);
 
-for result in results {
-    println!("{}: {:?} ({:.2}s)",
-        result.name,
-        result.status,
-        result.time_ms as f64 / 1000.0
-    );
-}
+let reporter = Reporter::text();
+let report = reporter.to_string(&results).expect("Failed to generate report");
 ```
 
-## SMT-COMP Compatibility
-
-This crate supports the SMT-COMP benchmark format:
-- SMT-LIB2 input files
-- StarExec output format
-- Standard status reporting (sat/unsat/unknown/timeout/error)
-
-## Dependencies
-
-- `nixie-core` - Core SMT-LIB parsing
-- `nixie-solver` - SMT solver
-- `rayon` - Parallel execution
-- `serde` - Serialization
-
-## Status (v0.3.1)
-
-| Metric | Value |
-|:-------|:------|
-| Version | 0.3.1 |
-| Status | Alpha |
-| Tests | 264 passing |
-| Rust LoC | 13,695 (37 files) |
-| Public API items | 370 |
-| `todo!`/`unimplemented!` | 0 |
-
-*Last updated: 2026-07-31*
+A comparison this crate makes uses the honest comparator: an `unknown` from
+either solver never counts as an agreement, and every `sat` is re-checked
+against the benchmark. The crate is a feature (`bench`) of the CLI and is
+built by `cargo build -p nixie-smtcomp`.
 
 ## License
 
-Apache-2.0
+Apache-2.0.

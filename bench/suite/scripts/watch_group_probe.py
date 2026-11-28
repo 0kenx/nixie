@@ -5,7 +5,7 @@ Build cnf_solve with --features bcp-groups, cache it at its source commit,
 then pass --binary and --sha. The observed runs need DIAG=1 (set by this
 script) for the stats_solve-style diagnostics stdout the controls were
 recorded with. Observed timings are NOT throughput estimates.
-See docs/studies/2026-09-07-nixie-propagation-redesign.md.
+See agent/memory/studies/2026-09-07-nixie-propagation-redesign.md.
 """
 
 import argparse

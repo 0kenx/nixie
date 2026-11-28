@@ -1,71 +1,35 @@
 # nixie-proof
 
-Proof generation and checking for the Nixie SMT solver.
+Proof formats, proof recording and checking, Craig interpolation: DRAT and
+LRAT with its checker, Alethe and LFSC, the Carcara export and validation,
+the Coq, Lean and Isabelle exports, the builders (`ProofBuilder`,
+`TheoryProofBuilder`), the checker (`ProofChecker`, `Checkable`), the proof
+operations (trimming, compression, merging, slicing, minimization, lazy and
+streaming production, parallel checking, incremental proofs), and the
+labelled interpolation algorithms (McMillan, Pudlák, Huang) with theory
+support.
 
-## Overview
-
-This crate provides machine-checkable proof output, enabling verification of solver results by external proof checkers. This is a **beyond Z3** feature - while Z3 supports generic proofs, Nixie aims to generate standardized, machine-checkable proofs by default.
-
-## Supported Formats
-
-| Format | Description | Checker |
-|:-------|:------------|:--------|
-| **DRAT** | SAT resolution proofs | `drat-trim`, `cake_lpr` |
-| **Alethe** | SMT-LIB proof format | `carcara`, `alethe-checker` |
-| **LFSC** | Logical Framework proofs | `lfscc` |
-
-## Why Machine-Checkable Proofs?
-
-- **Trust**: Independent verification of solver correctness
-- **Certification**: Required for safety-critical applications
-- **Debugging**: Identify bugs in solver implementation
-- **Interoperability**: Exchange proofs between tools
-
-## Usage
+- Specification: [`spec/system/proof-and-certification.md`](../spec/system/proof-and-certification.md).
 
 ```rust
-use nixie_proof::{Proof, ProofStep};
+use nixie_proof::{Proof, ProofFormat, export_to_coq};
 
-// Proofs are generated automatically during solving
-let proof: Proof = solver.get_proof();
-
-// Output in different formats
-println!("{}", proof.to_drat());
-println!("{}", proof.to_alethe());
+let proof = Proof::new();
+let coq = export_to_coq(&proof);
+assert_eq!(ProofFormat::Coq.extension(), "v");
+assert!(coq.contains("Proof"));
 ```
 
-## SMT-LIB2 Integration
+A format is a variant of `ProofFormat` and an `export_to_*` function; there
+is no formatter trait. A checker reads the proof and the input clauses and
+nothing of the solver's state; an operation on a proof preserves its
+conclusion or fails. The crate is a plain dependency of the orchestrator
+under `std` and is re-exported as `nixie::proof`.
 
-```smt2
-(set-option :produce-proofs true)
-(assert (and p (not p)))
-(check-sat)  ; Returns UNSAT
-(get-proof)  ; Returns proof tree
-```
+## Build
 
-## Proof Structure
-
-```
-(step t1 (cl (not p) q) :rule resolution :premises (t0))
-(step t2 (cl (not q) r) :rule unit_resolution :premises (t1 h1))
-(step t3 (cl false) :rule false_rule :premises (t2))
-```
-
-## Status (v0.3.1)
-
-| Metric | Value |
-|:-------|:------|
-| Version | 0.3.1 |
-| Status | Stable |
-| Tests | 712 passing |
-| Rust LoC | 24,590 (63 files) |
-| Public API items | 804 |
-
-## References
-
-- Barbosa, H., et al. (2022). Flexible proof production in an industrial-strength SMT solver. IJCAR.
-- Wetzler, N., Heule, M., & Hunt, W. (2014). DRAT-trim: Efficient checking and trimming using expressive clausal proofs. SAT.
+`cargo build -p nixie-proof`.
 
 ## License
 
-Apache-2.0
+Apache-2.0.

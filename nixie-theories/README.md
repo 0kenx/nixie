@@ -1,28 +1,22 @@
 # nixie-theories
 
-Theory solvers for Nixie SMT solver.
+One solver per theory, behind one trait: EUF, the linear and difference
+arithmetic theories, bit-vectors, arrays, strings, floating point,
+datatypes, sets, bags, sequences, finite fields, the transcendentals, and
+the explained user propagator with its clients (CP globals, finite graphs,
+guarded automata).
 
-## Overview
+- Specification: [`spec/system/theories.md`](../spec/system/theories.md)
+  (every theory's semantics and obligations),
+  [`spec/system/extension-points.md`](../spec/system/extension-points.md)
+  (the trait, the propagator).
+- Guides: [`agent/memory/guides/theory-guide.md`](../agent/memory/guides/theory-guide.md),
+  [`agent/memory/guides/custom-theory.md`](../agent/memory/guides/custom-theory.md).
 
-This crate provides modular theory solver implementations for CDCL(T):
-
-- **EUF** - Equality with Uninterpreted Functions (congruence closure)
-- **Arithmetic** - Linear Real/Integer Arithmetic (Simplex)
-- **BitVector** - Fixed-size bit-vector operations
-
-## User-defined CP constraints
-
-`cp::CpModel` supplies `alldifferent`, `table`, `regular`, `circuit`, and
-`cumulative` through explained user propagation. Install it with
-`nixie_solver::Solver::register_cp`; see [the CP guide](../docs/CP.md) for
-semantics, examples, and lifecycle rules.
-
-## Theory Trait
-
-All theory solvers implement the `Theory` trait:
+## The trait
 
 ```rust
-pub trait Theory {
+pub trait Theory: Send + Sync {
     fn id(&self) -> TheoryId;
     fn name(&self) -> &str;
     fn can_handle(&self, term: TermId) -> bool;
@@ -35,91 +29,28 @@ pub trait Theory {
 }
 ```
 
-## EUF Solver
+A theory that integrates through the trait alone is registered with
+`Solver::register_theory` and is heard, scoped and checked by the
+orchestrator with no line of it written for the theory
+(ADR [0006](../spec/ADRs/0006-theory-seam.md)).
 
-Implements Equality with Uninterpreted Functions using:
-- **Union-Find** with path compression and union by rank
-- **Congruence Closure** for function application
-- **Disequality tracking** for conflict detection
+## Rust-API constraints
 
-```rust
-use nixie_theories::euf::EufSolver;
+`nixie_theories::cp::CpModel` (all-different, table, regular, circuit,
+cumulative), `nixie_theories::graph::GraphModel` (reified reachability and
+acyclicity over finite vertex sets) and `nixie_theories::fsm::FsmModel`
+(guarded automata) are installed with `Solver::register_cp`,
+`register_graph`, `register_fsm`; the automata also have an SMT-LIB command
+surface. Guides: [`cp-constraints.md`](../agent/memory/guides/cp-constraints.md),
+[`graph-constraints.md`](../agent/memory/guides/graph-constraints.md),
+[`fsm-constraints.md`](../agent/memory/guides/fsm-constraints.md).
 
-let mut solver = EufSolver::new();
-let a = solver.intern(term_a);
-let b = solver.intern(term_b);
-let fa = solver.intern_app(term_fa, func_f, [a]);
-let fb = solver.intern_app(term_fb, func_f, [b]);
+## Build
 
-solver.merge(a, b, reason)?;  // a = b
-assert!(solver.are_equal(fa, fb));  // f(a) = f(b) by congruence
-```
-
-## Arithmetic Solver
-
-Implements Linear Real Arithmetic (LRA) using the Simplex algorithm:
-- **Tableau-based Simplex** with slack variables
-- **Bound propagation** for conflict detection
-- **Pivoting** for feasibility search
-
-```rust
-use nixie_theories::arithmetic::ArithSolver;
-use num_rational::Rational64;
-
-let mut solver = ArithSolver::lra();
-
-// x >= 0
-solver.assert_ge(&[(x, Rational64::one())], Rational64::zero(), reason);
-
-// x + y <= 10
-solver.assert_le(
-    &[(x, Rational64::one()), (y, Rational64::one())],
-    Rational64::from_integer(10),
-    reason
-);
-
-let result = solver.check()?;
-```
-
-## BitVector Solver
-
-Implements bit-vector operations:
-- **Bit-blasting** to propositional logic
-- **Word-level reasoning** for efficiency
-- **Eager/lazy encoding** strategies
-
-```rust
-use nixie_theories::bv::BvSolver;
-
-let mut solver = BvSolver::new();
-solver.assert_eq(bv_term_a, bv_term_b, reason);
-let result = solver.check()?;
-```
-
-## Status (v0.3.1)
-
-| Metric | Value |
-|:-------|:------|
-| Version | 0.3.1 |
-| Status | Stable |
-| Tests | 1,714 passing |
-| Release Date | 2026-07-31 |
-| Rust LoC | 72,158 (174 files) |
-| Public API items | 2,758 |
-
-0.3.1 soundness fixes to the bit-vector solver: three verified >64-bit
-bit-vector bugs fixed (`assert_const` low-limb truncation causing false
-`sat`, a low-64-bit canonical interning key that merged distinct wide
-constants causing false `unsat`, and model-builder zero-filling of wide
-values), plus honest error returns on width-mismatched bit-vector operands
-instead of silent coercion.
-
-## Dependencies
-
-- `num-rational` - Exact rational arithmetic
-- `rustc-hash` - Fast hash maps
-- `smallvec` - Stack-allocated vectors
+`cargo build -p nixie-theories`; `no_std` + `alloc` without `std`; the
+`nlsat` feature (default) enables the nonlinear dispatch.
+`#![forbid(unsafe_code)]`.
 
 ## License
 
-Apache-2.0
+Apache-2.0.

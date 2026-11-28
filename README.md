@@ -1,100 +1,121 @@
 # Nixie
 
-A pure-Rust SMT solver. No C/C++, no FFI.
+A satisfiability-modulo-theories (SMT) solver written in pure Rust: no C,
+C++ or Fortran dependency, no FFI, no linked solver. Around the CDCL(T)
+core sit a MaxSAT stack, a CHC/PDR model checker, a separation-logic API, a
+WebAssembly binding and a TLA+ front end.
 
-Nixie is a detached fork of [OxiZ](https://github.com/cool-japan/oxiz),
-rebranded and developed independently.
-
-## Relation to upstream
-
-The fork does not merge from OxiZ. It tracks upstream *release by release*
-as a capability migration: each OxiZ release is audited, the fixes and
-features this solver lacks are ported one at a time behind this fork's own
-tests, and each port is recorded in
-[`docs/UPSTREAM_PORTS.md`](docs/UPSTREAM_PORTS.md) rather than in the
-code. Architectural decisions are made here; where a port changes one, the
-decision log under `docs/architecture/decisions/` says so. The package
-metadata (`repository`, `authors`, the `@0kenx/nixie` npm scope) names this
-repository; upstream's copyright stays in the source headers, `LICENSE` and
-`THIRD_PARTY_NOTICES.md`.
+Nixie is a detached fork of [OxiZ](https://github.com/cool-japan/oxiz): it
+merges nothing and tracks upstream release by release as a capability
+migration; each port is recorded in
+[`agent/memory/studies/upstream-ports.md`](agent/memory/studies/upstream-ports.md),
+and the architectural decisions are made here
+([`spec/ADRs/`](spec/ADRs/README.md)).
 
 ## Build
 
 ```sh
-cargo build --release                          # solver binary: target/release/nixie
-cargo nextest run --workspace --all-features   # test suite
-just verify                                   # build, clippy, fmt, docs, and the two
-                                              # shipped configurations: no_std and
-                                              # wasm32-unknown-unknown (both profiles)
+cargo build --release                          # the solver: target/release/nixie
+cargo build --release -p nixie-tla-check       # the TLA+ model checker: target/release/nixie-tla
+just wasm                                     # the WebAssembly package (wasm-pack)
+cargo nextest run --workspace --all-features   # the test suite
+just verify                                   # build, clippy, fmt, docs, the gates, no_std and wasm checks
 ```
 
-A bare `cargo build` builds the library crates and the `nixie` binary; the
-rest is built on request:
+Rust 1.88 or later, edition 2024. A bare `cargo build` builds the solver
+group only; the front end, the wasm `cdylib` and the bench harnesses are
+built on request. `Cargo.lock` is committed. There is no CI configuration:
+the merge gate is `just verify` and `just test`, run locally. Some
+soundness pins read two gitignored corpora; [`agent/memory/guides/corpora.md`](agent/memory/guides/corpora.md)
+says how to fetch them and what a fresh clone runs without them.
+
+## Use it
 
 ```sh
-cargo build --release -p nixie-tla-check       # the TLA+ front end: target/release/nixie-tla
-just wasm                                     # the wasm32 cdylib (nixie-wasm, via wasm-pack)
-cargo build -p bench-regression -p bench-profile   # the bench harnesses
+nixie problem.smt2            # SMT-LIB responses on stdout
+nixie --dimacs problem.cnf    # DIMACS
+nixie --maxsat problem.wcnf   # MaxSAT
+nixie --certified-mode …      # sat/unsat only after an independent check
 ```
 
-`Cargo.lock` is committed: the workspace ships binaries and measures
-benchmark deltas, so a fresh clone resolves the dependency versions the
-tree was verified against (issue #67).
+```rust
+use nixie::{Solver, SolverResult, TermManager};
+use num_bigint::BigInt;
 
-Rust 1.88+, edition 2024.
+let mut solver = Solver::new();
+solver.set_logic("QF_LIA");
+let mut tm = TermManager::new();
+let x = tm.mk_var("x", tm.sorts.int_sort);
+let y = tm.mk_var("y", tm.sorts.int_sort);
+let sum = tm.mk_add([x, y]);
+let eq = tm.mk_eq(sum, tm.mk_int(BigInt::from(10)));
+let gt = tm.mk_gt(x, tm.mk_int(5));
+solver.assert(eq, &mut tm);
+solver.assert(gt, &mut tm);
+assert_eq!(solver.check(&mut tm), SolverResult::Sat);
+```
 
-`just test` reads two gitignored corpora (SMT-LIB, SAT Competition) for
-some soundness pins; [`docs/CORPORA.md`](docs/CORPORA.md) is the one page
-that says how to fetch them, and what a fresh clone can run without them.
-There is no CI configuration: the merge gate is `just verify` and `just
-test`, run locally before a landing.
-The `NIXIE_*` environment knobs the library reads (experiment switches and
-diagnostics) are listed in [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md),
-generated from the one place the environment is read.
+The guide to start with is
+[`agent/memory/guides/getting-started.md`](agent/memory/guides/getting-started.md).
 
-## Crates
+## The documentation
+
+The documentation has two halves, split by kind
+([ADR 0014](spec/ADRs/0014-documentation-split.md)).
+
+**[`spec/`](spec/README.md) is normative.** It states what the system
+shall do and how a contribution shall be made, and never what the tree
+currently is. [`spec/system/`](spec/system/README.md) specifies the
+architecture, each layer of the library, the products, and the rules for
+configuration, verification, measurement and engineering;
+[`spec/ADRs/`](spec/ADRs/README.md) records why the requirements are what
+they are.
+
+**[`agent/memory/`](agent/README.md) is transient state.** It describes the
+tree as it is: [`guides/`](agent/memory/guides/) to using and working on
+it, [`handoffs/`](agent/memory/handoffs/) between sessions, and
+[`studies/`](agent/memory/studies/) with their measurements, including the
+negative results. A page there is expected to go stale; a page under
+`spec/` is not.
+
+## The crates
 
 | Crate | Role |
 |---|---|
-| `nixie-core` | term language (AST, sorts, interner), SMT-LIB parser and printer, rewrite engine, tactics, e-matching, model construction, arithmetic quantifier elimination |
-| `nixie-math` | exact arithmetic, polynomials, algebraic numbers |
-| `nixie-sat` | CDCL SAT core |
-| `nixie-nlsat` | NLSAT / CAD solver |
-| `nixie-proof` | proof logging and checking (DRAT, LRAT, …) |
-| `nixie-heap` | separation-logic heaplets (`emp`, points-to, `*`) as a Rust API over the solver |
-| `nixie-theories` | EUF, arithmetic, BV, arrays, strings, floats, datatypes, transcendentals (δ-sat) |
-| `nixie-solver` | CDCL(T) combination |
-| `nixie-spacer` | CHC solving / PDR model checking |
-| `nixie-opt` | MaxSAT over CNF/WCNF (`nixie --maxsat`); optimization over SMT formulas is `nixie-solver`'s `Optimizer` |
-| `nixie-cli` | command-line interface; the LSP server, REST server, dashboard, SMT-COMP report and ML tactic selection are features (`--features all-fronts`) |
-| `nixie-wasm` | WebAssembly build |
-| `nixie-smtcomp` | SMT-COMP entry tooling |
-| `nixie-ml` | learned heuristics |
-| `nixie-time` | timing abstractions |
-| `nixie` | meta-crate |
+| `nixie` | the meta-crate: one dependency, every library |
+| `nixie-time`, `nixie-math` | the clock behind one crate; exact arithmetic, polynomials, algebraic numbers, intervals, rigorous transcendental enclosures, finite fields |
+| `nixie-core` | the term language: sorts, hash-consed terms, the SMT-LIB parser and printer, rewriting, tactics, e-matching, quantifier elimination, model values |
+| `nixie-sat` | the CDCL SAT core, its preprocessing and in-processing, DIMACS, proof tracers |
+| `nixie-nlsat` | nonlinear real arithmetic by cell decomposition |
+| `nixie-theories` | the theory solvers and the `Theory` trait: EUF, arithmetic, bit-vectors, arrays, strings, floating point, datatypes, sets, bags, sequences, finite fields, transcendentals |
+| `nixie-solver` | the CDCL(T) orchestrator, theory combination, quantifiers, models, cores, the SMT-LIB `Context`, certified mode, optimization over SMT formulas |
+| `nixie-proof` | proof formats, checking, interpolation |
+| `nixie-opt` | MaxSAT over CNF and WCNF |
+| `nixie-heap` | separation-logic heaplets as a Rust API over the solver |
+| `nixie-spacer` | CHC solving and PDR model checking |
+| `nixie-ml` | learned heuristics and the tactic selector |
+| `nixie-cli` | the `nixie` binary; its other front doors (LSP, REST server, dashboard, SMT-COMP report, tactic selection) are features |
+| `nixie-wasm` | the WebAssembly binding |
+| `nixie-tla-syntax`, `nixie-tla`, `nixie-tla-check` | the TLA+ front end and the `nixie-tla` model checker |
+| `nixie-smtcomp`, `nixie-testcorpus`, `bench/*` | competition entry tooling, the one test-input loader, the benchmark harnesses |
 
-Deeper docs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
-[`docs/BENCHMARKING.md`](docs/BENCHMARKING.md),
-[`docs/TRANS.md`](docs/TRANS.md) (the transcendental theory: `exp`, `log`,
-`sin`, `cos`, `atan`, `sqrt` as dReal-style δ-satisfiability – `unsat` is
-exact, `delta-sat` never claims an exact model). Differential parity against
-a real Z3 binary: [`bench/z3_parity`](bench/z3_parity).
+The generated table with every member, its dependencies and what a bare
+build builds is [`spec/system/architecture.md`](spec/system/architecture.md).
 
 ## References
 
-- [OxiZ](https://github.com/cool-japan/oxiz) – upstream this fork detached
-  from
-- [Z3](https://github.com/Z3Prover/z3) – CDCL(T) architecture, theory
-  solvers, quantifiers, NLSAT, Spacer, proofs
-- [CaDiCaL](https://github.com/arminbiere/cadical),
-  [Kissat](https://github.com/arminbiere/kissat) – SAT core
+- [OxiZ](https://github.com/cool-japan/oxiz) – upstream this fork detached from
+- [Z3](https://github.com/Z3Prover/z3) – CDCL(T) architecture, theory solvers, quantifiers, NLSAT, Spacer, proofs
+- [CaDiCaL](https://github.com/arminbiere/cadical), [Kissat](https://github.com/arminbiere/kissat) – the SAT core
+- [CVC5](https://github.com/cvc5/cvc5) – the finite-field and sequence surfaces
+- [dReal](https://github.com/dreal/dreal) – δ-satisfiability
+- [Apalache](https://github.com/informalsystems/apalache) – the TLA+ front end's semantics
 
-These projects are used as specifications and as sources of ported code; no
-third-party binaries or libraries are linked.
+These are read as specifications and as sources of ported algorithms; no
+third-party binary or library is linked.
 
 ## License
 
 [Apache-2.0](LICENSE). Portions derive from OxiZ (Apache-2.0) and from
 CaDiCaL and Kissat (MIT); their copyright notices are retained in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Those licenses are
-compatible with this project's Apache-2.0 terms.
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

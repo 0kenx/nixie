@@ -38,7 +38,7 @@ fn gomory_continuous_branch_sign_does_not_refute_satisfiable_system() {
 /// The parity-shaped pure-equality class that stall(ed) branch-and-bound:
 /// unbounded vertex equations with slack, even total charge.  The
 /// Hermite fast path must decide it (see
-/// `docs/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
+/// `agent/memory/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
 #[test]
 fn pure_equality_parity_system_even_charge_is_sat() {
     let mut solver = ArithSolver::lia();

@@ -3,7 +3,7 @@
 //! `satlib/`, `precompile/`) and the tracked fixtures under
 //! `<crate>/tests/fixtures/`.
 //!
-//! This is the one way a test obtains its input (`docs/CORPORA.md`). The
+//! This is the one way a test obtains its input (`agent/memory/guides/corpora.md`). The
 //! external corpora are **gitignored external data** (see `.gitignore`:
 //! they are multi-hundred-thousand-file trees that are deliberately not
 //! tracked), which means **git worktrees do not contain them** – only
@@ -29,7 +29,7 @@
 //! A file whose name ends in `.xz` is decompressed on read ([`read_bytes`]
 //! returns its content, [`read`] that content as text), so a tracked
 //! fixture can be stored compressed – the repository keeps no file over
-//! 1 MB outside `docs/` – and the SAT Competition's `.cnf.xz` instances
+//! 1 MB – and the SAT Competition's `.cnf.xz` instances
 //! can be read where they were fetched, without a decompression step.
 //! [`require_path`], which hands a *path* to a parser, is for plain files
 //! only; for a compressed one, read the bytes and parse from a reader.
@@ -89,7 +89,7 @@ pub fn skip_requested() -> bool {
     std::env::var(SKIP_ENV).as_deref() == Ok("skip")
 }
 
-/// The gitignored external corpus roots (see `docs/CORPORA.md`); every
+/// The gitignored external corpus roots (see `agent/memory/guides/corpora.md`); every
 /// other path the loader resolves is a tracked fixture.
 pub const CORPUS_ROOTS: [&str; 5] = [
     "satcomp2024",
@@ -245,7 +245,7 @@ fn missing_diagnosis(rel: &str, path: &Path) -> String {
     let mut msg = String::new();
     msg.push_str("[corpus-missing] external corpus file not present:\n  ");
     msg.push_str(&path.display().to_string());
-    msg.push_str("\n\nThe SMT/SAT corpora (satcomp2024, satcomp2025, smt-lib, satlib) are\ngitignored external data; a linked worktree reads them through from\nits primary checkout automatically, so this file is missing in BOTH.\nWhere each corpus comes from, and how to fetch it, is documented once:\n  docs/CORPORA.md\n");
+    msg.push_str("\n\nThe SMT/SAT corpora (satcomp2024, satcomp2025, smt-lib, satlib) are\ngitignored external data; a linked worktree reads them through from\nits primary checkout automatically, so this file is missing in BOTH.\nWhere each corpus comes from, and how to fetch it, is documented once:\n  agent/memory/guides/corpora.md\n");
     if let Some(primary) = linked_worktree_primary(root) {
         let corpus_root = rel.split('/').next().unwrap_or(rel);
         msg.push_str(&format!(

@@ -10,7 +10,7 @@
 //! `cxs-bp-ex`, `cxs-bp-safety`, `cxs-bp-ex-inp-safety`, and `6stage-flush`,
 //! which was a timeout before the fix) – all UNSAT per z3, all answered `sat`.
 //! z3-certified: `F ∧ (= pc0 -1)` alone is UNSAT while nixie's model pinned
-//! `pc0 = -1` (see `docs/studies/2026-08-arithmetic-negated-atoms-false-sat.md`).
+//! `pc0 = -1` (see `agent/memory/studies/2026-08-arithmetic-negated-atoms-false-sat.md`).
 //!
 //! The fix: the tentative-arrangement round in `model_based_combination`
 //! (single-pair probes + a full-arrangement probe with a cross-theory tableau

@@ -751,7 +751,7 @@ impl TheoryManager<'_> {
         }
 
         // Array-theory read-over-write propagation (Stage 5 of
-        // `docs/ARRAY_THEORY_PLAN.md`): for each `select(store(b,i,v), j)`
+        // `agent/memory/handoffs/2026-09-array-theory-plan.md`): for each `select(store(b,i,v), j)`
         // whose `i = j` is already in EUF, the read-over-write axiom forces
         // `select = v`; merge the two in EUF so congruence / `check_conflicts`
         // and the arithmetic pass below observe the consequence.  Additive to

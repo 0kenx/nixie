@@ -9,7 +9,7 @@
 //! read and no store to inherit.  But it established that by walking the
 //! constant's congruence class, the model's assignments and the whole term
 //! arena – once per constant.  4,096 unconstrained `Int` constants spent 70 ms
-//! there for rows that cost 0.4 ms (`docs/studies`).
+//! there for rows that cost 0.4 ms (`agent/memory/studies`).
 //!
 //! The arm is gone; the rows are what these tests pin.  The equivalence
 //! itself – "the renderer answers `None` for every constant that reaches the

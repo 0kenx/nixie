@@ -201,7 +201,8 @@ fuzz-list:
 # `is_set`). A raw read anywhere else – `std::env::var`, `var_os`, `getenv`
 # – bypasses the snapshot and brings back the per-call-site `getenv` cost
 # the snapshot removed (measured at two thirds of a run's cycles when the
-# probes were raw). `docs/ENVIRONMENT.md` lists every variable and is
+# probes were raw). `agent/memory/guides/environment.md` lists every variable
+# and is
 # generated from those call sites, so it must be current.
 env-gate:
     #!/usr/bin/env bash
@@ -216,7 +217,7 @@ env-gate:
     fi
     python3 scripts/gen_environment_doc.py --check
 
-# `docs/ARCHITECTURE.md`'s crate section (count, roles, dependency edges,
+# `spec/system/architecture.md`'s crate section (count, roles, dependency edges,
 # default build) is generated from `cargo metadata` (issue #68): the page
 # cannot drift from the manifests.
 doc-gate:

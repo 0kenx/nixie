@@ -1,5 +1,6 @@
 # COOLJAPAN Pure-Rust policy: banned C/C++/Fortran-backed or duplicate-purpose crates.
-# See ~/.claude/CLAUDE.md "Dependency Replacements" table.
+# The policy this file enforces is stated in spec/system/engineering.md §4
+# (ADR 0015); keep the two in step.
 
 [graph]
 targets = []

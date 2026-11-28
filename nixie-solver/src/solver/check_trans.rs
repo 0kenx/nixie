@@ -1069,7 +1069,7 @@ fn term_has_numeric_ite(term: TermId, manager: &TermManager) -> bool {
 
 /// Normalize an atom's kind under the polarity into the ICP comparison.
 /// Strict comparisons weaken to their non-strict forms – sound in both
-/// directions under δ-semantics (see docs/TRANS.md): for refutation,
+/// directions under δ-semantics (see agent/memory/guides/transcendental.md): for refutation,
 /// `¬(a < b)` is exactly `a ≥ b`, and `a < b` weakened to `a ≤ b` only
 /// ever makes the pruned problem MORE satisfiable, so an emptiness proof
 /// still refutes the strict original.

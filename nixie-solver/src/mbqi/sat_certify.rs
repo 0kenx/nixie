@@ -206,7 +206,7 @@ fn universal_tuples(
     // then observes "every relevant instance already emitted + a ground
     // model" and concludes `Satisfied` over a goal the model refutes --
     // the contradictory-definitional-twins false-`sat`
-    // (docs/studies/2026-09-14-model-finder-constructor-tables.md,
+    // (agent/memory/studies/2026-09-14-model-finder-constructor-tables.md,
     // quant_fuzz seed 46): `(=> (forall ((z S)) true) (P x))` with
     // `(= (P x) (not (=> (P x) (P x))))`.  The premise's collapsed body
     // `(forall z. true)` mentions no *bound* variable, so the EU walk's

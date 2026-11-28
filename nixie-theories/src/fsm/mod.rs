@@ -75,8 +75,8 @@
 //!
 //! # Scope, lifecycle, and certification
 //!
-//! Registration follows the CP/graph lifecycle (`docs/CP.md`,
-//! `docs/FSM.md`): build the model, then `Solver::register_fsm` at
+//! Registration follows the CP/graph lifecycle (`agent/memory/guides/cp-constraints.md`,
+//! `agent/memory/guides/fsm-constraints.md`): build the model, then `Solver::register_fsm` at
 //! assertion scope zero **before the first check**; afterwards push/pop,
 //! repeated checks and assumptions behave normally. The propagator is the
 //! graph propagator (stateless across backtracking); acceptance atoms are

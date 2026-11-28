@@ -17,7 +17,7 @@ use crate::prelude::FxHashSet;
 // most recent verify pass (debug builds only), with a short reason.  The
 // unified caller drains this to dump the live core's clauses for their
 // bits – the diagnostic that resolved the false-positive mode (BVE/ELS
-// elimination; see docs/studies/2026-09-11-bv-constflow-results.md,
+// elimination; see agent/memory/studies/2026-09-11-bv-constflow-results.md,
 // appendix) – and then fails loudly.
 #[cfg(all(debug_assertions, feature = "std"))]
 thread_local! {

@@ -108,6 +108,6 @@ Demonstrates Craig interpolation for computing interpolants from UNSAT formula p
 
 ## Further Reading
 
-- [API Reference](../docs/API_REFERENCE.md)
-- [Performance Tuning Guide](../docs/PERFORMANCE_TUNING.md)
-- [Tutorial (Beginner)](../docs/TUTORIAL_BEGINNER.md)
+- [API Reference](../../agent/memory/guides/wasm/api-reference.md)
+- [Performance Tuning Guide](../../agent/memory/guides/wasm/performance-tuning.md)
+- [Tutorial (Beginner)](../../agent/memory/guides/wasm/tutorial-beginner.md)

@@ -8,7 +8,7 @@
 //! only be applied to something that describes an *action*; the subscript of
 //! `[A]_v` must be a state expression. Violating any of these produces a
 //! formula with no meaning, and the symbolic-transition analysis in
-//! `docs/TLA_FRONTEND_DESIGN.md` §2 depends on the levels being right.
+//! `agent/memory/guides/tla-frontend-design.md` §2 depends on the levels being right.
 //!
 //! | Level | Name | Introduced by |
 //! |---|---|---|

@@ -1,6 +1,6 @@
 //! **KerA** – the kernel language TLA+ reduces to.
 //!
-//! `docs/TLA_FRONTEND_DESIGN.md` §2 describes a two-level IR: a *surface* tree
+//! `agent/memory/guides/tla-frontend-design.md` §2 describes a two-level IR: a *surface* tree
 //! that mirrors what the user wrote (that is
 //! [`nixie_tla_syntax::ast`]), and a small kernel that is the only thing ever
 //! encoded. This is the kernel.

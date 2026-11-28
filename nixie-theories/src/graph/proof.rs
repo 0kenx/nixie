@@ -47,7 +47,7 @@ pub struct GraphStatement {
 /// scan of the reach declarations, so a statement with `R` of them paid
 /// Θ(R) per certificate – Θ(R²) for the `R` one-edge certificates a dense
 /// propagation round produces: 8,000 of them took 8.9 ms, against 0.16 ms
-/// now (`docs/studies/2026-11-27-five-walks-paid-once.md`) – and the
+/// now (`agent/memory/studies/2026-11-27-five-walks-paid-once.md`) – and the
 /// conflict form, which classified every premise as a graph literal or
 /// not, scanned them per premise too.  Both maps are built once, with the
 /// statement, and answer in expected O(1). A literal declared by two rows
@@ -789,7 +789,7 @@ impl GraphStatement {
     /// scanning the whole edge list for every vertex it reached: an n-edge
     /// chain with n atoms from one source cost Θ(n³) here (512 edges and 512
     /// atoms: 23.1 ms per check, against 4 µs with one traversal per
-    /// source; `docs/studies/2026-11-27-five-walks-paid-once.md`), where
+    /// source; `agent/memory/studies/2026-11-27-five-walks-paid-once.md`), where
     /// this form is linear in the graph plus the atoms. The verdicts are
     /// unchanged, and reach atoms are still examined in declaration order,
     /// so the first atom to fail is the same one.

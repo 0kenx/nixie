@@ -185,7 +185,7 @@ impl Context {
         // for Q queries on a goal of size G: 2,048 asserted Booleans queried
         // together took the whole script 985.5 M instructions, against
         // 110.2 M now, parsing and `check-sat` included
-        // (`docs/studies/2026-11-27-five-walks-paid-once.md`).
+        // (`agent/memory/studies/2026-11-27-five-walks-paid-once.md`).
         let mut goal_quantified: Option<bool> = None;
         let mut rows = ModelRows::default();
         let mut values = Vec::with_capacity(terms.len());

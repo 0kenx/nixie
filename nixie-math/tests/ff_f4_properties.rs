@@ -1,4 +1,4 @@
-//! The F4 engine's correctness pins (`docs/studies/2026-09-18-ff-f4.md`):
+//! The F4 engine's correctness pins (`agent/memory/studies/2026-09-18-ff-f4.md`):
 //! F4 must compute a Gröbner basis of the SAME ideal as the Buchberger
 //! engine on identical inputs. The strongest check is mutual ideal
 //! membership (every F4 element reduces to 0 modulo the Buchberger basis

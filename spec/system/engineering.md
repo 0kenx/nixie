@@ -1,0 +1,162 @@
+# Engineering rules
+
+**Scope.** How the tree is organised, built, linted, measured for size and
+documented. Each rule names the decision behind it.
+
+## 1. Workspace
+
+1. **A bare `cargo build` pays for the solver only.** `default-members` is
+   the solver group of [`architecture.md`](architecture.md) §3; the TLA+
+   front end, the wasm `cdylib` and the bench harnesses are built on
+   request, and the README names the commands (ADR
+   [0009](../ADRs/0009-workspace-shape.md)).
+2. **One lockfile, committed.** The workspace ships binaries and decides
+   from benchmark deltas, so a fresh clone resolves the dependency versions
+   the tree was verified against. Every bench crate is a workspace member
+   (`publish = false`); only `fuzz/` stands alone, because cargo-fuzz needs
+   a nightly toolchain.
+3. **Every recipe selects the same package set** (`--workspace
+   --all-features`), so artifacts are reused rather than recompiled per
+   feature selection; `just t <pkg>` is the single-crate exception for a
+   quick run.
+4. **Profiles**: `release` is `lto`, one codegen unit, `panic = "abort"`,
+   stripped; `perf` keeps symbols; `dev` keeps line tables only, with
+   debug info left in the object files; third-party crates carry no debug
+   info in debug builds.
+5. **Toolchain**: the MSRV is stated in `Cargo.toml` with the evidence for
+   the floor (the language features the tree uses) and is lowered only when
+   those uses are removed.
+6. **A new member** is added to a group of the architecture page's
+   generator, or `just doc-gate` fails: the page cannot omit a crate.
+
+## 2. Module layout
+
+1. **A parent module file holds types, configuration, construction and
+   module declarations.** The methods of a large `impl` live in child
+   files that open with `use super::*;` and continue the `impl` under a
+   concern name. The split is by method at item boundaries.
+2. **A method's visibility is the narrowest its callers need after a
+   move**; the types it takes or returns widen with it, and a private
+   helper only tests use moves into the test file.
+3. **Test modules live in files of their own**: `foo.rs` keeps its tests in
+   `foo/tests.rs` (or `foo/<name>_tests.rs`), never inline in a production
+   file. The two exceptions are a module loaded through `#[path]` (its
+   child modules resolve relative to that file) and `src/bin/*.rs` (a
+   `tests.rs` there would become a binary).
+4. **Ceilings**: no production file exceeds 5,000 lines; a parent module
+   that reaches the ceiling is split by rule 1 rather than grown
+   (ADR [0012](../ADRs/0012-module-layout.md)).
+5. **A public module of a library crate has a caller or a stated reason**
+   ([`term-language.md`](term-language.md) §1) – the rule of
+   `nixie-core`, applied everywhere by the dead-code gate.
+
+## 3. Lints
+
+1. **Every member inherits the workspace lint table** (`[lints]
+   workspace = true`); a crate-level opt-out of a workspace lint is a
+   decision, recorded in the crate's manifest with its reason.
+2. **Warnings are on, and what they name is deleted, not allowed.**
+   `dead_code` and `unused_variables` warn in every crate and `just
+   verify` denies them at the rustc level; an opt-out that remains carries
+   a `reason`.
+3. **Panics**: `unwrap()` is denied; `expect` and `panic!` are warnings that
+   the lint gate forces to print on every run, each carrying a message
+   naming the invariant that failed; an intentional one is written
+   `#[expect(clippy::expect_used, reason = "…")]` – reviewed once, silent
+   after (ADR [0008](../ADRs/0008-lint-policy.md)).
+4. **Public API ratchet**: `scripts/unreachable_pub.py` + `just audit-pub`
+   count the public items no other crate names; the count may fall freely
+   and may not rise above the ceiling recorded in the recipe. The number is
+   a ratchet, not a target – the report is what a reader uses.
+5. **Documentation**: a public item of a crate with `#![warn(missing_docs)]`
+   carries a doc comment; a module allowed to lack them says why.
+6. **Unsafe**: a library crate denies or forbids `unsafe_code` at its root.
+   The named exceptions are the SAT core's clause arena (`memory.rs`),
+   whose invariants its module documents, the proof recorder's arena
+   pointer, and the CLI's AVX2 DIMACS fast path (`FlatCnf`), which is why
+   that path is not in `nixie-sat` (ADR
+   [0013](../ADRs/0013-cli-features.md)). A new `unsafe` block carries a
+   safety comment and is a decision.
+
+## 4. Dependencies
+
+1. **Pure Rust.** No dependency with a C, C++ or Fortran build; no linked
+   solver or prover; no FFI outside `wasm-bindgen`'s. `deny.toml` is the
+   enforcement: `cargo deny check` fails on a banned crate, on a licence
+   outside the allow-list (Apache-2.0, MIT, BSD-2/3, ISC, Zlib, MPL-2.0,
+   BSL-1.0, CC0-1.0, Unicode-3.0, Apache-2.0 WITH LLVM-exception), on a
+   wildcard path dependency, on a yanked version, or on a source other than
+   crates.io (ADR [0015](../ADRs/0015-dependency-policy.md)).
+2. **No third-party binary is required to build or run the product.**
+   Reference solvers (Z3, CaDiCaL, Kissat, CVC5, Apalache) are read as
+   specifications and as sources of ported algorithms; their copyrights
+   stay in `THIRD_PARTY_NOTICES.md`.
+3. **A dependency is added with a reason** in the manifest comment: what it
+   replaces, why a workspace crate cannot, and what it costs in build time
+   and in the wasm bundle.
+4. **Features change the set of compiled dependencies, nothing else**
+   ([`architecture.md`](architecture.md) §4.8).
+5. **Duplicate versions warn**; a second major version of a crate the
+   workspace already depends on is a decision.
+6. The SciRS2-specific prohibitions of the upstream ecosystem (no `rand`,
+   no `ndarray`) are not rules of this fork: the crates that need a random
+   source depend on `rand`, and every random source that feeds a verdict
+   is seeded deterministically.
+
+## 5. Generated pages and gates
+
+| Page | Generator | Gate | Lives in |
+|---|---|---|---|
+| the crate section of `spec/system/architecture.md` | `scripts/gen_architecture_deps.py` | `just doc-gate` | `spec/` |
+| the environment registry | `scripts/gen_environment_doc.py` | `just env-gate` | `agent/memory/guides/environment.md` |
+
+A generated section is changed through its script; a generator writes only
+what the manifests or the call sites can prove, and never the tree's state.
+
+## 6. Typographic and prose conventions
+
+1. **En dashes (`–`), never em dashes**, in every tracked text file;
+   `just fmt` rewrites the ones that slip in.
+2. **Comment banners** are `// ======== name ========` on one line; `just
+   fmt` normalises the others.
+3. **Code identifiers** in prose are in backticks and qualified with their
+   crate when the page spans crates (`nixie_solver::Solver::check`).
+4. **Prose in code** states the invariant or the reason, not the history:
+   a comment explains why the code is as it is, and names the rule's page
+   or the ADR when one exists; issue numbers and dates belong in the
+   commit message, not the comment.
+5. **Commit messages** name the change and its evidence, with the prefix
+   of its kind (`spec:` for a specification change, `arch:` for a
+   structural one, `fix:` for a defect, `docs:` for documentation,
+   `bench:` for a harness); a landing says which gates it cleared.
+
+## 7. Landing
+
+1. Finished work lands on `main` as complete steps – the code and its
+   tests, or a study with its recorded verdict; nothing lands half-done to
+   be finished later.
+2. Only the files a step owns are staged; a worktree's uncommitted work on
+   another step is never swept into a commit.
+3. Worktrees, branches and artifacts created for a step are removed when it
+   lands; a precompiled binary of a landed commit may be kept under the
+   gitignored `precompile/` as a measurement baseline.
+4. The verification bar is [`verification.md`](verification.md) §1; the
+   landing gate for a solving change is [`measurement.md`](measurement.md)
+   §2.
+
+## 8. The documentation
+
+1. **Two halves.** `spec/` is normative and states requirements;
+   `agent/memory/` records transient state – guides to the tree as it is,
+   handoffs between sessions, studies with their measurements. The rules
+   for each half are in [`../README.md`](../README.md) and
+   [`../../agent/README.md`](../../agent/README.md) (ADR
+   [0014](../ADRs/0014-documentation-split.md)).
+2. **A README beside the thing it describes** – a crate, a sub-package, a
+   harness – states the thing's role, how it is built and run, and points
+   to its specification and its guide. It carries no status: no test
+   counts, no parity numbers, no "last updated".
+3. **Rustdoc** is the code's documentation: a doc comment states the
+   contract of its item and keeps its examples compiling (a doc-test); a
+   module's doc states its invariants. A reference in a doc comment to a
+   page names the page's path under `spec/` or `agent/memory/`.

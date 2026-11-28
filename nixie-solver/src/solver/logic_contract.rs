@@ -2,7 +2,7 @@
 //! capability language used to validate asserted formulas against their
 //! declared header and to route engines structurally.
 //!
-//! Priority-0 layer (`docs/2026-08-established-research-candidates.md`):
+//! Priority-0 layer (`agent/memory/studies/2026-08-22-established-research-candidates.md`):
 //! a declared logic is a **contract over the permitted input language**,
 //! not a routing hint. Three concerns stay separate:
 //!
@@ -122,7 +122,7 @@ const REGISTRY: &[(&str, LogicSpec)] = &[
     ),
     // Nonlinear real arithmetic WITH transcendental functions (dReal's
     // fragment: exp/log/sin/cos/atan/sqrt, decided by delta-ICP – see
-    // docs/TRANS.md).  `unsat` is exact; `sat` is delta-satisfiability.
+    // agent/memory/guides/transcendental.md).  `unsat` is exact; `sat` is delta-satisfiability.
     (
         "QF_NRT",
         LogicSpec {

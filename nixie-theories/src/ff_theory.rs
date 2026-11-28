@@ -1,5 +1,5 @@
 //! The `QF_FF` decision procedure for a conjunction
-//! (the OKTB23 core; `docs/FF_THEORY_DESIGN.md` §5).
+//! (the OKTB23 core; `agent/memory/guides/finite-fields.md` §5).
 //!
 //! Input: the asserted literals over one field – `p(x⃗) = 0` and `q(x⃗) ≠ 0`:
 //!

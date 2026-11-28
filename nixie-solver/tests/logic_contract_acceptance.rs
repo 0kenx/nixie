@@ -1,5 +1,5 @@
 //! Logic-contract acceptance tests
-//! (`docs/2026-08-established-research-candidates.md` Priority 0).
+//! (`agent/memory/studies/2026-08-22-established-research-candidates.md` Priority 0).
 //!
 //! The seven behaviors the layer must demonstrate, numbered as in the doc.
 //! These pin the exact failure modes the old substring-decoded routing

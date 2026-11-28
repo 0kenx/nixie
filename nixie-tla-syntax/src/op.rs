@@ -9,7 +9,7 @@
 //! naming both operators. That is why this crate uses a Pratt parser and not a
 //! generated LR table: `%left` / `%nonassoc` assigns one number per token and
 //! cannot express an interval, so an LR encoding necessarily approximates and
-//! degrades the diagnostic. See `docs/TLA_FRONTEND_DESIGN.md` §1.0.
+//! degrades the diagnostic. See `agent/memory/guides/tla-frontend-design.md` §1.0.
 //!
 //! # Closed symbol set
 //!

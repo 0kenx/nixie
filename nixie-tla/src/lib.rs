@@ -1,6 +1,6 @@
 //! TLA+ intermediate representation.
 //!
-//! Milestone 2 of `docs/TLA_FRONTEND_DESIGN.md`: the two-level IR. The
+//! Milestone 2 of `agent/memory/guides/tla-frontend-design.md`: the two-level IR. The
 //! *surface* tree lives in [`nixie_tla_syntax::ast`] and mirrors what the user
 //! wrote; this crate holds the **KerA kernel** ([`kera`]) and the [`lower`]
 //! pass that reduces the surface to it.

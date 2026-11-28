@@ -13,7 +13,7 @@
 //! pays when the monolithic path budget-outs), so these tests pin
 //! the MECHANISM's soundness, not the routing; the routing and
 //! capacity pin is `bench/ff`'s chain corpus (see
-//! docs/studies/2026-09-17-ff-window-decomposition.md).
+//! agent/memory/studies/2026-09-17-ff-window-decomposition.md).
 
 use super::*;
 

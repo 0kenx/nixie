@@ -403,10 +403,11 @@ struct Args {
     #[arg(long, value_name = "FILE")]
     count_export: Option<PathBuf>,
 
-    /// Optimization mode. SMT-LIB2 scripts honour their own `minimize`/
-    /// `maximize` commands regardless of this flag (the solver executes
-    /// them); with DIMACS or WCNF input it selects the MaxSAT path, as
-    /// `--maxsat` does.
+    /// Optimization mode. With DIMACS or WCNF input it selects the MaxSAT
+    /// path, as `--maxsat` does. It has no effect on SMT-LIB2 input:
+    /// optimization over SMT formulas is the library's `Optimizer`, the
+    /// REST server's `/optimize` and the wasm `optimize` API, not an
+    /// SMT-LIB command.
     #[arg(long)]
     optimize: bool,
 

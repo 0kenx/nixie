@@ -1,4 +1,4 @@
-//! Planted-solution fuzzing at real ZK primes (`docs/FF_THEORY_DESIGN.md`
+//! Planted-solution fuzzing at real ZK primes (`agent/memory/guides/finite-fields.md`
 //! §10.3): sample a witness `z ∈ 𝔽_pⁿ`, generate constraints it satisfies
 //! – ground truth is `sat`, so **any `unsat` is a hard failure at n = 1**.
 //! Mutated instances (constraints the witness violates) are exercised for

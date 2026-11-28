@@ -1,6 +1,6 @@
 //! Regression tests for the distinct-semantics guard clauses (the
 //! census-driven fix; see
-//! docs/studies/2026-09-07-memory-alias-arrangement-gap.md).
+//! agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md).
 //!
 //! The conflict census measured that CDCL learns the falsity of read-over-
 //! write guard atoms `(= t_i t_j)` between a live distinct's arguments one

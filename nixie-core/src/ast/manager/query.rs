@@ -139,7 +139,7 @@ mod tests;
 /// guard and `is_ground` ask about single terms).  Past it the scan is
 /// quadratic in the variables (24,306 in one SchurNumbers assertion: 295
 /// million comparisons), which is what the index is for.  See
-/// `docs/studies/2026-11-26-free-vars-scope-retraction-slice6-scan.md`.
+/// `agent/memory/studies/2026-11-26-free-vars-scope-retraction-slice6-scan.md`.
 const FREE_VARS_INDEX_MIN: usize = 128;
 
 /// One pending step of the iterative free-variable walk driven by

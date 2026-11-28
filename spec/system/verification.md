@@ -1,0 +1,96 @@
+# Verification
+
+**Scope.** How conformance to the other pages is checked, and the bar every
+contribution shall clear before it lands. There is no continuous
+integration configuration: the merge gate is run locally, before a landing.
+
+## 1. The bar
+
+A contribution lands on `main` only after:
+
+1. `just verify` is green: build, clippy with warnings denied, `rustfmt`
+   check, `cargo doc`, the three gates (§3), the `no_std` configuration and
+   both shipped wasm profiles (§4).
+2. `just test` is green: every test of every crate, with every feature on
+   (`cargo nextest run --workspace --all-features --lib --bins --tests`).
+3. `just test-doc` is green: the doc-tests, which include the extension
+   recipes of [`extension-points.md`](extension-points.md).
+4. A change to a solving path – the SAT core, a theory, the combination,
+   the preprocessing, a default – also clears the landing gate of
+   [`measurement.md`](measurement.md) §2: the perf gate, and a fresh
+   differential against the reference solver with zero verdict
+   disagreements at the landing commit.
+5. `just lint` is green when only documentation changed: `cargo deny check
+   bans` and the three gates.
+
+## 2. Soundness rules
+
+1. **A wrong answer is a bug at n = 1.** No statistics are required to
+   condemn a wrong `sat` or a wrong `unsat`; a heuristic that wins on
+   average and answers wrongly once is reverted, not tuned.
+2. **Every soundness fix lands with its regression test**, and the test
+   fails on the tree without the fix. The test is named for what it pins
+   (the goal, the path) and lives in the crate of the fix.
+3. **A test that cannot run its input never reports success**
+   ([`tooling.md`](tooling.md) §4.3): the soundness pins that read the
+   external corpora fail loudly without them, and the two pins whose
+   inputs are in no corpus on any machine are tracked, compressed.
+4. **Exhaustion never fabricates.** A budget's end is `unknown`; a fallback
+   path returns the trusted path's answer or `unknown`; no procedure
+   produces a model, a conflict or a consequence it has not checked
+   (`overview.md` §3).
+5. **Models and cores are checked before they are published**
+   ([`solver.md`](solver.md) §6, §8); **a differential's `unknown` is never
+   a match** ([`tooling.md`](tooling.md) §2.3).
+6. **Every one of the configurations of §4 stays green**: a change that
+   compiles on the host and not on `wasm32-unknown-unknown` or without
+   `std` is not landed.
+
+## 3. Gates
+
+A gate is a recipe that fails on a rule violation. Each names its rule.
+
+| Gate | Recipe | Fails when | Rule |
+|---|---|---|---|
+| clock | `just clock-gate` | a `std::time::Instant`/`SystemTime`/`UNIX_EPOCH` read, or a `use std::time` naming one, appears in a crate compiled into the wasm build, in a library crate's tests and examples, or in the two tooling crates that hold themselves to the rule | [`foundations.md`](foundations.md) §1.1 |
+| environment | `just env-gate` | a `std::env::var`, `env::var_os`, `nixie_core::env::var` or `getenv` appears in a library crate outside the snapshot (tests excluded), or the generated registry is stale | [`configuration.md`](configuration.md) §4 |
+| documentation | `just doc-gate` | the generated crate section of `spec/system/architecture.md` is stale: a member lacks a group, or a manifest changed | [`architecture.md`](architecture.md) §3 |
+| lints | `just lint` (`clippy -D warnings`, `--force-warn` on `expect_used` and `panic`) | any warning in any crate; an `expect`/`panic!` without a message; an opt-out without a reason | [`engineering.md`](engineering.md) §3 |
+| dead code | `just verify`'s `cargo check` with `-W dead_code …` | an item nothing calls, an unused binding | [`engineering.md`](engineering.md) §3 |
+| formatting | `just fmt-check` | a file `rustfmt` would change | [`engineering.md`](engineering.md) §6 |
+| dependencies | `cargo deny check` (in `just lint` and `just audit`) | a banned crate, a licence outside the allow-list, a wildcard path, a non-registry source | [`engineering.md`](engineering.md) §4 |
+| public API | `just audit-pub` | the number of public items no other crate names rises above the recorded ceiling | [`engineering.md`](engineering.md) §3.4 |
+
+A gate is added with the rule it enforces, in the same commit, and its
+message names the rule's page.
+
+## 4. Configurations
+
+| Configuration | Command | Proves |
+|---|---|---|
+| hosted, every feature | `just verify` | the product and every tooling crate build and lint |
+| `no_std` | `RUSTFLAGS=-Dwarnings cargo check -p nixie --no-default-features`; `cargo run -p nixie-nostd-smoke` | the solver builds without `std` and answers a goal |
+| wasm, `nlsat` on and off | `cargo check -p nixie-wasm --target wasm32-unknown-unknown [--no-default-features]` | the shipped profiles compile on the frozen clock |
+| TLA+ front end | `cargo build -p nixie-tla-check` | `nixie-tla` builds on request |
+
+## 5. Test corpora
+
+1. The external corpora (SMT-LIB, the SAT competitions) are gitignored and
+   fetched out of band; the guide `agent/memory/guides/corpora.md` is the
+   one page that says how, and what a fresh clone can run without them.
+2. A test that needs one goes through the loader and follows §2.3.
+3. A new soundness pin on a corpus instance names the instance by content
+   (its hash) as well as by path, so a re-fetch that renames does not
+   silently skip it.
+
+## 6. Fuzzing and differential
+
+1. `just fuzz-smoke` before a landing that touches the parser, the term
+   builder or a theory's assertion path; a finding becomes a regression
+   test before the fix lands (§2.2).
+2. The Z3 differential suite (`just parity`) is the standing check of the
+   whole solver against a reference; a landing that touches solving runs
+   it, and its report states per-logic results under the honest comparator.
+3. A reference solver's disagreement with Nixie on a goal is a finding
+   until the goal is decided by hand; the decision is recorded with the
+   test that pins it.

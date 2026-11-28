@@ -439,7 +439,7 @@ impl Solver {
     /// Study knob (doc-hidden measurement API): arm or disarm the
     /// equivalence-substitution pass after construction – the ELS-gate
     /// study decides its per-instance gate after parse
-    /// (`docs/studies/2026-09-06-els-gate-density-study.md`). Not a public
+    /// (`agent/memory/studies/2026-09-06-els-gate-density-study.md`). Not a public
     /// configuration surface.
     #[doc(hidden)]
     pub fn set_enable_equiv_substitution(&mut self, on: bool) {
@@ -462,7 +462,7 @@ impl Solver {
     /// (not just after the next `reset()`); `reset()` then keeps
     /// restoring *this* seed, so per-seed trajectories stay reproducible
     /// across repeated solves.  This is the knob the benchmarking
-    /// discipline (docs/BENCHMARKING.md §power) needs for seed
+    /// discipline (agent/memory/guides/benchmarking.md §power) needs for seed
     /// replication: without it, every CLI measurement is a single
     /// trajectory sample.
     pub fn set_rng_seed(&mut self, seed: u64) {

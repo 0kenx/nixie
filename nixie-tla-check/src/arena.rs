@@ -5,7 +5,7 @@
 //! `nixie-theories::set` exists but is not a CDCL(T) theory – there is no
 //! `SortKind::Set`, no set term kinds and no Nelson-Oppen dispatch, so nothing
 //! a `TermManager` can build reaches it (see
-//! `docs/studies/2026-09-13-set-theory-not-reachable-from-solver.md`). SMT
+//! `agent/memory/studies/2026-09-13-set-theory-not-reachable-from-solver.md`). SMT
 //! arrays are no help either: they have no union, no intersection and no
 //! cardinality, so every set operation would need a quantifier or a pointwise
 //! expansion over a candidate list.

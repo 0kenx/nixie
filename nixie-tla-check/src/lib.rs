@@ -1,6 +1,6 @@
 //! Encoding TLA+ kernel terms into Nixie's SMT solver.
 //!
-//! Milestone 3 of `docs/TLA_FRONTEND_DESIGN.md`. See [`encode`].
+//! Milestone 3 of `agent/memory/guides/tla-frontend-design.md`. See [`encode`].
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]

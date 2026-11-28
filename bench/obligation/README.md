@@ -110,7 +110,7 @@ with the certificate:
    search (timeout at 60 s): the theory correctly reports `sat` under
    partial assignments now, and the refutation needs bounds-aware
    Diophantine reasoning – see
-   `docs/studies/2026-09-06-mixed-parity-lia-equality-gap.md` for the
+   `agent/memory/studies/2026-09-06-mixed-parity-lia-equality-gap.md` for the
    implementation record and the remaining rungs.
    **Update (2026-09-07): FIXED** by the mod-2 parity lemma
    (`nixie-solver/src/solver/parity_lemma.rs`): the parity signature of
@@ -165,7 +165,7 @@ with the certificate:
    concrete index constants takes 0.03 s and z3 25 ms).  Two eager
    array-side attempts measured negative and are documented with
    do-not-retry notes in
-   `docs/studies/2026-09-07-memory-alias-arrangement-gap.md`; the scoped
+   `agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md`; the scoped
    fix is arithmetic-side injective candidate repair, a heuristic change
    under the full benchmarking discipline.
    **Final (2026-09-07): the repair was built and measured – see the
@@ -181,7 +181,7 @@ with the certificate:
 ## What this is not
 
 - Not a performance benchmark: no wall-clock comparisons (see
-  `docs/BENCHMARKING.md` for that discipline). Difficulty knobs exist to
+  `agent/memory/guides/benchmarking.md` for that discipline). Difficulty knobs exist to
   reach *deeper into the reasoning*, not to race.
 - Not coverage-guided yet: mechanism observability (did this instance
   actually trigger array lemmas / congruence merges / ...) is roadmap.

@@ -1,6 +1,6 @@
 //! The surface syntax tree.
 //!
-//! This is the *surface* IR from `docs/TLA_FRONTEND_DESIGN.md` §2: a faithful
+//! This is the *surface* IR from `agent/memory/guides/tla-frontend-design.md` §2: a faithful
 //! tree of what was written, with spans on every node. It is deliberately not
 //! minimal – desugaring to the KerA kernel happens in `nixie-tla`, downstream
 //! of here. Keeping the two apart is what lets diagnostics point at what the

@@ -8,7 +8,7 @@
 # on the command line; `[build] rustdocflags` is the cargo-sanctioned way
 # to reach the same effect (it applies to every rustdoc invocation in this
 # workspace). Verified: `cargo doc --no-deps --all-features` exits 0 with
-# zero warnings. See docs/studies/2026-09-04-inprocessing-standing-corpus.md
+# zero warnings. See agent/memory/studies/2026-09-04-inprocessing-standing-corpus.md
 # ("Verification-gate notes").
 #
 # History: this file previously forced `target-cpu=native` on every build

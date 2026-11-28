@@ -602,7 +602,7 @@ fn conditional_store_equality_read_congruence_is_unsat() {
 
 // ========  ========
 // Model-based instantiation of synthetic reads (the `memory`-alias cascade
-// fix; see docs/studies/2026-09-07-memory-alias-arrangement-gap.md).
+// fix; see agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md).
 // ========  ========
 
 /// Two 12-deep store chains over all-distinct symbolic indices with one

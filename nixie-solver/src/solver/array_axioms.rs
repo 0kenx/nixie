@@ -1092,7 +1092,7 @@ fn build_read_over_write(
         // family (100 congruence-minted reads × 51 clauses ≈ 5 100
         // instances in the first rounds alone, ~+200 per refinement
         // round, 60+ rounds; see
-        // docs/studies/2026-09-07-memory-alias-arrangement-gap.md).
+        // agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md).
         // Routing the read's candidates to the model-filtered list keeps
         // every instance AVAILABLE (re-proposed each round, asserted the
         // round the candidate model does not already prove it true – the
@@ -1501,7 +1501,7 @@ fn build_equality_read_congruence(
         // is 50 fresh synthetic reads per chain per pair, each of which
         // then paid the full flat read-over-write treatment – the
         // measured ~5 100-instance head of the saturation cascade (see
-        // docs/studies/2026-09-07-memory-alias-arrangement-gap.md).  The
+        // agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md).  The
         // shape this family exists for (`cvc/read8`: an ite-conditional
         // `(= (store…) var)` whose read-over-write consequence must
         // propagate) reads the array at the very index whose consequence

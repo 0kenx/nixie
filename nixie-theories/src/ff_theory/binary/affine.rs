@@ -4,7 +4,7 @@
 //! coefficient of an input field variable. Squaring maps every a_i to a_i²
 //! because b_i²=b_i and cross terms vanish in characteristic two. Products
 //! are admitted only when one operand is constant or both affine maps agree.
-//! See docs/studies/2026-09-23-ff-affine.md for algorithm references.
+//! See agent/memory/studies/2026-09-23-ff-affine.md for algorithm references.
 
 use super::*;
 use crate::prelude::*;

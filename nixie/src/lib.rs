@@ -31,7 +31,7 @@
 //! | `nlsat` | `nlsat` | Nonlinear real arithmetic solver |
 //! | `opt` | `optimization` | MaxSAT over CNF/WCNF (`nixie --maxsat`) |
 //! | `spacer` | `spacer` | CHC solver for program verification |
-//! | `proof` | `proof` | Proof generation and checking |
+//! | `proof` | (none: part of `std`) | Proof generation and checking |
 //!
 //! ## Quick Start
 //!
@@ -157,10 +157,9 @@
 //! | Feature | Description | Default |
 //! |---------|-------------|---------|
 //! | `std` | Standard library support | Yes |
-//! | `nlsat` | Nonlinear real arithmetic (implies std) | |
+//! | `nlsat` | Nonlinear real arithmetic (implies std) | Yes |
 //! | `optimization` | MaxSAT (`nixie-opt`; implies std) – OMT is always there, in `nixie_solver::optimization` | |
 //! | `spacer` | CHC solver (implies std) | |
-//! | `proof` | Proof generation (implies std) | |
 //! | `standard` | All common features except SPACER | |
 //! | `full` | All features | |
 //!

@@ -1100,7 +1100,7 @@ impl TheoryCallback for TheoryManager<'_> {
         // (`any_result_true` in `nelson_oppen_combine`) then held the
         // co-located split machinery dead on every top-level asserted
         // `distinct` (found via the memory-alias arc; see
-        // docs/studies/2026-09-07-memory-alias-arrangement-gap.md).
+        // agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md).
         self.set_assigned_polarity(var, is_positive);
         self.set_assigned_level(var, self.current_level);
 
@@ -1344,7 +1344,7 @@ impl TheoryCallback for TheoryManager<'_> {
         // `arith_row_propagations`). The propagation channel the wisa-class
         // census measured: at every refuted leaf a third of the atoms were
         // already forced by the arithmetic bounds of the others
-        // (`docs/studies/2026-11-24-kissat-z3-opportunity-audit.md`, A1).
+        // (`agent/memory/studies/2026-11-24-kissat-z3-opportunity-audit.md`, A1).
         #[cfg(feature = "std")]
         if aprop_row_enabled()
             && matches!(result, TheoryCheckResult::Sat)
@@ -1511,7 +1511,7 @@ impl TheoryCallback for TheoryManager<'_> {
         // model: ~2/3 of all theory-layer work on UF+arith problems, and its
         // conflict channel never fired once across ~50k final checks on the
         // differential corpus – see
-        // docs/studies/2026-09-10-per-final-check-resync.md).
+        // agent/memory/studies/2026-09-10-per-final-check-resync.md).
         //
         // What the periodic rebuild buys:
         // * Bounded tableau growth: simplex rows are permanent

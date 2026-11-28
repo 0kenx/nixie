@@ -1,73 +1,40 @@
 # nixie-spacer
 
-Property Directed Reachability (PDR/IC3) engine for Nixie - Horn clause solving.
+Property-directed reachability and bounded model checking for constrained
+Horn clauses over Nixie's theories, with the solver as the SMT oracle:
+PDR/IC3 (`pdr::Spacer`, `FrameManager`, `PobManager`, the `Generalizer`),
+BMC and K-induction (`bmc`), abduction, interpolation between frames,
+recursive and nonlinear rules, a portfolio, distributed solving, and the
+invariant-synthesis helpers.
 
-| Metric | Value |
-|:-------|:------|
-| Version | 0.3.1 |
-| Status | Stable |
-| Tests | 222 passing |
-| Rust LoC | 12,877 (28 files) |
-| Public API | 560 items |
-| `todo!`/`unimplemented!` | 0 |
+- Specification: [`spec/system/model-checking.md`](../spec/system/model-checking.md).
 
-## Overview
+```rust
+use nixie_spacer::chc::{ChcSystem, PredicateApp};
+use nixie_spacer::pdr::{Spacer, SpacerResult};
+use nixie_core::TermManager;
 
-Spacer is a solver for Constrained Horn Clauses (CHC), essential for software verification. It implements the PDR (Property Directed Reachability) algorithm, also known as IC3.
+let mut terms = TermManager::new();
+let mut system = ChcSystem::new();
+let inv = system.declare_predicate("Inv", [terms.sorts.int_sort]);
+let x = terms.mk_var("x", terms.sorts.int_sort);
+let zero = terms.mk_int(0);
+system.add_init_rule([("x".to_string(), terms.sorts.int_sort)], terms.mk_eq(x, zero), inv, [x]);
+system.add_query([("x".to_string(), terms.sorts.int_sort)], [PredicateApp::new(inv, [x])], terms.mk_lt(x, zero));
 
-**This is a key differentiator for Nixie** - Spacer is missing in most Z3 clones, making Nixie uniquely suitable for verification toolchains.
-
-## Use Cases
-
-- **Loop Invariant Inference**: Automatically discover loop invariants
-- **Safety Verification**: Prove safety properties of programs
-- **Model Checking**: Bounded and unbounded verification
-- **Regression Verification**: Verify program equivalence
-- **Interpolation**: Generate Craig interpolants for refinement
-
-## Constrained Horn Clauses (CHC)
-
-CHC is a fragment of first-order logic widely used in verification:
-
-```
-; Example: simple loop invariant problem
-(declare-rel inv (Int))
-(declare-var x Int)
-
-; Initial: x = 0 => inv(x)
-(rule (=> (= x 0) (inv x)))
-
-; Transition: inv(x) ∧ x < 10 => inv(x+1)
-(rule (=> (and (inv x) (< x 10)) (inv (+ x 1))))
-
-; Query: inv(x) ∧ x >= 10 => x = 10
-(query (and (inv x) (>= x 10) (not (= x 10))))
+let mut spacer = Spacer::new(&mut terms, &system);
+assert!(matches!(spacer.solve(), Ok(SpacerResult::Safe)));
 ```
 
-## Key Components
+`Safe` carries an inductive invariant that excludes every assertion;
+`Unsafe` a counterexample derivation; `Unknown` an undecided query or a
+spent budget.
 
-| Module | Description |
-|:-------|:------------|
-| `pdr` | Main PDR/IC3 algorithm |
-| `chc` | CHC representation and parsing |
-| `frames` | Frame sequence management |
-| `pob` | Proof obligation tracking |
-| `reach` | Reachability analysis |
+## Build
 
-## Algorithm Overview
-
-1. **Initialize**: F_0 = Init, F_1 = ... = F_N = True
-2. **Block**: For each frame, block bad states
-3. **Propagate**: Push learned clauses forward
-4. **Check Fixpoint**: If F_i = F_{i+1}, property holds
-5. **Counterexample**: If bad state reaches F_0, property fails
-
-## References
-
-- Bradley, A. R. (2011). SAT-Based Model Checking without Unrolling. VMCAI.
-- Een, N., Mishchenko, A., & Brayton, R. (2011). Efficient implementation of property directed reachability. FMCAD.
-- Komuravelli, A., Gurfinkel, A., & Chaki, S. (2014). SMT-based model checking for recursive programs. CAV.
+`cargo build -p nixie-spacer`; re-exported as `nixie::spacer` under the
+`spacer` feature.
 
 ## License
 
-Apache-2.0
+Apache-2.0.

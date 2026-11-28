@@ -188,7 +188,7 @@ impl ModelConverter for ChainConverter {
 /// A tactic takes a [`Goal`] – its assertions as `TermId`s – and returns
 /// either a verdict ([`TacticResult::Solved`]), the sub-goals it turned the
 /// goal into ([`TacticResult::SubGoals`]), [`TacticResult::NotApplicable`]
-/// or a failure. It never mutates the goal. `docs/ARCHITECTURE.md` §5
+/// or a failure. It never mutates the goal. `spec/system/architecture.md` §5
 /// reproduces this example.
 ///
 /// ```

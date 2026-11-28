@@ -1,4 +1,4 @@
-//! The `QF_FF` math layer (`docs/FF_THEORY_DESIGN.md` §4).
+//! The `QF_FF` math layer (`agent/memory/guides/finite-fields.md` §4).
 //!
 //! This is the computer-algebra core the finite-field theory is built on –
 //! in Nixie's case that is the larger half of the theory:

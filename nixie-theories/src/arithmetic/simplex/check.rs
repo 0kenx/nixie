@@ -278,7 +278,7 @@ impl Simplex {
         // formula inherited the stale base and (release) a phony violation
         // drove an invalid conflict: a false `unsat` (the f1 differential
         // class, root-caused 2026-09-15; reproducer under
-        // docs/studies/assets/2026-09-15/).
+        // agent/memory/studies/assets/2026-09-15/).
         self.assignment_current = !self.resource_limit;
     }
 

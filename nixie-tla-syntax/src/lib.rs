@@ -1,7 +1,7 @@
 //! Pure-Rust TLA+ lexer and parser.
 //!
 //! This crate is the SANY replacement described in
-//! `docs/TLA_FRONTEND_DESIGN.md` §1. Apalache does not parse TLA+ – it shells
+//! `agent/memory/guides/tla-frontend-design.md` §1. Apalache does not parse TLA+ – it shells
 //! out to SANY, from the Java `tla2tools` distribution – so a pure-Rust
 //! pipeline has to write the one component Apalache never needed. There is no
 //! JVM here and no FFI, matching the constraint the solver core already works
@@ -28,7 +28,7 @@
 //! distant disambiguating token; and TLA+ precedence is an *interval* per
 //! operator, where overlap is a static error that deserves a real diagnostic
 //! and `%left`/`%nonassoc` can only express a single level. See
-//! [`parser`] and [`op`] for the details, and `docs/TLA_FRONTEND_DESIGN.md`
+//! [`parser`] and [`op`] for the details, and `agent/memory/guides/tla-frontend-design.md`
 //! §1.0 for the full argument.
 //!
 //! # Example

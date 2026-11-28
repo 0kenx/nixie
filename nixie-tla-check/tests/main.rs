@@ -62,6 +62,8 @@ mod sequences;
 mod skolem;
 #[path = "structs.rs"]
 mod structs;
+#[path = "stuttering.rs"]
+mod stuttering;
 #[path = "temporal_props.rs"]
 mod temporal_props;
 #[path = "tlc_operators.rs"]

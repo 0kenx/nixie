@@ -52,7 +52,7 @@ The scratch `results.json` is gitignored; commit the per-environment
 The only cell that moved: `Sage2/bench_11463` timeout -> unsat (the
 Z3-shaped per-firing cut budget hands control back to CDCL, which
 refutes at 9 818 conflicts).  The LIA class is unchanged – the
-`docs/studies/2026-09-20-lia-pivot-storm-dissected.md` map owns it
+`agent/memory/studies/2026-09-20-lia-pivot-storm-dissected.md` map owns it
 (CDCL-visible branching + the wide-store arithmetic layer).
 
 ## Third snapshot (2026-09-20, z3 4.16.0, calm load, the extract-window + SAT-core landings)
@@ -68,7 +68,7 @@ snapshot: `counterexample.dump.ia32_Mul_*` timeout -> unsat at **25 ms**
 conflicts), `Sage2/bench_16217` timeout -> unsat (9.9 s, same rules),
 and `Sage2/bench_3238` timeout -> **sat at 4.1 s where z3 times out**
 (the concurrent SAT-core landings).  The LIA class is unchanged –
-`docs/studies/2026-09-20-lia-branch-channel-design.md` is the owning
+`agent/memory/studies/2026-09-20-lia-branch-channel-design.md` is the owning
 implementation map.  (The interleaved session's load-contaminated runs
 at load 26-35 were never committed; this snapshot is the honest one.)
 
@@ -77,7 +77,7 @@ active territory; QF_BV is within 3.  Re-run at landing-relevant shas
 and compare against this table.
 
 **Every loss is now mechanism-attributed** with repros and fix routes –
-see `docs/studies/2026-09-19-smt-perf-gap-attribution.md`: the LIA gap
+see `agent/memory/studies/2026-09-19-smt-perf-gap-attribution.md`: the LIA gap
 splits into the deep-encoding class (9 instant `unknown`s at paren
 depth 2537 vs `ENCODE_DEPTH_LIMIT` 512 – the iterative-encoder project)
 and the integer-reasoning/simplex-blowup class (z3 decides via its

@@ -99,7 +99,7 @@ is a frame unsound on that specification; "is undecided" is the budget).
 Roughly twice the query count. The first sweep (907 modules) found one
 falsified frame and, on the way, a skolem witness that was one rigid
 constant for the whole unrolling; both are fixed, and the sweep is written
-up in `docs/studies/2026-11-26-tla-20-paranoid-sweep.md`.
+up in `agent/memory/studies/2026-11-26-tla-20-paranoid-sweep.md`.
 
 ## Level checking is part of correctness here, not tidiness
 

@@ -815,7 +815,7 @@ pub struct SolverConfig {
     /// Structured bounded variable addition (k-way common-literal-set
     /// extraction, pre-search slice; `solver/bva.rs`).  Default off: this
     /// is a first slice pending its corpus study – see
-    /// `docs/studies/2026-08-sbva.md`.  Experiment knob `NIXIE_SBVA=1`
+    /// `agent/memory/studies/2026-08-sbva.md`.  Experiment knob `NIXIE_SBVA=1`
     /// (and `NIXIE_SBVA_NULL=1` for the matched-null arm).
     pub enable_sbva: bool,
     /// Mid-search structured BVA (`solver/bva.rs`, the inprocessing-round
@@ -823,7 +823,7 @@ pub struct SolverConfig {
     /// under effort budgets, with mid-search hygiene (live-reason groups
     /// skipped, eliminator re-marking, watch/BIG rebuild + re-propagation
     /// after introductions).  Default off – study arm
-    /// `docs/studies/2026-09-07-inproc-effort-schedule.md` follow-up #0
+    /// `agent/memory/studies/2026-09-07-inproc-effort-schedule.md` follow-up #0
     /// (kissat's `factor` owns up to 71 % of its ticks on the worker
     /// class).  Knobs `NIXIE_BVA_MID=1` / `NIXIE_BVA_MID_NULL=1` in
     /// the `cnf_solve` example.
@@ -855,7 +855,7 @@ pub struct SolverConfig {
     /// defaults it on, but our measurements are neutral-to-slightly-negative
     /// (single-seed tracking 0.92× paired, bimodal per file; 10-seed null
     /// study p=0.14) – see
-    /// docs/studies/2026-08-chronoreusetrail-rejected.md.  Revisit with a
+    /// agent/memory/studies/2026-08-chronoreusetrail-rejected.md.  Revisit with a
     /// full multi-seed study before flipping.
     pub chrono_reuse: bool,
     /// Per-solver max-gap restart floor (the portfolio arm's config-level
@@ -901,7 +901,7 @@ pub struct SolverConfig {
     /// and needed 5040; with conflict scheduling the stack matches the
     /// default exactly there and keeps its hard-file wins, 48/60 paired
     /// files faster, geomean 6.3×, sign p<1e-4 over 10 seeds – see
-    /// docs/studies/2026-08-inprocessing-schedule.md).
+    /// agent/memory/studies/2026-08-inprocessing-schedule.md).
     pub presearch_collapse: bool,
 
     /// Pre-search equivalent-literal extraction at full effort (kissat
@@ -947,7 +947,7 @@ pub struct SolverConfig {
     /// clause improvement and supersedes plain recursive minimization there
     /// (the minimizer remains the in-block fallback and the LRAT path).
     /// Default true (cadical parity; measured before landing – see
-    /// `docs/studies/`).
+    /// `agent/memory/studies/`).
     pub enable_shrink: bool,
     /// Base conflict interval for the first stable/focused switch; subsequent
     /// intervals grow quadratically (`base × phase²`).
@@ -1869,7 +1869,7 @@ pub struct Solver {
     /// focused-mode Glucose restart condition.
     pub(super) lim_restart: u64,
     /// Tiered-schedule arm state (`NIXIE_TIERED`, pre-registered in
-    /// `docs/studies/2026-09-12-tiered-schedule-port.md`):
+    /// `agent/memory/studies/2026-09-12-tiered-schedule-port.md`):
     /// completed mode switches (drives the `1e3 x count x log10(count+9)^4`
     /// focused-phase growth, `count = switches/2`).
     pub(super) tiered_switched: u64,
@@ -1904,7 +1904,7 @@ pub struct Solver {
     /// facts appeared since the previous one.
     pub(super) last_sweep_fixed: usize,
     /// cadical-reduce port (`NIXIE_CADICAL_REDUCE`, study in
-    /// `docs/studies/`): conflict count at which the next cadical-style
+    /// `agent/memory/studies/`): conflict count at which the next cadical-style
     /// reduction fires (cadical `lim.reduce`; first at `reduceinit` = 300).
     pub(super) cadical_reduce_next: u64,
     /// Completed cadical-style reductions (cadical `stats.reductions`;
@@ -1916,7 +1916,7 @@ pub struct Solver {
     /// `ClauseId::index()`.
     pub(super) cadical_used: Vec<u8>,
     /// Faithful-stabilize port (`NIXIE_STAB_FAITHFUL`, study in
-    /// `docs/studies/`): cadical `inc.stabilize` – the tick length of the
+    /// `agent/memory/studies/`): cadical `inc.stabilize` – the tick length of the
     /// first focused phase, measured at its end; 0 until then. Later phase
     /// lengths are `stab_inc x stabphases^2`.
     pub(super) stab_inc: u64,
@@ -2464,7 +2464,7 @@ impl Solver {
     /// false` everywhere), which used to stomp the env knobs read in
     /// `SolverConfig::default` – the switches were dead for any
     /// preset-built solver (found while preparing the reuse re-study;
-    /// `docs/studies/2026-08-chronoreusetrail-rejected.md` follow-up).
+    /// `agent/memory/studies/2026-08-chronoreusetrail-rejected.md` follow-up).
     #[must_use]
     pub fn with_config(config: SolverConfig) -> Self {
         let mut config = config;

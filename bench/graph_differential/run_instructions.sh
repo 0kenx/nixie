@@ -2,7 +2,7 @@
 # Deterministic instruction-count corpus runner (work metric, not wall):
 # pinned to one P-core because this hybrid machine migrates processes
 # between Core and Atom PMUs (unpinned counts diverge run-to-run; see
-# docs/studies/2026-09-22-graph-epoch-static-possible-view.md), with a
+# agent/memory/studies/2026-09-22-graph-epoch-static-possible-view.md), with a
 # retry loop for PMU contention ("<not counted>" while another perf
 # session holds slots). Pinned counts are stable to +-0.001% under load.
 #

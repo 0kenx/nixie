@@ -7,7 +7,7 @@ two builds / two PRs are compared over exactly the same instances.
 
 **The `smt-lib/` corpus is not in git** (`.gitignore`d – it is ~100k external
 benchmark files). Fetch SMT-LIB under `smt-lib/` before running – the one
-page that says how is `docs/CORPORA.md`; the harness fails fast with
+page that says how is `agent/memory/guides/corpora.md`; the harness fails fast with
 instructions if it is absent.
 
 ## The pinned sample
@@ -26,7 +26,7 @@ against z3. `quant_fuzz.py` – generates random *quantified* goals over
 uninterpreted sorts (definitional equalities, witness axioms,
 tautological antecedents) targeting the MBQI surface; found the
 blocking-clause false-`unsat` within 120 cases of its first run
-(docs/studies/2026-09-14-uflra-handoff-executed.md). Both take
+(agent/memory/studies/2026-09-14-uflra-handoff-executed.md). Both take
 `[path-to-nixie] [N] [SEED]` and need only z3 on PATH.
 
 ## Run

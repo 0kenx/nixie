@@ -155,7 +155,7 @@ pub(crate) struct ContextState {
     pub(crate) dt_axioms_incomplete: bool,
     /// Snapshot of the incremental array-theory index's journals at push, so
     /// `pop` undoes the `select`/`store` entries encoded in this scope
-    /// (Stage 5, `docs/ARRAY_THEORY_PLAN.md`).
+    /// (Stage 5, `agent/memory/handoffs/2026-09-array-theory-plan.md`).
     pub(crate) array_theory_scope: super::array_theory::ArrayTheoryScope,
     /// `model_blocking_active` at push: the blocking clauses are SAT-scoped
     /// (retracted by `sat.pop()` with the scope), so the counter must roll

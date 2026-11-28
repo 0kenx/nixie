@@ -39,7 +39,7 @@
 //! `U = [[-1, 0], [-3, 1]]` with `A·U = [[-13, 5], [-9, 3]]`); it never
 //! eliminated entries below pivots; and all arithmetic was unchecked
 //! `i64`. It had no callers and no tests. See
-//! `docs/studies/2026-09-06-mixed-parity-lia-equality-gap.md`.
+//! `agent/memory/studies/2026-09-06-mixed-parity-lia-equality-gap.md`.
 //!
 //! # Arithmetic contract
 //!

@@ -285,7 +285,7 @@ fn php_clauses(n: usize, m: usize) -> (usize, Vec<Vec<i32>>) {
 /// emitted chains must stay checker-verifiable. Before the port, LRAT mode
 /// fell back to plain recursive minimization, silently reshuffling the whole
 /// search trajectory (0.7–8.3× conflict multipliers across files; see
-/// `docs/studies/2026-09-02-lrat-default-path.md`).
+/// `agent/memory/studies/2026-09-02-lrat-default-path.md`).
 ///
 /// Gate 1 (structural): with a deterministic base config the conflict count
 /// under LRAT equals the unproven count exactly – the two modes share one

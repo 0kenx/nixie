@@ -1,144 +1,59 @@
 # nixie-core
 
-Core data structures and utilities for Nixie SMT solver.
+The term language every other crate speaks: sorts, hash-consed terms and
+their interner, the SMT-LIB lexer, parser and printer, the rewrite engine,
+the tactic framework, e-matching, model values, arithmetic quantifier
+elimination, and the process-wide services (the environment snapshot, the
+`no_std` shims). It owns no search.
 
-## Status (v0.3.1)
+- Specification: [`spec/system/term-language.md`](../spec/system/term-language.md),
+  [`spec/system/smtlib.md`](../spec/system/smtlib.md).
 
-| Metric | Value |
-|:-------|:------|
-| Version | 0.3.1 |
-| Status | Stable |
-| Tests | 2,110 passing |
-| Release Date | 2026-07-31 |
-| Source files | 230 |
-| Public API items | 3,025 |
-
-Changes in 0.3.1:
-
-- **BREAKING (0.x)**: `ModelValue::BitVec` now carries a `num_bigint::BigUint`
-  instead of a `u64`, so bit-vectors wider than 64 bits are represented
-  losslessly. New helpers: `ModelValue::from_bitvec_int`,
-  `ModelValue::from_bitvec_bits`, `ModelValue::as_bitvec`,
-  `ast::model::bitvec_mask`, and
-  `Model::assign_bitvec_big` (the `u64` `Model::assign_bitvec` is kept for
-  narrow widths).
-- Every remaining unguarded recursive term walk – parser, printer, model
-  evaluator, substitution, and the `Drop`/`Clone`/`PartialEq` impls on the deep
-  public enums – now runs on an explicit heap stack, so deeply nested input can
-  no longer overflow the stack.
-- The SMT-LIB2 parser is fully iterative and rejects unhandled or malformed
-  input with an error instead of silently dropping or defaulting it; mixed-width
-  bit-vector binary operands are now rejected at parse time, as Z3 does.
-- E-matching trigger inference is restricted to uninterpreted heads (matching
-  Z3's `pattern_inference`), which removes a matching loop.
-- New `ast::normal_forms::to_cnf_tseitin` – equisatisfiable linear-size CNF via
-  Tseitin encoding; `TseitinCnfTactic` is rewired to it.
-
-## Overview
-
-This crate provides the foundational components used across all Nixie crates:
-
-- **AST** - Term representation with hash-consing for memory efficiency
-- **Sorts** - Type system for SMT sorts (Bool, Int, Real, BitVec, etc.)
-- **SMT-LIB2** - Lexer, parser, and printer for the standard SMT format
-- **Tactics** - Framework for solver strategies and term transformations
-- **Models** - Model values (`ModelValue`) and evaluation under a model
-
-## Modules
-
-### `ast`
-
-Hash-consed term representation using arena allocation:
+## Terms
 
 ```rust
 use nixie_core::ast::TermManager;
 
 let mut tm = TermManager::new();
-let x = tm.mk_var("x", tm.sorts.bool_sort);
-let y = tm.mk_var("y", tm.sorts.bool_sort);
-let and_xy = tm.mk_and([x, y]);
+let x = tm.mk_var("x", tm.sorts.int_sort);
+let five = tm.mk_int(5);
+let gt = tm.mk_gt(x, five);            // arguments first: `mk_*` takes `&mut self`
 ```
 
-Key types:
-- `TermId` - Lightweight handle to a term
-- `Term` - Term data (kind, sort, children)
-- `TermKind` - Enum of all term kinds (And, Or, Not, Eq, etc.)
-- `TermManager` - Creates and interns terms
+A `TermId` is a handle into the manager that made it; terms are interned,
+so two structurally equal terms are the same id. A builder whose result
+depends on its operands' sorts checks them and returns `Result`.
 
-### `sort`
-
-Sort (type) system. Each `TermManager` owns a `SortManager` as its `sorts` field; the three common
-sorts are pre-allocated, the rest are interned on demand:
-
-```rust
-use nixie_core::sort::SortManager;
-
-let mut sm = SortManager::new();
-let bool_sort = sm.bool_sort;
-let int_sort = sm.int_sort;
-let bv32 = sm.bitvec(32);
-let array_sort = sm.array(int_sort, bool_sort);
-```
-
-### `smtlib`
-
-SMT-LIB2 parsing and printing. The parser is iterative (no recursion on term depth) and reports an error for
-input it cannot handle rather than silently dropping it:
+## SMT-LIB
 
 ```rust
 use nixie_core::ast::TermManager;
-use nixie_core::smtlib::{Command, parse_script};
+use nixie_core::smtlib::{self, parse_script};
 
 let mut tm = TermManager::new();
-let input = "(declare-const x Int) (assert (> x 0)) (check-sat)";
-let commands: Vec<Command> = parse_script(input, &mut tm)?;
+let commands = parse_script("(declare-const x Int) (assert (> x 0)) (check-sat)", &mut tm).expect("parses");
+assert_eq!(commands.len(), 3);
+let printed = smtlib::Printer::new(&tm).print_term(tm.mk_int(7)); // "7"
+assert_eq!(printed, "7");
 ```
 
-### `tactic`
+The parser reports what it does not understand (`Command::Unsupported`
+for an unknown command, an error for a malformed term) instead of skipping
+it. The grammar it accepts, and its departures from SMT-LIB 2.7, are in the
+specification.
 
-Tactic framework for solver strategies:
+## Tactics
 
-```rust
-use nixie_core::ast::TermManager;
-use nixie_core::tactic::{Goal, SimplifyTactic};
+A tactic implements `nixie_core::tactic::Tactic` (or `ManagedTactic` when it
+needs the manager); `tactic::registry::default_registry()` holds the
+built-ins under their names and `create`/`create_managed` resolve a name.
 
-let mut tm = TermManager::new();
-let p = tm.mk_var("p", tm.sorts.bool_sort);
-let goal = Goal::new(vec![p]);
+## Features
 
-let mut tactic = SimplifyTactic::new(&mut tm);
-let result = tactic.apply_mut(&goal)?;
-```
-
-### `model`
-
-Model values and evaluation. As of 0.3.1 a bit-vector value is an
-arbitrary-precision unsigned bit pattern, so widths beyond 64 bits are exact:
-
-```rust
-use num_bigint::BigUint;
-use nixie_core::ast::ModelValue;
-
-let value = ModelValue::from_bitvec_bits(BigUint::from(255u32), 128);
-let Some((bits, width)) = value.as_bitvec() else {
-    unreachable!("built as a bit-vector value")
-};
-assert_eq!(width, 128);
-assert_eq!(*bits, BigUint::from(255u32));
-```
-
-## Dependencies
-
-- `rustc-hash` - Fast hash maps
-- `smallvec` - Stack-allocated vectors
-- `thiserror` - Error handling
-- `num-bigint` / `num-rational` / `num-integer` / `num-traits` - Arbitrary-precision
-  integers, rationals and bit-vector values
-- `nixie-math` - Shared numeric and polynomial utilities
-
-All of them are Pure Rust; the crate builds with `no_std` when the `std`
-feature is disabled.
+`std` (default) selects the operating system; `scripting` (default)
+compiles the Rhai-based custom tactics; `property-tests` (default) the
+property suites. Without `std` the crate builds as `no_std` + `alloc`.
 
 ## License
 
-Apache-2.0
+Apache-2.0.

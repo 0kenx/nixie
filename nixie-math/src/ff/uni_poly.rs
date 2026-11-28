@@ -1,4 +1,4 @@
-//! Dense univariate polynomials over 𝔽_p (`docs/FF_THEORY_DESIGN.md` §4.2).
+//! Dense univariate polynomials over 𝔽_p (`agent/memory/guides/finite-fields.md` §4.2).
 //!
 //! Coefficients are Montgomery-form [`Limbs`] relative to one [`FieldCtx`];
 //! the vector is little-endian (`coeffs[i]` multiplies `x^i`) and the zero

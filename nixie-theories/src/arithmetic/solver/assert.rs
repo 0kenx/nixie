@@ -116,7 +116,7 @@ impl ArithSolver {
     ///   derivation `old = 7/20` and produced a SINGLETON conflict blaming
     ///   one Euclidean `div`/`mod` axiom, i.e. a learned unit `¬axiom` and
     ///   a false `unsat` (the seed-20261102 mixed-fuzz core,
-    ///   `docs/studies/assets/2026-09-18/`; the completion of study
+    ///   `agent/memory/studies/assets/2026-09-18/`; the completion of study
     ///   item 70's decode – the rescale factor item 70 fingered was
     ///   dropped by exactly this value copy).  The re-intern itself is
     ///   sound (the fresh row is substitution-derived from live rows); only

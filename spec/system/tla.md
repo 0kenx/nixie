@@ -1,0 +1,104 @@
+# The TLA+ front end: `nixie-tla-syntax`, `nixie-tla`, `nixie-tla-check`
+
+**Scope.** A pure-Rust TLA+ toolchain on the solver: the surface syntax,
+the KerA kernel and the lowering to it, and bounded model checking with
+the `nixie-tla` binary. No JVM, no `tla2tools.jar`, no FFI: the same rule
+as the solver core. The acceptance bar of the front end is *parity*: every
+specification Apalache accepts, Nixie accepts, with the same verdict.
+
+## 1. The three crates
+
+| Crate | Shall own | Depends on |
+|---|---|---|
+| `nixie-tla-syntax` | the lexer, the operator table (fixity, precedence ranges, associativity), the recursive-descent/Pratt parser with spans on every node, the surface AST, level checking (constant, state, action, temporal), `EXTENDS` loading, the `SPECIFICATION` reading of `behavior`, and the TLC `.cfg` reader | nothing in the workspace |
+| `nixie-tla` | the two-level IR: the KerA kernel (`kera`: a closed enum of kernel constructs, `Temporal`, names and references), the lowering (`lower`) of the surface tree to it, the type system and inference (`types`: the Snowcat-style inference), the evaluator (`eval`) and the value language | `nixie-tla-syntax` |
+| `nixie-tla-check` | the encoding of kernel terms into the solver (`encode`, `arena`, `sorts`, `SetEncoding`), bounded model checking (`bmc`: `Bmc`, `Outcome`, `Roles`), frames, temporal properties (`temporal`: lasso encoding), fairness (`fairness`), traces and the ITF counterexample format (`trace`, `itf`) | the two above, `nixie-core`, `nixie-solver`, `nixie-time` |
+
+Only the kernel is ever encoded; everything downstream matches on the
+closed kernel enum, so a construct that is not lowered breaks compilation
+rather than slipping through a catch-all.
+
+## 2. The parser
+
+1. **Hand-written.** No parser generator; a recursive-descent parser for
+   units and a Pratt parser for expressions, with the junction-list rule
+   (the one layout-sensitive part of TLA+) decided in the parser.
+2. **Operator precedence is a range, not a level**: the table gives each
+   operator a minimum and a maximum precedence and its associativity, and
+   the parser resolves each use by its context, as TLA+'s grammar requires.
+3. **Every error carries a span** (`Span`, `Pos`) and a kind (`ErrorKind`);
+   a parse error is never a silent recovery that drops a conjunct.
+4. **Levels** are checked: a constant-level expression where a state-level
+   one is required is an error at the node, and so on upward
+   (`LevelReport`).
+5. **Modules**: `EXTENDS` is followed transitively (`Loader`,
+   `LoadedSpec`), with the standard modules available to the loader.
+6. **PlusCal** is translated to TLA+ before parsing of the kernel
+   (`pcal`).
+
+## 3. The kernel and the lowering
+
+1. The lowering reduces the surface tree to KerA: desugaring, inlining of
+   definitions, constant folding, the reduction to the kernel's constructs
+   (Keramelizer's role in Apalache), priming, and the generation of the
+   verification conditions. A construct the lowering cannot reduce is an
+   error naming it, never an unchecked placeholder.
+2. The type system infers a type for every kernel expression (`Inference`,
+   `Ty`); an ill-typed specification is rejected with the expression and
+   the two types named. Types drive the encoding: integers to the integer
+   theory, enumerations to finite sorts, sets to the set encoding, functions
+   and sequences to arrays and the native sequence terms.
+3. The evaluator interprets kernel expressions on concrete values
+   (`Evaluator`, `Value`) for constant expressions and for the initial
+   state.
+
+## 4. Bounded model checking
+
+1. **A run** (`nixie-tla <check|simulate> … SPEC.tla`) reads the module,
+   an optional `.cfg` (`--config`; read only when named, as Apalache's
+   default since 0.25.0), the roles (`--init`, `--next`, `--inv`,
+   `--cinit`, `--temporal`), the bound (`--length`), and checks invariants
+   and deadlocks in one pass, then one pass per temporal property. A
+   command-line option overrides the file's value with a warning.
+2. **The verdicts**: `0` – no counterexample within the bound; `12` – a
+   counterexample found, written as `violation<N>.itf.json` under
+   `--out-dir`; `75` – a construct that could not be evaluated, named;
+   `120` – a type error; `150` – a parse error; `255` – anything else.
+   "No counterexample within the bound" is not a proof of safety.
+3. **A counterexample is a trace**: a finite sequence of states, each a
+   mapping of the variables to values, that satisfies `Init`, every
+   `Next` step and the violated invariant at its last state. The trace
+   SHALL be checked against the specification's kernel before it is
+   written; a trace that does not decode to a behaviour is a defect.
+4. **The SMT oracle's `unknown` is the checker's**: a per-query budget
+   (`--max-conflicts`) or an undecided query makes the run end with the
+   exit code of "could not be evaluated" naming the query, never with a
+   verdict the oracle did not give.
+5. **Temporal properties** (`--temporal`) are checked with a lasso
+   encoding: a counterexample is a lasso (a finite prefix and a cycle); no
+   lasso within the bound is not a proof. Fairness conjuncts (`WF`, `SF`,
+   per-process) in `SPECIFICATION` are assumed for a temporal property and
+   reported only when the lasso is a behaviour of the full specification;
+   a fairness clause that cannot be assumed faithfully is declined by name.
+   Invariants and deadlocks are checked on the safety fragment.
+6. **Deadlocks**: looked for by default, not under `--temporal` unless
+   `--deadlock` is given.
+7. **Simulation** (`simulate`) runs `--max-run` random runs of `--seed`,
+   writing `example<k>.itf.json` with `--output-traces`.
+8. **Determinism**: the same module, options and seed produce the same
+   verdicts and the same counterexamples; the clock is read through
+   `nixie-time`.
+
+## 5. The encoding
+
+1. Sets, functions, sequences, tuples, records, the standard operators and
+   the temporal operators of the kernel each have one encoding into the
+   solver's terms, selected by type (`sorts::sort_of`); the encoder owns an
+   arena (`arena`) of members, set cells and values.
+2. The encoding is exact: a satisfying assignment of an unrolling step
+   decodes to a state that satisfies the kernel's transition relation,
+   which the trace check of §4.3 establishes before a counterexample is
+   reported.
+3. Native `Seq T` values and the front end's own datatype representation
+   of sequences are distinct representations with no implicit cast; an
+   adapter between them is explicit ([`theories.md`](theories.md) §10).

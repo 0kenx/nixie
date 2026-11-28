@@ -1,6 +1,6 @@
 //! Encoding KerA into Nixie's term language.
 //!
-//! Milestone 3 of `docs/TLA_FRONTEND_DESIGN.md`: the naive encoding, the first
+//! Milestone 3 of `agent/memory/guides/tla-frontend-design.md`: the naive encoding, the first
 //! point where the front end actually reaches the solver.
 //!
 //! # What is encoded, and what is declined

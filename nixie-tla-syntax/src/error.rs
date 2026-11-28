@@ -48,7 +48,7 @@ pub enum ErrorKind {
     ///
     /// This is the diagnostic that motivates the Pratt parser: an LR encoding
     /// of TLA+ precedence cannot distinguish this case from a generic parse
-    /// failure. See `docs/TLA_FRONTEND_DESIGN.md` §1.0.
+    /// failure. See `agent/memory/guides/tla-frontend-design.md` §1.0.
     #[error(
         "`{left}` ({left_lo}-{left_hi}) and `{right}` ({right_lo}-{right_hi}) have overlapping precedence; parenthesise to disambiguate"
     )]

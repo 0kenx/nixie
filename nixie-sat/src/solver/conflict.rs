@@ -1768,7 +1768,7 @@ impl Solver {
     /// longer force the weaker plain minimizer and both modes share one
     /// search shape.  `NIXIE_SHRINK_NULL` runs the full shrink walk and
     /// discards its result – the matched null for the seed study
-    /// (docs/BENCHMARKING.md).
+    /// (agent/memory/guides/benchmarking.md).
     ///
     /// Takes `vars_to_bump` so a successful shrink can add each block-UIP
     /// variable to the conflict's bump set exactly where cadical adds it to

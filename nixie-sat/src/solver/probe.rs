@@ -371,7 +371,7 @@ impl Solver {
         probes.truncate(MAX_PROBE_QUEUE);
         let mut probes: Vec<Lit> = probes.into_iter().map(|(_, l)| l).collect();
 
-        // Matched-null arm (docs/BENCHMARKING.md): reverse the rank order.
+        // Matched-null arm (agent/memory/guides/benchmarking.md): reverse the rank order.
         // The null runs the identical schedule/budget/propagations on the
         // same root literals, differing ONLY in the semantic content under
         // test (which root is probed first). Selected via NIXIE_PROBE_NULL=1

@@ -2,7 +2,7 @@
 """One registered relation-factorization feasibility cell, including preprocessing.
 
 Also independently checks every binary resolution, output ID and local truth
-table. See docs/studies/2026-09-08-relation-factorization.md. No solver reruns.
+table. See agent/memory/studies/2026-09-08-relation-factorization.md. No solver reruns.
 """
 import argparse
 import datetime

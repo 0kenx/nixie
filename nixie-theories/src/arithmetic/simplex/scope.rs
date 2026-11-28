@@ -102,7 +102,7 @@ impl Simplex {
         // a full column clone (`Arc::make_mut`), which dominated once the
         // tableau persisted across the search (see the restart-resync note
         // in `TheoryManager::on_backtrack` and
-        // docs/studies/2026-09-10-per-final-check-resync.md).  The
+        // agent/memory/studies/2026-09-10-per-final-check-resync.md).  The
         // incremental-vs-replay differential fuzzers guard the contract.
         if let Some(limit) = self.trail_limits.pop() {
             let mut restored: SmallVec<[VarId; 4]> = SmallVec::new();

@@ -1,6 +1,6 @@
 //! `Solver::set_rng_seed` – reproducibility and variation guarantees.
 //!
-//! The benchmarking discipline (docs/BENCHMARKING.md) treats a single solve
+//! The benchmarking discipline (agent/memory/guides/benchmarking.md) treats a single solve
 //! of a chaotic CDCL system as one sample; seed replication needs a seed
 //! knob, which was missing (a doc comment referenced a `set_rng_seed` that
 //! did not exist). These tests pin the two properties the knob promises:

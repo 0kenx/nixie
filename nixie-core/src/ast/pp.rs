@@ -8,7 +8,7 @@
 //! wrong one (the placeholder is a free constant for the checker).
 //!
 //! Also the debugging channel for `NIXIE_APROP_VERIFY` (see
-//! `docs/studies/2026-11-12-diff-scan-4.md`): pushed propagation clauses
+//! `agent/memory/studies/2026-11-12-diff-scan-4.md`): pushed propagation clauses
 //! are reconstructed exactly and checked against a reference solver.
 
 use super::manager::TermManager;

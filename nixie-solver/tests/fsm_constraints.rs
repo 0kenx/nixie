@@ -18,7 +18,7 @@
 //! - synthesis scenarios from positive and negative word examples;
 //! - scope lifecycle, Boolean combinations, and certification boundaries.
 //!
-//! Semantics reference: `docs/FSM.md`.
+//! Semantics reference: `agent/memory/guides/fsm-constraints.md`.
 
 use nixie_core::ast::{TermId, TermManager};
 use nixie_solver::{Solver, SolverResult};

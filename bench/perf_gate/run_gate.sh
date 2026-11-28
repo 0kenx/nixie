@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # perf landing gate – deterministic cost check for solving-path landings.
 #
-# Rationale (docs/studies/2026-09-15-env-probe-regression.md): a 36 h window
+# Rationale (agent/memory/studies/2026-09-15-env-probe-regression.md): a 36 h window
 # landed ~15 commits each carrying soundness-only verification ("parity
 # clean", "suites green") while aggregate solving cost regressed 3x (env
 # probes) and a further ~1.4x content-level – because no gate measured COST.
@@ -16,7 +16,7 @@
 #   GATE_BASELINE=<bin> bench/perf_gate/run_gate.sh    # explicit baseline
 #
 # Thresholds (conflicts geomean candidate/baseline, both-solved set):
-#   <= 1.05  PASS (neutrality band, docs/BENCHMARKING.md)
+#   <= 1.05  PASS (neutrality band, agent/memory/guides/benchmarking.md)
 #   <= 1.15  WARN (record the delta in the landing message)
 #   >  1.15  FAIL (do not land without a justified, measured trade)
 #   any verdict mismatch or solved-count drop: FAIL.
@@ -27,7 +27,7 @@ CAP="${GATE_CAP:-150}"
 # where conflicts must be bit-identical.  For DELIBERATE heuristic landings
 # the single-seed ratio is trajectory noise (measured spreads up to 13x per
 # instance) – run GATE_SEEDS>=10 and evaluate the seeded aggregate; the
-# landing must then cite its powered experiment (docs/BENCHMARKING.md).
+# landing must then cite its powered experiment (agent/memory/guides/benchmarking.md).
 SEEDS="${GATE_SEEDS:-1}"
 CACHE="$SCRIPT_DIR/.cache"
 
@@ -60,7 +60,7 @@ done
 # like the tracked corpus; a line whose plain name is absent but whose
 # `.xz` twin is present (or vice versa) follows the twin, so a corpus kept
 # either way serves (satcomp2025/main_2025 is kept mixed; see
-# docs/CORPORA.md).
+# agent/memory/guides/corpora.md).
 ROOT="$SCRIPT_DIR/../.."
 for ext in "$SCRIPT_DIR"/external.d/*.list; do
     [ -e "$ext" ] || break

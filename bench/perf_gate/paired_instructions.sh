@@ -5,7 +5,7 @@
 # Why: the perf gate's wall band and its trajectory-identity counters are
 # BOTH blind to a uniform instruction-cost change (the CSR flip shipped a
 # geomean 1.16x instruction regression through both gates –
-# docs/studies/2026-09-20-csr-slice6-load-path.md, addendum 7).  This
+# agent/memory/studies/2026-09-20-csr-slice6-load-path.md, addendum 7).  This
 # script measures the cost directly: deterministic instruction counts
 # (`perf stat -e cpu_core/instructions/u`), every gate-corpus cell, both
 # arms, same seeds, paired.  A candidate is cost-neutral only if this

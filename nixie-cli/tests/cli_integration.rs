@@ -1068,7 +1068,7 @@ fn test_undefined_plain_symbol_error_is_still_well_formed() {
 // the fix these tests guard, an unknown `--preset` name was silently ignored
 // and no preset at all reached the CNF fast path – `--preset cadical` was a
 // no-op on `--dimacs` input (found while setting up the SATCOMP 2025 3-way
-// benchmark; see docs/studies/2026-09-15-satcomp2025-3way-perf.md).
+// benchmark; see agent/memory/studies/2026-09-15-satcomp2025-3way-perf.md).
 // ========  ========
 
 fn create_temp_cnf(content: &str) -> common::TempPath {
@@ -1217,7 +1217,7 @@ fn dimacs_preset_cadical_summle_x4044_stays_sat() {
 
 #[test]
 fn sat_seed_env_changes_trajectory_not_verdict() {
-    // `NIXIE_SAT_SEED` is the seed-replication knob (docs/BENCHMARKING.md):
+    // `NIXIE_SAT_SEED` is the seed-replication knob (agent/memory/guides/benchmarking.md):
     // it must leave the verdict untouched on an instance both seeds decide,
     // and the deterministic counters must differ across seeds (a knob that
     // moves nothing cannot support replication) while repeating exactly
