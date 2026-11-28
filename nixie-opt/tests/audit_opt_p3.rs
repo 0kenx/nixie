@@ -17,16 +17,13 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hash};
 
-use nixie_core::ast::TermManager;
 use nixie_opt::{
-    ArithConstraint, HybridConfig, HybridSolver, HybridStrategy, LinearObjective, MaxSmtError,
-    MaxSmtResult, MaxSmtSolver, ObjectiveId, ObjectiveResult, OmtConfig, OmtSolver, OmtStrategy,
-    OptContext, PreprocessConfig, Preprocessor, SoftClause, SoftId, Weight,
+    HybridConfig, HybridSolver, HybridStrategy, PreprocessConfig, Preprocessor, SoftClause, SoftId,
+    Weight,
 };
 use nixie_sat::{Lit, Var};
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use rustc_hash::FxHashMap;
 
 fn lit(v: u32, neg: bool) -> Lit {
     if neg {
@@ -99,134 +96,13 @@ fn hybrid_hard_clause_forces_soft_violation() {
 // Finding 3: MaxSmtSolver is no longer a hollow stub.
 // ========  ========
 
-#[test]
-fn maxsmt_solve_without_manager_fails_honestly() {
-    let mut solver = MaxSmtSolver::new();
-    let mut tm = TermManager::new();
-    let bs = tm.sorts.bool_sort;
-    let p = tm.mk_var("p", bs);
-    solver.add_soft(p);
-    // The manager-less entry point must not fabricate an `Unknown` verdict.
-    assert!(matches!(
-        solver.solve(),
-        Err(MaxSmtError::RequiresTermManager)
-    ));
-}
-
-#[test]
-fn maxsmt_solve_with_all_soft_satisfiable_has_zero_cost() {
-    let mut tm = TermManager::new();
-    let bs = tm.sorts.bool_sort;
-    let p = tm.mk_var("p", bs);
-    let q = tm.mk_var("q", bs);
-
-    let mut solver = MaxSmtSolver::new();
-    let id_p = solver.add_soft(p);
-    let id_q = solver.add_soft(q);
-
-    let res = solver.solve_with(&mut tm);
-    assert_eq!(res.ok(), Some(MaxSmtResult::Optimal));
-    assert_eq!(solver.cost(), Weight::zero());
-    assert!(solver.is_satisfied(id_p));
-    assert!(solver.is_satisfied(id_q));
-}
-
-#[test]
-fn maxsmt_solve_with_hard_conflict_reports_weighted_cost() {
-    let mut tm = TermManager::new();
-    let bs = tm.sorts.bool_sort;
-    let p = tm.mk_var("hp", bs);
-    let not_p = tm.mk_not(p);
-
-    let mut solver = MaxSmtSolver::new();
-    // hard: ¬p ; soft: p (weight 3). p can never hold, so cost = 3.
-    solver.add_hard(not_p);
-    let id = solver.add_soft_weighted(p, Weight::from(3));
-
-    let res = solver.solve_with(&mut tm);
-    assert_eq!(res.ok(), Some(MaxSmtResult::Optimal));
-    assert_eq!(solver.cost(), Weight::from(3));
-    assert!(!solver.is_satisfied(id));
-}
-
 // ========  ========
 // Finding 4: OMT binary search must not over-claim Optimal.
 // ========  ========
 
-#[test]
-fn omt_binary_search_reports_satisfiable_on_iteration_budget() {
-    // A single iteration cannot close the [0, 100] gap, so the result is a
-    // feasible-but-unproven value: it must be `Satisfiable`, never `Optimal`.
-    let mut solver = OmtSolver::with_config(OmtConfig {
-        strategy: OmtStrategy::BinarySearch,
-        max_iterations: 1,
-        ..Default::default()
-    });
-    solver.minimize(LinearObjective::var(0));
-    solver.set_bounds(
-        ObjectiveId::new(0),
-        Some(Weight::from(0)),
-        Some(Weight::from(100)),
-    );
-
-    // Checker: any point with var0 = 2 satisfies "var0 >= 2".
-    let checker = |c: &ArithConstraint| -> Option<FxHashMap<u32, BigRational>> {
-        let point: FxHashMap<u32, BigRational> = [(0u32, BigRational::from(BigInt::from(2)))]
-            .into_iter()
-            .collect();
-        if c.is_satisfied(&point) {
-            Some(point)
-        } else {
-            None
-        }
-    };
-
-    let result = solver.optimize_binary_search(0, checker);
-    assert!(
-        matches!(result, ObjectiveResult::Satisfiable(_)),
-        "expected Satisfiable on exhausted budget, got {result:?}"
-    );
-}
-
 // ========  ========
 // Finding: context.rs is_soft_satisfied recursive evaluation.
 // ========  ========
-
-#[test]
-fn soft_compound_not_term_is_evaluated_recursively() {
-    // soft: (not p), no hard constraints. The optimum sets p = false so
-    // (not p) holds and cost is 0. A direct-lookup implementation would never
-    // find `(not p)` as a model key and would over-report the cost as 1.
-    let mut ctx = OptContext::new();
-    let bs = ctx.terms.sorts.bool_sort;
-    let p = ctx.terms.mk_var("cp", bs);
-    let not_p = ctx.terms.mk_not(p);
-    let id = ctx.add_soft(not_p);
-
-    let res = ctx.optimize();
-    assert!(res.is_ok());
-    assert_eq!(ctx.cost(), Weight::zero());
-    assert!(ctx.is_soft_satisfied(id));
-}
-
-#[test]
-fn soft_compound_not_term_unsatisfied_when_forced() {
-    // hard: p ; soft: (not p) weight 1. (not p) is false under the model, so
-    // it must be reported unsatisfied and cost must be 1.
-    let mut ctx = OptContext::new();
-    let bs = ctx.terms.sorts.bool_sort;
-    let p = ctx.terms.mk_var("fp", bs);
-    let true_term = ctx.terms.mk_true();
-    let p_true = ctx.terms.mk_eq(p, true_term);
-    ctx.add_hard(p_true);
-    let not_p = ctx.terms.mk_not(p);
-    let id = ctx.add_soft_weighted(not_p, Weight::from(1));
-
-    let res = ctx.optimize();
-    assert!(res.is_ok());
-    assert!(!ctx.is_soft_satisfied(id));
-    assert_eq!(ctx.cost(), Weight::from(1));
-}
 
 // ========  ========
 // Finding: preprocess BVE default off + no unsound soft resolution.

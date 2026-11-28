@@ -19,7 +19,7 @@ const Z3_PATHS: [&str; 4] = [
 /// tests can self-skip (rather than being permanently `#[ignore]`d) when no
 /// Z3 binary is available, and actually run as real differential tests
 /// whenever one is.
-fn find_z3() -> Option<&'static str> {
+pub fn find_z3() -> Option<&'static str> {
     Z3_PATHS
         .iter()
         .find(|path| Command::new(path).arg("--version").output().is_ok())

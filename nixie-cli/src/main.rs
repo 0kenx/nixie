@@ -17,6 +17,7 @@ mod interactive;
 mod interpolate;
 mod learning;
 mod lsp;
+mod maxsat;
 mod memory;
 mod ml_tactic;
 mod model_counter;
@@ -304,6 +305,13 @@ struct Args {
     #[arg(long)]
     dimacs: bool,
 
+    /// Read WCNF (weighted CNF) input and solve it as MaxSAT through nixie-opt:
+    /// prints `unsat` (hard clauses unsatisfiable), `optimal <cost>`, `sat
+    /// <cost>` when a model of that cost was found without the proof, or
+    /// `unknown`. A `.wcnf` file selects this path on its own.
+    #[arg(long)]
+    maxsat: bool,
+
     /// Write output in DIMACS format
     #[arg(long)]
     dimacs_output: bool,
@@ -368,7 +376,10 @@ struct Args {
     #[arg(long, value_name = "FILE")]
     count_export: Option<PathBuf>,
 
-    /// Enable optimization mode (maximize or minimize objectives)
+    /// Optimization mode. SMT-LIB2 scripts honour their own `minimize`/
+    /// `maximize` commands regardless of this flag (the solver executes
+    /// them); with DIMACS or WCNF input it selects the MaxSAT path, as
+    /// `--maxsat` does.
     #[arg(long)]
     optimize: bool,
 
@@ -582,6 +593,8 @@ enum InputFormat {
     Qdimacs,
     /// TPTP (Thousands of Problems for Theorem Provers) format
     Tptp,
+    /// WCNF (weighted CNF) MaxSAT format
+    Wcnf,
 }
 
 /// Global allocator: mimalloc outperforms the system allocator on nixie's
@@ -1162,12 +1175,6 @@ pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(),
         eprintln!(
             "warning: --max-models {} has no effect without --enumerate-models",
             args.max_models
-        );
-    }
-    if args.optimize && !args.quiet {
-        eprintln!(
-            "warning: --optimize is accepted but objective optimization is not yet \
-             implemented by nixie-cli; running a plain satisfiability check instead"
         );
     }
     if !args.theory_opt.is_empty() && !args.quiet {

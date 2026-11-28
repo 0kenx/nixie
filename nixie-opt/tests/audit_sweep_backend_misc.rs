@@ -16,7 +16,6 @@
 //!    return UNSAT by pure construction and inflating `lower_bound` on every
 //!    rediscovery instead of terminating.
 
-use nixie_opt::smtlib::{CommandResult, OptCommand, SmtLibOptimizer};
 use nixie_opt::{MaxSatAlgorithm, MaxSatConfig, MaxSatResult, MaxSatSolver, Weight};
 use nixie_sat::{Lit, Var};
 
@@ -209,106 +208,6 @@ fn pmres_multi_clause_core_converges_without_exhausting_iterations() {
         "exactly one of the three mutually-forced soft clauses must be \
          violated at the optimum"
     );
-}
-
-/// `nixie-opt/src/smtlib.rs`: `(get-objectives)` used to hardcode
-/// `optimal: true` on every objective value regardless of whether a
-/// `(check-sat)` had ever actually run, or ever proved optimality. This
-/// verifies the flag now reflects the true, most-recently-proven
-/// optimization state.
-#[test]
-fn smtlib_get_objectives_reports_honest_optimal_flag() {
-    let mut opt = SmtLibOptimizer::new();
-    let (obj_term, hard_term) = {
-        let ctx = opt.context_mut();
-        let int_sort = ctx.terms.sorts.int_sort;
-        let x = ctx.terms.mk_var("x", int_sort);
-        let zero = ctx.terms.mk_int(0);
-        let ten = ctx.terms.mk_int(10);
-        let ge_zero = ctx.terms.mk_ge(x, zero);
-        let le_ten = ctx.terms.mk_le(x, ten);
-        let hard = ctx.terms.mk_and(vec![ge_zero, le_ten]);
-        (x, hard)
-    };
-    opt.context_mut().add_hard(hard_term);
-
-    // Before any check-sat has run at all: nothing is proven optimal.
-    let before = opt
-        .execute(OptCommand::GetObjectives)
-        .expect("get-objectives should not error");
-    match before {
-        CommandResult::Objectives(objs) => assert!(
-            objs.is_empty(),
-            "no objectives registered yet, so none should be reported"
-        ),
-        other => panic!("expected Objectives, got {other:?}"),
-    }
-
-    opt.execute(OptCommand::Minimize {
-        term: obj_term,
-        name: Some("x".to_string()),
-    })
-    .expect("minimize should not error");
-
-    // An objective now exists but check-sat has still never run.
-    let unproven = opt
-        .execute(OptCommand::GetObjectives)
-        .expect("get-objectives should not error");
-    match unproven {
-        CommandResult::Objectives(objs) => {
-            assert_eq!(objs.len(), 1);
-            assert!(
-                !objs[0].optimal,
-                "optimal must be false before any check-sat has run"
-            );
-        }
-        other => panic!("expected Objectives, got {other:?}"),
-    }
-
-    opt.execute(OptCommand::CheckSat)
-        .expect("check-sat should not error");
-
-    let proven = opt
-        .execute(OptCommand::GetObjectives)
-        .expect("get-objectives should not error");
-    match proven {
-        CommandResult::Objectives(objs) => {
-            assert_eq!(objs.len(), 1);
-            assert!(
-                objs[0].optimal,
-                "optimal must be true once check-sat has proven the optimum"
-            );
-        }
-        other => panic!("expected Objectives, got {other:?}"),
-    }
-
-    // Adding another soft/objective command after solving invalidates the
-    // previously proven optimum until the next check-sat.
-    let x2 = {
-        let ctx = opt.context_mut();
-        let int_sort = ctx.terms.sorts.int_sort;
-        ctx.terms.mk_var("y", int_sort)
-    };
-    opt.execute(OptCommand::Maximize {
-        term: x2,
-        name: Some("y".to_string()),
-    })
-    .expect("maximize should not error");
-
-    let after_mutation = opt
-        .execute(OptCommand::GetObjectives)
-        .expect("get-objectives should not error");
-    match after_mutation {
-        CommandResult::Objectives(objs) => {
-            assert_eq!(objs.len(), 2);
-            assert!(
-                objs.iter().all(|o| !o.optimal),
-                "adding a new objective after solving must invalidate the \
-                 stale 'optimal' claim until the next check-sat"
-            );
-        }
-        other => panic!("expected Objectives, got {other:?}"),
-    }
 }
 
 /// `MaxSatSolver::update_soft_values` had `Lit::sign()`'s polarity

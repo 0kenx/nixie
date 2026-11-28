@@ -19,3 +19,4 @@ never by rewriting history.
 | [0008](0008-lint-policy.md) | Lints: warnings on, opt-outs reasoned | 2026-11-28 |
 | [0009](0009-workspace-shape.md) | Workspace shape: what a bare build pays for | 2026-11-28 |
 | [0010](0010-wasm-features.md) | `nixie-wasm` has one feature | 2026-11-28 |
+| [0011](0011-optimization-stack.md) | One optimization stack per input: MaxSAT in `nixie-opt`, OMT in `nixie-solver` | 2026-11-28 |

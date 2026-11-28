@@ -9,9 +9,7 @@
 //!    rational weights to 1, and must not report `Optimal` when the inner
 //!    solver ever answers `Unknown`.
 
-use nixie_opt::{
-    MaxSatAlgorithm, MaxSatConfig, MaxSatResult, MaxSatSolver, OptContext, Preprocessor, Weight,
-};
+use nixie_opt::{MaxSatAlgorithm, MaxSatConfig, MaxSatResult, MaxSatSolver, Preprocessor, Weight};
 use nixie_sat::{Lit, Var};
 
 fn lit(v: u32, neg: bool) -> Lit {
@@ -164,79 +162,4 @@ fn preprocess_then_solve_finds_true_optimum() {
     let result = solver.solve().expect("solve should not error");
     assert_eq!(result, MaxSatResult::Optimal);
     assert_eq!(solver.cost(), Weight::from(1i64));
-}
-
-/// `OptContext::optimize()` must not coerce rational weights to 1: with hard
-/// constraints forcing *exactly one* of p, q true (p ∨ q, and ¬p ∨ ¬q – an
-/// XOR, so there is a genuine trade-off), soft `p` weight 3/2 (rational) vs
-/// soft `q` weight 1 (integer), the true optimum sacrifices the *cheaper*
-/// integer weight (p=true, q=false => cost 1, satisfying soft `p` and
-/// violating soft `q`), not whichever the coercion-to-1 bug would make
-/// artificially tie/dominate.
-///
-/// Soft terms are plain variables (not `¬p`/`¬q`) because
-/// `OptContext::is_soft_satisfied` looks the soft term up directly in the
-/// model map, which only contains base-variable assignments – a
-/// pre-existing, separate limitation unrelated to the weight-coercion fix
-/// under test here.
-#[test]
-fn optctx_rational_weight_is_not_coerced_to_one() {
-    let mut ctx = OptContext::new();
-
-    let bool_sort = ctx.terms.sorts.bool_sort;
-    let p = ctx.terms.mk_var("p_rat", bool_sort);
-    let q = ctx.terms.mk_var("q_rat", bool_sort);
-    let p_or_q = ctx.terms.mk_or([p, q]);
-    let not_p = ctx.terms.mk_not(p);
-    let not_q = ctx.terms.mk_not(q);
-    let not_both = ctx.terms.mk_or([not_p, not_q]);
-
-    ctx.add_hard(p_or_q);
-    ctx.add_hard(not_both);
-    let soft_p = ctx.add_soft_weighted(p, Weight::from((3i64, 2i64))); // 1.5
-    let soft_q = ctx.add_soft_weighted(q, Weight::from(1i64));
-
-    let result = ctx.optimize().expect("optimize should not error");
-    assert!(matches!(
-        result,
-        nixie_opt::OptResult::Optimal | nixie_opt::OptResult::Satisfiable
-    ));
-
-    // True optimum has cost exactly 1 (only the integer-weighted soft
-    // clause violated: p=true satisfies hard + soft `p`, q=false violates
-    // soft `q`). Coercing the rational weight to 1 would create a spurious
-    // tie between the two options and could let the strictly worse
-    // (cost 1.5, q=true/p=false) assignment win.
-    assert_eq!(ctx.cost(), Weight::from(1i64));
-    assert!(ctx.is_soft_satisfied(soft_p));
-    assert!(!ctx.is_soft_satisfied(soft_q));
-}
-
-/// Sanity check that plain integer weights still behave exactly as before
-/// the scaling fix (scale factor of 1 when no rational weights are
-/// present).
-#[test]
-fn optctx_integer_weights_unaffected_by_scaling_fix() {
-    let mut ctx = OptContext::new();
-
-    let bool_sort = ctx.terms.sorts.bool_sort;
-    let p = ctx.terms.mk_var("p_int", bool_sort);
-    let q = ctx.terms.mk_var("q_int", bool_sort);
-    let p_or_q = ctx.terms.mk_or([p, q]);
-    let not_p = ctx.terms.mk_not(p);
-    let not_q = ctx.terms.mk_not(q);
-    let not_both = ctx.terms.mk_or([not_p, not_q]);
-
-    ctx.add_hard(p_or_q);
-    ctx.add_hard(not_both);
-    ctx.add_soft_weighted(p, Weight::from(3i64));
-    let soft_q = ctx.add_soft_weighted(q, Weight::from(1i64));
-
-    let result = ctx.optimize().expect("optimize should not error");
-    assert!(matches!(
-        result,
-        nixie_opt::OptResult::Optimal | nixie_opt::OptResult::Satisfiable
-    ));
-    assert_eq!(ctx.cost(), Weight::from(1i64));
-    assert!(!ctx.is_soft_satisfied(soft_q));
 }

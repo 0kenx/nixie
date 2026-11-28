@@ -27,6 +27,7 @@
 
 use anyhow::{Context, Result};
 use colored::Colorize;
+use nixie_z3_parity::maxsat_parity;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::fs;
@@ -68,6 +69,10 @@ struct ResultRow {
 /// CLI dependency in a benchmark harness.
 #[derive(Debug, Default)]
 struct CliArgs {
+    /// `--maxsat <N>`: run the MaxSAT parity family on `N` generated WCNF
+    /// instances (through the shipped `nixie_opt::maxsat` path, against Z3
+    /// on the SMT-LIB OMT encoding) instead of the verdict parity suite.
+    maxsat: Option<usize>,
     /// `--export-history <DIR>`: directory to append a history snapshot to.
     export_history_dir: Option<PathBuf>,
     /// `--out <FILE>`: override for the per-environment record's path. The
@@ -97,6 +102,13 @@ fn parse_args(args: &[String]) -> Result<CliArgs> {
                     .get(index + 1)
                     .context("--out requires a file path argument")?;
                 parsed.out_path = Some(PathBuf::from(value));
+                index += 2;
+            }
+            "--maxsat" => {
+                let value = args
+                    .get(index + 1)
+                    .context("--maxsat requires an instance count")?;
+                parsed.maxsat = Some(value.parse().context("--maxsat requires a number")?);
                 index += 2;
             }
             _ => index += 1,
@@ -359,6 +371,32 @@ fn generate_report(results: &[ParityResult]) {
     println!("\n{}", "=".repeat(80).bright_cyan());
 }
 
+/// The MaxSAT parity family (issue #66): `count` generated WCNF instances
+/// through `nixie_opt::maxsat` – the path `nixie --maxsat` runs – against Z3
+/// on the SMT-LIB OMT twin. Exit status 1 on any mismatch between two
+/// decided answers; with no Z3 the run is a smoke test of the shipped path.
+fn run_maxsat_family(count: usize) -> Result<()> {
+    println!(
+        "{}",
+        "Nixie vs Z3 MaxSAT Parity (shipped path: nixie_opt::maxsat)"
+            .bright_cyan()
+            .bold()
+    );
+    println!("{}\n", "=".repeat(80).bright_cyan());
+    let scratch = std::env::temp_dir();
+    let (compared, mismatches, undecided) = maxsat_parity::run_maxsat_parity(count, &scratch)?;
+    println!(
+        "{count} instances: {compared} compared, {mismatches} mismatches, {undecided} undecided (no Z3 or a solver gave up)"
+    );
+    if mismatches > 0 {
+        anyhow::bail!(
+            "{mismatches} MaxSAT mismatches against Z3; the instances are in {}",
+            scratch.display()
+        );
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     println!(
         "{}",
@@ -370,6 +408,9 @@ fn main() -> Result<()> {
     let cli_args = parse_args(&args)?;
 
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if let Some(count) = cli_args.maxsat {
+        return run_maxsat_family(count);
+    }
     let benchmark_dir = crate_dir.join("benchmarks");
 
     if !benchmark_dir.exists() {

@@ -51,6 +51,10 @@ tower = { workspace = true }
 tower-http = { workspace = true }
 rustc-hash = { workspace = true, features = ["std"] }
 
+# The shipped MaxSAT path (`--maxsat`, issue #66): WCNF in, the `nixie-opt`
+# algorithms decide.
+nixie-opt = { workspace = true }
+
 [dev-dependencies]
 # The one way a test obtains its input (docs/CORPORA.md): the nixie-sat
 # fixture this crate's DIMACS test reads is tracked xz-compressed.

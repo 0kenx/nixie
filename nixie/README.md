@@ -89,7 +89,7 @@ match solver.check(&mut tm) {
 |---------|-------------|---------|
 | `std` | Operating-system services for the solver: environment, clock, files, threads, proof logging (`no_std` + `alloc` without it) | ✓ |
 | `nlsat` | Nonlinear real arithmetic by cell decomposition (implies `std`) | ✓ |
-| `optimization` | MaxSMT and optimization (implies `std`) | |
+| `optimization` | MaxSAT (`nixie-opt`; implies `std`) – OMT over SMT formulas is always there, in `nixie_solver::optimization` | |
 | `spacer` | CHC solver for verification (implies `std`) | |
 | `standard` | Common features (`nlsat` + `optimization`) | |
 | `full` | All features (`standard` + `spacer`) | |

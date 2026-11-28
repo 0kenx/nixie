@@ -68,6 +68,7 @@ DESCRIBE = {
     "nixie-nostd-smoke": "The `no_std` configuration's smoke binary: runs the solver compiled without `std` (`just verify`)",
     "nixie-z3-parity": "The Z3 differential (parity) suite – `just parity`",
     "nixie-obligation": "The obligation generator and runner for the encode-depth benchmarks",
+    "nixie-opt": "MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer`",
 }
 
 

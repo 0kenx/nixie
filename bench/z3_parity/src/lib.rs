@@ -18,6 +18,7 @@ pub mod comparator;
 pub mod difftest;
 pub mod generator;
 pub mod history;
+pub mod maxsat_parity;
 pub mod nixie_runner;
 pub mod z3_runner;
 

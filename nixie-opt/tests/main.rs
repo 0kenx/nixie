@@ -24,8 +24,6 @@ mod audit_opt_p3;
 mod audit_sweep_backend_misc;
 #[path = "sls_totalizer_pinning.rs"]
 mod sls_totalizer_pinning;
-#[path = "term_level_opt.rs"]
-mod term_level_opt;
 
 /// A `tests/*.rs` file that is neither a module here nor a `[[test]]` target
 /// in Cargo.toml would silently never compile or run (`autotests = false`).

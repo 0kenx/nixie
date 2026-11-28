@@ -1,39 +1,27 @@
 //! # nixie-opt
 //!
-//! Optimization engine for Nixie: MaxSMT and Optimization Modulo Theories (OMT).
+//! MaxSAT: weighted and partial MaxSAT over CNF, with the core-guided,
+//! hitting-set, cardinality-encoding and local-search algorithms the field
+//! runs on. The shipped path is `nixie --maxsat FILE.wcnf` (`nixie-cli`),
+//! which reads a WCNF instance and hands it to `MaxSatSolver`.
 //!
-//! This crate provides optimization capabilities on top of the SMT solver,
-//! including weighted MaxSAT, MaxSMT, and objective optimization.
+//! This crate is the MaxSAT stack and only that (issue #66): optimization
+//! over SMT formulas – the SMT-LIB `minimize`/`maximize` commands, the
+//! HTTP server's `/optimize`, the wasm `optimize` API – is
+//! `nixie_solver::optimization::Optimizer`, executed by the solver that
+//! owns the script. Until issue #66 this crate carried a second set of
+//! SMT-side drivers (`omt`, `context`, `maxsmt`, `objective`, `pareto`,
+//! `smtlib`) that reached the same solver through a different door and were
+//! reached by no binary; they are deleted, so a reader who wants OMT has one
+//! place to look and a reader who wants MaxSAT has this crate.
 //!
 //! ## Features
 //!
 //! - **MaxSAT**: Core-guided algorithms (Fu-Malik, OLL, MSU3, WMax, RC2)
-//! - **MaxSMT**: Optimization of soft SMT constraints
-//! - **OMT**: Objective function optimization (minimize/maximize)
-//! - **Pareto**: Multi-objective optimization with Pareto front enumeration
-//! - **Hybrid**: Stochastic Local Search combined with exact methods
-//! - **Portfolio**: Algorithm selection and parallel solving
-//! - **Advanced**: Hitting set methods (MaxHS, IHS), SortMax, PMRES
-//!
-//! ## Algorithms
-//!
-//! ### Core-Guided MaxSAT
-//! - **Fu-Malik**: Basic core-guided algorithm with assumption-based core extraction
-//! - **OLL**: Opportunistic Literal Learning with incremental totalizer encoding
-//! - **MSU3**: Iterative relaxation algorithm
-//! - **WMax**: Stratified weighted MaxSAT solver
-//! - **RC2**: Modern core-guided algorithm using relaxable cardinality constraints
-//!
-//! ### Advanced Algorithms
-//! - **MaxHS**: Hitting set based MaxSAT solver
-//! - **IHS**: Implicit Hitting Sets algorithm
-//! - **SortMax**: Uses sorting networks for cardinality constraints
-//! - **PMRES**: Partial MaxRes with core-guided relaxation
-//!
-//! ### Hybrid & Portfolio
-//! - **Hybrid**: Combines SLS (Stochastic Local Search) with exact solvers
-//! - **Portfolio**: Algorithm selection based on problem features
-//! - **LNS**: Large Neighborhood Search with various operators
+//! - **Advanced**: MaxHS, IHS, SortMax, PMRES, totalizer and cardinality
+//!   networks
+//! - **Hybrid & portfolio**: SLS with exact solvers, LNS, algorithm selection
+//! - **WCNF**: the input format, read by the CLI
 //!
 //! ## Examples
 //!
@@ -122,17 +110,11 @@
 const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded");
 
 pub mod cardinality_network;
-pub mod context;
 pub mod hybrid;
 pub mod ihs;
 pub mod lns;
 pub mod maxhs;
 pub mod maxsat;
-pub mod maxsmt;
-pub mod objective;
-pub mod omt;
-pub mod pareto;
-pub mod pareto_enumerate;
 pub mod pmres;
 pub mod pmres_enhanced;
 pub mod portfolio;
@@ -140,8 +122,6 @@ pub mod preprocess;
 pub mod rc2;
 pub mod rc2_enhanced;
 pub mod sls;
-pub mod smtlib;
-pub mod smtlib_commands;
 pub mod sortmax;
 pub mod totalizer;
 pub mod wcnf;
@@ -150,10 +130,6 @@ pub mod wcnf;
 pub use cardinality_network::{
     CardinalityClause, CardinalityNetworkEncoding, SortingNetwork,
     encode_at_most_k_cardinality_network,
-};
-pub use context::{
-    ModelValue, OptConfig, OptContext, OptError, OptResult, OptStats, SoftConstraint,
-    SoftConstraintId,
 };
 pub use hybrid::{HybridConfig, HybridError, HybridSolver, HybridStats, HybridStrategy};
 pub use ihs::{IhsConfig, IhsError, IhsSolver, IhsStats};
@@ -165,26 +141,6 @@ pub use maxhs::{MaxHsConfig, MaxHsError, MaxHsSolver, MaxHsStats};
 pub use maxsat::{
     Core, MaxSatAlgorithm, MaxSatConfig, MaxSatConfigBuilder, MaxSatError, MaxSatResult,
     MaxSatSolver, MaxSatStats, SoftClause, SoftId, Weight,
-};
-pub use maxsmt::{
-    MaxSmtConfig, MaxSmtError, MaxSmtResult, MaxSmtSolver, MaxSmtStats, SmtCore, SoftSmtConstraint,
-    SoftSmtId,
-};
-pub use objective::{
-    LinearObjective, Objective, ObjectiveBound, ObjectiveConfig, ObjectiveError, ObjectiveId,
-    ObjectiveKind, ObjectiveManager, ObjectiveOptimizer, ObjectiveResult, ObjectiveStats,
-};
-pub use omt::{
-    ArithConstraint, ComparisonOp, OmtConfig, OmtError, OmtObjective, OmtResult, OmtSolver,
-    OmtStats, OmtStrategy,
-};
-pub use pareto::{
-    ObjectiveBox, ObjectivePoint, ParetoConfig, ParetoError, ParetoFront, ParetoResult,
-    ParetoSolution, ParetoSolver, ParetoStats,
-};
-pub use pareto_enumerate::{
-    ParetoEnumConfig, ParetoEnumStats, ParetoEnumerator as ParetoEnumeratorAdvanced,
-    ParetoFrontier as ParetoFrontierAdvanced,
 };
 pub use pmres::{PmresConfig, PmresSolver, PmresStats};
 pub use pmres_enhanced::{
@@ -201,10 +157,6 @@ pub use rc2_enhanced::{
     EnhancedRc2Config, EnhancedRc2Solver, EnhancedRc2Stats, StratificationStrategy,
 };
 pub use sls::{SlsConfig, SlsError, SlsSolver, SlsStats};
-pub use smtlib_commands::{
-    CommandResponse, ObjectiveValue, ObjectiveValueKind, ObjectivesResponse, OptCommand,
-    OptCommandProcessor, format_weight, parse_weight,
-};
 pub use sortmax::SortMaxSolver;
 pub use totalizer::{
     CardinalityEncoding, IncrementalTotalizer, Totalizer, TotalizerClause, encode_at_most_k,

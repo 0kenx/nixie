@@ -564,6 +564,33 @@ fn process_single_file(
         || file.extension().and_then(|s| s.to_str()) == Some("p")
         || file.extension().and_then(|s| s.to_str()) == Some("tptp");
 
+    // MaxSAT through nixie-opt (issue #66): WCNF input, or DIMACS input
+    // under `--optimize` (every clause soft at weight 1 is what `--optimize`
+    // means for a plain CNF – the MaxSAT reader accepts the plain form).
+    let use_maxsat = args.maxsat
+        || args.input_format == Some(InputFormat::Wcnf)
+        || file.extension().and_then(|s| s.to_str()) == Some("wcnf")
+        || (args.optimize && use_dimacs);
+    if use_maxsat {
+        // A MaxSAT answer carries its model, as a DIMACS solver prints it.
+        return crate::maxsat::solve_wcnf_file(file, true)
+            .map(|out| SolverResult {
+                file: Some(file.display().to_string()),
+                result: match &out.model {
+                    Some(m) => format!("{}\n{}", out.verdict, m),
+                    None => out.verdict,
+                },
+                error: None,
+                time_ms: start.elapsed().as_millis(),
+            })
+            .unwrap_or_else(|e| SolverResult {
+                file: Some(file.display().to_string()),
+                result: String::new(),
+                error: Some(e),
+                time_ms: start.elapsed().as_millis(),
+            });
+    }
+
     // Preset-domain gate: a SAT-core preset (`--preset cadical`, …) only
     // configures the DIMACS fast path below.  Every other route (SMT-LIB2,
     // TPTP, QDIMACS, and the CNF-with-model-output SMT route) runs the

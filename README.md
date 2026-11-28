@@ -65,7 +65,7 @@ generated from the one place the environment is read.
 | `nixie-theories` | EUF, arithmetic, BV, arrays, strings, floats, datatypes, transcendentals (δ-sat) |
 | `nixie-solver` | CDCL(T) combination |
 | `nixie-spacer` | CHC solving / PDR model checking |
-| `nixie-opt` | MaxSAT / optimization |
+| `nixie-opt` | MaxSAT over CNF/WCNF (`nixie --maxsat`); optimization over SMT formulas is `nixie-solver`'s `Optimizer` |
 | `nixie-cli` | command-line interface |
 | `nixie-wasm` | WebAssembly build |
 | `nixie-smtcomp` | SMT-COMP entry tooling |
