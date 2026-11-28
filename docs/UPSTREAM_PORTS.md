@@ -43,7 +43,6 @@ Unless noted, the entries below arrived from `v0.3.3`.
 | `ast/manager/builder.rs` | `try_mk_bv_concat`, the checked form of `mk_bv_concat`. |
 | `ast/manager/query/substitute.rs` | An ill-typed substitution declines to rebuild a `concat` and keeps the original term. |
 | `model/factory.rs` | `RoundingMode` default value is the canonical `RNE`. |
-| `traits/propagator.rs` | `::core::cmp::Reverse` so the module builds on `no_std`. |
 
 ### Context and solver (`nixie-solver`)
 

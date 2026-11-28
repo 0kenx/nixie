@@ -76,8 +76,6 @@ mod qe_lra_elimination;
 mod qe_virtual_substitution;
 #[path = "regex_sublanguage.rs"]
 mod regex_sublanguage;
-#[path = "theories_nelson_oppen.rs"]
-mod theories_nelson_oppen;
 #[path = "upstream034_model_interfaces.rs"]
 mod upstream034_model_interfaces;
 

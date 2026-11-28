@@ -1,11 +1,36 @@
-//! Nixie Core - AST, Sorts, and Traits for the SMT Solver
+//! Nixie Core – the term language and front end of the Nixie SMT solver.
 //!
-//! This crate provides the foundational types and traits for the Nixie SMT solver:
-//! - Arena-allocated terms with efficient [`TermId`] references
-//! - Sort system for type checking
-//! - SMT-LIB2 parser and printer (requires `std` feature)
-//! - Tactic framework for preprocessing and simplification (requires `std` feature)
-//! - Rewrite system for term transformations
+//! # Scope
+//!
+//! Every `pub mod` below is used from another crate, and that is the rule for
+//! what lives here (issue #57; the list is kept true by deletion):
+//!
+//! * [`ast`] – hash-consed terms, sorts' users in every other crate
+//!   ([`TermId`] handles into an arena); [`sort`] – the sort system, the
+//!   reserved theory sorts and finite fields; [`interner`] – the symbol
+//!   interner; [`reserved`] – reserved SMT-LIB names; [`error`] – the
+//!   `NixieError`/`Result` every front end returns.
+//! * [`smtlib`] – the SMT-LIB 2 parser and printer (`nixie-solver`, `nixie-cli`,
+//!   the TLA+ front end, `nixie-wasm`); [`tactic`] – the tactic framework and
+//!   its combinators (`nixie-sat`, `nixie-solver`, `nixie-theories`,
+//!   `nixie-spacer`); [`rewrite`] and [`simplification`] – the rewrite engine
+//!   the tactics and the solver's encoder run (`nixie-solver`, `bench`).
+//! * [`ematching`] – the e-matching engine the solver's quantifier
+//!   instantiation drives (`nixie-solver`); [`model`] – model construction and
+//!   evaluation (`nixie-solver`); [`qe`] – arithmetic quantifier elimination
+//!   (`QeLiteSolver`, the wasm `quantifier_elimination` API's engine);
+//!   [`statistics`] – the solver's statistics block.
+//! * `env` / `no_std` – the environment read and the `no_std` once-cell
+//!   and mutex the other library crates build on; [`profiling`] (behind the
+//!   `profiling` feature) – the scoped timers the instrumented builds use.
+//!
+//! The theories the solver runs are in `nixie-theories`, their combination in
+//! `nixie-solver`; integer operator semantics (`div`, `mod`) come from
+//! `nixie-math`, the exact-arithmetic crate this one depends on for them.
+//! The crate no longer carries a Datalog engine, a theory layer, a second
+//! `Tactic`/`Theory` trait set, a SAT `Config`, an arena allocator, a
+//! resource manager, an unsat-core builder or an error-recovery framework:
+//! none had a caller (issue #57).
 //!
 //! # Examples
 //!
@@ -319,37 +344,20 @@ mod prelude;
 
 // ======== Always-available modules (no_std compatible) ========
 pub mod ast;
-pub mod config;
 pub mod error;
-pub mod error_context;
-pub mod error_recovery;
-pub mod error_utils;
-pub mod literal;
-pub mod lockfree;
 #[cfg(feature = "profiling")]
 pub mod profiling;
 pub mod reserved;
 pub mod rewrite;
 pub mod simplification;
 pub mod sort;
-pub mod theories;
-pub mod traits;
-pub mod unsat_core;
 
 // ======== std-only modules ========
-#[cfg(feature = "std")]
-pub mod alloc;
-#[cfg(feature = "std")]
-pub mod datalog;
-#[cfg(feature = "std")]
-pub mod diagnostics;
 pub mod ematching;
 #[cfg(feature = "std")]
 pub mod model;
 #[cfg(feature = "std")]
 pub mod qe;
-#[cfg(feature = "std")]
-pub mod resource;
 pub mod smtlib;
 #[cfg(feature = "std")]
 pub mod statistics;
@@ -357,27 +365,12 @@ pub mod tactic;
 
 // ======== Always-available exports ========
 pub use ast::{Term, TermId, TermKind, TermManager};
-pub use config::{
-    ClauseDeletionStrategy, Config, GeneralParams, PhaseSaving, ResourceLimits, SatParams,
-    SimplifyParams,
-};
 pub use error::{
     EnhancedError, NixieError, Result, extract_context_snippet, find_closest_match,
     levenshtein_distance,
 };
-pub use error_context::{ErrorContext, ResultExt};
-pub use error_recovery::{
-    ErrorBatch, ErrorRecovery, RecoveryConfig, RecoveryResult, RecoveryStats, RecoveryStrategy,
-};
-pub use error_utils::{
-    ContextResult, OptionErrorExt, SortErrorExt, arity_mismatch, error_chain, parse_error,
-    sort_mismatch, suggest_fixes, type_error, undefined_symbol, validate_arity,
-    validate_arity_range, validate_max_arity, validate_min_arity,
-};
-pub use literal::{Lit, Var};
 pub use simplification::{AggressiveSimplifier, SimplificationConfig};
 pub use sort::{DataTypeConstructor, Sort, SortId, SortKind};
-pub use unsat_core::{UnsatCore, UnsatCoreBuilder, UnsatCoreStrategy};
 
 // Rewrite exports
 pub use rewrite::{
@@ -386,36 +379,15 @@ pub use rewrite::{
     RewriteStats, RewriteStrategy, Rewriter, StringRewriter,
 };
 
-// Trait exports
-pub use traits::{
-    CachedRewriter as CachedRewriterTrait, ConditionalRewriter, FixpointRewriter, Goal,
-    GoalMetadata, IterativeTactic, LazyPropagator, ModelBasedPropagator, OptimizingTheory,
-    PropagationPriority, PropagationResult as TraitPropagationResult, Propagator,
-    PropagatorManager, PropagatorStatus, QuantifiedTheory, RewriteConfig as TraitRewriteConfig,
-    RewriteResult as TraitRewriteResult, RewriteStats as TraitRewriteStats,
-    Rewriter as RewriterTrait, SequentialRewriter as SequentialRewriterTrait, Tactic,
-    TacticCombinator, TacticConfig, TacticResult, TacticStats, Theory, TheoryCheckResult,
-    TheoryConflict, TheoryModel, TheoryPropagationResult, WatchedPropagator,
-};
-
 // ======== std-only exports ========
-#[cfg(feature = "std")]
-pub use diagnostics::{Diagnostic, DiagnosticEmitter, Fix, RelatedDiagnostic, Severity};
 #[cfg(feature = "profiling")]
 pub use profiling::{
     ProfilingCategory, ProfilingCategorySnapshot, ProfilingSnapshot, ProfilingStats, ScopedTimer,
 };
 #[cfg(feature = "std")]
-pub use resource::{LimitStatus, ResourceManager};
-#[cfg(feature = "std")]
 pub use statistics::{Statistics, Timer};
 
 // Allocator exports
-#[cfg(feature = "std")]
-pub use alloc::{
-    Arena, ArenaConfig, ArenaError, ArenaHandle, ObjectPool, PoolConfig, PoolGuard, PoolStats,
-    Region, RegionAllocator, RegionRef, RegionSlice, SharedObjectPool, SharedPoolGuard,
-};
 
 // Model exports
 #[cfg(feature = "std")]

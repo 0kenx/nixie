@@ -560,7 +560,7 @@ impl Context {
     /// driver (`context::recfun`) runs each of its fuel rounds through
     /// exactly these gates.  A driver that called `solver.check` directly
     /// would silently lose them for any script using `define-fun-rec`.
-    /// (Split introduced by the upstream-v0.3.3 recfun port.)
+    /// (Split introduced by the upstream recfun port.)
     pub(super) fn check_sat_core(&mut self) -> SolverResult {
         // The five rounding modes must be pairwise distinct for any solve
         // that mentions one; see `context::rounding_mode` for why this is

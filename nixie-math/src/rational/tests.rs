@@ -551,3 +551,58 @@ fn test_binomial() {
     // Edge cases
     assert_eq!(binomial(5, 6), BigInt::from(0)); // k > n
 }
+
+#[test]
+fn smt_div_mod_are_euclidean_on_every_sign_combination() {
+    // The SMT-LIB defining axioms: m = n*q + r and 0 <= r < |n|.
+    for m in [-9i64, -8, -7, -3, -1, 0, 1, 3, 7, 8, 9] {
+        for n in [-4i64, -3, -1, 1, 2, 3, 4] {
+            let (mb, nb) = (BigInt::from(m), BigInt::from(n));
+            let q = div_euclid(&mb, &nb);
+            let r = mod_euclid(&mb, &nb);
+            assert_eq!(&nb * &q + &r, mb, "m = n*q + r for ({m}, {n})");
+            assert!(
+                r >= BigInt::from(0) && r < nb.abs(),
+                "0 <= r < |n| for ({m}, {n}): r = {r}"
+            );
+            assert_eq!(checked_div_euclid(&mb, &nb), Some(q));
+            assert_eq!(checked_mod_euclid(&mb, &nb), Some(r));
+        }
+    }
+    // The SMT-LIB reference answers.
+    assert_eq!(
+        div_euclid(&BigInt::from(-7), &BigInt::from(2)),
+        BigInt::from(-4)
+    );
+    assert_eq!(
+        div_euclid(&BigInt::from(7), &BigInt::from(-2)),
+        BigInt::from(-3)
+    );
+    assert_eq!(
+        div_euclid(&BigInt::from(-7), &BigInt::from(-2)),
+        BigInt::from(4)
+    );
+    assert_eq!(
+        mod_euclid(&BigInt::from(-7), &BigInt::from(2)),
+        BigInt::from(1)
+    );
+    assert_eq!(
+        mod_euclid(&BigInt::from(7), &BigInt::from(-2)),
+        BigInt::from(1)
+    );
+    assert_eq!(
+        mod_euclid(&BigInt::from(-7), &BigInt::from(-2)),
+        BigInt::from(1)
+    );
+    // Unbounded: no i64 overflow anywhere, unlike the i64 fast path.
+    let big = BigInt::from(2u32).pow(100);
+    assert_eq!(mod_euclid(&(&big + 1), &big), BigInt::from(1));
+}
+
+#[test]
+fn smt_div_mod_by_zero_are_declined_by_the_checked_forms() {
+    let (a, z) = (BigInt::from(7), BigInt::from(0));
+    assert_eq!(checked_div_euclid(&a, &z), None);
+    assert_eq!(checked_mod_euclid(&a, &z), None);
+    assert_eq!(checked_div_euclid(&z, &z), None);
+}

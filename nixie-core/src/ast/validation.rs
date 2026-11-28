@@ -9,7 +9,7 @@ use crate::error::{NixieError, Result};
 use crate::prelude::*;
 use num_bigint::{BigInt, BigUint};
 use num_rational::BigRational;
-use num_traits::{CheckedEuclid, One, ToPrimitive, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 
 /// Work item of the iterative model evaluator.
 enum EvalFrame {
@@ -1083,7 +1083,7 @@ fn neg_value(val: &ModelValue) -> Option<ModelValue> {
 fn div_values(lhs: &ModelValue, rhs: &ModelValue) -> Option<ModelValue> {
     match (lhs, rhs) {
         (ModelValue::Int(a), ModelValue::Int(b)) if !b.is_zero() => {
-            a.checked_div_euclid(b).map(ModelValue::Int)
+            Some(ModelValue::Int(nixie_math::rational::div_euclid(a, b)))
         }
         (ModelValue::Real(a), ModelValue::Real(b)) if !b.is_zero() => Some(ModelValue::Real(a / b)),
         _ => None,
@@ -1093,7 +1093,7 @@ fn div_values(lhs: &ModelValue, rhs: &ModelValue) -> Option<ModelValue> {
 fn mod_values(lhs: &ModelValue, rhs: &ModelValue) -> Option<ModelValue> {
     match (lhs, rhs) {
         (ModelValue::Int(a), ModelValue::Int(b)) if !b.is_zero() => {
-            a.checked_rem_euclid(b).map(ModelValue::Int)
+            Some(ModelValue::Int(nixie_math::rational::mod_euclid(a, b)))
         }
         _ => None,
     }

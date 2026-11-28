@@ -450,7 +450,7 @@ fn fp_special_value_constants_are_recognized() {
 
 #[test]
 fn rounding_mode_sort_is_first_class_not_silently_uninterpreted() {
-    // Since the upstream-v0.3.3 port, `(declare-const m RoundingMode)` is
+    // Since the upstream port, `(declare-const m RoundingMode)` is
     // SUPPORTED: it builds a real constant at the reserved five-element sort
     // (closure + distinctness axioms are asserted by the solver). The old
     // honest-rejection test pinned the previous state; this pins the new one

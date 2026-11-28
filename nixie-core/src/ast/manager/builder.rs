@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::sort::{SortId, SortKind};
 use num_bigint::BigInt;
 use num_rational::{BigRational, Rational64};
-use num_traits::{Euclid, One, Signed, ToPrimitive, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 // ========  ========
 // Constant folding at construction time (Z3's `arith_rewriter` policy).
 //
@@ -800,7 +800,7 @@ impl TermManager {
             // Euclidean division: the unique `q` with `m = n·q + r`,
             // `0 ≤ r < |n|` – exactly the defining axiom pair `arith_axioms`
             // asserts for `(div m n)`.
-            return self.mk_int(a.div_euclid(&b));
+            return self.mk_int(nixie_math::rational::div_euclid(&a, &b));
         }
         // Identity folds for a CONSTANT divisor of ±1 over a symbolic
         // dividend (Z3's `arith_rewriter` folds these too):
@@ -975,7 +975,7 @@ impl TermManager {
         {
             // Euclidean remainder: `0 ≤ r < |n|` by construction, matching
             // the `mod` defining axioms.
-            return self.mk_int(a.rem_euclid(&b));
+            return self.mk_int(nixie_math::rational::mod_euclid(&a, &b));
         }
         // `rem_euclid(t, ±1) = 0` for every `t` (`0 ≤ 0 < 1`): fold the
         // term away instead of feeding the mod axioms an identity.

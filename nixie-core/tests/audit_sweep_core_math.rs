@@ -406,26 +406,6 @@ fn model_completion_assigns_int_default_to_int_variable() {
 }
 
 // ========  ========
-// nixie-core/src/unsat_core.rs – real deletion-based minimize_with
-// ========  ========
-
-#[test]
-fn unsat_core_minimize_with_drops_unneeded_assertions() {
-    use nixie_core::ast::NamedAssertion;
-    use nixie_core::{TermId, UnsatCore};
-
-    // Simulate 3 "assertions" (by TermId); only term 2 is "needed" to stay
-    // unsat according to the mock oracle below.
-    let mk = |id: u32| NamedAssertion {
-        term: TermId::from(id),
-        name: None,
-    };
-    let mut core = UnsatCore::new(vec![mk(1), mk(2), mk(3)]);
-
-    core.minimize_with(|remaining| remaining.iter().any(|t| *t == TermId::from(2)));
-
-    assert_eq!(core.term_ids(), vec![TermId::from(2)]);
-}
 
 // ========  ========
 // nixie-core/src/smtlib/printer/model.rs – valid function-interpretation output

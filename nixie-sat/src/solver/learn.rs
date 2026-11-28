@@ -3318,8 +3318,7 @@ impl Solver {
         // (draining any still-pending level-0 literals *at the probe level*)
         // and backtracked, discarding the consequences.  Rewind so the next
         // `propagate()` re-derives the lost level-0 implications – the same
-        // hanging-unit repair as `vivify_clauses`. (Ported from upstream
-        // v0.3.3.)
+        // hanging-unit repair as `vivify_clauses`.
         self.trail.reset_propagation_head();
         forced
     }

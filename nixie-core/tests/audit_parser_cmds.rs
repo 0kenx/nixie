@@ -38,8 +38,7 @@ use nixie_core::smtlib::{Command, parse_script};
 fn define_fun_rec_parses_to_a_definition_not_a_dropped_command() {
     // Historically this script parsed as 4 commands with the definition
     // *dropped*, so `f` was an unconstrained UF at its use site. It must now
-    // yield a real `DefineFunsRec` carrying `f`'s body. (Ported from upstream
-    // v0.3.3.)
+    // yield a real `DefineFunsRec` carrying `f`'s body.
     let mut manager = TermManager::new();
     let script = r#"
         (declare-const x Int)

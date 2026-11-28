@@ -1,6 +1,6 @@
 //! Soundness guards for the `push / check-sat (sat) / pop / assert / check-sat`
 //! incremental leak – a **pre-existing base-solver bug found during the
-//! upstream-v0.3.3 port** and fixed by journalling the clause-dedup memos on
+//! upstream port** and fixed by journalling the clause-dedup memos on
 //! the undo trail (`TrailOp::NumericEqSplitPairAdded`,
 //! `TrailOp::ArithConstAxiomPairAdded`).
 //!

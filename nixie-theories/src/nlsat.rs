@@ -2935,8 +2935,8 @@ pub fn dispatch_nra_constraints(
 
     match translator.nlsat.solve() {
         SolverResult::Sat if sat_is_trustworthy => {
-            // Exactly one of the two witness channels, never both (upstream
-            // v0.3.3): the algebraic one applies only when some variable's
+            // Exactly one of the two witness channels, never both (upstream's
+            // rule): the algebraic one applies only when some variable's
             // value is irrational, and then it carries the whole model.
             let algebraic = algebraic_witness_from_real_translator(&translator);
             Some(if algebraic.is_empty() {

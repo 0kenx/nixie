@@ -58,7 +58,7 @@ use crate::prelude::*;
 use crate::sort::Sort;
 use num_bigint::BigInt;
 use num_rational::Rational64;
-use num_traits::{CheckedAdd, CheckedDiv, CheckedMul, One, Signed, Zero};
+use num_traits::{CheckedAdd, CheckedDiv, CheckedMul, One, Zero};
 use smallvec::SmallVec;
 
 /// Collapse all fully-ground arithmetic/Boolean subterms of `term` to
@@ -116,32 +116,6 @@ pub fn fold_ground(term: TermId, manager: &mut TermManager) -> TermId {
     } else {
         manager.substitute(term, &pairs)
     }
-}
-
-/// SMT-LIB Euclidean division on `BigInt`: quotient/remainder with the
-/// remainder in `[0, |b|)` (implemented on inherent ops – the
-/// `num-integer` trait is not uniformly in scope for `BigInt` here).
-fn big_div_euclid(a: &BigInt, b: &BigInt) -> BigInt {
-    let mut q = a / b;
-    let mut r = a - &q * b;
-    if r.sign() == num_bigint::Sign::Minus {
-        if b.sign() == num_bigint::Sign::Plus {
-            q -= 1;
-        } else {
-            q += 1;
-        }
-        r += b.abs();
-    }
-    let _ = &mut r;
-    q
-}
-
-fn big_rem_euclid(a: &BigInt, b: &BigInt) -> BigInt {
-    let mut r = a - &(a / b) * b;
-    if r.sign() == num_bigint::Sign::Minus {
-        r += b.abs();
-    }
-    r
 }
 
 fn int_val(kid: TermId, manager: &TermManager) -> Option<BigInt> {
@@ -454,7 +428,7 @@ fn fold_node(
                 if b.is_zero() {
                     return None; // partial: leave for the theory to blame
                 }
-                Some(manager.mk_int(big_div_euclid(a, b)))
+                Some(manager.mk_int(nixie_math::rational::div_euclid(a, b)))
             } else {
                 let a = as_rat(kids[0], manager)?;
                 let b = as_rat(kids[1], manager)?;
@@ -471,7 +445,7 @@ fn fold_node(
             if b.is_zero() {
                 return None;
             }
-            Some(manager.mk_int(big_rem_euclid(a, b)))
+            Some(manager.mk_int(nixie_math::rational::mod_euclid(a, b)))
         }
         TermKind::Lt(_, _) | TermKind::Le(_, _) | TermKind::Gt(_, _) | TermKind::Ge(_, _)
             if kids.len() == 2 =>

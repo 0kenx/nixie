@@ -5,25 +5,20 @@
 //! - Error types and variants
 //! - Result handling
 //! - Parse errors
-//! - Diagnostic messages
+//! - Source locations
+//! - Statistics for debugging
 //!
 //! ## Error Handling Philosophy
 //! - Errors are values (Result<T, E>)
 //! - Rich context for debugging
-//! - Graceful degradation via recovery
 //!
 //! ## See Also
 //! - [`NixieError`](nixie_core::error::NixieError) for error types
-//! - [`Diagnostic`](nixie_core::diagnostics::Diagnostic)
 
 use nixie_core::ast::TermManager;
-use nixie_core::config::ResourceLimits;
-use nixie_core::diagnostics::Diagnostic;
 use nixie_core::error::{NixieError, Result, SourceLocation, SourceSpan};
-use nixie_core::resource::{LimitStatus, ResourceManager};
 use nixie_core::smtlib::parse_script;
 use nixie_core::statistics::Statistics;
-use std::time::Duration;
 
 fn main() {
     println!("=== Nixie Core: Error Handling ===\n");
@@ -83,57 +78,8 @@ fn main() {
         Err(e) => println!("10 / 0 = Error: {}", e),
     }
 
-    // ======== Example 4: Diagnostic System ========
-    println!("\n--- Example 4: Diagnostic System ---");
-
-    // Error diagnostic using builder pattern
-    let error_diag = Diagnostic::error("Variable 'x' is not declared")
-        .with_note("Make sure to declare variables before use");
-
-    // Warning diagnostic
-    let warning_diag = Diagnostic::warning("Unused variable 'y'");
-
-    // Info diagnostic
-    let info_diag = Diagnostic::info("Using QF_LIA logic");
-
-    println!("Diagnostic examples:");
-    println!("  [{:?}] {}", error_diag.severity, error_diag.message);
-    for note in &error_diag.notes {
-        println!("    note: {}", note);
-    }
-    println!("  [{:?}] {}", warning_diag.severity, warning_diag.message);
-    println!("  [{:?}] {}", info_diag.severity, info_diag.message);
-
-    // ======== Example 5: Resource Limit Handling ========
-    println!("\n--- Example 5: Resource Limit Handling ---");
-
-    let limits = ResourceLimits {
-        time_limit: Some(Duration::from_millis(100)),
-        decision_limit: Some(1000),
-        conflict_limit: Some(500),
-        memory_limit: Some(100 * 1024 * 1024), // 100 MB
-    };
-
-    let resources = ResourceManager::new(limits);
-    let stats = Statistics::new();
-
-    println!("Resource limits configured:");
-    println!("  Time: 100 ms");
-    println!("  Decisions: 1000");
-    println!("  Conflicts: 500");
-    println!("  Memory: 100 MB");
-
-    let status = resources.check_limits(&stats);
-    match status {
-        LimitStatus::Ok => println!("\nStatus: Within limits"),
-        LimitStatus::TimeExceeded => println!("\nStatus: Time limit exceeded"),
-        LimitStatus::DecisionExceeded => println!("\nStatus: Decision limit exceeded"),
-        LimitStatus::ConflictExceeded => println!("\nStatus: Conflict limit exceeded"),
-        LimitStatus::MemoryExceeded => println!("\nStatus: Memory limit exceeded"),
-    }
-
-    // ======== Example 6: Error Propagation ========
-    println!("\n--- Example 6: Error Propagation ---");
+    // ======== Example 4: Error Propagation ========
+    println!("\n--- Example 4: Error Propagation ---");
 
     fn inner_operation() -> Result<i32> {
         Err(NixieError::Internal("Inner failure".to_string()))
@@ -152,8 +98,8 @@ fn main() {
         }
     }
 
-    // ======== Example 7: Valid Parsing ========
-    println!("\n--- Example 7: Successful Parsing ---");
+    // ======== Example 5: Valid Parsing ========
+    println!("\n--- Example 5: Successful Parsing ---");
 
     let valid_input = r#"
         (set-logic QF_LIA)
@@ -175,8 +121,8 @@ fn main() {
         }
     }
 
-    // ======== Example 8: Custom Error Handling ========
-    println!("\n--- Example 8: Custom Error Handling ---");
+    // ======== Example 6: Custom Error Handling ========
+    println!("\n--- Example 6: Custom Error Handling ---");
 
     #[derive(Debug)]
     enum CustomError {
@@ -226,8 +172,8 @@ fn main() {
         Err(e) => println!("Error: {}", e),
     }
 
-    // ======== Example 9: Source Location ========
-    println!("\n--- Example 9: Source Location ---");
+    // ======== Example 7: Source Location ========
+    println!("\n--- Example 7: Source Location ---");
 
     let loc1 = SourceLocation::new(5, 12, 50);
     let loc2 = SourceLocation::new(5, 20, 58);
@@ -236,8 +182,8 @@ fn main() {
     println!("Source location: {}", loc1);
     println!("Source span: {}", span);
 
-    // ======== Example 10: Statistics Tracking ========
-    println!("\n--- Example 10: Statistics for Debugging ---");
+    // ======== Example 8: Statistics Tracking ========
+    println!("\n--- Example 8: Statistics for Debugging ---");
 
     let mut stats = Statistics::new();
 
@@ -263,8 +209,7 @@ fn main() {
     println!("\nKey Takeaways:");
     println!("  1. Use Result<T, E> for all fallible operations");
     println!("  2. NixieError provides specific error variants");
-    println!("  3. Diagnostics help users understand errors");
-    println!("  4. Resource limits prevent unbounded execution");
+    println!("  3. Statistics show where a search spends its work");
     println!("  5. Error propagation with ? operator is idiomatic");
     println!("  6. Custom errors implement std::error::Error trait");
 }

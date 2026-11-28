@@ -1064,8 +1064,7 @@ impl<'a> Parser<'a> {
                 // `Command::DefineFunsRec`, and the solver discharges the
                 // definitional axiom `forall x. f(x) = body` by fuel-bounded
                 // unfolding with sat-certificates (see
-                // `nixie_solver::context::recfun`). (Ported from upstream
-                // v0.3.3.)
+                // `nixie_solver::context::recfun`).
                 if cmd_name == "define-fun-rec" {
                     let decl = self.parse_define_fun_rec()?;
                     Command::DefineFunsRec(vec![decl])

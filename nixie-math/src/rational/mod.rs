@@ -9,7 +9,7 @@ use core::cmp::Ordering;
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
-use num_traits::{One, Signed, Zero};
+use num_traits::{Euclid, One, Signed, Zero};
 
 /// Compare two rationals and return their ordering.
 #[inline]
@@ -178,6 +178,52 @@ pub fn lcm_bigint(a: BigInt, b: BigInt) -> BigInt {
     }
     let g = gcd_bigint(a.clone(), b.clone());
     (a * b / g).abs()
+}
+
+/// SMT-LIB `div` on integers, `(div m n)`: Euclidean division.
+///
+/// The quotient `q` of the unique decomposition `m = n·q + r` with
+/// `0 ≤ r < |n|` – the pair of defining axioms the LIA theory asserts, and
+/// the semantics of [`Euclid::div_euclid`]. This is the one implementation
+/// the term builder (`nixie-core`), the ground folder and the model
+/// validator share, so a `div` that folds at assert time is the `div` a
+/// model is checked against.
+///
+/// # Panics
+///
+/// Only through the underlying arithmetic: `n` must be nonzero (SMT-LIB
+/// leaves `(div m 0)` uninterpreted – use [`checked_div_euclid`] to decline
+/// it). `q = m.div_euclid(n)` for every other `n`, including `n < 0`:
+/// `(div -7 2) = -4`, `(div 7 -2) = -3`, `(div -7 -2) = 4`.
+pub fn div_euclid(a: &BigInt, b: &BigInt) -> BigInt {
+    Euclid::div_euclid(a, b)
+}
+
+/// SMT-LIB `mod` on integers, `(mod m n)`: the Euclidean remainder, `0 ≤ r < |n|`
+/// with `m = n·div_euclid(m, n) + r`.
+///
+/// `(mod -7 2) = 1`, `(mod 7 -2) = 1`, `(mod -7 -2) = 1`: the remainder
+/// always lands in `[0, |n|)`, which is what distinguishes it from Rust's
+/// `%` (truncated: `-7 % 2 = -1`).
+///
+/// # Panics
+///
+/// Only through the underlying arithmetic: `n` must be nonzero (SMT-LIB
+/// leaves `(mod m 0)` uninterpreted – use [`checked_mod_euclid`]).
+pub fn mod_euclid(a: &BigInt, b: &BigInt) -> BigInt {
+    Euclid::rem_euclid(a, b)
+}
+
+/// [`div_euclid`] that declines the uninterpreted `(div m 0)` with `None`.
+#[must_use]
+pub fn checked_div_euclid(a: &BigInt, b: &BigInt) -> Option<BigInt> {
+    (!b.is_zero()).then(|| div_euclid(a, b))
+}
+
+/// [`mod_euclid`] that declines the uninterpreted `(mod m 0)` with `None`.
+#[must_use]
+pub fn checked_mod_euclid(a: &BigInt, b: &BigInt) -> Option<BigInt> {
+    (!b.is_zero()).then(|| mod_euclid(a, b))
 }
 
 /// Compute the power of a rational number with integer exponent.

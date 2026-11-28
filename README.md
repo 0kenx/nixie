@@ -53,7 +53,7 @@ test`, run locally before a landing.
 
 | Crate | Role |
 |---|---|
-| `nixie-core` | AST, sorts, SMT-LIB parser, tactics |
+| `nixie-core` | term language (AST, sorts, interner), SMT-LIB parser and printer, rewrite engine, tactics, e-matching, model construction, arithmetic quantifier elimination |
 | `nixie-math` | exact arithmetic, polynomials, algebraic numbers |
 | `nixie-sat` | CDCL SAT core |
 | `nixie-nlsat` | NLSAT / CAD solver |

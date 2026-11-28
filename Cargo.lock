@@ -1804,7 +1804,6 @@ version = "0.3.2"
 dependencies = [
  "bumpalo",
  "hashbrown 0.17.2",
- "indexmap",
  "lasso",
  "nixie-math",
  "nixie-time",
@@ -1812,7 +1811,6 @@ dependencies = [
  "num-integer",
  "num-rational",
  "num-traits",
- "parking_lot",
  "portable-atomic",
  "portable-atomic-util",
  "proptest",
@@ -1822,9 +1820,7 @@ dependencies = [
  "smallvec",
  "spin 0.9.9",
  "thiserror 2.0.21",
- "tracing",
  "wide",
- "winnow",
 ]
 
 [[package]]

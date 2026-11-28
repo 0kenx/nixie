@@ -229,7 +229,7 @@ impl Context {
         match name {
             "Bool" => return Ok(SortExprStep::Resolved(self.terms.sorts.bool_sort)),
             // The reserved `RoundingMode` sort (first-class since the
-            // upstream-v0.3.3 port) must resolve to the SAME SortId the
+            // upstream port) must resolve to the SAME SortId the
             // parser hands out, or a declared constant lands on a different
             // sort than the mode terms it is compared with.
             "RoundingMode" => {
