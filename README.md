@@ -5,13 +5,6 @@ C++ or Fortran dependency, no FFI, no linked solver. Around the CDCL(T)
 core sit a MaxSAT stack, a CHC/PDR model checker, a separation-logic API, a
 WebAssembly binding and a TLA+ front end.
 
-Nixie is a detached fork of [OxiZ](https://github.com/cool-japan/oxiz): it
-merges nothing and tracks upstream release by release as a capability
-migration; each port is recorded in
-[`agent/memory/studies/upstream-ports.md`](agent/memory/studies/upstream-ports.md),
-and the architectural decisions are made here
-([`spec/ADRs/`](spec/ADRs/README.md)).
-
 ## Build
 
 ```sh
