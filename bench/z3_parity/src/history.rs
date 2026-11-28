@@ -25,7 +25,7 @@ pub struct RatioSummary {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HistorySnapshot {
     pub schema_version: u32,             // always 1
-    pub nixie_version: String,            // env!("CARGO_PKG_VERSION")
+    pub nixie_version: String,           // env!("CARGO_PKG_VERSION")
     pub git_sha: String,                 // "git rev-parse --short HEAD" or "unknown"
     pub utc_date: String,                // "YYYY-MM-DD" from SystemTime or "unknown"
     pub host_z3_version: Option<String>, // "z3 --version" output or None

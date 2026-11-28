@@ -26,11 +26,11 @@ pub struct Params {
 pub struct Data {
     pub objects: usize,
     pub resources: usize,
-    /// allowed[i] = resources object i may occupy (non-empty, sorted).
+    /// allowed\[i\] = resources object i may occupy (non-empty, sorted).
     pub allowed: Vec<Vec<usize>>,
     /// SAT certificate: injection object -> resource.
     pub plant: Option<Vec<usize>>,
-    /// UNSAT certificate: (S, R') with union(allowed[S]) ⊆ R' and |R'| < |S|.
+    /// UNSAT certificate: (S, R') with union(allowed\[S\]) ⊆ R' and |R'| < |S|.
     pub hall: Option<(Vec<usize>, Vec<usize>)>,
 }
 

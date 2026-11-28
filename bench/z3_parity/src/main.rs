@@ -360,7 +360,10 @@ fn generate_report(results: &[ParityResult]) {
 }
 
 fn main() -> Result<()> {
-    println!("{}", "Nixie vs Z3 Parity Testing Suite".bright_cyan().bold());
+    println!(
+        "{}",
+        "Nixie vs Z3 Parity Testing Suite".bright_cyan().bold()
+    );
     println!("{}\n", "=".repeat(80).bright_cyan());
 
     let args: Vec<String> = std::env::args().collect();

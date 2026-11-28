@@ -128,7 +128,10 @@ pub fn summarize(outcomes: Vec<DiffCaseOutcome>) -> DiffSummary {
 /// mismatches, saving a reproducing `.smt2` script for each one under
 /// `std::env::temp_dir()`. Intended to be handed straight to `panic!`.
 pub fn format_mismatch_report(mismatches: &[DiffCaseOutcome]) -> String {
-    let mut msg = format!("{} Nixie/Z3 verdict mismatch(es) found:\n", mismatches.len());
+    let mut msg = format!(
+        "{} Nixie/Z3 verdict mismatch(es) found:\n",
+        mismatches.len()
+    );
     for m in mismatches {
         let repro = save_repro(m.logic, m.seed, &m.script)
             .map(|p| p.display().to_string())

@@ -32,11 +32,11 @@ pub struct Data {
     pub anf: Vec<bool>,
     pub anf2: Vec<bool>,
     pub w: usize,
-    /// P: output bit i takes input bit P[i].
+    /// P: output bit i takes input bit P\[i\].
     pub perm: Vec<usize>,
-    /// Q with P[Q[i]] = i for all i (round-trip identity).
+    /// Q with P\[Q\[i\]\] = i for all i (round-trip identity).
     pub q_ident: Vec<usize>,
-    /// Q with P[Q[i]] = transposition(swap)(i).
+    /// Q with P\[Q\[i\]\] = transposition(swap)(i).
     pub q_swap: Vec<usize>,
     pub swap: (usize, usize),
     pub witness_bv: u64,
@@ -249,7 +249,7 @@ fn anf_expr(anf: &[bool], vars: &[String]) -> String {
 }
 
 /// Nested concat of single-bit extracts implementing permutation `p`
-/// (output bit i = input bit p[i]) over the expression `x`.
+/// (output bit i = input bit p\[i\]) over the expression `x`.
 fn perm_net(p: &[usize], x: &str) -> String {
     let pieces: Vec<String> = p
         .iter()

@@ -71,10 +71,7 @@ fn test_history_snapshot_roundtrip() {
     assert_eq!(read_back["nixie_version"], "0.2.1");
     assert_eq!(read_back["entries"][0]["logic"], "QF_LIA");
     assert_eq!(read_back["entries"][0]["ratio"], 1.5_f64);
-    assert_eq!(
-        read_back["by_logic_summary"]["QF_LIA"]["count"],
-        1
-    );
+    assert_eq!(read_back["by_logic_summary"]["QF_LIA"]["count"], 1);
 }
 
 #[test]
@@ -83,7 +80,10 @@ fn test_export_creates_history_dir() {
     // the std::fs::create_dir_all call inside export_to_history).
     let dir = tempfile::TempDir::new().unwrap();
     let nested = dir.path().join("a").join("b").join("history");
-    assert!(!nested.exists(), "nested dir should not exist before creation");
+    assert!(
+        !nested.exists(),
+        "nested dir should not exist before creation"
+    );
     std::fs::create_dir_all(&nested).unwrap();
     assert!(nested.exists(), "create_dir_all should create nested dirs");
 }
@@ -99,8 +99,14 @@ fn test_history_entry_z3_ms_none_when_zero() {
         "z3_ms": null,
         "ratio": null
     });
-    assert!(entry["z3_ms"].is_null(), "z3_ms should be null when Z3 unavailable");
-    assert!(entry["ratio"].is_null(), "ratio should be null when z3_ms is null");
+    assert!(
+        entry["z3_ms"].is_null(),
+        "z3_ms should be null when Z3 unavailable"
+    );
+    assert!(
+        entry["ratio"].is_null(),
+        "ratio should be null when z3_ms is null"
+    );
 }
 
 #[test]
