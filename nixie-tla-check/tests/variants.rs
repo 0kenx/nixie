@@ -126,6 +126,50 @@ Inv == /\ VariantFilter("R", v) \subseteq {[x |-> 1], [x |-> 4]}
     );
 }
 
+/// Issue #20's `--paranoid` probe on a frame of one-tag variants. The
+/// universe of `v` (a `Set(MESSAGE)`) is built as one native set at the
+/// row's datatype; its candidates are one-tag `Variant` nodes, which used to
+/// be left at their own one-tag sorts there – "the frame for `v` may be
+/// missing members (containment could not be stated)", the refusal that
+/// kept `Bug1682.tla` (`messages`) and `Bug20190118.tla` (`msgs`) out of the
+/// probe. They are built at the element sort now, as the quantifier's own
+/// members always were, and the obligation is stated and discharged.
+#[test]
+fn the_paranoid_probe_states_a_universe_of_one_tag_variants() {
+    let src = r#"
+---- MODULE VA ----
+EXTENDS Naturals, Variants
+(*
+ @typeAlias: MESSAGE =
+      R({ x: Int })
+    | W({ x: Int, y: Int }) ;
+ *)
+dummy == TRUE
+MkR(x) == Variant("R", [x |-> x])
+MkW(x, y) == Variant("W", [x |-> x, y |-> y])
+VARIABLE
+    \* @type: Set(MESSAGE);
+    v
+Init == v = {MkR(1), MkW(2, 3)}
+Next == \/ \E x \in {4}: v' = v \cup {MkR(x)}
+        \/ v' = v
+Inv == \A m \in v: VariantTag(m) \in {"R", "W"}
+====
+"#;
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("root");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    bmc.set_paranoid(true);
+    assert_eq!(
+        bmc.check(1, &mut tm)
+            .expect("the frame is stated and contained"),
+        Outcome::NoViolationWithin(1)
+    );
+}
+
 /// A violation through the filter is found and **read back**: through the
 /// frame-backed set (the A3/A5 shape above) the trace decodes as variants
 /// and the violation reports. Pinned as the honest `Unknown` for the

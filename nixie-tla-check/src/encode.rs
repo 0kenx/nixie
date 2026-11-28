@@ -716,6 +716,53 @@ impl Encoder {
         out
     }
 
+    /// One universe element as a member value, at the container's element
+    /// sort when it has one.
+    ///
+    /// The variable's element sort is the merged row's datatype, which has
+    /// every tag the universe's elements carry. A one-tag `Variant` element
+    /// is built **at this sort**: left at its own, the universe would hold
+    /// members of several one-tag datatypes that the set's element sort
+    /// cannot hold – and the containment obligation's one native set
+    /// ([`Self::universe_set_at`]) could not be built at all (issue #20's
+    /// three unstatable universes: `Bug1682.tla`'s `messages` and
+    /// `Bug20190118.tla`'s `msgs`, whose keys are variant values). Without
+    /// an element sort (`None`) the element is read as it stands.
+    ///
+    /// # Errors
+    ///
+    /// The payload does not encode, or encodes at another sort than the
+    /// row's constructor for the tag takes – the element cannot be a member,
+    /// and the caller declines ([`Self::frame_members`]'s rule: never a
+    /// partial list).
+    fn member_value(
+        &mut self,
+        e: &KeraRef,
+        target: Option<SortId>,
+        tm: &mut TermManager,
+    ) -> Result<Rc<Value>> {
+        if let (Kera::Variant { tag, value }, Some(target)) = (e.as_ref(), target) {
+            let Some(payload_sort) = variant_payload_sort(target, tag, tm) else {
+                return Err(EncodeError::Unsupported(format!(
+                    "the variant row of sort {target:?} has no constructor for the tag `{tag}`"
+                )));
+            };
+            let payload = self.value(value, tm)?;
+            let reified = self.reify(&payload, tm)?;
+            if self.sort_of(reified, tm)? != payload_sort {
+                return Err(EncodeError::Unsupported(format!(
+                    "a variant `{tag}` whose payload encodes at another sort than its row's"
+                )));
+            }
+            return Ok(Rc::new(Value::Scalar(tm.mk_dt_constructor(
+                &format!("@v_{tag}"),
+                [reified],
+                target,
+            ))));
+        }
+        self.value(e, tm)
+    }
+
     /// The arena cell of a framed set-valued variable at one step: the
     /// universe's elements, encoded at that step, each guarded by
     /// membership in the real variable term.
@@ -754,37 +801,12 @@ impl Encoder {
         });
         for (e, at) in &readings {
             self.step = *at;
-            let v = match (e.as_ref(), elem_sort) {
-                (Kera::Variant { tag, value }, Some(target)) => {
-                    let Ok(payload) = self.value(value, tm) else {
-                        ok = false;
-                        break;
-                    };
-                    let Some(payload_sort) = variant_payload_sort(target, tag, tm) else {
-                        ok = false;
-                        break;
-                    };
-                    let Ok(reified) = self.reify(&payload, tm) else {
-                        ok = false;
-                        break;
-                    };
-                    if self.sort_of(reified, tm).ok() != Some(payload_sort) {
-                        ok = false;
-                        break;
-                    }
-                    Rc::new(Value::Scalar(tm.mk_dt_constructor(
-                        &format!("@v_{tag}"),
-                        [reified],
-                        target,
-                    )))
+            let v = match self.member_value(e, elem_sort, tm) {
+                Ok(v) => v,
+                Err(_) => {
+                    ok = false;
+                    break;
                 }
-                _ => match self.value(e, tm) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        ok = false;
-                        break;
-                    }
-                },
             };
             let present = match &*v {
                 Value::Scalar(e_term) => tm.mk_set_member(*e_term, var_term),
@@ -827,15 +849,55 @@ impl Encoder {
         } else {
             self.frames.universe.get(name)?.clone()
         };
+        // `NIXIE_TLA_DEBUG_DROPS=1` names the element and stage that kept the
+        // obligation from being stated (issue #20's three unstatable
+        // universes were found this way): `None` alone is a refusal with
+        // nothing to chase.
+        let debug = std::env::var_os("NIXIE_TLA_DEBUG_DROPS").is_some();
+        // The containing term is the set variable for a set frame and the
+        // **domain** variable for a function frame – the array is not a
+        // set and has no element sort. Read first: the element sort decides
+        // which candidates are members at all.
+        let holder = if fun {
+            self.domain_at(name, step)
+        } else {
+            self.var_at(name, step)
+        };
+        let Some(holder) = holder else {
+            if debug {
+                eprintln!(
+                    "[frame] `{name}` at step {step}: {} has no term at this step",
+                    if fun { "its domain" } else { "the variable" }
+                );
+            }
+            return None;
+        };
+        let elem = match self.element_sort_of(holder, tm) {
+            Ok(sort) => sort,
+            Err(err) => {
+                if debug {
+                    eprintln!(
+                        "[frame] `{name}` at step {step}: its element sort does not encode: {err}"
+                    );
+                }
+                return None;
+            }
+        };
         let saved = std::mem::replace(&mut self.step, step);
         let readings = self.readings(&universe, step);
         let mut members = Vec::with_capacity(readings.len());
         let mut ok = true;
         for (e, at) in &readings {
             self.step = *at;
-            let v = match self.value(e, tm) {
+            let v = match self.member_value(e, Some(elem), tm) {
                 Ok(v) => v,
-                Err(_) => {
+                Err(err) => {
+                    if debug {
+                        eprintln!(
+                            "[frame] `{name}` at step {step}: the element {e:?} (read at step \
+                             {at}) is no member at the element sort {elem:?}: {err}"
+                        );
+                    }
                     ok = false;
                     break;
                 }
@@ -846,13 +908,37 @@ impl Encoder {
                     let v = Rc::new(structural.clone());
                     match self.reify(&v, tm) {
                         Ok(r) => r,
-                        Err(_) => {
+                        Err(err) => {
+                            if debug {
+                                eprintln!(
+                                    "[frame] `{name}` at step {step}: the element {e:?} (read at \
+                                     step {at}) is the structural value {structural:?}, which \
+                                     does not reify: {err}"
+                                );
+                            }
                             ok = false;
                             break;
                         }
                     }
                 }
             };
+            // A member at another sort than the element's is not a member of
+            // this set, and the obligation could not be stated with it
+            // (`native_set_of` would refuse the whole set): declined, never
+            // left out – a candidate the analysis named might be the one
+            // member that escapes.
+            let sort = tm.get(scalar).map(|d| d.sort);
+            if sort != Some(elem) {
+                if debug {
+                    eprintln!(
+                        "[frame] `{name}` at step {step}: the candidate {e:?} (read at step {at}) \
+                         encodes at sort {sort:?}, not the element sort {elem:?}; the \
+                         obligation cannot be stated"
+                    );
+                }
+                ok = false;
+                break;
+            }
             members.push(Member {
                 value: Rc::new(Value::Scalar(scalar)),
                 present: tm.mk_bool(true),
@@ -860,18 +946,28 @@ impl Encoder {
         }
         self.step = saved;
         if !ok || members.is_empty() {
+            if debug && members.is_empty() {
+                eprintln!(
+                    "[frame] `{name}` at step {step}: the universe has {} reading(s) and no \
+                     member at its element sort",
+                    readings.len()
+                );
+            }
             return None;
         }
-        // The containing term is the set variable for a set frame and the
-        // **domain** variable for a function frame – the array is not a
-        // set and has no element sort.
-        let holder = if fun {
-            self.domain_at(name, step)?
-        } else {
-            self.var_at(name, step)?
-        };
-        let elem = self.element_sort_of(holder, tm).ok()?;
-        self.native_set_of(&members, elem, tm).ok()
+        match self.native_set_of(&members, elem, tm) {
+            Ok(t) => Some(t),
+            Err(err) => {
+                if debug {
+                    eprintln!(
+                        "[frame] `{name}` at step {step}: the universe of {} member(s) does not \
+                         encode as one native set: {err}",
+                        members.len()
+                    );
+                }
+                None
+            }
+        }
     }
 
     /// The arena cell of a function-sorted state variable's domain at one
