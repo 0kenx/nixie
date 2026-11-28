@@ -1,11 +1,16 @@
 [package]
 name = "nixie-z3-parity"
 version = "0.3.2"
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 publish = false
-
-[workspace]
-# This is a standalone crate, not part of the main workspace
+# A workspace member (issue #67): every bench crate is, so that all of them
+# resolve against the one committed Cargo.lock and build the same library
+# crates the solver's tests do. `cargo build --release` run from this
+# directory still selects this package alone.
 
 [features]
 bcp-regions = ["dep:nixie-sat", "nixie-sat/bcp-regions"]

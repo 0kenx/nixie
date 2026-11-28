@@ -23,15 +23,20 @@ members = [
     "nixie-nostd-smoke",
     "bench/regression",
     "bench/profile",
+    "bench/z3_parity",
+    "bench/obligation",
 ]
 
+# What a bare `cargo build` pays for: the library crates, the meta-crate
+# and the `nixie` binary. Everything else is built on request (`-p`), so a
+# plain build compiles neither the wasm cdylib (`nixie-wasm`, whose host
+# artifact is a shared library nobody loads: `just wasm`), nor the TLA+
+# front end (`nixie-tla-*`, a separate product: `cargo build -p nixie-tla`),
+# nor the benchmark and competition binaries (issue #67).
 default-members = [
     "nixie",
     "nixie-core",
     "nixie-time",
-    "nixie-tla-syntax",
-    "nixie-tla",
-    "nixie-tla-check",
     "nixie-math",
     "nixie-sat",
     "nixie-nlsat",
@@ -40,13 +45,8 @@ default-members = [
     "nixie-opt",
     "nixie-spacer",
     "nixie-proof",
-    "nixie-wasm",
-    "nixie-cli",
-    "nixie-smtcomp",
     "nixie-ml",
-    "nixie-nostd-smoke",
-    "bench/regression",
-    "bench/profile",
+    "nixie-cli",
 ]
 
 [workspace.package]

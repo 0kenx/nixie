@@ -28,6 +28,19 @@ just verify                                   # build, clippy, fmt, docs, and th
                                               # wasm32-unknown-unknown (both profiles)
 ```
 
+A bare `cargo build` builds the library crates and the `nixie` binary; the
+rest is built on request:
+
+```sh
+cargo build --release -p nixie-tla-check       # the TLA+ front end: target/release/nixie-tla
+just wasm                                     # the wasm32 cdylib (nixie-wasm, via wasm-pack)
+cargo build -p bench-regression -p bench-profile   # the bench harnesses
+```
+
+`Cargo.lock` is committed: the workspace ships binaries and measures
+benchmark deltas, so a fresh clone resolves the dependency versions the
+tree was verified against (issue #67).
+
 Rust 1.88+, edition 2024.
 
 `just test` reads two gitignored corpora (SMT-LIB, SAT Competition) for

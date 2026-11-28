@@ -3,22 +3,12 @@
 **/*.rs.bk
 target
 
-# --- POLICY CHANGE: Cargo.lock is now ignored (was previously committed) ---
-# Previously this repository intentionally tracked the root Cargo.lock, on the
-# grounds that nixie-cli ships as a binary crate and reproducible binary builds
-# want a committed lockfile.
-# That policy has been reversed: Nixie is primarily consumed as a set of library
-# crates published to crates.io, where the lockfile is ignored by downstream
-# users anyway, and a tracked lockfile produces constant merge conflicts and
-# churn on every dependency bump (Latest crates policy).
-# CI and release builds should pin dependencies explicitly when reproducibility
-# is required, rather than relying on a committed lockfile.
-# Do NOT re-add Cargo.lock to version control.
-# Root-anchored on purpose: per-crate lockfiles (fuzz, bench/z3_parity) stay tracked.
-/Cargo.lock
+# Benchmark results are machine-specific measurements, not sources; the
+# harnesses write them next to their inputs.
 /bench/z3_parity/results.json
 /bench/smt_perf/results.json
 /bench/z3_parity/results.*.json
+
 
 # claude
 .claude/

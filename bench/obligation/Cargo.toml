@@ -1,12 +1,14 @@
 [package]
 name = "nixie-obligation"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 publish = false
-
-[workspace]
-# Standalone crate, like bench/z3_parity and fuzz/ – deliberately not a
-# member of the root workspace.
+# A workspace member (issue #67), like every other bench crate; only
+# `fuzz/` stays standalone, because cargo-fuzz needs a nightly toolchain.
 
 # Intentionally empty: std only. Same policy as bench/z3_parity's Rng –
 # zero dependency churn means a (family, seed, size) triple reproduces the
