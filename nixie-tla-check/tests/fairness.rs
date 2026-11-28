@@ -273,6 +273,43 @@ fn quantified_fairness_is_assumed_per_member() {
     assert_ne!(instances[0].bindings, instances[1].bindings);
 }
 
+/// The same per-process idiom with **integer** nodes – issue #50's
+/// reproducer. Each `(done@k, {self})` pair then mints an integer
+/// extensionality witness, and the arithmetic search used to commit the
+/// witnesses' equality and order atoms inconsistently one complete
+/// assignment at a time: `--length=2` was `Unknown` at a 2 000-conflict
+/// budget and `--length=3` did not finish in 120 s, where model values
+/// answered in seconds. The witnesses' pins and bounds are now propagated
+/// eagerly, and the three lengths answer like the model-value ones.
+#[test]
+fn quantified_fairness_with_integer_nodes_answers_at_every_length() {
+    // Length 3, the one the issue could not finish in 120 s (length 2 in a
+    // debug build, where the lasso queries are an order of magnitude
+    // slower and the test suite's budget is not).
+    let depth = if cfg!(debug_assertions) { 2 } else { 3 };
+    let (found, bmc) = lasso(
+        PER_PROCESS,
+        "CONSTANT Node = {1, 2}\nSPECIFICATION Spec\n",
+        "AllDone",
+        depth,
+    )
+    .expect("prepares");
+    assert_eq!(found, Outcome::NoViolationWithin(depth));
+    assert_eq!(bmc.fairness().len(), 2);
+    // Without the assumption the stuttering loop in the first state is the
+    // counterexample, as it is with model values (the bounded checker
+    // writes it as two states, the second the loop's).
+    assert_eq!(
+        outcome(
+            PER_PROCESS,
+            "CONSTANT Node = {1, 2}\nSPECIFICATION NoFair\n",
+            "AllDone",
+            1
+        ),
+        Outcome::Violation { step: 1 }
+    );
+}
+
 /// A domain with no statically known members gives no instances to assume:
 /// declined by name, never dropped.
 #[test]

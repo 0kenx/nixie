@@ -188,10 +188,25 @@ impl TheoryManager<'_> {
                         // Other equalities (EUF-mediated, or whose linear parse
                         // dropped an operand) are skipped – their bound's
                         // reason would be incomplete.
+                        // Issue #50: a pin of an extensionality witness
+                        // decides the witness's other atoms (and refutes a
+                        // bound it crosses) here, not one complete
+                        // assignment later.
                         if let Some(fv) = genuine_fixed_var(lhs, rhs, manager) {
                             self.theories
                                 .arith()
                                 .note_fixed_var(lhs, fv, parsed.reason_term);
+                            if let Some(result) = self.derive_witness_bound_propagations(lhs, var) {
+                                return result;
+                            }
+                        }
+                        if let Some(fv) = genuine_fixed_var(rhs, lhs, manager) {
+                            self.theories
+                                .arith()
+                                .note_fixed_var(rhs, fv, parsed.reason_term);
+                            if let Some(result) = self.derive_witness_bound_propagations(rhs, var) {
+                                return result;
+                            }
                         }
                         // Incremental DL conflict check for equalities (the
                         // pure path returned above; sparse engine, HEAD order).
@@ -563,6 +578,20 @@ impl TheoryManager<'_> {
                         DlPrimaryResult::Consistent => true,
                         DlPrimaryResult::NotApplicable => false,
                     };
+                    // Issue #50: a one-variable atom on an extensionality
+                    // witness just bounded it; the witness's other atoms are
+                    // decided (and a crossed bound refuted) here.
+                    if self.armed_for_element_witnesses() {
+                        let mut nonzero = parsed
+                            .terms
+                            .iter()
+                            .filter(|(_, c)| !num_traits::Zero::is_zero(c));
+                        if let (Some((term, _)), None) = (nonzero.next(), nonzero.next())
+                            && let Some(result) = self.derive_witness_bound_propagations(*term, var)
+                        {
+                            return result;
+                        }
+                    }
                     if !dl_exact {
                         // See the equality branch above: cheap crossed-bound
                         // probe here, full LP solve at `final_check`.  (The

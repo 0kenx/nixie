@@ -63,6 +63,8 @@ impl Scratch {
             true,
             false,
             &[],
+            // No set or bag terms: the issue-#50 propagations unarmed.
+            false,
         )
     }
 }

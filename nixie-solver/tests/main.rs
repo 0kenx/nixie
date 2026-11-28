@@ -230,6 +230,8 @@ mod scaled_row_canonicalization;
 mod scope_leak_hazard;
 #[path = "scope_rebase_adversarial.rs"]
 mod scope_rebase_adversarial;
+#[path = "set_element_witness_storm.rs"]
+mod set_element_witness_storm;
 #[path = "set_tuple_reconstruction.rs"]
 mod set_tuple_reconstruction;
 #[path = "shrink_tautology_regression.rs"]

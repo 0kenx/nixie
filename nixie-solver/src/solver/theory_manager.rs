@@ -177,6 +177,7 @@ pub(crate) enum BoundPropMode {
 }
 
 mod array_numeric_partition;
+mod pin_propagation;
 // The `impl TheoryManager` halves, split out so this file holds the struct
 // and its construction only (issue #64).
 mod combine;
@@ -195,6 +196,7 @@ mod derived_reasons;
 mod euf_propagate;
 mod registry;
 pub(crate) use derived_reasons::DerivedReasons;
+use pin_propagation::PinAtom;
 
 /// One entry of the theory manager's own deduplicated assignment trail.
 ///
@@ -537,6 +539,16 @@ pub(crate) struct TheoryManager<'a> {
     /// arrangement round has its own shape coverage prerequisites, so a
     /// channel widening must not silently enable it).
     bound_prop_armed: bool,
+    /// Issue #50: whether a problem carries set or bag terms, whose
+    /// extensionality witnesses are integer element variables with
+    /// equality-to-numeral and order atoms (the arithmetic search's
+    /// "final-check storm" shape); the fixed-variable propagations are
+    /// armed for them, as they are for QF_UFIDL's finite-domain variables.
+    set_element_propagation: bool,
+    /// The atoms a pin of `x` decides, by `x` – every `(= x c)` and every
+    /// one-variable order atom `coef·x ◦ k` – built on first use, for the
+    /// pin propagation of issue #50 ([`PinAtom`]).
+    pin_index: Option<FxHashMap<TermId, SmallVec<[PinAtom; 4]>>>,
     /// A large-`distinct` injective-map encoding is live (borrowed from the
     /// `Solver`).  Gates the co-located care-split proposals in
     /// [`Self::nelson_oppen_combine`]: without an injective encoding in the
@@ -832,6 +844,7 @@ impl<'a> TheoryManager<'a> {
         sparse_dl: bool,
         has_injective_distinct: bool,
         injective_specs: &'a [(TermId, Vec<TermId>)],
+        has_set_or_bag_terms: bool,
     ) -> Self {
         #[cfg(not(feature = "std"))]
         let _ = deadline;
@@ -872,6 +885,7 @@ impl<'a> TheoryManager<'a> {
             level_stack: vec![0],
             undecided_arith_atoms: None,
             atom_derive_ver: FxHashMap::default(),
+            pin_index: None,
             asserted_arith_eqs: FxHashSet::default(),
             asserted_arith_eq_trail: Vec::new(),
             asserted_arith_eq_marks: vec![0],
@@ -900,6 +914,12 @@ impl<'a> TheoryManager<'a> {
             bound_prop_armed: logic
                 .map(|l| matches!(l, "QF_UFIDL" | "UFIDL"))
                 .unwrap_or(false),
+            // A set or bag term means integer element witnesses with
+            // equality-to-numeral and order atoms (issue #50): the same
+            // finite-domain shape QF_UFIDL's variables have, and the same
+            // propagations apply.  Measured on the QF_LIA family the channel
+            // was net negative (see above); a set-free problem is untouched.
+            set_element_propagation: has_set_or_bag_terms,
             bv_pure: logic.map(|l| l == "QF_BV").unwrap_or(false),
             dl_pure: pure_dl,
             sparse_dl: sparse_dl || pure_dl,
@@ -1087,6 +1107,7 @@ impl TheoryCallback for TheoryManager<'_> {
         let is_positive = !lit.is_neg();
 
         if self.timed_out() || self.bv_embedded_budget_spent() {
+            eprintln!("[dbg50] resource exhausted (timeout/bv) at on_assignment");
             self.resource_exhausted = true;
             return TheoryCheckResult::Sat;
         }

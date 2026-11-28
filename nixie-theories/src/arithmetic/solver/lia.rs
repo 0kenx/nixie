@@ -50,6 +50,36 @@ impl ArithSolver {
         }
     }
 
+    /// Issue #50: the **propagation tracker's** bounds on `term`'s variable –
+    /// `(value, reason)` for the lower and the upper bound, each a direct
+    /// consequence of the single atom that recorded it (`record_prop_bound`,
+    /// [`ArithSolver::note_fixed_var`]), a strict bound keeping its
+    /// infinitesimal (`+δ`: `x > value`).
+    ///
+    /// The simplex's own bounds cannot serve: a one-variable atom `x ◖ c`
+    /// enters the tableau as a slack row `x − c ◖ 0`, and a row's
+    /// consequence for `x` is visible only after a pivot or a row-driven
+    /// tightening. So `(= k 2)` followed by `(not (> 1 k))` – a set witness
+    /// pinned, then ordered below its pin – was refuted at the final check,
+    /// one complete assignment later. The tracker is what the eager
+    /// propagation reads instead.
+    #[must_use]
+    pub fn prop_bounds_of(
+        &self,
+        term: TermId,
+    ) -> (
+        Option<(DeltaRational, TermId)>,
+        Option<(DeltaRational, TermId)>,
+    ) {
+        let Some(&var) = self.term_to_var.get(&term) else {
+            return (None, None);
+        };
+        (
+            self.prop_get_lower(var).map(|b| (b.value, b.reason)),
+            self.prop_get_upper(var).map(|b| (b.value, b.reason)),
+        )
+    }
+
     /// simplex variable or either side is unbounded (no finite range).
     ///
     /// This is the difference-bound derivation that the per-variable interval

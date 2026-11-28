@@ -1684,6 +1684,7 @@ impl Solver {
             sparse_dl,
             self.has_injective_distinct,
             &self.injective_distinct_specs,
+            self.has_set_or_bag_terms,
         );
 
         // MBQI loop for quantified formulas
@@ -1891,6 +1892,7 @@ impl Solver {
                                 sparse_dl,
                                 self.has_injective_distinct,
                                 &self.injective_distinct_specs,
+                                self.has_set_or_bag_terms,
                             );
                             continue;
                         }
@@ -2091,6 +2093,7 @@ impl Solver {
                             sparse_dl,
                             self.has_injective_distinct,
                             &self.injective_distinct_specs,
+                            self.has_set_or_bag_terms,
                         );
                         continue;
                     }
@@ -2143,6 +2146,7 @@ impl Solver {
                             sparse_dl,
                             self.has_injective_distinct,
                             &self.injective_distinct_specs,
+                            self.has_set_or_bag_terms,
                         );
                         continue;
                     }
@@ -2209,6 +2213,7 @@ impl Solver {
                                         sparse_dl,
                                         self.has_injective_distinct,
                                         &self.injective_distinct_specs,
+                                        self.has_set_or_bag_terms,
                                     );
                                     continue;
                                 }
@@ -2341,6 +2346,7 @@ impl Solver {
                                 sparse_dl,
                                 self.has_injective_distinct,
                                 &self.injective_distinct_specs,
+                                self.has_set_or_bag_terms,
                             );
                             continue;
                         }
@@ -2392,6 +2398,7 @@ impl Solver {
                                 sparse_dl,
                                 self.has_injective_distinct,
                                 &self.injective_distinct_specs,
+                                self.has_set_or_bag_terms,
                             );
                             continue;
                         }
@@ -2481,6 +2488,7 @@ impl Solver {
                                     sparse_dl,
                                     self.has_injective_distinct,
                                     &self.injective_distinct_specs,
+                                    self.has_set_or_bag_terms,
                                 );
                                 continue;
                             }
@@ -2545,6 +2553,7 @@ impl Solver {
                                 sparse_dl,
                                 self.has_injective_distinct,
                                 &self.injective_distinct_specs,
+                                self.has_set_or_bag_terms,
                             );
                             continue;
                         }
@@ -2604,6 +2613,7 @@ impl Solver {
                                         sparse_dl,
                                         self.has_injective_distinct,
                                         &self.injective_distinct_specs,
+                                        self.has_set_or_bag_terms,
                                     );
                                     continue;
                                 }
@@ -3230,6 +3240,7 @@ impl Solver {
                         sparse_dl,
                         self.has_injective_distinct,
                         &self.injective_distinct_specs,
+                        self.has_set_or_bag_terms,
                     );
                 }
             }
