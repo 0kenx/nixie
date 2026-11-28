@@ -360,103 +360,155 @@ Nixie is a next-generation **Satisfiability Modulo Theories (SMT) solver** writt
 
 ## 5. Extension Points
 
+Each recipe below is a doc-test in the crate it names (`cargo test --doc
+--workspace --all-features` runs them), so the signatures are the code's.
+
 ### Adding a New Theory
 
-To add a new theory solver:
+`nixie_theories::Theory` is the one trait in the workspace that describes a
+theory solver (`nixie-theories/src/theory.rs`):
 
-1. **Create Theory Solver** in `nixie-theories`
-   ```rust
-   pub struct MyTheorySolver {
-       // State for your theory
-   }
+```rust
+pub trait Theory: Send + Sync {
+    fn id(&self) -> TheoryId;
+    fn name(&self) -> &str;
+    fn can_handle(&self, term: TermId) -> bool;
+    fn assert_true(&mut self, term: TermId) -> Result<TheoryResult>;
+    fn assert_false(&mut self, term: TermId) -> Result<TheoryResult>;
+    fn check(&mut self) -> Result<TheoryResult>;
+    fn push(&mut self);
+    fn pop(&mut self);
+    fn reset(&mut self);
+    fn get_model(&self) -> Vec<(TermId, TermId)> { … }
+}
+```
 
-   impl TheorySolver for MyTheorySolver {
-       fn assert_constraint(&mut self, term: TermId, value: bool);
-       fn check(&mut self) -> TheoryResult;
-       fn propagate(&mut self) -> Vec<Propagation>;
-       fn explain_conflict(&self) -> Vec<TermId>;
-       fn push(&mut self);
-       fn pop(&mut self);
-   }
-   ```
+`TheoryResult` is `Sat`, `Unsat(Vec<TermId>)` (the terms that refute the
+assignment), `Propagate(Vec<(TermId, Vec<TermId>)>)` or `Unknown`. The ten
+theory solvers of `nixie-theories` implement it (arithmetic, bit-vectors,
+EUF, arrays, datatypes, floats, strings, sets, `nlsat`, quantifiers).
 
-2. **Register with Solver** in `nixie-solver`
-   - Add theory to `TheoryManager`
-   - Handle theory-specific term kinds in encoding
-   - Implement model extraction for theory sorts
+A theory that integrates through the trait alone is registered on the
+solver, and nothing in `nixie-solver/src/solver/theory_manager.rs` changes
+for it. `Solver::register_theory` makes it heard on every asserted term
+(`assert_true`/`assert_false`, for the terms it `can_handle`), scoped with
+the search (`push`/`pop`, and `reset` with `Solver::reset`), and checked at
+every final check (`check`, after the built-in theories' own): an `Unsat`
+becomes a conflict clause over the theory's terms through the path every
+theory's does; an `Unknown` makes the answer `unknown`, never a `sat` the
+theory did not give. The registry behind this is
+`theory_manager/registry.rs`; `theory_manager/registry_tests.rs` pins each
+of those behaviours.
 
-3. **Add Sort/Term Support** in `nixie-core`
-   - Define new `SortKind` variants if needed
-   - Define new `TermKind` variants for operations
-   - Update SMT-LIB2 parser
+```rust
+use nixie_core::ast::{TermId, TermManager};
+use nixie_solver::{Solver, SolverResult};
+use nixie_theories::{Theory, TheoryCheckResult, TheoryId};
 
-4. **Write Tests**
-   - Unit tests for theory solver
-   - Integration tests with full solver
-   - SMT-LIB2 benchmark tests
+struct AtomBudget { max: usize, shown: Vec<TermId>, marks: Vec<usize> }
+
+impl Theory for AtomBudget {
+    fn id(&self) -> TheoryId { TheoryId::Bool }
+    fn name(&self) -> &str { "atom-budget" }
+    fn can_handle(&self, _term: TermId) -> bool { true }
+    fn assert_true(&mut self, term: TermId) -> nixie_core::Result<TheoryCheckResult> {
+        self.shown.push(term);
+        Ok(TheoryCheckResult::Sat)
+    }
+    fn assert_false(&mut self, term: TermId) -> nixie_core::Result<TheoryCheckResult> {
+        self.shown.push(term);
+        Ok(TheoryCheckResult::Sat)
+    }
+    fn check(&mut self) -> nixie_core::Result<TheoryCheckResult> {
+        Ok(if self.shown.len() > self.max {
+            TheoryCheckResult::Unknown // never a `Sat` it cannot back
+        } else {
+            TheoryCheckResult::Sat
+        })
+    }
+    fn push(&mut self) { self.marks.push(self.shown.len()); }
+    fn pop(&mut self) {
+        if let Some(mark) = self.marks.pop() { self.shown.truncate(mark); }
+    }
+    fn reset(&mut self) { self.shown.clear(); self.marks.clear(); }
+}
+
+let mut solver = Solver::new();
+solver.register_theory(Box::new(AtomBudget { max: 0, shown: Vec::new(), marks: Vec::new() }));
+let mut manager = TermManager::new();
+let x = manager.mk_var("x", manager.sorts.int_sort);
+solver.assert(manager.mk_gt(x, manager.mk_int(0)), &mut manager);
+assert_eq!(solver.check(&mut manager), SolverResult::Unknown);
+```
+
+A theory that needs to *decide* its own sort – new `TermKind`s, a new sort,
+axioms, model construction – is a larger matter and follows the pattern of
+the existing ones: the sort and term kinds in `nixie-core` (`sort/`,
+`ast/term.rs`, the SMT-LIB parser under `smtlib/`), the solver behind
+`impl Theory` in `nixie-theories`, and its encoding into the SAT core and
+final-check pass in `nixie-solver/src/solver/` (`encode.rs`, the
+`check_*.rs` passes). The four theories `TheoryManager` is written against
+– EUF, arithmetic, bit-vectors, difference logic – are reached through the
+trait too (`TheoryRegistry`), by concrete type where the combination needs
+it.
 
 ### Adding a New Tactic
 
-To add a new preprocessing tactic:
+A tactic implements `nixie_core::tactic::Tactic` (`nixie-core/src/tactic/core/mod.rs`):
 
-1. **Implement Tactic Trait** in `nixie-core`
-   ```rust
-   pub struct MyTactic;
+```rust
+pub trait Tactic: Send + Sync {
+    fn name(&self) -> &str;
+    fn apply(&self, goal: &Goal) -> Result<TacticResult>;
+    fn description(&self) -> &str { "" }
+}
+```
 
-   impl Tactic for MyTactic {
-       fn apply(&self, goal: Goal) -> TacticResult {
-           // Transform the goal
-           // Return new subgoals or Solved/Failed
-       }
+`Goal` holds the assertions as `TermId`s; `TacticResult` is `Solved(SolveResult)`,
+`SubGoals(Vec<Goal>)`, `NotApplicable` or `Failed(String)`. The combinators
+`ThenTactic`, `OrElseTactic` and `RepeatTactic` compose tactics.
 
-       fn name(&self) -> &str { "my-tactic" }
-   }
-   ```
+```rust
+use nixie_core::ast::{TermId, TermManager};
+use nixie_core::error::Result;
+use nixie_core::tactic::{Goal, Tactic, TacticResult};
 
-2. **Register Tactic**
-   - Add to tactic registry
-   - Make available in SMT-LIB2 `(apply my-tactic)`
+struct DropFalse;
 
-3. **Combine with Other Tactics**
-   ```rust
-   // Use combinators
-   let pipeline = ThenTactic::new(
-       SimplifyTactic,
-       MyTactic,
-   );
+impl Tactic for DropFalse {
+    fn name(&self) -> &str { "drop-false" }
+    fn apply(&self, goal: &Goal) -> Result<TacticResult> {
+        if goal.assertions.is_empty() {
+            return Ok(TacticResult::NotApplicable);
+        }
+        Ok(TacticResult::SubGoals(vec![Goal::new(goal.assertions.clone())]))
+    }
+}
 
-   let fallback = OrElseTactic::new(
-       MyTactic,
-       PropagateValuesTactic,
-   );
-   ```
+let mut tm = TermManager::new();
+let p: TermId = tm.mk_var("p", tm.sorts.bool_sort);
+match DropFalse.apply(&Goal::new(vec![p])).expect("the tactic applies") {
+    TacticResult::SubGoals(subgoals) => assert_eq!(subgoals[0].assertions, vec![p]),
+    other => panic!("expected one sub-goal, got {other:?}"),
+}
+```
 
 ### Adding a New Proof Format
 
-To add a new proof export format:
+There is no `ProofFormatter` trait. A format is a variant of
+`nixie_proof::ProofFormat` (`nixie-proof/src/format.rs`), which carries the
+file extension and the display name, and the export is a free function per
+format: `nixie_proof::export_to_coq`, `export_to_lean3`, `export_to_isabelle`.
+A new format is a new variant and a new `export_to_*` function.
 
-1. **Define Format** in `nixie-proof`
-   ```rust
-   pub struct MyProofFormatter;
+```rust
+use nixie_proof::{Proof, ProofFormat, export_to_coq};
 
-   impl ProofFormatter for MyProofFormatter {
-       fn format_proof(&self, proof: &Proof) -> String {
-           // Convert proof DAG to your format
-       }
-
-       fn file_extension(&self) -> &str { "myproof" }
-   }
-   ```
-
-2. **Add Export Method**
-   - Add `to_my_format()` convenience method
-   - Register with proof output system
-
-3. **Implement Proof Rules**
-   - Map internal proof rules to format-specific rules
-   - Handle theory-specific proof steps
-
----
+let proof = Proof::new();
+let coq = export_to_coq(&proof);
+assert_eq!(ProofFormat::Coq.extension(), "v");
+assert!(coq.contains("Proof"));
+```
 
 ## 6. Configuration and Tuning
 

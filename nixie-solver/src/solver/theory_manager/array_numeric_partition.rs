@@ -14,7 +14,7 @@ impl TheoryManager<'_> {
             TermKind::RealConst(v) => {
                 Some(BigRational::new((*v.numer()).into(), (*v.denom()).into()))
             }
-            _ => self.arith.value_exact(term),
+            _ => self.theories.arith_ref().value_exact(term),
         }
     }
 
@@ -23,7 +23,12 @@ impl TheoryManager<'_> {
     /// numeric results, or induces new array equalities whose read consequences
     /// have not been refined. Compatible scalar partitions need no extra atoms.
     pub(super) fn check_array_numeric_partition(&mut self) {
-        let mut terms: Vec<_> = self.euf.app_argument_terms().into_iter().collect();
+        let mut terms: Vec<_> = self
+            .theories
+            .euf()
+            .app_argument_terms()
+            .into_iter()
+            .collect();
         terms.sort_unstable();
         let mut groups: FxHashMap<(BigRational, nixie_core::SortId), TermId> = FxHashMap::default();
         let mut pairs = Vec::new();
@@ -42,11 +47,13 @@ impl TheoryManager<'_> {
                 groups.insert((value, node.sort), term);
                 continue;
             };
-            let (Some(a), Some(b)) = (self.euf.term_to_node(first), self.euf.term_to_node(term))
-            else {
+            let (Some(a), Some(b)) = (
+                self.theories.euf().term_to_node(first),
+                self.theories.euf().term_to_node(term),
+            ) else {
                 continue;
             };
-            if !self.euf.are_equal_immutable(a, b) {
+            if !self.theories.euf().are_equal_immutable(a, b) {
                 pairs.push((first, term));
             }
         }
@@ -56,31 +63,35 @@ impl TheoryManager<'_> {
         // Before/after class comparison keeps array equality obligations out
         // of a scratch scope: the ordinary array refinement must see them.
         let array_classes: Vec<_> = self
-            .euf
+            .theories
+            .euf()
             .all_node_indices()
             .filter_map(|node| {
-                let term = self.euf.node_term(node)?;
+                let term = self.theories.euf().node_term(node)?;
                 let sort = self.manager.sorts.get(self.manager.get(term)?.sort)?;
                 if matches!(sort.kind, nixie_core::SortKind::Array { .. }) {
-                    Some((node, self.euf.find_immutable(node)))
+                    Some((node, self.theories.euf().find_immutable(node)))
                 } else {
                     None
                 }
             })
             .collect();
-        self.euf.push();
+        self.theories.euf().push();
         let mut needs_split = false;
         for &(a, b) in &pairs {
-            let (Some(na), Some(nb)) = (self.euf.term_to_node(a), self.euf.term_to_node(b)) else {
+            let (Some(na), Some(nb)) = (
+                self.theories.euf().term_to_node(a),
+                self.theories.euf().term_to_node(b),
+            ) else {
                 needs_split = true;
                 break;
             };
-            if self.euf.merge(na, nb, b).is_err() {
+            if self.theories.euf().merge(na, nb, b).is_err() {
                 needs_split = true;
                 break;
             }
         }
-        if self.euf.check_conflicts().is_some() {
+        if self.theories.euf().check_conflicts().is_some() {
             needs_split = true;
         }
         let mut array_witness = FxHashMap::default();
@@ -88,7 +99,7 @@ impl TheoryManager<'_> {
             if needs_split {
                 break;
             }
-            let class = self.euf.find_immutable(node);
+            let class = self.theories.euf().find_immutable(node);
             if let Some(old) = array_witness.insert(class, old_class)
                 && old != old_class
             {
@@ -96,25 +107,25 @@ impl TheoryManager<'_> {
             }
         }
         let mut numeric_witness: FxHashMap<u32, BigRational> = FxHashMap::default();
-        let nodes: Vec<_> = self.euf.all_node_indices().collect();
+        let nodes: Vec<_> = self.theories.euf().all_node_indices().collect();
         for node in nodes {
             if needs_split {
                 break;
             }
-            let Some(term) = self.euf.node_term(node) else {
+            let Some(term) = self.theories.euf().node_term(node) else {
                 continue;
             };
             let Some(value) = self.exact_interface_value(term) else {
                 continue;
             };
-            let class = self.euf.find_immutable(node);
+            let class = self.theories.euf().find_immutable(node);
             if let Some(old) = numeric_witness.insert(class, value.clone())
                 && old != value
             {
                 needs_split = true;
             }
         }
-        self.euf.pop();
+        self.theories.euf().pop();
         if needs_split {
             self.arrangement_splits.extend(pairs);
         }

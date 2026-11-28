@@ -69,11 +69,13 @@ impl TheoryManager<'_> {
     /// changed; see [`Self::drain_forced_eq_atoms`].
     pub(super) fn register_eq_atom_watches(&mut self) {
         for &(var, lhs, rhs, is_eq) in &self.euf_eq_atoms {
-            let (Some(nl), Some(nr)) = (self.euf.term_to_node(lhs), self.euf.term_to_node(rhs))
-            else {
+            let (Some(nl), Some(nr)) = (
+                self.theories.euf().term_to_node(lhs),
+                self.theories.euf().term_to_node(rhs),
+            ) else {
                 continue;
             };
-            self.euf.watch_eq_atom(nl, nr, var, is_eq);
+            self.theories.euf().watch_eq_atom(nl, nr, var, is_eq);
         }
     }
 
@@ -90,7 +92,7 @@ impl TheoryManager<'_> {
     /// queue overflow drop just delays the atom to the decision machinery –
     /// it never changes the verdict).
     pub(super) fn drain_forced_eq_atoms(&mut self) -> Option<Vec<(Lit, SmallVec<[Lit; 8]>)>> {
-        let forced = self.euf.drain_forced_eq_atoms();
+        let forced = self.theories.euf().drain_forced_eq_atoms();
         if forced.is_empty() {
             return None;
         }
@@ -113,9 +115,9 @@ impl TheoryManager<'_> {
         nr: u32,
         is_eq: bool,
     ) -> Option<(Lit, SmallVec<[Lit; 8]>)> {
-        let (sides_equal, reasons) = if self.euf.are_equal_immutable(nl, nr) {
+        let (sides_equal, reasons) = if self.theories.euf().are_equal_immutable(nl, nr) {
             (true, self.cheap_eq_reason(nl, nr)?)
-        } else if self.euf.are_proven_disequal(nl, nr) {
+        } else if self.theories.euf().are_proven_disequal(nl, nr) {
             // A value-apart pair needs its *reason*: the apartness of two
             // ground constants is tautological (empty justification, a
             // legitimate level-0 fact), but a class that acquired its value
@@ -126,9 +128,10 @@ impl TheoryManager<'_> {
             // level-0 unit, which a later `check` (or an intra-search
             // backtrack) then falsely refutes.
             let explained = self
-                .euf
+                .theories
+                .euf()
                 .try_explain_diseq(nl, nr)
-                .or_else(|| self.euf.try_explain_value_apart(nl, nr));
+                .or_else(|| self.theories.euf().try_explain_value_apart(nl, nr));
             (false, explained?)
         } else {
             return None;
@@ -147,19 +150,21 @@ impl TheoryManager<'_> {
         if a == b {
             return Some(Vec::new());
         }
-        if let (Some(fa), Some(fb)) = (self.euf.node_func(a), self.euf.node_func(b))
-            && fa == fb
+        if let (Some(fa), Some(fb)) = (
+            self.theories.euf().node_func(a),
+            self.theories.euf().node_func(b),
+        ) && fa == fb
             && let (Some(aa), Some(ab)) = (
-                self.euf.node_args(a).cloned(),
-                self.euf.node_args(b).cloned(),
+                self.theories.euf().node_args(a).cloned(),
+                self.theories.euf().node_args(b).cloned(),
             )
             && aa.len() == ab.len()
         {
             let mut reasons = Vec::new();
             let mut ok = true;
             for (&x, &y) in aa.iter().zip(ab.iter()) {
-                if self.euf.are_equal_immutable(x, y) {
-                    reasons.extend(self.euf.try_explain_eq(x, y)?);
+                if self.theories.euf().are_equal_immutable(x, y) {
+                    reasons.extend(self.theories.euf().try_explain_eq(x, y)?);
                 } else {
                     ok = false;
                     break;
@@ -169,7 +174,7 @@ impl TheoryManager<'_> {
                 return Some(reasons);
             }
         }
-        self.euf.try_explain_eq(a, b)
+        self.theories.euf().try_explain_eq(a, b)
     }
 
     fn terms_to_propagation_reason(&self, terms: &[TermId]) -> Option<SmallVec<[Lit; 8]>> {

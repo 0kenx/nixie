@@ -10,6 +10,23 @@ use crate::proof::Proof;
 use std::fmt;
 
 /// Supported proof formats for export.
+///
+/// There is no `ProofFormatter` trait: a format is one of these variants,
+/// its file extension and name come from [`ProofFormat::extension`] and
+/// [`ProofFormat::name`], and the export itself is a free function per
+/// format – [`crate::export_to_coq`], [`crate::export_to_lean3`],
+/// [`crate::export_to_isabelle`]. A new format is a new variant plus a new
+/// `export_to_*` function; `docs/ARCHITECTURE.md` §5 reproduces this
+/// example.
+///
+/// ```
+/// use nixie_proof::{Proof, ProofFormat, export_to_coq};
+///
+/// let proof = Proof::new();
+/// let coq = export_to_coq(&proof);
+/// assert_eq!(ProofFormat::Coq.extension(), "v");
+/// assert!(coq.contains("Proof"));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProofFormat {
     /// Coq proof assistant

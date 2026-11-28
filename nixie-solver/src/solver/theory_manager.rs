@@ -16,6 +16,7 @@ use super::theory_bv_encode::debug_verify_bv_circuits;
 use super::types::{
     ArithConstraintType, Constraint, ParsedArithConstraint, Polarity, Statistics, TheoryMode,
 };
+use registry::TheoryRegistry;
 
 /// Whether theory-conflict tracing is enabled (`NIXIE_TRACE_DECISIONS`, shared
 /// with the SAT-side decision/conflict tracer). Read once and cached. Used by
@@ -200,6 +201,7 @@ mod conflict_clause;
 mod debug_scan;
 mod derived_reasons;
 mod euf_propagate;
+mod registry;
 pub(crate) use derived_reasons::DerivedReasons;
 
 /// One entry of the theory manager's own deduplicated assignment trail.
@@ -396,13 +398,14 @@ struct InternFrame {
 pub(crate) struct TheoryManager<'a> {
     /// Reference to the term manager
     manager: &'a TermManager,
-    /// Reference to the EUF solver
-    euf: &'a mut EufSolver,
-    /// Reference to the arithmetic solver
-    arith: &'a mut ArithSolver,
-    /// Reference to the bitvector solver
-    bv: &'a mut BvSolver,
-    diff: &'a mut nixie_theories::DiffLogicSolver,
+    /// Every theory this manager drives, behind the one theory-solver trait
+    /// (`nixie_theories::Theory`; see [`registry`]). The four built-in slots
+    /// are the EUF, arithmetic, bit-vector and difference-logic solvers the
+    /// combination is written against, reachable by concrete type through
+    /// `self.theories.euf()` and kin; a theory registered through the trait
+    /// alone takes part in the scope push/pop, the reset and the generic
+    /// final check without any other line of this file changing.
+    theories: TheoryRegistry<'a>,
     /// Bitvector terms (for identifying BV variables)
     bv_terms: &'a FxHashSet<TermId>,
     /// Mapping from SAT variables to constraints
@@ -818,6 +821,7 @@ impl<'a> TheoryManager<'a> {
         arith: &'a mut ArithSolver,
         bv: &'a mut BvSolver,
         diff: &'a mut nixie_theories::DiffLogicSolver,
+        registered_theories: &'a mut Vec<Box<dyn nixie_theories::Theory>>,
         array_theory: &'a mut super::array_theory::ArrayTheory,
         bv_terms: &'a FxHashSet<TermId>,
         var_to_constraint: &'a FxHashMap<Var, Constraint>,
@@ -871,10 +875,7 @@ impl<'a> TheoryManager<'a> {
             colocated_split_proposed: FxHashSet::default(),
             colocated_split_pairs: Vec::new(),
             manager,
-            euf,
-            arith,
-            bv,
-            diff,
+            theories: TheoryRegistry::new(euf, arith, bv, diff, registered_theories),
             bv_terms,
             var_to_constraint,
             var_to_parsed_arith,
@@ -1207,27 +1208,29 @@ impl<'a> TheoryManager<'a> {
                 continue;
             };
             let (Some(ni), Some(nj)) = (
-                self.euf.term_to_node(store_idx),
-                self.euf.term_to_node(read_idx),
+                self.theories.euf().term_to_node(store_idx),
+                self.theories.euf().term_to_node(read_idx),
             ) else {
                 continue;
             };
-            if self.euf.are_equal_immutable(ni, nj) {
+            if self.theories.euf().are_equal_immutable(ni, nj) {
                 to_merge.push((select_term, store_val));
-            } else if self.euf.are_proven_disequal(ni, nj) {
+            } else if self.theories.euf().are_proven_disequal(ni, nj) {
                 to_merge.push((select_term, base_read));
             }
         }
         for (lhs, rhs) in to_merge {
-            let (Some(nl), Some(nr)) = (self.euf.term_to_node(lhs), self.euf.term_to_node(rhs))
-            else {
+            let (Some(nl), Some(nr)) = (
+                self.theories.euf().term_to_node(lhs),
+                self.theories.euf().term_to_node(rhs),
+            ) else {
                 continue;
             };
-            if self.euf.are_equal_immutable(nl, nr) {
+            if self.theories.euf().are_equal_immutable(nl, nr) {
                 continue;
             }
-            let _ = self.euf.merge(nl, nr, lhs);
-            if let Some(conflict_terms) = self.euf.check_conflicts() {
+            let _ = self.theories.euf().merge(nl, nr, lhs);
+            if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                 return Some(self.conflict_from_terms(&conflict_terms));
             }
         }
@@ -1242,23 +1245,28 @@ impl<'a> TheoryManager<'a> {
     /// witness) contradicting an asserted `a ≠ b`.
     fn check_array_extensionality(&mut self) -> Option<TheoryCheckResult> {
         for &(a, b, _k, sa, sb) in self.array_theory.ext_witnesses() {
-            let (Some(na), Some(nb)) = (self.euf.term_to_node(a), self.euf.term_to_node(b)) else {
+            let (Some(na), Some(nb)) = (
+                self.theories.euf().term_to_node(a),
+                self.theories.euf().term_to_node(b),
+            ) else {
                 continue;
             };
-            if !self.euf.are_proven_disequal(na, nb) {
+            if !self.theories.euf().are_proven_disequal(na, nb) {
                 continue;
             }
-            let (Some(nsa), Some(nsb)) = (self.euf.term_to_node(sa), self.euf.term_to_node(sb))
-            else {
+            let (Some(nsa), Some(nsb)) = (
+                self.theories.euf().term_to_node(sa),
+                self.theories.euf().term_to_node(sb),
+            ) else {
                 continue;
             };
-            if !self.euf.are_equal_immutable(nsa, nsb) {
+            if !self.theories.euf().are_equal_immutable(nsa, nsb) {
                 continue;
             }
             // `a ≠ b` (asserted) but `select(a, k) = select(b, k)` (EUF), so by
             // extensionality `a = b`: contradiction.  The conflict clause is
             // the explanation of `select(a, k) = select(b, k)`.
-            let terms = self.euf.explain_eq(nsa, nsb);
+            let terms = self.theories.euf().explain_eq(nsa, nsb);
             return Some(self.conflict_from_terms(&terms));
         }
         None
@@ -1273,25 +1281,22 @@ impl<'a> TheoryManager<'a> {
     /// CDCL(T) search that ends in `Sat` never backtracks and therefore hands
     /// the next manager solvers that are still several scopes deep.
     fn push_theory_scope(&mut self) {
-        use nixie_theories::Theory;
-
         self.level_stack.push(self.processed_count);
         self.asserted_arith_eq_marks
             .push(self.asserted_arith_eq_trail.len());
         self.processed_lit_marks
             .push(self.processed_lit_trail.len());
-        self.euf.push();
-        self.arith.push();
-        self.bv.push();
-        self.diff.push();
+        // Every theory's scope push through the trait: the four built-in
+        // slots in their established order, then any registered theory.
+        for theory in self.theories.iter_mut() {
+            theory.push();
+        }
         self.derived_reasons.push_scope();
     }
 
     /// Close one theory scope on the EUF, arithmetic and bit-vector solvers,
     /// dropping the derived-equality explanations that belonged to it.
     fn pop_theory_scope(&mut self) {
-        use nixie_theories::Theory;
-
         self.level_stack.pop();
         // Retract the EUF-derived equality rows asserted inside this scope,
         // mirroring the arithmetic solver's own scope pop (which removed the
@@ -1315,10 +1320,9 @@ impl<'a> TheoryManager<'a> {
                 }
             }
         }
-        self.euf.pop();
-        self.arith.pop();
-        self.bv.pop();
-        self.diff.pop(1);
+        for theory in self.theories.iter_mut() {
+            theory.pop();
+        }
         self.derived_reasons.pop_scope();
     }
 
@@ -1352,7 +1356,7 @@ impl<'a> TheoryManager<'a> {
     /// constraint vocabulary right after the reset, while no scope is open,
     /// makes the circuits permanent before the replay touches anything.
     fn blast_bv_vocabulary_at_base_scope(&mut self) {
-        if !self.bv.at_base_scope() {
+        if !self.theories.bv().at_base_scope() {
             return;
         }
         // Unified generation: the vocabulary's circuits already live in the
@@ -1360,7 +1364,7 @@ impl<'a> TheoryManager<'a> {
         // target the *embedded* instance the manager alone can reach – two
         // var spaces aliased.  Nothing to rebuild: the unified memo survived
         // the reset (`BvSolver::reset_embedded_state`).
-        if self.bv.is_unified() {
+        if self.theories.bv().is_unified() {
             return;
         }
         let mut roots: Vec<TermId> = Vec::new();
@@ -1380,12 +1384,11 @@ impl<'a> TheoryManager<'a> {
         }
         let mut encoded = FxHashSet::default();
         for root in roots {
-            super::encode::blast_bv_term(self.bv, root, self.manager, &mut encoded);
+            super::encode::blast_bv_term(self.theories.bv(), root, self.manager, &mut encoded);
         }
     }
 
     fn resync_theory_state(&mut self) -> TheoryCheckResult {
-        use nixie_theories::Theory;
         // Drop all incremental theory state and derived caches.
         //
         // EUF/BV/DL/arith are rebuilt wholesale (the congruence-loss backstop
@@ -1400,8 +1403,15 @@ impl<'a> TheoryManager<'a> {
         // bookkeeping that `assert_eq` records per replay, or the
         // propagation-bound undo trail).  Do not re-apply without profiling
         // those paths.
-        self.euf.reset();
-        self.arith.reset();
+        // Every theory's reset through the trait, except the bit-vector
+        // solver's (below).
+        for theory in self
+            .theories
+            .iter_mut()
+            .filter(|theory| theory.id() != nixie_theories::TheoryId::BV)
+        {
+            theory.reset();
+        }
         // Unified BV generation (`bv_unified`, Option A stage 1): the tables
         // name main-core vars whose base-scope circuits are permanent, so the
         // resync keeps them and drops only the embedded path's per-probe
@@ -1409,12 +1419,11 @@ impl<'a> TheoryManager<'a> {
         // silently end the generation inside the solver while the owning
         // `Solver` still believes it is active, and make the next link pass
         // re-blast fresh duplicate circuits besides the surviving ones.
-        if self.bv.is_unified() {
-            self.bv.reset_embedded_state();
+        if self.theories.bv().is_unified() {
+            self.theories.bv().reset_embedded_state();
         } else {
-            self.bv.retract_assertions();
+            self.theories.bv().retract_assertions();
         }
-        self.diff.reset();
         self.interned_bv_constants.clear();
         self.interned_string_constants.clear();
         self.bool_true_node = None;
@@ -1460,7 +1469,7 @@ impl<'a> TheoryManager<'a> {
                 // SAT variable (not only theory atoms), so restore that mirror
                 // before replaying the associated theory constraint.
                 if let Some(term) = self.var_to_term.get(atom.var.index()).copied() {
-                    self.bv.assert_bool_value(term, atom.is_positive);
+                    self.theories.bv().assert_bool_value(term, atom.is_positive);
                 }
                 let Some(constraint) = self.var_to_constraint.get(&atom.var).cloned() else {
                     continue;
@@ -1496,23 +1505,24 @@ impl<'a> TheoryManager<'a> {
             self.processed_equalities.insert(key, true);
 
             // Notify EUF theory
-            let lhs_node = self.euf.intern(eq.lhs);
-            let rhs_node = self.euf.intern(eq.rhs);
-            if let Err(_e) = self
-                .euf
-                .merge(lhs_node, rhs_node, eq.reason.unwrap_or(eq.lhs))
+            let lhs_node = self.theories.euf().intern(eq.lhs);
+            let rhs_node = self.theories.euf().intern(eq.rhs);
+            if let Err(_e) =
+                self.theories
+                    .euf()
+                    .merge(lhs_node, rhs_node, eq.reason.unwrap_or(eq.lhs))
             {
                 // Merge failed - should not happen
                 continue;
             }
 
             // Check for conflicts after merging
-            if let Some(conflict_terms) = self.euf.check_conflicts() {
+            if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                 return self.conflict_from_terms(&conflict_terms);
             }
 
             // Notify arithmetic theory
-            self.arith.notify_equality(eq);
+            self.theories.arith().notify_equality(eq);
         }
 
         TheoryCheckResult::Sat
@@ -1570,10 +1580,10 @@ impl<'a> TheoryManager<'a> {
         // re-asserting a pair already sent to Arith this call.
         let mut classes: FxHashMap<u32, Vec<TermId>> = FxHashMap::default();
         for term in &arith_terms {
-            let Some(node) = self.euf.term_to_node(*term) else {
+            let Some(node) = self.theories.euf().term_to_node(*term) else {
                 continue;
             };
-            let root = self.euf.find(node);
+            let root = self.theories.euf().find(node);
             classes.entry(root).or_default().push(*term);
         }
 
@@ -1638,7 +1648,10 @@ impl<'a> TheoryManager<'a> {
             return;
         }
 
-        let (Some(n1), Some(n2)) = (self.euf.term_to_node(t1), self.euf.term_to_node(t2)) else {
+        let (Some(n1), Some(n2)) = (
+            self.theories.euf().term_to_node(t1),
+            self.theories.euf().term_to_node(t2),
+        ) else {
             return;
         };
 
@@ -1647,13 +1660,13 @@ impl<'a> TheoryManager<'a> {
         // explanation for *distinct* nodes means no proof path was found, and
         // propagating then would re-create exactly the unjustified equality this
         // whole path exists to prevent.
-        let justification = self.euf.explain_eq(n1, n2);
+        let justification = self.theories.euf().explain_eq(n1, n2);
         if n1 != n2 && justification.is_empty() {
             return;
         }
         self.derived_reasons.record(t1, justification);
 
-        self.arith.assert_eq(
+        self.theories.arith().assert_eq(
             &[
                 (t1, Rational64::from_integer(1)),
                 (t2, Rational64::from_integer(-1)),
@@ -1703,13 +1716,13 @@ impl<'a> TheoryManager<'a> {
         let mut shared_terms: Vec<TermId> = self.term_to_var.keys().copied().collect();
         shared_terms.sort_unstable_by_key(|t| t.raw());
         for term in shared_terms {
-            let Some(value) = self.arith.value(term) else {
+            let Some(value) = self.theories.arith().value(term) else {
                 continue;
             };
             // `intern` returns the existing node (or creates one, matching the
             // previous behaviour), and `find` yields its equivalence-class root.
-            let node = self.euf.intern(term);
-            let rep = self.euf.find(node);
+            let node = self.theories.euf().intern(term);
+            let rep = self.theories.euf().find(node);
 
             match witness.get(&rep) {
                 Some(&(prev_term, prev_value)) => {
@@ -1727,7 +1740,8 @@ impl<'a> TheoryManager<'a> {
         // One batched feasibility check for every equality asserted above.
         if asserted_any {
             use nixie_theories::Theory;
-            if let Ok(nixie_theories::TheoryCheckResult::Unsat(conflict_terms)) = self.arith.check()
+            if let Ok(nixie_theories::TheoryCheckResult::Unsat(conflict_terms)) =
+                self.theories.arith().check()
             {
                 return self.conflict_from_terms(&conflict_terms);
             }
@@ -1785,7 +1799,7 @@ impl<'a> TheoryManager<'a> {
         // Candidate set: interface terms that are UF arguments, grouped by
         // their current arithmetic model value (the same grouping
         // `nelson_oppen_combine`'s model-equal probe uses).
-        let uf_args = self.euf.app_argument_terms();
+        let uf_args = self.theories.euf().app_argument_terms();
         let mut by_val: FxHashMap<(Rational64, nixie_core::SortId), Vec<TermId>> =
             FxHashMap::default();
         // Group over the UF ARGUMENT terms themselves, not their
@@ -1802,11 +1816,12 @@ impl<'a> TheoryManager<'a> {
             // those invisible to the arrangement (the UCLID-pred class:
             // all three arguments read 0 from the DL basis, no group, no
             // split, and the final model printed them collapsed).
-            let v = self.arith.value(t).or_else(|| {
-                self.diff
+            let v = self.theories.arith().value(t).or_else(|| {
+                self.theories
+                    .diff()
                     .dense_value(t)
                     .map(Rational64::from_integer)
-                    .or_else(|| self.diff.sparse_value_of(t))
+                    .or_else(|| self.theories.diff().sparse_value_of(t))
             });
             if let Some(v) = v
                 && let Some(sort) = self.manager.get(t).map(|tm| tm.sort)
@@ -1837,11 +1852,14 @@ impl<'a> TheoryManager<'a> {
                     // clause tie-breaking → search trajectory) even when the
                     // round derives nothing, flipping unrelated verdicts
                     // (wisas).  A pair without EUF presence is skipped.
-                    let (Some(nx), Some(ny)) = (self.euf.term_to_node(x), self.euf.term_to_node(y))
-                    else {
+                    let (Some(nx), Some(ny)) = (
+                        self.theories.euf().term_to_node(x),
+                        self.theories.euf().term_to_node(y),
+                    ) else {
                         continue;
                     };
-                    if self.euf.are_equal_immutable(nx, ny) || self.euf.are_proven_disequal(nx, ny)
+                    if self.theories.euf().are_equal_immutable(nx, ny)
+                        || self.theories.euf().are_proven_disequal(nx, ny)
                     {
                         continue;
                     }
@@ -1858,10 +1876,10 @@ impl<'a> TheoryManager<'a> {
                         .find(|t| self.derived_reasons.literals(*t).is_none());
                     let Some(tag) = tag else { continue };
 
-                    self.euf.push();
-                    let _ = self.euf.merge(nx, ny, tag);
-                    let conflict = self.euf.check_conflicts();
-                    self.euf.pop();
+                    self.theories.euf().push();
+                    let _ = self.theories.euf().merge(nx, ny, tag);
+                    let conflict = self.theories.euf().check_conflicts();
+                    self.theories.euf().pop();
 
                     let Some(core) = conflict else {
                         // POSITIVE half (2026-08-29): the merge is
@@ -1887,7 +1905,7 @@ impl<'a> TheoryManager<'a> {
                     let justification: Vec<TermId> =
                         core.into_iter().filter(|t| *t != tag).collect();
                     self.derived_reasons.record(tag, justification);
-                    self.euf.assert_diseq(nx, ny, tag);
+                    self.theories.euf().assert_diseq(nx, ny, tag);
                     self.arrangement_splits.push((x, y));
                     self.statistics.theory_propagations += 1;
                 }
@@ -1925,7 +1943,7 @@ impl<'a> TheoryManager<'a> {
             // on pete/cxs-bp under trie-vivify; root cause of the
             // trajectory-dependent false-SAT class).
             let mut merged: Vec<(TermId, TermId)> = Vec::new();
-            self.euf.push();
+            self.theories.euf().push();
             for terms in by_val.values() {
                 let mut prev: Option<TermId> = None;
                 for &t in terms.iter() {
@@ -1933,23 +1951,25 @@ impl<'a> TheoryManager<'a> {
                         prev = Some(t);
                         continue;
                     };
-                    let (Some(np), Some(nt)) =
-                        (self.euf.term_to_node(pt), self.euf.term_to_node(t))
-                    else {
+                    let (Some(np), Some(nt)) = (
+                        self.theories.euf().term_to_node(pt),
+                        self.theories.euf().term_to_node(t),
+                    ) else {
                         prev = Some(t);
                         continue;
                     };
-                    if self.euf.are_equal_immutable(np, nt) || self.euf.are_proven_disequal(np, nt)
+                    if self.theories.euf().are_equal_immutable(np, nt)
+                        || self.theories.euf().are_proven_disequal(np, nt)
                     {
                         prev = Some(t);
                         continue;
                     }
-                    let _ = self.euf.merge(np, nt, pt);
+                    let _ = self.theories.euf().merge(np, nt, pt);
                     merged.push((pt, t));
                     prev = Some(t);
                 }
             }
-            let mut conflicted = self.euf.check_conflicts().is_some();
+            let mut conflicted = self.theories.euf().check_conflicts().is_some();
             if !conflicted && !merged.is_empty() {
                 // Cross-theory joint check: congruence may have collapsed
                 // applications whose PINNED values (equalities with
@@ -1960,7 +1980,7 @@ impl<'a> TheoryManager<'a> {
                 // check refute the arrangement (wisas shape).
                 conflicted = self.arrangement_cross_check_arith();
             }
-            self.euf.pop();
+            self.theories.euf().pop();
             if conflicted {
                 self.arrangement_splits.extend(merged);
             }
@@ -1981,13 +2001,13 @@ impl<'a> TheoryManager<'a> {
         let mut shared_terms: Vec<TermId> = self.term_to_var.keys().copied().collect();
         shared_terms.sort_unstable_by_key(|t| t.raw());
         for term in shared_terms {
-            let Some(value) = self.arith.value(term) else {
+            let Some(value) = self.theories.arith().value(term) else {
                 continue;
             };
-            let Some(node) = self.euf.term_to_node(term) else {
+            let Some(node) = self.theories.euf().term_to_node(term) else {
                 continue;
             };
-            let rep = self.euf.find(node);
+            let rep = self.theories.euf().find(node);
             match witness.get(&rep) {
                 Some(&(prev, prev_value)) => {
                     if prev_value != value {
@@ -2002,9 +2022,9 @@ impl<'a> TheoryManager<'a> {
         if pending.is_empty() {
             return false;
         }
-        self.arith.push();
+        self.theories.arith().push();
         for (a, b) in pending {
-            self.arith.assert_eq(
+            self.theories.arith().assert_eq(
                 &[
                     (a, Rational64::from_integer(1)),
                     (b, Rational64::from_integer(-1)),
@@ -2014,10 +2034,10 @@ impl<'a> TheoryManager<'a> {
             );
         }
         let unsat = matches!(
-            self.arith.check(),
+            self.theories.arith().check(),
             Ok(nixie_theories::TheoryCheckResult::Unsat(_))
         );
-        self.arith.pop();
+        self.theories.arith().pop();
         unsat
     }
 
@@ -2063,7 +2083,7 @@ impl<'a> TheoryManager<'a> {
         self.interface_const_pins
             .get(&t)
             .copied()
-            .or_else(|| self.arith.value(t))
+            .or_else(|| self.theories.arith_ref().value(t))
     }
 
     fn nelson_oppen_combine(&mut self) -> TheoryCheckResult {
@@ -2083,8 +2103,11 @@ impl<'a> TheoryManager<'a> {
         // equal-valued shared `y`, congruence `f(y) = f(3)` never fires, and
         // a refutable input answers `sat` (pr30#3 class).
         for (&t, &v) in self.interface_const_pins.iter() {
-            self.arith
-                .assert_eq(&[(t, num_rational::Rational64::from_integer(1))], v, t);
+            self.theories.arith().assert_eq(
+                &[(t, num_rational::Rational64::from_integer(1))],
+                v,
+                t,
+            );
             self.derived_reasons.record(t, Vec::new());
         }
 
@@ -2110,7 +2133,7 @@ impl<'a> TheoryManager<'a> {
                     }
                 }
             }
-            for (a, b) in self.euf.live_diseq_pairs() {
+            for (a, b) in self.theories.euf().live_diseq_pairs() {
                 candidates.insert(if a < b { (a, b) } else { (b, a) });
             }
             // Model-equal shared-term pairs: arithmetic terms the simplex
@@ -2129,8 +2152,9 @@ impl<'a> TheoryManager<'a> {
             // variables, and other arith terms are not, and probing their
             // model-equal pairs is pure overhead that times out satisfiable
             // instances).  This is the `shared` set used by the care graph.
-            let uf_args = self.euf.app_argument_terms();
-            for &t in self.arith.interface_terms() {
+            let uf_args = self.theories.euf().app_argument_terms();
+            let interface_terms: Vec<TermId> = self.theories.arith().interface_terms().to_vec();
+            for &t in &interface_terms {
                 if uf_args.contains(&t) {
                     if let Some(v) = self.arith_value_with_pins(t) {
                         by_val.entry(v).or_default().push(t);
@@ -2250,8 +2274,9 @@ impl<'a> TheoryManager<'a> {
                                 break 'groups;
                             }
                             let (a, b) = (w[0], w[1]);
-                            let (na, nb) = (self.euf.intern(a), self.euf.intern(b));
-                            if self.euf.are_equal(na, nb) {
+                            let (na, nb) =
+                                (self.theories.euf().intern(a), self.theories.euf().intern(b));
+                            if self.theories.euf().are_equal(na, nb) {
                                 continue;
                             }
                             // `a.raw() < b.raw()` by the sort; the key is the pair.
@@ -2265,9 +2290,9 @@ impl<'a> TheoryManager<'a> {
             }
             let mut merged_any = false;
             for &(x, y) in &candidates {
-                let l_node = self.euf.intern(x);
-                let r_node = self.euf.intern(y);
-                if self.euf.are_equal(l_node, r_node) {
+                let l_node = self.theories.euf().intern(x);
+                let r_node = self.theories.euf().intern(y);
+                if self.theories.euf().are_equal(l_node, r_node) {
                     continue;
                 }
                 // Cheap sound pre-filter: if the current arithmetic model
@@ -2285,11 +2310,11 @@ impl<'a> TheoryManager<'a> {
                         continue;
                     }
                 }
-                let Some(reason) = self.arith.entailed_equal_reason(x, y) else {
+                let Some(reason) = self.theories.arith().entailed_equal_reason(x, y) else {
                     continue;
                 };
                 self.derived_reasons.record(x, reason);
-                let _ = self.euf.merge(l_node, r_node, x);
+                let _ = self.theories.euf().merge(l_node, r_node, x);
                 merged_any = true;
             }
             // cvc5 watchedVariableCannotBeZero: propagate arith-entailed
@@ -2297,17 +2322,17 @@ impl<'a> TheoryManager<'a> {
             // equality loop above or by congruence), if arith forces x≠y,
             // assert the disequality in EUF → immediate conflict.
             for &(x, y) in &candidates {
-                let lx = self.euf.intern(x);
-                let ly = self.euf.intern(y);
-                if !self.euf.are_equal(lx, ly) {
+                let lx = self.theories.euf().intern(x);
+                let ly = self.theories.euf().intern(y);
+                if !self.theories.euf().are_equal(lx, ly) {
                     continue;
                 }
-                let Some(reason) = self.arith.entailed_disequal_reason(x, y) else {
+                let Some(reason) = self.theories.arith().entailed_disequal_reason(x, y) else {
                     continue;
                 };
                 self.derived_reasons.record(x, reason);
-                self.euf.assert_diseq(lx, ly, x);
-                if let Some(conflict_terms) = self.euf.check_conflicts() {
+                self.theories.euf().assert_diseq(lx, ly, x);
+                if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                     self.statistics.theory_conflicts += 1;
                     self.statistics.conflicts += 1;
                     if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
@@ -2319,7 +2344,7 @@ impl<'a> TheoryManager<'a> {
                 merged_any = true;
             }
             if merged_any {
-                if let Some(conflict_terms) = self.euf.check_conflicts() {
+                if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                     self.statistics.theory_conflicts += 1;
                     self.statistics.conflicts += 1;
                     if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
@@ -2352,7 +2377,7 @@ impl<'a> TheoryManager<'a> {
             if !matches!(eu, TheoryCheckResult::Sat) {
                 return eu;
             }
-            match self.arith.check() {
+            match self.theories.arith().check() {
                 Ok(TheoryCheckResultEnum::Sat) => {
                     // continue to the next arith→EUF round
                 }
@@ -2428,7 +2453,8 @@ impl<'a> TheoryManager<'a> {
         let mut props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
         for (var, terms, constant, less, strict) in candidates {
             let Some((truth, reasons)) = self
-                .arith
+                .theories
+                .arith()
                 .comparison_entailed_reason(&terms, constant, less, strict)
             else {
                 continue;
@@ -2544,7 +2570,7 @@ impl<'a> TheoryManager<'a> {
                 continue; // already decided
             }
             if !tightened && tighten {
-                self.arith.tighten_tableau_bounds();
+                self.theories.arith().tighten_tableau_bounds();
                 tightened = true;
             }
             // Memo stamp, read AFTER the once-per-call tighten so it names
@@ -2553,7 +2579,7 @@ impl<'a> TheoryManager<'a> {
             // pure function of the versioned bounds – see
             // `ArithSolver::expr_bound_version`), so the atom contributes
             // nothing new and is skipped outright.
-            let ver = self.arith.expr_bound_version(&parsed.terms);
+            let ver = self.theories.arith().expr_bound_version(&parsed.terms);
             if self.atom_derive_ver.get(&var) == Some(&ver) {
                 continue;
             }
@@ -2571,9 +2597,9 @@ impl<'a> TheoryManager<'a> {
             // here would fold the threshold into the expression and make the
             // check read `e + c ○ c` ≡ `e ○ 0` – a soundness bug for any atom
             // with a non-zero threshold.)  The `&parsed.terms` borrow reads
-            // the map reference field while `self.arith` is the separate
+            // the map reference field while `self.theories.arith()` is the separate
             // mutable reference field – no conflict.
-            let (lo, hi) = self.arith.derive_expr_bound_reasons(
+            let (lo, hi) = self.theories.arith().derive_expr_bound_reasons(
                 &parsed.terms,
                 Rational64::from_integer(0),
                 tighten,
@@ -2661,7 +2687,7 @@ impl<'a> TheoryManager<'a> {
                     crate::prelude::OnceLock::new();
                 if *APROP_VERIFY.get_or_init(|| crate::env::var_os("NIXIE_APROP_VERIFY").is_some())
                 {
-                    let valid = self.arith.prop_verify_probe(
+                    let valid = self.theories.arith().prop_verify_probe(
                         &parsed.terms,
                         parsed.constant,
                         less,
@@ -2731,7 +2757,7 @@ impl<'a> TheoryManager<'a> {
                         let store_s = parsed
                             .terms
                             .iter()
-                            .map(|&(t, _)| match self.arith.debug_term_bounds(t) {
+                            .map(|&(t, _)| match self.theories.arith().debug_term_bounds(t) {
                                 Some(b) => format!(
                                     "[{t:?} tr_lo={:?} tr_hi={:?} sx={:?}]",
                                     b.tracker_lo, b.tracker_hi, b.simplex
@@ -2746,7 +2772,7 @@ impl<'a> TheoryManager<'a> {
                         );
                         // Per-term value trace: which bound the derivation
                         // read (side, value, reason ids) per term.
-                        let trace = self.arith.debug_derive_trace(&parsed.terms);
+                        let trace = self.theories.arith().debug_derive_trace(&parsed.terms);
                         eprintln!("[aprop-TRACE] {trace}");
                         // VERIFY=2: reconstruct the clause as SMT-LIB and
                         // write it for external checking (reasons true,
@@ -2980,7 +3006,7 @@ impl<'a> TheoryManager<'a> {
         }
         let origin = self.term_for_var(var);
         if let DiffLogicResult::Conflict(cycle_terms) =
-            feed_dl_atom_inc(&mut *self.diff, &dla, is_positive, origin)
+            feed_dl_atom_inc(&mut *self.theories.diff(), &dla, is_positive, origin)
         {
             #[cfg(feature = "std")]
             if theory_trace_enabled() {
@@ -3041,7 +3067,7 @@ impl<'a> TheoryManager<'a> {
     /// tightened weight leaves the dense core's exact i64 envelope.
     fn dl_watch_of(&self, dla: &DlAtom, c: &Rational64) -> Option<DlWatch> {
         use ArithConstraintType::*;
-        if !self.diff.is_integer() {
+        if !self.theories.diff_ref().is_integer() {
             return None;
         }
         for t in [dla.x, dla.y] {
@@ -3092,8 +3118,8 @@ impl<'a> TheoryManager<'a> {
         use nixie_theories::DlAssert;
         let key = var.index() as u32;
         let (s, t) = match (
-            self.diff.dense_intern_term(feed.watch_s),
-            self.diff.dense_intern_term(feed.watch_t),
+            self.theories.diff().dense_intern_term(feed.watch_s),
+            self.theories.diff().dense_intern_term(feed.watch_t),
         ) {
             (Some(s), Some(t)) => (s, t),
             _ => {
@@ -3102,20 +3128,21 @@ impl<'a> TheoryManager<'a> {
                 return DlPrimaryResult::NotApplicable;
             }
         };
-        if let Some(core) = self.diff.dense() {
+        if let Some(core) = self.theories.diff().dense() {
             if !core.has_atom(key) {
                 core.intern_atom(key, s, t, feed.watch_k, feed.is_eq);
             }
         }
         for &(src_term, dst_term, w) in &feed.edges {
             let (Some(src), Some(dst)) = (
-                self.diff.dense_intern_term(src_term),
-                self.diff.dense_intern_term(dst_term),
+                self.theories.diff().dense_intern_term(src_term),
+                self.theories.diff().dense_intern_term(dst_term),
             ) else {
                 return DlPrimaryResult::NotApplicable;
             };
             let outcome = self
-                .diff
+                .theories
+                .diff()
                 .dense()
                 .map(|core| core.assert_edge(src, dst, w, key, pol));
             match outcome {
@@ -3147,7 +3174,7 @@ impl<'a> TheoryManager<'a> {
             return DlPrimaryResult::Propagated(props);
         }
         // Discard anything queued (unreachable when pure: drained above).
-        let _ = self.diff.dense_take_propagations();
+        let _ = self.theories.diff().dense_take_propagations();
         DlPrimaryResult::Consistent
     }
 
@@ -3191,17 +3218,17 @@ impl<'a> TheoryManager<'a> {
             let Some(watch) = self.dl_watch_of(&dla, &dla.c) else {
                 continue;
             };
-            if !self.diff.dense_exact() {
+            if !self.theories.diff().dense_exact() {
                 return;
             }
             let (Some(s), Some(t)) = (
-                self.diff.dense_intern_term(watch.watch_s),
-                self.diff.dense_intern_term(watch.watch_t),
+                self.theories.diff().dense_intern_term(watch.watch_s),
+                self.theories.diff().dense_intern_term(watch.watch_t),
             ) else {
                 continue;
             };
             let key = var.index() as u32;
-            if let Some(core) = self.diff.dense()
+            if let Some(core) = self.theories.diff().dense()
                 && !core.has_atom(key)
             {
                 core.intern_atom(key, s, t, watch.watch_k, watch.is_eq);
@@ -3263,7 +3290,7 @@ impl<'a> TheoryManager<'a> {
                 _ => None,
             }) {
                 self.tautological_reasons.insert(t);
-                self.arith.pin_int_const(t, value);
+                self.theories.arith().pin_int_const(t, value);
                 any = true;
             }
         }
@@ -3284,7 +3311,7 @@ impl<'a> TheoryManager<'a> {
             static REASON_TO_VAR: std::cell::RefCell<(usize, FxHashMap<TermId, Var>)> =
                 std::cell::RefCell::new((0, FxHashMap::default()));
         }
-        let census = self.arith.debug_implied_atom_polarities();
+        let census = self.theories.arith().debug_implied_atom_polarities();
         N.with(|n| n.set(n.get() + 1));
         REASON_TO_VAR.with(|slot| {
             let mut slot = slot.borrow_mut();
@@ -3353,9 +3380,11 @@ impl<'a> TheoryManager<'a> {
         const MAX_PROPS: usize = 256;
         // Touched rows only (z3 `touched_rows`): the full-table scan is the
         // census; per assertion it costs more than the search it saves.
-        self.arith.enable_row_propagation_tracking();
+        self.theories.arith().enable_row_propagation_tracking();
         let mut implied: Vec<nixie_theories::arithmetic::ImpliedAtom> = Vec::new();
-        self.arith.drain_implied_atom_polarities(&mut implied);
+        self.theories
+            .arith()
+            .drain_implied_atom_polarities(&mut implied);
         if implied.is_empty() {
             return None;
         }
@@ -3437,7 +3466,7 @@ impl<'a> TheoryManager<'a> {
                 }
                 // Oracle (see `ArithSolver::verify_implied`): an unjustified
                 // propagation is dropped and reported, never learned.
-                if verify && !self.arith.verify_implied(imp) {
+                if verify && !self.theories.arith().verify_implied(imp) {
                     eprintln!(
                         "[aprop-row-verify] UNJUSTIFIED propagation {lit:?} for reason {:?} \
                          (form pol={} le_side={}, {} antecedents)",
@@ -3599,15 +3628,15 @@ impl<'a> TheoryManager<'a> {
         // split), so the replay mirrors that.
         if matches!(self.var_to_constraint.get(&var), Some(Constraint::Eq(_, _))) {
             if is_positive {
-                self.arith.assert_eq(terms, constant, reason);
+                self.theories.arith().assert_eq(terms, constant, reason);
             }
             return;
         }
         match (parsed.constraint_type, is_positive) {
-            (Lt, true) | (Ge, false) => self.arith.assert_lt(terms, constant, reason),
-            (Le, true) | (Gt, false) => self.arith.assert_le(terms, constant, reason),
-            (Gt, true) | (Le, false) => self.arith.assert_gt(terms, constant, reason),
-            (Ge, true) | (Lt, false) => self.arith.assert_ge(terms, constant, reason),
+            (Lt, true) | (Ge, false) => self.theories.arith().assert_lt(terms, constant, reason),
+            (Le, true) | (Gt, false) => self.theories.arith().assert_le(terms, constant, reason),
+            (Gt, true) | (Le, false) => self.theories.arith().assert_gt(terms, constant, reason),
+            (Ge, true) | (Lt, false) => self.theories.arith().assert_ge(terms, constant, reason),
         }
     }
 
@@ -3617,7 +3646,7 @@ impl<'a> TheoryManager<'a> {
     /// polarity (a stale edge from a mid-level flip).  Returns `None` when
     /// nothing survives.
     fn dense_take_propagations(&mut self) -> Option<Vec<(Lit, SmallVec<[Lit; 8]>)>> {
-        let pending = self.diff.dense_take_propagations();
+        let pending = self.theories.diff().dense_take_propagations();
         if pending.is_empty() {
             return None;
         }
@@ -3835,7 +3864,7 @@ impl<'a> TheoryManager<'a> {
         'open: loop {
             // Intern `current`, descending into application operands first.
             let mut value: u32 = loop {
-                if let Some(idx) = self.euf.term_to_node(current) {
+                if let Some(idx) = self.theories.euf().term_to_node(current) {
                     break idx;
                 }
                 match Self::intern_operands(current, manager) {
@@ -3851,7 +3880,7 @@ impl<'a> TheoryManager<'a> {
                             current = first;
                         }
                         None => {
-                            break self.euf.intern_app(
+                            break self.theories.euf().intern_app(
                                 current,
                                 func_id,
                                 SmallVec::<[u32; 4]>::new(),
@@ -3874,7 +3903,10 @@ impl<'a> TheoryManager<'a> {
                     current = child;
                     continue 'open;
                 }
-                value = self.euf.intern_app(frame.term, frame.func_id, frame.nodes);
+                value = self
+                    .theories
+                    .euf()
+                    .intern_app(frame.term, frame.func_id, frame.nodes);
             }
         }
     }
@@ -3900,9 +3932,10 @@ impl<'a> TheoryManager<'a> {
             // [`EufSolver::declare_fp_const`] and the fp fold pass
             // (`solver/fp_fold.rs`).
             if let Some(value) = super::fp_fold::fp_const_value(term, manager) {
-                self.euf
+                self.theories
+                    .euf()
                     .declare_fp_const(term, super::fp_fold::fp_const_key(&value));
-                return self.euf.intern(term);
+                return self.theories.euf().intern(term);
             }
             // String literals: the same distinguished-value treatment as
             // floats and bit-vectors above. `nixie-solver` wires no string
@@ -3919,10 +3952,10 @@ impl<'a> TheoryManager<'a> {
             // O(k) rather than the C(k,2) pairwise disequality edges.
             if let TermKind::StringLit(text) = &t.kind {
                 let text = text.clone();
-                let next = self.euf.fresh_value_id();
+                let next = self.theories.euf().fresh_value_id();
                 let id = *self.interned_string_constants.entry(text).or_insert(next);
-                self.euf.declare_value_const(term, id);
-                return self.euf.intern(term);
+                self.theories.euf().declare_value_const(term, id);
+                return self.theories.euf().intern(term);
             }
             if let TermKind::BitVecConst { value, width } = &t.kind {
                 // Register the BV constant as an EUF node and maintain pairwise
@@ -3962,23 +3995,23 @@ impl<'a> TheoryManager<'a> {
                 // `entry().or_insert`), and ids come from the e-graph's
                 // monotone counter, so two different constants can never
                 // share one.
-                let fresh_id = self.euf.fresh_value_id();
-                self.euf.declare_value_const(term, fresh_id);
-                let new_node = self.euf.intern(term);
+                let fresh_id = self.theories.euf().fresh_value_id();
+                self.theories.euf().declare_value_const(term, fresh_id);
+                let new_node = self.theories.euf().intern(term);
                 // The same-value merge below carries `term` as its reason and
                 // `term` names no literal: two ids for the same constant
                 // really are equal, in every model.  Declare that so a
                 // conflict clause can omit it *knowingly*.
                 self.tautological_reasons.insert(term);
                 if let Some(&canonical) = self.interned_bv_constants.get(&key) {
-                    let _ = self.euf.merge(new_node, canonical, term);
+                    let _ = self.theories.euf().merge(new_node, canonical, term);
                     return canonical;
                 }
                 self.interned_bv_constants.insert(key, new_node);
                 return new_node;
             }
         }
-        self.euf.intern(term)
+        self.theories.euf().intern(term)
     }
 
     /// Ensure canonical EUF nodes for Boolean true/false exist, with a
@@ -3993,11 +4026,11 @@ impl<'a> TheoryManager<'a> {
         // predicate and Boolean-argument bridges share the literal nodes.
         let true_term = self.manager.true_id;
         let false_term = self.manager.false_id;
-        let t = self.euf.intern(true_term);
-        let f = self.euf.intern(false_term);
+        let t = self.theories.euf().intern(true_term);
+        let f = self.theories.euf().intern(false_term);
         // `true ≠ false` holds in every model and rests on no literal.
         self.tautological_reasons.insert(true_term);
-        self.euf.assert_diseq(t, f, true_term);
+        self.theories.euf().assert_diseq(t, f, true_term);
         self.bool_true_node = Some(t);
         self.bool_false_node = Some(f);
         (t, f)
@@ -4072,18 +4105,18 @@ impl<'a> TheoryManager<'a> {
         }
         use nixie_theories::Theory;
         use nixie_theories::TheoryCheckResult as TheoryCheckResultEnum;
-        self.bv.record_constraint_term(constraint_term);
+        self.theories.bv().record_constraint_term(constraint_term);
         if self.charge_bv_embedded_check() {
             self.resource_exhausted = true;
             return None;
         }
-        match self.bv.check() {
+        match self.theories.bv().check() {
             Ok(TheoryCheckResultEnum::Unsat(conflict_terms)) => {
                 Some(self.conflict_from_terms(&conflict_terms))
             }
             Ok(TheoryCheckResultEnum::Sat) => {
-                debug_verify_bv_circuits(self.bv, operands.0, manager);
-                debug_verify_bv_circuits(self.bv, operands.1, manager);
+                debug_verify_bv_circuits(self.theories.bv(), operands.0, manager);
+                debug_verify_bv_circuits(self.theories.bv(), operands.1, manager);
                 None
             }
             Ok(TheoryCheckResultEnum::Unknown | TheoryCheckResultEnum::Propagate(_)) | Err(_) => {
@@ -4112,16 +4145,18 @@ impl<'a> TheoryManager<'a> {
         constraint_term: TermId,
         manager: &TermManager,
     ) -> Option<TheoryCheckResult> {
-        if self.bv.is_unified() {
-            if !self.bv.is_unified_atom(constraint_term) {
-                self.bv.note_unlinked_atom_assigned(constraint_term);
+        if self.theories.bv().is_unified() {
+            if !self.theories.bv().is_unified_atom(constraint_term) {
+                self.theories
+                    .bv()
+                    .note_unlinked_atom_assigned(constraint_term);
             }
             return None;
         }
         if !self.bit_blast_bv_pair(lhs, rhs, manager) {
             return None;
         }
-        let asserted = self.bv.assert_neq(lhs, rhs);
+        let asserted = self.theories.bv().assert_neq(lhs, rhs);
         self.bv_run_check(constraint_term, (lhs, rhs), manager, asserted)
     }
 
@@ -4138,16 +4173,18 @@ impl<'a> TheoryManager<'a> {
         constraint_term: TermId,
         manager: &TermManager,
     ) -> Option<TheoryCheckResult> {
-        if self.bv.is_unified() {
-            if !self.bv.is_unified_atom(constraint_term) {
-                self.bv.note_unlinked_atom_assigned(constraint_term);
+        if self.theories.bv().is_unified() {
+            if !self.theories.bv().is_unified_atom(constraint_term) {
+                self.theories
+                    .bv()
+                    .note_unlinked_atom_assigned(constraint_term);
             }
             return None;
         }
         if !self.bit_blast_bv_pair(lhs, rhs, manager) {
             return None;
         }
-        let asserted = self.bv.assert_eq(lhs, rhs);
+        let asserted = self.theories.bv().assert_eq(lhs, rhs);
         self.bv_run_check(constraint_term, (lhs, rhs), manager, asserted)
     }
 
@@ -4204,13 +4241,17 @@ impl<'a> TheoryManager<'a> {
                         // ArithSolver and avoiding spurious UNSAT in SAT cases.
                         let lhs_node = self.intern_term_for_congruence(lhs, manager);
                         let rhs_node = self.intern_term_for_congruence(rhs, manager);
-                        if let Err(_e) = self.euf.merge(lhs_node, rhs_node, constraint_term) {
+                        if let Err(_e) =
+                            self.theories
+                                .euf()
+                                .merge(lhs_node, rhs_node, constraint_term)
+                        {
                             // Merge failed - should not happen in normal operation
                             return TheoryCheckResult::Sat;
                         }
 
                         // Check for immediate conflicts
-                        if let Some(conflict_terms) = self.euf.check_conflicts() {
+                        if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                             // Convert term IDs to literals for conflict clause
                             return self.conflict_from_terms(&conflict_terms);
                         }
@@ -4241,7 +4282,7 @@ impl<'a> TheoryManager<'a> {
                                 }
                             }
                         }
-                        self.arith.assert_eq(
+                        self.theories.arith().assert_eq(
                             &parsed.terms.iter().copied().collect::<Vec<_>>(),
                             parsed.constant,
                             parsed.reason_term,
@@ -4255,7 +4296,9 @@ impl<'a> TheoryManager<'a> {
                         // dropped an operand) are skipped – their bound's
                         // reason would be incomplete.
                         if let Some(fv) = genuine_fixed_var(lhs, rhs, manager) {
-                            self.arith.note_fixed_var(lhs, fv, parsed.reason_term);
+                            self.theories
+                                .arith()
+                                .note_fixed_var(lhs, fv, parsed.reason_term);
                         }
                         // Incremental DL conflict check for equalities (the
                         // pure path returned above; sparse engine, HEAD order).
@@ -4278,7 +4321,7 @@ impl<'a> TheoryManager<'a> {
                         // assigned atom (QF_AUFLIA/swap: thousands of full
                         // solves, none of which the reference solvers run).
                         if let Ok(nixie_theories::TheoryCheckResult::Unsat(conflict_terms)) =
-                            self.arith.check_bound_conflicts()
+                            self.theories.arith().check_bound_conflicts()
                         {
                             #[cfg(feature = "std")]
                             if aprop_census_enabled() {
@@ -4360,10 +4403,12 @@ impl<'a> TheoryManager<'a> {
                     if !bv_no_euf {
                         let lhs_node = self.intern_term_for_congruence(lhs, manager);
                         let rhs_node = self.intern_term_for_congruence(rhs, manager);
-                        self.euf.assert_diseq(lhs_node, rhs_node, constraint_term);
+                        self.theories
+                            .euf()
+                            .assert_diseq(lhs_node, rhs_node, constraint_term);
 
                         // Check for immediate conflicts (if a = b was already derived)
-                        if let Some(conflict_terms) = self.euf.check_conflicts() {
+                        if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                             return self.conflict_from_terms(&conflict_terms);
                         }
                     }
@@ -4386,9 +4431,11 @@ impl<'a> TheoryManager<'a> {
                     let constraint_term = self.term_for_var(var);
                     let lhs_node = self.intern_term_for_congruence(lhs, manager);
                     let rhs_node = self.intern_term_for_congruence(rhs, manager);
-                    self.euf.assert_diseq(lhs_node, rhs_node, constraint_term);
+                    self.theories
+                        .euf()
+                        .assert_diseq(lhs_node, rhs_node, constraint_term);
 
-                    if let Some(conflict_terms) = self.euf.check_conflicts() {
+                    if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                         return self.conflict_from_terms(&conflict_terms);
                     }
 
@@ -4412,11 +4459,15 @@ impl<'a> TheoryManager<'a> {
                     if !bv_no_euf {
                         let lhs_node = self.intern_term_for_congruence(lhs, manager);
                         let rhs_node = self.intern_term_for_congruence(rhs, manager);
-                        if let Err(_e) = self.euf.merge(lhs_node, rhs_node, constraint_term) {
+                        if let Err(_e) =
+                            self.theories
+                                .euf()
+                                .merge(lhs_node, rhs_node, constraint_term)
+                        {
                             return TheoryCheckResult::Sat;
                         }
 
-                        if let Some(conflict_terms) = self.euf.check_conflicts() {
+                        if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                             return self.conflict_from_terms(&conflict_terms);
                         }
                     }
@@ -4467,11 +4518,13 @@ impl<'a> TheoryManager<'a> {
                     // it is a sound consequence channel the general path
                     // keeps for every BV comparison regardless of who owns
                     // the bit level.
-                    let bv_unified = self.bv.is_unified();
+                    let bv_unified = self.theories.bv().is_unified();
                     if bv_unified {
                         let constraint_term = self.term_for_var(var);
-                        if !self.bv.is_unified_atom(constraint_term) {
-                            self.bv.note_unlinked_atom_assigned(constraint_term);
+                        if !self.theories.bv().is_unified_atom(constraint_term) {
+                            self.theories
+                                .bv()
+                                .note_unlinked_atom_assigned(constraint_term);
                         }
                     }
                     // Get BV width.  Both operands must agree: `BvSolver`'s
@@ -4503,14 +4556,30 @@ impl<'a> TheoryManager<'a> {
                         });
 
                         let asserted = match (constraint, is_positive, is_signed) {
-                            (Constraint::Lt(a, b), true, true) => self.bv.assert_slt(a, b),
-                            (Constraint::Lt(a, b), true, false) => self.bv.assert_ult(a, b),
-                            (Constraint::Le(a, b), true, true) => self.bv.assert_sle(a, b),
-                            (Constraint::Le(a, b), true, false) => self.bv.assert_ule(a, b),
-                            (Constraint::Lt(a, b), false, true) => self.bv.assert_sle(b, a),
-                            (Constraint::Lt(a, b), false, false) => self.bv.assert_ule(b, a),
-                            (Constraint::Le(a, b), false, true) => self.bv.assert_slt(b, a),
-                            (Constraint::Le(a, b), false, false) => self.bv.assert_ult(b, a),
+                            (Constraint::Lt(a, b), true, true) => {
+                                self.theories.bv().assert_slt(a, b)
+                            }
+                            (Constraint::Lt(a, b), true, false) => {
+                                self.theories.bv().assert_ult(a, b)
+                            }
+                            (Constraint::Le(a, b), true, true) => {
+                                self.theories.bv().assert_sle(a, b)
+                            }
+                            (Constraint::Le(a, b), true, false) => {
+                                self.theories.bv().assert_ule(a, b)
+                            }
+                            (Constraint::Lt(a, b), false, true) => {
+                                self.theories.bv().assert_sle(b, a)
+                            }
+                            (Constraint::Lt(a, b), false, false) => {
+                                self.theories.bv().assert_ule(b, a)
+                            }
+                            (Constraint::Le(a, b), false, true) => {
+                                self.theories.bv().assert_slt(b, a)
+                            }
+                            (Constraint::Le(a, b), false, false) => {
+                                self.theories.bv().assert_ult(b, a)
+                            }
                             _ => false,
                         };
 
@@ -4589,19 +4658,19 @@ impl<'a> TheoryManager<'a> {
                         match parsed.constraint_type {
                             ArithConstraintType::Lt => {
                                 // lhs - rhs < 0, i.e., sum of terms < constant
-                                self.arith.assert_lt(&terms, constant, reason);
+                                self.theories.arith().assert_lt(&terms, constant, reason);
                             }
                             ArithConstraintType::Le => {
                                 // lhs - rhs <= 0
-                                self.arith.assert_le(&terms, constant, reason);
+                                self.theories.arith().assert_le(&terms, constant, reason);
                             }
                             ArithConstraintType::Gt => {
                                 // lhs - rhs > 0, i.e., sum of terms > constant
-                                self.arith.assert_gt(&terms, constant, reason);
+                                self.theories.arith().assert_gt(&terms, constant, reason);
                             }
                             ArithConstraintType::Ge => {
                                 // lhs - rhs >= 0
-                                self.arith.assert_ge(&terms, constant, reason);
+                                self.theories.arith().assert_ge(&terms, constant, reason);
                             }
                         }
                     } else {
@@ -4613,19 +4682,19 @@ impl<'a> TheoryManager<'a> {
                         match parsed.constraint_type {
                             ArithConstraintType::Lt => {
                                 // ~(lhs < rhs) => lhs >= rhs
-                                self.arith.assert_ge(&terms, constant, reason);
+                                self.theories.arith().assert_ge(&terms, constant, reason);
                             }
                             ArithConstraintType::Le => {
                                 // ~(lhs <= rhs) => lhs > rhs
-                                self.arith.assert_gt(&terms, constant, reason);
+                                self.theories.arith().assert_gt(&terms, constant, reason);
                             }
                             ArithConstraintType::Gt => {
                                 // ~(lhs > rhs) => lhs <= rhs
-                                self.arith.assert_le(&terms, constant, reason);
+                                self.theories.arith().assert_le(&terms, constant, reason);
                             }
                             ArithConstraintType::Ge => {
                                 // ~(lhs >= rhs) => lhs < rhs
-                                self.arith.assert_lt(&terms, constant, reason);
+                                self.theories.arith().assert_lt(&terms, constant, reason);
                             }
                         }
                     }
@@ -4664,7 +4733,7 @@ impl<'a> TheoryManager<'a> {
                         // `pp-*` processor-verification goals, whose searches
                         // assign thousands of literals.)
                         if let Ok(nixie_theories::TheoryCheckResult::Unsat(conflict_terms)) =
-                            self.arith.check_bound_conflicts()
+                            self.theories.arith().check_bound_conflicts()
                         {
                             #[cfg(feature = "std")]
                             if aprop_census_enabled() {
@@ -4714,8 +4783,8 @@ impl<'a> TheoryManager<'a> {
                         self.intern_term_for_congruence(a, manager),
                         self.intern_term_for_congruence(b, manager),
                     );
-                    if self.euf.are_equal(na, nb) {
-                        let mut core = self.euf.explain_eq(na, nb);
+                    if self.theories.euf().are_equal(na, nb) {
+                        let mut core = self.theories.euf().explain_eq(na, nb);
                         core.push(app_term);
                         return self.conflict_from_terms(&core);
                     }
@@ -4724,13 +4793,17 @@ impl<'a> TheoryManager<'a> {
                 let (true_node, false_node) = self.ensure_bool_nodes();
                 let merge_target = if is_positive { true_node } else { false_node };
                 let constraint_term = self.term_for_var(var);
-                if let Err(_e) = self.euf.merge(app_node, merge_target, constraint_term) {
+                if let Err(_e) = self
+                    .theories
+                    .euf()
+                    .merge(app_node, merge_target, constraint_term)
+                {
                     // Merge error (should not happen in normal operation)
                     return TheoryCheckResult::Sat;
                 }
 
                 // Check for immediate conflicts
-                if let Some(conflict_terms) = self.euf.check_conflicts() {
+                if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
                     return self.conflict_from_terms(&conflict_terms);
                 }
             }
@@ -4780,13 +4853,13 @@ impl TheoryManager<'_> {
         // Check the full current scope before accepting a candidate. The BV
         // solver reuses its last model when it satisfies the same definitions
         // and all current assumptions, so this adds no redundant SAT search.
-        if !self.bv.is_unified() && self.bv.has_circuits() {
+        if !self.theories.bv().is_unified() && self.theories.bv().has_circuits() {
             use nixie_theories::Theory;
             if self.charge_bv_embedded_check() {
                 self.resource_exhausted = true;
                 return TheoryCheckResult::Sat;
             }
-            match self.bv.check() {
+            match self.theories.bv().check() {
                 Ok(nixie_theories::TheoryCheckResult::Unsat(terms)) => {
                     return self.conflict_from_terms(&terms);
                 }
@@ -4806,13 +4879,14 @@ impl TheoryManager<'_> {
         // maintained solver (one full `check()` here is cheap – once per final
         // check, not per atom).  A negative cycle is a sound refutation.
         if !self.var_to_parsed_arith.is_empty()
-            && let nixie_theories::DiffLogicResult::Conflict(cycle_terms) = self.diff.check()
+            && let nixie_theories::DiffLogicResult::Conflict(cycle_terms) =
+                self.theories.diff().check()
         {
             return self.conflict_from_terms(&cycle_terms);
         }
 
         // Check EUF for conflicts
-        if let Some(conflict_terms) = self.euf.check_conflicts() {
+        if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
             // Convert TermIds to Lits for the conflict clause
             let conflict = self.conflict_from_terms(&conflict_terms);
             self.statistics.theory_conflicts += 1;
@@ -4914,7 +4988,7 @@ impl TheoryManager<'_> {
         // loop re-checks whenever a re-homing moved something, so a model is
         // never accepted while it hides a re-homed constraint.
         for _round in 0..4 {
-            match self.arith.check() {
+            match self.theories.arith().check() {
                 Ok(result) => {
                     match result {
                         nixie_theories::TheoryCheckResult::Sat => {
@@ -4926,7 +5000,9 @@ impl TheoryManager<'_> {
                             // triangle propagation, the Nelson-Oppen model
                             // rounds, model printing); an infeasible live bound
                             // set is an honest conflict.
-                            if let Some(conflict_terms) = self.arith.ensure_feasible_or_conflict() {
+                            if let Some(conflict_terms) =
+                                self.theories.arith().ensure_feasible_or_conflict()
+                            {
                                 let conflict = self.conflict_from_terms(&conflict_terms);
                                 self.statistics.theory_conflicts += 1;
                                 self.statistics.conflicts += 1;
@@ -4949,7 +5025,9 @@ impl TheoryManager<'_> {
                             // stranded constraint prints a model that violates
                             // the asserted atom (the QF_ANIA/sum10 invalid-model
                             // class).
-                            if self.arith.rehome_stranded_row_bounds() > 0 && _round + 1 < 4 {
+                            if self.theories.arith().rehome_stranded_row_bounds() > 0
+                                && _round + 1 < 4
+                            {
                                 continue;
                             }
                             // z3-style theory propagation: for every axiomatized
@@ -4964,7 +5042,7 @@ impl TheoryManager<'_> {
                             // probe per term (only the constant it's assigned).
                             let mut theory_props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
                             for &term in self.ite_result_terms {
-                                let Some(val) = self.arith.value(term) else {
+                                let Some(val) = self.theories.arith().value(term) else {
                                     continue;
                                 };
                                 let Some(v) = (if val.is_integer() { val.to_i64() } else { None })
@@ -4982,7 +5060,8 @@ impl TheoryManager<'_> {
                                 {
                                     continue;
                                 }
-                                let Some(reasons) = self.arith.fixed_to_const_reason(term, v)
+                                let Some(reasons) =
+                                    self.theories.arith().fixed_to_const_reason(term, v)
                                 else {
                                     continue;
                                 };
@@ -5073,6 +5152,83 @@ impl TheoryManager<'_> {
         // honestly rather than accept it.
         self.resource_exhausted = true;
         TheoryCheckResult::Sat
+    }
+}
+
+impl TheoryManager<'_> {
+    /// Assert `term` with `is_positive` on every theory registered through
+    /// [`Theory`](nixie_theories::Theory) alone that can handle it, in
+    /// registration order. Verdicts are read like
+    /// [`Self::check_registered_theories`]'s: a conflict is a conflict
+    /// clause over the theory's terms, `Sat` moves on, anything else flags
+    /// resource exhaustion.
+    fn assert_registered(&mut self, term: TermId, is_positive: bool) -> Option<TheoryCheckResult> {
+        use nixie_theories::TheoryCheckResult as TraitResult;
+        for index in 0..self.theories.registered_count() {
+            let theory = self
+                .theories
+                .registered_mut()
+                .nth(index)
+                .expect("index below the registered count");
+            if !theory.can_handle(term) {
+                continue;
+            }
+            let verdict = if is_positive {
+                theory.assert_true(term)
+            } else {
+                theory.assert_false(term)
+            };
+            match verdict {
+                Ok(TraitResult::Sat) => {}
+                Ok(TraitResult::Unsat(terms)) => {
+                    self.statistics.theory_conflicts += 1;
+                    self.statistics.conflicts += 1;
+                    return Some(self.conflict_from_terms(&terms));
+                }
+                Ok(TraitResult::Unknown | TraitResult::Propagate(_)) | Err(_) => {
+                    self.resource_exhausted = true;
+                    return Some(TheoryCheckResult::Sat);
+                }
+            }
+        }
+        None
+    }
+
+    /// The final check of every theory registered through
+    /// [`Theory`](nixie_theories::Theory) alone, in registration order.
+    ///
+    /// A conflict over the theory's terms becomes a conflict clause through
+    /// the same path every built-in theory's does
+    /// ([`Self::conflict_from_terms`]). `Sat` moves on to the next theory.
+    /// An `Unknown`, a propagation or an error is treated the way the
+    /// built-in paths treat their own: the manager cannot vouch for the
+    /// state, so it flags resource exhaustion and the owning solver answers
+    /// `Unknown` – never a `Sat` the theory did not give.
+    fn check_registered_theories(&mut self) -> Option<TheoryCheckResult> {
+        use nixie_theories::TheoryCheckResult as TraitResult;
+        // One borrow per theory: acting on a verdict (`conflict_from_terms`)
+        // needs `&mut self`, which the registry's iterator would still hold.
+        for index in 0..self.theories.registered_count() {
+            let verdict = self
+                .theories
+                .registered_mut()
+                .nth(index)
+                .expect("index below the registered count")
+                .check();
+            match verdict {
+                Ok(TraitResult::Sat) => {}
+                Ok(TraitResult::Unsat(terms)) => {
+                    self.statistics.theory_conflicts += 1;
+                    self.statistics.conflicts += 1;
+                    return Some(self.conflict_from_terms(&terms));
+                }
+                Ok(TraitResult::Unknown | TraitResult::Propagate(_)) | Err(_) => {
+                    self.resource_exhausted = true;
+                    return Some(TheoryCheckResult::Sat);
+                }
+            }
+        }
+        None
     }
 }
 
@@ -5175,16 +5331,16 @@ impl TheoryCallback for TheoryManager<'_> {
         self.set_assigned_polarity(var, is_positive);
         self.set_assigned_level(var, self.current_level);
 
-        if (self.bv_relevant || self.euf.has_app_nodes())
+        if (self.bv_relevant || self.theories.euf().has_app_nodes())
             && let Some(term) = self.var_to_term.get(var.index()).copied()
         {
-            self.bv.assert_bool_value(term, is_positive);
+            self.theories.bv().assert_bool_value(term, is_positive);
         }
 
         if !self.var_to_constraint.contains_key(&var) {
             // Plain Boolean selectors also constrain BV circuits. Retain them
             // in the shadow trail so a lazy replay restores their exact scope.
-            if (self.bv_relevant || self.euf.has_app_nodes())
+            if (self.bv_relevant || self.theories.euf().has_app_nodes())
                 && self.var_to_term.get(var.index()).is_some()
             {
                 let atom = TrailAtom {
@@ -5210,6 +5366,15 @@ impl TheoryCallback for TheoryManager<'_> {
                 }
             }
             return TheoryCheckResult::Sat;
+        }
+
+        // Theories registered through the trait alone hear every asserted
+        // term with its polarity, before the built-in paths run.
+        if self.theories.has_registered()
+            && let Some(term) = self.var_to_term.get(var.index()).copied()
+            && let Some(result) = self.assert_registered(term, is_positive)
+        {
+            return result;
         }
 
         // Track propagation
@@ -5426,14 +5591,23 @@ impl TheoryCallback for TheoryManager<'_> {
         // Validate the BV partition only after those checks have completed.
         if matches!(result, TheoryCheckResult::Sat)
             && !self.resource_exhausted()
-            && !self.bv.is_unified()
-            && self.euf.has_app_nodes()
+            && !self.theories.bv().is_unified()
+            && self.theories.euf().has_app_nodes()
         {
             let manager = self.manager;
             self.intern_opaque_leaves(manager);
             if let Some(result) = self.combine_bv_with_euf(manager) {
                 return result;
             }
+        }
+        // The theories registered through the trait alone (`registry.rs`)
+        // check last, and their verdict is honored as is.
+        if matches!(result, TheoryCheckResult::Sat)
+            && self.theories.has_registered()
+            && !self.resource_exhausted()
+            && let Some(result) = self.check_registered_theories()
+        {
+            return result;
         }
         result
     }
@@ -5536,7 +5710,7 @@ impl TheoryCallback for TheoryManager<'_> {
             // re-registration; the constant's *distinctness mark* needs no
             // eviction – it is keyed by term in the e-graph's symbol-level
             // registry, which survives pops and rebuilds.
-            let live_nodes = self.euf.node_count();
+            let live_nodes = self.theories.euf().node_count();
 
             // Evict stale bit-vector-constant canonicals for the same reason.
             self.interned_bv_constants
@@ -5591,7 +5765,7 @@ impl TheoryCallback for TheoryManager<'_> {
         // keeps its own interning discipline).
         if level == 0
             && self.theory_mode != TheoryMode::Lazy
-            && self.euf.has_app_nodes()
+            && self.theories.euf().has_app_nodes()
             && !restart_resync_disabled()
         {
             let arith_bearing = !self.var_to_parsed_arith.is_empty()
@@ -5698,5 +5872,7 @@ impl ParallelTheoryChecker {
     }
 }
 
+#[cfg(test)]
+mod registry_tests;
 #[cfg(test)]
 mod s8_iterative_tests;

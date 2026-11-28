@@ -165,6 +165,33 @@ use trail::{ContextState, TrailOp};
 use types::{Constraint, ParsedArithConstraint, Polarity};
 use verdict_cache::GoalFingerprint;
 
+/// The theories [`Solver::register_theory`] registered through
+/// [`Theory`](nixie_theories::Theory) alone (issue #59). A newtype so that
+/// `Solver`'s `Debug` names them rather than requiring `Theory: Debug`.
+#[derive(Default)]
+pub(super) struct RegisteredTheories(Vec<Box<dyn nixie_theories::Theory>>);
+
+impl core::fmt::Debug for RegisteredTheories {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|theory| theory.name()))
+            .finish()
+    }
+}
+
+impl core::ops::Deref for RegisteredTheories {
+    type Target = Vec<Box<dyn nixie_theories::Theory>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for RegisteredTheories {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// Main CDCL(T) SMT Solver
 #[derive(Debug)]
 pub struct Solver {
@@ -193,6 +220,10 @@ pub struct Solver {
     pub(super) bv: BvSolver,
     /// Difference-logic solver (incremental SSSP; primary for pure integer DL).
     pub(super) diff: nixie_theories::DiffLogicSolver,
+    /// Theories registered through `nixie_theories::Theory` alone
+    /// ([`Solver::register_theory`], issue #59): heard on every asserted
+    /// term, scoped with the search, checked at every final check.
+    registered_theories: RegisteredTheories,
     /// Explanations for theory assertions tagged with a *derived* equality.
     ///
     /// Owned here rather than by the `TheoryManager` because the theory solvers
@@ -1316,6 +1347,7 @@ impl Solver {
             arith: ArithSolver::mixed(),
             bv: BvSolver::new(),
             diff: nixie_theories::DiffLogicSolver::new(true),
+            registered_theories: RegisteredTheories::default(),
             derived_reasons: theory_manager::DerivedReasons::default(),
             #[cfg(feature = "std")]
             #[cfg(feature = "nlsat")]
@@ -3218,6 +3250,7 @@ impl Solver {
             &mut self.arith,
             &mut self.bv,
             &mut self.diff,
+            &mut self.registered_theories,
             &mut self.array_theory,
             &self.bv_terms,
             &self.var_to_constraint,
@@ -3424,6 +3457,7 @@ impl Solver {
                                 &mut self.arith,
                                 &mut self.bv,
                                 &mut self.diff,
+                                &mut self.registered_theories,
                                 &mut self.array_theory,
                                 &self.bv_terms,
                                 &self.var_to_constraint,
@@ -3623,6 +3657,7 @@ impl Solver {
                             &mut self.arith,
                             &mut self.bv,
                             &mut self.diff,
+                            &mut self.registered_theories,
                             &mut self.array_theory,
                             &self.bv_terms,
                             &self.var_to_constraint,
@@ -3674,6 +3709,7 @@ impl Solver {
                             &mut self.arith,
                             &mut self.bv,
                             &mut self.diff,
+                            &mut self.registered_theories,
                             &mut self.array_theory,
                             &self.bv_terms,
                             &self.var_to_constraint,
@@ -3739,6 +3775,7 @@ impl Solver {
                                         &mut self.arith,
                                         &mut self.bv,
                                         &mut self.diff,
+                                        &mut self.registered_theories,
                                         &mut self.array_theory,
                                         &self.bv_terms,
                                         &self.var_to_constraint,
@@ -3870,6 +3907,7 @@ impl Solver {
                                 &mut self.arith,
                                 &mut self.bv,
                                 &mut self.diff,
+                                &mut self.registered_theories,
                                 &mut self.array_theory,
                                 &self.bv_terms,
                                 &self.var_to_constraint,
@@ -3920,6 +3958,7 @@ impl Solver {
                                 &mut self.arith,
                                 &mut self.bv,
                                 &mut self.diff,
+                                &mut self.registered_theories,
                                 &mut self.array_theory,
                                 &self.bv_terms,
                                 &self.var_to_constraint,
@@ -4008,6 +4047,7 @@ impl Solver {
                                     &mut self.arith,
                                     &mut self.bv,
                                     &mut self.diff,
+                                    &mut self.registered_theories,
                                     &mut self.array_theory,
                                     &self.bv_terms,
                                     &self.var_to_constraint,
@@ -4071,6 +4111,7 @@ impl Solver {
                                 &mut self.arith,
                                 &mut self.bv,
                                 &mut self.diff,
+                                &mut self.registered_theories,
                                 &mut self.array_theory,
                                 &self.bv_terms,
                                 &self.var_to_constraint,
@@ -4129,6 +4170,7 @@ impl Solver {
                                         &mut self.arith,
                                         &mut self.bv,
                                         &mut self.diff,
+                                        &mut self.registered_theories,
                                         &mut self.array_theory,
                                         &self.bv_terms,
                                         &self.var_to_constraint,
@@ -4752,6 +4794,7 @@ impl Solver {
                         &mut self.arith,
                         &mut self.bv,
                         &mut self.diff,
+                        &mut self.registered_theories,
                         &mut self.array_theory,
                         &self.bv_terms,
                         &self.var_to_constraint,
@@ -5717,6 +5760,108 @@ impl Solver {
         self.case_split_terms.clear();
         self.case_split_rounds = 0;
         self.debug_check_invariants("after reset");
+        // Registered theories follow the same discipline as the built-ins.
+        for theory in self.registered_theories.iter_mut() {
+            theory.reset();
+        }
+    }
+
+    /// Register a theory solver that integrates through
+    /// [`Theory`](nixie_theories::Theory) alone (issue #59).
+    ///
+    /// The theory hears every term the SAT core asserts, with its polarity,
+    /// through [`Theory::assert_true`] / [`Theory::assert_false`] (only for
+    /// terms it [`Theory::can_handle`]); its [`Theory::push`], [`Theory::pop`]
+    /// and [`Theory::reset`] follow the search's scopes; and its
+    /// [`Theory::check`] runs at every final check, after the built-in
+    /// theories' own. A check's `Unsat` over the theory's terms becomes a
+    /// conflict clause through the path every theory's does; an `Unknown`
+    /// makes the answer `Unknown`, never a `Sat` the theory did not give.
+    ///
+    /// Nothing in the theory manager changes for a theory added this way;
+    /// `docs/ARCHITECTURE.md` §5 reproduces this example.
+    ///
+    /// # Example
+    ///
+    /// A theory with a budget: satisfiable until it has been shown more than
+    /// `max` atoms, then honest about not knowing – and so is the solver.
+    ///
+    /// ```
+    /// use nixie_core::ast::{TermId, TermManager};
+    /// use nixie_solver::{Solver, SolverResult};
+    /// use nixie_theories::{Theory, TheoryCheckResult, TheoryId};
+    ///
+    /// struct AtomBudget {
+    ///     max: usize,
+    ///     shown: Vec<TermId>,
+    ///     marks: Vec<usize>,
+    /// }
+    ///
+    /// impl Theory for AtomBudget {
+    ///     fn id(&self) -> TheoryId {
+    ///         TheoryId::Bool
+    ///     }
+    ///     fn name(&self) -> &str {
+    ///         "atom-budget"
+    ///     }
+    ///     fn can_handle(&self, _term: TermId) -> bool {
+    ///         true
+    ///     }
+    ///     fn assert_true(&mut self, term: TermId) -> nixie_core::Result<TheoryCheckResult> {
+    ///         self.shown.push(term);
+    ///         Ok(TheoryCheckResult::Sat)
+    ///     }
+    ///     fn assert_false(&mut self, term: TermId) -> nixie_core::Result<TheoryCheckResult> {
+    ///         self.shown.push(term);
+    ///         Ok(TheoryCheckResult::Sat)
+    ///     }
+    ///     fn check(&mut self) -> nixie_core::Result<TheoryCheckResult> {
+    ///         Ok(if self.shown.len() > self.max {
+    ///             TheoryCheckResult::Unknown // never a `Sat` it cannot back
+    ///         } else {
+    ///             TheoryCheckResult::Sat
+    ///         })
+    ///     }
+    ///     fn push(&mut self) {
+    ///         self.marks.push(self.shown.len());
+    ///     }
+    ///     fn pop(&mut self) {
+    ///         if let Some(mark) = self.marks.pop() {
+    ///             self.shown.truncate(mark);
+    ///         }
+    ///     }
+    ///     fn reset(&mut self) {
+    ///         self.shown.clear();
+    ///         self.marks.clear();
+    ///     }
+    /// }
+    ///
+    /// let mut solver = Solver::new();
+    /// solver.register_theory(Box::new(AtomBudget {
+    ///     max: 0,
+    ///     shown: Vec::new(),
+    ///     marks: Vec::new(),
+    /// }));
+    /// assert_eq!(
+    ///     solver.registered_theories().collect::<Vec<_>>(),
+    ///     vec!["atom-budget"]
+    /// );
+    ///
+    /// let mut manager = TermManager::new();
+    /// let x = manager.mk_var("x", manager.sorts.int_sort);
+    /// let zero = manager.mk_int(0);
+    /// solver.assert(manager.mk_gt(x, zero), &mut manager);
+    /// // One atom shown, budget 0: the theory does not know, and neither
+    /// // does the solver.
+    /// assert_eq!(solver.check(&mut manager), SolverResult::Unknown);
+    /// ```
+    pub fn register_theory(&mut self, theory: Box<dyn nixie_theories::Theory>) {
+        self.registered_theories.push(theory);
+    }
+
+    /// The theories registered through [`Solver::register_theory`], by name.
+    pub fn registered_theories(&self) -> impl Iterator<Item = &str> {
+        self.registered_theories.iter().map(|t| t.name())
     }
 
     /// Get solver statistics (SAT counters plus the theory propagation

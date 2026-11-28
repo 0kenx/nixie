@@ -28,6 +28,7 @@ struct Scratch {
     arith: ArithSolver,
     bv: BvSolver,
     diff: nixie_theories::DiffLogicSolver,
+    registered_theories: Vec<Box<dyn nixie_theories::Theory>>,
     array_theory: ArrayTheory,
     bv_terms: FxHashSet<TermId>,
     ite_result_terms: FxHashSet<TermId>,
@@ -49,6 +50,7 @@ impl Scratch {
             &mut self.arith,
             &mut self.bv,
             &mut self.diff,
+            &mut self.registered_theories,
             &mut self.array_theory,
             &self.bv_terms,
             &self.var_to_constraint,
@@ -154,6 +156,6 @@ fn s8_intern_term_for_congruence_node_identity_preserved() {
     );
     // The post-order of the iterative walk interns every operand before
     // the application that owns it, so the leaves have nodes too.
-    assert!(tmgr.euf.term_to_node(a).is_some());
-    assert!(tmgr.euf.term_to_node(b).is_some());
+    assert!(tmgr.theories.euf_ref().term_to_node(a).is_some());
+    assert!(tmgr.theories.euf_ref().term_to_node(b).is_some());
 }

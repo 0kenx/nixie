@@ -8,11 +8,12 @@ use nixie_sat::TheoryCheckResult;
 
 impl TheoryManager<'_> {
     pub(super) fn share_boolean_values_with_euf(&mut self) -> Option<TheoryCheckResult> {
-        if !self.euf.has_app_nodes() {
+        if !self.theories.euf().has_app_nodes() {
             return None;
         }
         let mut arguments: Vec<_> = self
-            .euf
+            .theories
+            .euf()
             .app_argument_terms()
             .into_iter()
             .filter(|&term| {
@@ -51,11 +52,13 @@ impl TheoryManager<'_> {
             let node = self.intern_term_for_congruence(term, self.manager);
             let (t, f) = self.ensure_bool_nodes();
             let target = if value { t } else { f };
-            if !self.euf.are_equal(node, target) && self.euf.merge(node, target, reason).is_err() {
+            if !self.theories.euf().are_equal(node, target)
+                && self.theories.euf().merge(node, target, reason).is_err()
+            {
                 self.resource_exhausted = true;
                 return Some(TheoryCheckResult::Sat);
             }
-            if let Some(terms) = self.euf.check_conflicts() {
+            if let Some(terms) = self.theories.euf().check_conflicts() {
                 return Some(self.conflict_from_terms(&terms));
             }
         }

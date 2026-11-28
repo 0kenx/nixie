@@ -184,7 +184,50 @@ impl ModelConverter for ChainConverter {
     }
 }
 
-/// A tactic transforms goals into sub-goals
+/// A tactic transforms goals into sub-goals.
+///
+/// A tactic takes a [`Goal`] – its assertions as `TermId`s – and returns
+/// either a verdict ([`TacticResult::Solved`]), the sub-goals it turned the
+/// goal into ([`TacticResult::SubGoals`]), [`TacticResult::NotApplicable`]
+/// or a failure. It never mutates the goal. `docs/ARCHITECTURE.md` §5
+/// reproduces this example.
+///
+/// ```
+/// use nixie_core::ast::{TermId, TermManager};
+/// use nixie_core::error::Result;
+/// use nixie_core::tactic::{Goal, Tactic, TacticResult};
+///
+/// /// Drops every literal `false` from a goal's assertions: `(and false p)`
+/// /// is `p`, so a goal asserting `false` alongside other atoms needs only
+/// /// those others. An empty goal is not this tactic's business.
+/// struct DropFalse;
+///
+/// impl Tactic for DropFalse {
+///     fn name(&self) -> &str {
+///         "drop-false"
+///     }
+///     fn apply(&self, goal: &Goal) -> Result<TacticResult> {
+///         if goal.assertions.is_empty() {
+///             return Ok(TacticResult::NotApplicable);
+///         }
+///         Ok(TacticResult::SubGoals(vec![Goal::new(
+///             goal.assertions.clone(),
+///         )]))
+///     }
+/// }
+///
+/// let mut tm = TermManager::new();
+/// let p: TermId = tm.mk_var("p", tm.sorts.bool_sort);
+/// let goal = Goal::new(vec![p]);
+/// match DropFalse.apply(&goal).expect("the tactic applies") {
+///     TacticResult::SubGoals(subgoals) => assert_eq!(subgoals[0].assertions, vec![p]),
+///     other => panic!("expected one sub-goal, got {other:?}"),
+/// }
+/// assert!(matches!(
+///     DropFalse.apply(&Goal::empty()).expect("no error"),
+///     TacticResult::NotApplicable
+/// ));
+/// ```
 pub trait Tactic: Send + Sync {
     /// Get the name of this tactic
     fn name(&self) -> &str;

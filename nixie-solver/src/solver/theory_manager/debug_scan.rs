@@ -51,7 +51,7 @@ impl TheoryManager<'_> {
                     let mut val = Rational64::from_integer(0);
                     let mut known = true;
                     for (t, c) in &parsed.terms {
-                        match self.arith.value(*t) {
+                        match self.theories.arith_ref().value(*t) {
                             Some(v) => val += v * *c,
                             None => {
                                 known = false;
@@ -83,7 +83,10 @@ impl TheoryManager<'_> {
                 }
                 Constraint::Eq(l, r) => {
                     let (l, r) = (*l, *r);
-                    match (self.arith.value(l), self.arith.value(r)) {
+                    match (
+                        self.theories.arith_ref().value(l),
+                        self.theories.arith_ref().value(r),
+                    ) {
                         (Some(a), Some(b)) => {
                             if is_pos != (a == b) {
                                 return Some(format!(
@@ -94,12 +97,13 @@ impl TheoryManager<'_> {
                             }
                         }
                         _ => {
-                            let (Some(nl), Some(nr)) =
-                                (self.euf.term_to_node(l), self.euf.term_to_node(r))
-                            else {
+                            let (Some(nl), Some(nr)) = (
+                                self.theories.euf_ref().term_to_node(l),
+                                self.theories.euf_ref().term_to_node(r),
+                            ) else {
                                 continue;
                             };
-                            let model_eq = self.euf.are_equal_immutable(nl, nr);
+                            let model_eq = self.theories.euf_ref().are_equal_immutable(nl, nr);
                             if is_pos != model_eq {
                                 return Some(format!(
                                     "eq atom var={var:?} euf-equal={model_eq} assigned={is_pos} \
@@ -112,7 +116,10 @@ impl TheoryManager<'_> {
                 }
                 Constraint::Diseq(l, r) => {
                     let (l, r) = (*l, *r);
-                    match (self.arith.value(l), self.arith.value(r)) {
+                    match (
+                        self.theories.arith_ref().value(l),
+                        self.theories.arith_ref().value(r),
+                    ) {
                         (Some(a), Some(b)) => {
                             if is_pos != (a != b) {
                                 return Some(format!(
@@ -123,12 +130,13 @@ impl TheoryManager<'_> {
                             }
                         }
                         _ => {
-                            let (Some(nl), Some(nr)) =
-                                (self.euf.term_to_node(l), self.euf.term_to_node(r))
-                            else {
+                            let (Some(nl), Some(nr)) = (
+                                self.theories.euf_ref().term_to_node(l),
+                                self.theories.euf_ref().term_to_node(r),
+                            ) else {
                                 continue;
                             };
-                            let model_ne = self.euf.are_proven_disequal(nl, nr);
+                            let model_ne = self.theories.euf_ref().are_proven_disequal(nl, nr);
                             if is_pos != model_ne {
                                 return Some(format!(
                                     "diseq atom var={var:?} euf-disequal={model_ne} \
@@ -155,7 +163,7 @@ impl TheoryManager<'_> {
     ///
     /// Prints at most `cap` findings; `NIXIE_SCAN_VIOL=1` gates the caller.
     pub fn debug_scan_congruence_gaps(&self, cap: usize) {
-        let apps = self.euf.debug_app_nodes();
+        let apps = self.theories.euf_ref().debug_app_nodes();
         let mut found = 0usize;
         for i in 0..apps.len() {
             for j in i + 1..apps.len() {
@@ -163,24 +171,27 @@ impl TheoryManager<'_> {
                     return;
                 }
                 let (a, b) = (apps[i], apps[j]);
-                if self.euf.node_func(a) != self.euf.node_func(b) {
+                if self.theories.euf_ref().node_func(a) != self.theories.euf_ref().node_func(b) {
                     continue;
                 }
-                if self.euf.are_equal_immutable(a, b) {
+                if self.theories.euf_ref().are_equal_immutable(a, b) {
                     continue;
                 }
-                let (Some(ka), Some(kb)) = (self.euf.node_args(a), self.euf.node_args(b)) else {
+                let (Some(ka), Some(kb)) = (
+                    self.theories.euf_ref().node_args(a),
+                    self.theories.euf_ref().node_args(b),
+                ) else {
                     continue;
                 };
                 if ka.len() != kb.len() || ka.is_empty() {
                     continue;
                 }
-                let ta = self.euf.node_term(a);
-                let tb = self.euf.node_term(b);
+                let ta = self.theories.euf_ref().node_term(a);
+                let tb = self.theories.euf_ref().node_term(b);
                 let args_eq: Vec<bool> = ka
                     .iter()
                     .zip(kb.iter())
-                    .map(|(x, y)| self.euf.are_equal_immutable(*x, *y))
+                    .map(|(x, y)| self.theories.euf_ref().are_equal_immutable(*x, *y))
                     .collect();
                 if args_eq.iter().all(|&e| e) {
                     eprintln!(
@@ -194,12 +205,17 @@ impl TheoryManager<'_> {
                 let mut all_arith_eq = true;
                 let mut any_value = false;
                 for (&x, &y) in ka.iter().zip(kb.iter()) {
-                    let (Some(tx), Some(ty)) = (self.euf.node_term(x), self.euf.node_term(y))
-                    else {
+                    let (Some(tx), Some(ty)) = (
+                        self.theories.euf_ref().node_term(x),
+                        self.theories.euf_ref().node_term(y),
+                    ) else {
                         all_arith_eq = false;
                         break;
                     };
-                    match (self.arith.value(tx), self.arith.value(ty)) {
+                    match (
+                        self.theories.arith_ref().value(tx),
+                        self.theories.arith_ref().value(ty),
+                    ) {
                         (Some(vx), Some(vy)) => {
                             any_value = true;
                             if vx != vy {
@@ -228,7 +244,8 @@ impl TheoryManager<'_> {
         terms
             .iter()
             .map(|t| {
-                self.arith
+                self.theories
+                    .arith_ref()
                     .debug_describe_term(*t)
                     .unwrap_or_else(|| format!("{t:?}:n/a"))
             })

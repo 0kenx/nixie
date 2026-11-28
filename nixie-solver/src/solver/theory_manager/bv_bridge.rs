@@ -108,8 +108,9 @@ impl TheoryManager<'_> {
             _ => return false,
         }
         let mut encoded: FxHashSet<TermId> = FxHashSet::default();
-        let lhs_ok = encode_bv_term_recursive(self.bv, lhs, manager, &mut encoded);
-        let rhs_ok = lhs_ok && encode_bv_term_recursive(self.bv, rhs, manager, &mut encoded);
+        let lhs_ok = encode_bv_term_recursive(self.theories.bv(), lhs, manager, &mut encoded);
+        let rhs_ok =
+            lhs_ok && encode_bv_term_recursive(self.theories.bv(), rhs, manager, &mut encoded);
         // Whatever was encoded, the opaque leaves it abstracted are live
         // circuits now, and congruence closure must know them (`#P2b-29`).
         self.intern_opaque_leaves(manager);
@@ -130,7 +131,8 @@ impl TheoryManager<'_> {
     /// same `pop`.  Idempotent through `EufSolver::term_to_node`, and cheap:
     /// the list holds only the leaves, never the circuit's interior.
     pub(super) fn intern_opaque_leaves(&mut self, manager: &TermManager) {
-        let leaves: SmallVec<[TermId; 8]> = self.bv.opaque_leaves().iter().copied().collect();
+        let leaves: SmallVec<[TermId; 8]> =
+            self.theories.bv().opaque_leaves().iter().copied().collect();
         for term in leaves {
             self.intern_term_for_congruence(term, manager);
         }
@@ -174,7 +176,7 @@ impl TheoryManager<'_> {
         &mut self,
         manager: &TermManager,
     ) -> Option<TheoryCheckResult> {
-        if !self.euf.has_app_nodes() {
+        if !self.theories.euf().has_app_nodes() {
             return None;
         }
         // A guard only: a round that continues has asserted a new leaf
@@ -233,7 +235,7 @@ impl TheoryManager<'_> {
     pub(super) fn share_euf_equalities_with_bv(&mut self) -> Exchange {
         use nixie_theories::Theory;
         use nixie_theories::TheoryCheckResult as TheoryCheckResultEnum;
-        if self.bv.opaque_leaves().is_empty() || !self.euf.has_app_nodes() {
+        if self.theories.bv().opaque_leaves().is_empty() || !self.theories.euf().has_app_nodes() {
             return Exchange::Unchanged;
         }
         // A guard only: the loop ends on its own when a round asserts nothing
@@ -245,14 +247,14 @@ impl TheoryManager<'_> {
             // Bucket by representative, in leaf-creation order, so which
             // member becomes the witness – and hence which equality is
             // asserted and tagged – never depends on hash iteration order.
-            let leaves: Vec<TermId> = self.bv.opaque_leaves().to_vec();
+            let leaves: Vec<TermId> = self.theories.bv().opaque_leaves().to_vec();
             let mut by_class: FxHashMap<u32, SmallVec<[TermId; 4]>> = FxHashMap::default();
             let mut class_order: Vec<u32> = Vec::new();
             for term in leaves {
-                let Some(node) = self.euf.term_to_node(term) else {
+                let Some(node) = self.theories.euf().term_to_node(term) else {
                     continue;
                 };
-                let root = self.euf.find(node);
+                let root = self.theories.euf().find(node);
                 let members = by_class.entry(root).or_insert_with(|| {
                     class_order.push(root);
                     SmallVec::new()
@@ -266,7 +268,10 @@ impl TheoryManager<'_> {
             // combined model that is not one) or unequal on nothing.
             let stale = class_order.iter().any(|root| {
                 by_class.get(root).is_some_and(|members| {
-                    members.len() > 1 && members.iter().any(|&t| !self.bv.snapshot_covers(t))
+                    members.len() > 1
+                        && members
+                            .iter()
+                            .any(|&t| !self.theories.bv().snapshot_covers(t))
                 })
             });
             if stale {
@@ -284,9 +289,9 @@ impl TheoryManager<'_> {
                 else {
                     continue;
                 };
-                let first_value = self.bv.get_value_big(first);
+                let first_value = self.theories.bv().get_value_big(first);
                 for &other in rest {
-                    if self.bv.get_value_big(other) == first_value {
+                    if self.theories.bv().get_value_big(other) == first_value {
                         continue;
                     }
                     if self.assert_explained_bv_equality(first, other) {
@@ -311,7 +316,7 @@ impl TheoryManager<'_> {
                 self.resource_exhausted = true;
                 return Exchange::Refuted(TheoryCheckResult::Sat);
             }
-            match self.bv.check() {
+            match self.theories.bv().check() {
                 Ok(TheoryCheckResultEnum::Unsat(conflict_terms)) => {
                     return Exchange::Refuted(self.conflict_from_terms(&conflict_terms));
                 }
@@ -342,10 +347,13 @@ impl TheoryManager<'_> {
     /// back includes it and `terms_to_conflict_clause` expands it into the
     /// equality atoms it stands for.
     fn assert_explained_bv_equality(&mut self, lhs: TermId, rhs: TermId) -> bool {
-        let (Some(n1), Some(n2)) = (self.euf.term_to_node(lhs), self.euf.term_to_node(rhs)) else {
+        let (Some(n1), Some(n2)) = (
+            self.theories.euf().term_to_node(lhs),
+            self.theories.euf().term_to_node(rhs),
+        ) else {
             return false;
         };
-        let Some(justification) = self.euf.try_explain_eq(n1, n2) else {
+        let Some(justification) = self.theories.euf().try_explain_eq(n1, n2) else {
             self.bv_euf_undecided = true;
             return false;
         };
@@ -357,11 +365,11 @@ impl TheoryManager<'_> {
         let Some(tag) = self.derived_tag_for(lhs, rhs) else {
             return false;
         };
-        if !self.bv.assert_eq(lhs, rhs) {
+        if !self.theories.bv().assert_eq(lhs, rhs) {
             return false;
         }
         self.derived_reasons.record(tag, justification);
-        self.bv.record_constraint_term(tag);
+        self.theories.bv().record_constraint_term(tag);
         true
     }
 
@@ -430,7 +438,8 @@ impl TheoryManager<'_> {
         // Excluding a function mentioned by even a vacuous quantifier permits
         // three distinct results over BV1, which has only two arguments.
         let mut candidates: Vec<TermId> = self
-            .euf
+            .theories
+            .euf()
             .app_argument_terms()
             .into_iter()
             .filter(|&term| self.bv_width_of(term, manager).is_some())
@@ -443,19 +452,19 @@ impl TheoryManager<'_> {
         candidates.sort_unstable_by_key(|t| t.raw());
 
         // Every candidate needs a circuit for its value to mean anything.
-        let leaves_before = self.bv.opaque_leaves().len();
+        let leaves_before = self.theories.bv().opaque_leaves().len();
         let mut encoded: FxHashSet<TermId> = FxHashSet::default();
         for &term in &candidates {
-            if self.bv.get_bv(term).is_some() {
+            if self.theories.bv().get_bv(term).is_some() {
                 continue;
             }
-            if !encode_bv_term_recursive(self.bv, term, manager, &mut encoded) {
+            if !encode_bv_term_recursive(self.theories.bv(), term, manager, &mut encoded) {
                 self.bv_atom_unmodelled = true;
                 return Exchange::Unchanged;
             }
         }
         self.intern_opaque_leaves(manager);
-        let mut changed = self.bv.opaque_leaves().len() != leaves_before;
+        let mut changed = self.theories.bv().opaque_leaves().len() != leaves_before;
         // A circuit built just now has no value in the model snapshot the
         // last check left (its bits read as `0`, a constant's pinned bits
         // included), so the partition below would be read off nothing: one
@@ -464,7 +473,11 @@ impl TheoryManager<'_> {
         // (an atom whose other operand could not be modelled is never
         // asserted, so nothing re-solves): `snapshot_covers` is the test, and
         // the recheck-12 wrong `unsat` read a `#b1` defined that way as `#b0`.
-        if !encoded.is_empty() || candidates.iter().any(|&t| !self.bv.snapshot_covers(t)) {
+        if !encoded.is_empty()
+            || candidates
+                .iter()
+                .any(|&t| !self.theories.bv().snapshot_covers(t))
+        {
             changed = true;
             if let Some(refuted) = self.refresh_bv_snapshot() {
                 return refuted;
@@ -495,19 +508,19 @@ impl TheoryManager<'_> {
                 }
                 Partition::Lemma(lemma) => lemma,
             };
-            if !self.bv.assert_any(&lemma.differ, &lemma.equal) {
+            if !self.theories.bv().assert_any(&lemma.differ, &lemma.equal) {
                 self.bv_euf_undecided = true;
                 return Exchange::Unchanged;
             }
             self.derived_reasons
                 .record(lemma.tag, lemma.explanation.iter().copied());
-            self.bv.record_constraint_term(lemma.tag);
+            self.theories.bv().record_constraint_term(lemma.tag);
             changed = true;
             if self.charge_bv_embedded_check() {
                 self.resource_exhausted = true;
                 return Exchange::Refuted(TheoryCheckResult::Sat);
             }
-            match self.bv.check() {
+            match self.theories.bv().check() {
                 Ok(TheoryCheckResultEnum::Sat) => {}
                 Ok(TheoryCheckResultEnum::Unsat(conflict_terms)) => {
                     return Exchange::Refuted(self.conflict_from_terms(&conflict_terms));
@@ -545,7 +558,7 @@ impl TheoryManager<'_> {
             // definition (the tautological merge below trusts this key).
             let value = match self.bv_literal_value(term, width) {
                 Some(value) => value,
-                None => match self.bv.get_value_big(term) {
+                None => match self.theories.bv().get_value_big(term) {
                     Some(value) => value,
                     None => return Partition::Undecided,
                 },
@@ -566,12 +579,13 @@ impl TheoryManager<'_> {
                 continue;
             };
             for &other in members.iter().skip(1) {
-                let (Some(n1), Some(n2)) =
-                    (self.euf.term_to_node(first), self.euf.term_to_node(other))
-                else {
+                let (Some(n1), Some(n2)) = (
+                    self.theories.euf().term_to_node(first),
+                    self.theories.euf().term_to_node(other),
+                ) else {
                     continue;
                 };
-                if self.euf.find(n1) == self.euf.find(n2) {
+                if self.theories.euf().find(n1) == self.theories.euf().find(n2) {
                     continue;
                 }
                 // Two bit-vector literals of one value under two term ids are
@@ -582,7 +596,7 @@ impl TheoryManager<'_> {
                 // reading, so this merge can only join equal literals.
                 if self.is_bv_constant(first) && self.is_bv_constant(other) {
                     self.tautological_reasons.insert(first);
-                    let _ = self.euf.merge(n1, n2, first);
+                    let _ = self.theories.euf().merge(n1, n2, first);
                     continue;
                 }
                 pairs.push((first, other));
@@ -606,17 +620,20 @@ impl TheoryManager<'_> {
             used.insert(tag);
             tagged.push((tag, s, t));
         }
-        self.euf.push();
+        self.theories.euf().push();
         for &(tag, s, t) in &tagged {
-            let (Some(n1), Some(n2)) = (self.euf.term_to_node(s), self.euf.term_to_node(t)) else {
+            let (Some(n1), Some(n2)) = (
+                self.theories.euf().term_to_node(s),
+                self.theories.euf().term_to_node(t),
+            ) else {
                 continue;
             };
-            if self.euf.merge(n1, n2, tag).is_err() {
-                self.euf.pop();
+            if self.theories.euf().merge(n1, n2, tag).is_err() {
+                self.theories.euf().pop();
                 return Partition::Undecided;
             }
         }
-        let outcome = match self.euf.check_conflicts() {
+        let outcome = match self.theories.euf().check_conflicts() {
             Some(explanation) => self.lemma_from_explanation(&tagged, explanation, None),
             None => self.induced_leaf_lemma(&tagged),
         };
@@ -625,7 +642,7 @@ impl TheoryManager<'_> {
         } else {
             outcome
         };
-        self.euf.pop();
+        self.theories.euf().pop();
         outcome
     }
 
@@ -641,7 +658,7 @@ impl TheoryManager<'_> {
         if self.var_to_parsed_arith.is_empty() {
             return Partition::Consistent;
         }
-        let mut terms = self.arith.interface_terms().to_vec();
+        let mut terms = self.theories.arith().interface_terms().to_vec();
         terms.sort_unstable();
         let mut first = FxHashMap::default();
         let mut equalities = Vec::new();
@@ -654,13 +671,16 @@ impl TheoryManager<'_> {
             {
                 continue;
             }
-            let Some(node) = self.euf.term_to_node(term) else {
+            let Some(node) = self.theories.euf().term_to_node(term) else {
                 continue;
             };
-            let root = self.euf.find(node);
+            let root = self.theories.euf().find(node);
             if let Some(&other) = first.get(&root) {
                 equalities.push((other, term));
-                match (self.arith.value(other), self.arith.value(term)) {
+                match (
+                    self.theories.arith().value(other),
+                    self.theories.arith().value(term),
+                ) {
                     (Some(a), Some(b)) => disagrees |= a != b,
                     _ => return Partition::Undecided,
                 }
@@ -671,9 +691,9 @@ impl TheoryManager<'_> {
         if !disagrees {
             return Partition::Consistent;
         }
-        self.arith.push();
+        self.theories.arith().push();
         for &(a, b) in &equalities {
-            self.arith.assert_eq(
+            self.theories.arith().assert_eq(
                 &[
                     (a, Rational64::from_integer(1)),
                     (b, Rational64::from_integer(-1)),
@@ -682,8 +702,8 @@ impl TheoryManager<'_> {
                 a,
             );
         }
-        let result = self.arith.check();
-        self.arith.pop();
+        let result = self.theories.arith().check();
+        self.theories.arith().pop();
         match result {
             Ok(Result::Unsat(_)) => {
                 // The scoped probe used only the live arithmetic assertions,
@@ -712,12 +732,12 @@ impl TheoryManager<'_> {
             Ok(Result::Sat) => {
                 // Pop may change the tableau point. Recheck the original
                 // system and inspect the actual point that will be published.
-                if !matches!(self.arith.check(), Ok(Result::Sat)) {
+                if !matches!(self.theories.arith().check(), Ok(Result::Sat)) {
                     return Partition::Undecided;
                 }
                 if equalities.iter().all(|&(a, b)| {
                     matches!(
-                        (self.arith.value(a), self.arith.value(b)),
+                        (self.theories.arith().value(a), self.theories.arith().value(b)),
                         (Some(x), Some(y)) if x == y
                     )
                 }) {
@@ -735,14 +755,14 @@ impl TheoryManager<'_> {
     /// differ, and derive the lemma that separates one of the merged pairs
     /// or equates the leaves.
     fn induced_leaf_lemma(&mut self, tagged: &[(TermId, TermId, TermId)]) -> Partition {
-        let leaves: Vec<TermId> = self.bv.opaque_leaves().to_vec();
+        let leaves: Vec<TermId> = self.theories.bv().opaque_leaves().to_vec();
         let mut by_class: FxHashMap<u32, SmallVec<[TermId; 4]>> = FxHashMap::default();
         let mut class_order: Vec<u32> = Vec::new();
         for term in leaves {
-            let Some(node) = self.euf.term_to_node(term) else {
+            let Some(node) = self.theories.euf().term_to_node(term) else {
                 continue;
             };
-            let root = self.euf.find(node);
+            let root = self.theories.euf().find(node);
             let members = by_class.entry(root).or_insert_with(|| {
                 class_order.push(root);
                 SmallVec::new()
@@ -756,17 +776,18 @@ impl TheoryManager<'_> {
             let Some(&first) = members.first() else {
                 continue;
             };
-            let first_value = self.bv.get_value_big(first);
+            let first_value = self.theories.bv().get_value_big(first);
             for &other in members.iter().skip(1) {
-                if self.bv.get_value_big(other) == first_value {
+                if self.theories.bv().get_value_big(other) == first_value {
                     continue;
                 }
-                let (Some(n1), Some(n2)) =
-                    (self.euf.term_to_node(first), self.euf.term_to_node(other))
-                else {
+                let (Some(n1), Some(n2)) = (
+                    self.theories.euf().term_to_node(first),
+                    self.theories.euf().term_to_node(other),
+                ) else {
                     continue;
                 };
-                let Some(explanation) = self.euf.try_explain_eq(n1, n2) else {
+                let Some(explanation) = self.theories.euf().try_explain_eq(n1, n2) else {
                     return Partition::Undecided;
                 };
                 return self.lemma_from_explanation(tagged, explanation, Some((first, other)));
@@ -853,7 +874,7 @@ impl TheoryManager<'_> {
             self.resource_exhausted = true;
             return Some(Exchange::Refuted(TheoryCheckResult::Sat));
         }
-        match self.bv.check() {
+        match self.theories.bv().check() {
             Ok(TheoryCheckResultEnum::Sat) => None,
             Ok(TheoryCheckResultEnum::Unsat(conflict_terms)) => {
                 Some(Exchange::Refuted(self.conflict_from_terms(&conflict_terms)))

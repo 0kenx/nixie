@@ -199,14 +199,15 @@ impl super::Solver {
     /// directions – never fewer clauses than the live assertions require.
     pub(super) fn debug_assert_scope_restored(&self, state: &ContextState) {
         let super::Solver {
-            user_state: _,      // INVARIANT: registration at root; search scopes unwind per solve.
-            config: _,          // INVARIANT: user configuration
-            sat: _,             // SCOPED: SatSolver::push/pop
+            user_state: _, // INVARIANT: registration at root; search scopes unwind per solve.
+            registered_theories: _, // INVARIANT: registration at construction; reset() resets each.
+            config: _,     // INVARIANT: user configuration
+            sat: _,        // SCOPED: SatSolver::push/pop
             branch_priority: _, // NOT trailed: empty queue is sound
-            euf: _,             // SCOPED: reset by `rebase_theory_state`
-            arith: _,           // SCOPED: reset by `rebase_theory_state`
-            bv: _,              // SCOPED: reset by `rebase_theory_state`
-            debug_tag: _,       // debug only: never read on a semantic path
+            euf: _,        // SCOPED: reset by `rebase_theory_state`
+            arith: _,      // SCOPED: reset by `rebase_theory_state`
+            bv: _,         // SCOPED: reset by `rebase_theory_state`
+            debug_tag: _,  // debug only: never read on a semantic path
             model_euf_snapshot: _, // RESULT: cleared by `invalidate_results`
             // at the top of `pop` (model-production snapshot).
             check_deadline: _, // NOT trailed: recomputed by `begin_check_budget`
