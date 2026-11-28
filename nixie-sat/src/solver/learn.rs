@@ -2747,7 +2747,7 @@ impl Solver {
         // propagation never fires on, losing an implication (which, if it was
         // the one that closed a branch, can change the search enough to
         // matter).  Rewinding is always safe: re-propagating a literal that is
-        // still assigned is a no-op. (Ported from upstream v0.3.3.)
+        // still assigned is a no-op.
         self.trail.reset_propagation_head();
     }
 
@@ -2887,7 +2887,6 @@ impl Solver {
         // queue under probe decision levels and threw the resulting
         // assignments away on backtrack.  Rewind the head so the next
         // `propagate()` re-derives the level-0 consequences that were lost.
-        // (Ported from upstream v0.3.3.)
         self.trail.reset_propagation_head();
         (viv_short, viv_sub)
     }
@@ -3748,7 +3747,6 @@ impl Solver {
         // its own site.  Rewinding the head makes the next `propagate()`
         // rescan the whole trail and re-derive every lost level-0
         // consequence; re-propagating an already-assigned literal is a no-op.
-        // (Ported from upstream v0.3.3.)
         self.trail.reset_propagation_head();
     }
 }

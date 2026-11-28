@@ -1,6 +1,6 @@
 # Nixie WASM Release Checklist
 
-This document provides a step-by-step checklist for releasing @cooljapan/nixie to NPM and deploying the playground.
+This document provides a step-by-step checklist for releasing @0kenx/nixie to NPM and deploying the playground.
 
 ## Pre-Release Checklist
 
@@ -91,7 +91,7 @@ See [BROWSER_TESTING.md](./BROWSER_TESTING.md) for detailed testing guide.
 
 2. [ ] Verify package name is available (first release only)
    ```bash
-   npm view @cooljapan/nixie
+   npm view @0kenx/nixie
    ```
 
 ### Dry Run
@@ -125,7 +125,7 @@ See [BROWSER_TESTING.md](./BROWSER_TESTING.md) for detailed testing guide.
 
 6. [ ] Verify publication
    ```bash
-   npm view @cooljapan/nixie
+   npm view @0kenx/nixie
    ```
 
 7. [ ] Push git tag
@@ -140,19 +140,19 @@ See [BROWSER_TESTING.md](./BROWSER_TESTING.md) for detailed testing guide.
 
 - [ ] Verify unpkg
   ```
-  https://unpkg.com/@cooljapan/nixie@X.Y.Z/
+  https://unpkg.com/@0kenx/nixie@X.Y.Z/
   ```
 
 - [ ] Verify jsDelivr
   ```
-  https://cdn.jsdelivr.net/npm/@cooljapan/nixie@X.Y.Z/
+  https://cdn.jsdelivr.net/npm/@0kenx/nixie@X.Y.Z/
   ```
 
 - [ ] Test CDN loading
   Create a simple HTML file:
   ```html
   <script type="module">
-    import init from 'https://unpkg.com/@cooljapan/nixie@X.Y.Z/pkg/nixie_wasm.js';
+    import init from 'https://unpkg.com/@0kenx/nixie@X.Y.Z/pkg/nixie_wasm.js';
     await init();
     console.log('Loaded from CDN!');
   </script>
@@ -253,12 +253,12 @@ If issues are found after release:
 
 ### Option 1: Deprecate Version
 ```bash
-npm deprecate @cooljapan/nixie@X.Y.Z "This version has issues, use X.Y.Z+1 instead"
+npm deprecate @0kenx/nixie@X.Y.Z "This version has issues, use X.Y.Z+1 instead"
 ```
 
 ### Option 2: Unpublish (within 72 hours)
 ```bash
-npm unpublish @cooljapan/nixie@X.Y.Z
+npm unpublish @0kenx/nixie@X.Y.Z
 ```
 
 **Note**: Only use this for critical security issues.
@@ -274,14 +274,14 @@ npm unpublish @cooljapan/nixie@X.Y.Z
 ### Package Health
 - [ ] Check NPM download stats
   ```
-  https://npm-stat.com/charts.html?package=@cooljapan/nixie
+  https://npm-stat.com/charts.html?package=@0kenx/nixie
   ```
 
 - [ ] Monitor GitHub issues for bug reports
 
 - [ ] Check CDN hit rates
   ```
-  https://www.jsdelivr.com/package/npm/@cooljapan/nixie
+  https://www.jsdelivr.com/package/npm/@0kenx/nixie
   ```
 
 ### Performance

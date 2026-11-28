@@ -2744,7 +2744,6 @@ impl TermManager {
     /// because it interns a well-formed term at the wrong sort, which can
     /// flip a query between `sat` and `unsat`.  The checked function returns
     /// `NixieError::SortMismatchSimple` naming both operand sorts.
-    /// (Ported from upstream v0.3.3.)
     pub fn try_mk_bv_concat(
         &mut self,
         lhs: TermId,

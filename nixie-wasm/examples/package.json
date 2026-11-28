@@ -9,7 +9,7 @@
     "run:ts": "ts-node basic.ts"
   },
   "dependencies": {
-    "@cooljapan/nixie": "file:../pkg"
+    "@0kenx/nixie": "file:../pkg"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

@@ -136,7 +136,6 @@ impl ValueFactory {
                 }
                 // The reserved five-element `RoundingMode` sort: named
                 // inhabitants, so the default is the canonical `RNE`.
-                // (Ported from upstream v0.3.3.)
                 SortKind::RoundingMode => break Value::RoundingMode(RoundingMode::RNE),
                 // The default array is the constant array over the range sort's
                 // own default, with no stored exceptions. Propagates `None` if
@@ -454,8 +453,7 @@ mod tests {
     #[test]
     fn test_default_value_dispatches_on_sort_kind_not_raw_sort_id() {
         let mut manager = SortManager::new();
-        // 4th/5th interned sorts -> raw ids 4/5 (RoundingMode now takes 3;
-        // ported from upstream v0.3.3).
+        // 4th/5th interned sorts -> raw ids 4/5 (RoundingMode takes 3).
         let bv64 = manager.bitvec(64);
         let arr = manager.array(manager.int_sort, manager.bool_sort);
         assert_eq!(bv64.raw(), 4);

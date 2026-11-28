@@ -1,6 +1,6 @@
-//! NIA-over-LP relaxation dispatch (upstream v0.3.3's `arithmetic::nla`
-//! wiring), deliberately OUTSIDE the `nlsat` feature gate: the engine is
-//! `std`-gated upstream too, so both feature builds carry it.
+//! NIA-over-LP relaxation dispatch, deliberately OUTSIDE the `nlsat`
+//! feature gate: the engine is `std`-gated too, so both feature builds carry
+//! it.
 
 use super::Solver;
 #[allow(unused_imports)]
@@ -22,8 +22,7 @@ impl Solver {
     /// is not taken on trust: the witness is re-checked with `holds_under`
     /// against the untouched assertions in exact `BigRational` arithmetic and
     /// a model is installed only if it really satisfies them. A witness that
-    /// fails yields no verdict and the caller falls through. (Ported from
-    /// upstream v0.3.3.)
+    /// fails yields no verdict and the caller falls through.
     pub(super) fn dispatch_nla_relaxation(
         &mut self,
         manager: &mut TermManager,

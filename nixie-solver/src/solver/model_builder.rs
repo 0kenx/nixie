@@ -825,7 +825,7 @@ impl Solver {
     }
 
     /// Read the value of every free `RoundingMode` constant out of the SAT
-    /// assignment.  (Ported from upstream v0.3.3.)
+    /// assignment.
     ///
     /// This needs no search and no heuristic, because the solver has already
     /// decided it. `Context::declare_const` asserts a closure axiom

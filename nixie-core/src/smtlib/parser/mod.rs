@@ -112,7 +112,7 @@ pub enum Command {
     /// drops every constraint on `f`, silently solving a strictly weaker
     /// problem and turning `unsat` into `sat` with a meaningless model. A
     /// consumer that cannot solve recursive definitions must error or answer
-    /// `unknown`. (Ported from upstream v0.3.3.)
+    /// `unknown`.
     DefineFunsRec(Vec<RecFunDecl>),
     /// Assert
     Assert(TermId),

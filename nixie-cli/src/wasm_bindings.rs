@@ -14,15 +14,15 @@
 //! ## Installation
 //!
 //! ```bash
-//! npm install @cooljapan/nixie
+//! npm install @0kenx/nixie
 //! # or
-//! yarn add @cooljapan/nixie
+//! yarn add @0kenx/nixie
 //! ```
 //!
 //! ## Basic Usage (JavaScript)
 //!
 //! ```javascript
-//! import init, { WasmSolver } from '@cooljapan/nixie';
+//! import init, { WasmSolver } from '@0kenx/nixie';
 //!
 //! async function solveSMT() {
 //!     // Initialize the WASM module
@@ -57,7 +57,7 @@
 //! ## TypeScript Usage
 //!
 //! ```typescript
-//! import init, { WasmSolver, WasmErrorKind } from '@cooljapan/nixie';
+//! import init, { WasmSolver, WasmErrorKind } from '@0kenx/nixie';
 //!
 //! interface SMTModel {
 //!     [key: string]: {
@@ -94,7 +94,7 @@
 //!
 //! ```typescript
 //! import { useState, useEffect } from 'react';
-//! import init, { WasmSolver } from '@cooljapan/nixie';
+//! import init, { WasmSolver } from '@0kenx/nixie';
 //!
 //! function SMTSolverComponent() {
 //!     const [solver, setSolver] = useState<WasmSolver | null>(null);
@@ -234,7 +234,7 @@ export interface Statistics {
  *
  * @example
  * ```typescript
- * import init, { WasmSolver } from '@cooljapan/nixie';
+ * import init, { WasmSolver } from '@0kenx/nixie';
  *
  * async function main() {
  *     await init();
@@ -433,7 +433,7 @@ pub fn write_typescript_types(path: &Path) -> Result<(), String> {
 pub const EXAMPLE_JS_BASIC: &str = r#"// Basic Nixie WASM Usage Example
 // Run with: node --experimental-wasm-modules basic.mjs
 
-import init, { WasmSolver } from '@cooljapan/nixie';
+import init, { WasmSolver } from '@0kenx/nixie';
 
 async function main() {
     // Initialize WASM module
@@ -479,7 +479,7 @@ main().catch(console.error);
 pub const EXAMPLE_JS_INCREMENTAL: &str = r#"// Incremental Solving with Nixie WASM
 // Demonstrates push/pop for exploring multiple scenarios
 
-import init, { WasmSolver } from '@cooljapan/nixie';
+import init, { WasmSolver } from '@0kenx/nixie';
 
 async function main() {
     await init();
@@ -532,7 +532,7 @@ main().catch(console.error);
 /// Example TypeScript code with error handling
 pub const EXAMPLE_TS_ERROR_HANDLING: &str = r#"// TypeScript Example with Error Handling
 
-import init, { WasmSolver, WasmErrorKind } from '@cooljapan/nixie';
+import init, { WasmSolver, WasmErrorKind } from '@0kenx/nixie';
 
 interface NixieError {
     kind: string;
@@ -606,7 +606,7 @@ main().catch(console.error);
 pub const EXAMPLE_JS_BITVECTORS: &str = r#"// Bitvector Operations with Nixie WASM
 // Useful for hardware verification and low-level programming
 
-import init, { WasmSolver } from '@cooljapan/nixie';
+import init, { WasmSolver } from '@0kenx/nixie';
 
 async function main() {
     await init();
@@ -681,10 +681,10 @@ pub fn format_wasm_help() -> String {
 The nixie-wasm crate provides WebAssembly bindings for using Nixie in browsers and Node.js.
 
 Installation:
-  npm install @cooljapan/nixie
+  npm install @0kenx/nixie
 
 Usage in JavaScript:
-  import init, { WasmSolver } from '@cooljapan/nixie';
+  import init, { WasmSolver } from '@0kenx/nixie';
 
   await init();
   const solver = new WasmSolver();
@@ -756,7 +756,7 @@ mod tests {
     #[test]
     fn test_format_wasm_help() {
         let help = format_wasm_help();
-        assert!(help.contains("npm install @cooljapan/nixie"));
+        assert!(help.contains("npm install @0kenx/nixie"));
         assert!(help.contains("WasmSolver"));
     }
 }

@@ -92,7 +92,7 @@ fn mod_atom_is_not_spuriously_decided() {
 #[test]
 fn nonlinear_atom_is_not_spuriously_decided() {
     // (* x y) > 5 ∧ (* x y) < 3 is unsat, but the product is nonlinear.
-    // Since the NIA-over-LP relaxation engine landed (upstream v0.3.3 port),
+    // Since the NIA-over-LP relaxation engine landed (an upstream port),
     // this is a genuine, proof-backed Unsat: the relaxation replaces the
     // product with a monic variable `v` and `v > 5 ∧ v < 3` is LP-infeasible,
     // and an infeasible relaxation soundly refutes the original. What is

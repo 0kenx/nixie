@@ -95,7 +95,7 @@ impl Solver {
         let backend = self.nl_backend(manager)?;
 
         // The algebraic side-channel is cleared here, at the entry of the
-        // only procedure that populates it (upstream v0.3.3): `invalidate_
+        // only procedure that populates it: `invalidate_
         // results` fires when the assertion stack moves, but a repeated
         // `check` on an unchanged stack does not go through that hook, and
         // neither does a `check` whose verdict this time comes from the
@@ -158,7 +158,7 @@ impl Solver {
 
         match result {
             NlDispatchResult::Sat(nl_model) => {
-                // The exact-value channel (upstream v0.3.3): when the
+                // The exact-value channel: when the
                 // dispatcher's witness is algebraic there is no rational
                 // `Model` to install at all – √2 has no term in the rational
                 // term language – so the channel carries the whole assignment
@@ -286,8 +286,8 @@ impl Solver {
             model.set(term, value_term);
             interpretation.pin_truth(term, value);
         }
-        // Publication gate (upstream v0.3.3's `adopt_nl_witness`, fork-adapted
-        // to `refuted_under`): the witness is re-evaluated against every
+        // Publication gate (`adopt_nl_witness`, fork-adapted to
+        // `refuted_under`): the witness is re-evaluated against every
         // current assertion in exact `BigRational`, over the *original*
         // assertion terms, before anything is installed. A witness some
         // assertion definitely evaluates FALSE under is a proof it is not a

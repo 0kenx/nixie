@@ -6,7 +6,7 @@
 //! cell-decomposition core (`nlsat`, and the `nixie-nlsat` crate behind it) is
 //! feature-gated. Splitting the vocabulary out is what lets the OFF build keep
 //! answering QF_NIA nonlinear goals the searches can decide, exactly as
-//! upstream v0.3.3's feature split does.
+//! upstream's feature split does.
 
 use crate::prelude::HashMap;
 #[allow(unused_imports)]

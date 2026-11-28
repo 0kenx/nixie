@@ -4,7 +4,7 @@
 // This example demonstrates basic usage of nixie-wasm for SMT solving
 // in JavaScript/Node.js environments.
 
-import init, { WasmSolver } from '@cooljapan/nixie';
+import init, { WasmSolver } from '@0kenx/nixie';
 
 async function main() {
     // Initialize WASM module (required before creating solver instances)

@@ -75,7 +75,7 @@ export type LogicName =
  *
  * @example
  * ```typescript
- * import init, { WasmSolver } from '@cooljapan/nixie';
+ * import init, { WasmSolver } from '@0kenx/nixie';
  *
  * await init();
  * const solver = new WasmSolver();
@@ -743,7 +743,7 @@ export class WasmSolver {
  *
  * @example
  * ```typescript
- * import { version } from '@cooljapan/nixie';
+ * import { version } from '@0kenx/nixie';
  * console.log(`Nixie WASM version: ${version()}`);
  * ```
  */
@@ -760,7 +760,7 @@ export function version(): string;
  *
  * @example
  * ```typescript
- * import init from '@cooljapan/nixie';
+ * import init from '@0kenx/nixie';
  * await init();
  * ```
  */

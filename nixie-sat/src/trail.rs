@@ -588,7 +588,7 @@ impl Trail {
     /// level-0 literals *at the probe level*, whose backtrack then discards
     /// the consequences).  Re-propagating a literal that is still assigned is
     /// a no-op, so rewinding is always safe; it only costs one extra pass
-    /// over the retained watch lists. (Doc from upstream v0.3.3.)
+    /// over the retained watch lists.
     pub fn reset_propagation_head(&mut self) {
         self.prop_head = 0;
     }

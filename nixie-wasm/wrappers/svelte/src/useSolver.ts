@@ -81,7 +81,7 @@ export function useSolver(options: SolverOptions = {}): UseSolverResult {
       error.set(null);
 
       // Dynamic import to avoid SSR issues
-      const { default: init, WasmSolver } = await import('@cooljapan/nixie');
+      const { default: init, WasmSolver } = await import('@0kenx/nixie');
 
       // Initialize WASM module
       await init();

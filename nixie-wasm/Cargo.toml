@@ -13,7 +13,7 @@ categories = ["wasm"]
 publish = false
 
 [package.metadata.wasm-pack]
-namespace = "cooljapan"
+namespace = "0kenx"
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

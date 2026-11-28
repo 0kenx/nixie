@@ -1035,7 +1035,7 @@ fn record_alias(
 /// be correct for them too – the inner write is never visible under
 /// co-equality.
 ///
-/// Found via upstream v0.3.3's `store_commutativity_without_distinctness_is_sat`
+/// Found via OxiZ's `store_commutativity_without_distinctness_is_sat`
 /// control: with `i = j` the two flat implications `(k = i) ⇒ x` and
 /// `(k = j) ⇒ y` both fire on a chain whose true value at the co-equal index
 /// is only `y`, forcing `x = y` and a false `unsat`.

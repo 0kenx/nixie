@@ -5,7 +5,7 @@ Svelte wrapper for Nixie WASM SMT Solver.
 ## Installation
 
 ```bash
-npm install @nixie/svelte @cooljapan/nixie
+npm install @nixie/svelte @0kenx/nixie
 ```
 
 ## Usage

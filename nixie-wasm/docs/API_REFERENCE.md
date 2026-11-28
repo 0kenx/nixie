@@ -766,7 +766,7 @@ Returns the Nixie WASM version.
 
 **Example:**
 ```javascript
-import { version } from '@cooljapan/nixie';
+import { version } from '@0kenx/nixie';
 console.log(`Nixie WASM version: ${version()}`);
 ```
 
@@ -777,7 +777,7 @@ console.log(`Nixie WASM version: ${version()}`);
 Nixie WASM includes full TypeScript declarations. Import types as:
 
 ```typescript
-import { WasmSolver, WasmErrorKind } from '@cooljapan/nixie';
+import { WasmSolver, WasmErrorKind } from '@0kenx/nixie';
 
 const solver = new WasmSolver();
 solver.setLogic("QF_LIA");

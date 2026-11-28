@@ -251,7 +251,7 @@ impl Solver {
                         // call removes 6-31% of all scans on BIG-heavy
                         // instances with bit-identical search trajectories;
                         // the same filter *inside* the function was measured
-                        // (upstream v0.3.3) to change *which* clauses get
+                        // (upstream) to change *which* clauses get
                         // learned, because a binary clause can also propagate
                         // from the watch lists where the BIG edge may not
                         // exist.

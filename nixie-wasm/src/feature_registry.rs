@@ -5,7 +5,7 @@
 //! The `minimal` Cargo feature is meant to produce a smaller WASM bundle by
 //! excluding subsystems that are large but rarely needed in browser contexts.
 //! Exactly one of the six delivers that today, and it is the only one with a
-//! measurement behind it (ported from upstream v0.3.3):
+//! measurement behind it:
 //!
 //! | Excluded subsystem                  | Saving                        | Basis         |
 //! |-------------------------------------|-------------------------------|---------------|

@@ -5,7 +5,7 @@ React wrapper for Nixie WASM SMT Solver.
 ## Installation
 
 ```bash
-npm install @nixie/react @cooljapan/nixie
+npm install @nixie/react @0kenx/nixie
 ```
 
 ## Usage

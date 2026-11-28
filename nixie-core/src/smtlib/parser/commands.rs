@@ -634,7 +634,6 @@ impl<'a> Parser<'a> {
                     // nullary declaration.  Checked here rather than in
                     // `parse_sort` so that the nullary spelling
                     // `(declare-fun m () RoundingMode)` still works.
-                    // (Ported from upstream v0.3.3.)
                     for &arg_sort_id in &arg_sort_ids {
                         self.reject_unsupported_rounding_mode_position(
                             arg_sort_id,

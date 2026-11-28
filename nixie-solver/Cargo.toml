@@ -49,7 +49,7 @@ std = [
 # Nonlinear dispatch: forwards to `nixie-theories/nlsat` (which pulls the
 # `nixie-nlsat` crate). With it OFF the `NlsatTheory` field and the
 # cell-decomposition dispatch compile out and the honesty gate answers
-# `unknown` for nonlinear atoms. (Ported from upstream v0.3.3.)
+# `unknown` for nonlinear atoms.
 nlsat = ["nixie-theories/nlsat", "std"]
 parallel-theories = ["rayon"]
 property-tests = []

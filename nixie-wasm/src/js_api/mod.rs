@@ -13,7 +13,7 @@
 //! # Example
 //!
 //! ```javascript
-//! import init, { AsyncSolver } from '@cooljapan/nixie';
+//! import init, { AsyncSolver } from '@0kenx/nixie';
 //!
 //! await init();
 //! const solver = new AsyncSolver();

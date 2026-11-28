@@ -2589,7 +2589,7 @@ impl<'a> RealPolyTranslator<'a> {
 
 /// Map NRA poly-var indices back to TermIds via the translator cache.
 fn extract_nra_model(translator: &RealPolyTranslator<'_>) -> HashMap<TermId, BigRational> {
-    // All-or-nothing (upstream v0.3.3): a variable holding an algebraic point
+    // All-or-nothing (upstream's rule): a variable holding an algebraic point
     // answers None from `arith_value`, and a partial rational map would be
     // completed with sort defaults by whatever renders the model – an
     // assignment that satisfies nothing. Refusing wholesale keeps the
@@ -2610,8 +2610,7 @@ fn extract_nra_model(translator: &RealPolyTranslator<'_>) -> HashMap<TermId, Big
 
 /// The exact-value witness, for the real models [`extract_nra_model`] has to
 /// decline. Empty map = "channel does not apply, use the rational one";
-/// otherwise it covers **every** variable, rationals included. (Ported from
-/// upstream v0.3.3.)
+/// otherwise it covers **every** variable, rationals included.
 fn algebraic_witness_from_real_translator(
     translator: &RealPolyTranslator<'_>,
 ) -> rustc_hash::FxHashMap<TermId, crate::nl_witness::NlWitnessValue> {
@@ -2656,9 +2655,8 @@ fn algebraic_witness_from_real_translator(
 /// Put a `CadPoint::Algebraic` defining polynomial into `root-obj` normal
 /// form: integer coefficients indexed by degree, primitive, positive leading
 /// coefficient. `None` when not a univariate polynomial of degree >= 1.
-/// (Ported from upstream v0.3.3; the normalisation-is-sound argument lives
-/// there – clearing denominators / dividing content / sign flipping reorder
-/// no root.)
+/// The normalisation is sound: clearing denominators / dividing content /
+/// sign flipping reorder no root.
 fn root_obj_coefficients(
     poly: &nixie_math::polynomial::Polynomial,
 ) -> Option<Vec<num_bigint::BigInt>> {

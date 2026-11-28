@@ -1200,7 +1200,6 @@ impl Context {
             // A rounding-mode value: a nullary `Var` at the reserved
             // `RoundingMode` sort, interned under the canonical long name –
             // print the name (that IS the value's SMT-LIB spelling).
-            // (Ported from upstream v0.3.3.)
             Some(TermKind::Var(spur))
                 if self
                     .terms

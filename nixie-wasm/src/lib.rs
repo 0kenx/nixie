@@ -155,7 +155,7 @@ pub fn init() {
 /// # Example (JavaScript)
 ///
 /// ```javascript
-/// import { version } from '@cooljapan/nixie';
+/// import { version } from '@0kenx/nixie';
 /// console.log(`Nixie WASM version: ${version()}`);
 /// ```
 #[wasm_bindgen]

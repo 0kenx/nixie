@@ -5,7 +5,7 @@
 // This example demonstrates TypeScript usage with proper typing
 // and error handling for production applications.
 
-import init, { WasmSolver } from '@cooljapan/nixie';
+import init, { WasmSolver } from '@0kenx/nixie';
 
 // Type definitions (these would normally come from nixie-wasm types)
 interface NixieError {

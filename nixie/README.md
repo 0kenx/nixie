@@ -4,7 +4,7 @@ Next-Generation SMT Solver in Pure Rust
 
 [![Crates.io](https://img.shields.io/crates/v/nixie.svg)](https://crates.io/crates/nixie)
 [![Documentation](https://docs.rs/nixie/badge.svg)](https://docs.rs/nixie)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/cool-japan/oxiz/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/0kenx/nixie/blob/main/LICENSE)
 
 > **Version**: 0.3.1 | **Status**: Meta-crate | **Tests**: 25
 
@@ -112,9 +112,9 @@ Note: the core SAT/theory solver (`Solver`, `TermManager`) is always available â
 ## Documentation
 
 - [API Documentation](https://docs.rs/nixie)
-- [GitHub Repository](https://github.com/cool-japan/oxiz)
-- [Examples](https://github.com/cool-japan/oxiz/tree/main/examples)
+- [GitHub Repository](https://github.com/0kenx/nixie)
+- [Examples](https://github.com/0kenx/nixie/tree/main/nixie/examples)
 
 ## License
 
-Licensed under Apache License 2.0 ([LICENSE](https://github.com/cool-japan/oxiz/blob/main/LICENSE)).
+Licensed under Apache License 2.0 ([LICENSE](https://github.com/0kenx/nixie/blob/main/LICENSE)).

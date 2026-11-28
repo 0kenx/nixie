@@ -44,7 +44,7 @@ pub(super) enum ArithDecision {
     Value(BigRational),
     /// An exact real-algebraic witness (defining polynomial + isolating
     /// interval), committed for a variable whose feasible set holds no
-    /// rational point. (Ported from upstream v0.3.3.)
+    /// rational point.
     AlgebraicValue { point: crate::cad::CadPoint },
     /// Provably infeasible over the reals; carries a valid conflict lemma.
     ProvedEmpty(Vec<Literal>),
@@ -290,7 +290,7 @@ impl NlsatSolver {
             // candidate walk over the cells of the sign-invariant
             // decomposition is a decision procedure for this (pure) case, so
             // exhausting it without a satisfying cell is a *proof* of
-            // emptiness, not a shrug. (Ported from upstream v0.3.3.)
+            // emptiness, not a shrug.
             return match self.sample_algebraic_witness(var) {
                 AlgebraicWitness::Found(point) => ArithDecision::AlgebraicValue { point },
                 AlgebraicWitness::NoRealPoint(lemma) => ArithDecision::ProvedEmpty(lemma),

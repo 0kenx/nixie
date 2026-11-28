@@ -62,7 +62,7 @@ const solver = new ctx.Solver();
 
 **Nixie:**
 ```javascript
-const { WasmSolver } = require('@cooljapan/nixie');
+const { WasmSolver } = require('@0kenx/nixie');
 const solver = new WasmSolver();
 ```
 
@@ -206,7 +206,7 @@ async function checkSat() {
 
 **Nixie:**
 ```javascript
-const { WasmSolver } = require('@cooljapan/nixie');
+const { WasmSolver } = require('@0kenx/nixie');
 
 function checkSat() {
   const solver = new WasmSolver();
@@ -377,7 +377,7 @@ For complex problems, Z3 may be faster due to:
 
 ### Common Issues
 
-#### Issue: "Cannot find module '@cooljapan/nixie'"
+#### Issue: "Cannot find module '@0kenx/nixie'"
 
 **Solution:**
 ```bash
@@ -421,13 +421,13 @@ Nixie is under active development. If you need these features:
 
 ### Getting Help
 
-- **GitHub Issues**: https://github.com/cool-japan/oxiz/issues
+- **GitHub Issues**: https://github.com/0kenx/nixie/issues
 - **Documentation**: See README.md and examples/
 - **Z3 Documentation**: https://z3prover.github.io/api/html/namespacez3py.html
 
 ## Migration Checklist
 
-- [ ] Install @cooljapan/nixie package
+- [ ] Install @0kenx/nixie package
 - [ ] Update imports to use `WasmSolver`
 - [ ] Convert variable declarations to `declareConst()`
 - [ ] Convert assertions to SMT-LIB2 string format
@@ -475,7 +475,7 @@ solve();
 ### After (Nixie)
 
 ```javascript
-const { WasmSolver } = require('@cooljapan/nixie');
+const { WasmSolver } = require('@0kenx/nixie');
 
 function solve() {
   const solver = new WasmSolver();

@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
 description = "Pure-Rust TLA+ lexer and parser (SANY replacement) for the Nixie verification pipeline"
 keywords = ["tla", "parser", "verification", "smt", "model-checking"]
 categories = ["parser-implementations", "science"]

@@ -5,6 +5,19 @@ A pure-Rust SMT solver. No C/C++, no FFI.
 Nixie is a detached fork of [OxiZ](https://github.com/cool-japan/oxiz),
 rebranded and developed independently.
 
+## Relation to upstream
+
+The fork does not merge from OxiZ. It tracks upstream *release by release*
+as a capability migration: each OxiZ release is audited, the fixes and
+features this solver lacks are ported one at a time behind this fork's own
+tests, and each port is recorded in
+[`docs/UPSTREAM_PORTS.md`](docs/UPSTREAM_PORTS.md) rather than in the
+code. Architectural decisions are made here; where a port changes one, the
+decision log under `docs/architecture/decisions/` says so. The package
+metadata (`repository`, `authors`, the `@0kenx/nixie` npm scope) names this
+repository; upstream's copyright stays in the source headers, `LICENSE` and
+`THIRD_PARTY_NOTICES.md`.
+
 ## Build
 
 ```sh

@@ -353,7 +353,6 @@ impl<'a> Lexer<'a> {
                     // parser's balanced-paren skip, say) never terminates.
                     // Consume exactly the one offending character and record
                     // it, the way the bare `#` case above does.
-                    // (Ported from upstream v0.3.3.)
                     self.pos += first.len_utf8();
                     self.errors.push(LexError {
                         message: format!(
@@ -782,7 +781,7 @@ mod tests {
     /// The budget is the point: a `next_token` that fails to advance `self.pos`
     /// yields the same zero-width token for ever, and a test that simply loops
     /// until `Eof` would hang the whole test binary instead of failing. This
-    /// one fails. (Ported from upstream v0.3.3.)
+    /// one fails.
     fn lex_until_eof(input: &str) -> (Vec<TokenKind>, bool) {
         const MAX_STEPS: usize = 1000;
 

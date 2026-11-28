@@ -57,11 +57,13 @@ nixie-proof = { path = "../nixie-proof" }
 #
 # To use PGO for maximum performance:
 #
-# 1. Build with instrumentation:
-#    RUSTFLAGS="-Cprofile-generate=/tmp/pgo-data" cargo build --release
+# 1. Build with instrumentation (the `nixie` binary, or this crate's
+#    `cnf_solve` example):
+#    RUSTFLAGS="-Cprofile-generate=/tmp/pgo-data" cargo build --release -p nixie-cli
 #
 # 2. Run representative workload to generate profile data:
-#    ./target/release/nixie-sat <your-benchmark-files>
+#    ./target/release/nixie <your-benchmark-files>
+#    (or: cargo run --release -p nixie-sat --example cnf_solve -- <files>.cnf)
 #
 # 3. Merge profile data:
 #    llvm-profdata merge -o /tmp/pgo-data/merged.profdata /tmp/pgo-data

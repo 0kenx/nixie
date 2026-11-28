@@ -164,7 +164,6 @@ pub struct NlsatSolver {
     /// Variable assignment.
     pub(super) assignment: Assignment,
     /// Per-search ledger of sampled arithmetic witnesses (`resample.rs`).
-    /// (Ported from upstream v0.3.3 with the algebraic-witness work.)
     pub(super) arith_witnesses: resample::WitnessLedger,
     /// Atoms (polynomial constraints).
     pub(super) atoms: Vec<Atom>,
@@ -911,7 +910,7 @@ impl NlsatSolver {
                         // real-algebraic one was found and *proved* to satisfy
                         // every constraint on `var` that is decidable now.
                         // Commit it exactly as the rational arm commits its
-                        // value. (Ported from upstream v0.3.3.)
+                        // value.
                         self.commit_arith_witness_point(var, point);
                         // New propagations may follow the arithmetic assignment.
                         continue;

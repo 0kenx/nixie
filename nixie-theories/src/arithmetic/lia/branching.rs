@@ -106,7 +106,6 @@ impl LiaSolver {
                 // asserted here, before any branch-and-bound `push`, so their
                 // slack rows are scoped by the caller's scope and a cut can
                 // never be attributed to (and popped with) a branch.
-                // (Ported from upstream v0.3.3.)
                 if self.root_cut_loop() == RootCutOutcome::IntegerInfeasible {
                     return Ok(false);
                 }

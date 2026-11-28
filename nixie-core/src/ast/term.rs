@@ -30,7 +30,7 @@ impl RoundingMode {
     /// The order is load-bearing: the symbolic-mode case split in the parser
     /// (`expand_symbolic_rm`) builds its nested `ite` over this array, with the
     /// LAST mode as the unguarded `else` branch, so the array's order is the
-    /// split's branch order. (Ported from upstream v0.3.3.)
+    /// split's branch order.
     pub const ALL: [RoundingMode; 5] = [
         RoundingMode::RNE,
         RoundingMode::RNA,

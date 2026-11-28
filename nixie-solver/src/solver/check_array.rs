@@ -1597,7 +1597,7 @@ impl Solver {
     /// same writes keep *different* survivors at the shared index – e.g.
     /// `store(store(a,i,x),j,y)` vs `store(store(a,j,y),i,x)` with `i = j, x ≠ y`
     /// are provably DIFFERENT while their entry sets match exactly (found via
-    /// upstream v0.3.3's `store_commutativity_without_distinctness_is_sat`
+    /// OxiZ's `store_commutativity_without_distinctness_is_sat`
     /// control, which this fast path answered `unsat`).  When distinctness is
     /// not provable the check returns `None` (no decision) and the goal falls
     /// through to the CDCL(T) refinement loop.  Returns `None`

@@ -5,7 +5,7 @@ Vue 3 wrapper for Nixie WASM SMT Solver.
 ## Installation
 
 ```bash
-npm install @nixie/vue @cooljapan/nixie
+npm install @nixie/vue @0kenx/nixie
 ```
 
 ## Usage

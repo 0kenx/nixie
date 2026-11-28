@@ -1,8 +1,7 @@
 //! `define-fun-rec` / `define-funs-rec`: registry plus the fuel-bounded
 //! unfolding driver that discharges the definitional axiom.
 //!
-//! (Ported from upstream v0.3.3, adapted to this tree: no RoundingMode
-//! axioms - that feature is not ported yet.)
+//! Adapted to this tree; the port is recorded in `docs/UPSTREAM_PORTS.md`.
 //!
 //! # What a recursive definition means here
 //!

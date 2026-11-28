@@ -34,7 +34,7 @@
 //! # Example (Worker Thread)
 //!
 //! ```javascript
-//! import { WorkerHandler } from '@cooljapan/nixie/worker';
+//! import { WorkerHandler } from '@0kenx/nixie/worker';
 //!
 //! const handler = new WorkerHandler();
 //! handler.start();

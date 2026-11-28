@@ -978,7 +978,6 @@ pub struct Solver {
     /// and only by a real cell decomposition's `Sat` (see `check_nlsat`);
     /// cleared on entry to every nonlinear dispatch and invalidated by
     /// `invalidate_results` with the rest of the last check's state.
-    /// (Ported from upstream v0.3.3.)
     pub(super) nl_algebraic_values: FxHashMap<TermId, nixie_theories::nl_witness::NlWitnessValue>,
     /// `dt.size!` variables whose model entries the CURRENT build actually
     /// re-derived from a reconstructed value (`rederive_size_measures`).
@@ -2712,8 +2711,8 @@ impl Solver {
             }
         }
 
-        // The NIA-over-LP relaxation engine is `std`-gated, not `nlsat`-gated
-        // (upstream v0.3.3), so it runs in BOTH builds – with the feature OFF
+        // The NIA-over-LP relaxation engine is `std`-gated, not `nlsat`-gated,
+        // so it runs in BOTH builds – with the feature OFF
         // it is the only nonlinear decider left. It declines Real-sorted
         // variables outright, so QF_NRA goals pass through untouched.
         #[cfg(feature = "std")]

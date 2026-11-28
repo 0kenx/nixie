@@ -65,7 +65,7 @@ fn nonlinear_body_without_header_solves_via_structural_routing() {
 {body}"
     ));
     // Without `nlsat` the NL backend is compiled out and the goal must
-    // decline honestly rather than guess (upstream v0.3.3 feature split).
+    // decline honestly rather than guess (upstream's feature split).
     #[cfg(feature = "nlsat")]
     assert_eq!(
         via_nia, "unsat",

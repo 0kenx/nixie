@@ -23,13 +23,11 @@ mod sort_name;
 
 /// Cardinality axioms for the reserved `RoundingMode` sort. Split into a
 /// child module so this file stays under the 2000-line policy limit.
-/// (Ported from upstream v0.3.3.)
 mod rounding_mode;
 
 /// `define-fun-rec` / `define-funs-rec`: registry plus the fuel-bounded
 /// unfolding driver that discharges the definitional axiom. Split into a
 /// child module so this file stays under the 2000-line policy limit.
-/// (Ported from upstream v0.3.3.)
 mod recfun;
 
 /// Regression tests for the closing restore check of `(get-consequences ..)`.
@@ -328,7 +326,7 @@ impl Context {
         // A declared `RoundingMode` constant gets its closure axiom (one of
         // the five modes) immediately: this is the one position the parser
         // accepts the sort in, exactly because the axiom needs a single
-        // symbol to attach to. (Ported from upstream v0.3.3.)
+        // symbol to attach to.
         if self.is_rounding_mode_sort(sort) {
             self.assert_rounding_mode_closure(term);
         }
@@ -1596,7 +1594,6 @@ impl Context {
         // With recursive definitions in scope this would solve a strictly
         // weaker problem, exactly as a plain `check_sat` would; the driver
         // takes over and threads the assumptions through its rounds.
-        // (Ported from upstream v0.3.3.)
         if !self.recfun.is_empty() {
             return self.check_sat_recfun_with(assumptions);
         }

@@ -60,12 +60,11 @@ edition = "2024"
 # lower it only after removing/rewriting every let-chain use, and raise it if
 # a future feature demands a newer compiler.
 rust-version = "1.88"
-authors = ["COOLJAPAN OU (Team KitaSan)"]
+# The maintainer of this fork. Upstream OxiZ's copyright stays where it
+# belongs: in the source headers, LICENSE and THIRD_PARTY_NOTICES.md.
+authors = ["0kenx"]
 license = "Apache-2.0"
-repository = "https://github.com/cool-japan/oxiz"
-description = "Next-Generation SMT Solver in Pure Rust"
-keywords = ["smt", "solver", "sat", "verification", "logic"]
-categories = ["algorithms", "science", "mathematics"]
+repository = "https://github.com/0kenx/nixie"
 
 [workspace.lints.rust]
 unused_variables = "allow"

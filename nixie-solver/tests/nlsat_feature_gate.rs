@@ -162,7 +162,7 @@ fn linear_real_arithmetic_stays_correct() {
 }
 
 /// OFF-build counterpart: the cell-decomposition core is gone, but the
-/// NIA-over-LP relaxation engine (std-gated, ported from upstream v0.3.3)
+/// NIA-over-LP relaxation engine (std-gated)
 /// still decides these – every `sat` re-verified, every `unsat` proof-backed.
 #[cfg(not(feature = "nlsat"))]
 #[test]
@@ -339,7 +339,7 @@ fn push_pop_over_a_nonlinear_atom_never_guesses() {
     // builds now report `Unsat` for it – which is why this test carries no
     // `cfg` any more.
     //
-    // The relaxation engine (upstream v0.3.3, ported) is compiled into both
+    // The relaxation engine is compiled into both
     // builds and refutes this level; what the test still exists to catch is
     // the honesty gate being skipped – a Sat here is wrong in every build.
     //

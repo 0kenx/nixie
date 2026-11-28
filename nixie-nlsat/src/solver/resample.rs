@@ -59,7 +59,7 @@ use super::NlsatSolver;
 /// added to avoid.
 const RETRY_ALLOWANCE: u32 = 4096;
 
-// Fork note: this ledger is the upstream v0.3.3 shape; the fork's resampler
+// Fork note: this ledger has upstream's shape; the fork's resampler
 // drives only part of the surface so far (the algebraic record path).
 #[allow(dead_code)]
 /// One arithmetic variable's entry in the ledger.

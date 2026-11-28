@@ -1533,7 +1533,6 @@ impl Solver {
     /// atoms the core actually assigned `False` are considered; `LBool::Undef`
     /// and `True` are ignored.
     ///
-    /// (Ported from upstream v0.3.3.)
     /// The collision half of the gate, returning the offending pair so the
     /// repair hook at the call site can emit exactly that pair's trichotomy.
     pub(super) fn refuted_negated_equality(

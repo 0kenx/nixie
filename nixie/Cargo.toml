@@ -36,7 +36,7 @@ nixie-proof = { workspace = true, optional = true }
 num-bigint = { workspace = true, features = ["std"] }
 
 [features]
-# `nlsat` joins the defaults (upstream v0.3.3): a consumer that says nothing
+# `nlsat` joins the defaults: a consumer that says nothing
 # keeps the nonlinear dispatch it had; a wasm-size consumer writes
 # default-features = false, features = ["std"] to drop it.
 default = ["std", "nlsat"]

@@ -1,5 +1,5 @@
 {
-  "name": "@cool-japan/oxiz",
+  "name": "@0kenx/nixie",
   "version": "0.3.2",
   "description": "Pure Rust SMT solver for the web",
   "main": "nixie.js",

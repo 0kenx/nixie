@@ -15,7 +15,7 @@ This guide shows you how to use Nixie WASM directly from CDNs without installing
 <body>
     <script type="module">
         // Load from unpkg
-        import init, { WasmSolver } from 'https://unpkg.com/@cooljapan/nixie@latest/pkg/nixie_wasm.js';
+        import init, { WasmSolver } from 'https://unpkg.com/@0kenx/nixie@latest/pkg/nixie_wasm.js';
 
         async function main() {
             await init();
@@ -43,7 +43,7 @@ This guide shows you how to use Nixie WASM directly from CDNs without installing
 ```html
 <script type="module">
     // Load from jsDelivr
-    import init, { WasmSolver } from 'https://cdn.jsdelivr.net/npm/@cooljapan/nixie@latest/pkg/nixie_wasm.js';
+    import init, { WasmSolver } from 'https://cdn.jsdelivr.net/npm/@0kenx/nixie@latest/pkg/nixie_wasm.js';
 
     async function main() {
         await init();
@@ -63,20 +63,20 @@ It's recommended to pin to a specific version in production:
 
 ```javascript
 // unpkg
-import init from 'https://unpkg.com/@cooljapan/nixie@0.2.0/pkg/nixie_wasm.js';
+import init from 'https://unpkg.com/@0kenx/nixie@0.2.0/pkg/nixie_wasm.js';
 
 // jsDelivr
-import init from 'https://cdn.jsdelivr.net/npm/@cooljapan/nixie@0.2.0/pkg/nixie_wasm.js';
+import init from 'https://cdn.jsdelivr.net/npm/@0kenx/nixie@0.2.0/pkg/nixie_wasm.js';
 ```
 
 ### Version Ranges
 
 ```javascript
 // Latest 0.2.x
-import init from 'https://unpkg.com/@cooljapan/nixie@^0.2.0/pkg/nixie_wasm.js';
+import init from 'https://unpkg.com/@0kenx/nixie@^0.2.0/pkg/nixie_wasm.js';
 
 // Latest 0.x.x
-import init from 'https://unpkg.com/@cooljapan/nixie@0/pkg/nixie_wasm.js';
+import init from 'https://unpkg.com/@0kenx/nixie@0/pkg/nixie_wasm.js';
 ```
 
 ## CDN Features
@@ -87,7 +87,7 @@ import init from 'https://unpkg.com/@cooljapan/nixie@0/pkg/nixie_wasm.js';
 - **Latest version**: Use `@latest` or omit version
 - **Automatic redirects**: Resolves semver ranges
 - **File browsing**: Visit package root to browse files
-- **Example**: https://unpkg.com/@cooljapan/nixie@latest/
+- **Example**: https://unpkg.com/@0kenx/nixie@latest/
 
 ### jsDelivr
 
@@ -95,7 +95,7 @@ import init from 'https://unpkg.com/@cooljapan/nixie@0/pkg/nixie_wasm.js';
 - **Minified files**: Add `.min` before extension
 - **Combine files**: Supports combining multiple files
 - **Stats**: Provides download statistics
-- **Example**: https://cdn.jsdelivr.net/npm/@cooljapan/nixie@latest/
+- **Example**: https://cdn.jsdelivr.net/npm/@0kenx/nixie@latest/
 
 ## Loading Strategies
 
@@ -103,7 +103,7 @@ import init from 'https://unpkg.com/@cooljapan/nixie@0/pkg/nixie_wasm.js';
 
 ```html
 <script type="module">
-    import init, { WasmSolver, version } from 'https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js';
+    import init, { WasmSolver, version } from 'https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js';
 
     async function run() {
         await init();
@@ -121,7 +121,7 @@ import init from 'https://unpkg.com/@cooljapan/nixie@0/pkg/nixie_wasm.js';
 ```html
 <script>
     async function loadSolver() {
-        const module = await import('https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js');
+        const module = await import('https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js');
         await module.default(); // init()
 
         const solver = new module.WasmSolver();
@@ -140,13 +140,13 @@ import init from 'https://unpkg.com/@cooljapan/nixie@0/pkg/nixie_wasm.js';
 <script type="importmap">
 {
     "imports": {
-        "@cooljapan/nixie": "https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js"
+        "@0kenx/nixie": "https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js"
     }
 }
 </script>
 
 <script type="module">
-    import init, { WasmSolver } from '@cooljapan/nixie';
+    import init, { WasmSolver } from '@0kenx/nixie';
 
     await init();
     const solver = new WasmSolver();
@@ -169,7 +169,7 @@ import init from 'https://unpkg.com/@cooljapan/nixie@0/pkg/nixie_wasm.js';
     <pre id="output"></pre>
 
     <script type="module">
-        import init, { WasmSolver } from 'https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js';
+        import init, { WasmSolver } from 'https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js';
 
         const output = document.getElementById('output');
 
@@ -238,7 +238,7 @@ import init from 'https://unpkg.com/@cooljapan/nixie@0/pkg/nixie_wasm.js';
 
 **worker.js:**
 ```javascript
-import init, { WasmSolver } from 'https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js';
+import init, { WasmSolver } from 'https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js';
 
 let solver = null;
 
@@ -266,7 +266,7 @@ CDN usage with TypeScript requires some configuration:
 
 ```typescript
 // types.d.ts
-declare module 'https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js' {
+declare module 'https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js' {
     export default function init(): Promise<void>;
     export class WasmSolver {
         constructor();
@@ -279,7 +279,7 @@ declare module 'https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js' {
 ```
 
 ```typescript
-import init, { WasmSolver } from 'https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js';
+import init, { WasmSolver } from 'https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js';
 
 async function main() {
     await init();
@@ -303,8 +303,8 @@ CDNs automatically cache files. Set appropriate headers for your use case:
 Preload the WASM module for faster startup:
 
 ```html
-<link rel="modulepreload" href="https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js">
-<link rel="preload" href="https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm_bg.wasm" as="fetch" crossorigin>
+<link rel="modulepreload" href="https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js">
+<link rel="preload" href="https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm_bg.wasm" as="fetch" crossorigin>
 ```
 
 ### Bundle Size
@@ -324,8 +324,8 @@ CDNs set proper CORS headers for cross-origin requests. No special configuration
 ```javascript
 async function loadNixie() {
     const cdns = [
-        'https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js',
-        'https://cdn.jsdelivr.net/npm/@cooljapan/nixie/pkg/nixie_wasm.js'
+        'https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js',
+        'https://cdn.jsdelivr.net/npm/@0kenx/nixie/pkg/nixie_wasm.js'
     ];
 
     for (const cdn of cdns) {
@@ -355,13 +355,13 @@ For production, use SRI hashes to ensure integrity:
 <script type="module"
     integrity="sha384-HASH_HERE"
     crossorigin="anonymous"
-    src="https://unpkg.com/@cooljapan/nixie@0.2.0/pkg/nixie_wasm.js">
+    src="https://unpkg.com/@0kenx/nixie@0.2.0/pkg/nixie_wasm.js">
 </script>
 ```
 
 Generate SRI hash:
 ```bash
-curl https://unpkg.com/@cooljapan/nixie@0.2.0/pkg/nixie_wasm.js | \
+curl https://unpkg.com/@0kenx/nixie@0.2.0/pkg/nixie_wasm.js | \
     openssl dgst -sha384 -binary | \
     openssl base64 -A
 ```
@@ -373,10 +373,10 @@ curl https://unpkg.com/@cooljapan/nixie@0.2.0/pkg/nixie_wasm.js | \
 Ensure you're using the correct path:
 ```javascript
 // ✅ Correct
-import init from 'https://unpkg.com/@cooljapan/nixie/pkg/nixie_wasm.js';
+import init from 'https://unpkg.com/@0kenx/nixie/pkg/nixie_wasm.js';
 
 // ❌ Wrong (missing /pkg/)
-import init from 'https://unpkg.com/@cooljapan/nixie/nixie_wasm.js';
+import init from 'https://unpkg.com/@0kenx/nixie/nixie_wasm.js';
 ```
 
 ### WASM Loading Failed
@@ -390,7 +390,7 @@ Check browser console for specific errors:
 
 Check if the version exists:
 ```bash
-curl -I https://unpkg.com/@cooljapan/nixie@VERSION/
+curl -I https://unpkg.com/@0kenx/nixie@VERSION/
 ```
 
 ## Browser Compatibility
@@ -402,13 +402,13 @@ Nixie WASM requires:
 
 ## Additional Resources
 
-- **NPM Package**: https://www.npmjs.com/package/@cooljapan/nixie
-- **GitHub Repository**: https://github.com/cool-japan/oxiz
+- **NPM Package**: https://www.npmjs.com/package/@0kenx/nixie
+- **GitHub Repository**: https://github.com/0kenx/nixie
 - **Documentation**: https://docs.rs/nixie
-- **Examples**: https://github.com/cool-japan/oxiz/tree/main/nixie-wasm/examples
+- **Examples**: https://github.com/0kenx/nixie/tree/main/nixie-wasm/examples
 
 ## Support
 
 For issues or questions:
-- GitHub Issues: https://github.com/cool-japan/oxiz/issues
-- Discussions: https://github.com/cool-japan/oxiz/discussions
+- GitHub Issues: https://github.com/0kenx/nixie/issues
+- Discussions: https://github.com/0kenx/nixie/discussions

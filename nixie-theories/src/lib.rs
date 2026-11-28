@@ -133,13 +133,12 @@ pub mod nl_dispatch;
 #[cfg(feature = "nlsat")]
 pub mod nl_dpll;
 /// Exact BigRational re-verification of a candidate nonlinear witness against
-/// the untouched assertions (std-only; ported from upstream v0.3.3).
+/// the untouched assertions (std-only).
 pub mod nl_eval;
 pub mod nl_model_search;
 pub mod nl_preprocess;
 /// Exact-value language for nonlinear witnesses (rational or `root-obj`
 /// algebraic). Ungated data: only its *population* is feature-dependent.
-/// (Ported from upstream v0.3.3.)
 pub mod nl_witness;
 #[cfg(feature = "nlsat")]
 pub mod nlsat;

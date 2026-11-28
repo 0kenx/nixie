@@ -19,7 +19,7 @@ const solver = new Context('main').solver();
 
 **Nixie:**
 ```javascript
-import init, { WasmSolver } from '@cooljapan/nixie';
+import init, { WasmSolver } from '@0kenx/nixie';
 await init();
 const solver = new WasmSolver();
 ```
@@ -134,7 +134,7 @@ async function solve() {
 
 **Nixie:**
 ```javascript
-import init, { WasmSolver } from '@cooljapan/nixie';
+import init, { WasmSolver } from '@0kenx/nixie';
 
 async function solve() {
   await init();

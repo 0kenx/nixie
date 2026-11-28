@@ -136,7 +136,6 @@ impl<'a> Parser<'a> {
             // Because those axioms attach per *nullary declaration*, the sort
             // is accepted here and then rejected in the positions no axiom can
             // reach – see `reject_unsupported_rounding_mode_position`.
-            // (Ported from upstream v0.3.3.)
             "RoundingMode" => {
                 self.manager.note_rounding_mode_used();
                 Ok(self.manager.sorts.rounding_mode_sort)
@@ -157,7 +156,6 @@ impl<'a> Parser<'a> {
             // operand the derivative engine cannot compile and has no way to
             // recognise as foreign. This rejection is therefore load-bearing,
             // not a placeholder: it is what keeps the reserved name reserved.
-            // (Ported from upstream v0.3.3.)
             "RegLan" => Err(NixieError::ParseError {
                 position: self.lexer.position(),
                 message: "sort 'RegLan' is a reserved SMT-LIB Strings theory sort name: it names \
@@ -681,7 +679,6 @@ impl<'a> Parser<'a> {
     }
 
     /// Reject `RoundingMode` in a position its closure axiom cannot reach.
-    /// (Ported from upstream v0.3.3.)
     pub(super) fn reject_unsupported_rounding_mode_position(
         &self,
         sort: SortId,

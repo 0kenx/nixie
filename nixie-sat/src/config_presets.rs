@@ -14,7 +14,7 @@
 //! geomean corpus-wide at 5 seeds, P(solve) tied, 0 mismatches).
 //! Other presets keep it off.  The soundness history below stands: an
 //! earlier version of this note attributed the off-default to a soundness
-//! defect inherited from upstream v0.3.2
+//! defect inherited from upstream
 //! (a "hanging unit at a propagation fixpoint" from missing watch rebuilds,
 //! with `pigeonhole(7,6)` + `inprocessing_interval: 1` cited as a false
 //! `Sat`).  **That repro no longer reproduces**: the intervening

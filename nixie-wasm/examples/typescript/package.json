@@ -15,6 +15,6 @@
     "typescript": "^5.0.0"
   },
   "dependencies": {
-    "@cooljapan/nixie": "file:../../pkg"
+    "@0kenx/nixie": "file:../../pkg"
   }
 }

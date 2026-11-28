@@ -64,7 +64,7 @@ impl CaseDef {
     /// that only the relevant branch has to be instantiated) is what `guards`
     /// and [`CaseDef::predicate`] are reserved for; nothing constructs it yet,
     /// and a single unguarded case is the honest encoding of a plain body
-    /// rather than a placeholder for one. (Ported from upstream v0.3.3.)
+    /// rather than a placeholder for one.
     #[must_use]
     pub fn plain(rhs: TermId, predicate: Spur) -> Self {
         Self::new(Vec::new(), rhs, predicate)
@@ -195,7 +195,6 @@ pub struct RecFunSolver {
     /// order, so "the entries added since the push" is not a question it can
     /// answer. This trail is that answer, and it is why [`RecFunSolver::pop`]
     /// retracts exactly the applications the popped scope introduced.
-    /// (Ported from upstream v0.3.3.)
     app_trail: Vec<FunApp>,
     /// Current depth of each function application
     app_depth: HashMap<FunApp, usize>,
@@ -303,7 +302,6 @@ impl RecFunSolver {
     /// re-counted) while keeping ones the scope owned (they survive their own
     /// retraction, and a later re-entry into the scope silently skips them).
     /// The insertion-ordered `app_trail` is what makes the retraction exact.
-    /// (Ported from upstream v0.3.3.)
     pub fn pop(&mut self) {
         if let Some(mark) = self.context_stack.pop() {
             while self.app_trail.len() > mark {
@@ -392,7 +390,6 @@ mod tests {
     }
 
     /// A solver with a definition registered and nothing else.
-    /// (Ported from upstream v0.3.3.)
     fn solver_with_one_definition() -> (RecFunSolver, Spur) {
         let mut solver = RecFunSolver::new();
         let name = Spur::try_from_usize(0).expect("valid spur");
@@ -417,7 +414,7 @@ mod tests {
     /// The old implementation took `seen_apps.iter().skip(n)`, which names an
     /// arbitrary hash-ordered subset. Thirty-two outer applications are enough
     /// that the set's iteration order differs from the insertion order, so this
-    /// test fails against it. (Ported from upstream v0.3.3.)
+    /// test fails against it.
     #[test]
     fn pop_retracts_exactly_the_applications_of_the_popped_scope() {
         let (mut solver, name) = solver_with_one_definition();
@@ -452,7 +449,7 @@ mod tests {
 
     /// Re-registering an application already seen must not grow the trail, or
     /// `pop` would retract it once per registration and lose an enclosing
-    /// scope's entry. (Ported from upstream v0.3.3.)
+    /// scope's entry.
     #[test]
     fn repeated_registration_does_not_double_count_the_trail() {
         let (mut solver, name) = solver_with_one_definition();

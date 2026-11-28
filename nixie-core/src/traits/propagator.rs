@@ -240,7 +240,7 @@ impl PropagatorManager {
         // `::core::`, not `std::`: this module is compiled on `no_std` too, and
         // `Reverse` lives in `core::cmp` on every configuration. Fully
         // qualified because `crate::tactic::core` makes a bare `core` path
-        // ambiguous to a reader. (Ported from upstream v0.3.3.)
+        // ambiguous to a reader.
         self.queue.sort_by_key(|item| ::core::cmp::Reverse(item.0));
 
         let mut result = PropagationResult::empty();

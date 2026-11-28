@@ -247,7 +247,7 @@ impl Clause {
     /// Returns the literal to remove from other if self-subsumption is possible
     #[must_use]
     pub fn self_subsuming_resolvent(&self, other: &Clause) -> Option<Lit> {
-        // `>`, not `>=` (ported from upstream v0.3.3): the old `>=` rejected
+        // `>`, not `>=`: the old `>=` rejected
         // *equal-length* pairs – the single most common shape
         // (`(a∨b∨c)` against `(a∨b∨¬c)` → `(a∨b)`) – so the rule fired on
         // almost nothing, which is also why its zero production callers went

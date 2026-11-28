@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
 description = "Encoding TLA+ kernel terms into Nixie's SMT solver"
 keywords = ["tla", "smt", "model-checking", "verification", "encoding"]
 categories = ["science"]

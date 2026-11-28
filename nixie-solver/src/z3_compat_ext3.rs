@@ -117,7 +117,6 @@ impl Z3Sort {
             // `Uninterpreted`: a caller switching on the kind to decide
             // whether the sort's domain is user-defined would otherwise be
             // lied to – this one is a reserved five-element built-in.
-            // (Ported from upstream v0.3.3.)
             Some(
                 SortKind::String
                 | SortKind::FloatingPoint { .. }

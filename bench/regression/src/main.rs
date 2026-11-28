@@ -742,7 +742,7 @@ fn run_check_geomean(config: &Config) -> Result<()> {
     // missing-dir branch below soft-passes, turning the whole gate into an
     // unconditional silent pass. CWD-first makes the documented invocation
     // work; the manifest fallback keeps `cargo run` from inside the crate dir
-    // working with the bare default `history`. (Ported from upstream v0.3.3.)
+    // working with the bare default `history`.
     let history_dir = if config.history_dir.is_absolute() {
         config.history_dir.clone()
     } else {

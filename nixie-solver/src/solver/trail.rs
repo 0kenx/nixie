@@ -44,7 +44,7 @@ pub(crate) enum TrailOp {
     /// `ensure_numeric_equality_splits`.  A `pop` removes the clause with the
     /// scope, so the dedup entry must go too or the pair is never re-emitted
     /// after the pop – leaving the equality atom a free Boolean and losing
-    /// disequality reasoning (found via upstream v0.3.3's recfun port: a
+    /// disequality reasoning (found via the recfun port: a
     /// `push / check-sat / pop / assert / check-sat` sequence answered a
     /// refuted goal `sat`).
     NumericEqSplitPairAdded { pair: (TermId, TermId) },

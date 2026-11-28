@@ -54,7 +54,7 @@ export function createSolverStore(options: SolverOptions = {}): SolverStore {
       update(state => ({ ...state, loading: true, error: null }));
 
       // Dynamic import to avoid SSR issues
-      const { default: initWasm, WasmSolver } = await import('@cooljapan/nixie');
+      const { default: initWasm, WasmSolver } = await import('@0kenx/nixie');
 
       // Initialize WASM module
       await initWasm();

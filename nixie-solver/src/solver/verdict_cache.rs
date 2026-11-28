@@ -194,8 +194,8 @@ impl Solver {
         self.last_check = None;
         // A delta-sat flag belongs to the check that produced it.
         self.trans_delta_sat = false;
-        // The algebraic side-channel belongs to the check that populated it
-        // (upstream v0.3.3): it travels with the model, not the stack.
+        // The algebraic side-channel belongs to the check that populated it:
+        // it travels with the model, not the stack.
         self.nl_algebraic_values.clear();
         // Drop the cached feature snapshot: the assertion stack moved, so the
         // features (and the knob decisions derived from them) are stale.
@@ -245,8 +245,8 @@ impl Solver {
     #[cfg(test)]
     pub(crate) fn forget_cached_verdict(&mut self) {
         self.last_check = None;
-        // The algebraic side-channel belongs to the check that populated it
-        // (upstream v0.3.3): it travels with the model, not the stack.
+        // The algebraic side-channel belongs to the check that populated it:
+        // it travels with the model, not the stack.
         self.nl_algebraic_values.clear();
     }
 

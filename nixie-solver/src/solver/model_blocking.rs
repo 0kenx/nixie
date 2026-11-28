@@ -76,7 +76,7 @@
 //! `model_blocking_active` counter is snapshotted in
 //! [`super::trail::ContextState`] so it is restored in lockstep.
 //!
-//! (Ported from upstream v0.3.3.  Adaptation: this fork removed the
+//! Fork adaptation: this fork removed the
 //! wall-clock refinement ceiling on principle – "an overall unaffordable
 //! search is the user's `timeout_ms`'s business" – so the round budget is the
 //! only bound here, with no `affordable` gate.)

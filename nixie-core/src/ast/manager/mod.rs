@@ -41,7 +41,6 @@ pub mod str_fold;
 /// bit. Storing ids instead of owned keys was meant to move memory and nothing
 /// else, so the hash distribution -- and with it every bucket-occupancy and
 /// probe-length property the intern table had before -- is held fixed.
-/// (Ported from upstream v0.3.3.)
 fn hash_term_key(kind: &TermKind, sort: SortId) -> u64 {
     use core::hash::{Hash, Hasher};
 
@@ -94,7 +93,7 @@ pub struct TermManager {
     /// `terms[id]`, so each kind is retained exactly once -- in the `terms`
     /// vector, which is where `get()` reads it from anyway. That is why this
     /// is a [`HashTable`] and not a `HashMap`: a `HashMap` has no way to
-    /// express "the key lives somewhere else". (Ported from upstream v0.3.3.)
+    /// express "the key lives somewhere else".
     pub(super) table: HashTable<TermId>,
     /// Hash fast-reject side array, parallel to `terms`: `hashes[i]` is the
     /// `hash_term_key` value of term `i`'s `(kind, sort)`.  Append-only and

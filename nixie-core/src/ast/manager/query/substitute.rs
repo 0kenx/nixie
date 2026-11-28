@@ -1171,7 +1171,7 @@ impl TermManager {
                 // operands' real sorts would intern a wrong-width term that
                 // can flip a verdict.  A sort-preserving substitution can
                 // never take this branch; it exists so the unreachable case
-                // fails safe. (Ported from upstream v0.3.3.)
+                // fails safe.
                 self.try_mk_bv_concat(a, b)
                     .unwrap_or_else(|_| self.intern(TermKind::BvConcat(orig_a, orig_b), sort))
             }
