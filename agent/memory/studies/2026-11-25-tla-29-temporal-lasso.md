@@ -194,3 +194,24 @@ stands. One shared definition (`kera::bounded_int_range`).
 Apalache refuses fairness too (`TableauEncoder`: "Handling fairness is not
 supported yet!"), so refusing by name is parity; `nixie-spacer` ranking
 functions (step 6) – later, Nixie-only.
+
+## 2026-11-28: the plan closed
+
+* **Step 3, WF/SF on the loop** landed with #47 (`fe21a5ca`), assumed rather
+  than refused.
+* **The four `Range` cells are decided.** With stuttering modelled in the
+  lasso (#51, `de37de40`), `NoLoopsNoProblems`'s and `LongPrefix`'s
+  "Liveness" cells are violated by the one-step lasso that stutters in a
+  state the property's `<>[]`/`[]<>` operand falsifies – found at length 1,
+  where the non-stuttering lasso search timed out at every length. They are
+  `OracleDefect-Stuttering` in the parity harness: the oracle answers
+  `NoError` because its lasso has no stuttering step. Under `--no-stutter`
+  they remain the two `Inconclusive` cells (solver performance on
+  `ite`-in-`Int` with a 51-way range, an open perf issue).
+* **Step 6, the unbounded half** landed as `--prove` (#48, `28011546`): an
+  explicit state graph and a fair-cycle search for finite-state models,
+  rather than `nixie-spacer` ranking functions – which remain the route for
+  models whose state space is not finite.
+* **The 26 `--temporal` cells**: 5 Agree-Ok, 2 Agree-Violation, 8
+  Agree-Violation-Stuttering, 11 OracleDefect-Stuttering, 0 MISMATCH
+  (`bench/tla_apalache_parity/METHODOLOGY.md`).
