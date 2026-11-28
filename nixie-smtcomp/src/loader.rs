@@ -5,13 +5,13 @@
 
 use crate::logic_detector::{StructuralFeatures, extract_structural_features};
 use lru::LruCache;
+use nixie_time::SystemTime;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 use thiserror::Error;
 use walkdir::WalkDir;
 

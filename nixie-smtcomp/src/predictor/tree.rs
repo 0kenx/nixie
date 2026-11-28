@@ -4,7 +4,7 @@
 //! splitting criterion.  Predictions are the mean `log1p(runtime)` of the
 //! leaf partition, inverse-transformed via `exp_m1`.
 
-use std::time::Instant;
+use nixie_time::Instant;
 
 use super::class::DifficultyClass;
 use super::dataset::Dataset;

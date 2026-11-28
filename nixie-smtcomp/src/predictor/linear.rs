@@ -4,7 +4,7 @@
 //! gradient descent with Armijo backtracking line-search and L2
 //! regularisation on the weights (not the bias).
 
-use std::time::Instant;
+use nixie_time::Instant;
 
 use super::class::DifficultyClass;
 use super::dataset::Dataset;

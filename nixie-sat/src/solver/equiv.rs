@@ -840,7 +840,7 @@ impl Solver {
         #[cfg(feature = "std")]
         if crate::watched::csr_shadow_enabled() || crate::watched::csr_b_enabled() {
             use crate::watched::CsrWatchBuild;
-            let t0 = std::time::Instant::now();
+            let t0 = nixie_time::Instant::now();
             let num_lits = num_vars * 2;
             let mut csr = CsrWatchBuild::default();
             {

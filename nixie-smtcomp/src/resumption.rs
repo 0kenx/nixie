@@ -75,8 +75,8 @@ impl Checkpoint {
     /// Create a new checkpoint
     #[must_use]
     pub fn new(session_id: impl Into<String>, total: usize, config: CheckpointConfig) -> Self {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = nixie_time::SystemTime::now()
+            .duration_since(nixie_time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
 
@@ -96,8 +96,8 @@ impl Checkpoint {
     pub fn mark_completed(&mut self, path: &Path) {
         if self.completed_paths.insert(path.to_path_buf()) {
             self.completed += 1;
-            self.last_update = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            self.last_update = nixie_time::SystemTime::now()
+                .duration_since(nixie_time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs();
         }
@@ -346,7 +346,7 @@ impl SessionManager {
     /// Generate a unique session ID
     #[must_use]
     pub fn generate_session_id() -> String {
-        use std::time::SystemTime;
+        use nixie_time::SystemTime;
         let timestamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap_or_default()

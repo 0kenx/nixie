@@ -249,7 +249,7 @@ impl ModelVerifier {
             return VerificationResult::not_applicable(&benchmark_name, result.status);
         }
 
-        let start = std::time::Instant::now();
+        let start = nixie_time::Instant::now();
 
         // Parse benchmark and solve to get model
         let mut tm = TermManager::new();

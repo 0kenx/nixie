@@ -2205,7 +2205,7 @@ fn xor_phase_seed_gives_model_descent() {
 #[test]
 fn xor_matrix_build_speed_at_mdp_scale() {
     use crate::xor::GF2Matrix;
-    let t0 = std::time::Instant::now();
+    let t0 = nixie_time::Instant::now();
     let mut m = GF2Matrix::new();
     let mut rng: u64 = 0xDEAD_BEEF;
     let mut next = move || {

@@ -25,8 +25,9 @@
 use nixie_core::config::ResourceLimits;
 use nixie_core::resource::{LimitStatus, ResourceManager};
 use nixie_core::statistics::Statistics;
+use nixie_time::Instant;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn main() {
     println!("=== Nixie Core: Resource Limits ===\n");

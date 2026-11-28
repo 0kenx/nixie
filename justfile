@@ -53,6 +53,29 @@ test-all:
 lint:
     cargo clippy --workspace --all-features --all-targets -- -D warnings
     cargo deny check bans
+    just clock-gate
+
+# The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
+# aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
+# instead. `clippy::disallowed_methods` cannot enforce it (on native targets
+# the stand-ins ARE the std types, so the lint flags them too – see
+# clippy.toml), so the gate is a path grep over every crate that is compiled
+# into the wasm build or is a library crate's own test or example, plus the
+# two tooling crates that hold themselves to the same rule. A bare
+# `Instant::now()` is covered because every `Instant`/`SystemTime` in these
+# crates is imported from `nixie_time` or named in full – a `use std::time::`
+# that names either is what this catches. The binaries, bench harnesses and
+# fuzz targets never run on wasm and may use `std::time`.
+clock-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    pattern='std::time::(Instant|SystemTime|UNIX_EPOCH)\b|use std::time::\{[^}]*\b(Instant|SystemTime|UNIX_EPOCH)\b'
+    crates="nixie-core nixie-math nixie-sat nixie-nlsat nixie-theories nixie-solver nixie-proof nixie-spacer nixie-opt nixie-tla-check nixie-smtcomp"
+    if rg -n "$pattern" $crates --glob '*.rs'; then
+        echo "error: a clock read bypasses nixie-time: \`std::time::Instant\`/\`SystemTime\` abort on wasm32-unknown-unknown – use \`nixie_time::Instant\`/\`SystemTime\` (issue #54)" >&2
+        exit 1
+    fi
+    echo "clock-gate: every clock read in $crates goes through nixie-time"
 
 fmt:
     #!/usr/bin/env bash
@@ -97,6 +120,7 @@ verify:
     cargo clippy --workspace --all-features --all-targets -- -D warnings
     cargo fmt --all -- --check
     cargo doc --workspace --no-deps --all-features
+    just clock-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p

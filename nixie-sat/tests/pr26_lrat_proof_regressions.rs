@@ -36,8 +36,8 @@ fn v(i: usize) -> Var {
 /// A fresh, uniquely-named path under `std::env::temp_dir()` for one test's
 /// LRAT output file.
 fn unique_lrat_path(tag: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let nanos = nixie_time::SystemTime::now()
+        .duration_since(nixie_time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     std::env::temp_dir().join(format!(

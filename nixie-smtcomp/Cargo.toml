@@ -21,6 +21,8 @@ ws-progress = ["dep:tokio", "dep:axum", "dep:tower-http"]
 [dependencies]
 nixie-core = { workspace = true, features = ["std"] }
 nixie-solver = { workspace = true, features = ["std", "nlsat"] }
+# The single place this crate reads a clock (wasm-safe; see nixie-time).
+nixie-time = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }

@@ -307,7 +307,7 @@ impl Solver {
                 eprintln!("[trans] assignment={:?}", assignment);
             }
             #[cfg(feature = "std")]
-            let stats_t0 = std::time::Instant::now();
+            let stats_t0 = nixie_time::Instant::now();
             let outcome = nixie_theories::trans::solve_conjunction(&mut prob, &opts);
             #[cfg(feature = "std")]
             if std::env::var_os("NIXIE_TRANS_STATS").is_some() {

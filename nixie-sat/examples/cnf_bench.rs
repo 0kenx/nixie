@@ -7,9 +7,9 @@
 //! ```
 
 use nixie_sat::{ConfigPreset, DimacsParser, RestartStrategy, Solver, SolverConfig, SolverResult};
+use nixie_time::Instant;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     if let Ok(rd) = std::fs::read_dir(dir) {

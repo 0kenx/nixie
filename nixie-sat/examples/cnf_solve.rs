@@ -115,7 +115,7 @@
 //! ```
 
 use nixie_sat::{ConfigPreset, DimacsParser, RestartStrategy, Solver, SolverResult};
-use std::time::Instant;
+use nixie_time::Instant;
 
 #[path = "support/relation_input.rs"]
 mod relation_input;

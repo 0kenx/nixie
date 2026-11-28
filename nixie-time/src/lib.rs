@@ -57,6 +57,18 @@
 //!   of them also has a structural bound (iteration cap, finite worklist), so
 //!   freezing the clock cannot turn a terminating search into a hang.
 //!
+//! # Who reads the clock through this crate
+//!
+//! Every crate compiled into the wasm build – the library crates, with their
+//! own tests and examples – and the two tooling crates that hold themselves
+//! to the same rule, `nixie-tla-check` and `nixie-smtcomp`. `just clock-gate`
+//! (run by `just lint` and `just verify`) fails on a `std::time::Instant` or
+//! `SystemTime` in any of them; `clippy::disallowed_methods` cannot do that
+//! job, because on a native target the types above *are* the `std` ones.
+//! Native-only code – `nixie-cli`, the bench harnesses, `fuzz`, and
+//! `nixie-wasm`'s benches – reads `std::time` directly, which is what code
+//! that never runs on wasm should do.
+//!
 //! Frozen mode is detectable at compile time via [`IS_FROZEN`], which lets a
 //! consumer statically assert that its *native* builds did not accidentally end
 //! up on the stub clock (see the `const _: () = assert!(!nixie_time::IS_FROZEN)`

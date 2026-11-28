@@ -185,8 +185,8 @@ impl DashboardData {
             })
             .collect();
 
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let timestamp = nixie_time::SystemTime::now()
+            .duration_since(nixie_time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
 

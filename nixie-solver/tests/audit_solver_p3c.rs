@@ -224,7 +224,7 @@ fn timeout_on_quantified_search_terminates_without_fabricating_sat() {
     let lt = tm.mk_lt(f5, three);
     solver.assert(lt, &mut tm);
 
-    let start = std::time::Instant::now();
+    let start = nixie_time::Instant::now();
     let result = solver.check(&mut tm);
     let elapsed = start.elapsed();
 

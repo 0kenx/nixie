@@ -6,7 +6,7 @@
 
 use nixie_opt::{MaxSatAlgorithm, MaxSatConfig, MaxSatSolver};
 use nixie_sat::{Lit, Var};
-use std::time::Instant;
+use nixie_time::Instant;
 
 fn solve_with_algorithm(algo: MaxSatAlgorithm, name: &str) {
     println!("\n=== {} ===", name);

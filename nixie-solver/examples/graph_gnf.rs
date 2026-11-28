@@ -206,7 +206,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let t0 = std::time::Instant::now();
+    let t0 = nixie_time::Instant::now();
     let gnf = match parse_gnf(&text) {
         Ok(g) => g,
         Err(e) => {
@@ -349,7 +349,7 @@ fn main() {
     }
 
     let auxiliary = auxiliary_terms(&gnf.clauses, &terms, &mut tm);
-    let t1 = std::time::Instant::now();
+    let t1 = nixie_time::Instant::now();
     let mut solver = Solver::new();
     if let Err(e) = solver.register_graph(model, &mut tm) {
         eprintln!("registration error: {e}");
@@ -374,7 +374,7 @@ fn main() {
         solver.assert(clause_term, &mut tm);
     }
     let t_assert = t1.elapsed() - t_register;
-    let t2 = std::time::Instant::now();
+    let t2 = nixie_time::Instant::now();
     let result = solver.check(&mut tm);
     if std::env::var_os("TIMING").is_some() {
         eprintln!(

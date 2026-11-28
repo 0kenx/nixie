@@ -1972,6 +1972,7 @@ dependencies = [
  "lru",
  "nixie-core",
  "nixie-solver",
+ "nixie-time",
  "pdf-writer",
  "proptest",
  "rand 0.10.4",

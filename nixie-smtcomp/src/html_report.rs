@@ -539,7 +539,7 @@ impl HtmlReportGenerator {
 
 /// Simple date/time formatting without chrono dependency
 fn chrono_lite() -> String {
-    use std::time::SystemTime;
+    use nixie_time::SystemTime;
 
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)

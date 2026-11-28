@@ -66,7 +66,7 @@ fn gb_scale_on_planted_quadratics() {
             inputs.push(generator);
         }
         let mut budget = GrobnerBudget::new(1 << 26);
-        let t0 = std::time::Instant::now();
+        let t0 = nixie_time::Instant::now();
         let result = grobner_basis(&f, &inputs, &mut budget);
         let elapsed = t0.elapsed();
         let used = (1u64 << 26) - budget.remaining().unwrap_or(0);

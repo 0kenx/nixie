@@ -329,7 +329,7 @@ fn omt_minimize_tiny_timeout_bounds_runtime_and_stays_honest() {
     ctx.add_hard(c);
     ctx.minimize(x);
 
-    let start = std::time::Instant::now();
+    let start = nixie_time::Instant::now();
     let result = ctx.optimize().expect("optimize should not error");
     let elapsed = start.elapsed();
 
@@ -382,7 +382,7 @@ fn pareto_tiny_timeout_bounds_runtime_and_stays_honest() {
     ctx.minimize(x);
     ctx.minimize(y);
 
-    let start = std::time::Instant::now();
+    let start = nixie_time::Instant::now();
     let result = ctx.optimize().expect("optimize should not error");
     let elapsed = start.elapsed();
 

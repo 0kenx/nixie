@@ -927,7 +927,7 @@ fn test_issue_17_wide_comparison_conflict_is_fast() {
 (assert (and (bvult x #x00000005) (bvugt x #x00000004) (bvugt x #x00000005)))
 (check-sat)
 "#;
-    let start = std::time::Instant::now();
+    let start = nixie_time::Instant::now();
     assert_eq!(run_script(script), SolverResult::Unsat);
     assert!(
         start.elapsed() < std::time::Duration::from_secs(10),

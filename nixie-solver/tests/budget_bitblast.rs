@@ -71,7 +71,8 @@
 //!   counters.
 
 use nixie_solver::{Context, SolverResult};
-use std::time::{Duration, Instant};
+use nixie_time::Instant;
+use std::time::Duration;
 
 /// The 64x64 multiplier VC: `a, b < 2^32` implies the high half of their
 /// 128-bit product is zero, asserted negated – so the goal is `unsat`, and the

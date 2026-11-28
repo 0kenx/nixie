@@ -16,7 +16,7 @@ fn main() {
     let mut p = DimacsParser::new();
     let mut s = Solver::with_config(cfg);
     p.parse_file(&path, &mut s).unwrap();
-    let t0 = std::time::Instant::now();
+    let t0 = nixie_time::Instant::now();
     let r = s.solve();
     let el = t0.elapsed();
     let st = s.stats();

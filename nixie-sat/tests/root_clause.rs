@@ -238,8 +238,8 @@ fn random_interleavings_agree_with_brute_force() {
 
 /// A fresh, uniquely named LRAT output path under `std::env::temp_dir()`.
 fn unique_lrat_path(tag: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let nanos = nixie_time::SystemTime::now()
+        .duration_since(nixie_time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     std::env::temp_dir().join(format!(

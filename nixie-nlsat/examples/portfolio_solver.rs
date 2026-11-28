@@ -82,7 +82,7 @@ fn main() {
     println!("  - Solver 2: Fixed interval restarts");
     println!("  - Solver 3+: Various ordering strategies\n");
 
-    let start = std::time::Instant::now();
+    let start = nixie_time::Instant::now();
     let result = portfolio.solve();
     let elapsed = start.elapsed();
 

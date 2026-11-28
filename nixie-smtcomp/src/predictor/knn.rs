@@ -5,7 +5,7 @@
 //! Theory bits (indices 0..10) receive 2× weight in the distance metric to
 //! give priority to theory-level similarity over structural features.
 
-use std::time::Instant;
+use nixie_time::Instant;
 
 use super::class::DifficultyClass;
 use super::dataset::Dataset;

@@ -1217,7 +1217,7 @@ fn let_binding_depth_is_measured_not_remeasured() {
     // so the charges walk ever-longer chains) parses in reasonable time.
     // Before the memo, each charge re-measured the whole referenced DAG and
     // this shape was quadratic in the binding count.
-    let start = std::time::Instant::now();
+    let start = nixie_time::Instant::now();
     let script = format!(
         "(declare-fun p (Int) Bool)\n(declare-fun g (Int) Int)\n(assert {})",
         staged_chained_lets(900, "(p x900)")

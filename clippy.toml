@@ -1,2 +1,9 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+
+# Not enforceable here: "read the clock through nixie-time" (issue #54).
+# `clippy::disallowed_methods` with `std::time::Instant::now` matches by the
+# resolved definition, and on every native target `nixie_time::Instant` *is*
+# `std::time::Instant` (a re-export, by design), so the lint flags every
+# legitimate `nixie_time::Instant::now()` as well. The gate is a path grep
+# instead: `just clock-gate`, run by `just lint` and `just verify`.

@@ -34,7 +34,7 @@
 //! measured 10s timeout / wrong verdict).
 
 use nixie_solver::{Context, SolverResult};
-use std::time::Instant;
+use nixie_time::Instant;
 
 /// `None` only under `NIXIE_CORPUS_MISSING=skip` (a visible `[corpus-skip]`
 /// note is printed); a missing corpus otherwise fails loudly with the

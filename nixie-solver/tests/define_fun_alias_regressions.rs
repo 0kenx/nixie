@@ -151,7 +151,7 @@ fn chained_defines_ingest_linearly() {
         "(assert (= x (_ bv0 32)))\n(assert (= d{} (_ bv0 32)))\n(check-sat)\n",
         N - 1
     ));
-    let start = std::time::Instant::now();
+    let start = nixie_time::Instant::now();
     let out = run(&script);
     assert_eq!(out.last().map(String::as_str), Some("unsat"));
     let elapsed = start.elapsed();

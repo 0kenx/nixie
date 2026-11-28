@@ -9,11 +9,12 @@ use crate::predictor::{DifficultyModel, Features};
 use nixie_core::ast::TermManager;
 use nixie_core::smtlib::{Command, parse_script};
 use nixie_solver::Solver;
+use nixie_time::Instant;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tracing::{debug, info, warn};
 
 /// Configuration for parallel benchmark execution

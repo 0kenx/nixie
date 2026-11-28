@@ -7,9 +7,10 @@ use crate::loader::{Benchmark, BenchmarkMeta, ExpectedStatus};
 use nixie_core::ast::TermManager;
 use nixie_core::smtlib::{Command, parse_script};
 use nixie_solver::{Solver, SolverResult};
+use nixie_time::Instant;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use thiserror::Error;
 use tracing::{debug, info, warn};
 

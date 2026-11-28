@@ -25,7 +25,7 @@
 //! - [`Region`](nixie_core::alloc::Region) for scoped allocation
 
 use nixie_core::alloc::{Arena, ArenaConfig, ObjectPool, PoolConfig, Region, SharedObjectPool};
-use std::time::Instant;
+use nixie_time::Instant;
 
 fn main() {
     println!("=== Nixie Core: Arena Allocation ===\n");
