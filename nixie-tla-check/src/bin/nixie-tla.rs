@@ -125,6 +125,15 @@ struct Args {
     /// property that only stuttering violates is reported as not violated
     /// within the bound; the answer says which of the two was checked.
     no_stutter: bool,
+    /// `--prove` (issue #48): with a temporal property, answer the
+    /// **unbounded** question instead of the bounded one – exhaust the
+    /// reachable states of the (finite-state) model and either exhibit a
+    /// fair violating lasso or prove that none exists. `--length` is not
+    /// used; a state space past `--max-states`, an undecided query or a
+    /// value that cannot be pinned is `Unknown`, never a proof.
+    prove: bool,
+    /// `--max-states=N`: the proof's budget, in reachable states.
+    max_states: usize,
 }
 
 const USAGE: &str = "\
@@ -155,6 +164,11 @@ OPTIONS:
                         search for one is the hardest query of the run)
     --no-stutter        a temporal property's lasso may not stutter (Apalache's
                         semantics; by default it may, as TLA+'s [Next]_v does)
+    --prove             with a temporal property: the unbounded question – exhaust the
+                        reachable states and prove no fair lasso violates it, or
+                        exhibit one (a finite-state model; --length is not used)
+    --max-states=N      the proof's budget in reachable states   [default: 10000]
+                        (exceeded = Unknown, never a proof)
     --paranoid          probe every frame's containment obligation; refuse on
                         Sat or Unknown
     --output-traces     write example<k>.itf.json (simulate)
@@ -184,6 +198,9 @@ without a fairness assumption is usually violated by, and a fairness
 assumption rules it out where its action is enabled. `--no-stutter` builds
 the lasso over `Next` alone, as Apalache does; an answer so established
 says so.
+
+A proved property is exit 0 with its own outcome line; a fair violating
+lasso the proof finds is exit 12 like any counterexample, and replayed.
 
 EXIT CODES
     0 no counterexample within the bound   12 counterexample found
@@ -248,6 +265,8 @@ fn parse_args() -> Result<Args, String> {
         max_conflicts: None,
         paranoid: false,
         no_stutter: false,
+        prove: false,
+        max_states: 10_000,
     };
     let mut spec: Option<PathBuf> = None;
     for arg in it {
@@ -304,6 +323,12 @@ fn parse_args() -> Result<Args, String> {
                 "deadlock" => a.deadlock = true,
                 "paranoid" => a.paranoid = true,
                 "no-stutter" => a.no_stutter = true,
+                "prove" => a.prove = true,
+                "max-states" => {
+                    a.max_states = need(value)?
+                        .parse()
+                        .map_err(|_| "`--max-states` needs a whole number".to_string())?;
+                }
                 // Accepted, no effect: a `.cfg` is not read by default any
                 // more (see `run`), so there is nothing left to turn off.
                 // Kept rather than rejected so a caller scripted against
@@ -928,6 +953,20 @@ fn run(args: &Args) -> u8 {
     // `--no-stutter` (issue #51): said once for the run, since every
     // temporal answer it gives is about a transition relation that is not
     // TLA+'s – and the pass's own lines say so again.
+    // `--prove` (issue #48) is for a temporal property: the unbounded
+    // question is a liveness one. Without a property there is nothing to
+    // prove, and silently running the bounded check instead would answer a
+    // different question.
+    if args.prove && properties.is_empty() {
+        eprintln!(
+            "error: --prove is for a temporal property: name one with --temporal (or PROPERTY \
+             in the --config file); the unbounded question is whether any behaviour violates it"
+        );
+        return EXIT_SYSTEM;
+    }
+    if args.prove && args.max_errors > 1 {
+        eprintln!("note: --prove reports one counterexample; --max-error > 1 is not applicable");
+    }
     if args.no_stutter && !properties.is_empty() {
         println!(
             "Checking liveness without stuttering steps (--no-stutter, Apalache's semantics); \
@@ -1076,6 +1115,9 @@ fn run(args: &Args) -> u8 {
     let mut found = 0usize;
     let mut undecided: Vec<String> = Vec::new();
     let mut deadlock: Option<u32> = None;
+    // The property passes proved for every behaviour (issue #48), with the
+    // states each exhausted: the run's outcome line says so.
+    let mut proved: Vec<(String, usize)> = Vec::new();
     for (i, pass) in passes.iter().enumerate() {
         if ctx.multi {
             println!("checking {}", pass.what(ctx.roles.inv));
@@ -1086,6 +1128,7 @@ fn run(args: &Args) -> u8 {
                 break;
             }
             Ok(PassEnd::Unknown(why)) => undecided.push(why),
+            Ok(PassEnd::Proved { prop, states }) => proved.push((prop, states)),
             Ok(PassEnd::Found | PassEnd::Clean | PassEnd::TooShort) => {}
             Err(code) => return code,
         }
@@ -1114,7 +1157,20 @@ fn run(args: &Args) -> u8 {
             println!("EXITCODE: ERROR (255)");
             return EXIT_SYSTEM;
         }
-        if matches!(passes[..], [Pass::Property(_)]) {
+        if ctx.args.prove && proved.len() == properties.len() && !proved.is_empty() {
+            // A proof (issue #48): an unbounded result, in its own words.
+            let total: usize = proved.iter().map(|(_, n)| n).sum();
+            println!(
+                "The outcome is: NoError (PROVED: {} holds of every behaviour of the \
+                 specification; {} reachable state(s) exhausted, no fair lasso violates it)",
+                proved
+                    .iter()
+                    .map(|(p, _)| format!("`{p}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                total
+            );
+        } else if matches!(passes[..], [Pass::Property(_)]) {
             // Apalache's exit code for a passing temporal check is OK too;
             // the outcome line says what was actually established – and,
             // under fairness, what was assumed to establish it.
@@ -1186,6 +1242,14 @@ enum PassEnd {
     Deadlock(u32),
     /// The search could not decide.
     Unknown(String),
+    /// The property was proved for every behaviour (issue #48): the
+    /// reachable states exhausted, no fair lasso violating it.
+    Proved {
+        /// The property, by name.
+        prop: String,
+        /// How many states the proof exhausted.
+        states: usize,
+    },
 }
 
 /// Everything a pass needs that is the same for every pass.
@@ -1242,8 +1306,24 @@ fn run_pass(
     // only narrows the search, so a later trace is still a real model of the
     // encoded formula – and is still replayed before it is written.
     let mut undecided: Option<String> = None;
+    // `--prove` (issue #48): the unbounded question, asked once. A fair
+    // violating lasso is reported like a bounded counterexample (and
+    // replayed like one); a proof has its own line; anything less is
+    // `Unknown`.
+    let proving = ctx.args.prove && temporal.is_some();
+    let mut proved_here: Option<(String, usize)> = None;
+    if proving && ctx.args.length != 10 {
+        eprintln!(
+            "note: --length={} is not used by --prove: the proof exhausts the state space",
+            ctx.args.length
+        );
+    }
     while *found < ctx.args.max_errors {
-        let outcome = match bmc.check(ctx.args.length, tm) {
+        let outcome = match if proving {
+            bmc.prove(ctx.args.max_states, tm)
+        } else {
+            bmc.check(ctx.args.length, tm)
+        } {
             Ok(o) => o,
             Err(e) => {
                 eprintln!("{e}");
@@ -1251,6 +1331,16 @@ fn run_pass(
             }
         };
         match outcome {
+            Outcome::Proved { states } => {
+                let t = temporal.unwrap_or("the property");
+                println!(
+                    "{indent}proved: `{t}` holds of every behaviour of the specification; all \
+                     {states} reachable state(s) enumerated, and no fair lasso among them \
+                     violates it (an unbounded result, resting on a finite state space)"
+                );
+                proved_here = Some((t.to_string(), states));
+                break;
+            }
             Outcome::NoViolationWithin(k) => {
                 if *found == before {
                     match temporal {
@@ -1383,6 +1473,9 @@ fn run_pass(
 
     if let Some(why) = undecided {
         return Ok(PassEnd::Unknown(why));
+    }
+    if let Some((prop, states)) = proved_here {
+        return Ok(PassEnd::Proved { prop, states });
     }
     Ok(if *found > before {
         PassEnd::Found

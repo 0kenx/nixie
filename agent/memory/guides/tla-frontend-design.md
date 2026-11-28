@@ -406,6 +406,14 @@ That is a capability neither Apalache nor TLC has, and it is reachable precisely
 CHC engine is in the same process. It also inherits O1 directly – liveness proofs over
 symmetric protocols are where symmetry pays most.
 
+**Landed first, the finite-state half (issue #48, `--prove`).** For a model whose reachable
+states are finite, the unbounded question needs no ranking argument: the states are enumerated
+through the solver, the fairness facts (`ENABLED`, taken) are established on them concretely,
+and a product of the graph with the property's tableau is searched for a fair cycle that
+violates the property – a result of its own, `PROVED`, resting on the enumeration's `Unsat`s
+(`nixie-tla-check/src/bmc/prove.rs`; `agent/memory/studies/2026-11-28-tla-48-unbounded.md`).
+The ranking-argument route remains the one for models whose state space is not finite.
+
 Constraint on milestone 1: keep levels and fairness constructs in the surface IR even though
 milestone 1 rejects them, so the parser never has to be revisited for this.
 

@@ -80,6 +80,17 @@ pub struct Lasso {
     pub loop_ok: KeraRef,
     /// The root node variable, for the trace decoder.
     pub root: Name,
+    /// The specification's own `Init`, before the rewrite: what an explicit
+    /// state graph enumerates initial states with (issue #48).
+    pub plain_init: KeraRef,
+    /// The specification's own transition relation, before the rewrite:
+    /// `Next`, with the stuttering step when `unchanged` was given. What an
+    /// explicit state graph enumerates successors with (issue #48).
+    pub transition: KeraRef,
+    /// The property as the lowerer returned it: the tree the tableau was
+    /// built from, kept for the explicit lasso evaluation of an unbounded
+    /// proof (issue #48).
+    pub prop: Temporal,
 }
 
 /// Whether the lasso's transition relation permits a **stuttering step**
@@ -188,10 +199,11 @@ pub fn encode(
     // the tableau reads it, `__InLoop` may turn true on it, a fairness
     // accumulator is not set by it (`<A>_v` requires `v` to change) – so
     // a loop that stutters is a lasso the search finds.
-    let next = match unchanged {
-        Some(u) => or(vec![next, u]),
-        None => next,
+    let transition = match &unchanged {
+        Some(u) => or(vec![Rc::clone(&next), Rc::clone(u)]),
+        None => Rc::clone(&next),
     };
+    let next = transition.clone();
 
     // ======== the tableau ========
     let mut t = Tableau::default();
@@ -226,7 +238,10 @@ pub fn encode(
     }
 
     // ======== Init ========
-    let mut init_parts: Vec<KeraRef> = vec![init, eq(Rc::clone(&in_loop), Kera::Bool(false).rc())];
+    let mut init_parts: Vec<KeraRef> = vec![
+        Rc::clone(&init),
+        eq(Rc::clone(&in_loop), Kera::Bool(false).rc()),
+    ];
     init_parts.extend(saved.iter().map(|(x, s)| eq(Rc::clone(s), Rc::clone(x))));
     init_parts.extend(t.init.iter().cloned());
 
@@ -293,6 +308,9 @@ pub fn encode(
         loop_variables: vars.to_vec(),
         loop_ok,
         root: root.init_name,
+        plain_init: init,
+        transition,
+        prop: prop.clone(),
     }
 }
 

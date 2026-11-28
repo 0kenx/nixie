@@ -1,0 +1,1608 @@
+//! Unbounded liveness for a finite-state model (issue #48): an explicit
+//! state graph and a search for a fair cycle that violates the property.
+//!
+//! The bounded lasso search (`temporal`, #29) answers "no violating lasso of
+//! k steps or fewer", for a `k` the caller gives. This answers the other
+//! question – *does any behaviour violate the property?* – for the models
+//! where it has a finite answer, by **exhausting the state space**:
+//!
+//! 1. **The graph.** Every reachable state is enumerated through the solver:
+//!    assert `Init` (and the configuration's `CONSTRAINT`), read a state,
+//!    rule that state out, repeat until `Unsat`; then the successors of each
+//!    state the same way, with the state pinned into the transition relation
+//!    (the lasso's: `Next`, stuttering step included when the lasso has
+//!    one) and the successor ruled out per round. The `Unsat` at the end of
+//!    each round is the proof that the list is complete – the same trust
+//!    every `Unsat` in this crate rests on, and the only one the result
+//!    needs: an over-approximating encoding could only add states and edges
+//!    (which a proof tolerates, and a counterexample's replay catches).
+//! 2. **Fairness, concretely.** Per state and per instance: assumed (the
+//!    guards, by the evaluator), enabled (`ENABLED <A>_v`, the solver, with
+//!    the state pinned into the step as #47 pins it into the action), and,
+//!    per edge, taken (the evaluator on the step). Where the step is a
+//!    subaction of `Next`, enabledness is exactly "some successor takes it",
+//!    so the two readings are cross-checked against each other; a
+//!    disagreement is `Unknown`, never a verdict.
+//! 3. **The search.** A lasso that violates the property has a tableau
+//!    valuation on its cycle that is *canonical*: every `[]` node is the
+//!    conjunction and every `<>` node the disjunction of its operand over
+//!    the cycle – so constant around it. For each guess `b` of the temporal
+//!    nodes' cycle values, a cycle under that guess is a closed walk in a
+//!    product graph whose positions are `(state, b)` and whose edges
+//!    satisfy the tableau's recurrences; it must **visit** a witness for
+//!    each `[]` guessed false and each `<>` guessed true (that is what
+//!    makes the fixpoint the canonical one), and satisfy every fairness
+//!    instance on the cycle. A strongly connected component of the product
+//!    that contains all the witnesses and is reachable from an initial
+//!    position where the property's root is false hosts such a walk –
+//!    strong connectivity gives the paths between the witnesses – and the
+//!    walk is read off the graph and **verified** before it is reported:
+//!    replayed by the evaluator, the property evaluated on the lasso by an
+//!    independent suffix-semantics evaluator, the fairness examined as #47
+//!    examines a bounded candidate. When no guess, under no restriction by
+//!    the fairness, leaves such a component, **no fair lasso violates the
+//!    property**: it holds of every behaviour of the specification. That is
+//!    [`Outcome::Proved`], an unbounded result.
+//!
+//! # What it needs, and what it refuses
+//!
+//! * A **finite** state space within `max_states`. An unbounded variable
+//!   (`Int` a specification never pins) enumerates forever; the budget turns
+//!   that into `Unknown`, naming the count – never into a proof.
+//! * Every state **decodable and pinnable** in full. A value with no term
+//!   form cannot be ruled out or pinned; a variable the encoding left
+//!   unconstrained enumerates its whole sort. Each is `Unknown`, by name.
+//! * Every assumption **encoded** and every configuration line **applied**:
+//!   a dropped assumption is an over-approximation a counterexample's
+//!   replay would catch, but a proof may not rest on one.
+//! * Every frame **contained** in each enumerated state: the containment
+//!   obligation of `--paranoid` (#20, step 6), asked of every concrete
+//!   state, since a quantifier instantiated over a universe that missed a
+//!   member would make the transition relation itself an approximation.
+//! * A property with at most [`MAX_TEMPORAL_NODES`] temporal nodes: the
+//!   product is exponential in them.
+//!
+//! A budget exhausted or a query undecided is `Unknown`. The bounded
+//! `--temporal` answer keeps its meaning; this is a different question.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::rc::Rc;
+
+use nixie_core::{TermId, TermManager};
+use nixie_solver::{Model, Solver, SolverResult};
+use nixie_tla::Value;
+use nixie_tla::kera::{Kera, KeraRef, Name, Temporal};
+
+use super::{Bmc, Outcome, SetupError, Verification};
+use crate::fairness::{self, Instance, Kind};
+use crate::trace::{State, Trace};
+
+/// The most temporal nodes a proof's product graph is built for: the
+/// product has `2^m` positions per state and as many edges per edge, and
+/// the search is linear in its edges.
+pub const MAX_TEMPORAL_NODES: usize = 10;
+
+/// A reachable state: the specification's own variables, by name, in a
+/// deterministic order (the key the graph is indexed by).
+type Node = BTreeMap<String, Value>;
+
+/// The constants' values, read once from the first model.
+type Constants = HashMap<String, Value>;
+
+/// Why the proof stopped short of a verdict, or a set-up error to report as
+/// the check's own failure.
+enum Stop {
+    /// The caller's `Unknown`, with the reason.
+    Unknown(String),
+    /// A formula has no encoding.
+    Setup(SetupError),
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(why) => f.write_str(why),
+            Self::Setup(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl From<String> for Stop {
+    fn from(s: String) -> Self {
+        Self::Unknown(s)
+    }
+}
+
+impl From<&str> for Stop {
+    fn from(s: &str) -> Self {
+        Self::Unknown(s.to_string())
+    }
+}
+
+impl From<SetupError> for Stop {
+    fn from(e: SetupError) -> Self {
+        Self::Setup(e)
+    }
+}
+
+type Res<T> = Result<T, Stop>;
+
+/// The explicit state graph.
+#[derive(Debug, Default)]
+struct Graph {
+    /// The states, in discovery order.
+    states: Vec<Node>,
+    /// Each state's index (`Value` has no `Hash`, so a tree map).
+    index: BTreeMap<Node, usize>,
+    /// The initial states, in discovery order.
+    initial: Vec<usize>,
+    /// The edges, in discovery order: `(from, to)`.
+    edges: Vec<(usize, usize)>,
+    /// For each state, the ids of its outgoing edges, in order.
+    out: Vec<Vec<usize>>,
+    /// Per edge: the skolem witnesses' values on the step it was read from
+    /// – "some member at the step the quantifier is evaluated", which the
+    /// transition relation names and the evaluator must be told.
+    edge_witness: Vec<Node>,
+    /// Per initial state: the witnesses `Init` was read with.
+    init_witness: BTreeMap<usize, Node>,
+}
+
+impl Graph {
+    fn intern(&mut self, node: Node) -> usize {
+        if let Some(&i) = self.index.get(&node) {
+            return i;
+        }
+        let i = self.states.len();
+        self.index.insert(node.clone(), i);
+        self.states.push(node);
+        self.out.push(Vec::new());
+        i
+    }
+
+    /// The edge `from -> to`, its id.
+    fn edge(&mut self, from: usize, to: usize) -> usize {
+        if let Some(&e) = self.out[from].iter().find(|&&e| self.edges[e].1 == to) {
+            return e;
+        }
+        self.edges.push((from, to));
+        self.edge_witness.push(Node::new());
+        let e = self.edges.len() - 1;
+        self.out[from].push(e);
+        e
+    }
+}
+
+/// The fairness facts of the graph, per instance.
+struct Facts {
+    kind: Kind,
+    /// Per state: whether the instance is assumed there (its guards).
+    assumed: Vec<bool>,
+    /// Per state: whether its step is enabled there (meaningful where
+    /// assumed).
+    enabled: Vec<bool>,
+    /// Per edge: whether its step is taken (meaningful where the source
+    /// state assumes the instance).
+    taken: Vec<bool>,
+}
+
+/// Everything the enumeration needs that is not the graph.
+struct Query<'a> {
+    assumed: &'a [TermId],
+    limit: Option<u64>,
+    /// The names a positive existential may be skolemized over.
+    skolem: &'a [String],
+    state_constraints: &'a [KeraRef],
+    action_constraints: &'a [KeraRef],
+}
+
+impl Query<'_> {
+    fn syms(&self) -> nixie_tla::lower::Syms {
+        nixie_tla::lower::Syms::from_names(self.skolem.iter().cloned())
+    }
+}
+
+struct Context<'a> {
+    encoder: &'a mut crate::encode::Encoder,
+    tm: &'a mut TermManager,
+    vars: &'a [String],
+    query: &'a Query<'a>,
+}
+
+/// The environment an evaluation reads: the constants and a state.
+fn env_of(consts: &Constants, node: &Node) -> State {
+    let mut env = consts.clone();
+    env.extend(node.iter().map(|(k, v)| (k.clone(), v.clone())));
+    env
+}
+
+/// A lasso as the search found it: the positions (state indices), the edge
+/// taken out of each (the closing one included, out of the last position),
+/// and where the cycle starts; the last position's successor is the
+/// cycle's first.
+struct Walk {
+    positions: Vec<usize>,
+    steps: Vec<usize>,
+    cycle_at: usize,
+}
+
+impl Bmc {
+    /// Prove or refute the temporal property over **every** behaviour of the
+    /// specification, by exhausting its state space (issue #48).
+    ///
+    /// A temporal pass only (`--temporal`, `PROPERTY`): the checker was
+    /// prepared for a lasso search, and this reads the same specification –
+    /// `Init`, the transition relation with its stuttering step as prepared,
+    /// the property, the fairness – through an explicit state graph instead
+    /// of a bounded unrolling.
+    ///
+    /// * [`Outcome::Proved`] – no behaviour of the specification violates
+    ///   the property. Unbounded: it rests on the state space being finite
+    ///   and completely enumerated within `max_states`, on every `Unsat`
+    ///   the enumeration proved, and on the transition relation being exact
+    ///   on concrete states, which each frame's containment is asked of.
+    /// * [`Outcome::Violation`] – a fair lasso that violates the property,
+    ///   replayed step by step by the evaluator and examined for fairness
+    ///   like a bounded counterexample ([`Bmc::counterexample`],
+    ///   [`Bmc::loop_start`]).
+    /// * [`Outcome::Unknown`] – anything the proof could not establish, with
+    ///   the reason: the state space past the budget, a value that cannot be
+    ///   pinned, a fairness fact the two implementations disagree on, an
+    ///   undecided query.
+    ///
+    /// # Errors
+    ///
+    /// [`SetupError::Encode`] when a formula has no encoding.
+    pub fn prove(
+        &mut self,
+        max_states: usize,
+        tm: &mut TermManager,
+    ) -> Result<Outcome, SetupError> {
+        match self.prove_inner(max_states, tm) {
+            Ok(o) => Ok(o),
+            Err(Stop::Unknown(why)) => Ok(Outcome::Unknown(why)),
+            Err(Stop::Setup(e)) => Err(e),
+        }
+    }
+
+    fn prove_inner(&mut self, max_states: usize, tm: &mut TermManager) -> Res<Outcome> {
+        let Some(lasso) = self.lasso.clone() else {
+            return Err(
+                "an unbounded proof is for a temporal property (--temporal, or PROPERTY \
+                        in the configuration)"
+                    .into(),
+            );
+        };
+        // The preconditions a proof may not do without.
+        if self.dropped_setup > 0 {
+            return Err(format!(
+                "{} assumption(s) could not be lowered, typed or encoded; a proof cannot rest \
+                 on a weakened specification",
+                self.dropped_setup
+            )
+            .into());
+        }
+        if !self.unapplied_config.is_empty() {
+            return Err(format!(
+                "the configuration has lines this checker did not apply ({}); a proof cannot \
+                 rest on a specification that differs from the configured one",
+                self.unapplied_config.join("; ")
+            )
+            .into());
+        }
+        let mut assumed: Vec<TermId> = Vec::new();
+        for a in &self.assumptions {
+            match self.encoder.encode_at(a, 0, tm) {
+                Ok(t) => assumed.push(t),
+                Err(e) => {
+                    return Err(format!(
+                        "an assumption does not encode ({e}); a proof cannot rest on a \
+                         weakened specification"
+                    )
+                    .into());
+                }
+            }
+        }
+        self.assumed = assumed.clone();
+        self.dropped_assumptions = 0;
+
+        let spec_vars: Vec<String> = self
+            .encoder
+            .state_names()
+            .filter(|n| !self.is_bookkeeping(n))
+            .map(str::to_string)
+            .collect();
+        let consts: Vec<String> = self
+            .encoder
+            .declared_names()
+            .filter(|n| !self.encoder.state_names().any(|s| s == *n))
+            .map(str::to_string)
+            .collect();
+        let query = Query {
+            assumed: &assumed,
+            limit: self.conflict_limit,
+            skolem: &self.skolem_syms,
+            state_constraints: &self.state_constraints,
+            action_constraints: &self.action_constraints,
+        };
+
+        // ======== the graph ========
+        let mut graph = Graph::default();
+        let (first, constant_values) = {
+            let mut ctx = Context {
+                encoder: &mut self.encoder,
+                tm,
+                vars: &spec_vars,
+                query: &query,
+            };
+            let first = enumerate_initial(&mut ctx, &lasso.plain_init, &mut graph, max_states)?;
+            let Some(first) = first else {
+                // No initial state: the specification has no behaviours, and
+                // the property holds of every one of them. Said, with the
+                // count that makes it plain.
+                return Ok(Outcome::Proved { states: 0 });
+            };
+            let mut constant_values: Constants = HashMap::new();
+            for c in &consts {
+                // A declared name with no term of its own (`Nat`, lowered to
+                // its set) is no constant to read; one the evaluation needs
+                // and cannot have is caught there, by name.
+                if let Some(v) = ctx.decode_one(c, 0, &first)? {
+                    constant_values.insert(c.clone(), v);
+                }
+            }
+            enumerate_successors(&mut ctx, &lasso.transition, &mut graph, max_states)?;
+            // ======== frames: containment on every concrete state ========
+            probe_frames(&mut ctx, &graph)?;
+            // ======== fairness, concretely ========
+            let facts = fairness_facts(
+                &mut ctx,
+                &graph,
+                &self.fairness,
+                &constant_values,
+                &lasso.transition,
+            )?;
+            (facts, constant_values)
+        };
+        let (facts, constant_values) = (first, constant_values);
+
+        // ======== the search ========
+        let Some(walk) = search(&graph, &facts, &lasso.prop, &constant_values)? else {
+            return Ok(Outcome::Proved {
+                states: graph.states.len(),
+            });
+        };
+
+        // ======== the candidate, verified ========
+        let trace = explicit_trace(&graph, &walk, &constant_values);
+        let name = self
+            .invs
+            .first()
+            .map_or("the property", |(n, _)| n.as_str())
+            .to_string();
+        // As the bounded checker keeps a candidate it could not confirm
+        // ([`Bmc::verification`]): visible to a caller, never reported.
+        self.counterexample = Some(trace.clone());
+        self.verification = Some(Verification::NotReplayed(
+            "the explicit search's candidate, not yet verified".to_string(),
+        ));
+        if let Err(why) = self.verify_explicit(&trace, &lasso, tm) {
+            self.verification = Some(Verification::NotReplayed(why.to_string()));
+            return Err(Stop::Unknown(format!(
+                "the search found a candidate lasso that does not verify: {why}"
+            )));
+        }
+        self.verification = Some(Verification::Replayed);
+        self.violated_invariants = vec![name];
+        Ok(Outcome::Violation {
+            step: u32::try_from(walk.positions.len().saturating_sub(1)).unwrap_or(u32::MAX),
+        })
+    }
+
+    /// Verify an explicit lasso independently of the search that found it:
+    /// `Init` in the first state, the transition relation on every step
+    /// including the closing one, the constraints, the property **false**
+    /// at the first position under the suffix semantics of a lasso, and the
+    /// fairness satisfied on the cycle (#47's examination).
+    fn verify_explicit(
+        &mut self,
+        trace: &Trace,
+        lasso: &crate::temporal::Lasso,
+        tm: &mut TermManager,
+    ) -> Res<()> {
+        let n = trace.states.len();
+        let mut ev = nixie_tla::Evaluator::new();
+        let holds = |what: &str, r: nixie_tla::eval::Result<nixie_tla::Value>| match r {
+            Ok(Value::Bool(true)) => Ok(()),
+            Ok(Value::Bool(false)) => Err(Stop::Unknown(format!("{what} is FALSE"))),
+            Ok(v) => Err(Stop::Unknown(format!(
+                "{what} evaluated to {v}, which is not a Boolean"
+            ))),
+            Err(e) => Err(Stop::Unknown(format!("{what} could not be evaluated: {e}"))),
+        };
+        holds("`Init`", ev.eval_state(&lasso.plain_init, &trace.states[0]))?;
+        let cycle_at = super::loop_start(trace).ok_or("the lasso does not identify its loop")?;
+        for k in 0..n {
+            // The successor of the last state is the cycle's first.
+            let next = &trace.states[if k + 1 == n { cycle_at } else { k + 1 }];
+            let (a, b) = (&trace.states[k], next);
+            holds(
+                &format!("`Next` from state {k}"),
+                ev.eval_action(&lasso.transition, a, b),
+            )?;
+            for (i, c) in self.action_constraints.iter().enumerate() {
+                holds(
+                    &format!("`ACTION_CONSTRAINT` #{i} from state {k}"),
+                    ev.eval_action(c, a, b),
+                )?;
+            }
+            for (i, c) in self.state_constraints.iter().enumerate() {
+                holds(
+                    &format!("`CONSTRAINT` #{i} in state {k}"),
+                    ev.eval_state(c, a),
+                )?;
+            }
+        }
+        // The property, under the lasso's suffix semantics: false at the
+        // first position, or the search's tableau disagrees with this
+        // evaluator about the word it walked.
+        if lasso_value(&lasso.prop, &trace.states, cycle_at, 0)? {
+            return Err("the property holds of the lasso the search found".into());
+        }
+        match self.fairness_of(trace, u32::try_from(n).unwrap_or(u32::MAX), tm)? {
+            fairness::Verdict::Satisfied => Ok(()),
+            fairness::Verdict::Violated { why, .. } => {
+                Err(format!("the lasso the search found is unfair: {why}").into())
+            }
+        }
+    }
+}
+
+/// The truth of a temporal tree at `pos` on the lasso `states` whose cycle
+/// starts at `cycle_at` (the last state's successor is `cycle_at`): the
+/// suffix semantics of `[]`/`<>` on an ultimately periodic word, computed
+/// bottom-up with the evaluator on the leaves. Independent of the product
+/// graph the search uses, which is what makes it a verification.
+fn lasso_value(t: &Temporal, states: &[State], cycle_at: usize, pos: usize) -> Res<bool> {
+    let n = states.len();
+    let mut ev = nixie_tla::Evaluator::new();
+    let mut memo: HashMap<(*const Temporal, usize), bool> = HashMap::new();
+    go(t, pos, states, cycle_at, n, &mut ev, &mut memo)
+}
+
+fn go(
+    t: &Temporal,
+    pos: usize,
+    states: &[State],
+    cycle_at: usize,
+    n: usize,
+    ev: &mut nixie_tla::Evaluator,
+    memo: &mut HashMap<(*const Temporal, usize), bool>,
+) -> Res<bool> {
+    let key = (t as *const Temporal, pos);
+    if let Some(&v) = memo.get(&key) {
+        return Ok(v);
+    }
+    let v = match t {
+        Temporal::Node(k) => {
+            let next = &states[if pos + 1 == n { cycle_at } else { pos + 1 }];
+            let r = if super::mentions_prime(k) {
+                ev.eval_action(k, &states[pos], next)
+            } else {
+                ev.eval_state(k, &states[pos])
+            };
+            match r {
+                Ok(Value::Bool(b)) => b,
+                Ok(v) => return Err(format!("a leaf evaluated to {v}, not a Boolean").into()),
+                Err(e) => return Err(format!("a leaf could not be evaluated: {e}").into()),
+            }
+        }
+        Temporal::Not(x) => !go(x, pos, states, cycle_at, n, ev, memo)?,
+        Temporal::And(a, b) => {
+            go(a, pos, states, cycle_at, n, ev, memo)? && go(b, pos, states, cycle_at, n, ev, memo)?
+        }
+        Temporal::Or(a, b) => {
+            go(a, pos, states, cycle_at, n, ev, memo)? || go(b, pos, states, cycle_at, n, ev, memo)?
+        }
+        Temporal::Implies(a, b) => {
+            !go(a, pos, states, cycle_at, n, ev, memo)?
+                || go(b, pos, states, cycle_at, n, ev, memo)?
+        }
+        Temporal::Equiv(a, b) => {
+            go(a, pos, states, cycle_at, n, ev, memo)? == go(b, pos, states, cycle_at, n, ev, memo)?
+        }
+        Temporal::Ite(c, x, y) => {
+            if go(c, pos, states, cycle_at, n, ev, memo)? {
+                go(x, pos, states, cycle_at, n, ev, memo)?
+            } else {
+                go(y, pos, states, cycle_at, n, ev, memo)?
+            }
+        }
+        Temporal::Always(x) => {
+            let mut holds = true;
+            for j in (pos..n).chain(cycle_at..n) {
+                if !go(x, j, states, cycle_at, n, ev, memo)? {
+                    holds = false;
+                    break;
+                }
+            }
+            holds
+        }
+        Temporal::Eventually(x) => {
+            let mut holds = false;
+            for j in (pos..n).chain(cycle_at..n) {
+                if go(x, j, states, cycle_at, n, ev, memo)? {
+                    holds = true;
+                    break;
+                }
+            }
+            holds
+        }
+    };
+    memo.insert(key, v);
+    Ok(v)
+}
+
+impl Context<'_> {
+    fn solver(&mut self) -> Res<Solver> {
+        let mut solver = Solver::new();
+        if let Some(limit) = self.query.limit {
+            solver.set_conflict_limit(limit);
+        }
+        for a in self.query.assumed {
+            solver.assert(*a, self.tm);
+        }
+        for c in self.encoder.side_constraints().to_vec() {
+            solver.assert(c, self.tm);
+        }
+        Ok(solver)
+    }
+
+    fn encode_at(&mut self, term: &KeraRef, step: u32) -> Result<TermId, String> {
+        self.encoder
+            .encode_at(term, step, self.tm)
+            .map_err(|e| e.to_string())
+    }
+
+    /// [`Self::encode_at`] with the failure taken as the proof's `Unknown`.
+    fn enc(&mut self, term: &KeraRef, step: u32) -> Res<TermId> {
+        self.encode_at(term, step).map_err(Stop::Unknown)
+    }
+
+    /// The kernel literals of a decoded state at `step`, for pinning.
+    fn literals(&mut self, state: &Node, step: u32) -> Res<HashMap<Name, KeraRef>> {
+        let mut lits = HashMap::new();
+        let mut fresh = 0u32;
+        for (name, value) in state {
+            let var = self
+                .encoder
+                .var_at(name, step)
+                .ok_or_else(|| format!("`{name}` has no term at step {step}"))?;
+            let sort = self
+                .tm
+                .get(var)
+                .map(|d| d.sort)
+                .ok_or_else(|| format!("`{name}` has no sort"))?;
+            let lit = fairness::value_literal(value, sort, self.tm, self.encoder, &mut fresh)
+                .ok_or_else(|| {
+                    format!(
+                        "the value of `{name}` ({value:?}) has no literal form, so the state \
+                         cannot be pinned into the transition relation"
+                    )
+                })?;
+            lits.insert(Name(name.clone()), lit);
+        }
+        Ok(lits)
+    }
+
+    /// `term` with its unprimed state variables replaced by `state`'s
+    /// values. Already skolemized, as the checker prepared it: the
+    /// transition relation is the lasso's own term, whose witnesses are
+    /// declared, and a fresh pass would mint others.
+    fn pin(&mut self, term: &KeraRef, state: &Node) -> Res<KeraRef> {
+        let lits = self.literals(state, 0)?;
+        Ok(nixie_tla::lower::pin_unprimed(term, &lits))
+    }
+
+    /// The skolem witnesses' values in `model` at `step`, for the trace the
+    /// evaluator replays (a name with no term there is simply absent).
+    fn witnesses(&mut self, step: u32, model: &Model) -> Res<Node> {
+        let names: Vec<String> = self
+            .encoder
+            .declared_names()
+            .filter(|n| nixie_tla::lower::is_skolem_witness(n))
+            .map(str::to_string)
+            .collect();
+        let mut out = Node::new();
+        for name in names {
+            if let Some(v) = self.decode_one(&name, step, model)? {
+                out.insert(name, v);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Decode one name's value out of `model`; `None` when the name has no
+    /// term at `step`.
+    fn decode_one(&mut self, name: &str, step: u32, model: &Model) -> Res<Option<Value>> {
+        let Some(t) = self.encoder.var_at(name, step) else {
+            return Ok(None);
+        };
+        let d = self.encoder.domain_at(name, step);
+        crate::trace::decode(t, d, model, self.tm)
+            .map(Some)
+            .map_err(|e| Stop::Unknown(format!("`{name}` at step {step}: {e}")))
+    }
+
+    /// Decode a whole state at `step`: every specification variable, or the
+    /// reason it cannot be.
+    fn decode_state(&mut self, step: u32, model: &Model) -> Res<Node> {
+        let mut node = Node::new();
+        for name in self.vars {
+            let v = self.decode_one(name, step, model)?.ok_or_else(|| {
+                format!(
+                    "`{name}` is not constrained at step {step}; the state it denotes is not \
+                     one value"
+                )
+            })?;
+            node.insert(name.clone(), v);
+        }
+        Ok(node)
+    }
+
+    /// `\/_v v@step # value`: rules one decoded state out of a query. The
+    /// value is a kernel literal encoded at `step` – a set or a function has
+    /// one, where it has no term of its own (`trace::encode_value`).
+    fn block(&mut self, node: &Node, step: u32) -> Res<TermId> {
+        let mut clause: Vec<TermId> = Vec::new();
+        for (name, value) in node {
+            let var = self
+                .encoder
+                .var_at(name, step)
+                .ok_or_else(|| format!("`{name}` has no term"))?;
+            let sort = self
+                .tm
+                .get(var)
+                .map(|d| d.sort)
+                .ok_or_else(|| format!("`{name}` has no sort"))?;
+            let mut fresh = 0u32;
+            let lit = fairness::value_literal(value, sort, self.tm, self.encoder, &mut fresh)
+                .ok_or_else(|| {
+                    format!(
+                        "`{name}` has a value with no literal form ({value:?}), so that state \
+                         cannot be ruled out to enumerate the next"
+                    )
+                })?;
+            let lit = self.enc(&lit, step)?;
+            let eq = self.tm.mk_eq(var, lit);
+            clause.push(self.tm.mk_not(eq));
+        }
+        if clause.is_empty() {
+            return Err(
+                "the specification has no state variable, so states cannot be told apart".into(),
+            );
+        }
+        Ok(self.tm.mk_or(clause))
+    }
+
+    /// One model out of `solver`, or `None` on `Unsat`; `Unknown` is refused.
+    fn next_model(&mut self, solver: &mut Solver, what: &str) -> Res<Option<Model>> {
+        match solver.check(self.tm) {
+            SolverResult::Sat => solver
+                .model()
+                .cloned()
+                .map(Some)
+                .ok_or_else(|| "the solver produced no model".into()),
+            SolverResult::Unsat => Ok(None),
+            SolverResult::Unknown => Err(Stop::Unknown(format!(
+                "the solver could not decide whether {what}"
+            ))),
+        }
+    }
+}
+
+fn over_budget(graph: &Graph, max_states: usize) -> Res<()> {
+    if graph.states.len() > max_states {
+        return Err(format!(
+            "the state space exceeds the budget of {max_states} state(s); the property is \
+             proved only by exhausting it (raise --max-states for a larger finite model)"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Every initial state: `Init` (and the `CONSTRAINT`s) at step 0, each model
+/// read back and ruled out, until `Unsat`. The first model, for the
+/// constants; `None` when the specification has no initial state.
+fn enumerate_initial(
+    ctx: &mut Context,
+    init: &KeraRef,
+    graph: &mut Graph,
+    max_states: usize,
+) -> Res<Option<Model>> {
+    let mut solver = ctx.solver()?;
+    let t = ctx.encode_at(init, 0).map_err(|why| {
+        Stop::Setup(SetupError::Encode {
+            name: "Init".to_string(),
+            why,
+        })
+    })?;
+    solver.assert(t, ctx.tm);
+    for c in ctx.query.state_constraints {
+        let t = ctx.encode_at(c, 0).map_err(|why| {
+            Stop::Setup(SetupError::Encode {
+                name: "CONSTRAINT".to_string(),
+                why,
+            })
+        })?;
+        solver.assert(t, ctx.tm);
+    }
+    let mut first: Option<Model> = None;
+    loop {
+        over_budget(graph, max_states)?;
+        let Some(model) = ctx.next_model(&mut solver, "Init has a further state")? else {
+            break;
+        };
+        if first.is_none() {
+            first = Some(model.clone());
+        }
+        let node = ctx.decode_state(0, &model)?;
+        let witness = ctx.witnesses(0, &model)?;
+        let is_new = !graph.index.contains_key(&node);
+        let id = graph.intern(node.clone());
+        if is_new {
+            graph.initial.push(id);
+            graph.init_witness.insert(id, witness);
+        }
+        solver.assert(ctx.block(&node, 0)?, ctx.tm);
+    }
+    Ok(first)
+}
+
+/// The successors of every state, as the states are discovered: the
+/// transition relation pinned into each (step 0 to step 1), each successor
+/// read back and ruled out, until `Unsat`.
+fn enumerate_successors(
+    ctx: &mut Context,
+    transition: &KeraRef,
+    graph: &mut Graph,
+    max_states: usize,
+) -> Res<()> {
+    let mut i = 0usize;
+    while i < graph.states.len() {
+        let from = graph.states[i].clone();
+        let pinned = ctx.pin(transition, &from)?;
+        let mut solver = ctx.solver()?;
+        let t = ctx.encode_at(&pinned, 0).map_err(|why| {
+            Stop::Setup(SetupError::Encode {
+                name: "Next".to_string(),
+                why: format!("pinned into a concrete state: {why}"),
+            })
+        })?;
+        solver.assert(t, ctx.tm);
+        for c in ctx.query.action_constraints {
+            let t = ctx.encode_at(c, 0).map_err(|why| {
+                Stop::Setup(SetupError::Encode {
+                    name: "ACTION_CONSTRAINT".to_string(),
+                    why,
+                })
+            })?;
+            solver.assert(t, ctx.tm);
+        }
+        for c in ctx.query.state_constraints {
+            let t = ctx.encode_at(c, 1).map_err(|why| {
+                Stop::Setup(SetupError::Encode {
+                    name: "CONSTRAINT".to_string(),
+                    why,
+                })
+            })?;
+            solver.assert(t, ctx.tm);
+        }
+        loop {
+            over_budget(graph, max_states)?;
+            let Some(model) =
+                ctx.next_model(&mut solver, &format!("state {i} has a further successor"))?
+            else {
+                break;
+            };
+            let to = ctx.decode_state(1, &model)?;
+            // The witnesses of the step just read: unprimed names of the
+            // transition relation, evaluated at the pinned state's step.
+            let witness = ctx.witnesses(0, &model)?;
+            let target = graph.intern(to.clone());
+            let e = graph.edge(i, target);
+            graph.edge_witness[e] = witness;
+            solver.assert(ctx.block(&to, 1)?, ctx.tm);
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The frame containment obligation (#20, step 6) on every enumerated
+/// state: with the state pinned, `~(v \subseteq U)` must be `Unsat`.
+fn probe_frames(ctx: &mut Context, graph: &Graph) -> Res<()> {
+    let (sets, funs) = ctx.encoder.framed_names();
+    // The lasso's own bookkeeping (`__saved_v`, a frozen copy of `v`) has a
+    // frame of its own; its containment is `v`'s, and it is not part of a
+    // concrete state.
+    let bookkeeping = |n: &str| {
+        n.starts_with(crate::temporal::SAVED)
+            || n.starts_with(crate::temporal::TEMPORAL)
+            || n.starts_with(crate::temporal::IN_LOOP)
+            || n.starts_with(fairness::AUX_PREFIX)
+    };
+    let names: Vec<(String, bool)> = sets
+        .into_iter()
+        .filter(|n| !bookkeeping(n))
+        .map(|n| (n, false))
+        .chain(
+            funs.into_iter()
+                .filter(|n| !bookkeeping(n))
+                .map(|n| (n, true)),
+        )
+        .collect();
+    for (i, state) in graph.states.iter().enumerate() {
+        let lits = ctx.literals(state, 0)?;
+        for (name, fun) in &names {
+            let mut solver = ctx.solver()?;
+            let holder = if *fun {
+                ctx.encoder.domain_at(name, 0)
+            } else {
+                ctx.encoder.var_at(name, 0)
+            }
+            .ok_or_else(|| format!("the frame of `{name}` cannot be stated at a concrete state"))?;
+            let u = ctx
+                .encoder
+                .universe_set_at(name, 0, *fun, ctx.tm)
+                .ok_or_else(|| {
+                    format!("the frame of `{name}` cannot be stated at a concrete state")
+                })?;
+            let mut same: Vec<TermId> = Vec::new();
+            for (n, lit) in &lits {
+                let var = ctx
+                    .encoder
+                    .var_at(n.as_str(), 0)
+                    .ok_or_else(|| format!("`{n}` has no term"))?;
+                let value = ctx.enc(lit, 0)?;
+                same.push(ctx.tm.mk_eq(var, value));
+            }
+            solver.assert(ctx.tm.mk_and(same), ctx.tm);
+            solver.push();
+            let subset = ctx.tm.mk_set_subset(holder, u);
+            let escape = ctx.tm.mk_not(subset);
+            solver.assert(escape, ctx.tm);
+            let answer = solver.check(ctx.tm);
+            solver.pop();
+            if answer != SolverResult::Unsat {
+                return Err(format!(
+                    "a reachable state (number {i}) has a member of `{name}` outside the \
+                     frame's universe ({}); the transition relation is an approximation \
+                     there, and a proof cannot rest on it",
+                    match answer {
+                        SolverResult::Sat => "containment falsified",
+                        _ => "containment undecided",
+                    }
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The fairness facts: per instance, assumed and enabled per state, taken
+/// per edge, with enabledness cross-checked between the solver's `ENABLED`
+/// and the explicit successors.
+fn fairness_facts(
+    ctx: &mut Context,
+    graph: &Graph,
+    instances: &[Instance],
+    consts: &Constants,
+    transition: &KeraRef,
+) -> Res<Vec<Facts>> {
+    let envs: Vec<State> = graph.states.iter().map(|n| env_of(consts, n)).collect();
+    let query = fairness::EnabledQuery {
+        syms: ctx.query.syms(),
+        assumed: ctx.query.assumed,
+        limit: ctx.query.limit,
+        // Encoded one step past: no variable of any unrolling lives there.
+        depth: 1,
+    };
+    let mut out: Vec<Facts> = Vec::with_capacity(instances.len());
+    for inst in instances {
+        let one = [inst.clone()];
+        let mut assumed = Vec::with_capacity(graph.states.len());
+        let mut enabled = Vec::with_capacity(graph.states.len());
+        for (s, env) in envs.iter().enumerate() {
+            let a = fairness::assumed(&one, env)?[0];
+            assumed.push(a);
+            if !a {
+                enabled.push(false);
+                continue;
+            }
+            // `ENABLED <A>_v`: the step – the action, and the subscript
+            // changing – pinned into the state, a next state free.
+            let solver_enabled = fairness::enabled(ctx.encoder, &inst.step, env, &query, ctx.tm)?;
+            // The same question over the explicit successors, by the evaluator.
+            let mut eval_enabled = false;
+            for &e in &graph.out[s] {
+                let t = graph.edges[e].1;
+                if fairness::taken_on(&one, env, &envs[t])?[0] {
+                    eval_enabled = true;
+                    break;
+                }
+            }
+            let enabled_here = match (solver_enabled, eval_enabled) {
+                (true, true) => true,
+                (false, false) => false,
+                (false, true) => {
+                    return Err(format!(
+                        "`{}`: the evaluator finds a successor of state {s} that takes the \
+                         step and the solver does not find the step enabled there; the two \
+                         disagree and the proof cannot rest on either",
+                        inst.rendered
+                    )
+                    .into());
+                }
+                (true, false) => {
+                    // Enabled through a next state that is not a successor?
+                    // `ENABLED` is a statement about the action alone, so
+                    // that is legitimate – unless the step is a subaction of
+                    // the transition relation, in which case every witness
+                    // is a successor and the two disagree.
+                    let mut solver = ctx.solver()?;
+                    let step = ctx.pin(&inst.step, &graph.states[s])?;
+                    let not_next = Kera::Not(ctx.pin(transition, &graph.states[s])?).rc();
+                    solver.assert(ctx.enc(&step, 0)?, ctx.tm);
+                    solver.assert(ctx.enc(&not_next, 0)?, ctx.tm);
+                    match solver.check(ctx.tm) {
+                        SolverResult::Sat => true,
+                        SolverResult::Unsat => {
+                            return Err(format!(
+                                "`{}`: the solver finds the step enabled at state {s} through \
+                                 no successor of that state, and no successor takes it; the \
+                                 two disagree and the proof cannot rest on either",
+                                inst.rendered
+                            )
+                            .into());
+                        }
+                        SolverResult::Unknown => {
+                            return Err(format!(
+                                "`{}`: whether the step is enabled at state {s} through a \
+                                 non-successor could not be decided",
+                                inst.rendered
+                            )
+                            .into());
+                        }
+                    }
+                }
+            };
+            enabled.push(enabled_here);
+        }
+        let mut taken = vec![false; graph.edges.len()];
+        for (e, &(s, t)) in graph.edges.iter().enumerate() {
+            if assumed[s] {
+                taken[e] = fairness::taken_on(&one, &envs[s], &envs[t])?[0];
+            }
+        }
+        out.push(Facts {
+            kind: inst.kind,
+            assumed,
+            enabled,
+            taken,
+        });
+    }
+    Ok(out)
+}
+
+// ======== the product graph and the cycle search ========
+
+/// The property's temporal nodes, in a deterministic (post-)order.
+struct Temporals<'a> {
+    /// The `[]`/`<>` nodes, by id.
+    at: Vec<&'a Temporal>,
+}
+
+fn collect_temporals<'a>(t: &'a Temporal, out: &mut Vec<&'a Temporal>) {
+    // Post-order, so a node comes after its temporal children.
+    match t {
+        Temporal::Always(x) | Temporal::Eventually(x) => collect_temporals(x, out),
+        Temporal::Not(x) => collect_temporals(x, out),
+        Temporal::And(a, b)
+        | Temporal::Or(a, b)
+        | Temporal::Implies(a, b)
+        | Temporal::Equiv(a, b) => {
+            collect_temporals(a, out);
+            collect_temporals(b, out);
+        }
+        Temporal::Ite(c, x, y) => {
+            collect_temporals(c, out);
+            collect_temporals(x, out);
+            collect_temporals(y, out);
+        }
+        Temporal::Node(_) => {}
+    }
+    if matches!(t, Temporal::Always(_) | Temporal::Eventually(_)) {
+        out.push(t);
+    }
+}
+
+impl<'a> Temporals<'a> {
+    fn new(prop: &'a Temporal) -> Res<Self> {
+        let mut at = Vec::new();
+        collect_temporals(prop, &mut at);
+        if at.len() > MAX_TEMPORAL_NODES {
+            return Err(format!(
+                "the property has {} temporal nodes; the unbounded search is built for at most \
+                 {MAX_TEMPORAL_NODES}",
+                at.len()
+            )
+            .into());
+        }
+        Ok(Self { at })
+    }
+
+    fn id(&self, t: &Temporal) -> Option<usize> {
+        self.at.iter().position(|p| std::ptr::eq(*p, t))
+    }
+
+    fn operand(&self, id: usize) -> &'a Temporal {
+        match self.at[id] {
+            Temporal::Always(x) | Temporal::Eventually(x) => x,
+            _ => unreachable!("a temporal node"),
+        }
+    }
+
+    fn is_eventually(&self, id: usize) -> bool {
+        matches!(self.at[id], Temporal::Eventually(_))
+    }
+}
+
+/// What one edge of the state graph says at one position of the product:
+/// with the temporal nodes' **next** values given (bit `id` of the
+/// assignment the row is indexed by), the tableau's recurrences give the
+/// root's value at this position (`root`) and the nodes' values here
+/// (`prev`, bit `id`); `child` is each node's operand's value here.
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    root: bool,
+    prev: u32,
+    child: u32,
+}
+
+/// The product graph: for every state edge and every assignment of next
+/// values, the step; and the product edges by source position
+/// (`state * nb + bits`).
+struct Product {
+    m: usize,
+    /// `fwd[e][next]`.
+    fwd: Vec<Vec<Step>>,
+    succ: Vec<Vec<(usize, u32)>>,
+}
+
+/// Evaluate the tree with the temporal nodes' next values `next`, their
+/// values here written to `values`; `leaf` evaluates a state/action leaf.
+fn local(
+    t: &Temporal,
+    tp: &Temporals,
+    leaf: &mut dyn FnMut(&KeraRef) -> Res<bool>,
+    next: u32,
+    values: &mut [bool],
+) -> Res<bool> {
+    Ok(match t {
+        Temporal::Node(k) => leaf(k)?,
+        Temporal::Not(x) => !local(x, tp, leaf, next, values)?,
+        Temporal::And(a, b) => {
+            local(a, tp, leaf, next, values)? && local(b, tp, leaf, next, values)?
+        }
+        Temporal::Or(a, b) => {
+            local(a, tp, leaf, next, values)? || local(b, tp, leaf, next, values)?
+        }
+        Temporal::Implies(a, b) => {
+            !local(a, tp, leaf, next, values)? || local(b, tp, leaf, next, values)?
+        }
+        Temporal::Equiv(a, b) => {
+            local(a, tp, leaf, next, values)? == local(b, tp, leaf, next, values)?
+        }
+        Temporal::Ite(c, x, y) => {
+            if local(c, tp, leaf, next, values)? {
+                local(x, tp, leaf, next, values)?
+            } else {
+                local(y, tp, leaf, next, values)?
+            }
+        }
+        Temporal::Always(x) => {
+            let id = tp.id(t).ok_or("a temporal node without an id")?;
+            let child = local(x, tp, leaf, next, values)?;
+            let v = child && (next >> id) & 1 == 1;
+            values[id] = v;
+            v
+        }
+        Temporal::Eventually(x) => {
+            let id = tp.id(t).ok_or("a temporal node without an id")?;
+            let child = local(x, tp, leaf, next, values)?;
+            let v = child || (next >> id) & 1 == 1;
+            values[id] = v;
+            v
+        }
+    })
+}
+
+/// Build the product: every state edge × every assignment of next values.
+fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -> Res<Product> {
+    let m = tp.at.len();
+    let nb = 1u32 << m;
+    let envs: Vec<State> = graph.states.iter().map(|n| env_of(consts, n)).collect();
+    let mut ev = nixie_tla::Evaluator::new();
+    let mut leaf_memo: HashMap<(*const Kera, usize), bool> = HashMap::new();
+    let mut fwd: Vec<Vec<Step>> = Vec::with_capacity(graph.edges.len());
+    for (e, &(s, t)) in graph.edges.iter().enumerate() {
+        let mut row = Vec::with_capacity(nb as usize);
+        for next in 0..nb {
+            let mut leaf = |k: &KeraRef| -> Res<bool> {
+                let key = (Rc::as_ptr(k), e);
+                if let Some(&v) = leaf_memo.get(&key) {
+                    return Ok(v);
+                }
+                let r = if super::mentions_prime(k) {
+                    ev.eval_action(k, &envs[s], &envs[t])
+                } else {
+                    ev.eval_state(k, &envs[s])
+                };
+                let v = match r {
+                    Ok(Value::Bool(b)) => b,
+                    Ok(v) => return Err(format!("a leaf evaluated to {v}, not a Boolean").into()),
+                    Err(er) => return Err(format!("a leaf could not be evaluated: {er}").into()),
+                };
+                leaf_memo.insert(key, v);
+                Ok(v)
+            };
+            let mut child = 0u32;
+            for id in 0..m {
+                let mut scratch = vec![false; m];
+                if local(tp.operand(id), tp, &mut leaf, next, &mut scratch)? {
+                    child |= 1 << id;
+                }
+            }
+            let mut values = vec![false; m];
+            let root = local(prop, tp, &mut leaf, next, &mut values)?;
+            let mut prev = 0u32;
+            for (id, v) in values.iter().enumerate() {
+                if *v {
+                    prev |= 1 << id;
+                }
+            }
+            row.push(Step { root, prev, child });
+        }
+        fwd.push(row);
+    }
+    let mut succ: Vec<Vec<(usize, u32)>> = vec![Vec::new(); graph.states.len() * nb as usize];
+    for (e, &(s, t)) in graph.edges.iter().enumerate() {
+        for next in 0..nb {
+            let step = fwd[e][next as usize];
+            succ[s * nb as usize + step.prev as usize].push((t, next));
+        }
+    }
+    Ok(Product { m, fwd, succ })
+}
+
+/// The product positions reachable from an initial position at which the
+/// property's root is false, each with the position it was reached from
+/// (`None` for the initial ones): the prefixes of the lassoes.
+fn reachable(graph: &Graph, prod: &Product) -> HashMap<(usize, u32), Option<(usize, u32)>> {
+    let nb = 1u32 << prod.m;
+    let mut seen: HashMap<(usize, u32), Option<(usize, u32)>> = HashMap::new();
+    let mut queue: VecDeque<(usize, u32)> = VecDeque::new();
+    for &s in &graph.initial {
+        for &e in &graph.out[s] {
+            for next in 0..nb {
+                let step = prod.fwd[e][next as usize];
+                if step.root {
+                    continue;
+                }
+                let key = (s, step.prev);
+                if !seen.contains_key(&key) {
+                    seen.insert(key, None);
+                    queue.push_back(key);
+                }
+            }
+        }
+    }
+    while let Some((s, bits)) = queue.pop_front() {
+        for &(t, next) in &prod.succ[s * nb as usize + bits as usize] {
+            let key = (t, next);
+            if !seen.contains_key(&key) {
+                seen.insert(key, Some((s, bits)));
+                queue.push_back(key);
+            }
+        }
+    }
+    seen
+}
+
+/// The strongly connected components of the states allowed by `allowed`,
+/// under the edges valid at the constant bits `bits`: iterative Tarjan.
+fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec<Vec<usize>> {
+    let n = graph.states.len();
+    let adj: Vec<Vec<usize>> = (0..n)
+        .map(|s| {
+            if !allowed[s] {
+                return Vec::new();
+            }
+            graph.out[s]
+                .iter()
+                .filter(|&&e| {
+                    let to = graph.edges[e].1;
+                    allowed[to] && prod.fwd[e][bits as usize].prev == bits
+                })
+                .map(|&e| graph.edges[e].1)
+                .collect()
+        })
+        .collect();
+    #[derive(Clone, Copy)]
+    struct Frame {
+        v: usize,
+        child: usize,
+    }
+    let mut index = vec![usize::MAX; n];
+    let mut low = vec![0usize; n];
+    let mut on_stack = vec![false; n];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut next_index = 0usize;
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for start in 0..n {
+        if !allowed[start] || index[start] != usize::MAX {
+            continue;
+        }
+        let mut call: Vec<Frame> = vec![Frame { v: start, child: 0 }];
+        index[start] = next_index;
+        low[start] = next_index;
+        next_index += 1;
+        stack.push(start);
+        on_stack[start] = true;
+        while !call.is_empty() {
+            let top = call.len() - 1;
+            let v = call[top].v;
+            if call[top].child < adj[v].len() {
+                let w = adj[v][call[top].child];
+                call[top].child += 1;
+                if index[w] == usize::MAX {
+                    index[w] = next_index;
+                    low[w] = next_index;
+                    next_index += 1;
+                    stack.push(w);
+                    on_stack[w] = true;
+                    call.push(Frame { v: w, child: 0 });
+                } else if on_stack[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+            } else {
+                call.pop();
+                if let Some(parent) = call.last() {
+                    let pv = parent.v;
+                    low[pv] = low[pv].min(low[v]);
+                }
+                if low[v] == index[v] {
+                    let mut comp = Vec::new();
+                    while let Some(w) = stack.pop() {
+                        on_stack[w] = false;
+                        comp.push(w);
+                        if w == v {
+                            break;
+                        }
+                    }
+                    comp.sort_unstable();
+                    out.push(comp);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A position the walk must visit.
+#[derive(Clone, Copy)]
+enum Visit {
+    Node(usize),
+    Edge(usize),
+}
+
+/// The search proper: some fair lasso violating the property, or `None`.
+fn search(
+    graph: &Graph,
+    facts: &[Facts],
+    prop: &Temporal,
+    consts: &Constants,
+) -> Res<Option<Walk>> {
+    let tp = Temporals::new(prop)?;
+    let prod = product(graph, prop, &tp, consts)?;
+    let reach = reachable(graph, &prod);
+    let nb = 1u32 << prod.m;
+    let n = graph.states.len();
+    // The strong-fairness instances assumed anywhere: on a cycle, each
+    // either has a taken step or the cycle avoids every state enabling it.
+    let strong: Vec<usize> = facts
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.kind == Kind::Strong && f.assumed.iter().any(|&a| a))
+        .map(|(i, _)| i)
+        .collect();
+    if strong.len() > 16 {
+        return Err(format!(
+            "{} strong-fairness instances; the search enumerates their restrictions",
+            strong.len()
+        )
+        .into());
+    }
+    // Every qualifying component is a violating lasso; the one reported is
+    // the shortest (prefix, then cycle), so the counterexample a reader gets
+    // is the one nearest the initial states. Deterministic throughout.
+    let prefix_len = |key: (usize, u32)| -> usize {
+        let mut n = 0usize;
+        let mut cur = key;
+        while let Some(Some(p)) = reach.get(&cur) {
+            cur = *p;
+            n += 1;
+        }
+        n
+    };
+    let mut best: Option<(usize, usize, Walk)> = None;
+    for bits in 0..nb {
+        // The canonical fixpoint's visit obligations under this guess: a
+        // `[]` guessed false has its operand false somewhere on the cycle,
+        // a `<>` guessed true has it true somewhere.
+        let obligations: Vec<(usize, bool)> = (0..tp.at.len())
+            .filter_map(|id| {
+                let guessed = (bits >> id) & 1 == 1;
+                match (tp.is_eventually(id), guessed) {
+                    (false, false) => Some((id, false)),
+                    (true, true) => Some((id, true)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for mask in 0..(1usize << strong.len()) {
+            let restricted: Vec<usize> = strong
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| mask >> k & 1 == 1)
+                .map(|(_, &i)| i)
+                .collect();
+            let allowed: Vec<bool> = (0..n)
+                .map(|s| {
+                    !restricted
+                        .iter()
+                        .any(|&i| facts[i].assumed[s] && facts[i].enabled[s])
+                })
+                .collect();
+            for comp in components(graph, &prod, &allowed, bits) {
+                let mut in_comp = vec![false; n];
+                for &s in &comp {
+                    in_comp[s] = true;
+                }
+                // The component's edges, valid at `bits`, both ends inside.
+                let inside: Vec<usize> = comp
+                    .iter()
+                    .flat_map(|&s| graph.out[s].iter().map(move |&e| e))
+                    .filter(|&e| {
+                        let (_, t) = graph.edges[e];
+                        in_comp[t] && prod.fwd[e][bits as usize].prev == bits
+                    })
+                    .collect();
+                // A single state is a cycle only by a self-loop.
+                if inside.is_empty() {
+                    continue;
+                }
+                // Reachable from a violating initial position: the entry
+                // with the shortest prefix.
+                let Some(w) = comp
+                    .iter()
+                    .copied()
+                    .filter(|&s| reach.contains_key(&(s, bits)))
+                    .min_by_key(|&s| (prefix_len((s, bits)), s))
+                else {
+                    continue;
+                };
+                let mut need: Vec<Visit> = Vec::new();
+                let mut ok = true;
+                for &(id, wanted) in &obligations {
+                    let found = inside
+                        .iter()
+                        .copied()
+                        .find(|e| ((prod.fwd[*e][bits as usize].child >> id) & 1 == 1) == wanted);
+                    match found {
+                        Some(e) => need.push(Visit::Edge(e)),
+                        None => ok = false,
+                    }
+                }
+                for (i, f) in facts.iter().enumerate() {
+                    if !ok {
+                        break;
+                    }
+                    // The guards are constant-level in a legal specification
+                    // (a fairness quantifier's domain is), so one state of
+                    // the cycle decides whether the instance is assumed.
+                    if !f.assumed[w] {
+                        continue;
+                    }
+                    let taken_inside = inside.iter().copied().find(|&e| f.taken[e]);
+                    match (f.kind, restricted.contains(&i)) {
+                        (Kind::Strong, true) => {}
+                        _ => match taken_inside {
+                            Some(e) => need.push(Visit::Edge(e)),
+                            None => match f.kind {
+                                Kind::Weak => match comp.iter().copied().find(|&s| !f.enabled[s]) {
+                                    Some(s) => need.push(Visit::Node(s)),
+                                    None => ok = false,
+                                },
+                                Kind::Strong => ok = false,
+                            },
+                        },
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let walk = assemble(graph, &reach, &inside, w, bits, &need)?;
+                let key = (walk.cycle_at, walk.positions.len() - walk.cycle_at);
+                if best.as_ref().is_none_or(|(p, c, _)| key < (*p, *c)) {
+                    best = Some((key.0, key.1, walk));
+                }
+            }
+        }
+    }
+    Ok(best.map(|(_, _, walk)| walk))
+}
+
+/// Put the walk together: the prefix from a violating initial position to
+/// `w` (through `reach`'s parents), then a closed walk from `w` through
+/// every position to visit and back. Each step is recorded as the edge
+/// taken, for the witnesses the evaluator reads.
+fn assemble(
+    graph: &Graph,
+    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+    inside: &[usize],
+    w: usize,
+    bits: u32,
+    need: &[Visit],
+) -> Res<Walk> {
+    let edge_id = |from: usize, to: usize| -> Res<usize> {
+        graph.out[from]
+            .iter()
+            .copied()
+            .find(|&e| graph.edges[e].1 == to)
+            .ok_or_else(|| {
+                Stop::Unknown("two consecutive positions are not joined by an edge".to_string())
+            })
+    };
+    // The prefix: the states from the initial position to `w`.
+    let mut prefix: Vec<usize> = Vec::new();
+    let mut cur = (w, bits);
+    loop {
+        prefix.push(cur.0);
+        match reach.get(&cur) {
+            Some(Some(p)) => cur = *p,
+            Some(None) => break,
+            None => return Err("a cycle position is not reachable".into()),
+        }
+    }
+    prefix.reverse();
+    let mut positions = prefix.clone();
+    let mut steps: Vec<usize> = Vec::new();
+    for pair in prefix.windows(2) {
+        steps.push(edge_id(pair[0], pair[1])?);
+    }
+    // Paths inside the component, as the edges taken.
+    let path = |from: usize, to: usize| -> Res<Vec<(usize, usize)>> {
+        if from == to {
+            return Ok(Vec::new());
+        }
+        let mut parent: HashMap<usize, usize> = HashMap::new();
+        let mut queue: VecDeque<usize> = VecDeque::from([from]);
+        'bfs: while let Some(v) = queue.pop_front() {
+            for &e in inside {
+                let (s, u) = graph.edges[e];
+                if s != v || u == from || parent.contains_key(&u) {
+                    continue;
+                }
+                parent.insert(u, v);
+                if u == to {
+                    break 'bfs;
+                }
+                queue.push_back(u);
+            }
+        }
+        if !parent.contains_key(&to) {
+            return Err("the component is not strongly connected".into());
+        }
+        let mut out = Vec::new();
+        let mut c = to;
+        while c != from {
+            let p = parent[&c];
+            out.push((c, edge_id(p, c)?));
+            c = p;
+        }
+        out.reverse();
+        Ok(out)
+    };
+    // The cycle: from `w` through each witness, back to `w`. `cycle` holds
+    // the states after `w`, `cycle_steps` the edge into each of them.
+    let mut at = w;
+    let mut cycle: Vec<usize> = Vec::new();
+    let mut cycle_steps: Vec<usize> = Vec::new();
+    for visit in need {
+        let target = match *visit {
+            Visit::Node(s) => s,
+            Visit::Edge(e) => graph.edges[e].0,
+        };
+        for (u, e) in path(at, target)? {
+            cycle.push(u);
+            cycle_steps.push(e);
+        }
+        if let Visit::Edge(e) = *visit {
+            cycle.push(graph.edges[e].1);
+            cycle_steps.push(e);
+        }
+        at = *cycle.last().unwrap_or(&w);
+    }
+    for (u, e) in path(at, w)? {
+        cycle.push(u);
+        cycle_steps.push(e);
+    }
+    // The closing step: the last position back to `w`. A cycle that never
+    // left `w` is its self-loop, and `w` is already the last position.
+    if cycle.is_empty() {
+        let e = inside
+            .iter()
+            .copied()
+            .find(|&e| graph.edges[e] == (w, w))
+            .ok_or_else(|| {
+                Stop::Unknown("a cycle with one position needs a self-loop".to_string())
+            })?;
+        steps.push(e);
+    } else {
+        let n = cycle.len() - 1;
+        positions.extend(cycle[..n].iter().copied());
+        steps.extend(cycle_steps[..n].iter().copied());
+        let last = positions.last().copied().ok_or("an empty cycle")?;
+        steps.push(edge_id(last, w)?);
+    }
+    let cycle_at = prefix.len().saturating_sub(1);
+    if positions.len() <= cycle_at || steps.len() != positions.len() {
+        return Err("an empty cycle".into());
+    }
+    Ok(Walk {
+        positions,
+        steps,
+        cycle_at,
+    })
+}
+
+/// The trace of a walk: each state with the constants, the witnesses of
+/// the step taken out of it (and, in the first state, of `Init`), and
+/// `__InLoop` set from the cycle's start – as the bounded lasso's traces
+/// carry it.
+fn explicit_trace(graph: &Graph, walk: &Walk, consts: &Constants) -> Trace {
+    let mut states = Vec::with_capacity(walk.positions.len());
+    for (i, &s) in walk.positions.iter().enumerate() {
+        let mut st = env_of(consts, &graph.states[s]);
+        if i == 0
+            && let Some(w) = graph.init_witness.get(&s)
+        {
+            st.extend(w.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if let Some(&e) = walk.steps.get(i)
+            && let Some(w) = graph.edge_witness.get(e)
+        {
+            st.extend(w.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        st.insert(
+            crate::temporal::IN_LOOP.to_string(),
+            Value::Bool(i >= walk.cycle_at),
+        );
+        states.push(st);
+    }
+    Trace { states }
+}

@@ -75,12 +75,18 @@ rather than slipping through a catch-all.
    exit code of "could not be evaluated" naming the query, never with a
    verdict the oracle did not give.
 5. **Temporal properties** (`--temporal`) are checked with a lasso
-   encoding: a counterexample is a lasso (a finite prefix and a cycle); no
-   lasso within the bound is not a proof. Fairness conjuncts (`WF`, `SF`,
-   per-process) in `SPECIFICATION` are assumed for a temporal property and
-   reported only when the lasso is a behaviour of the full specification;
-   a fairness clause that cannot be assumed faithfully is declined by name.
-   Invariants and deadlocks are checked on the safety fragment.
+   encoding over the specification's transition relation `[Next]_v = Next
+   \/ UNCHANGED v` – the stuttering step included, as TLA+'s behaviours
+   may stutter forever in any state; the counterexample line says when the
+   loop stutters. `--no-stutter` builds the lasso over `Next` alone, as
+   Apalache does, and every answer it gives names that semantics. A
+   counterexample is a lasso (a finite prefix and a cycle); no lasso within
+   the bound is not a proof. Fairness conjuncts (`WF`, `SF`, per-process)
+   in `SPECIFICATION` are assumed for a temporal property and a lasso is
+   reported only when it is a behaviour of the full specification: a
+   stuttering loop where the action is enabled is unfair; a fairness clause
+   that cannot be assumed faithfully is declined by name. Invariants and
+   deadlocks are checked on the safety fragment.
 6. **Deadlocks**: looked for by default, not under `--temporal` unless
    `--deadlock` is given.
 7. **Simulation** (`simulate`) runs `--max-run` random runs of `--seed`,
@@ -88,6 +94,18 @@ rather than slipping through a catch-all.
 8. **Determinism**: the same module, options and seed produce the same
    verdicts and the same counterexamples; the clock is read through
    `nixie-time`.
+9. **The unbounded question** (`--prove`, with a temporal property): the
+   reachable states are enumerated through the solver and exhaustively
+   searched for a fair cycle violating the property. The outcome `PROVED`
+   (exit `0`, its own outcome line, the state count stated) means the
+   property holds of **every** behaviour; it rests on the state space being
+   finite and completely enumerated within `--max-states`, on every
+   `Unsat` the enumeration proved, on each frame's containment asked of
+   every concrete state, and on the fairness facts being agreed by the
+   solver and the evaluator. A fair violating lasso found is a counterexample
+   (exit `12`), verified like any other. Anything the proof cannot establish
+   – a state space past the budget, a value that cannot be pinned, a
+   disagreement, an undecided query – is `Unknown`, never a proof.
 
 ## 5. The encoding
 

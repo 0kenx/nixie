@@ -70,6 +70,8 @@ mod temporal_props;
 mod tlc_operators;
 #[path = "traces.rs"]
 mod traces;
+#[path = "unbounded.rs"]
+mod unbounded;
 #[path = "variants.rs"]
 mod variants;
 

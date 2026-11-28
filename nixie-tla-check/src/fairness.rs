@@ -358,7 +358,7 @@ pub enum Verdict {
 /// # Errors
 ///
 /// The first guard the evaluator cannot decide.
-fn assumed(instances: &[Instance], state: &State) -> Result<Vec<bool>, String> {
+pub(crate) fn assumed(instances: &[Instance], state: &State) -> Result<Vec<bool>, String> {
     let mut ev = Evaluator::new();
     let mut out = Vec::with_capacity(instances.len());
     for inst in instances {
@@ -390,7 +390,7 @@ fn assumed(instances: &[Instance], state: &State) -> Result<Vec<bool>, String> {
 /// # Errors
 ///
 /// The first step the evaluator cannot decide.
-fn taken_on(instances: &[Instance], a: &State, b: &State) -> Result<Vec<bool>, String> {
+pub(crate) fn taken_on(instances: &[Instance], a: &State, b: &State) -> Result<Vec<bool>, String> {
     let mut ev = Evaluator::new();
     let mut out = Vec::with_capacity(instances.len());
     for inst in instances {
@@ -423,7 +423,7 @@ fn taken_on(instances: &[Instance], a: &State, b: &State) -> Result<Vec<bool>, S
 ///
 /// `None` for a value with no literal form at its sort – the honest refusal
 /// that makes pinning fail, and with it the check, by name.
-fn value_literal(
+pub(crate) fn value_literal(
     v: &Value,
     sort: SortId,
     tm: &mut TermManager,

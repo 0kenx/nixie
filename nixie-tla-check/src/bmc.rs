@@ -103,6 +103,18 @@ pub enum Outcome {
     /// the specification's lifetime. Apalache's own outcome and exit code
     /// (0) – the message carries the distinction.
     ExecutionsTooShort,
+    /// The property holds of **every** behaviour of the specification – an
+    /// unbounded result (issue #48), established by [`Bmc::prove`] through
+    /// an explicit state graph: every reachable state enumerated, and no
+    /// fair cycle among them violating the property. Deliberately not
+    /// [`Outcome::NoViolationWithin`]: that is a bound, this is the answer
+    /// the bound was reaching for – and it rests on what the module's docs
+    /// say (a finite state space exhausted, every frame contained), which is
+    /// why it carries the count.
+    Proved {
+        /// How many reachable states the proof exhausted.
+        states: usize,
+    },
     /// The search could not be completed.
     ///
     /// Carries what stopped it. Never reported as either of the above: an
@@ -1044,7 +1056,7 @@ impl Bmc {
         // inference, frames, encoding and replay all run on the lasso
         // specification. `__LoopOK` is a term, not a unit, so nothing else
         // in the module changes.
-        let lasso_kept = lasso_box.clone();
+        let mut lasso_kept = lasso_box.clone();
         let (init_k, next_k) = match lasso_box.take() {
             Some(l) => (l.init, l.next),
             None => (init_k, next_k),
@@ -1097,6 +1109,22 @@ impl Bmc {
                 )
             })
             .collect();
+        // The skolemized plain forms, for an explicit proof (issue #48): the
+        // rewritten `Init`/`Next` carry each as its first conjunct, and
+        // that is the term to enumerate a state graph with – the same
+        // witnesses the lasso's own terms name.
+        if let Some(l) = lasso_kept.as_mut() {
+            if let Kera::And(xs) = init_k.as_ref()
+                && let Some(first) = xs.first()
+            {
+                l.plain_init = Rc::clone(first);
+            }
+            if let Kera::And(xs) = next_k.as_ref()
+                && let Some(first) = xs.first()
+            {
+                l.transition = Rc::clone(first);
+            }
+        }
         // The binder-uniqueness invariant, asserted on every lowered root: a
         // shared binder makes two independent variables read as one – in
         // inference, in substitution, and in the encoder's `bound` map – and
@@ -3733,6 +3761,8 @@ fn disjuncts_of(next: &KeraRef) -> Vec<KeraRef> {
     out.reverse();
     out
 }
+
+mod prove;
 
 #[cfg(test)]
 mod paranoid_tests;

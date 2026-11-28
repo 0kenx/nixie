@@ -1962,3 +1962,150 @@ fn no_stutter_changes_nothing_for_invariants() {
     assert!(!r.out.contains("stutter"), "{}", r.out);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ======== issue #48: `--prove`, the unbounded question ========
+
+const ELECT: &str = r"
+---- MODULE Elect ----
+VARIABLE chosen
+Init == chosen = {}
+Step(self) == self \notin chosen /\ chosen' = chosen \cup {self}
+Next == (\E self \in Node : Step(self)) \/ (chosen' = chosen)
+Spec == Init /\ [][Next]_chosen /\ \A self \in Node : WF_chosen(Step(self))
+NoFair == Init /\ [][Next]_chosen
+AllDone == <>(chosen = Node)
+====
+";
+
+/// A proof is exit 0 with its own outcome line: the property holds of
+/// every behaviour, the states it rested on counted. `--length` is not
+/// used, and the run says so.
+#[test]
+fn a_proof_is_exit_0_with_its_own_outcome_line() {
+    let dir = scratch("prove");
+    let spec = write_spec(&dir, "Elect", ELECT);
+    std::fs::write(
+        dir.join("Elect.cfg"),
+        "CONSTANT Node = {n1, n2}\nSPECIFICATION Spec\n",
+    )
+    .expect("cfg");
+    let r = run(&[
+        "check",
+        &format!("--config={}", dir.join("Elect.cfg").display()),
+        "--temporal=AllDone",
+        "--length=3",
+        "--prove",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out.contains(
+            "proved: `AllDone` holds of every behaviour of the specification; all 4 \
+                        reachable state(s) enumerated"
+        ),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains(
+            "The outcome is: NoError (PROVED: `AllDone` holds of every behaviour of the \
+             specification; 4 reachable state(s) exhausted, no fair lasso violates it)"
+        ),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("EXITCODE: OK"), "{}", r.out);
+    // Never the bounded claim: a proof is not a bound.
+    assert!(!r.out.contains("this is a bound"), "{}", r.out);
+    assert!(
+        r.err.contains("--length=3 is not used by --prove"),
+        "{}",
+        r.err
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A fair violating lasso the proof finds is a counterexample like any
+/// other: exit 12, replayed, written as ITF with its `loop` field.
+#[test]
+fn a_violating_lasso_the_proof_finds_is_exit_12() {
+    let dir = scratch("prove-violation");
+    let spec = write_spec(&dir, "Elect", ELECT);
+    std::fs::write(
+        dir.join("Elect.cfg"),
+        "CONSTANT Node = {n1, n2}\nSPECIFICATION NoFair\n",
+    )
+    .expect("cfg");
+    let out = dir.join("out");
+    let r = run(&[
+        "check",
+        &format!("--config={}", dir.join("Elect.cfg").display()),
+        "--temporal=AllDone",
+        "--prove",
+        &format!("--out-dir={}", out.display()),
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 12, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out.contains(
+            "counterexample 1: a lasso of 0 step(s) whose last state returns to state 0, \
+             violating `AllDone`; the loop stutters"
+        ),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("independently replayed: yes"), "{}", r.out);
+    assert!(r.out.contains("The outcome is: Error"), "{}", r.out);
+    let doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join("violation1.itf.json")).expect("the ITF file"),
+    )
+    .expect("JSON");
+    assert_eq!(doc["loop"], serde_json::json!(0), "{doc}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `--prove` without a temporal property has nothing to prove: refused,
+/// not silently a bounded check. A state space past `--max-states` is
+/// `Unknown`, exit 255, with the reason – never a proof.
+#[test]
+fn prove_without_a_property_is_refused_and_a_budget_is_unknown() {
+    let dir = scratch("prove-budget");
+    let spec = write_spec(&dir, "Elect", ELECT);
+    let r = run(&[
+        "check",
+        "--inv=AllDone",
+        "--prove",
+        "--length=1",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 255, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.err.contains("--prove is for a temporal property"),
+        "{}",
+        r.err
+    );
+
+    std::fs::write(
+        dir.join("Elect.cfg"),
+        "CONSTANT Node = {n1, n2}\nSPECIFICATION Spec\n",
+    )
+    .expect("cfg");
+    let r = run(&[
+        "check",
+        &format!("--config={}", dir.join("Elect.cfg").display()),
+        "--temporal=AllDone",
+        "--prove",
+        "--max-states=2",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 255, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(r.out.contains("The outcome is: Unknown"), "{}", r.out);
+    assert!(
+        r.err
+            .contains("the state space exceeds the budget of 2 state(s)"),
+        "{}",
+        r.err
+    );
+    assert!(!r.out.contains("PROVED"), "{}", r.out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
