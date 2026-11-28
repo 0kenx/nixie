@@ -92,18 +92,22 @@ pinned oracle 0.63.0, cached, every `--temporal` cell of the corpus:
   four): its `Liveness` property `[](x > 50 => <>[](y > 50))` is violated by
   the behaviour that stutters in a state with `x > 50`, `y <= 50` – found at
   length 1. So is `LongPrefix`'s `Liveness`, `Unknown` before.
-* The cells the oracle's `FalseLiveness` and Nixie agree on in *length*
-  are now two: `NoTemporalOperatorsInTemporalProp`'s `ExplicitInvariant`
-  and `TemporalPropsOverActions`'s `FalseLiveness` (a four-state cycle,
+* The cells the oracle and Nixie agree on in *length* are now two:
+  `NoTemporalOperatorsInTemporalProp`'s `ExplicitInvariant` (a state
+  predicate false in the first state, violated by every lasso) and
+  `TemporalPropsOverActions`'s `FalseLiveness` (a four-state cycle,
   shorter than any stuttering lasso can be: the prefix itself breaks the
-  property). The two `Agree-Violation-Shorter` cells of the earlier standing
-  (`LetIn`'s and `NestedTemporalInBool`'s `FalseLiveness`) are
-  `Agree-Violation-Stuttering` now: the shortest violating lasso is the
-  stuttering one, one step, against the oracle's three.
-* Under `--no-stutter` the lasso is the one the 2026-11-27 standing was
-  measured with (Agree-Ok 7, Agree-Violation 7, Agree-Violation-Shorter 2,
-  Inconclusive 2): the encoding is byte-identical with the stuttering
-  disjunct absent.
+  property). The five `Agree-Violation-Shorter` cells (`LongLoops`',
+  `ManyBoxes`', `BoxDiamond`', `NestedTemporalInBool`' and `LetIn`'s
+  `FalseLiveness`) are `Agree-Violation-Stuttering` now: the shortest
+  violating lasso is the stuttering one, one step.
+* Under `--no-stutter` – the same binary with the flag added by a wrapper,
+  the same day – the 26 cells are Agree-Ok 14, Agree-Violation 5,
+  Agree-Violation-Shorter 5, Inconclusive 2, MISMATCH 0: the lasso the
+  2026-11-27 standing was measured with, its encoding byte-identical with
+  the stuttering disjunct absent. The five `Agree-Violation-Shorter` are
+  the tableau defect's reproducers; with stuttering modelled they are
+  `Agree-Violation-Stuttering`, the stuttering lasso being the shorter one.
 
 ## Standing result (2026-11-27, second pass, all 253 cells)
 

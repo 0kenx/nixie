@@ -575,6 +575,7 @@ Bad  == x < N
         next: form.next.clone(),
         inv: &["Inv"],
         constraints: &[],
+        subscript: None,
     };
     let mut bmc = Bmc::prepare_spec(&spec, module, roles, &config, &mut tm).expect("prepares");
     assert_eq!(
@@ -677,6 +678,7 @@ Init == x = 100
         next: form.next.clone(),
         inv: &["Inv"],
         constraints: &[],
+        subscript: None,
     };
     let mut bmc = Bmc::prepare_spec(&spec, module, roles, &config, &mut tm).expect("prepares");
     assert_eq!(
@@ -759,6 +761,7 @@ BadSpec == x' = 1 /\ Init /\ [][Next]_x
         next: form.next.clone(),
         inv: &[],
         constraints: &[],
+        subscript: None,
     };
     let mut bmc = Bmc::prepare_spec(
         &spec,
@@ -797,6 +800,7 @@ BadSpec == x' = 1 /\ Init /\ [][Next]_x
             next: form.next.clone(),
             inv: &[],
             constraints: &[],
+            subscript: None,
         },
         &nixie_tla_syntax::TlcConfig::default(),
         &mut tm,

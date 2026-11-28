@@ -15,7 +15,10 @@
 //!   in Apalache's `TableauEncoder`;
 //! * a `LET`-bound definition of temporal level.
 //!
-//! Each is pinned with the verdict the oracle gives on the same cell.
+//! Each is pinned with the verdict the oracle gives on the same cell – so
+//! under the oracle's reading of the transition relation, a lasso over
+//! `Next` with no stuttering step (`Stuttering::Excluded`, issue #51; the
+//! TLA+ reading is `tests/stuttering.rs`).
 
 use nixie_core::TermManager;
 use nixie_tla_check::bmc::{Bmc, Outcome, SetupError};
@@ -34,6 +37,7 @@ fn try_lasso(spec: &str, prop: &str, depth: u32) -> Result<Outcome, SetupError> 
         "Next",
         prop,
         &nixie_tla_syntax::TlcConfig::default(),
+        nixie_tla_check::temporal::Stuttering::Excluded,
         &mut tm,
     )?;
     bmc.check(depth, &mut tm)

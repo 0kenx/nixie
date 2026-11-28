@@ -280,6 +280,9 @@ fn main() {
                 next: f.next,
                 inv: &inv_refs,
                 constraints: &constraints,
+                // Read by a liveness check only; this harness checks
+                // invariants and deadlocks.
+                subscript: None,
             },
             None => roles,
         };

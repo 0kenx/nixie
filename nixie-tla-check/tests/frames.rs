@@ -438,6 +438,12 @@ Inv == \A n \in DOMAIN token : token[n] > 0
 /// Lasso checks go through the same `claim`-shaped helper, but with the
 /// temporal entry point; the outcome is the ordinary one – a violating
 /// lasso is a `Violation`, a bound with none is `NoViolationWithin`.
+///
+/// Without the stuttering step (issue #51): the lengths pinned below are
+/// those of a lasso over `Next` alone, which is Apalache's and what the
+/// tableau's own mechanics are about. With it, a loop may stutter in any
+/// state, and a property an `<>` leads is refuted one step into the first
+/// state that falsifies its operand – `tests/stuttering.rs`.
 fn lasso(spec: &str, prop: &str, depth: u32) -> Outcome {
     let parsed = nixie_tla_syntax::parse_file(spec).expect("parses");
     let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
@@ -450,6 +456,7 @@ fn lasso(spec: &str, prop: &str, depth: u32) -> Outcome {
         "Next",
         prop,
         &nixie_tla_syntax::TlcConfig::default(),
+        nixie_tla_check::temporal::Stuttering::Excluded,
         &mut tm,
     )
     .expect("prepares");
@@ -593,6 +600,7 @@ Next == x' = x
             "Next",
             "P",
             &nixie_tla_syntax::TlcConfig::default(),
+            nixie_tla_check::temporal::Stuttering::Excluded,
             &mut tm,
         )
         .err()

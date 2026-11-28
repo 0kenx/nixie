@@ -116,6 +116,15 @@ struct Args {
     /// argument already guarantees containment, and the probes roughly
     /// double the query count.
     paranoid: bool,
+    /// `--no-stutter` (issue #51): build a temporal property's lasso over
+    /// `Next` alone, as Apalache's `LoopEncoder` does, instead of over
+    /// `[Next]_v = Next \/ UNCHANGED v`. TLA+'s behaviours may stutter
+    /// forever in any state, and the default lasso finds the loops that do
+    /// – the counterexamples TLC reports, which a fairness assumption rules
+    /// out where its action is enabled. Without the stuttering step a
+    /// property that only stuttering violates is reported as not violated
+    /// within the bound; the answer says which of the two was checked.
+    no_stutter: bool,
 }
 
 const USAGE: &str = "\
@@ -144,6 +153,10 @@ OPTIONS:
     --deadlock          look for deadlocks under --temporal too (off there by
                         default: a lasso has none by construction, and the
                         search for one is the hardest query of the run)
+    --no-stutter        a temporal property's lasso may not stutter (Apalache's
+                        semantics; by default it may, as TLA+'s [Next]_v does)
+    --paranoid          probe every frame's containment obligation; refuse on
+                        Sat or Unknown
     --output-traces     write example<k>.itf.json (simulate)
     --no-cfg            accepted, no effect (a .cfg is not read by default)
     -h, --help          this text
@@ -163,6 +176,14 @@ behaviour of the full specification; invariants and deadlocks are checked on
 the safety fragment, as TLC and Apalache check them. A fairness clause that
 cannot be assumed faithfully is declined by name (75). Any other temporal
 clause is declined by name (75), never ignored.
+
+A temporal property's lasso is built over `[Next]_v`, stuttering step
+included: every behaviour of `Init /\\ [][Next]_v` may stutter forever in
+any state, so a loop that stutters is a counterexample a liveness property
+without a fairness assumption is usually violated by, and a fairness
+assumption rules it out where its action is enabled. `--no-stutter` builds
+the lasso over `Next` alone, as Apalache does; an answer so established
+says so.
 
 EXIT CODES
     0 no counterexample within the bound   12 counterexample found
@@ -226,6 +247,7 @@ fn parse_args() -> Result<Args, String> {
         temporal: None,
         max_conflicts: None,
         paranoid: false,
+        no_stutter: false,
     };
     let mut spec: Option<PathBuf> = None;
     for arg in it {
@@ -281,6 +303,7 @@ fn parse_args() -> Result<Args, String> {
                 "no-deadlock" => a.no_deadlock = true,
                 "deadlock" => a.deadlock = true,
                 "paranoid" => a.paranoid = true,
+                "no-stutter" => a.no_stutter = true,
                 // Accepted, no effect: a `.cfg` is not read by default any
                 // more (see `run`), so there is nothing left to turn off.
                 // Kept rather than rejected so a caller scripted against
@@ -744,12 +767,17 @@ fn run(args: &Args) -> u8 {
                                 init,
                                 next,
                                 fairness,
+                                subscript,
                             } = form;
                             cfg_fairness = fairness;
+                            // The subscript stays with the roles for a
+                            // liveness check (issue #51); the invariants
+                            // pass reads none of the three forms' fairness.
                             spec_form = Some(nixie_tla_syntax::SafetyForm {
                                 init,
                                 next,
                                 fairness: Vec::new(),
+                                subscript,
                             });
                         }
                         Err(e) => {
@@ -897,6 +925,15 @@ fn run(args: &Args) -> u8 {
             return EXIT_EVAL;
         }
     }
+    // `--no-stutter` (issue #51): said once for the run, since every
+    // temporal answer it gives is about a transition relation that is not
+    // TLA+'s – and the pass's own lines say so again.
+    if args.no_stutter && !properties.is_empty() {
+        println!(
+            "Checking liveness without stuttering steps (--no-stutter, Apalache's semantics); \
+             TLA+'s `Init /\\ [][Next]_v` behaviours may stutter"
+        );
+    }
     // A liveness property under a specification that states fairness: an
     // unfair lasso is not a behaviour of the specification, so the property
     // is checked with every fairness clause **assumed** (issue #47) – said
@@ -977,6 +1014,14 @@ fn run(args: &Args) -> u8 {
             next: form.next.clone(),
             inv: &inv_names,
             constraints: &cinit,
+            // The `v` of the formula's `[][Next]_v`, as an expression read
+            // where the formula was written (issue #51).
+            subscript: form
+                .subscript
+                .map(|expr| nixie_tla_syntax::RoleSource::Expr {
+                    expr,
+                    home: form.home(),
+                }),
         },
         None => SpecRoles::named(
             &init,
@@ -999,6 +1044,11 @@ fn run(args: &Args) -> u8 {
         fairness: &cfg_fairness,
         check_deadlocks,
         multi: passes.len() > 1,
+        stuttering: if args.no_stutter {
+            nixie_tla_check::temporal::Stuttering::Excluded
+        } else {
+            nixie_tla_check::temporal::Stuttering::Allowed
+        },
     };
 
     let mut tm = TermManager::new();
@@ -1068,7 +1118,12 @@ fn run(args: &Args) -> u8 {
             // Apalache's exit code for a passing temporal check is OK too;
             // the outcome line says what was actually established – and,
             // under fairness, what was assumed to establish it.
-            if ctx.fairness.is_empty() {
+            if ctx.args.no_stutter {
+                println!(
+                    "The outcome is: NoError (no violating lasso within the bound, stuttering \
+                     steps not modelled: --no-stutter)"
+                );
+            } else if ctx.fairness.is_empty() {
                 println!("The outcome is: NoError (no violating lasso within the bound)");
             } else {
                 println!(
@@ -1150,6 +1205,9 @@ struct PassCtx<'a> {
     /// Whether the run has more than one pass: per-pass lines are then
     /// indented under the pass's heading, and the outcome is printed once.
     multi: bool,
+    /// Whether a temporal property's lasso may stutter (issue #51): TLA+'s
+    /// `Next \/ UNCHANGED v` by default, `Next` alone under `--no-stutter`.
+    stuttering: nixie_tla_check::temporal::Stuttering,
 }
 
 /// Run one pass, adding its counterexamples to `found`.
@@ -1199,10 +1257,24 @@ fn run_pass(
                         // A lasso search's bound: no lasso of k steps or
                         // fewer violates the property. Not a proof – a
                         // longer lasso may.
-                        Some(t) => println!(
-                            "{indent}no lasso of {k} step(s) or fewer violates `{t}`; this is a \
-                             bound, not a proof that the property holds"
-                        ),
+                        Some(t) => {
+                            if ctx.stuttering == nixie_tla_check::temporal::Stuttering::Excluded {
+                                // Said out loud: TLA+'s behaviours may
+                                // stutter, and a loop that does is one this
+                                // search did not look for (issue #51).
+                                println!(
+                                    "{indent}no lasso of {k} step(s) or fewer without stuttering \
+                                     violates `{t}` (--no-stutter: Apalache's semantics; TLA+'s \
+                                     behaviours may stutter); this is a bound, not a proof that \
+                                     the property holds"
+                                );
+                            } else {
+                                println!(
+                                    "{indent}no lasso of {k} step(s) or fewer violates `{t}`; this is a \
+                                     bound, not a proof that the property holds"
+                                );
+                            }
+                        }
                         None => println!("{indent}no counterexample of {k} step(s) or fewer"),
                     }
                 }
@@ -1258,10 +1330,23 @@ fn run_pass(
                     format!("[{}]", broken.join(", "))
                 };
                 match bmc.loop_start() {
-                    Some(l) => println!(
-                        "{indent}counterexample {found}: a lasso of {step} step(s) whose last \
-                         state returns to state {l}, violating `{which}`"
-                    ),
+                    Some(l) => {
+                        print!(
+                            "{indent}counterexample {found}: a lasso of {step} step(s) whose last \
+                             state returns to state {l}, violating `{which}`"
+                        );
+                        // A loop that stutters (issue #51): the behaviour
+                        // stays in one state forever, which `Init /\
+                        // [][Next]_v` permits and TLC reports the same way.
+                        // Said on the line, since it is the usual reason a
+                        // liveness property fails without fairness – and
+                        // what a fairness assumption rules out.
+                        if bmc.loop_stutters().is_some_and(|n| n > 0) {
+                            println!("; the loop stutters");
+                        } else {
+                            println!();
+                        }
+                    }
                     None => println!(
                         "{indent}counterexample {found}: {step} step(s), invariant {which}"
                     ),
@@ -1321,8 +1406,18 @@ fn prepare(ctx: &PassCtx<'_>, pass: Pass<'_>, tm: &mut TermManager) -> Result<Bm
                 next: ctx.roles.next.clone(),
                 inv: &invs,
                 constraints: &[],
+                subscript: ctx.roles.subscript.clone(),
             };
-            Bmc::prepare_temporal_spec(ctx.spec, ctx.module, roles, t, ctx.fairness, ctx.config, tm)
+            Bmc::prepare_temporal_spec(
+                ctx.spec,
+                ctx.module,
+                roles,
+                t,
+                ctx.fairness,
+                ctx.config,
+                ctx.stuttering,
+                tm,
+            )
         }
         Pass::Invariants => {
             Bmc::prepare_spec(ctx.spec, ctx.module, ctx.roles.clone(), ctx.config, tm)

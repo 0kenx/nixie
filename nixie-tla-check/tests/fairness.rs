@@ -8,11 +8,12 @@
 //! an action that is enabled intermittently – plus what the checker does
 //! with a clause it cannot assume.
 //!
-//! The lasso here is over `Next` as Apalache's `LoopEncoder` writes it, with
-//! no stuttering step of its own (see `nixie_tla_check::temporal`): a
-//! "stutter" is spelled as an explicit action that leaves the state alone,
-//! which is also what makes `⟨Next⟩_v` – the subscript's change – the right
-//! test for "taken".
+//! Since issue #51 the lasso carries the stuttering step of `[Next]_v`
+//! itself (`tests/stuttering.rs` pins what that changes): a loop that
+//! stutters in a state where the action is enabled is unfair under `WF`,
+//! exactly as the explicit self-loop action below is, and is ruled out by
+//! the same examination. `⟨Next⟩_v` – the subscript's change – remains the
+//! test for "taken", and a stuttering step never passes it.
 
 use nixie_core::TermManager;
 use nixie_tla_check::bmc::{Bmc, Outcome, SetupError, SpecRoles};
@@ -101,8 +102,27 @@ const PINNED: &str = "CONSTANT Node = {n1, n2}\n";
 
 /// Check the temporal property `prop` of `src` under the `SPECIFICATION`
 /// its `.cfg` names – fairness included – to `depth`, with the conflict
-/// budget the corpus harness uses. The verdict, and the checker it came from.
+/// budget the corpus harness uses: TLA+'s reading of the transition
+/// relation (stuttering step included). The verdict, and the checker it
+/// came from.
 fn lasso(src: &str, cfg: &str, prop: &str, depth: u32) -> Result<(Outcome, Bmc), SetupError> {
+    lasso_as(
+        src,
+        cfg,
+        prop,
+        depth,
+        nixie_tla_check::temporal::Stuttering::Allowed,
+    )
+}
+
+/// [`lasso`] with the transition relation's reading given.
+fn lasso_as(
+    src: &str,
+    cfg: &str,
+    prop: &str,
+    depth: u32,
+    stuttering: nixie_tla_check::temporal::Stuttering,
+) -> Result<(Outcome, Bmc), SetupError> {
     let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
     let spec = LoadedSpec::single(parsed);
     let module = spec.root_module().expect("has a root module");
@@ -118,10 +138,24 @@ fn lasso(src: &str, cfg: &str, prop: &str, depth: u32) -> Result<(Outcome, Bmc),
         next: form.next.clone(),
         inv: std::slice::from_ref(&prop),
         constraints: &[],
+        subscript: form
+            .subscript
+            .map(|expr| nixie_tla_syntax::RoleSource::Expr {
+                expr,
+                home: form.home(),
+            }),
     };
     let mut tm = TermManager::new();
-    let mut bmc =
-        Bmc::prepare_temporal_spec(&spec, module, roles, prop, &form.fairness, &config, &mut tm)?;
+    let mut bmc = Bmc::prepare_temporal_spec(
+        &spec,
+        module,
+        roles,
+        prop,
+        &form.fairness,
+        &config,
+        stuttering,
+        &mut tm,
+    )?;
     bmc.set_check_deadlocks(false);
     bmc.set_conflict_limit(20_000);
     let outcome = bmc.check(depth, &mut tm).expect("checks");
@@ -132,6 +166,19 @@ fn outcome(src: &str, cfg: &str, prop: &str, depth: u32) -> Outcome {
     lasso(src, cfg, prop, depth)
         .unwrap_or_else(|e| panic!("prepares: {e}"))
         .0
+}
+
+/// The outcome under the lasso without a stuttering step.
+fn outcome_no_stutter(src: &str, cfg: &str, prop: &str, depth: u32) -> Outcome {
+    lasso_as(
+        src,
+        cfg,
+        prop,
+        depth,
+        nixie_tla_check::temporal::Stuttering::Excluded,
+    )
+    .unwrap_or_else(|e| panic!("prepares: {e}"))
+    .0
 }
 
 /// Without fairness, the self-loop with `Step` enabled is a behaviour, and
@@ -250,14 +297,22 @@ fn a_fairness_domain_without_known_members_is_declined_by_name() {
 fn a_loop_starting_in_the_first_state_is_found_at_its_own_length() {
     // The Tick-only cycle `(0,0) -> (1,0) -> (0,0)`: `<>[](x = 1)` fails on
     // it, and it is two steps long.
+    // Pinned without the stuttering step (issue #51): with it, the
+    // one-step lasso that stutters in the first state – the same shape, a
+    // `[]` argument false where the loop starts, one state shorter – is
+    // the one found, and `tests/stuttering.rs` says so.
     let src = INTERMITTENT.replace(
         "Next == Tick \\/ Step \\/ (x' = x /\\ y' = y)",
         "Next == Tick \\/ Step",
     );
     assert_eq!(
-        outcome(&src, "SPECIFICATION Plain\n", "AlwaysOne", 2),
+        outcome_no_stutter(&src, "SPECIFICATION Plain\n", "AlwaysOne", 2),
         Outcome::Violation { step: 2 }
     );
+    let (found, bmc) = lasso(&src, "SPECIFICATION Plain\n", "AlwaysOne", 2).expect("prepares");
+    assert_eq!(found, Outcome::Violation { step: 1 });
+    assert_eq!(bmc.loop_start(), Some(1));
+    assert_eq!(bmc.loop_stutters(), Some(1));
 }
 
 /// A step that moves **one** component of a tuple subscript is a step of

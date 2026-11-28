@@ -1824,8 +1824,10 @@ EventuallyTwo == <>(x = 2)
     ]);
     assert_eq!(r.code, 12, "stdout: {}\nstderr: {}", r.out, r.err);
     assert!(
-        r.out.contains("counterexample 1: a lasso of 1 step(s) whose last state returns to \
-                        state 1, violating `EventuallyTwo`; the loop stutters"),
+        r.out.contains(
+            "counterexample 1: a lasso of 1 step(s) whose last state returns to \
+                        state 1, violating `EventuallyTwo`; the loop stutters"
+        ),
         "{}",
         r.out
     );
@@ -1922,12 +1924,14 @@ EventuallyOne == <>(x = 1)
     ]);
     assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
     assert!(
-        r.out.contains("no lasso of 3 step(s) or fewer violates `EventuallyOne`"),
+        r.out
+            .contains("no lasso of 3 step(s) or fewer violates `EventuallyOne`"),
         "{}",
         r.out
     );
     assert!(
-        r.out.contains("satisfies the specification's fairness assumptions"),
+        r.out
+            .contains("satisfies the specification's fairness assumptions"),
         "{}",
         r.out
     );
@@ -1949,7 +1953,11 @@ fn no_stutter_changes_nothing_for_invariants() {
         spec.to_str().expect("a path"),
     ]);
     assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
-    assert!(r.out.contains("no counterexample of 2 step(s) or fewer"), "{}", r.out);
+    assert!(
+        r.out.contains("no counterexample of 2 step(s) or fewer"),
+        "{}",
+        r.out
+    );
     assert!(r.out.contains("The outcome is: NoError"), "{}", r.out);
     assert!(!r.out.contains("stutter"), "{}", r.out);
     let _ = std::fs::remove_dir_all(&dir);

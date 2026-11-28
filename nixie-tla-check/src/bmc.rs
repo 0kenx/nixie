@@ -313,11 +313,18 @@ pub struct SpecRoles<'r> {
     pub inv: &'r [&'r str],
     /// Extra definitions to assume, as [`Roles::constraints`].
     pub constraints: &'r [&'r str],
+    /// The subscript of the `[][Next]_vars` conjunct a `SPECIFICATION`
+    /// writes, as written (issue #51): the state function a stuttering step
+    /// leaves unchanged. Read by a liveness check only, in the module the
+    /// conjunct was written in. `None` under `INIT`/`NEXT`, where TLC reads
+    /// the specification as `Init /\ [][Next]_<every variable>`.
+    pub subscript: Option<nixie_tla_syntax::RoleSource<'r>>,
 }
 
 impl<'r> SpecRoles<'r> {
     /// Both roles by name, read in `home`'s scope: what an `INIT`/`NEXT`
-    /// configuration says.
+    /// configuration says. No subscript: a stuttering step leaves every
+    /// state variable unchanged.
     #[must_use]
     pub fn named(init: &'r str, next: &'r str, home: &'r Module, roles: Roles<'r>) -> Self {
         Self {
@@ -331,6 +338,7 @@ impl<'r> SpecRoles<'r> {
             },
             inv: roles.inv,
             constraints: roles.constraints,
+            subscript: None,
         }
     }
 }
@@ -409,6 +417,10 @@ pub struct Bmc {
     /// The lasso encoding, when the check is a temporal one (issue #29):
     /// the trace's `loop` field is read off `__InLoop` from it.
     lasso: Option<crate::temporal::Lasso>,
+    /// Whether the lasso's loop may stutter (issue #51): said in the
+    /// answers, so a bound established without stuttering steps is not read
+    /// as one about TLA+'s behaviours.
+    stuttering: crate::temporal::Stuttering,
     /// `--paranoid` (issue #20, step 6): probe every frame's containment
     /// obligation `Init /\ Trans_{<k} /\ ~(v@k \subseteq U_k)` at every
     /// step, and fail closed on `Sat` or `Unknown`. Off by default – the
@@ -522,6 +534,11 @@ impl Bmc {
     /// "No counterexample within k" means no lasso of k steps or fewer
     /// violates the property – not that the property holds.
     ///
+    /// `stuttering` says whether the lasso's loop may stutter (issue #51;
+    /// [`crate::temporal::Stuttering`]). Under `INIT`/`NEXT` a stuttering
+    /// step leaves **every** state variable unchanged, which is how TLC
+    /// reads the two-name form.
+    ///
     /// # Errors
     ///
     /// As [`Bmc::prepare_with_config`], plus [`SetupError::Lower`] when the
@@ -535,6 +552,7 @@ impl Bmc {
         next: &str,
         temporal: &str,
         config: &TlcConfig,
+        stuttering: crate::temporal::Stuttering,
         tm: &mut TermManager,
     ) -> core::result::Result<Self, SetupError> {
         Self::prepare_temporal_in(
@@ -547,6 +565,7 @@ impl Bmc {
             next,
             temporal,
             config,
+            stuttering,
             tm,
         )
     }
@@ -564,6 +583,7 @@ impl Bmc {
         next: &str,
         temporal: &str,
         config: &TlcConfig,
+        stuttering: crate::temporal::Stuttering,
         tm: &mut TermManager,
     ) -> core::result::Result<Self, SetupError> {
         Self::prepare_with_config_kind(
@@ -583,6 +603,7 @@ impl Bmc {
             config,
             InvKind::Temporal,
             &[],
+            stuttering,
             tm,
         )
     }
@@ -668,12 +689,18 @@ impl Bmc {
     /// every one of them: each candidate lasso is examined on its concrete
     /// cycle at check time, and an unfair one is ruled out.
     ///
+    /// `stuttering` (issue #51): with [`crate::temporal::Stuttering::Allowed`]
+    /// a stuttering step leaves `roles.subscript` unchanged – the `v` of
+    /// the formula's `[][Next]_v`, read where the formula was written – or
+    /// every state variable when the roles name no subscript.
+    ///
     /// # Errors
     ///
     /// As [`Self::prepare_temporal`], plus [`SetupError::Lower`] when a
     /// fairness clause cannot be assumed faithfully: quantified over a set
     /// with no statically known members, a primed subscript, a construct the
-    /// lowering refuses. Declined by name, never dropped.
+    /// lowering refuses; and when the `[][Next]_v` subscript cannot be
+    /// lowered, or is not a state function. Declined by name, never dropped.
     pub fn prepare_temporal_spec<'a>(
         spec: &'a LoadedSpec,
         root: &'a Module,
@@ -681,6 +708,7 @@ impl Bmc {
         temporal: &str,
         fairness: &[nixie_tla_syntax::FairnessClause<'_>],
         config: &TlcConfig,
+        stuttering: crate::temporal::Stuttering,
         tm: &mut TermManager,
     ) -> core::result::Result<Self, SetupError> {
         Self::prepare_with_config_kind(
@@ -691,10 +719,12 @@ impl Bmc {
                 next: roles.next,
                 inv: std::slice::from_ref(&temporal),
                 constraints: &[],
+                subscript: roles.subscript,
             },
             config,
             InvKind::Temporal,
             fairness,
+            stuttering,
             tm,
         )
     }
@@ -713,14 +743,23 @@ impl Bmc {
         config: &TlcConfig,
         tm: &mut TermManager,
     ) -> core::result::Result<Self, SetupError> {
-        Self::prepare_with_config_kind(spec, root, roles, config, InvKind::State, &[], tm)
+        Self::prepare_with_config_kind(
+            spec,
+            root,
+            roles,
+            config,
+            InvKind::State,
+            &[],
+            crate::temporal::Stuttering::Allowed,
+            tm,
+        )
     }
 
     /// [`Self::prepare_with_config`] with the `--inv` names' kind given by
     /// the caller: a state/action invariant (the default) or a temporal
     /// property (the lasso encoding, issue #29) – and, for the latter, the
     /// fairness the `SPECIFICATION` states (issue #47), which no other kind
-    /// of check assumes.
+    /// of check assumes, and whether its loop may stutter (issue #51).
     fn prepare_with_config_kind<'a>(
         spec: &'a LoadedSpec,
         module: &'a Module,
@@ -728,6 +767,7 @@ impl Bmc {
         config: &TlcConfig,
         inv_kind: InvKind,
         fairness: &[nixie_tla_syntax::FairnessClause<'_>],
+        stuttering: crate::temporal::Stuttering,
         tm: &mut TermManager,
     ) -> core::result::Result<Self, SetupError> {
         let SpecRoles {
@@ -735,6 +775,7 @@ impl Bmc {
             next,
             inv: _,
             constraints,
+            subscript,
         } = roles;
         // What the two roles are called in a diagnostic: `Init` and `Next`
         // when they are the definitions of those names, otherwise what the
@@ -904,6 +945,18 @@ impl Bmc {
         }
 
         let mut lasso_box: Option<crate::temporal::Lasso> = None;
+        // The stuttering step (issue #51): `UNCHANGED v` for the formula's
+        // `[Next]_v` subscript, read where the formula was written; under
+        // `INIT`/`NEXT`, where TLC reads the two names as
+        // `Init /\ [][Next]_<every variable>`, over every state variable of
+        // every module the specification loads. Lowered once, before the
+        // skolemizing pass and the frames re-write `Next`: it names state
+        // variables and constants only.
+        let unchanged = if stuttering == crate::temporal::Stuttering::Allowed {
+            Some(stutter_step(subscript.as_ref(), spec, module, &mut low)?)
+        } else {
+            None
+        };
         // The fairness the `SPECIFICATION` states, lowered to the instances
         // the lasso assumes (issue #47) – here, on the specification's own
         // lowerer, so a `.cfg`'s substitutions reach the clauses' names, and
@@ -976,6 +1029,7 @@ impl Bmc {
                     &tree,
                     &all_state_variables(spec),
                     &fairness_instances,
+                    unchanged.clone(),
                 );
                 invs.push(((*inv).to_string(), Rc::clone(&lasso.invariant)));
                 lasso_box = Some(lasso);
@@ -1573,6 +1627,7 @@ impl Bmc {
         Ok(Self {
             frames_done: true,
             lasso: lasso_kept,
+            stuttering,
             paranoid: false,
             assumptions: typed_assumptions,
             dropped_setup: dropped,
@@ -2931,12 +2986,15 @@ impl Bmc {
         // encoding works, and a reader of the trace wants the spec's own
         // variables – plus `__InLoop`, which is how the `loop` field is
         // read. Hidden from the ITF, as Apalache hides its own.
+        // The spec's variables plus `__InLoop`, which the `loop` field is
+        // read off (the lasso's other bookkeeping hidden, as Apalache hides
+        // its own); a skolem witness is read back per state like a variable.
         let mut vars: Vec<String> = self
             .encoder
             .state_names()
             .filter(|n| {
-                !(n.starts_with("__saved_")
-                    || n.starts_with("__temporal_")
+                !(n.starts_with(crate::temporal::SAVED)
+                    || n.starts_with(crate::temporal::TEMPORAL)
                     || n.starts_with(crate::fairness::AUX_PREFIX))
             })
             .map(std::string::ToString::to_string)
@@ -2976,6 +3034,63 @@ impl Bmc {
     #[must_use]
     pub fn loop_start(&self) -> Option<usize> {
         self.counterexample.as_ref().and_then(loop_start)
+    }
+
+    /// Whether the lasso's loop may stutter (issue #51).
+    #[must_use]
+    pub fn stuttering(&self) -> crate::temporal::Stuttering {
+        self.stuttering
+    }
+
+    /// How many steps of the last lasso counterexample's loop leave every
+    /// specification variable unchanged – a stuttering step, closing step
+    /// included (issue #51). `None` without a lasso counterexample.
+    ///
+    /// A loop that stutters is a behaviour of `Init /\ [][Next]_v` that
+    /// stays in one state forever, which a liveness property without a
+    /// fairness assumption is usually violated by; saying so is what turns
+    /// such a counterexample from a surprise into the usual answer.
+    #[must_use]
+    pub fn loop_stutters(&self) -> Option<usize> {
+        let trace = self.counterexample.as_ref()?;
+        let cycle = self.cycle_of(trace)?;
+        let same = |a: &State, b: &State| {
+            self.spec_variables()
+                .into_iter()
+                .all(|n| a.get(&n) == b.get(&n))
+        };
+        let mut n = 0usize;
+        for pair in cycle.windows(2) {
+            if same(&pair[0], &pair[1]) {
+                n += 1;
+            }
+        }
+        if let (Some(first), Some(last)) = (cycle.first(), cycle.last())
+            && same(first, last)
+        {
+            n += 1;
+        }
+        Some(n)
+    }
+
+    /// The specification's own state variables, for reading a step of a
+    /// decoded trace: not a skolem witness (which names "some member at
+    /// this step", not part of the state), not the lasso's bookkeeping, not
+    /// this module's own.
+    fn spec_variables(&self) -> Vec<String> {
+        self.encoder
+            .state_names()
+            .filter(|n| !self.is_bookkeeping(n))
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn is_bookkeeping(&self, name: &str) -> bool {
+        nixie_tla::lower::is_skolem_witness(name)
+            || name.starts_with(crate::temporal::SAVED)
+            || name.starts_with(crate::temporal::TEMPORAL)
+            || name.starts_with(crate::temporal::IN_LOOP)
+            || name.starts_with(crate::fairness::AUX_PREFIX)
     }
 
     /// Whether the last counterexample was confirmed independently.
@@ -3415,6 +3530,56 @@ fn quantifier_domain_names(roots: &[&KeraRef]) -> Vec<String> {
         stack.extend(t.as_ref().children());
     }
     out.into_iter().collect()
+}
+
+/// The stuttering step of the specification, as a kernel equality (issue
+/// #51): `UNCHANGED v` for the `[][Next]_v` subscript the roles name, and
+/// `UNCHANGED <<every state variable>>` when they name none (`INIT`/`NEXT`,
+/// which TLC reads as `[Next]_<every variable>`).
+///
+/// # Errors
+///
+/// [`SetupError::Lower`] when the subscript does not lower, and
+/// [`SetupError::Level`] when it is not a state function: a primed subscript
+/// is not a subscript (`[A]_x'` is not a TLA+ formula), and guessing one
+/// would make the lasso over a specification nobody wrote.
+fn stutter_step<'a>(
+    subscript: Option<&nixie_tla_syntax::RoleSource<'a>>,
+    spec: &'a LoadedSpec,
+    module: &'a Module,
+    low: &mut Lowerer<'a>,
+) -> core::result::Result<KeraRef, SetupError> {
+    let unchanged = match subscript {
+        Some(role) => {
+            let sub = lower_role(low, spec, module, role)?;
+            if mentions_prime(&sub) {
+                return Err(SetupError::Level {
+                    name: role.describe(),
+                    role: "the subscript of `[][Next]_v`",
+                    found: "an action".to_string(),
+                    wanted: "a state-level formula".to_string(),
+                });
+            }
+            kernel_eq(Rc::clone(&sub), Kera::Prime(sub).rc())
+        }
+        None => {
+            let vars = all_state_variables(spec);
+            let parts: Vec<KeraRef> = vars
+                .iter()
+                .map(|name| {
+                    let x = Kera::Var(Name(name.clone())).rc();
+                    kernel_eq(Rc::clone(&x), Kera::Prime(x).rc())
+                })
+                .collect();
+            Kera::And(parts).rc()
+        }
+    };
+    Ok(unchanged)
+}
+
+/// `a = b` as a kernel node.
+fn kernel_eq(a: KeraRef, b: KeraRef) -> KeraRef {
+    Kera::Eq(a, b).rc()
 }
 
 fn all_state_variables(spec: &LoadedSpec) -> Vec<String> {

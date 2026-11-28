@@ -391,9 +391,12 @@ model-checking construction). `WF_v` / `SF_v` become fairness constraints on the
 about the cycle – *taken on a cycle step*, *enabled at every (WF) or some (SF) cycle state* –
 and only the first of those is a statement a bounded query makes exactly; the checker
 establishes the rest on each candidate lasso's concrete cycle states and rules the unfair
-ones out. The lasso is over `Next` with no stuttering step, as Apalache's is; whether to
-model stuttering – which `WF` exists to rule out – is an open semantic question about the
-drop-in contract.
+ones out. The lasso carries the stuttering step of `[Next]_v` (issue #51; decided
+2026-11-28): TLA+'s behaviours may stutter forever in any state, a loop that does is a
+counterexample TLC reports, and `WF` rules it out where its action is enabled. `--no-stutter`
+builds the lasso over `Next` alone, as Apalache's `LoopEncoder` does, whose "Liveness" cells
+pass on cycles a stuttering first state falsifies (the parity harness's known-defects
+list; `agent/memory/studies/2026-11-28-tla-51-stuttering.md`).
 
 **Step 2 – superset, and the reason it is worth doing.** Bounded L2S proves nothing when no
 lasso is found. The interesting target is **unbounded liveness**: well-founded ranking

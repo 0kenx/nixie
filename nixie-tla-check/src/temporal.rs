@@ -33,6 +33,26 @@
 //! the finite recurrence is satisfiable, and the trace is replayed by the
 //! evaluator step by step like any other, with the loop close (`__LoopOK`)
 //! re-evaluated independently on the last state.
+//!
+//! # Stuttering (issue #51)
+//!
+//! A TLA+ specification is `Init /\ [][Next]_v`, and `[Next]_v` is
+//! `Next \/ UNCHANGED v`: every behaviour may stutter, forever, in any
+//! state it reaches. The lasso's transition relation therefore carries the
+//! stuttering step too ([`Stuttering::Allowed`], the default): a loop made
+//! of stuttering steps is a behaviour, and `<>(x = 2)` under
+//! `Next == x' = x + 1` from `0` is violated by the one that stutters in
+//! its first state – the counterexample TLC reports. A fairness assumption
+//! is what rules such loops out when its action is enabled there
+//! ([`crate::fairness`]), which is the ordinary role of `WF`.
+//!
+//! [`Stuttering::Excluded`] is Apalache's reading (`--no-stutter`): its
+//! `LoopEncoder.addLoopLogicToNext` conjoins the loop logic with `next` as
+//! is, so a behaviour that stutters forever is not a behaviour of its
+//! encoded system, and its `ManyBoxes`/`LongLoops`/`NoLoopsNoProblems`
+//! "Liveness" cells pass on a cycle whose first state violates the property
+//! once stuttering is allowed. Kept for parity runs, and named in every
+//! answer it gives.
 
 use std::rc::Rc;
 
@@ -60,6 +80,26 @@ pub struct Lasso {
     pub loop_ok: KeraRef,
     /// The root node variable, for the trace decoder.
     pub root: Name,
+}
+
+/// Whether the lasso's transition relation permits a **stuttering step**
+/// (issue #51).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stuttering {
+    /// TLA+'s semantics, and the default: `[Next]_v` is
+    /// `Next \/ UNCHANGED v`, so a behaviour may stutter forever in any
+    /// state, and a loop of a lasso may be made of stuttering steps. A
+    /// property that only stuttering violates is violated; a fairness
+    /// assumption rules the stuttering loops out where its action is
+    /// enabled, which is `WF`'s ordinary role.
+    Allowed,
+    /// Apalache's semantics (`--no-stutter`): the lasso is over `Next`
+    /// alone, as its `LoopEncoder` writes it. A behaviour that stutters
+    /// forever is not a behaviour of the encoded system, so a property
+    /// that holds of every non-stuttering lasso is reported as not
+    /// violated within the bound even when TLC finds the stuttering
+    /// counterexample. For comparison against the oracle, nothing else.
+    Excluded,
 }
 
 /// The lasso prefix. Chosen to collide with nothing a TLA+ user can write
@@ -116,6 +156,12 @@ fn iff(a: KeraRef, b: KeraRef) -> KeraRef {
 /// the state variables `vars`, **assuming** the fairness `fairness` states
 /// (issue #47; see [`crate::fairness`]).
 ///
+/// `unchanged` is the stuttering step as a kernel equality – `UNCHANGED v`
+/// for the specification's subscript `v`, or for every state variable under
+/// `INIT`/`NEXT` – and the rewritten `Next` is `Next \/ unchanged` when it
+/// is given ([`Stuttering::Allowed`]; issue #51). `None` is
+/// [`Stuttering::Excluded`], Apalache's lasso.
+///
 /// Per instance the rewritten `Next` carries `__fair_taken_i' =
 /// __fair_taken_i \/ (InLoop' /\ <A>_v)`, the one statement about a cycle a
 /// bounded query makes exactly; the checker examines every candidate lasso
@@ -133,9 +179,19 @@ pub fn encode(
     prop: &Temporal,
     vars: &[String],
     fairness: &[crate::fairness::Instance],
+    unchanged: Option<KeraRef>,
 ) -> Lasso {
     let in_loop = v(IN_LOOP);
     let in_loop_p = prime(Rc::clone(&in_loop));
+    // The stuttering step (issue #51): `[Next]_v` is `Next \/ UNCHANGED v`.
+    // A stutter step is a step of the transition relation like any other –
+    // the tableau reads it, `__InLoop` may turn true on it, a fairness
+    // accumulator is not set by it (`<A>_v` requires `v` to change) – so
+    // a loop that stutters is a lasso the search finds.
+    let next = match unchanged {
+        Some(u) => or(vec![next, u]),
+        None => next,
+    };
 
     // ======== the tableau ========
     let mut t = Tableau::default();

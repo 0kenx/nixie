@@ -100,6 +100,12 @@ pub struct SafetyForm<'m> {
     /// checker assumes them there (issue #47) – which needs each clause's
     /// syntax, hence [`FairnessClause::expr`].
     pub fairness: Vec<FairnessClause<'m>>,
+    /// The subscript of the `[][Next]_vars` conjunct, as written: the state
+    /// function a stuttering step leaves unchanged. A bounded safety check
+    /// has no use for it (the module docs); a liveness check has – a lasso
+    /// of `Init /\ [][Next]_vars` may stutter, and it stutters on **these**
+    /// variables (issue #51).
+    pub subscript: Option<&'m Expr>,
 }
 
 impl<'m> SafetyForm<'m> {
@@ -441,8 +447,9 @@ pub fn safety_form<'m>(
 struct Parts<'m> {
     /// The state-level conjuncts, each with the module it was written in.
     init: Vec<RoleSource<'m>>,
-    /// The `[][A]_v` conjunct's action, likewise, when one was seen.
-    next: Option<RoleSource<'m>>,
+    /// The `[][A]_v` conjunct's action, likewise, when one was seen – and
+    /// the subscript `_v`, which a liveness check reads.
+    next: Option<(RoleSource<'m>, &'m Expr)>,
     /// The fairness conjuncts seen, in source order.
     fairness: Vec<FairnessClause<'m>>,
 }
@@ -459,10 +466,11 @@ impl<'m> Parts<'m> {
         // module holding the canonical formula, not the one naming it – and
         // that module's own `Init` is what the formula means there.
         match (init, next) {
-            (init, Some(next)) if !init.is_empty() => Ok(SafetyForm {
+            (init, Some((next, subscript))) if !init.is_empty() => Ok(SafetyForm {
                 init,
                 next,
                 fairness,
+                subscript: Some(subscript),
             }),
             (init, Some(_)) => {
                 let _ = init;
@@ -542,17 +550,19 @@ impl<'s, 'f> Walk<'s, 'f> {
             // `[][Next]_vars`: whatever stands inside the brackets is the
             // next-state action – a definition's name, or a formula the
             // specification writes there (`[Next \/ Terminate]_v`), as TLC
-            // takes it. The subscript is not consulted – see the module
-            // docs: a stuttering step adds no state, so it changes nothing a
-            // bounded check asks, which is why TLC and Apalache both ignore
-            // it too.
+            // takes it. The subscript is kept beside it for a liveness
+            // check, which reads it; a bounded safety check does not – see
+            // the module docs: a stuttering step adds no state, so it
+            // changes nothing a bounded check asks, which is why TLC and
+            // Apalache both ignore it there too.
             ExprKind::Prefix { op, operand, .. } if op == "[]" => match &operand.kind {
                 ExprKind::Action {
                     kind: ActionKind::Stuttering,
                     body,
+                    subscript,
                     ..
                 } => {
-                    if let Some(first) = &parts.next {
+                    if let Some((first, _)) = &parts.next {
                         return Err(BehaviorFormError::Unsupported(
                             UnsupportedClause::TwoNextState {
                                 first: format!("`{}`", first.describe()),
@@ -560,7 +570,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                             },
                         ));
                     }
-                    parts.next = Some(role_of(body, module));
+                    parts.next = Some((role_of(body, module), subscript.as_ref()));
                     Ok(())
                 }
                 // `[]` of an action-level formula that is not `[A]_v`:
