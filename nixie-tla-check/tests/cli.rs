@@ -2042,6 +2042,7 @@ fn a_violating_lasso_the_proof_finds_is_exit_12() {
         &format!("--config={}", dir.join("Elect.cfg").display()),
         "--temporal=AllDone",
         "--prove",
+        "--no-deadlock",
         &format!("--out-dir={}", out.display()),
         spec.to_str().expect("a path"),
     ]);
@@ -2096,6 +2097,9 @@ fn prove_without_a_property_is_refused_and_a_budget_is_unknown() {
         "--temporal=AllDone",
         "--prove",
         "--max-states=2",
+        // The proof alone: the deadlock pass at the default length is a
+        // bounded search of its own, and not what this test is about.
+        "--no-deadlock",
         spec.to_str().expect("a path"),
     ]);
     assert_eq!(r.code, 255, "stdout: {}\nstderr: {}", r.out, r.err);
