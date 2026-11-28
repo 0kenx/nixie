@@ -101,7 +101,6 @@ build builds is [`spec/system/architecture.md`](spec/system/architecture.md).
 - [Z3](https://github.com/Z3Prover/z3) – CDCL(T) architecture, theory solvers, quantifiers, NLSAT, Spacer, proofs
 - [CaDiCaL](https://github.com/arminbiere/cadical), [Kissat](https://github.com/arminbiere/kissat) – the SAT core
 - [CVC5](https://github.com/cvc5/cvc5) – the finite-field and sequence surfaces
-- [dReal](https://github.com/dreal/dreal) – δ-satisfiability
 - [Apalache](https://github.com/informalsystems/apalache) – the TLA+ front end's semantics
 
 These are read as specifications and as sources of ported algorithms; no
