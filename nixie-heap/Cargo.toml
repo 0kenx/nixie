@@ -1,0 +1,29 @@
+[package]
+name = "nixie-heap"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Separation-logic heaplets over the Nixie solver: a dedicated Rust API for emp, points-to and separating conjunction"
+keywords = ["smt", "solver", "separation-logic", "heap"]
+categories = ["algorithms", "science"]
+
+[dependencies]
+# The heaplet API drives the CDCL(T) solver; it is a client of it, not an
+# orchestration concern of it (issue #61: it lived in nixie-solver/src/heap).
+nixie-solver = { workspace = true }
+nixie-core = { workspace = true }
+num-bigint = { workspace = true }
+num-traits = { workspace = true }
+nixie-time = { workspace = true }
+rustc-hash = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# The examples and the test drive the solver and measure throughput with the
+# allocator the CLI installs (see nixie-solver's dev-dependencies note).
+mimalloc = { workspace = true }

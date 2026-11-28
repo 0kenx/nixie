@@ -1,7 +1,7 @@
 //! Shared workload interpreter, restricted to the heap API available at cb50c87e.
 //! Both baseline and candidate clients compile this identical file.
 
-use nixie_solver::heap::{Formula, HeapError, HeapSolver, Heaplet};
+use nixie_heap::{Formula, HeapError, HeapSolver, Heaplet};
 use nixie_solver::{SolverConfig, SolverResult};
 use std::error::Error;
 

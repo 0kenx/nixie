@@ -1,5 +1,5 @@
 //! Driver for `bench/heap_perf/run.py`; input format and protocol are in its README.
-use nixie_solver::heap::{HeapError, HeapSolver, Heaplet};
+use nixie_heap::{HeapError, HeapSolver, Heaplet};
 use nixie_solver::{SolverConfig, SolverResult};
 use std::error::Error;
 use std::fs::{File, OpenOptions};

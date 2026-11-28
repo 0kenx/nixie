@@ -91,7 +91,7 @@ Consequences:
 | `NIXIE_DB_DIGEST` | value | `nixie-sat/src/env_flags.rs` |
 | `NIXIE_DB_DUMP_AT` | value | `nixie-sat/src/solver/search_ext.rs` |
 | `NIXIE_DEBUG_BAGFOLD` | switch | `nixie-solver/src/solver/bag_model.rs` |
-| `NIXIE_DEBUG_BAGS` | switch | `nixie-solver/src/solver/bag_theory.rs` |
+| `NIXIE_DEBUG_BAGS` | switch | `nixie-theories/src/bag.rs` |
 | `NIXIE_DEBUG_CAPS` | switch | `nixie-solver/src/solver/caps.rs` |
 | `NIXIE_DEBUG_CT` | switch | `nixie-solver/src/mbqi/constructor_tables.rs` |
 | `NIXIE_DEBUG_CT_ROWS` | switch | `nixie-solver/src/mbqi/constructor_tables.rs` |
@@ -159,8 +159,8 @@ Consequences:
 | `NIXIE_NIA_TRACE` | switch | `nixie-theories/src/nl_dpll.rs`; `nixie-theories/src/nlsat.rs` |
 | `NIXIE_NOPROMOTE` | switch | `nixie-sat/src/lib.rs` |
 | `NIXIE_NO_ARENA_COMPACT` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_NO_BAG_BOUNDS` | value | `nixie-solver/src/solver/bag_theory.rs` |
-| `NIXIE_NO_BAG_EQCARD` | value | `nixie-solver/src/solver/bag_theory.rs` |
+| `NIXIE_NO_BAG_BOUNDS` | value | `nixie-theories/src/bag.rs` |
+| `NIXIE_NO_BAG_EQCARD` | value | `nixie-theories/src/bag.rs` |
 | `NIXIE_NO_RESTART_RESYNC` | switch | `nixie-solver/src/solver/theory_manager.rs` |
 | `NIXIE_NO_SIMD` | value | `nixie-sat/src/solver/list_kernel.rs` |
 | `NIXIE_NO_SIZE_SPLIT` | value | `nixie-solver/src/solver/model_builder.rs` |

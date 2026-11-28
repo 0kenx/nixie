@@ -68,7 +68,7 @@
 //!   `:max-conflicts` instead (see `nixie-time`'s docs);
 //! * files and threads: the DRAT/LRAT file tracers (`Context::enable_*`
 //!   to a path), `Context::execute_script`, the `TimeoutTactic` and
-//!   `ParallelTactic` combinators, the `z3_compat` and `heap` modules, and
+//!   `ParallelTactic` combinators, the `z3_compat` module, and
 //!   the nonlinear search's large-stack worker thread (it runs on the
 //!   caller's stack instead).
 //!

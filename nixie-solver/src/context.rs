@@ -2259,7 +2259,7 @@ impl Context {
                             let spur = self.terms.intern_str(&name);
                             self.solver.bag_fun_defs.insert(
                                 spur,
-                                crate::solver::bag_theory::BagFunDef {
+                                nixie_theories::bag::BagFunDef {
                                     params: param_vars,
                                     body,
                                 },

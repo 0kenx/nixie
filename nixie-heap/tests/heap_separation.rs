@@ -1,4 +1,4 @@
-use nixie_solver::heap::{HeapError, HeapOptimizations, HeapSolver, Heaplet};
+use nixie_heap::{HeapError, HeapOptimizations, HeapSolver, Heaplet};
 use nixie_solver::{SolverConfig, SolverResult};
 use num_bigint::BigInt;
 use std::collections::BTreeMap;

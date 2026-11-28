@@ -62,7 +62,7 @@ use nixie_core::{SortId, TermId, TermKind, TermManager};
 /// nevertheless fall back to an `Apply` on an arity mismatch rather than
 /// silently mis-substituting.
 #[derive(Clone, Debug)]
-pub(crate) struct BagFunDef {
+pub struct BagFunDef {
     /// The definition's parameter variables, in declaration order.
     pub params: Vec<TermId>,
     /// The definition's body.
@@ -71,7 +71,7 @@ pub(crate) struct BagFunDef {
 
 /// The result of reducing a formula's bag constraints.
 #[derive(Default)]
-pub(crate) struct Reduction {
+pub struct Reduction {
     /// Formulas to assert alongside the original.
     pub axioms: Vec<TermId>,
     /// Whether a construct outside this reduction was seen, so the caller
@@ -502,21 +502,21 @@ const MAX_FOLD_APPLICATIONS: u64 = 64;
 /// ground; the result is a **value term** (no variable or application
 /// anywhere) or `None` – a chain that did not fold (a `declare-fun`
 //  combinator, an unresolved accumulator) cannot certify a model.
-pub(crate) fn fold_faithful_value(
+pub fn fold_faithful_value(
     func: Spur,
     init: TermId,
     bag: TermId,
     ret: SortId,
-    model: &super::types::Model,
+    lookup: impl Fn(TermId) -> Option<TermId>,
     fun_defs: &FxHashMap<Spur, BagFunDef>,
     manager: &mut TermManager,
 ) -> Option<TermId> {
-    let value = model.get(bag)?;
+    let value = lookup(bag)?;
     // Resolve the initial accumulator to a value first: a free `init`
     // variable's model entry (or the arithmetic word for an Int one).
     let init_value = match manager.get(init).map(|d| &d.kind) {
         Some(TermKind::IntConst(_)) => Some(init),
-        _ => model.get(init).filter(|&v| v != init),
+        _ => lookup(init).filter(|&v| v != init),
     };
     let mut acc = init_value?;
     // Walk the assembled cells: `a ⊎ (bag v n)` right-associatively, the
@@ -592,7 +592,7 @@ enum FoldDef {
 
 /// Why a fold could not be unrolled.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum FoldDecline {
+pub enum FoldDecline {
     /// The value depends on the enumeration order (no proved exchange
     /// law over a multiset with several element spellings).
     OrderSensitive,
@@ -905,12 +905,33 @@ fn count_definition(
     }
 }
 
-/// Budget on the ground element list per sort: the identities are
-/// |elements| × |bags| equations, and the set theory's counting cap
-/// (`MAX_COUNT_ELEMENTS`) bounds the same product for the same reason.
-/// Env-overridable and reported on firing – see [`super::caps`].
-fn max_bag_elements() -> usize {
-    super::caps::cap("bag_elements", 24)
+/// The reduction's budgets, read by the caller from wherever the user's
+/// knobs live (the solver's `NIXIE_CAPS`): on the ground element list per
+/// sort, the identities are |elements| × |bags| equations, and the set
+/// theory's counting cap bounds the same product for the same reason; on
+/// bag pairs, likewise. A budget that fires is reported as a `tracing`
+/// event and the reduction declines for that component.
+#[derive(Debug, Clone, Copy)]
+pub struct BagCaps {
+    /// Ground elements listed per sort (the solver's default: 24).
+    pub elements: usize,
+    /// Bag pairs related by a shared-element or disjointness atom (128).
+    pub pairs: usize,
+}
+
+impl Default for BagCaps {
+    fn default() -> Self {
+        Self {
+            elements: 24,
+            pairs: 128,
+        }
+    }
+}
+
+impl BagCaps {
+    fn report_fired(&self, name: &str, actual: usize, limit: usize) {
+        tracing::debug!("[cap] {name} actual={actual} cap={limit}");
+    }
 }
 
 /// Reduce the bag constraints of `roots` to arithmetic over `bag.count`.
@@ -925,11 +946,12 @@ fn max_bag_elements() -> usize {
 /// fuzz shapes went from instant to unfinishable. Minted atoms get their
 /// congruence from the pair pass that minted them; user atoms get the
 /// full extensionality treatment (forward implications and witness).
-pub(crate) fn reduce(
+pub fn reduce(
     roots: &[TermId],
     user_eq_atoms: &FxHashSet<TermId>,
     minted_eq_atoms: &mut FxHashSet<TermId>,
     fun_defs: &FxHashMap<Spur, BagFunDef>,
+    caps: BagCaps,
     manager: &mut TermManager,
 ) -> Reduction {
     let mut out = Reduction::default();
@@ -1188,9 +1210,9 @@ pub(crate) fn reduce(
         let Some(elems) = by_sort.get(&es) else {
             continue;
         };
-        let cap = max_bag_elements();
+        let cap = caps.elements;
         if elems.len() > cap {
-            super::caps::report_fired("bag_elements", elems.len(), cap);
+            caps.report_fired("bag_elements", elems.len(), cap);
             out.incomplete = true;
             continue;
         }
@@ -1273,9 +1295,6 @@ pub(crate) fn reduce(
     // which EUF commits when a derivation exists. `bag.card` rides the
     // same pairs – without it, `x = 0 ∧ |f x| = 2 ∧ |f 0| = 5` had the
     // same hole through the slack columns.
-    fn max_bag_pairs() -> usize {
-        super::caps::cap("bag_pairs", 128)
-    }
     let mut bag_pairs = 0usize;
     'outer: for (i, &(a, esa)) in s.bags.iter().enumerate() {
         for &(b, esb) in s.bags.iter().skip(i + 1) {
@@ -1304,9 +1323,9 @@ pub(crate) fn reduce(
             if !eligible(a) || !eligible(b) {
                 continue;
             }
-            let cap = max_bag_pairs();
+            let cap = caps.pairs;
             if bag_pairs >= cap {
-                super::caps::report_fired("bag_pairs", bag_pairs, cap);
+                caps.report_fired("bag_pairs", bag_pairs, cap);
                 out.incomplete = true;
                 break 'outer;
             }

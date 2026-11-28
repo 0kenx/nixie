@@ -94,6 +94,9 @@ mod prelude;
 pub mod arithmetic;
 pub mod array;
 pub mod array_eager_expand;
+/// The finite-bag (multiset) theory: an eager count reduction (`bag.rs`),
+/// the model side of which (`bag_model.rs`) the solver drives.
+pub mod bag;
 pub mod bv;
 pub mod character;
 pub mod combination;

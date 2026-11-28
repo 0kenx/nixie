@@ -1,6 +1,6 @@
-//! Run with `cargo run -p nixie-solver --example heap_allocation`.
+//! Run with `cargo run -p nixie-heap --example heap_allocation`.
+use nixie_heap::{HeapError, HeapSolver, Heaplet};
 use nixie_solver::SolverResult;
-use nixie_solver::heap::{HeapError, HeapSolver, Heaplet};
 
 fn main() -> Result<(), HeapError> {
     let mut solver = HeapSolver::new();

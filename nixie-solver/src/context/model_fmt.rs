@@ -1983,7 +1983,7 @@ impl Context {
         func: nixie_core::interner::Spur,
         x: TermId,
         ret: nixie_core::sort::SortId,
-        defs: &FxHashMap<nixie_core::interner::Spur, crate::solver::bag_theory::BagFunDef>,
+        defs: &FxHashMap<nixie_core::interner::Spur, nixie_theories::bag::BagFunDef>,
         model: &crate::solver::Model,
     ) -> Option<TermId> {
         if let Some(def) = defs.get(&func)

@@ -7,7 +7,6 @@ pub(super) mod array_axioms;
 pub(crate) mod array_completion_certify;
 pub(super) mod array_theory;
 pub(super) mod bag_model;
-pub(super) mod bag_theory;
 pub(super) mod bv_unified;
 pub(super) mod candidates;
 pub(super) mod caps;
@@ -401,7 +400,7 @@ pub struct Solver {
     /// entry after a `pop` only ever adds a check the model pass then
     /// skips (a fold not in the current assertions is neither certified
     /// nor degraded).
-    pub(super) bag_declined_folds: FxHashMap<TermId, bag_theory::FoldDecline>,
+    pub(super) bag_declined_folds: FxHashMap<TermId, nixie_theories::bag::FoldDecline>,
     /// Unary `define-fun` definitions usable by `bag.map`/`bag.filter`
     /// (and binary ones by `bag.fold`): the function's interned name to
     /// its [`BagFunDef`]. The reduction inlines the body per element –
@@ -409,7 +408,7 @@ pub struct Solver {
     /// the user's `(f x)` spellings are the same terms. Definitions are
     /// script-global (SMT-LIB forbids redefinition), so entries are never
     /// removed.
-    pub(super) bag_fun_defs: FxHashMap<nixie_core::interner::Spur, bag_theory::BagFunDef>,
+    pub(super) bag_fun_defs: FxHashMap<nixie_core::interner::Spur, nixie_theories::bag::BagFunDef>,
     /// Named assertions for unsat core tracking
     pub(super) named_assertions: Vec<NamedAssertion>,
     /// Model (if sat)

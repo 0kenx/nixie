@@ -1,6 +1,6 @@
 # Exact heap separation
 
-`nixie_solver::heap::HeapSolver` is a dedicated, pure-Rust API for
+`nixie_heap::HeapSolver` is a dedicated, pure-Rust API for
 **quantifier-free Boolean combinations of exact symbolic heaplets and linear
 integer arithmetic**. It owns its term arena and underlying `Solver`, preventing
 heap atoms from accidentally being checked as unconstrained Boolean variables.
@@ -48,7 +48,7 @@ make these exclusions explicit; unsupported syntax is not abstracted away.
 
 ## Allocation and validity example
 
-Run `cargo run -p nixie-solver --example heap_allocation`. The executable example
+Run `cargo run -p nixie-heap --example heap_allocation`. The executable example
 constructs the symbolic post-allocation state
 
 ```text
@@ -151,7 +151,7 @@ a diagnostic eager encoding, not a byte-identical historical implementation.
 To opt in to lazy refinement before the first push/check:
 
 ```rust
-solver.set_optimizations(nixie_solver::heap::HeapOptimizations {
+solver.set_optimizations(nixie_heap::HeapOptimizations {
     lazy_boolean: true,
     ..Default::default()
 })?;
@@ -245,7 +245,7 @@ especially §2.1 (finite partial heaps and exact points-to), §3 (labeling), and
 the discussion of finite representations. Our restricted grammar permits the
 direct finite-map reduction above; we do not claim the paper's entire fragment.
 
-`nixie-solver/tests/heap_separation.rs` compares every complete Boolean assignment
+`nixie-heap/tests/heap_separation.rs` compares every complete Boolean assignment
 over a small heaplet vocabulary against independently enumerated finite maps,
 and includes a CVC5 reference test with nil fixed to zero:
 

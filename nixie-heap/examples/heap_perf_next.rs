@@ -1,7 +1,7 @@
 //! Controlled benchmark client for the four exact heap optimizations.
 mod heap_perf_next_driver;
 
-use nixie_solver::heap::{HeapOptimizations, HeapSolver};
+use nixie_heap::{HeapOptimizations, HeapSolver};
 use std::error::Error;
 
 fn configure(mode: &str, solver: &mut HeapSolver) -> Result<(), Box<dyn Error>> {

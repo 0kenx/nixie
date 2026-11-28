@@ -1378,11 +1378,15 @@ impl Solver {
             // three-assert fuzz shapes went from instant to unfinishable.
             let bag_user_eq_atoms = self.bag_user_eq_atoms(term, manager);
             let bag_fun_defs = self.bag_fun_defs.clone();
-            let bag_reduction = super::bag_theory::reduce(
+            let bag_reduction = nixie_theories::bag::reduce(
                 &roots,
                 &bag_user_eq_atoms,
                 &mut self.bag_minted_eq_atoms,
                 &bag_fun_defs,
+                nixie_theories::bag::BagCaps {
+                    elements: super::caps::cap("bag_elements", 24),
+                    pairs: super::caps::cap("bag_pairs", 128),
+                },
                 manager,
             );
             if bag_reduction.incomplete {

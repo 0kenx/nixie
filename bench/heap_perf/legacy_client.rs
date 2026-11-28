@@ -2,7 +2,7 @@
 #[path = "../../nixie-solver/examples/heap_perf_next_driver/mod.rs"]
 mod driver;
 
-use nixie_solver::heap::HeapSolver;
+use nixie_heap::HeapSolver;
 use std::error::Error;
 
 fn configure(mode: &str, _: &mut HeapSolver) -> Result<(), Box<dyn Error>> {

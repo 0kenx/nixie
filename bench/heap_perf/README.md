@@ -66,11 +66,11 @@ Before looking at measurements, fix the following design:
   `--check-models` for SL: extract its actual `(heap ...)` model and check it here.
   Array arms reconstruct a finite witness from evaluated heaplet truth values.
   This is a performance corpus, not a replacement for the exhaustive fragment
-  correctness suite in `nixie-solver/tests/heap_separation.rs`.
+  correctness suite in `nixie-heap/tests/heap_separation.rs`.
 
 ## Running and retaining results
 
-Build `cargo build --release -p nixie-solver --example heap_perf`. Run the harness
+Build `cargo build --release -p nixie-heap --example heap_perf`. Run the harness
 unit checks with `python3 -m unittest discover -s bench/heap_perf -p 'test_*.py'`.
 From a committed clean checkout, run:
 

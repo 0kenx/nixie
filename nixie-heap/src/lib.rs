@@ -6,8 +6,8 @@
 //! classical Boolean connectives accept their reifications. See `docs/HEAP.md`
 //! for the reduction, completeness argument, and deliberately excluded syntax.
 
-use crate::{CertificationMode, Solver, SolverConfig, SolverResult};
 use nixie_core::ast::{TermId, TermManager};
+use nixie_solver::{CertificationMode, Solver, SolverConfig, SolverResult};
 use num_bigint::BigInt;
 use std::collections::BTreeMap;
 use std::sync::Arc;

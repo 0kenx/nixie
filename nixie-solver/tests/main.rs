@@ -140,8 +140,6 @@ mod get_value_batch_rows;
 mod graph_constraints;
 #[path = "guarded_quantifier_instantiation.rs"]
 mod guarded_quantifier_instantiation;
-#[path = "heap_separation.rs"]
-mod heap_separation;
 #[path = "injective_repair.rs"]
 mod injective_repair;
 #[path = "int_case_split_determinism_regressions.rs"]

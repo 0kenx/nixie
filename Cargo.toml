@@ -15,6 +15,7 @@ members = [
     "nixie-opt",
     "nixie-spacer",
     "nixie-proof",
+    "nixie-heap",
     "nixie-wasm",
     "nixie-cli",
     "nixie-smtcomp",
@@ -45,6 +46,7 @@ default-members = [
     "nixie-opt",
     "nixie-spacer",
     "nixie-proof",
+    "nixie-heap",
     "nixie-ml",
     "nixie-cli",
 ]
@@ -114,6 +116,7 @@ nixie-solver = { version = "0.3.2", path = "nixie-solver", default-features = fa
 nixie-opt = { version = "0.3.2", path = "nixie-opt" }
 nixie-spacer = { version = "0.3.2", path = "nixie-spacer" }
 nixie-proof = { version = "0.3.2", path = "nixie-proof" }
+nixie-heap = { version = "0.3.2", path = "nixie-heap" }
 nixie-smtcomp = { version = "0.3.2", path = "nixie-smtcomp" }
 nixie-ml = { version = "0.3.2", path = "nixie-ml" }
 

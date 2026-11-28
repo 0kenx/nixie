@@ -61,6 +61,7 @@ generated from the one place the environment is read.
 | `nixie-sat` | CDCL SAT core |
 | `nixie-nlsat` | NLSAT / CAD solver |
 | `nixie-proof` | proof logging and checking (DRAT, LRAT, …) |
+| `nixie-heap` | separation-logic heaplets (`emp`, points-to, `*`) as a Rust API over the solver |
 | `nixie-theories` | EUF, arithmetic, BV, arrays, strings, floats, datatypes, transcendentals (δ-sat) |
 | `nixie-solver` | CDCL(T) combination |
 | `nixie-spacer` | CHC solving / PDR model checking |

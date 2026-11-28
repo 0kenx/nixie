@@ -558,12 +558,18 @@ impl Solver {
                     // value; exhibiting one enumeration's chain would pin a
                     // side the reference implementation does not take, so
                     // the verdict degrades without trying.
-                    Some(super::bag_theory::FoldDecline::OrderSensitive) => {
+                    Some(nixie_theories::bag::FoldDecline::OrderSensitive) => {
                         unresolvable = true;
                     }
-                    Some(super::bag_theory::FoldDecline::Unrollable) => {
-                        match super::bag_theory::fold_faithful_value(
-                            func, init, bag, ret, model, &fun_defs, manager,
+                    Some(nixie_theories::bag::FoldDecline::Unrollable) => {
+                        match nixie_theories::bag::fold_faithful_value(
+                            func,
+                            init,
+                            bag,
+                            ret,
+                            |t| model.get(t),
+                            &fun_defs,
+                            manager,
                         ) {
                             Some(v) => {
                                 model.set(fold, v);
