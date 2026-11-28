@@ -225,7 +225,7 @@ mod clause_exchange;
 #[cfg(feature = "std")]
 mod cube_solver;
 #[cfg(feature = "std")]
-mod dimacs;
+pub mod dimacs;
 #[cfg(feature = "std")]
 pub mod parallel;
 #[cfg(feature = "std")]

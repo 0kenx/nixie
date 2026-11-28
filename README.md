@@ -66,7 +66,7 @@ generated from the one place the environment is read.
 | `nixie-solver` | CDCL(T) combination |
 | `nixie-spacer` | CHC solving / PDR model checking |
 | `nixie-opt` | MaxSAT over CNF/WCNF (`nixie --maxsat`); optimization over SMT formulas is `nixie-solver`'s `Optimizer` |
-| `nixie-cli` | command-line interface |
+| `nixie-cli` | command-line interface; the LSP server, REST server, dashboard, SMT-COMP report and ML tactic selection are features (`--features all-fronts`) |
 | `nixie-wasm` | WebAssembly build |
 | `nixie-smtcomp` | SMT-COMP entry tooling |
 | `nixie-ml` | learned heuristics |

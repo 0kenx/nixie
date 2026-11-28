@@ -16,19 +16,21 @@ mod incremental;
 mod interactive;
 mod interpolate;
 mod learning;
+#[cfg(feature = "lsp")]
 mod lsp;
 mod maxsat;
 mod memory;
+#[cfg(feature = "ml")]
 mod ml_tactic;
 mod model_counter;
 mod portfolio;
 mod processor;
 mod proof_checker;
+#[cfg(feature = "server")]
 mod server;
 mod tptp;
 mod tutorial;
 mod unsat_core;
-mod wasm_bindings;
 
 use clap::{CommandFactory, Parser, ValueEnum};
 use clap_complete::{Shell, generate};
@@ -57,6 +59,24 @@ struct PerfDashboardRenderArgs {
     output: PathBuf,
 }
 
+/// A front end that is a feature of the binary was asked for in a build that
+/// does not include it: say so and exit, instead of solving without it.
+#[cfg(not(all(
+    feature = "lsp",
+    feature = "server",
+    feature = "dashboard",
+    feature = "bench",
+    feature = "ml"
+)))]
+#[allow(
+    clippy::print_stderr,
+    reason = "the binary's diagnostic stream is stderr"
+)]
+fn feature_missing(flag: &str, feature: &str) -> ! {
+    eprintln!("`nixie {flag}` needs the `{feature}` feature; rebuild with `--features {feature}`");
+    std::process::exit(2)
+}
+
 fn maybe_handle_dashboard_render_command() -> anyhow::Result<bool> {
     let raw_args = std::env::args_os().collect::<Vec<_>>();
     let Some(command) = raw_args.get(1).and_then(|arg| arg.to_str()) else {
@@ -74,7 +94,14 @@ fn maybe_handle_dashboard_render_command() -> anyhow::Result<bool> {
         .chain(raw_args.into_iter().skip(3))
         .collect::<Vec<_>>();
     let args = PerfDashboardRenderArgs::try_parse_from(parse_args)?;
+    #[cfg(feature = "bench")]
     dashboard::perf::render_perf_dashboard(&args.perf, &args.output)?;
+    #[cfg(not(feature = "bench"))]
+    let _ = args;
+    #[cfg(not(feature = "bench"))]
+    eprintln!("`nixie dashboard render` needs the `bench` feature (issue #63)");
+    #[cfg(not(feature = "bench"))]
+    std::process::exit(2);
     Ok(true)
 }
 
@@ -700,31 +727,45 @@ async fn cli_main() {
         return;
     }
 
-    // Handle LSP mode
+    // Handle LSP mode (feature `lsp`).
     if args.lsp {
+        #[cfg(feature = "lsp")]
         if let Err(e) = lsp::run_lsp_server().await {
             eprintln!("LSP server error: {}", e);
             std::process::exit(1);
         }
+        #[cfg(not(feature = "lsp"))]
+        feature_missing("--lsp", "lsp");
+        #[cfg(feature = "lsp")]
         return;
     }
 
-    // Handle REST API server mode
+    // Handle REST API server mode (feature `server`).
     if args.server {
+        #[cfg(feature = "server")]
         if let Err(e) = server::run_server(args.port).await {
             eprintln!("REST API server error: {}", e);
             std::process::exit(1);
         }
+        #[cfg(not(feature = "server"))]
+        feature_missing("--server", "server");
+        #[cfg(feature = "server")]
         return;
     }
 
-    // Handle dashboard mode
+    // Handle dashboard mode (feature `dashboard`).
     if args.dashboard {
-        let state = dashboard::DashboardState::new();
-        if let Err(e) = dashboard::start_dashboard_server(state, args.dashboard_port).await {
-            eprintln!("Dashboard server error: {}", e);
-            std::process::exit(1);
+        #[cfg(feature = "dashboard")]
+        {
+            let state = dashboard::DashboardState::new();
+            if let Err(e) = dashboard::start_dashboard_server(state, args.dashboard_port).await {
+                eprintln!("Dashboard server error: {}", e);
+                std::process::exit(1);
+            }
         }
+        #[cfg(not(feature = "dashboard"))]
+        feature_missing("--dashboard", "dashboard");
+        #[cfg(feature = "dashboard")]
         return;
     }
 
@@ -1876,12 +1917,16 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
     // Extract formula features, apply a conservative (correctness-preserving)
     // solver option for the recommended tactic, and remember the session so
     // the outcome can be fed back after the solve. Off by default → no effect.
-    let mut ml_session = if args.ml_tactic_selection {
-        Some(ml_tactic::begin(ctx, script, args))
-    } else {
-        None
-    };
+    #[cfg(feature = "ml")]
+    let mut ml_session = args
+        .ml_tactic_selection
+        .then(|| ml_tactic::begin(ctx, script, args));
+    #[cfg(feature = "ml")]
     let ml_start = std::time::Instant::now();
+    #[cfg(not(feature = "ml"))]
+    if args.ml_tactic_selection {
+        feature_missing("--ml-tactic-selection", "ml");
+    }
 
     // Enforce `--timeout`/config-file timeout on the normal solving path.
     // `0` means "no timeout" (the documented default), matching the existing
@@ -2062,6 +2107,7 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
             // Close out the ML session: attribute the outcome to the chosen
             // tactic (a definite sat/unsat is a success) and surface the
             // recommendation as a comment on the output.
+            #[cfg(feature = "ml")]
             if let Some(session) = ml_session.take() {
                 let was_successful = output
                     .iter()
@@ -2158,6 +2204,7 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
         Err(e) => {
             // Close out any ML session even on a failed solve (records the
             // unsuccessful outcome so the model does not over-credit the tactic).
+            #[cfg(feature = "ml")]
             if let Some(session) = ml_session.take() {
                 session.finish(false, ml_start.elapsed());
             }

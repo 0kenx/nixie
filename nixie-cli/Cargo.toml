@@ -22,8 +22,12 @@ nixie-core = { workspace = true, features = ["std"] }
 nixie-sat = { workspace = true, features = ["std"] }
 nixie-solver = { workspace = true, features = ["std", "nlsat"] }
 nixie-proof = { workspace = true }
-nixie-smtcomp = { workspace = true }
-nixie-ml = { workspace = true }
+# The three concerns that are not the solver's – the LSP server, the REST
+# server with its live dashboard, the SMT-COMP perf report and the learned
+# heuristics – are features, off by default: `cargo build -p nixie-cli` is
+# the solve-only binary (issue #63).
+nixie-smtcomp = { workspace = true, optional = true }
+nixie-ml = { workspace = true, optional = true }
 num-rational = { workspace = true, default-features = false, features = ["std"] }
 clap = { workspace = true }
 clap_complete = { workspace = true }
@@ -42,13 +46,13 @@ sysinfo = { workspace = true }
 pprof = { version = "0.15", features = ["flamegraph"], optional = true }
 rayon = { workspace = true }
 dirs = { workspace = true }
-tower-lsp = { workspace = true }
+tower-lsp = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["full"] }
 anyhow = { workspace = true }
 chrono = "0.4"
-axum = { workspace = true }
-tower = { workspace = true }
-tower-http = { workspace = true }
+axum = { workspace = true, optional = true }
+tower = { workspace = true, optional = true }
+tower-http = { workspace = true, optional = true }
 rustc-hash = { workspace = true, features = ["std"] }
 
 # The shipped MaxSAT path (`--maxsat`, issue #66): WCNF in, the `nixie-opt`
@@ -66,6 +70,18 @@ workspace = true
 [features]
 default = []
 pprof-signal = ["dep:pprof"]
+# `nixie --lsp`: the language-server front end.
+lsp = ["dep:tower-lsp"]
+# `nixie --server --port N`: the REST/WebSocket API.
+server = ["dep:axum", "dep:tower", "dep:tower-http"]
+# `nixie dashboard render`: the SMT-COMP performance report.
+bench = ["dep:nixie-smtcomp"]
+# `nixie --dashboard --dashboard-port N`: the live dashboard (an HTTP server).
+dashboard = ["server", "bench"]
+# `nixie --ml-tactic-selection`: learned tactic selection.
+ml = ["dep:nixie-ml"]
+# Every front end; what `just build`/`just verify` build.
+all-fronts = ["lsp", "server", "bench", "dashboard", "ml"]
 
 # Integration tests: one binary (see tests/main.rs), plus files
 # that install a global allocator or mutate the process environment,

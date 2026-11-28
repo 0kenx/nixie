@@ -21,3 +21,4 @@ never by rewriting history.
 | [0010](0010-wasm-features.md) | `nixie-wasm` has one feature | 2026-11-28 |
 | [0011](0011-optimization-stack.md) | One optimization stack per input: MaxSAT in `nixie-opt`, OMT in `nixie-solver` | 2026-11-28 |
 | [0012](0012-module-layout.md) | Module layout: one kind of code per file; parents hold types and construction | 2026-11-28 |
+| [0013](0013-cli-features.md) | The CLI's other front ends are features; one DIMACS reader | 2026-11-28 |

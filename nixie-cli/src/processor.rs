@@ -696,7 +696,7 @@ fn process_single_file(
         };
 
         // Convert to SMT-LIB2 and solve
-        let script = qcnf.to_smtlib2();
+        let script = dimacs::qdimacs_to_smtlib2(&qcnf);
         let result = execute_and_format(ctx, &script, args);
 
         let time_ms = start.elapsed().as_millis();
@@ -1118,7 +1118,7 @@ fn process_single_file(
             ctx.absorb_sat_stats(sat.stats());
             verdict.to_string()
         } else {
-            let script = cnf.to_smtlib2();
+            let script = dimacs::cnf_to_smtlib2(&cnf);
             execute_and_format(ctx, &script, args)
         };
 

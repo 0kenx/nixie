@@ -201,9 +201,8 @@ fn representation_limits_are_checked_before_allocation_or_output() {
     ));
     assert_eq!(solver.num_vars(), 0);
     // Exercise the conversion separately so a header guard cannot hide it.
-    parser.num_vars = usize::MAX;
     assert!(matches!(
-        parser.dimacs_to_lit(i32::MIN),
+        check_literal(i32::MIN, usize::MAX),
         Err(DimacsError::LiteralOutOfRange(_))
     ));
     for lit in [
@@ -215,4 +214,133 @@ fn representation_limits_are_checked_before_allocation_or_output() {
         assert!(DimacsWriter::write_cnf_to(&mut output, 1, &[vec![lit]]).is_err());
         assert!(output.is_empty());
     }
+}
+
+// ---- the plain `DimacsCnf` representation and QDIMACS (moved from the CLI,
+// ---- whose DIMACS command now reads through here; issues #62, #63)
+
+#[test]
+fn cnf_parse_simple_dimacs() {
+    let cnf =
+        DimacsCnf::parse(&b"c Simple SAT problem\np cnf 3 2\n1 -2 0\n2 3 -1 0\n"[..]).unwrap();
+    assert_eq!(cnf.num_vars, 3);
+    assert_eq!(cnf.num_clauses, 2);
+    assert_eq!(cnf.clauses, vec![vec![1, -2], vec![2, 3, -1]]);
+}
+
+#[test]
+fn cnf_write_dimacs() {
+    let mut cnf = DimacsCnf {
+        num_vars: 2,
+        num_clauses: 0,
+        clauses: vec![vec![1, -2], vec![2]],
+    };
+    cnf.num_clauses = cnf.clauses.len();
+    let mut output = Vec::new();
+    cnf.write(&mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("p cnf 2 2"));
+    assert!(text.contains("1 -2 0"));
+    assert!(text.contains("2 0"));
+}
+
+#[test]
+fn cnf_parse_refuses_malformed_files() {
+    // Missing problem line: every literal is out of range without a header
+    let err = DimacsCnf::parse(&b"1 -2 0\n"[..]).unwrap_err();
+    assert!(matches!(err, DimacsError::LiteralOutOfRange(1)));
+    // Header alone, no clause at all, is still refused its missing body
+    let err = DimacsCnf::parse(&b"p cnf 1 1\n"[..]).unwrap_err();
+    assert!(matches!(err, DimacsError::Parse(_)));
+    // Invalid variable number
+    assert!(DimacsCnf::parse(&b"p cnf 2 1\n1 -3 0\n"[..]).is_err());
+    // Wrong number of clauses
+    let err = DimacsCnf::parse(&b"p cnf 2 2\n1 -2 0\n"[..]).unwrap_err();
+    assert!(matches!(err, DimacsError::Parse(_)));
+}
+
+#[test]
+fn cnf_clause_spanning_multiple_lines_is_one_clause() {
+    let cnf = DimacsCnf::parse(&b"p cnf 3 1\n1 -2\n3 0\n"[..]).unwrap();
+    assert_eq!(cnf.clauses, vec![vec![1, -2, 3]]);
+}
+
+#[test]
+fn cnf_multiple_clauses_spanning_lines() {
+    let cnf = DimacsCnf::parse(&b"p cnf 4 2\n1 -2\n3 0\n-4 1\n2 0\n"[..]).unwrap();
+    assert_eq!(cnf.clauses, vec![vec![1, -2, 3], vec![-4, 1, 2]]);
+}
+
+#[test]
+fn cnf_empty_clause_is_falsum_not_dropped() {
+    let cnf = DimacsCnf::parse(&b"p cnf 1 1\n0\n"[..]).unwrap();
+    assert_eq!(cnf.clauses, vec![Vec::<i32>::new()]);
+}
+
+#[test]
+fn cnf_empty_clause_among_others() {
+    let cnf = DimacsCnf::parse(&b"p cnf 2 2\n1 2 0\n0\n"[..]).unwrap();
+    assert_eq!(cnf.clauses, vec![vec![1, 2], vec![]]);
+}
+
+#[test]
+fn cnf_mid_line_zero_terminates_clause_not_treated_as_variable() {
+    let cnf = DimacsCnf::parse(&b"p cnf 3 2\n1 2 0 3 0\n"[..]).unwrap();
+    assert_eq!(cnf.clauses, vec![vec![1, 2], vec![3]]);
+}
+
+#[test]
+fn cnf_unterminated_clause_is_an_error() {
+    let err = DimacsCnf::parse(&b"p cnf 2 1\n1 2\n"[..]).unwrap_err();
+    assert!(matches!(err, DimacsError::Parse(msg) if msg.contains("Unterminated clause")));
+}
+
+#[test]
+fn qdimacs_clause_spanning_multiple_lines() {
+    let qcnf = QDimacsCnf::parse(&b"p cnf 3 1\ne 1 2 0\na 3 0\n1 -2\n3 0\n"[..]).unwrap();
+    assert_eq!(qcnf.clauses, vec![vec![1, -2, 3]]);
+}
+
+#[test]
+fn qdimacs_empty_clause_preserved() {
+    let qcnf = QDimacsCnf::parse(&b"p cnf 1 1\ne 1 0\n0\n"[..]).unwrap();
+    assert_eq!(qcnf.clauses, vec![Vec::<i32>::new()]);
+}
+
+#[test]
+fn qdimacs_parse() {
+    let qcnf = QDimacsCnf::parse(
+        &b"c QBF example\np cnf 4 2\na 1 2 0\ne 3 4 0\n1 -2 3 0\n-1 2 -4 0\n"[..],
+    )
+    .unwrap();
+    assert_eq!(qcnf.num_vars, 4);
+    assert_eq!(qcnf.quantifiers.len(), 2);
+    assert_eq!(qcnf.quantifiers[0].quantifier, Quantifier::Universal);
+    assert_eq!(qcnf.quantifiers[0].variables, vec![1, 2]);
+    assert_eq!(qcnf.quantifiers[1].quantifier, Quantifier::Existential);
+    assert_eq!(qcnf.quantifiers[1].variables, vec![3, 4]);
+    assert_eq!(qcnf.clauses, vec![vec![1, -2, 3], vec![-1, 2, -4]]);
+}
+
+#[test]
+fn qdimacs_write() {
+    let mut qcnf = QDimacsCnf::new(3);
+    qcnf.quantifiers.push(QuantifierBlock {
+        quantifier: Quantifier::Existential,
+        variables: vec![1, 2],
+    });
+    qcnf.quantifiers.push(QuantifierBlock {
+        quantifier: Quantifier::Universal,
+        variables: vec![3],
+    });
+    qcnf.clauses.push(vec![1, -2]);
+    qcnf.clauses.push(vec![2, 3]);
+    let mut output = Vec::new();
+    qcnf.write(&mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("p cnf 3 2"));
+    assert!(text.contains("e 1 2 0"));
+    assert!(text.contains("a 3 0"));
+    assert!(text.contains("1 -2 0"));
+    assert!(text.contains("2 3 0"));
 }

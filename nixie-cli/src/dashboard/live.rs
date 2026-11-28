@@ -3,9 +3,6 @@
 //! This module provides a real-time web dashboard for monitoring SAT/SMT solver
 //! statistics, including conflicts, decisions, propagations, memory usage, and more.
 
-#[path = "dashboard/perf.rs"]
-pub mod perf;
-
 use axum::{
     Router,
     extract::{
@@ -959,6 +956,3 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
 </body>
 </html>
 "##;
-
-#[cfg(test)]
-mod tests;

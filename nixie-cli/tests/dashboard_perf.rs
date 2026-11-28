@@ -1,3 +1,6 @@
+//! `nixie dashboard render` (feature `bench`).
+#![cfg(feature = "bench")]
+
 use nixie_cli::dashboard::perf::render_perf_dashboard;
 
 #[test]

@@ -527,6 +527,7 @@ fn checkpoint_and_resume_round_trip() {
 
 /// `--ml-tactic-selection` extracts features, recommends a tactic, and still
 /// solves correctly – surfacing the recommendation as a comment.
+#[cfg(feature = "ml")]
 #[test]
 fn ml_tactic_selection_recommends_and_solves() {
     let script = write_temp_smt2(

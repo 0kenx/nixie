@@ -241,7 +241,7 @@ pub(crate) fn format_dimacs_output(smtlib_output: &str, num_vars: usize) -> Stri
 
         // Extract model if present
         if smtlib_output.contains("define-fun") {
-            let assignment = dimacs::DimacsCnf::model_from_smtlib2(smtlib_output, num_vars);
+            let assignment = dimacs::model_from_smtlib2(smtlib_output, num_vars);
             output.push_str("v ");
             for lit in assignment {
                 output.push_str(&format!("{} ", lit));

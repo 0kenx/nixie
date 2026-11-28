@@ -7,6 +7,10 @@
 //! - Clause lines: space-separated literals ending with 0
 //! - Positive literal i represents variable i, negative -i represents NOT i
 
+mod qdimacs;
+
+pub use qdimacs::{QDimacsCnf, Quantifier, QuantifierBlock};
+
 use crate::literal::{Lit, Var};
 use crate::prelude::*;
 use crate::solver::{Solver, SolverResult};
@@ -61,6 +65,7 @@ pub struct DimacsParser {
     num_vars: usize,
     num_clauses: usize,
     max_vars: usize,
+    saw_header: bool,
 }
 
 impl DimacsParser {
@@ -71,6 +76,7 @@ impl DimacsParser {
             num_vars: 0,
             num_clauses: 0,
             max_vars: DEFAULT_MAX_VARS,
+            saw_header: false,
         }
     }
 
@@ -121,15 +127,52 @@ impl DimacsParser {
         solver: &mut Solver,
     ) -> Result<(), DimacsError> {
         solver.begin_deferred_big();
-        let result = self.parse_reader_impl(reader, solver);
+        let result = self.parse_reader_impl(
+            reader,
+            &mut SolverSink {
+                solver,
+                num_vars: 0,
+            },
+        );
         solver.finish_deferred_big();
         result
     }
 
-    fn parse_reader_impl<R: BufRead>(
+    /// Parse a DIMACS CNF from a reader into its clauses, without a solver.
+    ///
+    /// Same scanner and token semantics as [`Self::parse_reader`]; the
+    /// result is the plain [`DimacsCnf`].  The CLI's DIMACS paths read
+    /// through this, so the workspace has one DIMACS reader.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if parsing fails
+    pub fn parse_cnf_reader<R: BufRead>(&mut self, reader: R) -> Result<DimacsCnf, DimacsError> {
+        let mut cnf = DimacsCnf::default();
+        self.parse_reader_impl(reader, &mut cnf)?;
+        // The plain representation is strict where the solver feed is
+        // lenient: a file with no header, or whose clause count differs
+        // from the header's, is refused (the CLI's DIMACS command said so
+        // before the reader moved here).
+        if !self.saw_header {
+            return Err(DimacsError::Parse(
+                "Missing problem line: expected 'p cnf <vars> <clauses>'".to_string(),
+            ));
+        }
+        if self.num_clauses > 0 && cnf.clauses.len() != self.num_clauses {
+            return Err(DimacsError::Parse(format!(
+                "Wrong number of clauses: header says {}, file has {}",
+                self.num_clauses,
+                cnf.clauses.len()
+            )));
+        }
+        Ok(cnf)
+    }
+
+    fn parse_reader_impl<R: BufRead, S: DimacsSink>(
         &mut self,
         mut reader: R,
-        solver: &mut Solver,
+        sink: &mut S,
     ) -> Result<(), DimacsError> {
         // Byte-level scanning: the whole input is read once and tokens are
         // parsed by hand (`[+-]?digits`) instead of `str::parse::<i32>` per
@@ -164,30 +207,6 @@ impl DimacsParser {
         let mut in_token = false;
         let mut tok_start = 0usize;
         let mut line_has_content = false; // seen a non-whitespace byte this line
-
-        #[inline]
-        fn parse_i32(token: &str) -> Option<i32> {
-            let neg = token.starts_with('-');
-            let digits = token.strip_prefix(['+', '-']).unwrap_or(token);
-            if digits.is_empty() {
-                return None;
-            }
-            let mut acc: i64 = 0;
-            for b in digits.bytes() {
-                if !b.is_ascii_digit() {
-                    return None;
-                }
-                acc = acc * 10 + i64::from(b - b'0');
-                if acc > i32::MAX as i64 + 1 {
-                    return None;
-                }
-            }
-            let v = if neg { -acc } else { acc };
-            if v < i32::MIN as i64 || v > i32::MAX as i64 {
-                return None;
-            }
-            Some(v as i32)
-        }
 
         let mut i = 0usize;
         // Prime the first window (short reads are fine – only line-complete
@@ -246,20 +265,7 @@ impl DimacsParser {
                 // End of line: flush any pending token first.
                 if in_token {
                     let token = &text[tok_start..i];
-                    match parse_i32(token) {
-                        Some(0) => {
-                            solver.add_clause(current_clause.iter().copied());
-                            current_clause.clear();
-                            _clauses_read += 1;
-                        }
-                        Some(v) => {
-                            let lit = self.dimacs_to_lit(v)?;
-                            current_clause.push(lit);
-                        }
-                        None => {
-                            return Err(DimacsError::Parse(format!("Invalid literal: {token}")));
-                        }
-                    }
+                    flush_token(token, &mut current_clause, sink, &mut _clauses_read)?;
                     in_token = false;
                 }
                 if at_end {
@@ -280,20 +286,7 @@ impl DimacsParser {
             if is_space {
                 if in_token {
                     let token = &text[tok_start..i];
-                    match parse_i32(token) {
-                        Some(0) => {
-                            solver.add_clause(current_clause.iter().copied());
-                            current_clause.clear();
-                            _clauses_read += 1;
-                        }
-                        Some(v) => {
-                            let lit = self.dimacs_to_lit(v)?;
-                            current_clause.push(lit);
-                        }
-                        None => {
-                            return Err(DimacsError::Parse(format!("Invalid literal: {token}")));
-                        }
-                    }
+                    flush_token(token, &mut current_clause, sink, &mut _clauses_read)?;
                     in_token = false;
                 }
                 i += 1;
@@ -323,12 +316,7 @@ impl DimacsParser {
                         }
                         let line = &text[start..i];
                         self.parse_problem_line(line.trim_end())?;
-                        solver.ensure_vars(self.num_vars);
-                        // Exact-size the id→ref table from the header count
-                        // (bounded; see `reserve_clause_slots`).
-                        if self.num_clauses > 0 {
-                            solver.reserve_clause_slots(self.num_clauses);
-                        }
+                        sink.problem(self.num_vars, self.num_clauses)?;
                         line_has_content = false;
                         continue;
                     }
@@ -343,9 +331,10 @@ impl DimacsParser {
             i += 1;
         }
 
-        // Handle case where last clause doesn't end with 0
+        // Handle case where last clause doesn't end with 0: the solver feed
+        // takes it, the plain representation refuses it.
         if !current_clause.is_empty() {
-            solver.add_clause(current_clause.iter().copied());
+            sink.unterminated_clause(&current_clause)?;
             _clauses_read += 1;
         }
 
@@ -375,6 +364,7 @@ impl DimacsParser {
         self.num_clauses = parts[3]
             .parse()
             .map_err(|_| DimacsError::Parse("Invalid number of clauses".to_string()))?;
+        self.saw_header = true;
 
         // Reject an adversarial variable count before it is handed to
         // `Solver::ensure_vars`, which would otherwise allocate per-variable
@@ -385,26 +375,6 @@ impl DimacsParser {
         }
 
         Ok(())
-    }
-
-    /// Convert DIMACS literal (1-indexed, negative for negation) to internal Lit
-    fn dimacs_to_lit(&self, dimacs_lit: i32) -> Result<Lit, DimacsError> {
-        if dimacs_lit == 0 {
-            return Err(DimacsError::Parse("Literal cannot be 0".to_string()));
-        }
-
-        let abs_val = dimacs_lit.unsigned_abs();
-        if dimacs_lit == i32::MIN || abs_val as usize > self.num_vars {
-            return Err(DimacsError::LiteralOutOfRange(dimacs_lit));
-        }
-
-        // DIMACS uses 1-indexed variables, we use 0-indexed
-        let var = Var::new(abs_val - 1);
-        Ok(if dimacs_lit > 0 {
-            Lit::pos(var)
-        } else {
-            Lit::neg(var)
-        })
     }
 
     /// Get number of variables
@@ -423,6 +393,205 @@ impl DimacsParser {
 impl Default for DimacsParser {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// What the scanner does with a header, a literal and a finished clause.
+///
+/// The scanner ([`DimacsParser`]) owns the token semantics; the sink owns
+/// the representation: [`SolverSink`] feeds a [`Solver`], [`DimacsCnf`]
+/// collects the clauses.
+trait DimacsSink {
+    /// A `p cnf <vars> <clauses>` header; every later [`Self::literal`] is
+    /// checked against `num_vars`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sink cannot take a problem of that size.
+    fn problem(&mut self, num_vars: usize, num_clauses: usize) -> Result<(), DimacsError>;
+    /// A non-zero literal of the clause being scanned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the literal is out of range.
+    fn literal(&mut self, dimacs_lit: i32) -> Result<(), DimacsError>;
+    /// A clause ended by `0`, in DIMACS literals.
+    fn end_clause(&mut self, clause: &[i32]);
+    /// A trailing clause the input ended before its `0`; the default takes
+    /// it like any other, the strict representation refuses it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sink refuses an unterminated clause.
+    fn unterminated_clause(&mut self, clause: &[i32]) -> Result<(), DimacsError> {
+        self.end_clause(clause);
+        Ok(())
+    }
+}
+
+/// `[+-]?digits` as an `i32`, or `None` for any other token.
+#[inline]
+fn parse_i32(token: &str) -> Option<i32> {
+    let neg = token.starts_with('-');
+    let digits = token.strip_prefix(['+', '-']).unwrap_or(token);
+    if digits.is_empty() {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    for b in digits.bytes() {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + i64::from(b - b'0');
+        if acc > i32::MAX as i64 + 1 {
+            return None;
+        }
+    }
+    let v = if neg { -acc } else { acc };
+    if v < i32::MIN as i64 || v > i32::MAX as i64 {
+        return None;
+    }
+    Some(v as i32)
+}
+
+/// One token of the clause body: `0` ends the clause, anything else is a
+/// literal (or an error naming the token).
+fn flush_token<S: DimacsSink>(
+    token: &str,
+    current_clause: &mut Vec<i32>,
+    sink: &mut S,
+    clauses_read: &mut usize,
+) -> Result<(), DimacsError> {
+    match parse_i32(token) {
+        Some(0) => {
+            sink.end_clause(current_clause);
+            current_clause.clear();
+            *clauses_read += 1;
+        }
+        Some(v) => {
+            sink.literal(v)?;
+            current_clause.push(v);
+        }
+        None => return Err(DimacsError::Parse(format!("Invalid literal: {token}"))),
+    }
+    Ok(())
+}
+
+/// The solver-facing sink: clauses are added to the solver as they end,
+/// literals are mapped to internal `Lit`s (validated at literal time, so
+/// the mapping at clause end cannot fail).
+struct SolverSink<'a> {
+    solver: &'a mut Solver,
+    num_vars: usize,
+}
+
+impl DimacsSink for SolverSink<'_> {
+    fn problem(&mut self, num_vars: usize, num_clauses: usize) -> Result<(), DimacsError> {
+        self.num_vars = num_vars;
+        self.solver.ensure_vars(num_vars);
+        // Exact-size the id→ref table from the header count (bounded; see
+        // `reserve_clause_slots`).
+        if num_clauses > 0 {
+            self.solver.reserve_clause_slots(num_clauses);
+        }
+        Ok(())
+    }
+
+    fn literal(&mut self, dimacs_lit: i32) -> Result<(), DimacsError> {
+        check_literal(dimacs_lit, self.num_vars)
+    }
+
+    fn end_clause(&mut self, clause: &[i32]) {
+        let lits: Vec<Lit> = clause.iter().map(|&v| dimacs_to_lit(v)).collect();
+        self.solver.add_clause(lits);
+    }
+}
+
+/// A plain DIMACS CNF problem: the header counts and the clauses in file
+/// order, in DIMACS literals (1-indexed, negative for negation).  An empty
+/// clause is the empty clause.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DimacsCnf {
+    /// Number of variables from the `p cnf` header.
+    pub num_vars: usize,
+    /// Number of clauses from the `p cnf` header (0 when absent).
+    pub num_clauses: usize,
+    /// Clauses in file order.
+    pub clauses: Vec<Vec<i32>>,
+}
+
+impl DimacsCnf {
+    /// Parse a DIMACS CNF from a reader through the workspace's one DIMACS
+    /// scanner ([`DimacsParser`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if parsing fails.
+    pub fn parse<R: BufRead>(reader: R) -> Result<Self, DimacsError> {
+        DimacsParser::new().parse_cnf_reader(reader)
+    }
+
+    /// Write the problem in DIMACS CNF.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the writer fails.
+    pub fn write<W: Write>(&self, mut writer: W) -> io::Result<()> {
+        writeln!(writer, "p cnf {} {}", self.num_vars, self.clauses.len())?;
+        for clause in &self.clauses {
+            for &lit in clause {
+                write!(writer, "{lit} ")?;
+            }
+            writeln!(writer, "0")?;
+        }
+        Ok(())
+    }
+}
+
+impl DimacsSink for DimacsCnf {
+    fn problem(&mut self, num_vars: usize, num_clauses: usize) -> Result<(), DimacsError> {
+        self.num_vars = num_vars;
+        self.num_clauses = num_clauses;
+        Ok(())
+    }
+
+    fn literal(&mut self, dimacs_lit: i32) -> Result<(), DimacsError> {
+        check_literal(dimacs_lit, self.num_vars)
+    }
+
+    fn end_clause(&mut self, clause: &[i32]) {
+        self.clauses.push(clause.to_vec());
+    }
+
+    fn unterminated_clause(&mut self, _clause: &[i32]) -> Result<(), DimacsError> {
+        Err(DimacsError::Parse(
+            "Unterminated clause: the last clause has no closing 0".to_string(),
+        ))
+    }
+}
+
+/// Reject a literal the header cannot name (`0`, `i32::MIN`, or an index
+/// above `num_vars`).
+fn check_literal(dimacs_lit: i32, num_vars: usize) -> Result<(), DimacsError> {
+    if dimacs_lit == 0 {
+        return Err(DimacsError::Parse("Literal cannot be 0".to_string()));
+    }
+    let abs_val = dimacs_lit.unsigned_abs();
+    if dimacs_lit == i32::MIN || abs_val as usize > num_vars {
+        return Err(DimacsError::LiteralOutOfRange(dimacs_lit));
+    }
+    Ok(())
+}
+
+/// DIMACS literal (1-indexed, negative for negation) to internal `Lit`;
+/// the literal has passed [`check_literal`].
+fn dimacs_to_lit(dimacs_lit: i32) -> Lit {
+    // DIMACS uses 1-indexed variables, we use 0-indexed
+    let var = Var::new(dimacs_lit.unsigned_abs() - 1);
+    if dimacs_lit > 0 {
+        Lit::pos(var)
+    } else {
+        Lit::neg(var)
     }
 }
 
