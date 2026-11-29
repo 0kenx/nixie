@@ -107,6 +107,16 @@ impl Interpretation {
         Self::default()
     }
 
+    /// An interpretation that assigns nothing, with room for `numeric`
+    /// numeric leaves before its table grows.
+    #[must_use]
+    pub fn with_numeric_capacity(numeric: usize) -> Self {
+        Self {
+            numeric: FxHashMap::with_capacity_and_hasher(numeric, Default::default()),
+            ..Self::default()
+        }
+    }
+
     /// Pin a numeric leaf.
     pub fn pin_num(&mut self, term: TermId, value: BigRational) {
         self.numeric.insert(term, value);

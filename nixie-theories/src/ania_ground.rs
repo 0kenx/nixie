@@ -816,16 +816,17 @@ fn ensure_selects_defined(
     Some(())
 }
 
-/// Build the shared exact, heap-stack evaluator's interpretation. Constant
-/// arrays are recognized by the reserved constructor, never by a name substring.
-fn interpretation(
-    terms: &[TermId],
-    manager: &TermManager,
+/// The part of the evaluator's interpretation every term of one
+/// environment shares: the integer environment and the array
+/// interpretations, pinned once (with the tables sized for them – grown one
+/// rehash at a time, this copy was 76 % of a product-equality instance's
+/// repair, issue #75).
+fn env_interpretation(
     arrays: &HashMap<TermId, ArrayInterp>,
     env: &HashMap<TermId, BigInt>,
-) -> Option<crate::nl_eval::Interpretation> {
+) -> crate::nl_eval::Interpretation {
     use crate::nl_eval::{Interpretation, Value};
-    let mut result = Interpretation::empty();
+    let mut result = Interpretation::with_numeric_capacity(env.len());
     for (&term, value) in env {
         result.pin_int(term, value.clone());
     }
@@ -841,6 +842,40 @@ fn interpretation(
             result.pin_fallback(root, Value::Num(BigRational::from_integer(value.clone())));
         }
     }
+    result
+}
+
+/// Whether any of `terms` applies the reserved constant-array constructor
+/// (recognized by the reserved name, never by a substring), i.e. whether
+/// [`interpretation`] has anything to pin beyond [`env_interpretation`].
+fn mentions_const_array(terms: &[TermId], manager: &TermManager) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack: Vec<_> = terms.to_vec();
+    while let Some(id) = stack.pop() {
+        let Some(node) = manager.get(id) else {
+            continue;
+        };
+        if let TermKind::Apply { func, .. } = &node.kind
+            && manager.resolve_str(*func) == nixie_core::reserved::CONST_ARRAY_FUNC
+        {
+            return true;
+        }
+        if seen.insert(id) {
+            stack.extend(nixie_core::ast::traversal::get_children(&node.kind));
+        }
+    }
+    false
+}
+
+/// Build the shared exact, heap-stack evaluator's interpretation. Constant
+/// arrays are recognized by the reserved constructor, never by a name substring.
+fn interpretation(
+    terms: &[TermId],
+    manager: &TermManager,
+    arrays: &HashMap<TermId, ArrayInterp>,
+    env: &HashMap<TermId, BigInt>,
+) -> Option<crate::nl_eval::Interpretation> {
+    let mut result = env_interpretation(arrays, env);
     let mut seen = HashSet::new();
     let mut stack: Vec<_> = terms.iter().copied().map(|term| (term, false)).collect();
     while let Some((id, finish)) = stack.pop() {
@@ -887,6 +922,46 @@ pub(crate) fn eval_bool(
 ) -> Option<bool> {
     let interp = interpretation(&[term], manager, arrays, env)?;
     crate::nl_eval::evaluate(term, manager, &interp)?.as_truth()
+}
+
+/// The interpretation every term evaluated under one unchanged environment
+/// shares, or `None` when a term of `terms` applies the constant-array
+/// constructor and so needs [`interpretation`]'s per-term walk: a caller
+/// that evaluates many terms against one `env` builds this once and reads
+/// it through [`eval_int_under`] / [`eval_bool_under`] instead of copying
+/// the environment per term (issue #75).
+pub(crate) fn shared_interpretation(
+    terms: &[TermId],
+    manager: &TermManager,
+    arrays: &HashMap<TermId, ArrayInterp>,
+    env: &HashMap<TermId, BigInt>,
+) -> Option<crate::nl_eval::Interpretation> {
+    if mentions_const_array(terms, manager) {
+        return None;
+    }
+    Some(env_interpretation(arrays, env))
+}
+
+/// [`eval_int`] under an interpretation that already carries the
+/// environment (from [`shared_interpretation`]).
+pub(crate) fn eval_int_under(
+    term: TermId,
+    manager: &TermManager,
+    interp: &crate::nl_eval::Interpretation,
+) -> Option<BigInt> {
+    let value = crate::nl_eval::evaluate(term, manager, interp)?;
+    let number = value.as_num()?;
+    number.is_integer().then(|| number.to_integer())
+}
+
+/// [`eval_bool`] under an interpretation that already carries the
+/// environment (from [`shared_interpretation`]).
+pub(crate) fn eval_bool_under(
+    term: TermId,
+    manager: &TermManager,
+    interp: &crate::nl_eval::Interpretation,
+) -> Option<bool> {
+    crate::nl_eval::evaluate(term, manager, interp)?.as_truth()
 }
 
 fn eval_atom(

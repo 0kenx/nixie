@@ -49,7 +49,10 @@ use num_traits::{ToPrimitive, Zero};
 use crate::arithmetic::simplex::{LinExpr, Simplex, VarId, checked_sub_r64};
 use nixie_core::ast::{TermId, TermKind, TermManager};
 
-use crate::ania_ground::{ArrayInterp, eval_assertions_true, eval_bool, eval_int};
+use crate::ania_ground::{
+    ArrayInterp, eval_assertions_true, eval_bool, eval_bool_under, eval_int, eval_int_under,
+    shared_interpretation,
+};
 use crate::nl_dispatch::{NlDispatchResult, NlSatModel};
 use crate::prelude::FxHashMap;
 use crate::prelude::HashMap;
@@ -1642,8 +1645,16 @@ impl<'a> Relaxation<'a> {
         manager: &TermManager,
     ) -> bool {
         let arrays: HashMap<TermId, ArrayInterp> = HashMap::new();
+        // One copy of the environment for every assertion (it does not
+        // change during the check); the per-term copy was paid once per
+        // assertion (issue #75).
+        let shared = shared_interpretation(assertions, manager, &arrays, env);
         for &a in assertions {
-            if !eval_bool(a, manager, &arrays, env).unwrap_or(false) {
+            let holds = match &shared {
+                Some(interp) => eval_bool_under(a, manager, interp),
+                None => eval_bool(a, manager, &arrays, env),
+            };
+            if !holds.unwrap_or(false) {
                 return false;
             }
         }
@@ -1657,9 +1668,27 @@ impl<'a> Relaxation<'a> {
     /// as `b9·a2 - a2 = 0` collapse to `b9 = 1` once `a2` is fixed.
     fn repair_step(&self, env: &mut HashMap<TermId, BigInt>) -> bool {
         let arrays: HashMap<TermId, ArrayInterp> = HashMap::new();
+        // The environment is copied into the evaluator's interpretation
+        // once for the whole scan: until the first repaired variable the
+        // loop reads one unchanged `env`, and it returns at that repair, so
+        // every atom of the scan reads the same interpretation.  Per-atom
+        // copies made a scan of E atoms over V variables cost Θ(E·V) before
+        // it changed one value (issue #75: 76 % of a product-equality
+        // instance that then answered `unknown`).  Where an atom applies the
+        // constant-array constructor the per-term build stays.
+        let terms: Vec<TermId> = self.eq_atoms.iter().flat_map(|&(l, r)| [l, r]).collect();
+        let shared = shared_interpretation(&terms, self.manager, &arrays, env);
         for &(lhs, rhs) in &self.eq_atoms {
-            let l = eval_int(lhs, self.manager, &arrays, env);
-            let r = eval_int(rhs, self.manager, &arrays, env);
+            let (l, r) = match &shared {
+                Some(interp) => (
+                    eval_int_under(lhs, self.manager, interp),
+                    eval_int_under(rhs, self.manager, interp),
+                ),
+                None => (
+                    eval_int(lhs, self.manager, &arrays, env),
+                    eval_int(rhs, self.manager, &arrays, env),
+                ),
+            };
             let (Some(l), Some(r)) = (l, r) else { continue };
             if l == r {
                 continue; // equality already satisfied
