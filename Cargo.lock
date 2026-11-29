@@ -1717,6 +1717,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "dirs",
+ "futures-util",
  "globset",
  "indicatif",
  "memmap2",
