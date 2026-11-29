@@ -83,9 +83,26 @@ def main() -> int:
         "",
         f"{len(rows)} variables, {sum(len(v) for v in rows.values())} read sites.",
         "",
-        "| Variable | Kind | Read at |",
+        "## The three lists",
+        "",
+        "Every variable is in one of three lists (the classification is by",
+        "its name and read sites; `spec/system/configuration.md` §4 states the rule):",
+        "",
+        "* **Typed** – a heuristic with a typed field, whose variable form is",
+        "  the override `nixie_solver::SolverConfig::from_env` reads at a",
+        "  solver's construction.",
+        "* **Diagnostic** – a trace, a statistics dump, a debug or verbose",
+        "  switch, a probe: a variable by right, read where it is used.",
+        "* **Experiment switch** – the remainder: a study's arm, a knob whose",
+        "  measured effect is not yet a typed field; the backlog of the typed",
+        "  configuration, counted per crate by `just config-gate` and only",
+        "  allowed to shrink.",
+        "",
+        "| Variable | List | Read at |",
         "|---|---|---|",
     ]
+    typed = {"NIXIE_SMT_NO_INPROC", "NIXIE_SMT_INPROC_INT", "NIXIE_SAT_VMTF_FOCUS"}
+    diagnostic = re.compile(r"(_TRACE|_STATS|_DEBUG|_DUMP|_VERBOSE|_PROBE|_PRINT|_LOG|_DIAG)")
     for name in sorted(rows, key=lambda n: (not n.startswith('NIXIE_'), n)):
         sites = rows[name]
         kinds = sorted({k for _, _, _, k in sites})
@@ -98,7 +115,13 @@ def main() -> int:
         where = "; ".join(files[:6])
         if len(files) > 6:
             where += f"; +{len(files) - 6} more"
-        lines.append(f"| `{name}` | {kind} | {where} |")
+        if name in typed:
+            group = "typed"
+        elif diagnostic.search(name):
+            group = "diagnostic"
+        else:
+            group = "experiment switch"
+        lines.append(f"| `{name}` | {group} ({kind}) | {where} |")
     lines.append("")
     page = "\n".join(lines)
     if "--check" in sys.argv:

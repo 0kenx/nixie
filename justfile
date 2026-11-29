@@ -71,6 +71,7 @@ lint:
     just unsafe-gate
     just state-gate
     just cite-gate
+    just config-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -165,6 +166,7 @@ verify:
     just unsafe-gate
     just state-gate
     just cite-gate
+    just config-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -280,6 +282,17 @@ cite-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/citations.py --fail-over 59
+
+# The typed configuration is the library's interface and the variables are
+# the user's (ADR 0028): the one environment read at a solver's construction
+# is `SolverConfig::from_env()`, and every other `env::get` below the
+# configuration is a heuristic the typed interface does not expose yet. The
+# counts per crate are a ratchet that may only fall, as knobs become fields
+# (spec/system/configuration.md §4.7).
+config-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/env_sites.py
 
 manifest-gate:
     #!/usr/bin/env bash

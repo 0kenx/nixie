@@ -28,215 +28,230 @@ Consequences:
 
 210 variables, 323 read sites.
 
-| Variable | Kind | Read at |
+## The three lists
+
+Every variable is in one of three lists (the classification is by
+its name and read sites; `spec/system/configuration.md` §4 states the rule):
+
+* **Typed** – a heuristic with a typed field, whose variable form is
+  the override `nixie_solver::SolverConfig::from_env` reads at a
+  solver's construction.
+* **Diagnostic** – a trace, a statistics dump, a debug or verbose
+  switch, a probe: a variable by right, read where it is used.
+* **Experiment switch** – the remainder: a study's arm, a knob whose
+  measured effect is not yet a typed field; the backlog of the typed
+  configuration, counted per crate by `just config-gate` and only
+  allowed to shrink.
+
+| Variable | List | Read at |
 |---|---|---|
-| `NIXIE_ANDGATE` | value | `nixie-sat/src/solver/bva.rs` |
-| `NIXIE_ANDGATE_MAXI` | value | `nixie-sat/src/solver/bva.rs` |
-| `NIXIE_ANDGATE_MAXT` | value | `nixie-sat/src/solver/bva.rs` |
-| `NIXIE_ANDGATE_TOP` | value | `nixie-sat/src/solver/bva.rs` |
-| `NIXIE_AND_GATES` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_APROP_CENSUS` | switch | `nixie-solver/src/solver/theory_manager.rs` |
-| `NIXIE_APROP_ROW` | value | `nixie-solver/src/solver/theory_manager.rs` |
-| `NIXIE_APROP_ROW_DUMP_N` | value | `nixie-solver/src/solver/theory_manager/combine.rs` |
-| `NIXIE_APROP_ROW_VERIFY` | value | `nixie-solver/src/solver/theory_manager.rs` |
-| `NIXIE_APROP_VERIFY` | switch/value | `nixie-solver/src/solver/theory_manager/combine.rs` |
-| `NIXIE_ARITH_SOI` | value | `nixie-theories/src/arithmetic/simplex/mod.rs` |
-| `NIXIE_ARRAY_LEMMA_LOG` | switch | `nixie-solver/src/solver/array_axioms.rs` |
-| `NIXIE_ASSERT_FOLD` | value | `nixie-solver/src/solver/assert_fold.rs` |
-| `NIXIE_ATOM_SLACK_MEMO` | value | `nixie-theories/src/arithmetic/solver.rs` |
-| `NIXIE_AUDIT_NLZBS` | value | `nixie-solver/src/solver/check_bv.rs` |
-| `NIXIE_AWALK_TRACE` | switch | `nixie-sat/src/env_flags.rs` |
-| `NIXIE_BCP_STATS` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_BOUND_PROP` | value | `nixie-solver/src/solver/theory_manager.rs` |
-| `NIXIE_BOUND_TRIPWIRE` | switch | `nixie-theories/src/arithmetic/simplex/mod.rs` |
-| `NIXIE_BT_TRACE` | switch | `nixie-sat/src/solver/probe.rs` |
-| `NIXIE_BT_WHERE` | value | `nixie-sat/src/trail.rs` |
-| `NIXIE_BUMP_MODE_GATE` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_BUMP_MODE_GATE_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_BV_BLAST_STATS` | value | `nixie-solver/src/solver/bv_unified.rs`; `nixie-solver/src/solver/theory_bv_encode.rs` |
-| `NIXIE_BV_CEGAR` | value | `nixie-solver/src/solver/dispatch_pure_bv.rs` |
-| `NIXIE_BV_CEGAR_DIV` | value | `nixie-solver/src/solver/dispatch_pure_bv.rs` |
-| `NIXIE_BV_CEGAR_TRACE` | switch | `nixie-solver/src/solver/dispatch_pure_bv.rs` |
-| `NIXIE_BV_CONST_FLOW` | value | `nixie-theories/src/bv/solver.rs` |
-| `NIXIE_BV_DEFER_BLAST` | value | `nixie-solver/src/solver/scope.rs` |
-| `NIXIE_BV_DISPATCH_UNIFIED` | value | `nixie-solver/src/solver/bv_unified.rs` |
-| `NIXIE_BV_DISTINCT_ORDER` | value | `nixie-theories/src/bv/solver/order.rs`; `nixie-solver/src/solver/bv_unified.rs` |
-| `NIXIE_BV_DUMP_PRE` | value | `nixie-solver/src/solver/bv_preprocess.rs` |
-| `NIXIE_BV_ELIM_UNCNSTR` | value | `nixie-solver/src/solver/dispatch_pure_bv.rs` |
-| `NIXIE_BV_GATE_SH` | value | `nixie-theories/src/bv/solver.rs` |
-| `NIXIE_BV_IR` | value | `nixie-theories/src/bv/solver.rs` |
-| `NIXIE_BV_IR_STATS` | switch | `nixie-theories/src/bv/solver.rs` |
-| `NIXIE_BV_MUL_ARRAY` | value | `nixie-theories/src/bv/solver.rs` |
-| `NIXIE_BV_NO_PARITY` | value | `nixie-solver/src/solver/check.rs` |
-| `NIXIE_BV_SHIFT_WIRING` | value | `nixie-core/src/ast/manager/builder.rs` |
-| `NIXIE_BV_SIMCASCADE` | value | `nixie-solver/src/solver/bv_preprocess.rs` |
-| `NIXIE_BV_UNIFIED` | value | `nixie-solver/src/solver/bv_unified.rs` |
-| `NIXIE_BV_UNIFIED_TRACE` | switch | `nixie-solver/src/solver/bv_unified.rs` |
-| `NIXIE_BV_WIRING_FORCE` | switch | `nixie-solver/src/solver/bv_preprocess.rs` |
-| `NIXIE_CADICAL_REDUCE` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_CADICAL_REDUCE_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_CAPS` | value | `nixie-solver/src/solver/caps.rs` |
-| `NIXIE_CERT_DEBUG` | switch | `nixie-solver/src/solver/certification.rs`; `nixie-solver/src/solver/theory_manager.rs` |
-| `NIXIE_CERT_DUMP` | value | `nixie-solver/src/solver/certification.rs` |
-| `NIXIE_CHRONOREUSE_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_CHRONO_ALWAYS` | value | `nixie-sat/src/solver/mod.rs` |
-| `NIXIE_CHRONO_REUSE` | value | `nixie-sat/src/solver/mod.rs` |
-| `NIXIE_CHRONO_REUSE_AFTER` | value | `nixie-sat/src/solver/mod.rs` |
-| `NIXIE_CLAUSE_AT` | value | `nixie-sat/src/solver/search_ext.rs` |
-| `NIXIE_CLAUSE_TRAFFIC_PARITY` | value | `nixie-sat/src/clause_traffic.rs` |
-| `NIXIE_CSR_B` | value | `nixie-sat/src/watched.rs` |
-| `NIXIE_CSR_CONTENT_TRACE` | value | `nixie-sat/src/solver/session_kernel.rs` |
-| `NIXIE_CSR_MUT_TRACE` | value | `nixie-sat/src/mut_trace.rs` |
-| `NIXIE_CSR_READ` | value | `nixie-sat/src/watched.rs` |
-| `NIXIE_CSR_SCAN` | value | `nixie-sat/src/watched.rs` |
-| `NIXIE_CSR_SHADOW` | value | `nixie-sat/src/watched.rs` |
-| `NIXIE_CT_NULL` | value | `nixie-solver/src/mbqi/constructor_tables.rs` |
-| `NIXIE_CWRITE` | value | `nixie-sat/src/env_flags.rs`; `nixie-sat/src/mut_trace.rs` |
-| `NIXIE_DBG_ITE` | switch | `nixie-solver/src/solver/ite_table.rs` |
-| `NIXIE_DB_DIGEST` | value | `nixie-sat/src/env_flags.rs` |
-| `NIXIE_DB_DUMP_AT` | value | `nixie-sat/src/solver/search_ext.rs` |
-| `NIXIE_DEBUG_BAGFOLD` | switch | `nixie-solver/src/solver/bag_model.rs` |
-| `NIXIE_DEBUG_BAGS` | switch | `nixie-theories/src/bag.rs` |
-| `NIXIE_DEBUG_CAPS` | switch | `nixie-solver/src/solver/caps.rs` |
-| `NIXIE_DEBUG_CT` | switch | `nixie-solver/src/mbqi/constructor_tables.rs` |
-| `NIXIE_DEBUG_CT_ROWS` | switch | `nixie-solver/src/mbqi/constructor_tables.rs` |
-| `NIXIE_DEBUG_GATE` | switch | `nixie-solver/src/mbqi/integration/mod.rs` |
-| `NIXIE_DEBUG_MC` | switch | `nixie-solver/src/mbqi/integration/mod.rs`; `nixie-solver/src/mbqi/model_checker.rs`; `nixie-solver/src/solver/check.rs` |
-| `NIXIE_DEBUG_MERGE` | switch | `nixie-solver/src/mbqi/model_completion.rs` |
-| `NIXIE_DEBUG_QROUNDS` | switch | `nixie-solver/src/context.rs`; `nixie-solver/src/mbqi/integration/mod.rs`; `nixie-solver/src/solver/check.rs` |
-| `NIXIE_DEFINITIONS` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_DELTA_VERIFY` | value | `nixie-theories/src/arithmetic/simplex/mod.rs` |
-| `NIXIE_DL_TRACE` | switch | `nixie-solver/src/solver/check.rs` |
-| `NIXIE_DUMP_BIG` | value | `nixie-sat/src/solver/equiv.rs` |
-| `NIXIE_DUMP_BIG_POST` | value | `nixie-sat/src/solver/equiv.rs` |
-| `NIXIE_DUMP_CNF` | value | `nixie-sat/src/solver/search_ext.rs`; `nixie-sat/src/solver/solve.rs`; `nixie-solver/src/solver/dispatch_pure_bv.rs` |
-| `NIXIE_DUMP_CNF_AT_SAT` | value | `nixie-sat/src/solver/search_ext.rs` |
-| `NIXIE_DUMP_ELIM_ENTRY` | switch/value | `nixie-sat/src/solver/eliminate.rs` |
-| `NIXIE_DUMP_ELIM_PHASE` | value | `nixie-sat/src/solver/eliminate.rs` |
-| `NIXIE_DUMP_GATE_CLASSES` | value | `nixie-sat/src/solver/congruence.rs` |
-| `NIXIE_DUMP_POSTSSR` | value | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_DUMP_TERMS` | value | `nixie-solver/src/solver/check.rs` |
-| `NIXIE_DUMP_WATCHES` | value | `nixie-sat/src/solver/equiv.rs` |
-| `NIXIE_DUMP_WATCHES_POST` | value | `nixie-sat/src/solver/equiv.rs` |
-| `NIXIE_EAGER_SUB` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_ELIM_ONESIDED` | switch | `nixie-sat/src/solver/eliminate.rs` |
-| `NIXIE_ELIM_RESET_PHASES` | value | `nixie-sat/src/solver/eliminate.rs` |
-| `NIXIE_ELIM_SUBFIX` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_ELIM_UNCNSTR_TRACE` | switch | `nixie-solver/src/solver/bv_elim_uncnstr.rs`; `nixie-solver/src/solver/dispatch_pure_bv.rs` |
-| `NIXIE_ELS_FORCE` | value | `nixie-sat/src/solver/mod.rs` |
-| `NIXIE_ELS_PRESEARCH` | value | `nixie-sat/src/solver/congruence.rs` |
-| `NIXIE_FACTOR` | value | `nixie-sat/src/solver/factor.rs` |
-| `NIXIE_FACTOR_BUDGET` | value | `nixie-sat/src/solver/factor.rs` |
-| `NIXIE_FACTOR_MID` | value | `nixie-sat/src/solver/factor.rs` |
-| `NIXIE_FACTOR_SCHED` | value | `nixie-sat/src/solver/factor.rs` |
-| `NIXIE_FACTOR_TRACE` | switch/value | `nixie-sat/src/solver/factor.rs` |
-| `NIXIE_FF_STATS` | switch | `nixie-theories/src/ff_theory.rs` |
-| `NIXIE_FOCUSED_ADAPTIVE` | value | `nixie-sat/src/solver/learn.rs` |
-| `NIXIE_FOCUSED_FIRE_EVERY` | value | `nixie-sat/src/solver/learn.rs` |
-| `NIXIE_FOCUSED_MARGIN` | value | `nixie-sat/src/solver/learn.rs` |
-| `NIXIE_FOCUSED_MARGIN_NULL` | value | `nixie-sat/src/solver/learn.rs` |
-| `NIXIE_FOLD_BVE_SKIP` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_FOLD_BVE_SKIP_PCT` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_FREEZE_COLLAPSE` | value | `nixie-solver/src/solver/mod.rs` |
-| `NIXIE_GATE_SUBSUME` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_GATE_SUBSUME_MIN` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_GLUE_LEGACY` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_GLUE_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_GRAPH_CERT_DEBUG` | switch | `nixie-theories/src/graph/mod.rs`; `nixie-solver/src/solver/user_propagation.rs` |
-| `NIXIE_GRAPH_DECIDE` | value | `nixie-theories/src/graph/mod.rs` |
-| `NIXIE_INPROC_SCHED` | value | `nixie-sat/src/solver/learn.rs` |
-| `NIXIE_INPROC_SCHED_NULL` | value | `nixie-sat/src/solver/learn.rs` |
-| `NIXIE_INPROC_TRACE` | value | `nixie-sat/src/solver/learn.rs` |
-| `NIXIE_INPROC_VIVSKIP` | value | `nixie-sat/src/solver/learn.rs` |
-| `NIXIE_INV_TRACE` | switch | `nixie-theories/src/arithmetic/solver/lia.rs` |
-| `NIXIE_KISSAT_REDUCE` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_LEAF_TRIPWIRE` | switch | `nixie-theories/src/arithmetic/solver/lia.rs` |
-| `NIXIE_LIA_BRANCH_LEMMA` | value | `nixie-theories/src/arithmetic/solver/lia.rs` |
-| `NIXIE_LIA_BRANCH_NULL` | switch | `nixie-solver/src/solver/int_case_split.rs` |
-| `NIXIE_LIA_BRANCH_TRACE` | switch | `nixie-solver/src/solver/int_case_split.rs` |
-| `NIXIE_LOG_ELIM` | switch | `nixie-sat/src/solver/eliminate.rs` |
-| `NIXIE_LOG_ELIMDTL` | switch | `nixie-sat/src/solver/eliminate.rs` |
-| `NIXIE_LUCKY_TRACE` | switch | `nixie-sat/src/solver/lucky.rs` |
-| `NIXIE_MINT_NULL` | value | `nixie-solver/src/mbqi/constructor_tables.rs` |
-| `NIXIE_NET_DUMP_CLAUSES` | switch | `nixie-solver/src/solver/bv_unified.rs` |
-| `NIXIE_NIA_CDCL` | switch/value | `nixie-theories/src/nlsat.rs` |
-| `NIXIE_NIA_CNF` | switch | `nixie-theories/src/nlsat.rs` |
-| `NIXIE_NIA_TRACE` | switch | `nixie-theories/src/nl_dpll.rs`; `nixie-theories/src/nlsat.rs` |
-| `NIXIE_NOPROMOTE` | switch | `nixie-sat/src/lib.rs` |
-| `NIXIE_NO_ARENA_COMPACT` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_NO_BAG_BOUNDS` | value | `nixie-theories/src/bag.rs` |
-| `NIXIE_NO_BAG_EQCARD` | value | `nixie-theories/src/bag.rs` |
-| `NIXIE_NO_RESTART_RESYNC` | switch | `nixie-solver/src/solver/theory_manager.rs` |
-| `NIXIE_NO_SIMD` | value | `nixie-sat/src/solver/list_kernel.rs` |
-| `NIXIE_NO_SIZE_SPLIT` | value | `nixie-solver/src/solver/model_builder.rs` |
-| `NIXIE_OTFS` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_PICK_TRACE` | switch | `nixie-sat/src/env_flags.rs` |
-| `NIXIE_PRESUB` | value | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_PRESUB_ROUNDS` | value | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_PRESUB_TRACE` | switch | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_PRESUB_Z3PROBE` | value | `nixie-sat/src/solver/probe.rs`; `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_PREWALK` | switch/value | `nixie-sat/src/solver/solve.rs`; `nixie-sat/src/solver/walk.rs` |
-| `NIXIE_PRE_TRACE` | switch | `nixie-solver/src/solver/bv_preprocess.rs`; `nixie-solver/src/solver/check.rs` |
-| `NIXIE_PROBE_BOTH` | value | `nixie-sat/src/solver/probe.rs` |
-| `NIXIE_PROBE_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_PROBE_PERMILLE` | value | `nixie-sat/src/solver/probe.rs` |
-| `NIXIE_PROBE_QUEUE_TRACE` | switch | `nixie-sat/src/solver/probe.rs` |
-| `NIXIE_PROBE_WIDE` | value | `nixie-sat/src/solver/probe.rs` |
-| `NIXIE_REASON_STATS` | value | `nixie-sat/src/solver/propagate.rs` |
-| `NIXIE_RECFUN_TRACE` | switch | `nixie-solver/src/context/recfun.rs` |
-| `NIXIE_REDUCE_ADAPT` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_REDUCE_ADAPT_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_REDUCE_BY_USED` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_REDUCE_USED_SHIELD` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_REGION_PARITY` | value | `nixie-sat/src/region_stats.rs` |
-| `NIXIE_REHOME_TRACE` | switch | `nixie-theories/src/arithmetic/solver/assert.rs` |
-| `NIXIE_RESTART_DROUGHT_MAXGAP` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_RESTART_MAXGAP` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_RESTART_STALL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_RESTART_STALL_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_ROOT_SWEEP` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_ROOT_SWEEP_STRIP` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_ROWPROP` | value | `nixie-theories/src/arithmetic/solver/lia.rs` |
-| `NIXIE_S6_AUDIT` | switch | `nixie-theories/src/arithmetic/simplex/bounds.rs` |
-| `NIXIE_S6_NDIR2` | value | `nixie-theories/src/arithmetic/simplex/mod.rs` |
-| `NIXIE_S6_PINNED` | value | `nixie-theories/src/arithmetic/simplex/mod.rs` |
-| `NIXIE_SAT_CACHING` | value | `nixie-sat/src/solver/mod.rs` |
-| `NIXIE_SAT_VMTF_FOCUS` | value | `nixie-solver/src/solver/mod.rs` |
-| `NIXIE_SBVA` | value | `nixie-sat/src/solver/solve.rs` |
-| `NIXIE_SBVA_NULL` | switch | `nixie-sat/src/solver/bva.rs` |
-| `NIXIE_SCAN_VIOL` | switch | `nixie-solver/src/solver/check.rs` |
-| `NIXIE_SET_DEBUG` | switch | `nixie-solver/src/solver/set_theory/mod.rs` |
-| `NIXIE_SHRINK_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_SHRINK_TRACE` | switch | `nixie-sat/src/solver/conflict.rs` |
-| `NIXIE_SMT_INPROC_INT` | value | `nixie-solver/src/solver/mod.rs` |
-| `NIXIE_SMT_NO_INPROC` | value | `nixie-solver/src/solver/mod.rs` |
-| `NIXIE_SOI_BENCH` | value | `nixie-theories/src/arithmetic/simplex/tests.rs` |
-| `NIXIE_SSR_BIN` | value | `nixie-sat/src/solver/congruence.rs` |
-| `NIXIE_STAB_FAITHFUL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_STAB_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_SUB2_TRACE` | switch | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_SUBSUME2` | value | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_SUBSUME2_FULLK` | value | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_SUBSUME2_HOTP` | value | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_SUBSUME2_NULL` | value | `nixie-sat/src/solver/subsume.rs` |
-| `NIXIE_SWEEP` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_SWEEP_EFFORT` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_SWEEP_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_SWEEP_RAND` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_SWEEP_TRACE` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_THEORY_CONFLICT_DUMP` | value | `nixie-solver/src/solver/theory_manager.rs` |
-| `NIXIE_TIERED` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_TIERED_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_TRACE_DECISIONS` | value | `nixie-sat/src/solver/decide.rs`; `nixie-solver/src/solver/check.rs` |
-| `NIXIE_TRANS_DEBUG` | switch | `nixie-solver/src/solver/check_trans.rs` |
-| `NIXIE_TRANS_STATS` | switch | `nixie-solver/src/solver/check_trans.rs` |
-| `NIXIE_VIVIFY_OTF` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_VIVIFY_TRACE` | switch | `nixie-sat/src/lib.rs` |
-| `NIXIE_VMTF_SCAN` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_WALK_STRIP_FIXED` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_WARMUP` | value | `nixie-sat/src/config_presets.rs`; `nixie-sat/src/solver/mod.rs` |
-| `NIXIE_WARMUP_NULL` | value | `nixie-sat/src/lib.rs` |
-| `NIXIE_WDUMP_RANGE` | value | `nixie-sat/src/solver/search_ext.rs` |
-| `NIXIE_XOR` | value | `nixie-sat/src/solver/solve.rs` |
-| `NIXIE_XORPROBE` | switch | `nixie-sat/src/solver/solve.rs` |
-| `NIXIE_XORSEARCH` | switch | `nixie-sat/src/solver/solve.rs` |
+| `NIXIE_ANDGATE` | experiment switch (value) | `nixie-sat/src/solver/bva.rs` |
+| `NIXIE_ANDGATE_MAXI` | experiment switch (value) | `nixie-sat/src/solver/bva.rs` |
+| `NIXIE_ANDGATE_MAXT` | experiment switch (value) | `nixie-sat/src/solver/bva.rs` |
+| `NIXIE_ANDGATE_TOP` | experiment switch (value) | `nixie-sat/src/solver/bva.rs` |
+| `NIXIE_AND_GATES` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_APROP_CENSUS` | experiment switch (switch) | `nixie-solver/src/solver/theory_manager.rs` |
+| `NIXIE_APROP_ROW` | experiment switch (value) | `nixie-solver/src/solver/theory_manager.rs` |
+| `NIXIE_APROP_ROW_DUMP_N` | diagnostic (value) | `nixie-solver/src/solver/theory_manager/combine.rs` |
+| `NIXIE_APROP_ROW_VERIFY` | experiment switch (value) | `nixie-solver/src/solver/theory_manager.rs` |
+| `NIXIE_APROP_VERIFY` | experiment switch (switch/value) | `nixie-solver/src/solver/theory_manager/combine.rs` |
+| `NIXIE_ARITH_SOI` | experiment switch (value) | `nixie-theories/src/arithmetic/simplex/mod.rs` |
+| `NIXIE_ARRAY_LEMMA_LOG` | diagnostic (switch) | `nixie-solver/src/solver/array_axioms.rs` |
+| `NIXIE_ASSERT_FOLD` | experiment switch (value) | `nixie-solver/src/solver/assert_fold.rs` |
+| `NIXIE_ATOM_SLACK_MEMO` | experiment switch (value) | `nixie-theories/src/arithmetic/solver.rs` |
+| `NIXIE_AUDIT_NLZBS` | experiment switch (value) | `nixie-solver/src/solver/check_bv.rs` |
+| `NIXIE_AWALK_TRACE` | diagnostic (switch) | `nixie-sat/src/env_flags.rs` |
+| `NIXIE_BCP_STATS` | diagnostic (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_BOUND_PROP` | experiment switch (value) | `nixie-solver/src/solver/theory_manager.rs` |
+| `NIXIE_BOUND_TRIPWIRE` | experiment switch (switch) | `nixie-theories/src/arithmetic/simplex/mod.rs` |
+| `NIXIE_BT_TRACE` | diagnostic (switch) | `nixie-sat/src/solver/probe.rs` |
+| `NIXIE_BT_WHERE` | experiment switch (value) | `nixie-sat/src/trail.rs` |
+| `NIXIE_BUMP_MODE_GATE` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_BUMP_MODE_GATE_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_BV_BLAST_STATS` | diagnostic (value) | `nixie-solver/src/solver/bv_unified.rs`; `nixie-solver/src/solver/theory_bv_encode.rs` |
+| `NIXIE_BV_CEGAR` | experiment switch (value) | `nixie-solver/src/solver/dispatch_pure_bv.rs` |
+| `NIXIE_BV_CEGAR_DIV` | experiment switch (value) | `nixie-solver/src/solver/dispatch_pure_bv.rs` |
+| `NIXIE_BV_CEGAR_TRACE` | diagnostic (switch) | `nixie-solver/src/solver/dispatch_pure_bv.rs` |
+| `NIXIE_BV_CONST_FLOW` | experiment switch (value) | `nixie-theories/src/bv/solver.rs` |
+| `NIXIE_BV_DEFER_BLAST` | experiment switch (value) | `nixie-solver/src/solver/scope.rs` |
+| `NIXIE_BV_DISPATCH_UNIFIED` | experiment switch (value) | `nixie-solver/src/solver/bv_unified.rs` |
+| `NIXIE_BV_DISTINCT_ORDER` | experiment switch (value) | `nixie-theories/src/bv/solver/order.rs`; `nixie-solver/src/solver/bv_unified.rs` |
+| `NIXIE_BV_DUMP_PRE` | diagnostic (value) | `nixie-solver/src/solver/bv_preprocess.rs` |
+| `NIXIE_BV_ELIM_UNCNSTR` | experiment switch (value) | `nixie-solver/src/solver/dispatch_pure_bv.rs` |
+| `NIXIE_BV_GATE_SH` | experiment switch (value) | `nixie-theories/src/bv/solver.rs` |
+| `NIXIE_BV_IR` | experiment switch (value) | `nixie-theories/src/bv/solver.rs` |
+| `NIXIE_BV_IR_STATS` | diagnostic (switch) | `nixie-theories/src/bv/solver.rs` |
+| `NIXIE_BV_MUL_ARRAY` | experiment switch (value) | `nixie-theories/src/bv/solver.rs` |
+| `NIXIE_BV_NO_PARITY` | experiment switch (value) | `nixie-solver/src/solver/check.rs` |
+| `NIXIE_BV_SHIFT_WIRING` | experiment switch (value) | `nixie-core/src/ast/manager/builder.rs` |
+| `NIXIE_BV_SIMCASCADE` | experiment switch (value) | `nixie-solver/src/solver/bv_preprocess.rs` |
+| `NIXIE_BV_UNIFIED` | experiment switch (value) | `nixie-solver/src/solver/bv_unified.rs` |
+| `NIXIE_BV_UNIFIED_TRACE` | diagnostic (switch) | `nixie-solver/src/solver/bv_unified.rs` |
+| `NIXIE_BV_WIRING_FORCE` | experiment switch (switch) | `nixie-solver/src/solver/bv_preprocess.rs` |
+| `NIXIE_CADICAL_REDUCE` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_CADICAL_REDUCE_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_CAPS` | experiment switch (value) | `nixie-solver/src/solver/caps.rs` |
+| `NIXIE_CERT_DEBUG` | diagnostic (switch) | `nixie-solver/src/solver/certification.rs`; `nixie-solver/src/solver/theory_manager.rs` |
+| `NIXIE_CERT_DUMP` | diagnostic (value) | `nixie-solver/src/solver/certification.rs` |
+| `NIXIE_CHRONOREUSE_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_CHRONO_ALWAYS` | experiment switch (value) | `nixie-sat/src/solver/mod.rs` |
+| `NIXIE_CHRONO_REUSE` | experiment switch (value) | `nixie-sat/src/solver/mod.rs` |
+| `NIXIE_CHRONO_REUSE_AFTER` | experiment switch (value) | `nixie-sat/src/solver/mod.rs` |
+| `NIXIE_CLAUSE_AT` | experiment switch (value) | `nixie-sat/src/solver/search_ext.rs` |
+| `NIXIE_CLAUSE_TRAFFIC_PARITY` | experiment switch (value) | `nixie-sat/src/clause_traffic.rs` |
+| `NIXIE_CSR_B` | experiment switch (value) | `nixie-sat/src/watched.rs` |
+| `NIXIE_CSR_CONTENT_TRACE` | diagnostic (value) | `nixie-sat/src/solver/session_kernel.rs` |
+| `NIXIE_CSR_MUT_TRACE` | diagnostic (value) | `nixie-sat/src/mut_trace.rs` |
+| `NIXIE_CSR_READ` | experiment switch (value) | `nixie-sat/src/watched.rs` |
+| `NIXIE_CSR_SCAN` | experiment switch (value) | `nixie-sat/src/watched.rs` |
+| `NIXIE_CSR_SHADOW` | experiment switch (value) | `nixie-sat/src/watched.rs` |
+| `NIXIE_CT_NULL` | experiment switch (value) | `nixie-solver/src/mbqi/constructor_tables.rs` |
+| `NIXIE_CWRITE` | experiment switch (value) | `nixie-sat/src/env_flags.rs`; `nixie-sat/src/mut_trace.rs` |
+| `NIXIE_DBG_ITE` | experiment switch (switch) | `nixie-solver/src/solver/ite_table.rs` |
+| `NIXIE_DB_DIGEST` | experiment switch (value) | `nixie-sat/src/env_flags.rs` |
+| `NIXIE_DB_DUMP_AT` | diagnostic (value) | `nixie-sat/src/solver/search_ext.rs` |
+| `NIXIE_DEBUG_BAGFOLD` | diagnostic (switch) | `nixie-solver/src/solver/bag_model.rs` |
+| `NIXIE_DEBUG_BAGS` | diagnostic (switch) | `nixie-theories/src/bag.rs` |
+| `NIXIE_DEBUG_CAPS` | diagnostic (switch) | `nixie-solver/src/solver/caps.rs` |
+| `NIXIE_DEBUG_CT` | diagnostic (switch) | `nixie-solver/src/mbqi/constructor_tables.rs` |
+| `NIXIE_DEBUG_CT_ROWS` | diagnostic (switch) | `nixie-solver/src/mbqi/constructor_tables.rs` |
+| `NIXIE_DEBUG_GATE` | diagnostic (switch) | `nixie-solver/src/mbqi/integration/mod.rs` |
+| `NIXIE_DEBUG_MC` | diagnostic (switch) | `nixie-solver/src/mbqi/integration/mod.rs`; `nixie-solver/src/mbqi/model_checker.rs`; `nixie-solver/src/solver/check.rs` |
+| `NIXIE_DEBUG_MERGE` | diagnostic (switch) | `nixie-solver/src/mbqi/model_completion.rs` |
+| `NIXIE_DEBUG_QROUNDS` | diagnostic (switch) | `nixie-solver/src/context.rs`; `nixie-solver/src/mbqi/integration/mod.rs`; `nixie-solver/src/solver/check.rs` |
+| `NIXIE_DEFINITIONS` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_DELTA_VERIFY` | experiment switch (value) | `nixie-theories/src/arithmetic/simplex/mod.rs` |
+| `NIXIE_DL_TRACE` | diagnostic (switch) | `nixie-solver/src/solver/check.rs` |
+| `NIXIE_DUMP_BIG` | diagnostic (value) | `nixie-sat/src/solver/equiv.rs` |
+| `NIXIE_DUMP_BIG_POST` | diagnostic (value) | `nixie-sat/src/solver/equiv.rs` |
+| `NIXIE_DUMP_CNF` | diagnostic (value) | `nixie-sat/src/solver/search_ext.rs`; `nixie-sat/src/solver/solve.rs`; `nixie-solver/src/solver/dispatch_pure_bv.rs` |
+| `NIXIE_DUMP_CNF_AT_SAT` | diagnostic (value) | `nixie-sat/src/solver/search_ext.rs` |
+| `NIXIE_DUMP_ELIM_ENTRY` | diagnostic (switch/value) | `nixie-sat/src/solver/eliminate.rs` |
+| `NIXIE_DUMP_ELIM_PHASE` | diagnostic (value) | `nixie-sat/src/solver/eliminate.rs` |
+| `NIXIE_DUMP_GATE_CLASSES` | diagnostic (value) | `nixie-sat/src/solver/congruence.rs` |
+| `NIXIE_DUMP_POSTSSR` | diagnostic (value) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_DUMP_TERMS` | diagnostic (value) | `nixie-solver/src/solver/check.rs` |
+| `NIXIE_DUMP_WATCHES` | diagnostic (value) | `nixie-sat/src/solver/equiv.rs` |
+| `NIXIE_DUMP_WATCHES_POST` | diagnostic (value) | `nixie-sat/src/solver/equiv.rs` |
+| `NIXIE_EAGER_SUB` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_ELIM_ONESIDED` | experiment switch (switch) | `nixie-sat/src/solver/eliminate.rs` |
+| `NIXIE_ELIM_RESET_PHASES` | experiment switch (value) | `nixie-sat/src/solver/eliminate.rs` |
+| `NIXIE_ELIM_SUBFIX` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_ELIM_UNCNSTR_TRACE` | diagnostic (switch) | `nixie-solver/src/solver/bv_elim_uncnstr.rs`; `nixie-solver/src/solver/dispatch_pure_bv.rs` |
+| `NIXIE_ELS_FORCE` | experiment switch (value) | `nixie-sat/src/solver/mod.rs` |
+| `NIXIE_ELS_PRESEARCH` | experiment switch (value) | `nixie-sat/src/solver/congruence.rs` |
+| `NIXIE_FACTOR` | experiment switch (value) | `nixie-sat/src/solver/factor.rs` |
+| `NIXIE_FACTOR_BUDGET` | experiment switch (value) | `nixie-sat/src/solver/factor.rs` |
+| `NIXIE_FACTOR_MID` | experiment switch (value) | `nixie-sat/src/solver/factor.rs` |
+| `NIXIE_FACTOR_SCHED` | experiment switch (value) | `nixie-sat/src/solver/factor.rs` |
+| `NIXIE_FACTOR_TRACE` | diagnostic (switch/value) | `nixie-sat/src/solver/factor.rs` |
+| `NIXIE_FF_STATS` | diagnostic (switch) | `nixie-theories/src/ff_theory.rs` |
+| `NIXIE_FOCUSED_ADAPTIVE` | experiment switch (value) | `nixie-sat/src/solver/learn.rs` |
+| `NIXIE_FOCUSED_FIRE_EVERY` | experiment switch (value) | `nixie-sat/src/solver/learn.rs` |
+| `NIXIE_FOCUSED_MARGIN` | experiment switch (value) | `nixie-sat/src/solver/learn.rs` |
+| `NIXIE_FOCUSED_MARGIN_NULL` | experiment switch (value) | `nixie-sat/src/solver/learn.rs` |
+| `NIXIE_FOLD_BVE_SKIP` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_FOLD_BVE_SKIP_PCT` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_FREEZE_COLLAPSE` | experiment switch (value) | `nixie-solver/src/solver/mod.rs` |
+| `NIXIE_GATE_SUBSUME` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_GATE_SUBSUME_MIN` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_GLUE_LEGACY` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_GLUE_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_GRAPH_CERT_DEBUG` | diagnostic (switch) | `nixie-theories/src/graph/mod.rs`; `nixie-solver/src/solver/user_propagation.rs` |
+| `NIXIE_GRAPH_DECIDE` | experiment switch (value) | `nixie-theories/src/graph/mod.rs` |
+| `NIXIE_INPROC_SCHED` | experiment switch (value) | `nixie-sat/src/solver/learn.rs` |
+| `NIXIE_INPROC_SCHED_NULL` | experiment switch (value) | `nixie-sat/src/solver/learn.rs` |
+| `NIXIE_INPROC_TRACE` | diagnostic (value) | `nixie-sat/src/solver/learn.rs` |
+| `NIXIE_INPROC_VIVSKIP` | experiment switch (value) | `nixie-sat/src/solver/learn.rs` |
+| `NIXIE_INV_TRACE` | diagnostic (switch) | `nixie-theories/src/arithmetic/solver/lia.rs` |
+| `NIXIE_KISSAT_REDUCE` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_LEAF_TRIPWIRE` | experiment switch (switch) | `nixie-theories/src/arithmetic/solver/lia.rs` |
+| `NIXIE_LIA_BRANCH_LEMMA` | experiment switch (value) | `nixie-theories/src/arithmetic/solver/lia.rs` |
+| `NIXIE_LIA_BRANCH_NULL` | experiment switch (switch) | `nixie-solver/src/solver/int_case_split.rs` |
+| `NIXIE_LIA_BRANCH_TRACE` | diagnostic (switch) | `nixie-solver/src/solver/int_case_split.rs` |
+| `NIXIE_LOG_ELIM` | diagnostic (switch) | `nixie-sat/src/solver/eliminate.rs` |
+| `NIXIE_LOG_ELIMDTL` | diagnostic (switch) | `nixie-sat/src/solver/eliminate.rs` |
+| `NIXIE_LUCKY_TRACE` | diagnostic (switch) | `nixie-sat/src/solver/lucky.rs` |
+| `NIXIE_MINT_NULL` | experiment switch (value) | `nixie-solver/src/mbqi/constructor_tables.rs` |
+| `NIXIE_NET_DUMP_CLAUSES` | diagnostic (switch) | `nixie-solver/src/solver/bv_unified.rs` |
+| `NIXIE_NIA_CDCL` | experiment switch (switch/value) | `nixie-theories/src/nlsat.rs` |
+| `NIXIE_NIA_CNF` | experiment switch (switch) | `nixie-theories/src/nlsat.rs` |
+| `NIXIE_NIA_TRACE` | diagnostic (switch) | `nixie-theories/src/nl_dpll.rs`; `nixie-theories/src/nlsat.rs` |
+| `NIXIE_NOPROMOTE` | experiment switch (switch) | `nixie-sat/src/lib.rs` |
+| `NIXIE_NO_ARENA_COMPACT` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_NO_BAG_BOUNDS` | experiment switch (value) | `nixie-theories/src/bag.rs` |
+| `NIXIE_NO_BAG_EQCARD` | experiment switch (value) | `nixie-theories/src/bag.rs` |
+| `NIXIE_NO_RESTART_RESYNC` | experiment switch (switch) | `nixie-solver/src/solver/theory_manager.rs` |
+| `NIXIE_NO_SIMD` | experiment switch (value) | `nixie-sat/src/solver/list_kernel.rs` |
+| `NIXIE_NO_SIZE_SPLIT` | experiment switch (value) | `nixie-solver/src/solver/model_builder.rs` |
+| `NIXIE_OTFS` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_PICK_TRACE` | diagnostic (switch) | `nixie-sat/src/env_flags.rs` |
+| `NIXIE_PRESUB` | experiment switch (value) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_PRESUB_ROUNDS` | experiment switch (value) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_PRESUB_TRACE` | diagnostic (switch) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_PRESUB_Z3PROBE` | experiment switch (value) | `nixie-sat/src/solver/probe.rs`; `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_PREWALK` | experiment switch (switch/value) | `nixie-sat/src/solver/solve.rs`; `nixie-sat/src/solver/walk.rs` |
+| `NIXIE_PRE_TRACE` | diagnostic (switch) | `nixie-solver/src/solver/bv_preprocess.rs`; `nixie-solver/src/solver/check.rs` |
+| `NIXIE_PROBE_BOTH` | diagnostic (value) | `nixie-sat/src/solver/probe.rs` |
+| `NIXIE_PROBE_NULL` | diagnostic (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_PROBE_PERMILLE` | diagnostic (value) | `nixie-sat/src/solver/probe.rs` |
+| `NIXIE_PROBE_QUEUE_TRACE` | diagnostic (switch) | `nixie-sat/src/solver/probe.rs` |
+| `NIXIE_PROBE_WIDE` | diagnostic (value) | `nixie-sat/src/solver/probe.rs` |
+| `NIXIE_REASON_STATS` | diagnostic (value) | `nixie-sat/src/solver/propagate.rs` |
+| `NIXIE_RECFUN_TRACE` | diagnostic (switch) | `nixie-solver/src/context/recfun.rs` |
+| `NIXIE_REDUCE_ADAPT` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_REDUCE_ADAPT_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_REDUCE_BY_USED` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_REDUCE_USED_SHIELD` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_REGION_PARITY` | experiment switch (value) | `nixie-sat/src/region_stats.rs` |
+| `NIXIE_REHOME_TRACE` | diagnostic (switch) | `nixie-theories/src/arithmetic/solver/assert.rs` |
+| `NIXIE_RESTART_DROUGHT_MAXGAP` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_RESTART_MAXGAP` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_RESTART_STALL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_RESTART_STALL_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_ROOT_SWEEP` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_ROOT_SWEEP_STRIP` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_ROWPROP` | experiment switch (value) | `nixie-theories/src/arithmetic/solver/lia.rs` |
+| `NIXIE_S6_AUDIT` | experiment switch (switch) | `nixie-theories/src/arithmetic/simplex/bounds.rs` |
+| `NIXIE_S6_NDIR2` | experiment switch (value) | `nixie-theories/src/arithmetic/simplex/mod.rs` |
+| `NIXIE_S6_PINNED` | experiment switch (value) | `nixie-theories/src/arithmetic/simplex/mod.rs` |
+| `NIXIE_SAT_CACHING` | experiment switch (value) | `nixie-sat/src/solver/mod.rs` |
+| `NIXIE_SAT_VMTF_FOCUS` | typed (value) | `nixie-solver/src/solver/types.rs` |
+| `NIXIE_SBVA` | experiment switch (value) | `nixie-sat/src/solver/solve.rs` |
+| `NIXIE_SBVA_NULL` | experiment switch (switch) | `nixie-sat/src/solver/bva.rs` |
+| `NIXIE_SCAN_VIOL` | experiment switch (switch) | `nixie-solver/src/solver/check.rs` |
+| `NIXIE_SET_DEBUG` | diagnostic (switch) | `nixie-solver/src/solver/set_theory/mod.rs` |
+| `NIXIE_SHRINK_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_SHRINK_TRACE` | diagnostic (switch) | `nixie-sat/src/solver/conflict.rs` |
+| `NIXIE_SMT_INPROC_INT` | typed (value) | `nixie-solver/src/solver/types.rs` |
+| `NIXIE_SMT_NO_INPROC` | typed (switch) | `nixie-solver/src/solver/types.rs` |
+| `NIXIE_SOI_BENCH` | experiment switch (value) | `nixie-theories/src/arithmetic/simplex/tests.rs` |
+| `NIXIE_SSR_BIN` | experiment switch (value) | `nixie-sat/src/solver/congruence.rs` |
+| `NIXIE_STAB_FAITHFUL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_STAB_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_SUB2_TRACE` | diagnostic (switch) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_SUBSUME2` | experiment switch (value) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_SUBSUME2_FULLK` | experiment switch (value) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_SUBSUME2_HOTP` | experiment switch (value) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_SUBSUME2_NULL` | experiment switch (value) | `nixie-sat/src/solver/subsume.rs` |
+| `NIXIE_SWEEP` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_SWEEP_EFFORT` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_SWEEP_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_SWEEP_RAND` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_SWEEP_TRACE` | diagnostic (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_THEORY_CONFLICT_DUMP` | diagnostic (value) | `nixie-solver/src/solver/theory_manager.rs` |
+| `NIXIE_TIERED` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_TIERED_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_TRACE_DECISIONS` | diagnostic (value) | `nixie-sat/src/solver/decide.rs`; `nixie-solver/src/solver/check.rs` |
+| `NIXIE_TRANS_DEBUG` | diagnostic (switch) | `nixie-solver/src/solver/check_trans.rs` |
+| `NIXIE_TRANS_STATS` | diagnostic (switch) | `nixie-solver/src/solver/check_trans.rs` |
+| `NIXIE_VIVIFY_OTF` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_VIVIFY_TRACE` | diagnostic (switch) | `nixie-sat/src/lib.rs` |
+| `NIXIE_VMTF_SCAN` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_WALK_STRIP_FIXED` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_WARMUP` | experiment switch (value) | `nixie-sat/src/config_presets.rs`; `nixie-sat/src/solver/mod.rs` |
+| `NIXIE_WARMUP_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
+| `NIXIE_WDUMP_RANGE` | experiment switch (value) | `nixie-sat/src/solver/search_ext.rs` |
+| `NIXIE_XOR` | experiment switch (value) | `nixie-sat/src/solver/solve.rs` |
+| `NIXIE_XORPROBE` | experiment switch (switch) | `nixie-sat/src/solver/solve.rs` |
+| `NIXIE_XORSEARCH` | experiment switch (switch) | `nixie-sat/src/solver/solve.rs` |

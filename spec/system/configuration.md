@@ -31,6 +31,15 @@ user's** – experiment switches and diagnostics.
    ([`solver.md`](solver.md) §4.3).
 4. The SMT-LIB options of [`smtlib.md`](smtlib.md) §3 map onto these
    fields; an option with no field is recorded and not enforced.
+5. **A construction from a typed configuration reads no environment.**
+   `Solver::new()` is `with_config(SolverConfig::default())`, the typed
+   default; `SolverConfig::from_env()` is the one environment read at a
+   solver's construction – the typed default with the overrides of §4's
+   typed knobs – and `Context::new()`, the user's SMT-LIB solver, builds
+   with it. Two `Solver`s in one process therefore run with different
+   settings and no environment change, and a library's own constructions
+   (a portfolio member, a proof's probe) take the typed default (ADR
+   [0028](../ADRs/0028-the-typed-configuration-is-the-interface.md)).
 
 ## 2. Presets
 
@@ -80,6 +89,16 @@ user's** – experiment switches and diagnostics.
    its default follows the knob (the bit-vector dispatch gate:
    `SolverConfig::bv_dispatch_unified`); the knob remains the experiment
    switch.
+7. **Three lists, one direction.** The registry classifies every variable
+   as typed (a typed field's override, read in `from_env`), diagnostic (a
+   trace, a statistics dump, a debug or verbose switch, a probe) or an
+   experiment switch (the remainder). An experiment switch is deleted with
+   its arm or moved behind a Cargo feature when its study ends, and becomes
+   a typed field when its measured effect is kept; the count of
+   environment reads below the typed configuration, per crate, is a
+   ratchet (`scripts/env_sites.py`, `just config-gate`) that may only
+   fall. A new read below the configuration is not added: a new knob is a
+   field read in `from_env` (ADR 0028).
 
 ## 5. What goes where
 

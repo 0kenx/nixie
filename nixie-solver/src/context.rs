@@ -257,7 +257,10 @@ impl Context {
     pub fn new() -> Self {
         Self {
             terms: TermManager::new(),
-            solver: Box::new(Solver::new()),
+            // The user's configuration: the typed default with the environment's
+            // overrides (`SolverConfig::from_env`), so a user's `NIXIE_*` knobs
+            // reach the SMT-LIB solver they run.
+            solver: Box::new(Solver::with_config(crate::solver::SolverConfig::from_env())),
             logic: None,
             logic_was_set: false,
             pending_contract_error: None,

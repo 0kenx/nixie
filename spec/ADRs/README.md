@@ -40,6 +40,7 @@ commit hashes, no counts of what a change deleted or added.
 | [0025](0025-solver-state-is-the-solvers.md) | A solver's functional state is the solver's own, never the thread's | 2026-11-29 |
 | [0026](0026-the-base-crate.md) | `nixie-base`: the base of the foundation is below the term language (narrows 0002, amends 0001) | 2026-11-29 |
 | [0027](0027-the-model-pipeline-is-named-once.md) | The model pipeline is named once, and a stage has one module (extends 0006) | 2026-11-29 |
+| [0028](0028-the-typed-configuration-is-the-interface.md) | A construction from a typed configuration reads no environment; the reads below it only shrink (amends 0007) | 2026-11-29 |
 
 ## Writing a record
 

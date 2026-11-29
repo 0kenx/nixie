@@ -1263,23 +1263,19 @@ impl Solver {
             restart_strategy: config.restart_strategy,
             enable_bve: freeze_collapse,
             enable_equiv_substitution: freeze_collapse,
-            enable_inprocessing: config.enable_inprocessing
-                && crate::env::get_os("NIXIE_SMT_NO_INPROC").is_none(),
-            inprocessing_interval: crate::env::get("NIXIE_SMT_INPROC_INT")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(config.inprocessing_interval),
+            // The three knobs that used to be read here are typed fields of
+            // `SolverConfig`, overridden by `SolverConfig::from_env()` (the
+            // user's form); a construction from a typed config reads no
+            // environment.
+            enable_inprocessing: config.enable_inprocessing,
+            inprocessing_interval: config.inprocessing_interval,
             // CDCL(T) branching: VSIDS in both stable and focused modes (z3's
             // `smt_context` runs EVSIDS throughout).  cadical's
             // focused-mode VMTF bursts lose focus on theory-propagated
             // variables; measured 91:45 for VSIDS-everywhere vs
-            // VMTF-focused on a 150-file QF_UF sample.
-            // Debug/measurement override (NIXIE_SAT_VMTF_FOCUS=1): run the
-            // cadical default VMTF-focused branching in the CDCL(T) path.
-            // The default stays `false` (the measured 91:45 QF_UF decision);
-            // this knob exists so that decision can be re-measured after
-            // search-core changes without a rebuild.
-            focused_vmtf: crate::env::get("NIXIE_SAT_VMTF_FOCUS").is_ok_and(|v| v == "1"),
+            // VMTF-focused on a 150-file QF_UF sample. `focused_vmtf` is the
+            // typed field that re-measures that decision.
+            focused_vmtf: config.focused_vmtf,
             external_branching: if config.enable_domain_first_branching {
                 Some(priority_heuristic)
             } else {

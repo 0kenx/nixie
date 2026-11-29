@@ -325,6 +325,12 @@ pub struct SolverConfig {
     pub enable_inprocessing: bool,
     /// Inprocessing interval (number of conflicts between inprocessing)
     pub inprocessing_interval: u64,
+    /// Run the SAT core's focused-mode VMTF branching in the CDCL(T) path
+    /// (cadical's default) instead of VSIDS in both modes (z3's). `false` by
+    /// default – the measured decision; a typed field so that it can be
+    /// re-measured after search-core changes through [`Self::from_env`]'s
+    /// `NIXIE_SAT_VMTF_FOCUS`, not through a read below the configuration.
+    pub focused_vmtf: bool,
     /// Cap on the number of ground instances a single bounded-integer
     /// quantifier may be expanded into at assert time (`0` disables the
     /// expansion entirely).
@@ -371,6 +377,35 @@ impl Default for SolverConfig {
 }
 
 impl SolverConfig {
+    /// The configuration the process's environment asks for, on top of
+    /// [`Self::default`]: the one place a `Solver`'s construction reads the
+    /// environment, and the form a user's `NIXIE_*` knobs take when they
+    /// configure a solver (`Context::new()` builds with it). The library's
+    /// own constructions – a portfolio member, a proof's probe – take the
+    /// typed default and read nothing, so two `Solver`s in one process run
+    /// with different settings and no environment change. Each knob here is
+    /// a typed field's override, named in the registry
+    /// (`agent/memory/guides/environment.md`).
+    #[must_use]
+    pub fn from_env() -> Self {
+        let mut config = Self::default();
+        if crate::env::get_os("NIXIE_SMT_NO_INPROC").is_some() {
+            config.enable_inprocessing = false;
+        }
+        if let Some(interval) = crate::env::get("NIXIE_SMT_INPROC_INT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            config.inprocessing_interval = interval;
+        }
+        if crate::env::get("NIXIE_SAT_VMTF_FOCUS").is_ok_and(|v| v == "1") {
+            config.focused_vmtf = true;
+        }
+        config
+    }
+}
+
+impl SolverConfig {
     /// Create a configuration optimized for speed (minimal preprocessing)
     /// Best for easy problems or when quick results are needed
     #[must_use]
@@ -401,6 +436,7 @@ impl SolverConfig {
             enable_symmetry_breaking: false,
             enable_inprocessing: false, // No inprocessing for speed
             inprocessing_interval: 0,
+            focused_vmtf: false,
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -456,6 +492,7 @@ impl SolverConfig {
             // outright (the screening arm that refuted the off-default:
             // duthen-50 12.2 s vs 16.9 s without).
             inprocessing_interval: 2000,
+            focused_vmtf: false,
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -496,6 +533,7 @@ impl SolverConfig {
             enable_symmetry_breaking: true, // Enable for hard problems
             enable_inprocessing: true,
             inprocessing_interval: 5000, // More frequent inprocessing
+            focused_vmtf: false,
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -537,6 +575,7 @@ impl SolverConfig {
             enable_symmetry_breaking: false,
             enable_inprocessing: false,
             inprocessing_interval: 0,
+            focused_vmtf: false,
             // `minimal()` disables every optional rewrite; the caller asked for
             // full control, so quantifiers keep their plain MBQI path.
             finite_expansion_budget: 0,

@@ -258,7 +258,7 @@ pub fn run_theory_benchmarks() -> Vec<BenchmarkResult> {
         BenchmarkCategory::Theory,
         50,
         || {
-            let mut solver = Solver::new();
+            let mut solver = Solver::with_config(nixie_solver::SolverConfig::from_env());
             let mut tm = TermManager::new();
             solver.set_logic("QF_LIA");
 
@@ -284,7 +284,7 @@ pub fn run_theory_benchmarks() -> Vec<BenchmarkResult> {
         BenchmarkCategory::Theory,
         30,
         || {
-            let mut solver = Solver::new();
+            let mut solver = Solver::with_config(nixie_solver::SolverConfig::from_env());
             let mut tm = TermManager::new();
             solver.set_logic("QF_LIA");
 
@@ -315,7 +315,7 @@ pub fn run_theory_benchmarks() -> Vec<BenchmarkResult> {
         BenchmarkCategory::Theory,
         40,
         || {
-            let mut solver = Solver::new();
+            let mut solver = Solver::with_config(nixie_solver::SolverConfig::from_env());
             let mut tm = TermManager::new();
             solver.set_logic("QF_LIA");
 
@@ -346,7 +346,7 @@ pub fn run_theory_benchmarks() -> Vec<BenchmarkResult> {
         BenchmarkCategory::Theory,
         30,
         || {
-            let mut solver = Solver::new();
+            let mut solver = Solver::with_config(nixie_solver::SolverConfig::from_env());
             let mut tm = TermManager::new();
             solver.set_logic("QF_LIA");
 

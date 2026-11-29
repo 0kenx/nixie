@@ -402,3 +402,6 @@ impl Solver {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
