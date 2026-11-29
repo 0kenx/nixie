@@ -70,6 +70,7 @@ const MAX_PARSE_DEPTH: u32 = 65536;
 
 #[cfg(feature = "std")]
 thread_local! {
+    // stateless: a recursion-depth guard of the term parser on this thread.
     /// Current *logical* term nesting depth on this thread.
     ///
     /// The driver keeps this in step with its frame stack. It is a thread-local

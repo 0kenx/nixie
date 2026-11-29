@@ -268,6 +268,7 @@ impl super::Solver {
             var_to_term: _,                    // SNAPSHOT: num_vars
             var_to_constraint: _,              // TRAIL: ConstraintAdded
             var_to_parsed_arith: _,            // TRAIL: ConstraintAdded
+            aprop_reason_to_var: _,            // CACHE: marked dirty by the retraction sites
             logic: _,                          // INVARIANT: set before any assertion
             assertions: _,                     // SNAPSHOT: num_assertions
             certificate_assertions: _,         // SNAPSHOT: num_assertions
@@ -454,6 +455,7 @@ impl super::Solver {
             case_split_rounds: _, // PER-SEARCH: same lifetime as `case_split_terms`
             lia_branch_atoms: _,  // PER-SEARCH: the minted atoms are SAT-database
             eq_collision_verifies: _, // EVALUATION-LOCAL: saved/restored
+            certify_live_read: _, // EVALUATION-LOCAL: reset per conjunct
             certify_delta0: _,    // EVALUATION-LOCAL: same lifetime as the flag above
             // around each certificate evaluation, never read across checks.
             // clauses like case-split lemmas – retracted by `pop` – and the

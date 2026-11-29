@@ -363,6 +363,13 @@ pub struct Solver {
     pub(super) constraint_sweep_cursor: usize,
     /// SAT variable to parsed arithmetic constraint mapping
     pub(super) var_to_parsed_arith: FxHashMap<Var, ParsedArithConstraint>,
+    /// `reason term → atom var` over `var_to_parsed_arith`, the cache behind
+    /// the arithmetic row-propagation arm and its census (`TheoryManager::
+    /// reason_to_var`). The solver owns it, so two solvers on one thread
+    /// never share it; its key is the table's length, and every retraction
+    /// of the table (`scope.rs`) marks it dirty, because a pop that re-asserts
+    /// to the same length leaves a different table.
+    pub(super) aprop_reason_to_var: core::cell::RefCell<(usize, FxHashMap<TermId, Var>)>,
     /// Current logic
     pub(super) logic: Option<String>,
     /// Assertions
@@ -943,6 +950,12 @@ pub struct Solver {
     /// ..)` candidate – see `combine_eq`).  Saved/restored around the
     /// certificate's evaluations; evaluation-local, never trailed.
     pub(super) eq_collision_verifies: core::cell::Cell<bool>,
+    /// Whether the certificate conjunct being evaluated read a value from
+    /// the live tableau rather than a published constant. An evaluation
+    /// returns it to the certificate instead of a thread carrying it: the
+    /// flag is this solver's, reset per conjunct by the certificate and set
+    /// by the live read paths (`model_eval`).
+    pub(super) certify_live_read: core::cell::Cell<bool>,
     /// The certificate's δ-instantiation (`real + δ₀·delta` concretizes the
     /// strict-bound deltas – the same trick as the dive leaf's snapshot,
     /// item 90): computed once per [`Solver::model_certifies_assertions`]
@@ -1351,6 +1364,7 @@ impl Solver {
             constraint_sweep_pending: Vec::new(),
             constraint_sweep_cursor: 0,
             var_to_parsed_arith: FxHashMap::default(),
+            aprop_reason_to_var: core::cell::RefCell::new((usize::MAX, FxHashMap::default())),
             logic: None,
             assertions: Vec::new(),
             define_fun_equations: Vec::new(),
@@ -1469,6 +1483,7 @@ impl Solver {
             case_split_terms: FxHashSet::default(),
             lia_branch_atoms: FxHashSet::default(),
             eq_collision_verifies: core::cell::Cell::new(false),
+            certify_live_read: core::cell::Cell::new(false),
             certify_delta0: core::cell::RefCell::new(None),
             lia_branch_rounds: 0,
             case_split_rounds: 0,

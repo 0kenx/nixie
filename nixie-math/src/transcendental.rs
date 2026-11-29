@@ -1695,6 +1695,7 @@ fn cache_get_or_insert(op: u8, x: f64, f: impl FnOnce(f64) -> (f64, f64)) -> (f6
     use std::cell::RefCell;
     use std::collections::HashMap;
     thread_local! {
+        // stateless: the memo of a pure function, the enclosure of a constant by (precision, mantissa).
         static CACHE: RefCell<HashMap<(u8, u64), (f64, f64)>> =
             RefCell::new(HashMap::new());
     }

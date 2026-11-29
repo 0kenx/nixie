@@ -41,6 +41,7 @@ fn aprop_census_enabled() -> bool {
 #[cfg(feature = "std")]
 fn aprop_tick(event: usize) {
     thread_local! {
+        // stateless: diagnostic counters of the theory manager's checks.
         static COUNTS: std::cell::RefCell<[u64; 4]> =
             const { std::cell::RefCell::new([0; 4]) };
     }
@@ -117,6 +118,7 @@ fn theory_conflict_dump_enabled() -> bool {
 #[cfg(feature = "std")]
 fn aprop_row_note_stale(stale: &TermId) {
     thread_local! {
+        // stateless: a diagnostic counter of feasible arithmetic checks.
         static N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     N.with(|n| {
@@ -406,6 +408,8 @@ pub(crate) struct TheoryManager<'a> {
     var_to_constraint: &'a FxHashMap<Var, Constraint>,
     /// Mapping from SAT variables to parsed arithmetic constraints
     var_to_parsed_arith: &'a FxHashMap<Var, ParsedArithConstraint>,
+    /// The solver's `reason term → atom var` cache over that table (`reason_to_var`).
+    aprop_reason_to_var: &'a core::cell::RefCell<(usize, FxHashMap<TermId, Var>)>,
     /// Mapping from terms to SAT variables (for conflict clause generation)
     term_to_var: &'a FxHashMap<TermId, Var>,
     /// Reverse mapping from SAT variables to terms (for EUF merge reasons)
@@ -823,6 +827,7 @@ impl<'a> TheoryManager<'a> {
         bv_terms: &'a FxHashSet<TermId>,
         var_to_constraint: &'a FxHashMap<Var, Constraint>,
         var_to_parsed_arith: &'a FxHashMap<Var, ParsedArithConstraint>,
+        aprop_reason_to_var: &'a core::cell::RefCell<(usize, FxHashMap<TermId, Var>)>,
         term_to_var: &'a FxHashMap<TermId, Var>,
         var_to_term: &'a Vec<TermId>,
         numarg_proxies: &'a FxHashMap<TermId, TermId>,
@@ -876,6 +881,7 @@ impl<'a> TheoryManager<'a> {
             bv_terms,
             var_to_constraint,
             var_to_parsed_arith,
+            aprop_reason_to_var,
             term_to_var,
             var_to_term,
             numarg_proxies,

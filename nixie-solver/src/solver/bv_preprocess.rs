@@ -2687,6 +2687,7 @@ fn normalize_assertions(pairs: &mut Vec<(TermId, TermId)>, manager: &TermManager
 
 #[cfg(feature = "std")]
 thread_local! {
+    // stateless: diagnostic counters of the BV preprocessor's budget breaks and meganode skips.
     static BUDGET_BREAKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static MEGANODE_SKIPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }

@@ -20,6 +20,7 @@ const TIMEOUT_GRACE_PERIOD_MS: u64 = 500;
 
 #[cfg(feature = "std")]
 thread_local! {
+    // stateless: the cancellation signal of the `TimeoutTactic` run on its own worker thread, installed before the wrapped tactic runs and read by it; no verdict depends on another run's signal.
     /// Cancellation flag for the [`Tactic::apply`] call currently
     /// executing on this thread, installed by an enclosing
     /// [`TimeoutTactic`] worker before it invokes the wrapped tactic.

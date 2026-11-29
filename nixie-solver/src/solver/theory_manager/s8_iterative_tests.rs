@@ -23,7 +23,7 @@ const SMALL_STACK: usize = 1 << 17;
 
 /// Scratch state a bare [`TheoryManager`] borrows.
 #[derive(Default)]
-struct Scratch {
+pub(super) struct Scratch {
     euf: EufSolver,
     arith: ArithSolver,
     bv: BvSolver,
@@ -33,7 +33,8 @@ struct Scratch {
     bv_terms: FxHashSet<TermId>,
     ite_result_terms: FxHashSet<TermId>,
     var_to_constraint: FxHashMap<Var, Constraint>,
-    var_to_parsed_arith: FxHashMap<Var, ParsedArithConstraint>,
+    pub(super) var_to_parsed_arith: FxHashMap<Var, ParsedArithConstraint>,
+    pub(super) aprop_reason_to_var: std::cell::RefCell<(usize, FxHashMap<TermId, Var>)>,
     term_to_var: FxHashMap<TermId, Var>,
     var_to_term: Vec<TermId>,
     numarg_proxies: FxHashMap<TermId, TermId>,
@@ -43,7 +44,11 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn manager<'a>(&'a mut self, tm: &'a TermManager, zero_term: TermId) -> TheoryManager<'a> {
+    pub(super) fn manager<'a>(
+        &'a mut self,
+        tm: &'a TermManager,
+        zero_term: TermId,
+    ) -> TheoryManager<'a> {
         TheoryManager::new(
             tm,
             &mut self.euf,
@@ -55,6 +60,7 @@ impl Scratch {
             &self.bv_terms,
             &self.var_to_constraint,
             &self.var_to_parsed_arith,
+            &self.aprop_reason_to_var,
             &self.term_to_var,
             &self.var_to_term,
             &self.numarg_proxies,

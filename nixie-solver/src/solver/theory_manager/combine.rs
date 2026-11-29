@@ -4,7 +4,7 @@
 
 use super::*;
 
-impl TheoryManager<'_> {
+impl<'a> TheoryManager<'a> {
     /// Array read-over-write theory propagation (Stage 5 of
     /// `agent/memory/handoffs/2026-09-array-theory-plan.md`): for every indexed
     /// `select(store(b, i, v), j)`:
@@ -1867,6 +1867,30 @@ impl TheoryManager<'_> {
     }
 
     /// Assert one parsed arithmetic atom into the simplex at the current
+    /// `reason term → atom var` over the parsed-atom table, for the row
+    /// propagation arm and its census: the solver's cache (`aprop_reason_to_var`),
+    /// rebuilt whenever the table's length differs from the one it was built
+    /// at. A length is not an identity – a pop that re-asserts to the same
+    /// length leaves a different table – so the retraction sites in `scope.rs`
+    /// mark the cache dirty (`usize::MAX`), and the cache lives on the solver,
+    /// not on the thread: two solvers on one thread never read each other's
+    /// atoms.
+    fn reason_to_var(&self) -> core::cell::RefMut<'a, (usize, FxHashMap<TermId, Var>)> {
+        // The cell is borrowed for the manager's lifetime, not for `&self`:
+        // the callers keep the map while they read and mutate the theories.
+        let cell: &'a core::cell::RefCell<(usize, FxHashMap<TermId, Var>)> =
+            self.aprop_reason_to_var;
+        let mut slot = cell.borrow_mut();
+        if slot.0 != self.var_to_parsed_arith.len() {
+            slot.1.clear();
+            for (&var, parsed) in self.var_to_parsed_arith.iter() {
+                slot.1.insert(parsed.reason_term, var);
+            }
+            slot.0 = self.var_to_parsed_arith.len();
+        }
+        slot
+    }
+
     /// polarity (the shared body of the `process_constraint` assert arms and
     /// the [`Self::break_dl_purity`] replay).
     /// One census line per feasible arithmetic check (see
@@ -1875,28 +1899,23 @@ impl TheoryManager<'_> {
     #[cfg(feature = "std")]
     pub(crate) fn aprop_census(&mut self) {
         thread_local! {
+            // stateless: a diagnostic counter of census lines.
             static N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-            // `reason term -> atom var`, rebuilt when the parsed-atom table grows.
-            static REASON_TO_VAR: std::cell::RefCell<(usize, FxHashMap<TermId, Var>)> =
-                std::cell::RefCell::new((0, FxHashMap::default()));
         }
         let census = self.theories.arith().debug_implied_atom_polarities();
         N.with(|n| n.set(n.get() + 1));
-        REASON_TO_VAR.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            if slot.0 != self.var_to_parsed_arith.len() {
-                slot.1.clear();
-                for (&var, parsed) in self.var_to_parsed_arith.iter() {
-                    slot.1.insert(parsed.reason_term, var);
-                }
-                slot.0 = self.var_to_parsed_arith.len();
-            }
+        {
+            let slot = self.reason_to_var();
             let mut same = 0usize;
             let mut opposite = 0usize;
             let mut unassigned = 0usize;
             for &(reason, form_pol, form_le_side) in &census.forced {
-                let Some(&var) = slot.1.get(&reason) else { continue };
-                let Some(parsed) = self.var_to_parsed_arith.get(&var) else { continue };
+                let Some(&var) = slot.1.get(&reason) else {
+                    continue;
+                };
+                let Some(parsed) = self.var_to_parsed_arith.get(&var) else {
+                    continue;
+                };
                 let atom_le_side = matches!(
                     parsed.constraint_type,
                     ArithConstraintType::Le | ArithConstraintType::Lt
@@ -1923,7 +1942,7 @@ impl TheoryManager<'_> {
                 census.fixed_terms,
                 census.fixed_same_value_pairs
             );
-        });
+        }
     }
 
     /// Row-driven atom propagation, SAT half: the atom polarities the current
@@ -1959,22 +1978,9 @@ impl TheoryManager<'_> {
         }
         let verify_level = aprop_row_verify_level();
         let verify = verify_level == 1 || verify_level == 3;
-        thread_local! {
-            // `reason term -> atom var`, rebuilt when the parsed-atom table
-            // grows (the map is frozen for this manager's lifetime).
-            static REASON_TO_VAR: std::cell::RefCell<(usize, FxHashMap<TermId, Var>)> =
-                std::cell::RefCell::new((0, FxHashMap::default()));
-        }
         let mut props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
-        REASON_TO_VAR.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            if slot.0 != self.var_to_parsed_arith.len() {
-                slot.1.clear();
-                for (&var, parsed) in self.var_to_parsed_arith.iter() {
-                    slot.1.insert(parsed.reason_term, var);
-                }
-                slot.0 = self.var_to_parsed_arith.len();
-            }
+        {
+            let slot = self.reason_to_var();
             for imp in &implied {
                 if props.len() >= MAX_PROPS {
                     break;
@@ -2048,7 +2054,7 @@ impl TheoryManager<'_> {
                 }
                 props.push((lit, reason_lits));
             }
-        });
+        }
         (!props.is_empty()).then_some(props)
     }
 
@@ -2187,3 +2193,6 @@ impl TheoryManager<'_> {
         Some(TheoryCheckResult::Conflict(conflict))
     }
 }
+
+#[cfg(test)]
+mod tests;

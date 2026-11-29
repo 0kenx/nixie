@@ -108,6 +108,12 @@ documented. Each rule names the decision behind it.
    block joins the list in the same commit. No page and no README says
    "guaranteed": the policy is what the tree has (ADR
    [0024](../ADRs/0024-panic-policy-and-unsafe-policy.md)).
+7. **Thread state**: a `thread_local!` or an interior-mutable `static`
+   in a library crate is a diagnostic counter, a recursion-depth guard or
+   the memo of a pure function, and its declaration carries a
+   `// stateless:` reason saying which; `just state-gate` fails on one
+   without it ([`solver.md`](solver.md) §4.5, ADR
+   [0025](../ADRs/0025-solver-state-is-the-solvers.md)).
 
 ## 4. Dependencies
 

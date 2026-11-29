@@ -155,18 +155,13 @@ impl EvalOutcome {
     }
 }
 
-// Whether the current certificate conjunct's evaluation read any value
-// from the LIVE tableau (rather than a published model constant or a
-// δ₀-instantiated read).  The free `combine_*` functions read it through
-// this thread-local; the certificate resets it per conjunct and the live
-// read paths set it.  See `EagerKind::CmpStrictCertify`.
-#[cfg(feature = "std")]
-thread_local! {
-    static CERTIFY_LIVE_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-/// The same flag without threads: the one thread there is shares it.
-#[cfg(not(feature = "std"))]
-static CERTIFY_LIVE_READ: nixie_core::no_std::LocalBool = nixie_core::no_std::LocalBool::new(false);
+// Whether the current certificate conjunct's evaluation read any value from
+// the LIVE tableau (rather than a published model constant or a δ₀-instantiated
+// read) is the solver's `certify_live_read` cell: the certificate resets it per
+// conjunct, the live read paths below set it, and the frame machine and
+// `combine_eager` receive it as a parameter rather than reading a thread's
+// state (two solvers on one thread would otherwise share it).  See
+// `EagerKind::CmpStrictCertify`.
 
 /// A fixed-arity operator whose operands are evaluated left to right, stopping
 /// at the first operand that does not produce a value.
@@ -392,13 +387,18 @@ impl Frame {
 
     /// Fold `incoming` (when there is one) into the frame, then say what the
     /// frame needs next.
-    fn advance(&mut self, values: &mut Vec<EvalVal>, incoming: Option<EvalOutcome>) -> Step {
+    fn advance(
+        &mut self,
+        values: &mut Vec<EvalVal>,
+        incoming: Option<EvalOutcome>,
+        live_read: &core::cell::Cell<bool>,
+    ) -> Step {
         if let Some(result) = incoming
-            && let Some(finished) = self.accept(values, result)
+            && let Some(finished) = self.accept(values, result, live_read)
         {
             return Step::Done(finished);
         }
-        self.request(values)
+        self.request(values, live_read)
     }
 
     /// Fold one operand outcome into the frame.
@@ -406,13 +406,18 @@ impl Frame {
     /// Returns `Some` when that operand ends the frame there and then – the
     /// short-circuiting cases, where the remaining operands must not be
     /// evaluated.
-    fn accept(&mut self, values: &mut Vec<EvalVal>, result: EvalOutcome) -> Option<EvalOutcome> {
+    fn accept(
+        &mut self,
+        values: &mut Vec<EvalVal>,
+        result: EvalOutcome,
+        live_read: &core::cell::Cell<bool>,
+    ) -> Option<EvalOutcome> {
         match &mut self.op {
             Op::Select(select) => select.accept(result),
             Op::NumericFallback { fallback, live, .. } => Some(match result {
                 EvalOutcome::Undetermined => {
                     if *live {
-                        CERTIFY_LIVE_READ.with(|f| f.set(true));
+                        live_read.set(true);
                     }
                     fallback.clone()
                 }
@@ -568,7 +573,7 @@ impl Frame {
     }
 
     /// The next operand to evaluate, or the frame's finished outcome.
-    fn request(&mut self, values: &[EvalVal]) -> Step {
+    fn request(&mut self, values: &[EvalVal], live_read: &core::cell::Cell<bool>) -> Step {
         match &mut self.op {
             Op::Select(select) => select.request(),
             Op::NumericFallback { operand, .. } => Step::Need(*operand),
@@ -607,7 +612,7 @@ impl Frame {
                 if self.filled < arity {
                     return Step::Need(operands[self.filled]);
                 }
-                Step::Done(combine_eager(*kind, &values[self.base..]))
+                Step::Done(combine_eager(*kind, &values[self.base..], live_read.get()))
             }
             Op::Connective {
                 operands,
@@ -796,7 +801,10 @@ fn eval_linear(
     }
 }
 
-fn combine_eager(kind: EagerKind, values: &[EvalVal]) -> EvalOutcome {
+/// `certify_live_read`: whether this conjunct's evaluation has read the live
+/// tableau (see the module note on `Solver::certify_live_read`); it decides
+/// the `CmpStrictCertify` equality case.
+fn combine_eager(kind: EagerKind, values: &[EvalVal], certify_live_read: bool) -> EvalOutcome {
     use num_rational::BigRational;
     /// Exact subtraction / negation on values that may be beyond width.
     fn sub_big(a: &EvalVal, b: &EvalVal) -> Option<BigRational> {
@@ -862,7 +870,7 @@ fn combine_eager(kind: EagerKind, values: &[EvalVal]) -> EvalOutcome {
                 // ambiguous (the caller checks the provenance flag via the
                 // `evaluator` closure below; the frame machine exposes it
                 // through `EvalOutcome::UNDETERMINED`).
-                if CERTIFY_LIVE_READ.with(|f| f.get()) {
+                if certify_live_read {
                     EvalOutcome::UNDETERMINED
                 } else {
                     EvalOutcome::boolean(false)
@@ -1199,7 +1207,7 @@ impl Solver {
         let mut conjuncts: Vec<TermId> = Vec::new();
         // NOTE: unlike the refutation pass (`model_refutation_kind`), this
         // certificate path does NOT thread a pass-level eval memo: its
-        // conjuncts reset `CERTIFY_LIVE_READ` per conjunct, and a memo
+        // conjuncts reset `certify_live_read` per conjunct, and a memo
         // shared across that reset could let one conjunct's live-read
         // provenance leak into (or be hidden from) another's shared
         // subterm – see the 2026-11-19 study addendum.  Each conjunct
@@ -1211,7 +1219,7 @@ impl Solver {
                 _ => conjuncts.push(assertion),
             }
             for &conj in &conjuncts {
-                CERTIFY_LIVE_READ.with(|f| f.set(false));
+                self.certify_live_read.set(false);
                 match self.eval_in_model_outcome(conj, model, manager, 0) {
                     EvalOutcome::Value(EvalVal::Bool(true)) => {}
                     other => {
@@ -1632,7 +1640,7 @@ impl Solver {
         manager: &TermManager,
         depth: u32,
     ) -> EvalOutcome {
-        Self::eval_with_reader(term, depth, |term, depth| {
+        Self::eval_with_reader(term, depth, &self.certify_live_read, |term, depth| {
             self.open_in_model(term, model, manager, depth)
         })
     }
@@ -1656,18 +1664,20 @@ impl Solver {
             depth,
             |term, depth| self.open_in_model(term, model, manager, depth),
             memo,
+            &self.certify_live_read,
         )
     }
 
     fn eval_with_reader(
         term: TermId,
         depth: u32,
+        live_read: &core::cell::Cell<bool>,
         open: impl FnMut(TermId, u32) -> Opened,
     ) -> EvalOutcome {
         // Include depth because a declined budgeted read may be decidable
         // along a shallower path through the same shared node.
         let mut memo: FxHashMap<(TermId, u32), EvalOutcome> = FxHashMap::default();
-        Self::eval_walk(term, depth, open, &mut memo)
+        Self::eval_walk(term, depth, open, &mut memo, live_read)
     }
 
     /// The explicit-stack walk behind [`Self::eval_with_reader`] and the
@@ -1680,6 +1690,7 @@ impl Solver {
         depth: u32,
         mut open: impl FnMut(TermId, u32) -> Opened,
         memo: &mut FxHashMap<(TermId, u32), EvalOutcome>,
+        live_read: &core::cell::Cell<bool>,
     ) -> EvalOutcome {
         let mut frames: Vec<Frame> = Vec::new();
         let mut frame_terms = Vec::new();
@@ -1706,7 +1717,7 @@ impl Solver {
 
         loop {
             let step = match frames.last_mut() {
-                Some(top) => top.advance(&mut values, carry.take()),
+                Some(top) => top.advance(&mut values, carry.take(), live_read),
                 // Only the `Step::Done` arm below empties the stack, and it
                 // returns; reaching here would mean the driver lost its root.
                 None => return EvalOutcome::UNDETERMINED,
@@ -1918,7 +1929,7 @@ impl Solver {
                     }
                     let (outcome, live) = self.numeric_fallback(term, sort, manager);
                     if live {
-                        CERTIFY_LIVE_READ.with(|f| f.set(true));
+                        self.certify_live_read.set(true);
                     }
                     outcome
                 } else {

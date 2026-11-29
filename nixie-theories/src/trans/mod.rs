@@ -1536,6 +1536,7 @@ fn rational64_from_f64(x: f64) -> Rational64 {
 
 #[cfg(feature = "std")]
 std::thread_local! {
+    // stateless: the last check's statistics, a diagnostic the statistics dump reads.
     static LAST_STATS: core::cell::RefCell<IcpStats> = const { core::cell::RefCell::new(IcpStats::new()) };
 }
 

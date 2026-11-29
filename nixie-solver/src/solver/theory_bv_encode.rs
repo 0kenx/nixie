@@ -21,6 +21,7 @@ use crate::prelude::FxHashSet;
 // appendix) – and then fails loudly.
 #[cfg(all(debug_assertions, feature = "std"))]
 thread_local! {
+    // stateless: a debug-only diagnostic list of network mismatches, drained by the verifier that fails loudly.
     pub(super) static NET_MISMATCH: std::cell::RefCell<Vec<(TermId, String)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }

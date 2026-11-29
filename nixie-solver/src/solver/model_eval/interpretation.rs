@@ -172,7 +172,7 @@ impl Solver {
         model: &Model,
         manager: &TermManager,
     ) -> EvalOutcome {
-        Self::eval_with_reader(term, 0, |term, depth| {
+        Self::eval_with_reader(term, 0, &self.certify_live_read, |term, depth| {
             if depth > super::super::encode_depth_limit() {
                 return Opened::Done(EvalOutcome::UNDETERMINED);
             }
@@ -196,7 +196,7 @@ impl Solver {
         model: &Model,
         manager: &TermManager,
     ) -> EvalOutcome {
-        Self::eval_with_reader(term, 0, |term, depth| {
+        Self::eval_with_reader(term, 0, &self.certify_live_read, |term, depth| {
             self.open_interpretation(term, model, manager, depth)
         })
     }

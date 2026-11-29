@@ -454,6 +454,7 @@ pub(crate) mod test_knobs {
     use std::cell::Cell;
 
     thread_local! {
+        // stateless: test-only overrides of the environment snapshot's flags, set by a test for its own run.
         static SWEEP: Cell<Option<bool>> = const { Cell::new(None) };
         static SWEEP_NULL: Cell<Option<bool>> = const { Cell::new(None) };
         static DEFINITIONS: Cell<Option<bool>> = const { Cell::new(None) };

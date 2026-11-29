@@ -581,16 +581,15 @@ fn int_div_mod_fail_closed() {
 
 #[test]
 fn certificate_strict_at_equality_decides_on_concrete_operands() {
-    use super::CERTIFY_LIVE_READ;
     let n4 = EvalVal::Num(num_rational::Rational64::from_integer(4));
     let big4 = num_big(4);
     // All-concrete operands: `4 > 4` is decisively FALSE (a genuine
     // violation under the published point).
-    CERTIFY_LIVE_READ.with(|f| f.set(false));
     assert_eq!(
         combine_eager(
             EagerKind::CmpStrictCertify { less: false },
-            &[n4.clone(), n4.clone()]
+            &[n4.clone(), n4.clone()],
+            false
         ),
         EvalOutcome::Value(EvalVal::Bool(false))
     );
@@ -598,29 +597,30 @@ fn certificate_strict_at_equality_decides_on_concrete_operands() {
     assert_eq!(
         combine_eager(
             EagerKind::CmpStrictCertify { less: false },
-            &[n4.clone(), big4]
+            &[n4.clone(), big4],
+            false
         ),
         EvalOutcome::Value(EvalVal::Bool(false))
     );
     assert_eq!(
         combine_eager(
             EagerKind::CmpStrictCertify { less: false },
-            &[num_big(5), n4]
+            &[num_big(5), n4],
+            false
         ),
         EvalOutcome::Value(EvalVal::Bool(true))
     );
     // A LIVE read may have dropped a positive delta: equality stays
     // ambiguous (the soften) – the provenance flag governs.
-    CERTIFY_LIVE_READ.with(|f| f.set(true));
     let nn = EvalVal::Num(num_rational::Rational64::from_integer(4));
     assert_eq!(
         combine_eager(
             EagerKind::CmpStrictCertify { less: false },
-            &[nn.clone(), nn]
+            &[nn.clone(), nn],
+            true
         ),
         EvalOutcome::Undetermined
     );
-    CERTIFY_LIVE_READ.with(|f| f.set(false));
 }
 
 #[test]

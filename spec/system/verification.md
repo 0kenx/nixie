@@ -59,6 +59,7 @@ A gate is a recipe that fails on a rule violation. Each names its rule.
 | dead code | `just verify`'s `cargo check` with `-W dead_code …` | an item nothing calls, an unused binding | [`engineering.md`](engineering.md) §3 |
 | formatting | `just fmt-check` | a file `rustfmt` would change | [`engineering.md`](engineering.md) §6 |
 | dependencies | `cargo deny check` (in `just lint` and `just audit`) | a banned crate, a licence outside the allow-list, a wildcard path, a non-registry source | [`engineering.md`](engineering.md) §4.1 |
+| thread state | `just state-gate` | a `thread_local!` or interior-mutable `static` in a library crate without a `// stateless:` reason | [`engineering.md`](engineering.md) §3.7, [`solver.md`](solver.md) §4.5 |
 | `unsafe` opt-outs | `just unsafe-gate` | an `unsafe_code` opt-out without a `reason`, or in a file outside the audited list of `scripts/unsafe_optouts.py` | [`engineering.md`](engineering.md) §3.6 |
 | unused dependencies | `cargo machete` in `just lint`; the edge count in `just doc-gate` | a third-party dependency no source of the member names; a workspace edge no production file of the dependent names | [`engineering.md`](engineering.md) §4.4 |
 | public API | `just audit-pub` | the number of public items no other crate names rises above the recorded ceiling | [`engineering.md`](engineering.md) §3.4 |

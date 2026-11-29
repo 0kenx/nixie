@@ -69,6 +69,7 @@ lint:
     just doc-gate
     just manifest-gate
     just unsafe-gate
+    just state-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -161,6 +162,7 @@ verify:
     just doc-gate
     just manifest-gate
     just unsafe-gate
+    just state-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -253,6 +255,18 @@ unsafe-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/unsafe_optouts.py
+
+# Functional state is the solver's own (ADR 0025): no map, flag or cache a
+# verdict depends on lives on the thread or in a static, where two solvers
+# on one thread – a portfolio, a pool, a server's sessions – would share
+# it. What may live there is stateless – a diagnostic counter, a
+# recursion-depth guard, the memo of a pure function – and says so with a
+# `// stateless:` reason on its declaration. The audit is
+# `scripts/thread_state.py` (spec/system/solver.md §4.5).
+state-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/thread_state.py
 
 manifest-gate:
     #!/usr/bin/env bash

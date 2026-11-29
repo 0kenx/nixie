@@ -112,8 +112,10 @@ impl BigLinKey {
 pub mod diag {
     use std::cell::Cell;
     use std::sync::atomic::{AtomicU64, Ordering};
+    // stateless: a diagnostic probe marker (whether the current check is a probe), read by the counters.
     std::thread_local! { static PROBE: Cell<bool> = const { Cell::new(false) }; }
     pub static CHECKS_TOTAL: AtomicU64 = AtomicU64::new(0);
+    // stateless: a diagnostic probe marker (whether the current check is a probe), read by the counters.
     pub static CHECKS_PROBE: AtomicU64 = AtomicU64::new(0);
     pub static CRASH_TOTAL: AtomicU64 = AtomicU64::new(0);
     pub static CRASH_PROBE: AtomicU64 = AtomicU64::new(0);

@@ -18,6 +18,7 @@ const MAX_SORT_PARSE_DEPTH: u32 = 512;
 
 #[cfg(feature = "std")]
 thread_local! {
+    // stateless: a recursion-depth guard of the sort parser on this thread.
     /// Current recursion depth of [`Parser::parse_sort`] on this thread.
     static SORT_PARSE_DEPTH: Cell<u32> = const { Cell::new(0) };
 }

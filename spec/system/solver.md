@@ -103,6 +103,14 @@ contract, certified mode's gate and optimization over SMT formulas.
    settings mutation.
 4. `assert` after a `check` does not require a `push`; the previous
    verdict's model, core and proof stop being readable, by rule 1.
+5. **A `Solver`'s functional state is its own.** Every map, flag and cache
+   a verdict depends on lives on the `Solver` (or on a state object a
+   check constructs from it), never on the thread or in a static: two
+   solvers on one thread – a portfolio, a pool, a server's sessions, two
+   solvers in one test – share nothing but the process's configuration
+   (ADR [0025](../ADRs/0025-solver-state-is-the-solvers.md)). A cache keyed
+   by a length is rebuilt on retraction, since a `pop` followed by
+   assertions to the same length leaves a different table.
 
 ## 5. Theory combination
 
