@@ -70,6 +70,7 @@ lint:
     just manifest-gate
     just unsafe-gate
     just state-gate
+    just cite-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -163,6 +164,7 @@ verify:
     just manifest-gate
     just unsafe-gate
     just state-gate
+    just cite-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -268,6 +270,17 @@ state-gate:
     set -uo pipefail
     python3 scripts/thread_state.py
 
+# A code comment cites the decision record or the specification page for the
+# reason, and a study or a handoff for the measurement alone (ADR 0014). The
+# dated notes production code cites are counted by `scripts/citations.py`
+# and the number may only fall: 59 are cited today, each for a measurement
+# whose conclusion is not yet in a record or a page – the backlog the census
+# names, one note at a time (spec/system/engineering.md §8.4).
+cite-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/citations.py --fail-over 59
+
 manifest-gate:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -287,6 +300,12 @@ doc-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/gen_architecture_deps.py --check
+    # A harness directory states its role, its entry point and the corpora it
+    # needs in a README beside it (spec/system/tooling.md §3).
+    for dir in bench/*/; do
+        [[ -f "${dir}README.md" ]] || { echo "error: $dir has no README – state its role, its entry point and what it needs (spec/system/tooling.md §3)" >&2; exit 1; }
+    done
+    echo "doc-gate: every bench directory has a README"
 
 # A package built with `-p` is resolved on its own (resolver 2): it gets only
 # the features its own dependency declarations ask for, which the `--workspace

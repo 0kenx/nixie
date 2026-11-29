@@ -65,7 +65,9 @@ Every bench crate is a workspace member (`publish = false`) so that all of
 them resolve against the one `Cargo.lock` (ADR
 [0009](../ADRs/0009-workspace-shape.md)). A harness's inputs, cells and
 records follow the result-store rules of [`measurement.md`](measurement.md)
-§5.
+§5. Every directory under `bench/` carries a README stating its role, its
+entry point and the corpora it needs (`just doc-gate` fails on one
+without), and the benchmarking guide maps them.
 
 ## 4. `nixie-testcorpus`: the one loader for test inputs
 

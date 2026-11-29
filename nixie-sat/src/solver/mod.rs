@@ -901,7 +901,8 @@ pub struct SolverConfig {
     /// and needed 5040; with conflict scheduling the stack matches the
     /// default exactly there and keeps its hard-file wins, 48/60 paired
     /// files faster, geomean 6.3×, sign p<1e-4 over 10 seeds – see
-    /// agent/memory/studies/2026-08-inprocessing-schedule.md).
+    /// agent/memory/studies/2026-08-inprocessing-schedule.md; the rule it
+    /// measures under is ADR 0003's).
     pub presearch_collapse: bool,
 
     /// Pre-search equivalent-literal extraction at full effort (kissat

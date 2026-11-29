@@ -213,7 +213,8 @@ pub fn write_unsat<W: Write>(mut writer: W) -> Result<(), String> {
 /// exists because the line-based UTF-8 parse plus the `Vec<Vec<i32>>`
 /// intermediate cost ~70 % of whole-run wall on the 544 MB parse anatomy
 /// (`hwmcc-6s299`, zero search on both sides) – see
-/// `agent/memory/studies/2026-09-15-env-probe-regression.md`.
+/// `agent/memory/studies/2026-09-15-env-probe-regression.md`; that it stays
+/// in the CLI is ADR 0013's rule 5 (the SAT crate denies `unsafe_code`).
 // Stays in the CLI rather than beside the CNF/QDIMACS reader in `nixie-sat`:
 // its AVX2 kernels are `unsafe`, and the SAT crate is `#![deny(unsafe_code)]`
 // by policy.  It is the one reader that is not shared (issue #62).

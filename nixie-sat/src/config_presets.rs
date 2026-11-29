@@ -24,7 +24,8 @@
 //! 2026-08-25: `pigeonhole(4..9, 3..8)` × interval {1, 97, 5000} all answer
 //! `Unsat` in debug *and* release, and 80 satcomp files under
 //! `INPROCESS=1` show **0 verdict mismatches against a real `cadical`**
-//! (see `agent/memory/studies/2026-08-inprocessing-soundness-recheck.md`).
+//! (see `agent/memory/studies/2026-08-inprocessing-soundness-recheck.md`;
+//! the decision the measurement supports is ADR 0003).
 //!
 //! The presets stay off for the *performance* reason, most recently
 //! re-measured on the 54-file standing corpus with deterministic

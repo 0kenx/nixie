@@ -209,3 +209,11 @@ what the manifests or the call sites can prove, and never the tree's state.
    contract of its item and keeps its examples compiling (a doc-test); a
    module's doc states its invariants. A reference in a doc comment to a
    page names the page's path under `spec/` or `agent/memory/`.
+4. **A code comment cites the decision or the page for the reason, and a
+   study or a handoff for the measurement alone.** A heuristic's
+   justification is the decision record or the system page that states it;
+   the dated note under `agent/memory/` is where its numbers live. The
+   notes production code cites are counted by `scripts/citations.py`
+   (`just cite-gate`), and the number may only fall: a note's conclusion
+   moves into the record or page it supports, and the comment cites that
+   (ADR [0014](../ADRs/0014-documentation-split.md)).
