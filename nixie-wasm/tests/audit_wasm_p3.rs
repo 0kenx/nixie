@@ -25,7 +25,7 @@
 //! reproduces with plain `nixie_solver::Context` alone, independent of
 //! WASM/JS at all) -- a pre-existing limitation in `nixie-core`'s parser /
 //! `nixie-solver::Context::execute_script`, outside this package's owned
-//! files (`nixie-wasm/src/js_api/*`, `lazy_loader.rs`, `package.json`).
+//! files (`nixie-wasm/src/js_api/*`, `package.json`).
 //! Combining declare+assert into one script call sidesteps it so these
 //! tests actually exercise the fixes under test instead of an unrelated
 //! defect.

@@ -444,12 +444,6 @@ impl ArithSolver {
         );
     }
 
-    /// Active input reasons, for a nonminimal core after exhaustive interface
-    /// case splitting. Branch-local reasons are excluded by snapshotting first.
-    pub(crate) fn arrangement_reasons(&self) -> Vec<TermId> {
-        self.reasons.clone()
-    }
-
     /// Ensure the propagation-bound arrays cover `var`.
     pub(crate) fn prop_ensure(&mut self, var: VarId) {
         let idx = var as usize;

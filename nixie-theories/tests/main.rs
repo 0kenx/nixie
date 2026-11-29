@@ -54,8 +54,6 @@ mod bv_wide_scope_and_model;
 mod c4_theories_deep_recursion;
 #[path = "c4_theories_regex_and_aig.rs"]
 mod c4_theories_regex_and_aig;
-#[path = "combination_presolve_singleton.rs"]
-mod combination_presolve_singleton;
 #[path = "cp_domain_certificates.rs"]
 mod cp_domain_certificates;
 #[path = "cp_table_certificates.rs"]

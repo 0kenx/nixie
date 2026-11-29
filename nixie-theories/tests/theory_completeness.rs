@@ -2,12 +2,15 @@
 #![allow(clippy::unwrap_used)]
 use nixie_core::ast::TermId;
 use nixie_theories::array::ArraySolver;
-use nixie_theories::combination::{CombinationMode, TheoryCombiner};
 use nixie_theories::fp::ieee754_full::{Ieee754Engine, convert_format};
 use nixie_theories::fp::{FpFormat, FpRoundingMode, FpSolver, FpValue};
 use nixie_theories::set::{
     CardConstraintKind as CK, SetConstraint as SC, SetExpr as SE, SetSolver, SetSort,
 };
+
+fn term(n: u32) -> TermId {
+    TermId::new(n)
+}
 
 #[test]
 fn array_registered_atoms_decode_both_polarities_and_follow_scopes() {
@@ -79,7 +82,6 @@ fn decoded_set_assertions_have_sound_explanations_and_scoped_witnesses() {
     assert!(matches!(Theory::check(&mut s), Ok(TR::Sat)));
 }
 use nixie_theories::{Theory, TheoryCheckResult as TR};
-use num_rational::Rational64;
 
 #[test]
 fn sets_build_finite_and_cofinite_witnesses_and_restore_scopes() {
@@ -222,76 +224,6 @@ fn universal_and_complement_are_checked_beyond_named_elements() {
     assert!(s.check().is_err());
     s.pop();
     assert!(s.check().unwrap());
-}
-
-fn term(n: u32) -> TermId {
-    TermId::new(n)
-}
-
-#[test]
-fn arrangement_search_finds_an_alternative_and_never_commits_assumptions() {
-    for mode in [CombinationMode::Polite, CombinationMode::ModelBased] {
-        let mut c = TheoryCombiner::with_mode(mode);
-        for v in [term(10), term(20), term(30)] {
-            c.add_shared_var(v);
-            c.arith_mut().intern(v);
-        }
-        let a = c.euf_mut().intern(term(10));
-        let b = c.euf_mut().intern(term(20));
-        let d = c.euf_mut().intern(term(30));
-        c.euf_mut().assert_diseq(a, b, term(100));
-        c.euf_mut().assert_diseq(a, d, term(101));
-        c.euf_mut().assert_diseq(b, d, term(102));
-        assert!(matches!(c.check(), Ok(TR::Sat)));
-        let values: Vec<_> = [term(10), term(20), term(30)]
-            .iter()
-            .map(|&v| c.shared_value(v).unwrap().clone())
-            .collect();
-        assert!(values[0] != values[1] && values[1] != values[2] && values[0] != values[2]);
-        c.push();
-        // Force the opposite order to the chosen candidate. A retained branch
-        // would spuriously refute this satisfiable extension.
-        for (v, value) in [(term(10), 3), (term(20), 2), (term(30), 1)] {
-            c.arith_mut().assert_eq(
-                &[(v, Rational64::from_integer(1))],
-                Rational64::from_integer(value),
-                term(200 + value as u32),
-            );
-        }
-        assert!(matches!(c.check(), Ok(TR::Sat)));
-        c.pop();
-        assert!(c.shared_value(term(10)).is_none());
-        assert!(matches!(c.check(), Ok(TR::Sat)));
-    }
-}
-
-#[test]
-fn arrangement_refutation_exhausts_all_orders_and_excludes_branch_reasons() {
-    for mode in [CombinationMode::Polite, CombinationMode::ModelBased] {
-        let mut c = TheoryCombiner::with_mode(mode);
-        for (v, reason) in [(term(10), term(100)), (term(20), term(200))] {
-            c.add_shared_var(v);
-            c.arith_mut().assert_eq(
-                &[(v, Rational64::from_integer(1))],
-                Rational64::from_integer(0),
-                reason,
-            );
-        }
-        let a = c.euf_mut().intern(term(10));
-        let b = c.euf_mut().intern(term(20));
-        c.push();
-        c.euf_mut().assert_diseq(a, b, term(300));
-        let TR::Unsat(core) = c.check().unwrap() else {
-            panic!("all arrangements must be refuted");
-        };
-        assert!(
-            core.iter()
-                .all(|v| [term(100), term(200), term(300)].contains(v))
-        );
-        assert!(core.contains(&term(300)));
-        c.pop();
-        assert!(matches!(c.check(), Ok(TR::Sat)));
-    }
 }
 
 fn symbolic_conversion(value: FpValue, target: FpFormat, mode: FpRoundingMode) -> FpValue {

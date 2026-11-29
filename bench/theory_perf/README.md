@@ -97,3 +97,9 @@ configurations, hosts, input hashes, verdict transcripts, or failed validation.
 It reports failure/censoring rather than treating Unknown as a matched answer.
 The three-check transcript is one benchmark cell; successful cells certify two
 SAT witnesses and a contradictory scoped extension, not three independent inputs.
+
+Amendment, 2026-11-29: the `arrangements` family is gone. It drove the
+standalone `TheoryCombiner` of `nixie-theories/src/combination`, a module no
+product reached (the orchestrator combines the theories in
+`nixie_solver::TheoryManager`); the module, its tests and this family were
+deleted together. The grid is the FP, set and array cells.

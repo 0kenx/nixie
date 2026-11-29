@@ -66,7 +66,10 @@ documented. Each rule names the decision behind it.
    (ADR [0012](../ADRs/0012-module-layout.md)).
 5. **A public module of a library crate has a caller or a stated reason**
    ([`term-language.md`](term-language.md) §1) – the rule of
-   `nixie-core`, applied everywhere by the dead-code gate.
+   `nixie-core`, applied everywhere by the dead-code gate and by the
+   public-API ratchet, which reports a `pub mod` no other crate names; a
+   module with neither is deleted with its tests, not kept as capability
+   (ADR [0023](../ADRs/0023-dead-modules-are-deleted.md)).
 
 ## 3. Lints
 

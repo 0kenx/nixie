@@ -1,12 +1,10 @@
 //! Constructed standalone theory workloads; see bench/theory_perf/README.md.
 use nixie_core::ast::TermId;
 use nixie_theories::array::ArraySolver;
-use nixie_theories::combination::{CombinationMode, TheoryCombiner};
 use nixie_theories::fp::ieee754_full::{Ieee754Engine, convert_format};
 use nixie_theories::fp::{FpFormat, FpRoundingMode, FpSolver, FpValue};
 use nixie_theories::set::{CardConstraintKind, SetConstraint, SetExpr, SetSolver, SetSort};
 use nixie_theories::{Theory, TheoryCheckResult as TR};
-use num_rational::Rational64;
 use std::error::Error;
 
 fn term(n: usize) -> TermId {
@@ -201,71 +199,6 @@ fn sets(count: usize, seed: usize, emit: bool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn arrangements(count: usize, seed: usize, emit: bool) -> Result<(), Box<dyn Error>> {
-    let mut c = TheoryCombiner::with_mode(CombinationMode::Polite);
-    let order: Vec<_> = (0..count).map(|i| (i + seed) % count).collect();
-    if emit {
-        println!("(set-logic QF_UFLRA)");
-    }
-    for &i in &order {
-        if emit {
-            println!("(declare-const x{i} Real)");
-        } else {
-            c.add_shared_var(term(i + 1));
-            c.arith_mut().intern(term(i + 1));
-        }
-    }
-    for i in 0..count {
-        for j in 0..i {
-            if emit {
-                println!("(assert (distinct x{i} x{j}))");
-            } else {
-                let a = c.euf_mut().intern(term(i + 1));
-                let b = c.euf_mut().intern(term(j + 1));
-                c.euf_mut().assert_diseq(a, b, term(1000 + i * count + j));
-            }
-        }
-    }
-    for round in 0..2 {
-        if emit {
-            println!(
-                "(check-sat)\n(get-value ({}))",
-                (0..count)
-                    .map(|i| format!("x{i}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            );
-        } else {
-            assert!(matches!(c.check()?, TR::Sat));
-            let values: Vec<_> = (0..count)
-                .map(|i| c.shared_value(term(i + 1)).ok_or("missing shared witness"))
-                .collect::<Result<_, _>>()?;
-            for i in 0..count {
-                for j in 0..i {
-                    assert_ne!(values[i], values[j]);
-                }
-            }
-        }
-        if round == 0 {
-            if emit {
-                println!("(push 1)\n(assert (= x0 0))\n(assert (= x1 0))\n(check-sat)\n(pop 1)");
-            } else {
-                c.push();
-                for i in 1..=2 {
-                    c.arith_mut().assert_eq(
-                        &[(term(i), Rational64::from_integer(1))],
-                        Rational64::from_integer(0),
-                        term(5000 + i),
-                    );
-                }
-                assert!(matches!(c.check()?, TR::Unsat(_)));
-                c.pop();
-            }
-        }
-    }
-    Ok(())
-}
-
 fn arrays(count: usize, seed: usize, emit: bool) -> Result<(), Box<dyn Error>> {
     let mut s = ArraySolver::new();
     let order: Vec<_> = (0..count).map(|i| (i + seed) % count).collect();
@@ -337,7 +270,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     match args[1].as_str() {
         "fp16-32" | "fp32-16" | "fp64-32" => fp(&args[1], count, seed, emit)?,
         "sets" => sets(count, seed, emit)?,
-        "arrangements" if count >= 2 => arrangements(count, seed, emit)?,
         "arrays" if count >= 2 => arrays(count, seed, emit)?,
         _ => return Err("unknown family/dimension".into()),
     }

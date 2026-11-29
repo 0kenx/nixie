@@ -35,6 +35,7 @@ commit hashes, no counts of what a change deleted or added.
 | [0020](0020-member-builds-alone.md) | Every member builds alone, and the solver as a dependency is `std` + `nlsat` (amends 0009) | 2026-11-29 |
 | [0021](0021-default-members-and-inheritance.md) | A default member is the library stack and its two front doors; every member inherits the workspace's `rust-version` (amends 0009) | 2026-11-29 |
 | [0022](0022-dependencies-have-references.md) | A dependency has a reference, and a feature selects something (extends 0015) | 2026-11-29 |
+| [0023](0023-dead-modules-are-deleted.md) | A module no product reaches is deleted, with its tests; the specification lists no surface the binding does not export (amends 0006, 0014) | 2026-11-29 |
 
 ## Writing a record
 

@@ -2,7 +2,6 @@
 """Immutable whole-process instruction cells for the audited theory APIs."""
 import argparse
 import datetime
-from fractions import Fraction
 import hashlib
 import importlib.util
 import json
@@ -15,8 +14,7 @@ import time
 
 SUITE = 'audited-theories-z3'
 GRID = [(f, n) for f in ['fp16-32', 'fp32-16', 'fp64-32'] for n in [1, 4]] + [
-    (f, n) for f, sizes in [('sets', [4, 16, 32]), ('arrangements', [3, 5, 7]),
-                          ('arrays', [16, 64, 256])] for n in sizes]
+    (f, n) for f, sizes in [('sets', [4, 16, 32]), ('arrays', [16, 64, 256])] for n in sizes]
 
 
 def digest(data):
@@ -42,29 +40,6 @@ def expressions(text):
     return root
 
 
-def rational(expr):
-    stack = [(expr, False)]
-    values = []
-    while stack:
-        node, combine = stack.pop()
-        if isinstance(node, str):
-            values.append(Fraction(node))
-        elif combine:
-            if node[0] == '-' and len(node) == 2:
-                values[-1] = -values[-1]
-            elif node[0] == '/' and len(node) == 3:
-                denominator = values.pop()
-                numerator = values.pop()
-                values.append(numerator / denominator)
-            else:
-                raise ValueError('unsupported rational')
-        else:
-            stack.append((node, True))
-            stack.extend((child, False) for child in reversed(node[1:]))
-    if len(values) != 1:
-        raise ValueError('invalid rational')
-    return values[0]
-
 
 def verify(output, reference, family, count):
     if not reference:
@@ -74,19 +49,13 @@ def verify(output, reference, family, count):
     exprs = expressions(output)
     if len(exprs) != 5 or [exprs[i] for i in [0, 2, 3]] != ['sat', 'unsat', 'sat']:
         raise ValueError('Z3 did not return SAT/UNSAT/SAT and two witnesses')
-    expected = count if family.startswith('fp') or family == 'arrangements' else (
-        count + 1 if family == 'sets' else count - 1)
+    expected = count if family.startswith('fp') else (count + 1 if family == 'sets' else count - 1)
     for model in [exprs[1], exprs[4]]:
         if not isinstance(model, list) or len(model) != expected:
             raise ValueError('incomplete model')
         if any(not isinstance(pair, list) or len(pair) != 2 for pair in model):
             raise ValueError('invalid model entry')
-        if family == 'arrangements':
-            if [pair[0] for pair in model] != [f'x{i}' for i in range(count)]:
-                raise ValueError('wrong shared variables')
-            if len({rational(pair[1]) for pair in model}) != count:
-                raise ValueError('shared values are not distinct')
-        elif any(pair[1] != 'true' for pair in model):
+        if any(pair[1] != 'true' for pair in model):
             raise ValueError('witness predicate failed')
 
 

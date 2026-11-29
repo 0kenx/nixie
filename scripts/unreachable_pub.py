@@ -20,9 +20,17 @@ with their crate and file; `--crates` lists per-crate counts; the exit
 status is 0 unless `--fail-over N` is given and the count exceeds N (a
 ratchet: the number may go down freely, never up).
 
+A `pub mod` is the second line of the same report (ADR 0023): a module
+whose name no other crate's sources name is a module no product reaches,
+and the items inside it are counted on their own. The module count has its
+own ceiling (`--fail-over-mods N`), and a module behind a `pub(crate)` or
+`pub(super)` is not public API, so it is not counted. The method is a name
+scan: a `pub mod` inside a private module is listed with the rest, and the
+reader decides.
+
     python3 scripts/unreachable_pub.py               # the report
     python3 scripts/unreachable_pub.py --crates      # per-crate counts
-    python3 scripts/unreachable_pub.py --fail-over 600   # ratchet
+    python3 scripts/unreachable_pub.py --fail-over 600 --fail-over-mods 200   # ratchet
 """
 from __future__ import annotations
 
@@ -53,6 +61,7 @@ ITEM = re.compile(
     r"^\s*pub(?:\([^)]*\))?\s+(?:async\s+|unsafe\s+|const\s+)*(fn|struct|enum|trait|type|const|static)\s+([A-Za-z_][A-Za-z0-9_]*)",
     re.MULTILINE,
 )
+MODULE = re.compile(r"^\s*pub\s+mod\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
 MIN_LEN = 8
 # Words that are too generic to be a usable signal even when long.
 COMMON = {"iter_mut", "into_iter", "from_str", "to_string", "from_str_radix", "as_str", "default"}
@@ -66,6 +75,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--crates", action="store_true", help="print per-crate counts only")
     ap.add_argument("--fail-over", type=int, default=None, help="exit 1 when more than N items are unreachable")
+    ap.add_argument("--fail-over-mods", type=int, default=None, help="exit 1 when more than N public modules are unreachable")
     args = ap.parse_args()
 
     # Every identifier each consumer's sources name, as a set: one pass per
@@ -82,6 +92,7 @@ def main() -> int:
         consumer_idents[c.name] = idents
 
     report: list[tuple[str, str, str, str]] = []
+    modules: list[tuple[str, str, str, str]] = []
     for crate in LIBRARY:
         croot = ROOT / crate
         if not croot.exists():
@@ -89,11 +100,18 @@ def main() -> int:
         files = sources(croot / "src")
         outside = set().union(*(v for k, v in consumer_idents.items() if k != crate))
         for p in files:
-            for m in ITEM.finditer(p.read_text(encoding="utf-8", errors="replace")):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            for m in ITEM.finditer(text):
                 kind, name = m.group(1), m.group(2)
                 if len(name) < MIN_LEN or name in COMMON or name in outside:
                     continue
                 report.append((crate, str(p.relative_to(ROOT)), kind, name))
+            for m in MODULE.finditer(text):
+                name = m.group(1)
+                if len(name) < MIN_LEN or name in COMMON or name in outside:
+                    continue
+                modules.append((crate, str(p.relative_to(ROOT)), "mod", name))
+    report.extend(modules)
 
     if args.crates:
         for crate, n in sorted(collections.Counter(r[0] for r in report).items()):
@@ -101,9 +119,12 @@ def main() -> int:
         return 0
     for crate, path, kind, name in sorted(report):
         print(f"{crate:16} {kind:6} {name:40} {path}")
-    print(f"\n{len(report)} public items with a name of {MIN_LEN}+ characters that no other crate's sources name.", file=sys.stderr)
-    if args.fail_over is not None and len(report) > args.fail_over:
-        print(f"error: {len(report)} unreachable public items, above the ceiling of {args.fail_over}", file=sys.stderr)
+    print(f"\n{len(report) - len(modules)} public items with a name of {MIN_LEN}+ characters that no other crate's sources name, and {len(modules)} public modules no other crate names.", file=sys.stderr)
+    if args.fail_over is not None and len(report) - len(modules) > args.fail_over:
+        print(f"error: {len(report) - len(modules)} unreachable public items, above the ceiling of {args.fail_over}", file=sys.stderr)
+        return 1
+    if args.fail_over_mods is not None and len(modules) > args.fail_over_mods:
+        print(f"error: {len(modules)} public modules no other crate names, above the ceiling of {args.fail_over_mods}", file=sys.stderr)
         return 1
     return 0
 

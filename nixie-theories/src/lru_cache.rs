@@ -63,6 +63,7 @@ where
     }
 
     /// Get the current number of items
+    #[cfg(test)]
     #[must_use]
     pub fn len(&self) -> usize {
         self.map.len()
@@ -76,16 +77,10 @@ where
     }
 
     /// Get cache statistics
+    #[cfg(test)]
     #[must_use]
     pub fn stats(&self) -> (usize, usize, usize) {
         (self.hits, self.misses, self.evictions)
-    }
-
-    /// Reset statistics
-    pub fn reset_stats(&mut self) {
-        self.hits = 0;
-        self.misses = 0;
-        self.evictions = 0;
     }
 
     /// Get a value from the cache (also updates LRU order and hit/miss stats)
@@ -151,13 +146,6 @@ where
         true
     }
 
-    /// Check if a key exists in the cache
-    #[cfg(test)]
-    #[must_use]
-    pub fn contains_key(&self, key: &K) -> bool {
-        self.map.contains_key(key)
-    }
-
     /// Remove a key from the cache
     pub fn remove(&mut self, key: &K) -> Option<V> {
         if let Some(idx) = self.map.remove(key) {
@@ -197,13 +185,6 @@ where
         self.free_list.clear();
         self.head = None;
         self.tail = None;
-    }
-
-    /// Iterate over all key-value pairs (in arbitrary order)
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.map
-            .iter()
-            .map(move |(k, &idx)| (k, &self.nodes[idx].value))
     }
 
     /// Retain only elements that satisfy the predicate
@@ -264,15 +245,6 @@ where
             let key = self.nodes[tail_idx].key.clone();
             self.remove(&key);
             self.evictions += 1;
-        }
-    }
-
-    /// Truncate the cache to at most `n` entries by evicting LRU entries first.
-    ///
-    /// Used to restore a saved cache size during backtracking.
-    pub fn truncate_to(&mut self, n: usize) {
-        while self.len() > n {
-            self.evict_lru();
         }
     }
 }

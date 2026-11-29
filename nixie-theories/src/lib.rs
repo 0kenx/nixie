@@ -15,30 +15,18 @@
 //! - **Special Relations** for partial/total orders, transitive closure
 //! - **Finite Graphs** for reified directed reachability and acyclicity over
 //!   fixed vertex universes (explained user-propagator integration)
-//! - Nelson-Oppen theory combination
 //!
 //! # Architecture
 //!
-//! Each theory solver implements the [`Theory`] trait which provides:
-//! - `assert_literal`: Process a new assignment
-//! - `propagate`: Perform theory propagation
-//! - `check`: Check consistency and produce conflicts
-//! - `explain`: Generate explanations for propagated literals
-//! - `backtrack`: Handle backtracking
+//! Each theory solver implements the [`Theory`] trait: `can_handle` says
+//! which terms the theory decides, `assert_true`/`assert_false` hand it the
+//! atoms the search has assigned, `check` answers `Sat`, `Unsat` with the
+//! refuting terms, `Propagate` with explained literals, or `Unknown`, and
+//! `push`, `pop` and `reset` keep its state scope-consistent. The theories
+//! are combined by the orchestrator (`nixie_solver::TheoryManager`); this
+//! crate holds no combination procedure of its own.
 //!
 //! # Examples
-//!
-//! ## Theory Combination
-//!
-//! ```ignore
-//! use nixie_theories::{TheoryCombiner, CombinationConfig};
-//! use nixie_theories::euf::EufSolver;
-//! use nixie_theories::arithmetic::LraSolver;
-//!
-//! // Create a combiner with EUF and LRA
-//! let config = CombinationConfig::default();
-//! let combiner = TheoryCombiner::new(config);
-//! ```
 //!
 //! ## User Propagator
 //!
@@ -99,7 +87,6 @@ pub mod array_eager_expand;
 pub mod bag;
 pub mod bv;
 pub mod character;
-pub mod combination;
 pub mod config;
 pub mod cp;
 pub mod datatype;
@@ -154,7 +141,6 @@ pub mod nlsat;
 pub mod sls;
 
 // ======== Always-available exports ========
-pub use combination::{Purifier, SharedVar, TheoryCombiner};
 pub use config::{
     BranchingHeuristic, BvConfig, CombinationConfig, CombinationMode, LiaConfig, SimplexConfig,
     TheoryConfig,

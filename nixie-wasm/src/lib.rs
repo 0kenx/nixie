@@ -10,9 +10,6 @@ mod pool;
 mod string_utils;
 
 pub mod js_api;
-pub mod lazy_loader;
-pub mod module_registry;
-pub mod optimize;
 
 use nixie_solver::Context;
 use std::fmt;

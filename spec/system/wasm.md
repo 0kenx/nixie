@@ -55,7 +55,10 @@ the crate's version.
 | optimization | the `optimize` module: `minimize`, `maximize`, `assert_soft`, `optimize` with the result of [`optimization.md`](optimization.md) §2 |
 | builders | `mk_and`, `mk_or`, `mk_not`, `mk_eq`, `mk_ite`, `mk_add`, `mk_sub`, `mk_mul`, `mk_div`, `mk_mod`, `mk_lt`…`mk_ge`, `mk_xor`, `mk_implies`, `mk_distinct`, `mk_app`, `mk_neg`, `mk_bvadd`, `mk_bvsub`, `mk_bvmul`, `mk_bvand`, `mk_bvor`, `mk_bvxor`, `mk_bvnot`, `mk_bvneg` – term builders that keep the user out of SMT-LIB string syntax |
 | resources | `with_timeout`, `with_priority`, `set_timeout_global`/`clear_timeout_global`, the cancellation API (`attach_cancellation_buffer`, `cancel`, `is_cancelled`, cooperative cancellation), the string and shared-memory pools (`clear_pool`, `pool_stats`, `gc`), memory diagnostics (`memory_usage`, `enable_leak_detection`, `detect_leaks`) |
-| modules | `module_registry`, `lazy_loader`: lazy loading of optional solver modules with capability queries (`has_capability`, `modules_with_capability`) |
+
+The table is what `#[wasm_bindgen]` exports and nothing else: a Rust-only
+module of the crate is not part of the surface (ADR
+[0023](../ADRs/0023-dead-modules-are-deleted.md)).
 
 ## 4. Obligations
 

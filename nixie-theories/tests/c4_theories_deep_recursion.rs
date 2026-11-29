@@ -17,7 +17,6 @@
 #![cfg(feature = "nlsat")]
 
 use nixie_core::ast::{TermId, TermManager};
-use nixie_theories::combination::TheoryCombiner;
 use nixie_theories::euf::ProofStep;
 use nixie_theories::euf::{EMatchEngine, Pattern, QuantifiedFormula, Trigger, VarId};
 use nixie_theories::nlsat::{TermPolyTranslator, term_is_nonlinear};
@@ -180,34 +179,6 @@ fn deep_arith_term_translation_returns() {
         translator.translate(term).is_some()
     });
     assert!(translated, "a deep `+` chain is a polynomial");
-}
-
-// ========  ========
-// combination – union-find `find` in extract_assignments
-// ========  ========
-
-#[test]
-fn long_union_find_chain_returns() {
-    // Descending-id equalities are exactly the order that builds a linear
-    // parent chain, because `union` links by the smaller raw id and never by
-    // rank.
-    const LINKS: u32 = 25_000;
-    let (len, all_same) = on_worker_stack(|| {
-        let model: Vec<(TermId, TermId)> = (1..=LINKS)
-            .rev()
-            .map(|i| (TermId::new(i), TermId::new(i - 1)))
-            .collect();
-        let combiner = TheoryCombiner::new();
-        let assignments = combiner.extract_assignments(&model);
-        let root = TermId::new(0);
-        let all_same = assignments.values().all(|&r| r == root);
-        (assignments.len(), all_same)
-    });
-    assert_eq!(len as u32, LINKS + 1);
-    assert!(
-        all_same,
-        "every term in one transitive chain must map to the same representative"
-    );
 }
 
 // ========  ========

@@ -3,7 +3,6 @@
 use nixie_core::ast::TermId;
 use nixie_theories::Theory;
 use nixie_theories::array::ArraySolver;
-use nixie_theories::combination::{CombinationMode, TheoryCombiner};
 use nixie_theories::fp::{FpFormat, FpRoundingMode, FpSolver, FpValue};
 use nixie_theories::set::{CardConstraintKind, SetConstraint, SetExpr, SetSolver, SetSort};
 use nixie_theories::utvpi::{
@@ -25,49 +24,6 @@ fn ut(integer: bool, spfa: bool) -> UtvpiSolver {
             ..Default::default()
         },
     )
-}
-
-#[test]
-fn f1_candidate_conflicts_are_scoped_and_not_global_refutations() {
-    for mode in [CombinationMode::Polite, CombinationMode::ModelBased] {
-        let mut c = TheoryCombiner::with_mode(mode);
-        // Term IDs deliberately differ from EUF node IDs.
-        for term in [t(100), t(200)] {
-            c.add_shared_var(term);
-            c.arith_mut().intern(term);
-        }
-        let a = c.euf_mut().intern(t(100));
-        let b = c.euf_mut().intern(t(200));
-        c.euf_mut().assert_diseq(a, b, t(300));
-        assert!(matches!(c.check(), Ok(TheoryResult::Sat)));
-        assert!(!c.euf().are_equal_immutable(a, b));
-        assert!(c.get_model().is_empty());
-        // The rejected x=y candidate must not poison a later valid model.
-        c.arith_mut().assert_eq(&[(t(100), r(1))], r(0), t(301));
-        c.arith_mut().assert_eq(&[(t(200), r(1))], r(1), t(302));
-        assert!(matches!(c.check(), Ok(TheoryResult::Sat)));
-        assert!(!c.euf().are_equal_immutable(a, b));
-    }
-}
-
-#[test]
-fn f2_check_both_sides_of_the_shared_arrangement() {
-    for mode in [CombinationMode::Polite, CombinationMode::ModelBased] {
-        let mut c = TheoryCombiner::with_mode(mode);
-        for v in [t(7), t(9)] {
-            c.add_shared_var(v);
-            c.arith_mut()
-                .assert_eq(&[(v, r(1))], r(0), t(100 + v.raw()));
-        }
-        let a = c.euf_mut().intern(t(7));
-        let b = c.euf_mut().intern(t(9));
-        c.euf_mut().assert_diseq(a, b, t(10));
-        assert!(matches!(
-            c.check(),
-            Ok(TheoryResult::Unknown | TheoryResult::Unsat(_))
-        ));
-        assert!(c.get_model().is_empty());
-    }
 }
 
 #[test]
@@ -518,23 +474,6 @@ fn utvpi_both_engines_match_exhaustive_integer_oracle_and_validate_every_model()
             }
         }
     }
-}
-
-#[test]
-fn arrangement_completeness_checks_transitivity_and_consistency() {
-    use nixie_theories::combination::EqualityArrangement;
-    let mut a = EqualityArrangement::new();
-    assert!(a.is_complete(&[]));
-    a.add_equality(t(1), t(2));
-    a.add_equality(t(2), t(3));
-    assert!(a.is_complete(&[t(1), t(2), t(3)]));
-    a.add_disequality(t(1), t(3));
-    assert!(!a.is_complete(&[t(1), t(2), t(3)]));
-    let mut a = EqualityArrangement::new();
-    for _ in 0..3 {
-        a.add_equality(t(1), t(2));
-    }
-    assert!(!a.is_complete(&[t(1), t(2), t(3)]));
 }
 
 #[test]
