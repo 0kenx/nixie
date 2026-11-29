@@ -28,6 +28,7 @@ STRUCTS = {
     "nixie_sat::Solver": ROOT / "nixie-sat/src/solver/mod.rs",
     "nixie_solver::Solver": ROOT / "nixie-solver/src/solver/mod.rs",
 }
+COMPONENT_CEILING = 40
 FIELD = re.compile(r"^\s*(pub(?:\([^)]*\))?\s+)?([a-z_][a-z0-9_]*)\s*:\s*[^,=]+,\s*$", re.M)
 
 
@@ -77,6 +78,17 @@ def main() -> int:
         print(f"{name:20} fields {len(fields):4} (ceiling {ceiling}), pub(super)/pub(crate) {n_super:4} (ceiling {super_ceiling}), private {n_private:3}, referenced from one file {single:3}{flag}")
         for f, n in sorted(per_file.items(), key=lambda kv: -kv[1])[:8]:
             print(f"{'':20}   {n:3} in {f}")
+    # ADR 0030: each `Solver`'s components live in its `solver::state`, and
+    # none may exceed the ceiling of ADR 0029 rule 3.
+    for state in (ROOT / "nixie-sat/src/solver/state.rs", ROOT / "nixie-solver/src/solver/state.rs"):
+        if not state.exists():
+            continue
+        text = state.read_text(encoding="utf-8")
+        for m in re.finditer(r"^pub\(crate\) struct (\w+) \{(.*?)^\}", text, re.M | re.S):
+            n = len(re.findall(r"^    pub\([a-z]+\) [a-z_][a-z0-9_]*\s*:", m.group(2), re.M))
+            over = n > COMPONENT_CEILING
+            failed |= over
+            print(f"{'':20}   component {state.parent.parent.parent.name}::{m.group(1):16} {n:3} fields{'  <-- above the ceiling of ' + str(COMPONENT_CEILING) if over else ''}")
     if failed:
         print("error: a `Solver` struct grew – a field joins the component that owns it (an `EliminationState`-like struct with one file's fields), never the flat struct (spec/system/sat-core.md §6, ADR 0029)", file=sys.stderr)
         return 1

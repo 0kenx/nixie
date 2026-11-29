@@ -38,6 +38,16 @@ explained user propagator and its clients are in
    treat an atom it does not understand as an unconstrained Boolean.
 7. **Purity.** `#![forbid(unsafe_code)]`; no stream; the environment only
    through the snapshot.
+8. **A theory's ground passes are the theory's.** A pass over the whole
+   asserted goal – a definite-conflict scan before the search, a
+   concrete-model finder instead of it – is a method of
+   `nixie_theories::goal::Goal` (or a view naming what else it reads) in
+   the theory's directory (`array::ground_check`, `bv::ground_check`,
+   `datatype::ground_check`, `fp::{ground_check, model_finder}`,
+   `string::ground_check`). It answers `true` only for a refutation (a
+   scan) or a verified model (a finder), reads no orchestrator state the
+   view does not name, and leaves none behind (ADR
+   [0030](../ADRs/0030-theory-passes-live-with-their-theory.md)).
 
 ## 2. EUF
 

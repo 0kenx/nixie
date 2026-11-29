@@ -133,10 +133,16 @@ contract, certified mode's gate and optimization over SMT formulas.
    `Unknown` from a registered theory makes the answer `unknown`.
 4. **A theory that needs a new sort, new term kinds, axioms and model
    construction** follows the pattern of the built-in ones: sort and term
-   kinds in `nixie-core`, the solver behind `impl Theory` in
-   `nixie-theories`, and its encoding and final-check pass in
-   `nixie-solver`. The passes SHALL be reachable through the registry as
-   the built-ins are.
+   kinds in `nixie-core`; the solver behind `impl Theory`, and every pass
+   that reads the goal and nothing else (its definite-conflict scan, a
+   concrete-model finder), in `nixie-theories` under the theory, written
+   against `nixie_theories::goal::Goal` or a view that names what else it
+   reads; its encoding and the passes that write the orchestrator's state
+   (lemmas, atoms, the model) in `nixie-solver`. The orchestrator builds
+   the views in one file, `solver::goal_view`, so a theory pass's reach
+   into it is what that file names (ADR
+   [0030](../ADRs/0030-theory-passes-live-with-their-theory.md)). The
+   passes SHALL be reachable through the registry as the built-ins are.
 5. **Resynchronization is a soundness backstop.** Where an incremental
    theory may have lost a fact (a rebuilt congruence closure, a replayed
    assignment trail), the manager MAY reset and replay the surviving

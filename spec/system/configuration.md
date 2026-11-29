@@ -40,6 +40,14 @@ user's** – experiment switches and diagnostics.
    settings and no environment change, and a library's own constructions
    (a portfolio member, a proof's probe) take the typed default (ADR
    [0028](../ADRs/0028-the-typed-configuration-is-the-interface.md)).
+6. **The SAT core's configuration reads no environment either.** Its
+   experiment overrides (`NIXIE_CHRONO_REUSE`, `NIXIE_CHRONO_REUSE_AFTER`,
+   `NIXIE_CHRONO_ALWAYS`, `NIXIE_SAT_CACHING`, `NIXIE_WARMUP`) are
+   `nixie_sat::SatEnvOverrides`, read by its `from_env` and applied by the
+   front end that builds the user's run: the CLI's DIMACS paths through
+   `nixie_sat::SolverConfig::with_env_overrides`, the SMT path through the
+   orchestrator's `SolverConfig::from_env()` and its `sat_overrides` field
+   (ADR [0030](../ADRs/0030-theory-passes-live-with-their-theory.md)).
 
 ## 2. Presets
 

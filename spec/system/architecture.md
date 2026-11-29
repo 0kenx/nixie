@@ -40,7 +40,7 @@ dependency and contains no code of its own beyond the `easy` module.
 | Term language | `nixie-core` | sorts, hash-consed terms and their interner, the SMT-LIB lexer/parser/printer, the rewrite engine, the tactic framework, e-matching, model values and evaluation, arithmetic quantifier elimination; the re-export of `nixie-base` | a SAT solver, a theory solver, any search |
 | SAT | `nixie-sat` | the CDCL core, its preprocessing and in-processing, DIMACS reading and writing, proof tracers, the parallel drivers that run independent cores | terms beyond what its tactics' goals carry, any theory |
 | Nonlinear | `nixie-nlsat` | cell decomposition for nonlinear real arithmetic, the integer branch-and-bound over it | the linear theories, combination |
-| Theories | `nixie-theories` | one solver per theory (EUF, arithmetic, bit-vectors, arrays, strings, floating point, datatypes, sets, bags, sequences, finite fields, transcendentals), the `Theory` trait they implement, the explained user propagator and its clients (CP globals, graphs, FSMs) | the SAT core, the search loop, model construction for the whole goal |
+| Theories | `nixie-theories` | one solver per theory (EUF, arithmetic, bit-vectors, arrays, strings, floating point, datatypes, sets, bags, sequences, finite fields, transcendentals), the `Theory` trait they implement, each theory's ground passes over the asserted goal (its definite-conflict scan, its concrete-model finder) against the `goal` views, the explained user propagator and its clients (CP globals, graphs, FSMs) | the SAT core, the search loop, model construction for the whole goal |
 | Proofs | `nixie-proof` | proof formats, proof recording, checking, interpolation | the search that produces the proof |
 | Orchestrator | `nixie-solver` | the CDCL(T) loop: Boolean abstraction, theory combination, the final-check passes, quantifier instantiation, model construction and validation, unsat cores, optimization over SMT formulas, the SMT-LIB `Context`, the logic contract, certified mode | a theory's internal algorithm, a SAT heuristic, any stream |
 | MaxSAT | `nixie-opt` | MaxSAT over CNF and WCNF: the solvers, encodings, preprocessing | SMT formulas, OMT |
@@ -162,7 +162,10 @@ A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only,
 4. **One orchestrator.** `nixie-solver` is the only crate that drives the
    SAT core and the theories together. A theory reaches it only through
    `nixie_theories::Theory` and the registry behind
-   `Solver::register_theory` (ADR [0006](../ADRs/0006-theory-seam.md)).
+   `Solver::register_theory` (ADR [0006](../ADRs/0006-theory-seam.md)),
+   and a theory's pass over the goal reaches it only through the views
+   `solver::goal_view` hands out (ADR
+   [0030](../ADRs/0030-theory-passes-live-with-their-theory.md)).
 5. **One optimization stack per kind of input.** MaxSAT (CNF, WCNF) is
    `nixie-opt`, which depends on `nixie-sat` and `nixie-core` and not on
    `nixie-solver`; optimization over SMT formulas is

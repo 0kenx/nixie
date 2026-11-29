@@ -42,6 +42,7 @@ commit hashes, no counts of what a change deleted or added.
 | [0027](0027-the-model-pipeline-is-named-once.md) | The model pipeline is named once, and a stage has one module (extends 0006) | 2026-11-29 |
 | [0028](0028-the-typed-configuration-is-the-interface.md) | A construction from a typed configuration reads no environment; the reads below it only shrink (amends 0007) | 2026-11-29 |
 | [0029](0029-solver-fields-are-components.md) | A `Solver`'s fields are its components'; the count is a ratchet (supersedes in part 0012) | 2026-11-29 |
+| [0030](0030-theory-passes-live-with-their-theory.md) | A theory's ground passes live with the theory; a `Solver`'s state is components by concern (extends 0006, 0029; amends 0028) | 2026-11-29 |
 
 ## Writing a record
 
