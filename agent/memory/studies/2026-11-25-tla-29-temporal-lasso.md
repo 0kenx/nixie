@@ -215,3 +215,16 @@ functions (step 6) – later, Nixie-only.
 * **The 26 `--temporal` cells**: 5 Agree-Ok, 2 Agree-Violation, 8
   Agree-Violation-Stuttering, 11 OracleDefect-Stuttering, 0 MISMATCH
   (`bench/tla_apalache_parity/METHODOLOGY.md`).
+
+## 2026-11-29: step 6 landed as `--prove=ranking`
+
+The `nixie-spacer` route the plan named is built: the progress rule for
+`[](p => <> q)` under a `WF`/`SF` clause, each condition a safety property
+that `nixie-spacer` proves by PDR, the ranking function searched over a
+linear family – for a model whose state space need not be finite. Detail,
+the two wrong answers it found in the engine, and what it does not reach:
+[`2026-11-29-tla-29-ranking-functions.md`](2026-11-29-tla-29-ranking-functions.md).
+The plan's six steps are all landed; what the issue still lists as open is
+the measurement of its 26 cells under `--no-stutter`'s two `Inconclusive`
+solver-performance cells (an open perf issue, not the encoding).
+

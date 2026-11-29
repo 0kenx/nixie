@@ -25,6 +25,16 @@ nixie-tla-syntax = { workspace = true }
 nixie-core = { workspace = true, features = ["std"] }
 nixie-time = { workspace = true, features = ["std"] }
 nixie-solver = { workspace = true, features = ["std"] }
+# The ranking-function proof of a liveness property (`Bmc::prove_progress`)
+# hands each condition of the progress rule to the PDR engine as a Horn
+# clause system: the inductive invariant each condition needs is found, not
+# written. Pure Rust, already a member of the solver group; nothing else in
+# this crate reaches it.
+nixie-spacer = { workspace = true }
+# The one-point rule on an action's successor (`progress::enabled_of`) is a
+# `TermManager::substitute`, whose mapping is this hash map: the type the
+# term manager's substitution API takes, and nothing more.
+rustc-hash = { workspace = true }
 thiserror = { workspace = true, default-features = true }
 # `TermManager::mk_int` takes `impl Into<BigInt>`; a wide TLA+ literal must
 # reach it without passing through `i64`.

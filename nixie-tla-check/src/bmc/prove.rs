@@ -91,7 +91,7 @@ type Constants = HashMap<String, Value>;
 
 /// Why the proof stopped short of a verdict, or a set-up error to report as
 /// the check's own failure.
-enum Stop {
+pub(super) enum Stop {
     /// The caller's `Unknown`, with the reason.
     Unknown(String),
     /// A formula has no encoding.
@@ -1202,20 +1202,19 @@ fn reachable(graph: &Graph, prod: &Product) -> HashMap<(usize, u32), Option<(usi
                 if step.root {
                     continue;
                 }
-                let key = (s, step.prev);
-                if !seen.contains_key(&key) {
-                    seen.insert(key, None);
-                    queue.push_back(key);
+                if let std::collections::hash_map::Entry::Vacant(entry) = seen.entry((s, step.prev))
+                {
+                    entry.insert(None);
+                    queue.push_back((s, step.prev));
                 }
             }
         }
     }
     while let Some((s, bits)) = queue.pop_front() {
         for &(t, next) in &prod.succ[s * nb as usize + bits as usize] {
-            let key = (t, next);
-            if !seen.contains_key(&key) {
-                seen.insert(key, Some((s, bits)));
-                queue.push_back(key);
+            if let std::collections::hash_map::Entry::Vacant(entry) = seen.entry((t, next)) {
+                entry.insert(Some((s, bits)));
+                queue.push_back((t, next));
             }
         }
     }
@@ -1385,7 +1384,7 @@ fn search(
                 // The component's edges, valid at `bits`, both ends inside.
                 let inside: Vec<usize> = comp
                     .iter()
-                    .flat_map(|&s| graph.out[s].iter().map(move |&e| e))
+                    .flat_map(|&s| graph.out[s].iter().copied())
                     .filter(|&e| {
                         let (_, t) = graph.edges[e];
                         in_comp[t] && prod.fwd[e][bits as usize].prev == bits

@@ -439,6 +439,13 @@ fn main() {
                 checked += 1;
                 proved += 1;
             }
+            Ok(Outcome::ProvedByRanking { function, .. }) => {
+                if list {
+                    println!("{path}\tproved-by-ranking\t{function}");
+                }
+                checked += 1;
+                proved += 1;
+            }
             // A specification that prepared and then failed to *encode* is
             // as blocked as one that never prepared, and must appear in the
             // per-spec list too – it went missing there at first, which is

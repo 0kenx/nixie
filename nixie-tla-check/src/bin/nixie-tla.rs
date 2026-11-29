@@ -131,9 +131,23 @@ struct Args {
     /// fair violating lasso or prove that none exists. `--length` is not
     /// used; a state space past `--max-states`, an undecided query or a
     /// value that cannot be pinned is `Unknown`, never a proof.
-    prove: bool,
+    /// `--prove=ranking` (issue #29, step 6) proves by a ranking function
+    /// instead, for a model whose state space need not be finite: a
+    /// `p ~> q` property under a WF/SF clause, each condition of the
+    /// progress rule proved by `nixie-spacer`; no counterexample is
+    /// searched for.
+    prove: Option<Prove>,
     /// `--max-states=N`: the proof's budget, in reachable states.
     max_states: usize,
+}
+
+/// How `--prove` answers the unbounded question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Prove {
+    /// Exhaust the reachable states (issue #48).
+    States,
+    /// A ranking function and the progress rule (issue #29, step 6).
+    Ranking,
 }
 
 const USAGE: &str = "\
@@ -167,6 +181,10 @@ OPTIONS:
     --prove             with a temporal property: the unbounded question – exhaust the
                         reachable states and prove no fair lasso violates it, or
                         exhibit one (a finite-state model; --length is not used)
+    --prove=ranking     ... or prove it by a ranking function instead: `p ~> q` under a
+                        WF/SF clause, each condition of the progress rule proved by
+                        nixie-spacer (the state space need not be finite; no
+                        counterexample is searched for)
     --max-states=N      the proof's budget in reachable states   [default: 10000]
                         (exceeded = Unknown, never a proof)
     --paranoid          probe every frame's containment obligation; refuse on
@@ -265,7 +283,7 @@ fn parse_args() -> Result<Args, String> {
         max_conflicts: None,
         paranoid: false,
         no_stutter: false,
-        prove: false,
+        prove: None,
         max_states: 10_000,
     };
     let mut spec: Option<PathBuf> = None;
@@ -323,7 +341,18 @@ fn parse_args() -> Result<Args, String> {
                 "deadlock" => a.deadlock = true,
                 "paranoid" => a.paranoid = true,
                 "no-stutter" => a.no_stutter = true,
-                "prove" => a.prove = true,
+                "prove" => {
+                    a.prove = Some(match value {
+                        None | Some("states") => Prove::States,
+                        Some("ranking") => Prove::Ranking,
+                        Some(other) => {
+                            return Err(format!(
+                                "`--prove` takes `states` (the default) or `ranking`, not \
+                                 `{other}`"
+                            ));
+                        }
+                    });
+                }
                 "max-states" => {
                     a.max_states = need(value)?
                         .parse()
@@ -957,14 +986,14 @@ fn run(args: &Args) -> u8 {
     // question is a liveness one. Without a property there is nothing to
     // prove, and silently running the bounded check instead would answer a
     // different question.
-    if args.prove && properties.is_empty() {
+    if args.prove.is_some() && properties.is_empty() {
         eprintln!(
             "error: --prove is for a temporal property: name one with --temporal (or PROPERTY \
              in the --config file); the unbounded question is whether any behaviour violates it"
         );
         return EXIT_SYSTEM;
     }
-    if args.prove && args.max_errors > 1 {
+    if args.prove.is_some() && args.max_errors > 1 {
         eprintln!("note: --prove reports one counterexample; --max-error > 1 is not applicable");
     }
     if args.no_stutter && !properties.is_empty() {
@@ -1117,7 +1146,7 @@ fn run(args: &Args) -> u8 {
     let mut deadlock: Option<u32> = None;
     // The property passes proved for every behaviour (issue #48), with the
     // states each exhausted: the run's outcome line says so.
-    let mut proved: Vec<(String, usize)> = Vec::new();
+    let mut proved: Vec<(String, Proof)> = Vec::new();
     for (i, pass) in passes.iter().enumerate() {
         if ctx.multi {
             println!("checking {}", pass.what(ctx.roles.inv));
@@ -1128,7 +1157,7 @@ fn run(args: &Args) -> u8 {
                 break;
             }
             Ok(PassEnd::Unknown(why)) => undecided.push(why),
-            Ok(PassEnd::Proved { prop, states }) => proved.push((prop, states)),
+            Ok(PassEnd::Proved { prop, proof }) => proved.push((prop, proof)),
             Ok(PassEnd::Found | PassEnd::Clean | PassEnd::TooShort) => {}
             Err(code) => return code,
         }
@@ -1157,18 +1186,29 @@ fn run(args: &Args) -> u8 {
             println!("EXITCODE: ERROR (255)");
             return EXIT_SYSTEM;
         }
-        if ctx.args.prove && proved.len() == properties.len() && !proved.is_empty() {
-            // A proof (issue #48): an unbounded result, in its own words.
-            let total: usize = proved.iter().map(|(_, n)| n).sum();
+        if ctx.args.prove.is_some() && proved.len() == properties.len() && !proved.is_empty() {
+            // A proof (issues #48, #29): an unbounded result, in its own words.
+            let names = proved
+                .iter()
+                .map(|(p, _)| format!("`{p}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let how: Vec<String> = proved
+                .iter()
+                .map(|(_, proof)| match proof {
+                    Proof::States(n) => {
+                        format!("{n} reachable state(s) exhausted, no fair lasso violates it")
+                    }
+                    Proof::Ranking { function, fairness } => format!(
+                        "by the ranking function `{function}` under {fairness}, each \
+                         condition of the progress rule proved by nixie-spacer"
+                    ),
+                })
+                .collect();
             println!(
-                "The outcome is: NoError (PROVED: {} holds of every behaviour of the \
-                 specification; {} reachable state(s) exhausted, no fair lasso violates it)",
-                proved
-                    .iter()
-                    .map(|(p, _)| format!("`{p}`"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                total
+                "The outcome is: NoError (PROVED: {names} holds of every behaviour of the \
+                 specification; {})",
+                how.join("; ")
             );
         } else if matches!(passes[..], [Pass::Property(_)]) {
             // Apalache's exit code for a passing temporal check is OK too;
@@ -1242,14 +1282,24 @@ enum PassEnd {
     Deadlock(u32),
     /// The search could not decide.
     Unknown(String),
-    /// The property was proved for every behaviour (issue #48): the
-    /// reachable states exhausted, no fair lasso violating it.
+    /// The property was proved for every behaviour (issues #48, #29): the
+    /// reachable states exhausted, no fair lasso violating it; or a ranking
+    /// function found, each condition of the progress rule proved.
     Proved {
         /// The property, by name.
         prop: String,
-        /// How many states the proof exhausted.
-        states: usize,
+        /// How.
+        proof: Proof,
     },
+}
+
+/// How a property was proved for every behaviour.
+#[derive(Debug, Clone)]
+enum Proof {
+    /// The reachable states exhausted (issue #48).
+    States(usize),
+    /// A ranking function under a fairness assumption (issue #29, step 6).
+    Ranking { function: String, fairness: String },
 }
 
 /// Everything a pass needs that is the same for every pass.
@@ -1310,8 +1360,8 @@ fn run_pass(
     // violating lasso is reported like a bounded counterexample (and
     // replayed like one); a proof has its own line; anything less is
     // `Unknown`.
-    let proving = ctx.args.prove && temporal.is_some();
-    let mut proved_here: Option<(String, usize)> = None;
+    let proving = ctx.args.prove.is_some() && temporal.is_some();
+    let mut proved_here: Option<(String, Proof)> = None;
     if proving && ctx.args.length != 10 {
         eprintln!(
             "note: --length={} is not used by --prove: the proof exhausts the state space",
@@ -1320,7 +1370,10 @@ fn run_pass(
     }
     while *found < ctx.args.max_errors {
         let outcome = match if proving {
-            bmc.prove(ctx.args.max_states, tm)
+            match ctx.args.prove {
+                Some(Prove::Ranking) => bmc.prove_progress(tm),
+                _ => bmc.prove(ctx.args.max_states, tm),
+            }
         } else {
             bmc.check(ctx.args.length, tm)
         } {
@@ -1338,7 +1391,20 @@ fn run_pass(
                      {states} reachable state(s) enumerated, and no fair lasso among them \
                      violates it (an unbounded result, resting on a finite state space)"
                 );
-                proved_here = Some((t.to_string(), states));
+                proved_here = Some((t.to_string(), Proof::States(states)));
+                break;
+            }
+            Outcome::ProvedByRanking { function, fairness } => {
+                let t = temporal.unwrap_or("the property");
+                println!(
+                    "{indent}proved: `{t}` holds of every behaviour of the specification under \
+                     {fairness}: the ranking function `{function}` descends on every step of \
+                     the fairness action and never rises, and the action is enabled wherever \
+                     the property is pending (an unbounded result; each condition of the \
+                     progress rule was proved by nixie-spacer, and no counterexample was \
+                     searched for)"
+                );
+                proved_here = Some((t.to_string(), Proof::Ranking { function, fairness }));
                 break;
             }
             Outcome::NoViolationWithin(k) => {
@@ -1474,8 +1540,8 @@ fn run_pass(
     if let Some(why) = undecided {
         return Ok(PassEnd::Unknown(why));
     }
-    if let Some((prop, states)) = proved_here {
-        return Ok(PassEnd::Proved { prop, states });
+    if let Some((prop, proof)) = proved_here {
+        return Ok(PassEnd::Proved { prop, proof });
     }
     Ok(if *found > before {
         PassEnd::Found

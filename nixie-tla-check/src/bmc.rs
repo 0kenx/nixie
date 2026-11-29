@@ -115,6 +115,20 @@ pub enum Outcome {
         /// How many reachable states the proof exhausted.
         states: usize,
     },
+    /// The property holds of **every** behaviour of the specification – an
+    /// unbounded result (issue #29, step 6), established by
+    /// [`Bmc::prove_progress`] through a ranking function: each condition
+    /// of the progress rule for `[](p => <> q)` under the stated fairness
+    /// was proved by `nixie-spacer`, for the linear function named. No
+    /// state space is enumerated, so the model's need not be finite; what
+    /// the proof rests on is the fairness assumption named and every
+    /// `Safe` the engine answered.
+    ProvedByRanking {
+        /// The ranking function, as the reader sees it.
+        function: String,
+        /// The fairness assumption(s) the proof used.
+        fairness: String,
+    },
     /// The search could not be completed.
     ///
     /// Carries what stopped it. Never reported as either of the above: an
@@ -3762,6 +3776,7 @@ fn disjuncts_of(next: &KeraRef) -> Vec<KeraRef> {
     out
 }
 
+mod progress;
 mod prove;
 
 #[cfg(test)]

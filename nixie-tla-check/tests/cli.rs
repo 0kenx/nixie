@@ -2065,6 +2065,96 @@ fn a_violating_lasso_the_proof_finds_is_exit_12() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `--prove=ranking` (issue #29, step 6): a model whose state space is
+/// **not** finite – `N` is any natural – proved by a ranking function
+/// under its fairness. Exit 0 with its own outcome line, naming the
+/// function and the fairness it rests on; the explicit proof ends at its
+/// budget on this model, and never says `PROVED`.
+const RANK_COUNTER: &str = r"
+---- MODULE Counter ----
+EXTENDS Naturals
+CONSTANT N
+ASSUME N >= 0
+VARIABLE x
+Init == x = 0
+Next == x < N /\ x' = x + 1
+Spec == Init /\ [][Next]_x /\ WF_x(Next)
+Reaches == [](x < N => <> (x = N))
+====
+";
+
+#[test]
+fn a_ranking_function_proof_is_exit_0_and_names_the_function() {
+    let dir = scratch("prove-ranking");
+    let spec = write_spec(&dir, "Counter", RANK_COUNTER);
+    std::fs::write(dir.join("Counter.cfg"), "SPECIFICATION Spec\n").expect("cfg");
+    let r = run(&[
+        "check",
+        &format!("--config={}", dir.join("Counter.cfg").display()),
+        "--temporal=Reaches",
+        "--prove=ranking",
+        "--no-deadlock",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out.contains(
+            "proved: `Reaches` holds of every behaviour of the specification under WF_x(Next): \
+             the ranking function `N - x`"
+        ),
+        "{}",
+        r.out
+    );
+    assert!(
+        r.out.contains(
+            "The outcome is: NoError (PROVED: `Reaches` holds of every behaviour of the \
+             specification; by the ranking function `N - x` under WF_x(Next), each condition \
+             of the progress rule proved by nixie-spacer)"
+        ),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("EXITCODE: OK"), "{}", r.out);
+    // The same model by the explicit proof: the budget, never a proof.
+    let r = run(&[
+        "check",
+        &format!("--config={}", dir.join("Counter.cfg").display()),
+        "--temporal=Reaches",
+        "--prove=states",
+        "--max-states=50",
+        "--no-deadlock",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 255, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(r.out.contains("The outcome is: Unknown"), "{}", r.out);
+    assert!(!r.out.contains("PROVED"), "{}", r.out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `--prove` takes `states` (the default) or `ranking`; another value is
+/// refused, by name – never read as the default.
+#[test]
+fn prove_takes_states_or_ranking() {
+    let dir = scratch("prove-spelling");
+    let spec = write_spec(&dir, "Counter", RANK_COUNTER);
+    std::fs::write(dir.join("Counter.cfg"), "SPECIFICATION Spec\n").expect("cfg");
+    let r = run(&[
+        "check",
+        &format!("--config={}", dir.join("Counter.cfg").display()),
+        "--temporal=Reaches",
+        "--prove=bogus",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 255, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.err
+            .contains("`--prove` takes `states` (the default) or `ranking`"),
+        "{}",
+        r.err
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `--prove` without a temporal property has nothing to prove: refused,
 /// not silently a bounded check. A state space past `--max-states` is
 /// `Unknown`, exit 255, with the reason – never a proof.

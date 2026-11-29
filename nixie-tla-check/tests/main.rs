@@ -54,6 +54,8 @@ mod ground_bounds;
 mod itf_output;
 #[path = "ranges.rs"]
 mod ranges;
+#[path = "ranking.rs"]
+mod ranking;
 #[path = "recursive_functions.rs"]
 mod recursive_functions;
 #[path = "sequences.rs"]

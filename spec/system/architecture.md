@@ -87,7 +87,7 @@ A separate product on the same solver: KerA-kernel IR, lowering, bounded model c
 |---|---|---|---|
 | `nixie-tla-syntax` | Pure-Rust TLA+ lexer and parser (SANY replacement) for the Nixie verification pipeline | – | – |
 | `nixie-tla` | TLA+ intermediate representation: the KerA kernel language and lowering from surface syntax | `nixie-tla-syntax` | – |
-| `nixie-tla-check` | Encoding TLA+ kernel terms into Nixie's SMT solver | `nixie-core`, `nixie-solver`, `nixie-time`, `nixie-tla`, `nixie-tla-syntax` | – |
+| `nixie-tla-check` | Encoding TLA+ kernel terms into Nixie's SMT solver | `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time`, `nixie-tla`, `nixie-tla-syntax` | – |
 
 ### WebAssembly
 
@@ -131,7 +131,7 @@ A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only,
 - `nixie-wasm` → `nixie-core`, `nixie-solver`
 - `nixie-nostd-smoke` → `nixie-core`, `nixie-solver`
 - `nixie-tla` → `nixie-tla-syntax`
-- `nixie-tla-check` → `nixie-core`, `nixie-solver`, `nixie-time`, `nixie-tla`, `nixie-tla-syntax`
+- `nixie-tla-check` → `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time`, `nixie-tla`, `nixie-tla-syntax`
 - `bench-regression` → `nixie-core`, `nixie-opt`, `nixie-sat`, `nixie-smtcomp`, `nixie-solver`, `nixie-theories`
 - `bench-profile` → `nixie-core`, `nixie-proof`, `nixie-sat`, `nixie-solver`, `nixie-theories`
 - `nixie-z3-parity` → `nixie`, `nixie-core`, `nixie-opt`, `nixie-sat` (optional), `nixie-solver`

@@ -12,7 +12,7 @@ specification Apalache accepts, Nixie accepts, with the same verdict.
 |---|---|---|
 | `nixie-tla-syntax` | the lexer, the operator table (fixity, precedence ranges, associativity), the recursive-descent/Pratt parser with spans on every node, the surface AST, level checking (constant, state, action, temporal), `EXTENDS` loading, the `SPECIFICATION` reading of `behavior`, and the TLC `.cfg` reader | nothing in the workspace |
 | `nixie-tla` | the two-level IR: the KerA kernel (`kera`: a closed enum of kernel constructs, `Temporal`, names and references), the lowering (`lower`) of the surface tree to it, the type system and inference (`types`: the Snowcat-style inference), the evaluator (`eval`) and the value language | `nixie-tla-syntax` |
-| `nixie-tla-check` | the encoding of kernel terms into the solver (`encode`, `arena`, `sorts`, `SetEncoding`), bounded model checking (`bmc`: `Bmc`, `Outcome`, `Roles`), frames, temporal properties (`temporal`: lasso encoding), fairness (`fairness`), traces and the ITF counterexample format (`trace`, `itf`) | the two above, `nixie-core`, `nixie-solver`, `nixie-time` |
+| `nixie-tla-check` | the encoding of kernel terms into the solver (`encode`, `arena`, `sorts`, `SetEncoding`), bounded model checking (`bmc`: `Bmc`, `Outcome`, `Roles`), frames, temporal properties (`temporal`: lasso encoding), fairness (`fairness`), the unbounded proofs (`prove`: the explicit state graph; `progress`: the ranking function), traces and the ITF counterexample format (`trace`, `itf`) | the two above, `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time` |
 
 Only the kernel is ever encoded; everything downstream matches on the
 closed kernel enum, so a construct that is not lowered breaks compilation
@@ -106,6 +106,29 @@ rather than slipping through a catch-all.
    (exit `12`), verified like any other. Anything the proof cannot establish
    – a state space past the budget, a value that cannot be pinned, a
    disagreement, an undecided query – is `Unknown`, never a proof.
+10. **The unbounded question by a ranking function** (`--prove=ranking`,
+    with a temporal property of the form `[](p => <> q)` – `p ~> q` as
+    TLA+ writes it, `[]<>q` or `<>q` – and a `WF`/`SF` clause in force):
+    the progress rule for the property under that fairness shall hold by a
+    ranking function. Each condition of the rule – bounded below wherever
+    the property is pending, descending on every step of the fairness
+    action, never rising on any other step, the pending condition kept
+    unless `q` is reached, the action enabled wherever the property is
+    pending – is a safety property of `Init /\ [][Next]_v` and shall be
+    proved by `nixie-spacer` (PDR over the clause system whose predicate is
+    the invariant; a step condition of a system whose state is a step); no
+    invariant shall be supplied or assumed. The function is searched over
+    the linear combinations of the model's integer variables, integer
+    constants and set cardinalities. Every frame's containment is itself a
+    condition of every reachable state. The outcome `PROVED` (exit `0`,
+    its own outcome line) names the function and the fairness it rests
+    on; a property outside the shape, a fairness clause whose guard the
+    assumptions do not imply, a refuted or undecided condition is
+    `Unknown` with the condition named – never a proof. No counterexample
+    is searched for: a property that does not hold is, to this proof,
+    `Unknown`, and the bounded `--temporal` search or `--prove` finds its
+    counterexample.
+
 ## 5. The encoding
 
 1. Sets, functions, sequences, tuples, records, the standard operators and
