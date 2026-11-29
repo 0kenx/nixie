@@ -124,6 +124,19 @@ pub struct TermManager {
     /// chains pay the flatten+sort+fold once – the substitution fixpoints
     /// rebuild the same chains millions of times.
     pub(super) ac_mul_cache: core::cell::RefCell<FxHashMap<(TermId, TermId), TermId>>,
+    /// Memo for [`crate::ast::manager::dt_fold`]'s constructor lookups:
+    /// per datatype sort, the keys of its constructors' names in THIS
+    /// manager's interner (`None` for a name nothing interned here), in
+    /// declaration order – and the sort manager's datatype generation they
+    /// were read at.  Declaration keys belong to the sort manager's
+    /// interner and term keys to this one, so a tester or selector over a
+    /// constructor application resolved every constructor's name to a
+    /// string and compared: an enumeration of n constructors cost n
+    /// string comparisons per tester, n² per enumeration constant (issue
+    /// #77).  The keys are fixed for a definition (names are interned once
+    /// and never change), so the memo is exact until a definition changes.
+    pub(super) dt_constructor_keys:
+        core::cell::RefCell<(u32, FxHashMap<SortId, Box<[Option<crate::interner::Spur>]>>)>,
     /// Memo for [`crate::tactic::quantifier::predicates::contains_quantifier`]:
     /// the ids of terms *proven* quantifier-free by a completed traversal.
     /// Term content is immutable and ids are never reused (append-only
@@ -264,6 +277,7 @@ impl TermManager {
             visit_marks: core::cell::RefCell::new(Vec::new()),
             eq_solve_cache: FxHashMap::default(),
             ac_mul_cache: core::cell::RefCell::new(FxHashMap::default()),
+            dt_constructor_keys: core::cell::RefCell::new((0, FxHashMap::default())),
         };
 
         // Pre-allocate true and false

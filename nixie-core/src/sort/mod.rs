@@ -339,6 +339,12 @@ pub struct SortManager {
     parametric_defs: FxHashMap<crate::interner::Spur, ParametricSortDef>,
     /// Datatype definitions (name -> definition)
     datatypes: FxHashMap<crate::interner::Spur, DataTypeDef>,
+    /// Counted at every [`Self::declare_datatype`]: a reader that memoizes
+    /// something derived from a datatype definition compares this to know
+    /// whether its memo predates the definitions it was built from (a
+    /// redeclaration under the same name replaces the definition in
+    /// place, which nothing else about the definition reveals).
+    datatype_generation: u32,
     /// Finite fields interned by `(_ FiniteField <order>)` sorts.
     fields: FieldTable,
 }
@@ -378,6 +384,7 @@ impl SortManager {
             parametric_decls: FxHashMap::default(),
             parametric_defs: FxHashMap::default(),
             datatypes: FxHashMap::default(),
+            datatype_generation: 0,
             fields: FieldTable::new(),
         };
 
@@ -1019,6 +1026,7 @@ impl SortManager {
     /// manager.declare_datatype("List", vec![cons, nil]);
     /// ```
     pub fn declare_datatype(&mut self, name: &str, constructors: Vec<DataTypeConstructor>) {
+        self.datatype_generation = self.datatype_generation.wrapping_add(1);
         let key = self.interner.get_or_intern(name);
 
         // Create the sort for this datatype
@@ -1055,6 +1063,14 @@ impl SortManager {
     #[must_use]
     pub fn has_datatypes(&self) -> bool {
         !self.datatypes.is_empty()
+    }
+
+    /// How many datatype definitions have been declared in all: changes at
+    /// every [`Self::declare_datatype`], so a memo derived from a
+    /// definition can tell whether it predates the current definitions.
+    #[must_use]
+    pub fn datatype_generation(&self) -> u32 {
+        self.datatype_generation
     }
 
     /// Check if a datatype with the given name is declared

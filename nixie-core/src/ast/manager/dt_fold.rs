@@ -173,8 +173,7 @@ impl TermManager {
         let def = self.sorts.get_datatype(name)?;
         let declared = def
             .constructors
-            .iter()
-            .find(|c| self.sorts.resolve_spur(c.name) == self.resolve_str(*constructor))?;
+            .get(self.constructor_index(node.sort, *constructor)?)?;
         if declared.selectors.len() != args.len() {
             return None;
         }
@@ -198,15 +197,32 @@ impl TermManager {
             return None;
         };
         let name = self.sorts.datatype_name(node.sort)?;
-        let def = self.sorts.get_datatype(name)?;
-        if !def
-            .constructors
-            .iter()
-            .any(|c| self.sorts.resolve_spur(c.name) == self.resolve_str(constructor))
-        {
-            return None;
-        }
+        self.sorts.get_datatype(name)?;
+        self.constructor_index(node.sort, constructor)?;
         Some(*built == constructor)
+    }
+
+    /// The position of `constructor` among the constructors of the datatype
+    /// of `sort`, or `None` when it is not one of them: by interned key,
+    /// through the memo [`TermManager::dt_constructor_keys`] – the first
+    /// constructor whose name is `constructor`'s string, as the resolved
+    /// string comparison found it.
+    fn constructor_index(&self, sort: SortId, constructor: crate::interner::Spur) -> Option<usize> {
+        let def = self.sorts.get_datatype(self.sorts.datatype_name(sort)?)?;
+        let mut memo = self.dt_constructor_keys.borrow_mut();
+        let generation = self.sorts.datatype_generation();
+        if memo.0 != generation {
+            memo.0 = generation;
+            memo.1.clear();
+        }
+        let keys = memo.1.entry(sort).or_insert_with(|| {
+            def.constructors
+                .iter()
+                .map(|c| self.interner.get(self.sorts.resolve_spur(c.name)))
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+        });
+        keys.iter().position(|key| *key == Some(constructor))
     }
 }
 
