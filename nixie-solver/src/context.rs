@@ -185,6 +185,33 @@ pub struct Context {
     /// Declared functions
     declared_funs: Vec<DeclaredFun>,
     published: model_fmt::PublishedModel,
+    /// The printed reading of the goal, kept from check to check: which
+    /// declared constant printed what and read back as what, and which
+    /// assertion read how under it, so that a check re-reads what changed
+    /// since the last one and not the whole context (issue #72; the rules
+    /// are in `context::model_fmt::reading`).
+    reading: model_fmt::Reading,
+    /// Sort names rendered so far, by sort, with the datatype generation
+    /// they were rendered at: a sort's name is fixed by its kind, and every
+    /// row of a model spelled it again (18 % of an incremental script's
+    /// run was the two visited sets that walk builds).
+    sort_names: core::cell::RefCell<(u32, crate::prelude::HashMap<SortId, String>)>,
+    /// How many declarations the script has made in all – constants,
+    /// functions, sorts and datatypes.  Only grows: a pop withdraws
+    /// declarations, and that is a change too.  A reading of the goal
+    /// depends on which free variables are declared constants, so the
+    /// reading is reused only at the same count.
+    declarations_ever: u64,
+    /// Declared Booleans some assertion's conjunct-level `(= b φ)` could
+    /// define: a superset of the definitions `DefinedBools` reads, noted
+    /// as assertions arrive.  A Boolean outside it prints from the model
+    /// alone (or the sort default).
+    maybe_defined: crate::prelude::FxHashSet<TermId>,
+    /// The bound variables of the assertions in scope and the declared
+    /// constants, with the declarations and the assertions scanned so far:
+    /// `mint_fresh_values` asked for them at every `sat` by walking every
+    /// assertion again.
+    bound_scan: core::cell::RefCell<model_fmt::BoundScan>,
     /// Declared functions stack for push/pop
     fun_stack: Vec<usize>,
     /// Mapping from function names to indices
@@ -274,6 +301,11 @@ impl Context {
             alias_model_values: crate::prelude::FxHashMap::default(),
             declared_funs: Vec::new(),
             published: model_fmt::PublishedModel::default(),
+            reading: model_fmt::Reading::default(),
+            sort_names: core::cell::RefCell::new((0, crate::prelude::HashMap::new())),
+            declarations_ever: 0,
+            maybe_defined: crate::prelude::FxHashSet::default(),
+            bound_scan: core::cell::RefCell::new(model_fmt::BoundScan::default()),
             fun_stack: Vec::new(),
             fun_name_to_index: crate::prelude::HashMap::new(),
             last_result: None,
@@ -328,6 +360,7 @@ impl Context {
 
     /// Declare a constant
     pub fn declare_const(&mut self, name: &str, sort: SortId) -> TermId {
+        self.declarations_ever += 1;
         let term = self.terms.mk_var(name, sort);
         // A declared `RoundingMode` constant gets its closure axiom (one of
         // the five modes) immediately: this is the one position the parser
@@ -372,6 +405,7 @@ impl Context {
         ret_sort: SortId,
         interpreted: bool,
     ) {
+        self.declarations_ever += 1;
         let index = self.declared_funs.len();
         self.declared_funs.push(DeclaredFun {
             interpreted,
@@ -542,8 +576,51 @@ impl Context {
     /// Add an assertion
     pub fn assert(&mut self, term: TermId) {
         self.assertions.push(term);
+        self.note_bool_definitions(term);
         self.solver.assert(term, &mut self.terms);
         self.invalidate_last_check();
+    }
+
+    /// Forget the bound variables scanned so far: the assertions in scope
+    /// changed other than by growing, so the next reader scans them all.
+    fn rescan_bound_variables(&mut self) {
+        *self.bound_scan.get_mut() = model_fmt::BoundScan::default();
+    }
+
+    /// Note every Boolean an assertion's conjunct-level `(= b φ)` defines
+    /// (the shapes `Context::collect_bool_definitions` reads): what
+    /// `mint_fresh_values` and the kept reading need to know a constant
+    /// does NOT print from the model alone.
+    fn note_bool_definitions(&mut self, term: TermId) {
+        let bool_sort = self.terms.sorts.bool_sort;
+        let mut stack: Vec<TermId> = vec![term];
+        let mut seen: crate::prelude::FxHashSet<TermId> = crate::prelude::FxHashSet::default();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(node) = self.terms.get(id) else {
+                continue;
+            };
+            match &node.kind {
+                TermKind::And(xs) => stack.extend(xs.iter().copied()),
+                TermKind::Eq(a, c) => {
+                    let is_var = |t: TermId| {
+                        self.terms.get(t).is_some_and(|m| {
+                            m.sort == bool_sort && matches!(m.kind, TermKind::Var(_))
+                        })
+                    };
+                    let is_bool =
+                        |t: TermId| self.terms.get(t).is_some_and(|m| m.sort == bool_sort);
+                    if is_var(*a) && is_bool(*c) {
+                        self.maybe_defined.insert(*a);
+                    } else if is_var(*c) && is_bool(*a) {
+                        self.maybe_defined.insert(*c);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Add a named assertion (from `(assert (! phi :named name))`).
@@ -555,6 +632,7 @@ impl Context {
     /// `:produce-unsat-cores` mid-session still yields a labelled core.
     pub fn assert_named(&mut self, term: TermId, name: &str) {
         self.assertions.push(term);
+        self.note_bool_definitions(term);
         self.solver.assert_named(term, name, &mut self.terms);
         self.invalidate_last_check();
     }
@@ -1031,6 +1109,8 @@ impl Context {
     /// Pop a context level with incremental declaration removal
     pub fn pop(&mut self) {
         self.invalidate_last_check();
+        self.declarations_ever += 1;
+        self.rescan_bound_variables();
         self.discharge_recfun_scope();
         self.recfun.pop_scope();
         if let Some(len) = self.assertion_stack.pop() {
@@ -1088,6 +1168,11 @@ impl Context {
         self.fsm_result_names.clear();
         self.fsm_registered = false;
         self.fsm_decls_done = 0;
+        self.declarations_ever += 1;
+        self.maybe_defined.clear();
+        self.rescan_bound_variables();
+        self.reading = model_fmt::Reading::default();
+        self.sort_names.borrow_mut().1.clear();
         self.invalidate_last_check();
     }
 
@@ -1120,6 +1205,8 @@ impl Context {
         // Keep declared_consts, const_stack, const_name_to_index,
         // declared_funs, fun_stack, and fun_name_to_index
         // Re-assert nothing - solver is fresh
+        self.declarations_ever += 1;
+        self.rescan_bound_variables();
         self.invalidate_last_check();
 
         if let Some(logic) = self.logic.clone() {
@@ -2036,6 +2123,9 @@ impl Context {
                 }
                 Command::SetOption(key, value) => {
                     self.set_option(&key, &value);
+                    // An option can move anything the reading reads (the
+                    // encoder's depth limit among them).
+                    self.reading = model_fmt::Reading::default();
                 }
                 Command::CheckSatAssuming(assumptions) => {
                     self.ensure_fsm_registered()?;
@@ -2177,6 +2267,7 @@ impl Context {
                     // ...); it has no effect on declarations or solving.
                 }
                 Command::DeclareSort(name, arity) => {
+                    self.declarations_ever += 1;
                     if arity == 0 {
                         // Eagerly materialize the sort so `declared_sort_names`
                         // reflects it immediately, matching what the parser
@@ -2275,6 +2366,7 @@ impl Context {
                     }
                 }
                 Command::DeclareDatatype { name, .. } => {
+                    self.declarations_ever += 1;
                     // The parser already fully registered each datatype's
                     // sort and constructor/selector definitions directly on
                     // `self.terms.sorts` -- including selector sorts

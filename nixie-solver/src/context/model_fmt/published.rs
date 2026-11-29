@@ -468,10 +468,21 @@ impl Context {
     /// solver's model gave a value is printed with a different one.
     fn refresh_published_model(&mut self) {
         self.published.model = None;
+        // The model is copied only when something is minted under it: at
+        // every `sat` of an incremental script the copy was the model's
+        // whole size, for nothing (issue #72).
+        let candidates = match self.solver.model() {
+            Some(model) => self.minting_candidates(model),
+            None => return,
+        };
+        let (variables, mintable_members, members) = candidates;
+        if variables.is_empty() && mintable_members.is_empty() {
+            return;
+        }
         let Some(model) = self.solver.model().cloned() else {
             return;
         };
-        let minted = self.mint_fresh_values(&model);
+        let minted = self.mint_from(&model, variables, mintable_members, members);
         if !minted.is_empty() {
             let mut published = model;
             for (term, value) in minted {
@@ -879,7 +890,7 @@ impl Context {
     /// function into `(Array Int C)` spells `red`, a witness of a function
     /// over `U` spells `@uc_U_n`; before re-fix pass 18 neither read back, so
     /// the table was open to the net, recheck-18 battery `n16`).
-    fn declared_value_roots(&self) -> Vec<SortId> {
+    pub(super) fn declared_value_roots(&self) -> Vec<SortId> {
         let mut roots: Vec<SortId> = self.declared_consts.iter().map(|d| d.sort).collect();
         for decl in self.declared_funs.iter().filter(|d| !d.interpreted) {
             roots.push(decl.ret_sort);

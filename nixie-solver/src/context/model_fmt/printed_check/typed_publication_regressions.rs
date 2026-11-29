@@ -15,6 +15,7 @@ fn datatype_array_values_are_typed_before_constructor_validation() {
         sorts: ctx.witness_sorts(),
         constructors: ctx.value_constructors(),
         witnesses: FxHashMap::default(),
+        created: Vec::new(),
     };
     let base = ctx
         .parse_printed_value("((as const (Array Int E)) ea)", &mut parse)
@@ -40,6 +41,7 @@ fn witnesses_inside_array_values_are_typed_without_touching_strings() {
         sorts: ctx.witness_sorts(),
         constructors: ctx.value_constructors(),
         witnesses: FxHashMap::default(),
+        created: Vec::new(),
     };
     let array = ctx
         .parse_printed_value("((as const (Array Int U)) @uc_U_17)", &mut parse)

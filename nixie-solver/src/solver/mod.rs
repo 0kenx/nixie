@@ -347,7 +347,7 @@ pub fn set_encode_depth_limit(limit: u32) {
 }
 
 /// The live encoder depth cap (see [`set_encode_depth_limit`]).
-pub(super) fn encode_depth_limit() -> u32 {
+pub(crate) fn encode_depth_limit() -> u32 {
     ENCODE_DEPTH_LIMIT_LIVE.load(core::sync::atomic::Ordering::Relaxed)
 }
 

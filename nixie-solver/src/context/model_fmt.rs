@@ -31,10 +31,13 @@ mod printed_check;
 mod printed_eval;
 mod projected_functions;
 mod published;
+mod reading;
 mod witness_names;
 
+pub(in crate::context) use array_model::BoundScan;
 use defined_bools::DefinedBools;
 pub(super) use published::PublishedModel;
+pub(in crate::context) use reading::Reading;
 
 /// Render a nonlinear-real exact value as SMT-LIB2 text.
 ///
@@ -552,106 +555,15 @@ impl Context {
         if self.last_result != Some(SolverResult::Sat) {
             return None;
         }
-
-        let mut model = Vec::new();
-        // An empty assertion stack is satisfied by *every* assignment, so the
-        // solver answers `sat` without ever building a model.  Completing from
-        // the sort defaults is exact there, not a guess – with nothing asserted
-        // no constraint exists that a completion could violate – whereas
-        // reporting "no model available" for a `sat` verdict is simply wrong.
-        // Any other missing model is a genuine extraction failure and stays
-        // `None`, so a real assignment is never fabricated.
-        //
-        // A nonlinear-real model whose values are algebraic is the second
-        // exception. There is no `Model` for it – `√2` has no term in the
-        // rational term language – and yet the assignment is fully known: it
-        // lives in `Solver::nl_algebraic_values`, which is populated only
-        // all-or-nothing and only for a real cell decomposition's `Sat` (see
-        // that field). So the gate opens on that map being non-empty, and on
-        // nothing weaker: widening it to "assertions non-empty" would fabricate
-        // a sort-default model for every other modelless `sat` in the tree.
-        let empty_model;
-        let solver_model = match self.published_model() {
-            Some(solver_model) => solver_model,
-            None if self.assertions.is_empty() || !self.solver.nl_algebraic_values().is_empty() => {
-                empty_model = crate::solver::Model::new();
-                &empty_model
-            }
-            None => return None,
-        };
-
-        // The one canonical class → value map of this query (`#P2b-34`): the
-        // constants below, every `define-fun` interpretation, every array
-        // chain and `(get-value …)` all read their answers out of it, so two
-        // renderers cannot describe the same class differently.  It carries
-        // the synthesised `@uc_S_n` witnesses for unconstrained
-        // uninterpreted-sort constants – grouped by congruence class, so
-        // constants proven equal share a witness and distinct ones stay
-        // distinct – as well as every value the circuit or the tableau
-        // published.
-        let class_values = self.build_class_values(solver_model);
-
+        let solver_model = self.model_under_publication()?;
+        // Built on the first row that consults a congruence class.
+        let class_values: core::cell::OnceCell<class_values::ClassValues> =
+            core::cell::OnceCell::new();
         let mut defined = DefinedBools::default();
-        for decl in &self.declared_consts {
-            // The exact-value side-channel is consulted first. It is only ever
-            // populated when the ordinary `Model` is absent, so this cannot
-            // shadow a real model entry today; consulting it first is what
-            // keeps that true if one ever coexisted, because it is the more
-            // precise of the two (a `Model` value for the same constant could
-            // only be a rounded stand-in). Without this arm the sqrt2 goal
-            // falls through to `default_value(Real)` and reports `0.0` – a
-            // number satisfying none of its assertions.
-            let value = if let Some(value) = self.published.literal_values.get(&decl.term) {
-                value.clone()
-            } else if let Some(exact) = self.solver.nl_algebraic_value(decl.term) {
-                render_nl_witness_value(exact)
-            } else if self.is_uninterpreted_sort(decl.sort)
-                && let Some(value) = class_values.get(self.class_key(decl.term))
-            {
-                value.to_string()
-            } else if matches!(
-                self.terms.sorts.get(decl.sort).map(|s| &s.kind),
-                Some(SortKind::Array { .. })
-            ) {
-                self.array_model_value(decl.term, decl.sort, solver_model, &class_values)
-                    .unwrap_or_else(|| self.default_value(decl.sort))
-            } else if let Some(value) = self.alias_model_values.get(&decl.term) {
-                self.format_value_at(*value, decl.term)
-            } else if let Some(val) = solver_model.get(decl.term) {
-                self.format_value_at(val, decl.term)
-            } else if let Some(chain) = self.removed_array_arm(decl, solver_model, &class_values) {
-                chain
-            } else if let Some(witness) = self
-                .is_uninterpreted_sort(decl.sort)
-                .then(|| class_values.get(self.class_key(decl.term)))
-                .flatten()
-            {
-                // No direct model entry for an uninterpreted-sort constant:
-                // the canonical map's synthesized Z3-style `@uc_S_n` abstract
-                // witness, which is grouped by congruence class so equal
-                // constants share one and distinct constants get distinct
-                // ones.  Always a valid value, unlike the previous invalid
-                // `?` – and, being the same map every other renderer reads,
-                // the same witness `f`'s interpretation prints.
-                witness.to_string()
-            } else if let Some(value) =
-                self.datatype_class_value(decl.term, decl.sort, solver_model, &class_values)
-            {
-                // A datatype constant the reconstruction could not build
-                // (`#P2b-39`): assembled from the values this model gives the
-                // *selector applications* the script itself spells, rather
-                // than from the sort defaults.  Falling through to
-                // `default_value` printed a constructor whose fields were the
-                // sort defaults while `(get-value ((tag b)))` answered the
-                // asserted value out of the same model in the same run – 153
-                // of 300 generated datatype scripts published a model that
-                // contradicted their own assertions that way.
-                value
-            } else {
-                defined
-                    .value(self, decl.term, solver_model)
-                    .unwrap_or_else(|| self.default_value(decl.sort))
-            };
+        let mut model = Vec::with_capacity(self.declared_consts.len());
+        for index in 0..self.declared_consts.len() {
+            let decl = &self.declared_consts[index];
+            let value = self.declared_const_value(decl, &solver_model, &class_values, &mut defined);
             let sort_name = self.format_sort_name(decl.sort);
             model.push((decl.name.clone(), sort_name, value));
         }
@@ -863,6 +775,32 @@ impl Context {
     /// size, not the walk, remains the inherent cost on heavily shared
     /// sorts.)
     fn format_sort_name(&self, sort: SortId) -> String {
+        // A sort's name is a function of its kind alone (a datatype's of its
+        // definition), so it is rendered once per sort for as long as the
+        // datatype definitions stand: every row of a model spells its sort
+        // again, and the two visited sets the walk builds were 18 % of an
+        // incremental script's run (issue #72).
+        let generation = self.terms.sorts.datatype_generation();
+        {
+            let memo = self.sort_names.borrow();
+            if memo.0 == generation
+                && let Some(name) = memo.1.get(&sort)
+            {
+                return name.clone();
+            }
+        }
+        let name = self.render_sort_name(sort);
+        let mut memo = self.sort_names.borrow_mut();
+        if memo.0 != generation {
+            memo.0 = generation;
+            memo.1.clear();
+        }
+        memo.1.insert(sort, name.clone());
+        name
+    }
+
+    /// [`Self::format_sort_name`] without the memo.
+    fn render_sort_name(&self, sort: SortId) -> String {
         // Pre-pass over the sort DAG (visited-set bounded): find the sorts
         // reachable along more than one path, the only ones worth caching.
         let mut seen: crate::prelude::HashSet<SortId> = crate::prelude::HashSet::new();

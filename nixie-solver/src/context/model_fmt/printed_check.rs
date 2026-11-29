@@ -34,11 +34,13 @@
 //! own model is printed (recheck 14's `r03`: a fresh value re-keyed a table
 //! and lost an entry – c702310 printed a correct model there).
 
+use super::reading::{ConstText, ConstantReading, GoalReading};
 use super::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 
 /// One printed function table: its entries in the order the printed `ite`
 /// chain tests them, and the else value.
+#[derive(Debug, PartialEq, Eq)]
 pub(in crate::context) struct PrintedFunction {
     entries: Vec<(Vec<TermId>, TermId)>,
     else_value: TermId,
@@ -115,6 +117,7 @@ enum TableReading {
 }
 
 /// The pieces the parse-back of printed values needs, gathered once.
+#[derive(Debug)]
 pub(in crate::context) struct ParseBack {
     /// Uninterpreted sorts a witness `@uc_S_n` can belong to, by name.
     pub(in crate::context) sorts: FxHashMap<String, SortId>,
@@ -122,6 +125,18 @@ pub(in crate::context) struct ParseBack {
     pub(in crate::context) constructors: FxHashMap<String, SortId>,
     /// Witness placeholder symbol → the witness constant it stands for.
     pub(in crate::context) witnesses: FxHashMap<TermId, TermId>,
+    /// Every mapping resolved so far, in the order the parses resolved them:
+    /// what one printed value's parse added is the tail a mark selects.
+    pub(in crate::context) created: Vec<(TermId, TermId)>,
+}
+
+impl ParseBack {
+    /// Resolve `var` to `witness` as an earlier parse did (a reading reused
+    /// from the last check).
+    pub(in crate::context) fn remember_witness(&mut self, var: TermId, witness: TermId) {
+        self.witnesses.insert(var, witness);
+        self.created.push((var, witness));
+    }
 }
 
 impl Context {
@@ -166,9 +181,42 @@ impl Context {
         // Resolve witness symbols structurally: replacing text would also
         // corrupt string literals and quoted user symbols containing @uc_.
         let value = self.parse_typed_printed_term(text, parse, Vec::new())?;
+        // The placeholders this parse is the first to resolve.
+        let known: FxHashSet<TermId> = parse.witnesses.keys().copied().collect();
         let value = self.resolve_witnesses(value, &parse.sorts, &mut parse.witnesses);
+        let created: Vec<(TermId, TermId)> = parse
+            .witnesses
+            .iter()
+            .filter(|(var, _)| !known.contains(*var))
+            .map(|(&var, &witness)| (var, witness))
+            .collect();
         let value = self.resolve_constructors(value, &parse.constructors);
-        Some(self.fold_numeral_value(value))
+        let value = self.fold_numeral_value(value);
+        parse.created.extend(created);
+        Some(value)
+    }
+
+    /// The pieces the parse-back of printed values needs, for this reading:
+    /// the witness sorts and the constructors, rebuilt when a declaration
+    /// changes them and stamped with a generation the readings carry (a
+    /// value parsed under other tables is not reused).
+    fn parse_back(&mut self) -> ParseBack {
+        let built_at = (
+            self.declared_value_roots(),
+            self.terms.sorts.datatype_generation(),
+        );
+        if self.reading.tables_built_at.as_ref() != Some(&built_at) {
+            self.reading.tables += 1;
+            self.reading.witness_sorts = self.witness_sorts();
+            self.reading.constructors = self.value_constructors();
+            self.reading.tables_built_at = Some(built_at);
+        }
+        ParseBack {
+            sorts: self.reading.witness_sorts.clone(),
+            constructors: self.reading.constructors.clone(),
+            witnesses: FxHashMap::default(),
+            created: Vec::new(),
+        }
     }
 
     fn parse_typed_printed_term(
@@ -252,13 +300,32 @@ impl Context {
         parse: &mut ParseBack,
     ) -> Result<PrintedFunctions, String> {
         let mut out: PrintedFunctions = FxHashMap::default();
-        let Some(solver_model) = self.published_model().cloned() else {
+        let names = self.uninterpreted_function_names();
+        // Nothing reads a class when no table is read: the class map walks
+        // the term arena, and a model of scalars has no table.
+        let Some(solver_model) = self
+            .published_model()
+            .cloned()
+            .filter(|_| !names.is_empty())
+        else {
+            self.published.witness_domains.clear();
+            for &witness in parse.witnesses.values() {
+                if let Some(node) = self.terms.get(witness) {
+                    let domain = self.published.witness_domains.entry(node.sort).or_default();
+                    if !domain.contains(&witness) {
+                        domain.push(witness);
+                    }
+                }
+            }
+            for domain in self.published.witness_domains.values_mut() {
+                domain.sort_unstable();
+            }
             return Ok(out);
         };
         let class_values = self.build_class_values(&solver_model);
         // One class-member snapshot for every table this reads.
         let class_members = self.solver.euf_class_members();
-        for name in self.uninterpreted_function_names() {
+        for name in names {
             match self.read_printed_table(
                 &name,
                 &solver_model,
@@ -307,13 +374,18 @@ impl Context {
     ) -> (PrintedFunctions, FxHashSet<String>) {
         let mut out: PrintedFunctions = FxHashMap::default();
         let mut unreadable: FxHashSet<String> = FxHashSet::default();
-        let Some(solver_model) = self.published_model().cloned() else {
+        let names = self.uninterpreted_function_names();
+        let Some(solver_model) = self
+            .published_model()
+            .cloned()
+            .filter(|_| !names.is_empty())
+        else {
             return (out, unreadable);
         };
         let class_values = self.build_class_values(&solver_model);
         // One class-member snapshot for every table this reads.
         let class_members = self.solver.euf_class_members();
-        for name in self.uninterpreted_function_names() {
+        for name in names {
             match self.read_printed_table(
                 &name,
                 &solver_model,
@@ -628,31 +700,78 @@ impl Context {
     /// The printed model's reading of every declared constant, parsed back:
     /// `(printed, parse state)`.  A constant whose printed value does not
     /// read back into a term closed up to witnesses prevents certification.
+    ///
+    /// Kept from check to check (`context::model_fmt::reading`): a constant
+    /// whose row the published model alone decides is neither rendered nor
+    /// lexed while the model's entry for it is the same, and any constant's
+    /// parse-back is reused while its text is.
     pub(in crate::context) fn printed_constants(
         &mut self,
     ) -> Option<(FxHashMap<TermId, TermId>, ParseBack)> {
-        let rows = self.model_rows()?;
-        let decls: Vec<TermId> = self.declared_consts.iter().map(|decl| decl.term).collect();
-        if decls.len() != rows.len() {
+        // Read only in `sat` mode, as the constant list is: a reading asked
+        // for before the check has answered is no reading.
+        if self.last_result != Some(SolverResult::Sat) {
             return None;
         }
-        let mut parse = ParseBack {
-            sorts: self.witness_sorts(),
-            constructors: self.value_constructors(),
-            witnesses: FxHashMap::default(),
+        let rows = {
+            let model = self.model_under_publication()?;
+            self.declared_const_texts(&model)
         };
+        let mut parse = self.parse_back();
         let mut printed: FxHashMap<TermId, TermId> = FxHashMap::default();
-        for (term, (_, _, text)) in decls.into_iter().zip(rows) {
-            let value = self.parse_printed_value(&text, &mut parse)?;
-            let closed = self
-                .terms
-                .free_vars_including_patterns(value)
-                .into_iter()
-                .all(|var| parse.witnesses.values().any(|&witness| witness == var));
-            if !closed {
-                return None;
+        for (term, row) in rows {
+            match row {
+                ConstText::Reused { value, witnesses } => {
+                    for (var, witness) in witnesses {
+                        parse.remember_witness(var, witness);
+                    }
+                    printed.insert(term, value);
+                }
+                ConstText::Fresh { source, text } => {
+                    let tables = self.reading.tables;
+                    let cached = self
+                        .reading
+                        .constants
+                        .get(&term)
+                        .filter(|reading| reading.tables == tables && reading.text == text)
+                        .map(|reading| (reading.value, reading.witnesses.clone()));
+                    let (value, witnesses) = match cached {
+                        Some((value, witnesses)) => {
+                            for (var, witness) in &witnesses {
+                                parse.remember_witness(*var, *witness);
+                            }
+                            // The same text parsed back before: the same
+                            // value, and the same witnesses it resolved.
+                            (value, witnesses)
+                        }
+                        None => {
+                            let mark = parse.created.len();
+                            let value = self.parse_printed_value(&text, &mut parse)?;
+                            let created = parse.created[mark..].to_vec();
+                            (value, created)
+                        }
+                    };
+                    let closed = self
+                        .terms
+                        .free_vars_including_patterns(value)
+                        .into_iter()
+                        .all(|var| parse.witnesses.values().any(|&witness| witness == var));
+                    if !closed {
+                        return None;
+                    }
+                    printed.insert(term, value);
+                    self.reading.constants.insert(
+                        term,
+                        ConstantReading {
+                            source,
+                            tables,
+                            text,
+                            value,
+                            witnesses,
+                        },
+                    );
+                }
             }
-            printed.insert(term, value);
         }
         Some((printed, parse))
     }
@@ -661,32 +780,95 @@ impl Context {
     /// constants and function tables as `(get-model)` prints them – makes
     /// **definitely** false, quoted; `None` when every assertion is true or
     /// cannot be evaluated exactly.
+    ///
+    /// An assertion none of whose constants changed printed value, under
+    /// the same function tables, witnesses, declarations and encoder depth
+    /// limit, reads as it did at the last check (`GoalReading`); only what
+    /// changed is expanded, substituted and evaluated again.
     pub(in crate::context) fn printed_model_falsifies(&mut self) -> Option<String> {
         let (printed, mut parse) = self.printed_constants()?;
         let funcs = match self.printed_functions(&mut parse) {
             Ok(funcs) => funcs,
             Err(reason) => return Some(reason),
         };
-        let witnesses: FxHashSet<TermId> = parse.witnesses.values().copied().collect();
+        let mut witnesses: Vec<TermId> = parse.witnesses.values().copied().collect();
+        witnesses.sort_unstable();
+        witnesses.dedup();
+        let environment = (self.declarations_ever, crate::solver::encode_depth_limit());
+        let same_environment = self.reading.environment == Some(environment)
+            && self.reading.functions.as_ref() == Some(&funcs)
+            && self.reading.witnesses == witnesses;
+        let witness_set: FxHashSet<TermId> = witnesses.iter().copied().collect();
+        let mut refutation = None;
         for (number, assertion) in self.certified_goal().into_iter().enumerate() {
-            let expanded = self.expand_printed_functions(assertion, &funcs);
-            let closed = self.terms.substitute(expanded, &printed);
-            let closed = self.terms.fold_constructor_accessors(closed);
-            // Where the exact evaluator is open, comparisons, `ite`s and
-            // reads over datatype and uninterpreted-sort values are read by
-            // value, interning nothing (decision (79)(a),
-            // `printed_eval::ground_values`).
-            let holds = crate::solver::array_completion_certify::evaluate_closed(
-                &self.solver,
-                closed,
-                &mut self.terms,
-            )
-            .or_else(|| self.ground_truth(closed, &witnesses));
-            if holds == Some(false) {
-                return Some(format!("assertion {} is false", number + 1));
+            if self.goal_reads_false(assertion, &printed, &funcs, &witness_set, same_environment) {
+                refutation = Some(format!("assertion {} is false", number + 1));
+                break;
             }
         }
-        None
+        self.reading.functions = Some(funcs);
+        self.reading.witnesses = witnesses;
+        self.reading.environment = Some(environment);
+        refutation
+    }
+
+    /// Whether `assertion` reads definitely false under the printed model –
+    /// from its kept reading when every constant that reading substituted
+    /// still prints the same value and `same_environment` holds, and else
+    /// from a fresh one, which is kept.
+    fn goal_reads_false(
+        &mut self,
+        assertion: TermId,
+        printed: &FxHashMap<TermId, TermId>,
+        funcs: &PrintedFunctions,
+        witnesses: &FxHashSet<TermId>,
+        same_environment: bool,
+    ) -> bool {
+        if same_environment
+            && let Some(reading) = self.reading.goal.get(&assertion)
+            && reading
+                .reads
+                .iter()
+                .all(|&(constant, value)| printed.get(&constant) == Some(&value))
+        {
+            return reading.holds == Some(false);
+        }
+        let expanded = self.expand_printed_functions(assertion, funcs);
+        let closed = self.terms.substitute(expanded, printed);
+        let closed = self.terms.fold_constructor_accessors(closed);
+        // Where the exact evaluator is open, comparisons, `ite`s and
+        // reads over datatype and uninterpreted-sort values are read by
+        // value, interning nothing (decision (79)(a),
+        // `printed_eval::ground_values`).
+        let holds = crate::solver::array_completion_certify::evaluate_closed(
+            &self.solver,
+            closed,
+            &mut self.terms,
+        )
+        .or_else(|| self.ground_truth(closed, witnesses));
+        // Every declared constant the substitution could replace: a
+        // superset of what it did, which is what the reading depends on.
+        let mut reads: Vec<(TermId, TermId)> = Vec::new();
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
+        let mut stack: Vec<TermId> = vec![expanded];
+        while let Some(term) = stack.pop() {
+            if !seen.insert(term) {
+                continue;
+            }
+            let Some(node) = self.terms.get(term) else {
+                continue;
+            };
+            if matches!(node.kind, TermKind::Var(_))
+                && let Some(&value) = printed.get(&term)
+            {
+                reads.push((term, value));
+            }
+            stack.extend(nixie_core::ast::traversal::get_children(&node.kind));
+        }
+        self.reading
+            .goal
+            .insert(assertion, GoalReading { holds, reads });
+        holds == Some(false)
     }
 
     /// The value `(get-model)`'s printed interpretation gives `term`, as

@@ -74,9 +74,25 @@ impl Context {
         &mut self,
         model: &crate::solver::Model,
     ) -> Vec<(TermId, TermId)> {
+        let (variables, mintable_members, members) = self.minting_candidates(model);
+        if variables.is_empty() && mintable_members.is_empty() {
+            return Vec::new();
+        }
+        self.mint_from(model, variables, mintable_members, members)
+    }
+
+    /// What [`Self::mint_fresh_values`] would mint for `model`: the
+    /// variables, and the applications and reads, it gives fresh values.
+    /// Read without the model being copied, so a model that mints nothing
+    /// costs no copy.
+    pub(super) fn minting_candidates(
+        &self,
+        model: &crate::solver::Model,
+    ) -> (Vec<TermId>, Vec<TermId>, Vec<TermId>) {
         let bound = self.bound_only_variables();
         let variables = self.variable_candidates(model, &bound);
         let members = self.member_terms(model, &bound);
+        drop(bound);
         let mintable_members: Vec<TermId> = members
             .iter()
             .copied()
@@ -84,9 +100,17 @@ impl Context {
                 (model.get(term).is_none() || model.is_defaulted(term)) && self.mintable_sort(term)
             })
             .collect();
-        if variables.is_empty() && mintable_members.is_empty() {
-            return Vec::new();
-        }
+        (variables, mintable_members, members)
+    }
+
+    /// [`Self::mint_fresh_values`] over candidates already chosen.
+    pub(super) fn mint_from(
+        &mut self,
+        model: &crate::solver::Model,
+        variables: Vec<TermId>,
+        mintable_members: Vec<TermId>,
+        members: Vec<TermId>,
+    ) -> Vec<(TermId, TermId)> {
         let chosen = self.chosen_class_values(model);
         let minting: FxHashSet<TermId> = variables
             .iter()

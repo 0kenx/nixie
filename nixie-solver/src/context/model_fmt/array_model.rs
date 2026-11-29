@@ -1056,14 +1056,26 @@ impl Context {
     /// script's own ground assertion.  A term over a bound variable says
     /// nothing about the model, so the renderer and its read-side twin skip
     /// every read that mentions one.
-    pub(super) fn bound_only_variables(&self) -> BoundOnly {
-        let declared: crate::prelude::FxHashSet<TermId> =
-            self.declared_consts.iter().map(|decl| decl.term).collect();
-        let mut names: crate::prelude::FxHashSet<(nixie_core::interner::Spur, SortId)> =
-            crate::prelude::FxHashSet::default();
+    pub(super) fn bound_only_variables(&self) -> core::cell::RefMut<'_, BoundOnly> {
+        // The scan is kept from call to call and extended by the
+        // declarations and assertions added since (issue #72: every `sat`
+        // walked every assertion again).  A list that shrank – a pop, a
+        // `reset-assertions` – is scanned whole, from an empty set.
+        let mut scan = self.bound_scan.borrow_mut();
+        if self.declared_consts.len() < scan.declared_scanned {
+            scan.declared_scanned = 0;
+            scan.bound.declared.clear();
+        }
+        for decl in &self.declared_consts[scan.declared_scanned..] {
+            scan.bound.declared.insert(decl.term);
+        }
+        scan.declared_scanned = self.declared_consts.len();
+        if self.assertions.len() < scan.assertions_scanned {
+            scan.assertions_scanned = 0;
+            scan.bound.names.clear();
+        }
         let mut visited: crate::prelude::FxHashSet<TermId> = crate::prelude::FxHashSet::default();
-        let mut stack: Vec<TermId> = self.assertions.clone();
-        let mut children: Vec<TermId> = Vec::new();
+        let mut stack: Vec<TermId> = self.assertions[scan.assertions_scanned..].to_vec();
         while let Some(current) = stack.pop() {
             if !visited.insert(current) {
                 continue;
@@ -1072,17 +1084,14 @@ impl Context {
                 continue;
             };
             if let TermKind::Forall { vars, .. } | TermKind::Exists { vars, .. } = &data.kind {
-                names.extend(vars.iter().copied());
+                scan.bound.names.extend(vars.iter().copied());
             }
-            children.clear();
-            children.extend(nixie_core::ast::traversal::get_children(&data.kind));
-            stack.extend(children.iter().copied());
+            stack.extend(nixie_core::ast::traversal::get_children(&data.kind));
         }
-        BoundOnly { names, declared }
+        scan.assertions_scanned = self.assertions.len();
+        core::cell::RefMut::map(scan, |scan| &mut scan.bound)
     }
 
-    /// Whether `term` has a bound-only variable (see
-    /// [`Context::bound_only_variables`]) as a free variable.
     pub(super) fn mentions_bound_variable(&self, term: TermId, bound: &BoundOnly) -> bool {
         !bound.names.is_empty()
             && self
@@ -1102,7 +1111,17 @@ impl Context {
 /// The `(name, sort)` pairs a quantifier of the assertions binds, and the
 /// declared constants (a declared constant sharing a bound name and sort is
 /// the same term, and is kept).
-pub(super) struct BoundOnly {
-    names: crate::prelude::FxHashSet<(nixie_core::interner::Spur, SortId)>,
-    declared: crate::prelude::FxHashSet<TermId>,
+#[derive(Default, Debug)]
+pub(in crate::context) struct BoundOnly {
+    pub(in crate::context) names: crate::prelude::FxHashSet<(nixie_core::interner::Spur, SortId)>,
+    pub(in crate::context) declared: crate::prelude::FxHashSet<TermId>,
+}
+
+/// [`BoundOnly`] as kept between reads, with how far the declarations and
+/// the assertions have been scanned.
+#[derive(Default, Debug)]
+pub(in crate::context) struct BoundScan {
+    declared_scanned: usize,
+    assertions_scanned: usize,
+    bound: BoundOnly,
 }
