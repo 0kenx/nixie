@@ -38,7 +38,7 @@ GROUPS = [
     (
         "The solver",
         "The CDCL(T) solver and the libraries it is made of. A bare `cargo build` builds the rows marked `yes`; `nixie-nostd-smoke` is built by `just verify`.",
-        ["nixie", "nixie-core", "nixie-math", "nixie-time", "nixie-sat", "nixie-nlsat", "nixie-theories", "nixie-solver", "nixie-proof", "nixie-heap", "nixie-opt", "nixie-spacer", "nixie-ml", "nixie-nostd-smoke", "nixie-cli"],
+        ["nixie", "nixie-core", "nixie-math", "nixie-base", "nixie-time", "nixie-sat", "nixie-nlsat", "nixie-theories", "nixie-solver", "nixie-proof", "nixie-heap", "nixie-opt", "nixie-spacer", "nixie-ml", "nixie-nostd-smoke", "nixie-cli"],
     ),
     (
         "The TLA+ front end",
@@ -61,8 +61,9 @@ GROUPS = [
 # inherited generic one; the manifests' own descriptions are used otherwise.
 DESCRIBE = {
     "nixie": "The meta-crate: one dependency, every library, `std` and `nlsat` on by default",
-    "nixie-core": "Term language (AST, sorts, interner), SMT-LIB parser and printer, rewrite engine, tactics, e-matching, model construction, arithmetic quantifier elimination",
+    "nixie-core": "Term language (AST, sorts, interner), SMT-LIB parser and printer, rewrite engine, tactics, e-matching, model construction, arithmetic quantifier elimination; re-exports `nixie-base`",
     "nixie-time": "Wasm-safe `std::time` drop-ins: the one place any library crate reads a clock",
+    "nixie-base": "The base of the foundation: the environment snapshot, the `no_std` shims, the profiling counters, the error type",
     "nixie-nlsat": "NLSAT / CAD solver for nonlinear arithmetic",
     "nixie-solver": "CDCL(T) orchestration: the SAT core drives the theories, SMT-LIB execution, model construction",
     "nixie-sat": "CDCL SAT core",
@@ -159,7 +160,7 @@ def render(meta: dict) -> str:
     lines.append("")
     lines.append("A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only, optional ones marked; dev-dependencies and feature-conditional edges such as `nlsat` are in the manifests). `nixie-core → nixie-math` is for SMT-LIB `div`/`mod` semantics and `nixie-time` for the clock; nothing else in the foundation reaches upward.")
     lines.append("")
-    order = ["nixie-time", "nixie-math", "nixie-core", "nixie-sat", "nixie-nlsat", "nixie-proof", "nixie-theories", "nixie-solver", "nixie-heap", "nixie-spacer", "nixie-opt", "nixie-ml", "nixie-smtcomp", "nixie-testcorpus", "nixie", "nixie-cli", "nixie-wasm", "nixie-nostd-smoke", "nixie-tla-syntax", "nixie-tla", "nixie-tla-check", "bench-regression", "bench-profile", "nixie-z3-parity", "nixie-obligation"]
+    order = ["nixie-time", "nixie-math", "nixie-base", "nixie-core", "nixie-sat", "nixie-nlsat", "nixie-proof", "nixie-theories", "nixie-solver", "nixie-heap", "nixie-spacer", "nixie-opt", "nixie-ml", "nixie-smtcomp", "nixie-testcorpus", "nixie", "nixie-cli", "nixie-wasm", "nixie-nostd-smoke", "nixie-tla-syntax", "nixie-tla", "nixie-tla-check", "bench-regression", "bench-profile", "nixie-z3-parity", "nixie-obligation"]
     assert sorted(order) == sorted(members), set(order) ^ set(members)
     for n in order:
         p = by_name[n]

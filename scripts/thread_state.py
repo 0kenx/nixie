@@ -28,7 +28,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CRATES = ["nixie-core", "nixie-math", "nixie-sat", "nixie-theories", "nixie-solver", "nixie-nlsat", "nixie-proof", "nixie-spacer", "nixie-opt"]
+CRATES = ["nixie-base", "nixie-core", "nixie-math", "nixie-sat", "nixie-theories", "nixie-solver", "nixie-nlsat", "nixie-proof", "nixie-spacer", "nixie-opt"]
 # Interior mutability that is not a counter and not a memo: a cell, a lock
 # or a `no_std` local. (`Atomic*` is a counter and `OnceLock`/`LazyLock`/
 # `OnceCell` a memo of a process-wide constant: both are listed, not asked.)

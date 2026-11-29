@@ -8,7 +8,7 @@ read before the first solve, unset without an operating system – is in
 `spec/system/configuration.md`.
 
 The library crates read the process environment in one place only – the
-snapshot in `nixie-core/src/lib.rs`'s `env` module, through `env::get`,
+snapshot in `nixie-base/src/lib.rs`'s `env` module, through `env::get`,
 `env::get_os` and `env::is_set` – so this list is the set of call sites of
 those three functions. A read whose value is only tested for presence is a
 switch ("set / unset"); one whose value is used is a knob with a value.
@@ -64,7 +64,7 @@ def main() -> int:
         "verify` fails when this page is stale.",
         "",
         "The library crates read the environment in **one place**: the snapshot",
-        "in `nixie-core`'s `env` module, captured the first time anything asks",
+        "in `nixie-base`'s `env` module, captured the first time anything asks",
         "and served from memory afterwards (no call site performs a `getenv`,",
         "so a probe consulted per propagation costs a hash lookup).",
         "Consequences:",

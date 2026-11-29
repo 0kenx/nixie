@@ -251,7 +251,7 @@ enum RecordedStep {
 }
 
 #[cfg(feature = "profiling")]
-use nixie_core::profiling::{ProfilingCategory, ScopedTimer};
+use nixie_base::profiling::{ProfilingCategory, ScopedTimer};
 
 impl ProofRecorder {
     /// Create a new proof recorder

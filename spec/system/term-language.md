@@ -157,14 +157,16 @@ paragraph in `lib.rs` SHALL be kept true by deletion (ADR
 ## 9. Process-wide services
 
 1. **The environment snapshot.** `nixie_core::env::{get, get_os, is_set}`
-   read a snapshot of the whole environment captured on the first lookup.
-   No other site in a library crate reads the environment; `just env-gate`
-   fails on one (ADR [0007](../ADRs/0007-env-snapshot-tracing.md)). Without
-   an operating system every lookup answers *unset*.
+   – `nixie_base::env`, re-exported ([`foundations.md`](foundations.md)
+   §1.4) – read a snapshot of the whole environment captured on the first
+   lookup. No other site in a library crate reads the environment; `just
+   env-gate` fails on one (ADR [0007](../ADRs/0007-env-snapshot-tracing.md)).
+   Without an operating system every lookup answers *unset*.
 2. **`no_std` shims.** `nixie_core::no_std` provides `OnceLock`, `Mutex`
    and the atomics the library crates use in a build without `std`, with
-   the `std` types' semantics; a library crate uses them instead of the
-   `std` types so that it compiles in both configurations.
+   the `std` types' semantics (`nixie_base::no_std`), and `F64Ext`
+   (`nixie-math`); a library crate uses them instead of the `std` types so
+   that it compiles in both configurations.
 3. **Streams.** The crate writes to no stream: `#![deny(clippy::print_stdout,
    clippy::print_stderr)]` at its root, diagnostics as `tracing` events.
 4. **`unsafe`.** `#![deny(unsafe_code)]` at the crate root.

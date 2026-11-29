@@ -10,7 +10,7 @@
 //!
 //! * the diagnostics are `tracing` events now (issue #56) – the subscriber's
 //!   level is the switch, and no `NIXIE_*_TRACE` variable is read at all;
-//! * every remaining read goes through `nixie_core::env`'s process-start
+//! * every remaining read goes through `nixie_base::env`'s process-start
 //!   snapshot (issue #55), so even an uncached lookup is a hash probe.
 //!
 //! What is left here are switches that *change what the solver does*

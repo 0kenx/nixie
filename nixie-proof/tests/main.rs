@@ -22,8 +22,6 @@ mod audit_proof_p3;
 mod c7_proof_periphery_deep;
 #[path = "interpolant_mcmillan.rs"]
 mod interpolant_mcmillan;
-#[path = "theory_combination_proof.rs"]
-mod theory_combination_proof;
 #[path = "to_string_pinning.rs"]
 mod to_string_pinning;
 

@@ -86,7 +86,7 @@ clock-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     pattern='std::time::(Instant|SystemTime|UNIX_EPOCH)\b|use std::time::\{[^}]*\b(Instant|SystemTime|UNIX_EPOCH)\b'
-    crates="nixie-core nixie-math nixie-sat nixie-nlsat nixie-theories nixie-solver nixie-proof nixie-spacer nixie-opt nixie-tla-check nixie-smtcomp"
+    crates="nixie-base nixie-core nixie-math nixie-sat nixie-nlsat nixie-theories nixie-solver nixie-proof nixie-spacer nixie-opt nixie-tla-check nixie-smtcomp"
     if rg -n "$pattern" $crates --glob '*.rs'; then
         echo "error: a clock read bypasses nixie-time: \`std::time::Instant\`/\`SystemTime\` abort on wasm32-unknown-unknown – use \`nixie_time::Instant\`/\`SystemTime\` (issue #54)" >&2
         exit 1
@@ -216,7 +216,7 @@ fuzz-list:
     @echo "Available fuzz targets: {{_fuzz_targets}}"
 
 # The library crates read the environment in one place (issue #55): the
-# process-start snapshot in nixie-core's `env` module (`env::get`, `get_os`,
+# process-start snapshot in nixie-base's `env` module (`env::get`, `get_os`,
 # `is_set`). A raw read anywhere else – `std::env::var`, `var_os`, `getenv`
 # – bypasses the snapshot and brings back the per-call-site `getenv` cost
 # the snapshot removed (measured at two thirds of a run's cycles when the
@@ -229,9 +229,9 @@ env-gate:
     pattern='\b(std::env::var|env::var_os|nixie_core::env::var|getenv)\('
     # Test code may read the environment for its own purposes (a child
     # process recognising itself); the library may not.
-    if rg -n "$pattern" nixie-core/src nixie-math/src nixie-sat/src nixie-theories/src nixie-solver/src \
-        --glob '*.rs' --glob '!nixie-core/src/lib.rs' --glob '!**/tests.rs' --glob '!**/tests/**'; then
-        echo "error: an environment read outside nixie-core's \`env\` snapshot (issue #55) – use \`crate::env::get\`/\`get_os\`/\`is_set\`" >&2
+    if rg -n "$pattern" nixie-base/src nixie-core/src nixie-math/src nixie-sat/src nixie-theories/src nixie-solver/src \
+        --glob '*.rs' --glob '!nixie-base/src/lib.rs' --glob '!**/tests.rs' --glob '!**/tests/**'; then
+        echo "error: an environment read outside nixie-base's \`env\` snapshot (issue #55) – use \`crate::env::get\`/\`get_os\`/\`is_set\`" >&2
         exit 1
     fi
     python3 scripts/gen_environment_doc.py --check

@@ -77,7 +77,7 @@ negative results. A page there is expected to go stale; a page under
 | Crate | Role |
 |---|---|
 | `nixie` | the meta-crate: one dependency, every library |
-| `nixie-time`, `nixie-math` | the clock behind one crate; exact arithmetic, polynomials, algebraic numbers, intervals, rigorous transcendental enclosures, finite fields |
+| `nixie-time`, `nixie-math`, `nixie-base` | the clock behind one crate; exact arithmetic, polynomials, algebraic numbers, intervals, rigorous transcendental enclosures, finite fields; the environment snapshot, the `no_std` shims, the profiling counters and the error type every library crate needs |
 | `nixie-core` | the term language: sorts, hash-consed terms, the SMT-LIB parser and printer, rewriting, tactics, e-matching, quantifier elimination, model values |
 | `nixie-sat` | the CDCL SAT core, its preprocessing and in-processing, DIMACS, proof tracers |
 | `nixie-nlsat` | nonlinear real arithmetic by cell decomposition |

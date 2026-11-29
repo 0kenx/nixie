@@ -1,9 +1,10 @@
-# Foundations: `nixie-time` and `nixie-math`
+# Foundations: `nixie-time`, `nixie-math` and `nixie-base`
 
-**Scope.** The two crates at the bottom of the dependency graph: the clock
-every crate reads the time through, and the exact mathematics every
+**Scope.** The three crates at the bottom of the dependency graph: the
+clock every crate reads the time through, the exact mathematics every
 arithmetic theory and the real-closure and finite-field engines are built
-on. Neither knows a term.
+on, and the base every library crate needs – the environment snapshot, the
+`no_std` shims, the profiling counters, the error type. None knows a term.
 
 ## 1. `nixie-time`
 
@@ -44,6 +45,26 @@ call on it fails. Nixie reads the clock on its main `check-sat` path, so a
 - Every duration the solver reports reads zero on the frozen clock; a
   wasm caller measures around the call.
 - No loop in the workspace uses the clock as its only exit.
+
+### 1.4 `nixie-base`: the base under the term language
+
+1. `nixie-base` holds what every library crate needs of the foundation and
+   none of the term language: the environment snapshot (`env`), the
+   `no_std` shims (`no_std`), the profiling counters (`profiling`, behind
+   the `profiling` feature) and the error type (`error`). It depends on
+   `nixie-time` only, builds as `no_std` + `alloc` without its `std`
+   feature, and carries the crate-root attributes of the library crates
+   (`deny(unsafe_code)`, no stream).
+2. `nixie-core` re-exports all four modules at the same paths
+   (`nixie_core::env`, `nixie_core::no_std`, `nixie_core::profiling`,
+   `nixie_core::error`), so a crate that depends on the term language
+   changes nothing; `nixie_core::no_std` adds `F64Ext` from `nixie-math`.
+3. A crate that needs only the base – the SAT core, the proof crate –
+   depends on `nixie-base` and not on `nixie-core` for it
+   ([`architecture.md`](architecture.md) §4.9, ADR
+   [0026](../ADRs/0026-the-base-crate.md)). `nixie-sat` keeps its edge on
+   `nixie-core` for the tactic framework alone (ADR
+   [0002](../ADRs/0002-sat-core-tactics.md)).
 
 ## 2. `nixie-math`
 

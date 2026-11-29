@@ -12,7 +12,10 @@ categories = ["algorithms", "development-tools::testing"]
 autotests = false
 
 [dependencies]
-nixie-core = { workspace = true, features = ["std"] }
+# The term language is not needed: the proof crate's two uses of `nixie-core`
+# were `TermId` in a combination-certificate module no product reached (gone,
+# ADR 0026) and the profiling counters, which are `nixie-base`'s.
+nixie-base = { workspace = true, features = ["std"] }
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true, features = ["std"] }
 smallvec.workspace = true
@@ -21,7 +24,9 @@ thiserror = { workspace = true, features = ["std"] }
 tracing = { workspace = true, features = ["std"] }
 bumpalo = { workspace = true, optional = true }
 regex = "1.13"
-num-rational = { workspace = true, features = ["std"] }
+# `num-bigint`: `BigRational` is `Ratio<BigInt>`, behind num-rational's feature;
+# `nixie-core` used to turn it on for this crate through unification.
+num-rational = { workspace = true, features = ["std", "num-bigint"] }
 num-bigint = { workspace = true, features = ["std"] }
 nixie-sat = { workspace = true, optional = true, features = ["std"] }
 serde = { version = "1.0", features = ["derive"], optional = true }
@@ -30,7 +35,7 @@ serde = { version = "1.0", features = ["derive"], optional = true }
 default = []
 sat-integration = ["nixie-sat"]
 serde = ["dep:serde", "smallvec/serde"]
-profiling = ["nixie-core/profiling"]
+profiling = ["nixie-base/profiling"]
 arena = ["dep:bumpalo"]
 
 [dev-dependencies]

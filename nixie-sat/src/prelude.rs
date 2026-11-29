@@ -43,9 +43,11 @@ pub(crate) type FxHashSet<K> =
     hashbrown::HashSet<K, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
 // Under `no_std` the `std`-only `f64` methods (`log10`, `ceil`, ...) come
-// from `F64Ext` and `std::sync::{Mutex, OnceLock}` from their stand-ins (all
-// defined in `nixie_core::no_std`); every module gets them through this glob.
+// from `F64Ext` (`nixie-math`) and `std::sync::{Mutex, OnceLock}` from their
+// stand-ins (`nixie_base::no_std`); every module gets them through this glob.
 #[cfg(not(feature = "std"))]
-pub(crate) use nixie_core::no_std::{F64Ext, Mutex, OnceLock};
+pub(crate) use nixie_base::no_std::{Mutex, OnceLock};
+#[cfg(not(feature = "std"))]
+pub(crate) use nixie_math::F64Ext;
 #[cfg(feature = "std")]
 pub(crate) use std::sync::{Mutex, OnceLock};

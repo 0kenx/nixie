@@ -42,6 +42,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIBRARY = [
+    "nixie-base",
     "nixie-core",
     "nixie-math",
     "nixie-sat",

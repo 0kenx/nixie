@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "nixie",
     "nixie-core",
+    "nixie-base",
     "nixie-time",
     "nixie-tla-syntax",
     "nixie-tla",
@@ -40,6 +41,7 @@ members = [
 default-members = [
     "nixie",
     "nixie-core",
+    "nixie-base",
     "nixie-time",
     "nixie-math",
     "nixie-sat",
@@ -99,6 +101,10 @@ nixie-core = { version = "0.3.2", path = "nixie-core", default-features = false 
 # Wasm-safe std::time drop-ins: the single place any Nixie crate reads a
 # clock (see nixie-time/src/lib.rs). Depends on nothing, sits below nixie-math.
 nixie-time = { version = "0.3.2", path = "nixie-time", default-features = false }
+# The base of the foundation (ADR 0026): the environment snapshot, the `no_std`
+# shims, the profiling counters and the error type – what the SAT core and the
+# proof crate need of the term language's crate without its term language.
+nixie-base = { version = "0.3.2", path = "nixie-base", default-features = false }
 # TLA+ front end: pure-Rust SANY replacement. Leaf crate, depends on no other
 # nixie crate (see agent/memory/guides/tla-frontend-design.md).
 nixie-tla-syntax = { version = "0.3.2", path = "nixie-tla-syntax" }

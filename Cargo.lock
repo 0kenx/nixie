@@ -1708,6 +1708,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nixie-base"
+version = "0.3.2"
+dependencies = [
+ "nixie-time",
+ "portable-atomic",
+ "spin 0.9.9",
+ "thiserror",
+]
+
+[[package]]
 name = "nixie-cli"
 version = "0.3.2"
 dependencies = [
@@ -1756,6 +1766,7 @@ dependencies = [
  "bumpalo",
  "hashbrown 0.17.2",
  "lasso",
+ "nixie-base",
  "nixie-math",
  "nixie-time",
  "num-bigint",
@@ -1769,7 +1780,6 @@ dependencies = [
  "rhai",
  "rustc-hash",
  "smallvec",
- "spin 0.9.9",
  "thiserror",
  "tracing",
  "wide",
@@ -1878,7 +1888,7 @@ version = "0.3.2"
 dependencies = [
  "bumpalo",
  "criterion",
- "nixie-core",
+ "nixie-base",
  "nixie-sat",
  "nixie-time",
  "num-bigint",
@@ -1898,7 +1908,9 @@ version = "0.3.2"
 dependencies = [
  "hashbrown 0.17.2",
  "libm",
+ "nixie-base",
  "nixie-core",
+ "nixie-math",
  "nixie-proof",
  "nixie-testcorpus",
  "nixie-time",

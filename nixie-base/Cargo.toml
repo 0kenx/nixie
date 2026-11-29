@@ -1,0 +1,33 @@
+[package]
+name = "nixie-base"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The pieces of the Nixie foundation every library crate needs: the environment snapshot, the no_std shims, the profiling counters, the error type"
+keywords = ["smt", "no-std", "env", "profiling"]
+categories = ["no-std", "development-tools::profiling"]
+
+[dependencies]
+thiserror = { workspace = true, default-features = false }
+# `no_std::{Mutex, OnceLock, Local*}` (see `src/lib.rs`); reached only by the
+# `no_std` builds.
+spin.workspace = true
+portable-atomic = { workspace = true }
+# The single place this crate reads a clock (wasm-safe; see nixie-time).
+nixie-time = { workspace = true }
+
+[features]
+default = ["std"]
+std = [
+    "nixie-time/std",
+    "thiserror/std",
+]
+# The profiling counters are compiled in on request, like the crates above
+# this one: a probe that is off evaluates nothing.
+profiling = ["std"]
+
+[lints]
+workspace = true

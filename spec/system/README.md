@@ -15,7 +15,7 @@ tree currently does. Pages are grouped by the layer they specify.
 
 | Page | Crate(s) |
 |---|---|
-| [`foundations.md`](foundations.md) | `nixie-time`, `nixie-math` |
+| [`foundations.md`](foundations.md) | `nixie-time`, `nixie-math`, `nixie-base` |
 | [`term-language.md`](term-language.md) | `nixie-core`: sorts, terms, parser, printer, rewriting, tactics, e-matching, quantifier elimination, models |
 | [`sat-core.md`](sat-core.md) | `nixie-sat` |
 | [`theories.md`](theories.md) | `nixie-theories`, `nixie-nlsat`: every theory's semantics and obligations |

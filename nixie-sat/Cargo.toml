@@ -14,8 +14,8 @@ autotests = false
 [features]
 default = ["std"]
 std = [
-    "nixie-time/std", "rayon", "tracing/std", "rustc-hash/std", "nixie-core/std"]
-profiling = ["std", "nixie-core/profiling"]
+    "nixie-time/std", "nixie-base/std", "rayon", "tracing/std", "rustc-hash/std", "nixie-core/std"]
+profiling = ["std", "nixie-core/profiling", "nixie-base/profiling"]
 # Enable verbose debug output in conflict analysis
 analyze-debug = []
 # Compile in the BCP anatomy counters (`NIXIE_BCP_STATS=1` at runtime to
@@ -37,7 +37,13 @@ bcp-regions = ["std"]
 clause-traffic = ["std"]
 
 [dependencies]
+# `nixie-core` for the tactic framework the in-processing tactics are written
+# against (ADR 0002) – and for nothing else; `nixie-base` for the environment
+# snapshot, the `no_std` shims and the profiling counters; `nixie-math` for
+# `F64Ext` (ADR 0026).
 nixie-core = { workspace = true, default-features = false }
+nixie-base = { workspace = true }
+nixie-math = { workspace = true }
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true }
 # Diagnostics are `tracing` events (issue #56); the binary picks the subscriber.

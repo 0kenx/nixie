@@ -17,7 +17,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CRATES = ["nixie-core", "nixie-math", "nixie-sat", "nixie-theories", "nixie-solver", "nixie-nlsat", "nixie-proof", "nixie-spacer", "nixie-opt"]
+CRATES = ["nixie-base", "nixie-core", "nixie-math", "nixie-sat", "nixie-theories", "nixie-solver", "nixie-nlsat", "nixie-proof", "nixie-spacer", "nixie-opt"]
 # The audited files: the SAT core's clause arena and the cursor, trail and
 # session kernels that index it; each block states its invariant.
 AUDITED = {

@@ -25,8 +25,10 @@ num-integer = { workspace = true, default-features = false }
 hashbrown.workspace = true
 portable-atomic = { workspace = true }
 portable-atomic-util = { workspace = true }
-# `no_std::{Mutex, OnceLock}` (see `src/lib.rs`); reached only by the `no_std` builds.
-spin.workspace = true
+# The base of the foundation (ADR 0026): the environment snapshot, the `no_std`
+# shims, the profiling counters and the error type live here and are
+# re-exported by this crate, so nothing above changes what it names.
+nixie-base = { workspace = true }
 # SMT-LIB integer operator semantics live here once – `rational::{div_euclid,
 # mod_euclid, checked_*}` – and the term builder, the ground folder and the
 # model validator all evaluate `div`/`mod` through them, so a `div` that folds
@@ -63,6 +65,7 @@ rayon = { workspace = true, optional = true }
 # graph free of rhai's MPL-2.0 `smartstring` dependency.
 default = ["std", "scripting", "property-tests"]
 std = [
+    "nixie-base/std",
     "nixie-time/std",
     "lasso",
     "bumpalo",
@@ -81,7 +84,7 @@ std = [
 # reverse.
 scripting = ["dep:rhai", "std"]
 arena = ["bumpalo"]
-profiling = ["std"]
+profiling = ["std", "nixie-base/profiling"]
 property-tests = []
 
 [dev-dependencies]
