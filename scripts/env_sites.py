@@ -20,7 +20,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # The ceilings at the time of the gate (ADR 0028): the count may fall freely.
-CEILINGS = {"nixie-sat": 159, "nixie-solver": 116, "nixie-theories": 47, "nixie-core": 1}
+CEILINGS = {"nixie-sat": 148, "nixie-solver": 116, "nixie-theories": 47, "nixie-core": 1}
 READ = re.compile(r"\benv::(get|get_os|is_set)\(")
 CRATES = ["nixie-sat", "nixie-solver", "nixie-theories", "nixie-core", "nixie-base", "nixie-math", "nixie-nlsat", "nixie-proof", "nixie-spacer", "nixie-opt"]
 

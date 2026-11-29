@@ -26,7 +26,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the fallback at its read site.
 
-210 variables, 323 read sites.
+210 variables, 312 read sites.
 
 ## The three lists
 
@@ -59,7 +59,7 @@ its name and read sites; `spec/system/configuration.md` §4 states the rule):
 | `NIXIE_ARRAY_LEMMA_LOG` | diagnostic (switch) | `nixie-solver/src/solver/array_axioms.rs` |
 | `NIXIE_ASSERT_FOLD` | experiment switch (value) | `nixie-solver/src/solver/assert_fold.rs` |
 | `NIXIE_ATOM_SLACK_MEMO` | experiment switch (value) | `nixie-theories/src/arithmetic/solver.rs` |
-| `NIXIE_AUDIT_NLZBS` | experiment switch (value) | `nixie-solver/src/solver/check_bv.rs` |
+| `NIXIE_AUDIT_NLZBS` | experiment switch (value) | `nixie-solver/src/solver/bv_nlz_audit.rs` |
 | `NIXIE_AWALK_TRACE` | diagnostic (switch) | `nixie-sat/src/env_flags.rs` |
 | `NIXIE_BCP_STATS` | diagnostic (value) | `nixie-sat/src/lib.rs` |
 | `NIXIE_BOUND_PROP` | experiment switch (value) | `nixie-solver/src/solver/theory_manager.rs` |
@@ -249,7 +249,7 @@ its name and read sites; `spec/system/configuration.md` §4 states the rule):
 | `NIXIE_VIVIFY_TRACE` | diagnostic (switch) | `nixie-sat/src/lib.rs` |
 | `NIXIE_VMTF_SCAN` | experiment switch (value) | `nixie-sat/src/lib.rs` |
 | `NIXIE_WALK_STRIP_FIXED` | experiment switch (value) | `nixie-sat/src/lib.rs` |
-| `NIXIE_WARMUP` | experiment switch (value) | `nixie-sat/src/config_presets.rs`; `nixie-sat/src/solver/mod.rs` |
+| `NIXIE_WARMUP` | experiment switch (value) | `nixie-sat/src/solver/mod.rs` |
 | `NIXIE_WARMUP_NULL` | experiment switch (value) | `nixie-sat/src/lib.rs` |
 | `NIXIE_WDUMP_RANGE` | experiment switch (value) | `nixie-sat/src/solver/search_ext.rs` |
 | `NIXIE_XOR` | experiment switch (value) | `nixie-sat/src/solver/solve.rs` |

@@ -331,6 +331,11 @@ pub struct SolverConfig {
     /// re-measured after search-core changes through [`Self::from_env`]'s
     /// `NIXIE_SAT_VMTF_FOCUS`, not through a read below the configuration.
     pub focused_vmtf: bool,
+    /// The SAT core's experiment overrides from the process environment
+    /// ([`nixie_sat::SatEnvOverrides`]), applied to the SAT configuration
+    /// this solver builds. Empty in every typed constructor; filled by
+    /// [`Self::from_env`].
+    pub sat_overrides: nixie_sat::SatEnvOverrides,
     /// Cap on the number of ground instances a single bounded-integer
     /// quantifier may be expanded into at assert time (`0` disables the
     /// expansion entirely).
@@ -401,6 +406,7 @@ impl SolverConfig {
         if crate::env::get("NIXIE_SAT_VMTF_FOCUS").is_ok_and(|v| v == "1") {
             config.focused_vmtf = true;
         }
+        config.sat_overrides = nixie_sat::SatEnvOverrides::from_env();
         config
     }
 }
@@ -437,6 +443,7 @@ impl SolverConfig {
             enable_inprocessing: false, // No inprocessing for speed
             inprocessing_interval: 0,
             focused_vmtf: false,
+            sat_overrides: nixie_sat::SatEnvOverrides::default(),
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -493,6 +500,7 @@ impl SolverConfig {
             // duthen-50 12.2 s vs 16.9 s without).
             inprocessing_interval: 2000,
             focused_vmtf: false,
+            sat_overrides: nixie_sat::SatEnvOverrides::default(),
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -534,6 +542,7 @@ impl SolverConfig {
             enable_inprocessing: true,
             inprocessing_interval: 5000, // More frequent inprocessing
             focused_vmtf: false,
+            sat_overrides: nixie_sat::SatEnvOverrides::default(),
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -576,6 +585,7 @@ impl SolverConfig {
             enable_inprocessing: false,
             inprocessing_interval: 0,
             focused_vmtf: false,
+            sat_overrides: nixie_sat::SatEnvOverrides::default(),
             // `minimal()` disables every optional rewrite; the caller asked for
             // full control, so quantifiers keep their plain MBQI path.
             finite_expansion_budget: 0,

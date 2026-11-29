@@ -1149,8 +1149,8 @@ impl Default for SolverConfig {
             inprocessing_interval: 5000,
             elim_interval: 2000,
             enable_chronological_backtrack: true,
-            chrono_always: crate::env::get("NIXIE_CHRONO_ALWAYS").is_ok_and(|v| v == "1"),
-            chrono_reuse: crate::env::get("NIXIE_CHRONO_REUSE").is_ok_and(|v| v == "1"),
+            chrono_always: false,
+            chrono_reuse: false,
             restart_maxgap: None,
             restart_drought_maxgap: None,
             chrono_reuse_after: 0,
@@ -1172,7 +1172,7 @@ impl Default for SolverConfig {
             walk: true,
             walk_nonstable: true,
             walk_effort: 80,
-            walk_warmup: crate::env::get("NIXIE_WARMUP").is_ok_and(|v| v != "0"),
+            walk_warmup: false,
             reuse_trail: true,
             // Off by default: BOTH probing passes previously had a proven
             // false-UNSAT on satisfiable input (`circuit_48in64out_with_700gates…cnf`,
@@ -1746,34 +1746,14 @@ impl Solver {
         Self::with_config(SolverConfig::default())
     }
 
-    /// Create a new solver with configuration
+    /// Create a new solver with configuration.
     ///
-    /// The `NIXIE_CHRONO_REUSE` / `NIXIE_CHRONO_ALWAYS` experiment overrides
-    /// are re-applied here: presets hard-set both fields (`chrono_reuse:
-    /// false` everywhere), which used to stomp the env knobs read in
-    /// `SolverConfig::default` – the switches were dead for any
-    /// preset-built solver (found while preparing the reuse re-study;
-    /// `agent/memory/studies/2026-08-chronoreusetrail-rejected.md` follow-up).
+    /// Reads no environment: the configuration is the solver's (ADR 0028).
+    /// The process's experiment overrides of the SAT configuration are
+    /// [`SatEnvOverrides`], applied by whoever builds the configuration for
+    /// the user's run ([`SolverConfig::with_env_overrides`]).
     #[must_use]
     pub fn with_config(config: SolverConfig) -> Self {
-        let mut config = config;
-        if let Ok(v) = crate::env::get("NIXIE_CHRONO_REUSE") {
-            config.chrono_reuse = v == "1";
-        }
-        if let Ok(v) = crate::env::get("NIXIE_CHRONO_REUSE_AFTER")
-            && let Ok(n) = v.parse::<u64>()
-        {
-            config.chrono_reuse_after = n;
-            config.chrono_reuse = true;
-        }
-        if let Ok(v) = crate::env::get("NIXIE_CHRONO_ALWAYS") {
-            config.chrono_always = v == "1";
-        }
-        if let Ok(v) = crate::env::get("NIXIE_SAT_CACHING")
-            && let Ok(n) = v.parse::<u8>()
-        {
-            config.sat_caching = n;
-        }
         let chrono_enabled = config.enable_chronological_backtrack;
         let chrono_threshold = config.chrono_backtrack_threshold;
         let chrono_always = config.chrono_always;
@@ -2082,3 +2062,81 @@ impl Solver {
 
 #[cfg(test)]
 mod tests;
+
+/// The experiment overrides of the SAT configuration that a process sets
+/// through its environment (ADR 0028): read once, by [`Self::from_env`],
+/// and applied to a configuration by [`Self::apply`].
+///
+/// | variable | field | value |
+/// |---|---|---|
+/// | `NIXIE_CHRONO_REUSE` | `chrono_reuse` | `1` on, anything else off |
+/// | `NIXIE_CHRONO_REUSE_AFTER` | `chrono_reuse_after` (and `chrono_reuse` on) | an integer |
+/// | `NIXIE_CHRONO_ALWAYS` | `chrono_always` | `1` on, anything else off |
+/// | `NIXIE_SAT_CACHING` | `sat_caching` | an integer |
+/// | `NIXIE_WARMUP` | `walk_warmup` | `0` off, anything else on |
+///
+/// An unset variable leaves the configuration's own value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SatEnvOverrides {
+    /// `NIXIE_CHRONO_REUSE`.
+    pub chrono_reuse: Option<bool>,
+    /// `NIXIE_CHRONO_REUSE_AFTER`.
+    pub chrono_reuse_after: Option<u64>,
+    /// `NIXIE_CHRONO_ALWAYS`.
+    pub chrono_always: Option<bool>,
+    /// `NIXIE_SAT_CACHING`.
+    pub sat_caching: Option<u8>,
+    /// `NIXIE_WARMUP`.
+    pub walk_warmup: Option<bool>,
+}
+
+impl SatEnvOverrides {
+    /// The overrides the process environment sets.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self {
+            chrono_reuse: crate::env::get("NIXIE_CHRONO_REUSE").ok().map(|v| v == "1"),
+            chrono_reuse_after: crate::env::get("NIXIE_CHRONO_REUSE_AFTER")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+            chrono_always: crate::env::get("NIXIE_CHRONO_ALWAYS")
+                .ok()
+                .map(|v| v == "1"),
+            sat_caching: crate::env::get("NIXIE_SAT_CACHING")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+            walk_warmup: crate::env::get("NIXIE_WARMUP").ok().map(|v| v != "0"),
+        }
+    }
+
+    /// Apply the overrides that are set to `config`.
+    pub fn apply(&self, config: &mut SolverConfig) {
+        if let Some(on) = self.chrono_reuse {
+            config.chrono_reuse = on;
+        }
+        if let Some(after) = self.chrono_reuse_after {
+            config.chrono_reuse_after = after;
+            config.chrono_reuse = true;
+        }
+        if let Some(on) = self.chrono_always {
+            config.chrono_always = on;
+        }
+        if let Some(n) = self.sat_caching {
+            config.sat_caching = n;
+        }
+        if let Some(on) = self.walk_warmup {
+            config.walk_warmup = on;
+        }
+    }
+}
+
+impl SolverConfig {
+    /// This configuration with the process's experiment overrides applied
+    /// ([`SatEnvOverrides::from_env`]): the form a front end builds for the
+    /// user's run, so an A/B through the environment keeps working.
+    #[must_use]
+    pub fn with_env_overrides(mut self) -> Self {
+        SatEnvOverrides::from_env().apply(&mut self);
+        self
+    }
+}

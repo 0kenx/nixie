@@ -1267,8 +1267,9 @@ pub use smoothed_lbd::{SmoothedLbdStats, SmoothedLbdTracker};
 #[cfg(feature = "bcp-work")]
 pub use solver::PropagationWork;
 pub use solver::{
-    BoxedBranchingHeuristic, BranchingHeuristic, RestartStrategy, Solver, SolverConfig,
-    SolverError, SolverResult, SolverStats, TheoryCallback, TheoryCheckResult, boxed_heuristic,
+    BoxedBranchingHeuristic, BranchingHeuristic, RestartStrategy, SatEnvOverrides, Solver,
+    SolverConfig, SolverError, SolverResult, SolverStats, TheoryCallback, TheoryCheckResult,
+    boxed_heuristic,
 };
 pub use stabilization::{
     SearchMode, StabilizationConfig, StabilizationManager, StabilizationStats,

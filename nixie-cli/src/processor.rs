@@ -844,7 +844,7 @@ fn process_single_file(
                     sat_config.clause_deletion_threshold = n as usize;
                 }
             }
-            let mut sat = nixie_sat::Solver::with_config(sat_config);
+            let mut sat = nixie_sat::Solver::with_config(sat_config.with_env_overrides());
             if let Ok(seed) = std::env::var("NIXIE_SAT_SEED")
                 && let Ok(seed) = seed.trim().parse::<u64>()
             {
@@ -1072,7 +1072,7 @@ fn process_single_file(
                     sat_config.clause_deletion_threshold = n as usize;
                 }
             }
-            let mut sat = nixie_sat::Solver::with_config(sat_config);
+            let mut sat = nixie_sat::Solver::with_config(sat_config.with_env_overrides());
             // `NIXIE_SAT_SEED=<u64>`: seed replication for benchmarking
             // (agent/memory/guides/benchmarking.md - a single trajectory is one sample of
             // a chaotic system).  Read once per solve, not per decision.

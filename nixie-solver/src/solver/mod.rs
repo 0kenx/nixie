@@ -483,7 +483,7 @@ impl Solver {
         // z3; see the freeze-set study).  `NIXIE_FREEZE_COLLAPSE=0` disables
         // for A/B.
         let freeze_collapse = crate::solver::freeze_collapse_enabled();
-        let sat_config = SatConfig {
+        let mut sat_config = SatConfig {
             restart_strategy: config.restart_strategy,
             enable_bve: freeze_collapse,
             enable_equiv_substitution: freeze_collapse,
@@ -507,6 +507,7 @@ impl Solver {
             },
             ..SatConfig::default()
         };
+        config.sat_overrides.apply(&mut sat_config);
 
         // Note: The following features are controlled by the SAT solver's preprocessor
         // and clause management systems. We pass the configuration but the actual
