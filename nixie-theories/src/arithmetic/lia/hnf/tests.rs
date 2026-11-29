@@ -394,3 +394,62 @@ fn solve_parity_shaped_system_is_feasible_for_even_charge() {
         other => panic!("odd charge must be infeasible, got {other:?}"),
     }
 }
+
+/// A deterministic 64-bit generator (splitmix64), so the differential is
+/// reproducible without a seed library.
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// The one-row chain answers what the general column-echelon reduction
+/// answers – verdict, core and witness term for term, guards included –
+/// on small rows with zeros and negative entries, on wide magnitudes
+/// around the guard, and on rows shaped like a cardinality sum.
+#[test]
+fn solve_single_row_matches_the_general_reduction() {
+    let mut rng = Lcg(0x7180_2026);
+    let shapes: fn(&mut Lcg) -> Vec<i128> = |rng| {
+        let width = 1 + rng.below(9) as usize;
+        (0..width)
+            .map(|_| match rng.below(6) {
+                0 => 0,
+                1 => i128::from(rng.below(1 << 40)) - (1 << 39),
+                2 => -(1i128 << 62) + i128::from(rng.below(1 << 20)),
+                3 => (1i128 << 62) + i128::from(rng.below(1 << 20)),
+                4 => i128::from(rng.below(7)) - 3,
+                _ => -i128::from(rng.below(1 << 20)),
+            })
+            .collect()
+    };
+    for _ in 0..20_000 {
+        let row = shapes(&mut rng);
+        let b = match rng.below(4) {
+            0 => i128::from(rng.below(1 << 40)) - (1 << 39),
+            1 => (1i128 << 62) + i128::from(rng.below(1 << 20)),
+            2 => -(1i128 << 62) - i128::from(rng.below(1 << 20)),
+            _ => i128::from(rng.below(2001)) - 1000,
+        };
+        let general = solve_integer_eq_system_rows(core::slice::from_ref(&row), &[b]);
+        let single = solve_single_integer_eq(&row, b);
+        assert_eq!(single, general, "row {row:?} = {b}");
+    }
+    // The wide cardinality sum itself: one row, every coefficient 1.
+    for n in [1usize, 2, 7, 100, 2000] {
+        let row = vec![1i128; n];
+        for b in [0, 1, n as i128, -3, n as i128 * 5] {
+            let single = solve_single_integer_eq(&row, b);
+            let general = solve_integer_eq_system_rows(core::slice::from_ref(&row), &[b]);
+            assert_eq!(single, general, "sum of {n} unit coefficients = {b}");
+        }
+    }
+}

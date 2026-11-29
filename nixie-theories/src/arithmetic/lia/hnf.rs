@@ -276,6 +276,16 @@ pub fn solve_integer_eq_system(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
     if rows != b.len() {
         return EqSolution::GiveUp;
     }
+    if rows == 1 {
+        return solve_single_integer_eq(&a[0], b[0]);
+    }
+    solve_integer_eq_system_rows(a, b)
+}
+
+/// [`solve_integer_eq_system`] by the column-echelon reduction itself (the
+/// path every system of two or more rows takes, and the reference the
+/// one-row chain is tested against).
+fn solve_integer_eq_system_rows(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
     let Some(e) = column_echelon(a, MAG_BOUND_SOLVE) else {
         return EqSolution::GiveUp;
     };
@@ -357,6 +367,121 @@ pub fn solve_integer_eq_system(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
             };
         }
         *xc = acc;
+    }
+    EqSolution::Feasible(x)
+}
+
+/// [`solve_integer_eq_system`] for one equation `Σⱼ aⱼ·xⱼ = b`: the gcd
+/// chain the column-echelon reduction of a single row performs, without
+/// its transform.  The reduction keeps a `cols × cols` unimodular matrix
+/// and rewrites every column of it at each Euclid step, which for one row
+/// of width n is n steps over n columns – 92 % of a run on the single wide
+/// sum `x_0 + … + x_n = n` (issue #80).  Of that transform a verdict or a
+/// witness reads the pivot column alone – the one that accumulates the
+/// Bézout vector `s` with `Σⱼ sⱼ·aⱼ = g` – and every other column is zero
+/// in the row after its step, so it can never become a pivot; its largest
+/// entry is what the general path's magnitude guard reads, and it is read
+/// here without the column.  Verdict (`Infeasible` iff `g ∤ b`), witness
+/// (`xⱼ = (b/g)·sⱼ`, the general path's coefficients term for term), core
+/// (`[0]`) and every guard are the general path's.
+fn solve_single_integer_eq(row: &[i128], b: i128) -> EqSolution {
+    let cols = row.len();
+    if cols > MAX_ENTRIES {
+        return EqSolution::GiveUp;
+    }
+    let mag = MAG_BOUND_SOLVE;
+    // The pivot column of the transform, by original column: the running
+    // Bézout vector.  `kept` lists the columns it holds an entry for (the
+    // rows of the transform the general path's step rewrites to a nonzero).
+    let mut s: Vec<i128> = vec![0i128; cols];
+    let mut kept: Vec<usize> = Vec::new();
+    // The largest magnitude among those entries: exactly the largest entry
+    // the discarded column of the next step would hold, once scaled.
+    let mut largest: i128 = 0;
+    let mut g: i128 = 0;
+    let mut started = false;
+    for (q, &aq) in row.iter().enumerate() {
+        if aq == 0 || !started {
+            if aq != 0 {
+                // The first nonzero column is the pivot column, as the
+                // identity column it starts as.
+                g = aq;
+                s[q] = 1;
+                kept.push(q);
+                largest = 1;
+                started = true;
+            }
+            continue;
+        }
+        let (g_new, m11, m12) = ext_gcd(g, aq);
+        if g_new == 0 {
+            break;
+        }
+        let (m21, m22) = (-aq / g_new, g / g_new);
+        // The row: the pivot takes `g_new`, the step's column zero.
+        if fits(g_new, mag).is_none() {
+            return EqSolution::GiveUp;
+        }
+        // The transform's step column, which is never read again: `m21` at
+        // every row the pivot column holds and `m22` at its own.
+        let dead_largest = match m21.checked_mul(largest) {
+            Some(product) => product,
+            None => return EqSolution::GiveUp,
+        };
+        if fits(dead_largest, mag).is_none() || fits(m22, mag).is_none() {
+            return EqSolution::GiveUp;
+        }
+        // The transform's pivot column: `m11·s + m12·(identity column q)`.
+        // Every entry is replaced by its scaled self, so the largest
+        // magnitude is taken over the scaled entries alone.
+        let mut scaled_largest: i128 = 0;
+        for &c in &kept {
+            let scaled = match m11.checked_mul(s[c]) {
+                Some(scaled) => scaled,
+                None => return EqSolution::GiveUp,
+            };
+            if fits(scaled, mag).is_none() {
+                return EqSolution::GiveUp;
+            }
+            s[c] = scaled;
+            scaled_largest = scaled_largest.max(scaled.abs());
+        }
+        largest = scaled_largest;
+        if fits(m12, mag).is_none() {
+            return EqSolution::GiveUp;
+        }
+        s[q] = m12;
+        largest = largest.max(m12.abs());
+        kept.push(q);
+        g = g_new;
+    }
+    // The pivot is normalized positive, its column negated with it.
+    if g < 0 {
+        for &c in &kept {
+            s[c] = -s[c];
+        }
+        g = -g;
+    }
+    // Forward substitution over the one pivot row, then the consistency
+    // rows (none but the pivot's own when the row is all zero).
+    let z0 = if g == 0 {
+        if b == 0 {
+            return EqSolution::Feasible(vec![0i128; cols]);
+        }
+        return EqSolution::Infeasible(vec![0]);
+    } else if b % g != 0 {
+        return EqSolution::Infeasible(vec![0]);
+    } else {
+        b / g
+    };
+    // Witness: `x = U·y` with `y = (z0, 0, …)`, i.e. the pivot column
+    // scaled – the one product of the general path's witness loop.
+    let mut x = vec![0i128; cols];
+    for &c in &kept {
+        x[c] = match s[c].checked_mul(z0) {
+            Some(product) => product,
+            None => return EqSolution::GiveUp,
+        };
     }
     EqSolution::Feasible(x)
 }

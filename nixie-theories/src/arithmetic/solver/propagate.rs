@@ -813,17 +813,15 @@ impl ArithSolver {
         less: bool,
         strict: bool,
     ) -> Option<(bool, Vec<TermId>)> {
-        let mut e = LinExpr::constant(-constant);
+        let mut vars: Vec<(VarId, Rational64)> = Vec::with_capacity(terms.len());
         for &(term, coef) in terms {
             let &var = self.term_to_var.get(&term)?;
-            e.add_term(var, coef);
+            vars.push((var, coef));
         }
-        let mut neg_e = LinExpr::constant(constant);
-        for &(term, coef) in terms {
-            if let Some(&var) = self.term_to_var.get(&term) {
-                neg_e.add_term(var, -coef);
-            }
-        }
+        let neg_vars: Vec<(VarId, Rational64)> =
+            vars.iter().map(|&(var, coef)| (var, -coef)).collect();
+        let e = LinExpr::from_terms(vars, -constant);
+        let neg_e = LinExpr::from_terms(neg_vars, constant);
         let base = self.reasons.len();
         let probe = |simplex: &mut Simplex, expr: LinExpr, is_strict: bool| -> Option<Vec<u32>> {
             simplex.push();
@@ -938,11 +936,7 @@ impl ArithSolver {
         // Atom:  sum(terms) ○ -constant   (the parse moved the folded
         // constant to the RHS as `constant`, so the LHS-RHS row is
         // sum + constant' ○ 0 with constant' = -constant).
-        let mut e = LinExpr::new();
-        for (v, c) in &var_terms {
-            e.add_term(*v, *c);
-        }
-        e.constant = -constant;
+        let e = LinExpr::from_terms(var_terms, -constant);
         let (less, strict) = if negate {
             (!less, !strict)
         } else {

@@ -414,12 +414,11 @@ impl ArithSolver {
         // the ArithSolver cache entry goes stale) while `int_equalities` was
         // truncated by the same pop, so the next assertion must re-record.
         let lia_is_new = true;
-        let mut expr = LinExpr::new();
-        for (term, coef) in lhs {
-            let var = self.intern(*term);
-            expr.add_term(var, *coef);
-        }
-        expr.add_constant(-rhs);
+        let vars: Vec<(VarId, Rational64)> = lhs
+            .iter()
+            .map(|&(term, coef)| (self.intern(term), coef))
+            .collect();
+        let expr = LinExpr::from_terms(vars, -rhs);
 
         // For LIA, check GCD-based infeasibility BEFORE normalization
         // (normalization divides by GCD, which would lose the infeasibility signal).

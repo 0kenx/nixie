@@ -810,6 +810,37 @@ impl LinExpr {
     pub fn add_constant(&mut self, c: Rational64) {
         self.constant += c;
     }
+
+    /// The row a sequence of [`Self::add_term`] calls builds from `terms`
+    /// over `constant`: duplicates merged, zero coefficients dropped.  The
+    /// terms are appended directly when their variables are pairwise
+    /// distinct and no coefficient is zero – the one case in which those
+    /// scans leave every term untouched – and a short list is not worth the
+    /// check.  `add_term` searches the row for every arriving term, so a
+    /// wide row of distinct variables (a cardinality sum, a flow-conservation
+    /// row) was quadratic in the scans, at every site that builds a row from
+    /// its terms (issue #80).
+    pub(crate) fn from_terms(terms: Vec<(VarId, Rational64)>, constant: Rational64) -> LinExpr {
+        let direct = if terms.len() < 16 {
+            false
+        } else {
+            let mut seen: FxHashSet<VarId> = FxHashSet::default();
+            terms
+                .iter()
+                .all(|&(var, coef)| !coef.is_zero() && seen.insert(var))
+        };
+        if direct {
+            return LinExpr {
+                terms: terms.into_iter().collect(),
+                constant,
+            };
+        }
+        let mut expr = LinExpr::constant(constant);
+        for (var, coef) in terms {
+            expr.add_term(var, coef);
+        }
+        expr
+    }
     /// Overflow-checked variant of [`Self::add_term`]: merges `coef` into
     /// the existing coefficient of `var` (or inserts a new term) exactly
     /// like `add_term`, but via `i64`-checked rational addition. Returns

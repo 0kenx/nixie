@@ -188,12 +188,11 @@ impl ArithSolver {
     ) -> VarId {
         let _ = key;
         let equality = dir == SlackDir::Eq;
-        let mut expr = LinExpr::new();
-        for &(term, coef) in lhs {
-            let var = self.intern(term);
-            expr.add_term(var, coef);
-        }
-        expr.add_constant(-rhs);
+        let vars: Vec<(VarId, Rational64)> = lhs
+            .iter()
+            .map(|&(term, coef)| (self.intern(term), coef))
+            .collect();
+        let mut expr = LinExpr::from_terms(vars, -rhs);
         // Normalize exactly like the non-cached path did, so the interned
         // row is byte-for-byte what `add_le`/`add_eq` used to build.
         if equality {
@@ -241,12 +240,11 @@ impl ArithSolver {
         reason: TermId,
     ) -> VarId {
         let _ = key;
-        let mut expr = LinExpr::new();
-        for &(term, coef) in lhs {
-            let var = self.intern(term);
-            expr.add_term(var, coef);
-        }
-        expr.add_constant(-rhs);
+        let vars: Vec<(VarId, Rational64)> = lhs
+            .iter()
+            .map(|&(term, coef)| (self.intern(term), coef))
+            .collect();
+        let mut expr = LinExpr::from_terms(vars, -rhs);
         // Canonical integer rescaling, same as the non-strict path: the
         // factor is strictly positive, so neither the strict direction nor
         // the δ-encoding's satisfiability-equivalence is affected (a
