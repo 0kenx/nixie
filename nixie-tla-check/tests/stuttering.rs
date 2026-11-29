@@ -474,7 +474,7 @@ P == [](x = 0)
     .err()
     .expect("a primed subscript is not a subscript");
     assert!(
-        matches!(err, SetupError::Level { ref role, .. } if *role == "the subscript of `[][Next]_v`"),
+        matches!(err, SetupError::Level { role, .. } if role == "the subscript of `[][Next]_v`"),
         "{err:?}"
     );
     // Not read at all under `--no-stutter`: the lasso is over `Next` alone.
