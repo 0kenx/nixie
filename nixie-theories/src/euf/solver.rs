@@ -1312,8 +1312,7 @@ impl Theory for EufSolver {
         true
     }
 
-    // Audit note (theories-euf): `EufSolver` (like `crate::simplify` and
-    // the MBQI matcher) only ever sees opaque `TermId`s here -- it has no
+    // Audit note (theories-euf): `EufSolver` (like the MBQI matcher) only ever sees opaque `TermId`s here -- it has no
     // AST/term-manager access, so it cannot parse an arbitrary boolean
     // `term` into the `(lhs, rhs)` pair a "term is a true/false equality"
     // assertion needs. The production integration

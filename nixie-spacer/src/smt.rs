@@ -19,7 +19,7 @@ use tracing::{debug, trace};
 /// active lemma for `pred` at or above `level`, or `true` if there are
 /// none. Shared by any caller that needs to check consecution/
 /// inductiveness for a specific `(pred, level)` (e.g. [`SmtSolver::
-/// is_lemma_inductive`] callers in `pdr.rs` and `parallel.rs`).
+/// is_lemma_inductive`] callers in `pdr.rs` and `frames.rs`).
 pub(crate) fn build_frame_formula(
     terms: &mut TermManager,
     frames: &FrameManager,

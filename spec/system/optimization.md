@@ -32,8 +32,8 @@ solver.
    `MaxSatSolver` runs: `FuMalik`, `Oll`, `Msu3`, `WMax`, `Pmres`. The
    crate also ships the dedicated solvers `Rc2Solver`, `MaxHsSolver`,
    `IhsSolver`, `PmresSolver` and its enhanced variants, `SortMaxSolver`
-   (sorting networks), `SlsSolver` (stochastic local search), the
-   `HybridSolver` that composes them, and a `portfolio`.
+   (sorting networks), `SlsSolver` (stochastic local search), and the
+   `HybridSolver` that composes them.
 2. Every algorithm is sound in the same sense: a model it reports
    satisfies the hard clauses and the soft clauses it counts; the cost it
    reports is their exact sum; an `optimal` answer's lower bound was

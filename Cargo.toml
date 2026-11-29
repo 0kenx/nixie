@@ -134,7 +134,6 @@ wide = "1.7"
 
 # Parallelism
 rayon = "1.12"
-num_cpus = "1.17"
 
 # Logging & Tracing
 tracing = { version = "0.1", default-features = false }

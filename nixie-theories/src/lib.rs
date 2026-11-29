@@ -107,9 +107,7 @@ pub mod propagation;
 #[cfg(feature = "std")]
 pub mod quantifier;
 pub mod quantifier_code_tree;
-pub mod recfun;
 pub mod set;
-pub mod simplify;
 pub mod special_relations;
 pub mod string;
 pub mod string_length_prop;
@@ -151,7 +149,6 @@ pub use error::{ConflictInfo, ResourceLimit, SolverStats, TheoryError, TheoryRes
 pub use fp::{FpFormat, FpRoundingMode, FpSolver, FpValue};
 pub use hashcons::{HashConsTable, HcTerm};
 pub use propagation::{Propagation, PropagationPriority, PropagationQueue, PropagationStats};
-pub use simplify::{SimplifyContext, SimplifyResult, SimplifyStats};
 pub use string::{Regex, RegexOp, StringSolver};
 pub use theory::{
     EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult as TheoryCheckResult,
@@ -181,7 +178,6 @@ pub use quantifier_code_tree::{
 };
 
 // Recursive function solver exports
-pub use recfun::{CaseDef, RecFunConfig, RecFunDef, RecFunId, RecFunSolver, RecFunStats};
 
 // User propagator exports
 pub use user_propagator::{
@@ -270,16 +266,11 @@ pub use sls::{
     DiversificationStrategy,
     FocusedWalk,
     FocusedWalkConfig,
-    // Hybrid SLS-CDCL
-    HybridSlsInterface,
     // Novelty heuristics
     NoveltyConfig,
     NoveltySelector,
     PhaseMode,
     PhaseSaver,
-    // Portfolio SLS
-    PortfolioConfig,
-    PortfolioSls,
     // Restart strategies
     RestartManager,
     RestartStrategy,
@@ -298,11 +289,5 @@ pub use sls::{
     VarActivity,
     VarSelectHeuristic,
     VerificationResult,
-    WeightedSlsConfig,
-    WeightedSlsSolver,
-    WeightedSlsStats,
     WeightingScheme,
-    // YalSAT
-    YalsatConfig,
-    YalsatSolver,
 };

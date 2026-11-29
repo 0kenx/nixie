@@ -20,9 +20,9 @@
 //!
 //! Only modules that are actually wired into the solving pipeline, are
 //! standalone user-facing solvers/tactics, or are tested public utilities are
-//! part of the public API: [`solver`], [`nia`], [`maxsat`], [`simplify`],
+//! part of the public API: [`solver`], [`nia`], [`maxsat`],
 //! [`cad`], [`types`], [`clause`], [`assignment`], [`interval_set`],
-//! [`restart`], [`var_order`], [`portfolio`], and the tested utility modules
+//! [`restart`], [`var_order`], and the tested utility modules
 //! [`evaluator`] and [`monotonicity`].
 //!
 //! A large family of correct-but-currently-unwired helper modules (SAT-style
@@ -71,11 +71,9 @@ pub(crate) mod lookahead;
 pub mod maxsat;
 pub mod monotonicity;
 pub mod nia;
-pub mod portfolio;
 pub(crate) mod proof;
 pub mod restart;
 pub(crate) mod root_hints;
-pub mod simplify;
 pub mod solver;
 pub(crate) mod structure_analyzer;
 pub(crate) mod subsumption;
@@ -99,7 +97,6 @@ pub use nia::{BranchingStrategy, NiaConfig, NiaSolver, NiaStats, VarType};
 pub use nixie_math::lp::cutting_planes::{
     CutType, CuttingPlane, CuttingPlaneConfig, CuttingPlaneGenerator, CuttingPlaneStats,
 };
-pub use portfolio::{PortfolioConfig, PortfolioResult, PortfolioSolver, PortfolioStats};
 pub use restart::{RestartManager, RestartStrategy};
 pub use solver::NlsatSolver;
 pub use var_order::{OrderingAnalyzer, OrderingStats, OrderingStrategy, VariableOrdering};

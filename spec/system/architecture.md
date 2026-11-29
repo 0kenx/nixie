@@ -105,7 +105,7 @@ Harnesses, not the product: the SMT-COMP entry tooling, the regression and profi
 
 | Crate | Role | Workspace dependencies | Default build |
 |---|---|---|---|
-| `nixie-smtcomp` | SMT-COMP entry tooling: runner, resumption, predictors, dashboards | `nixie-core`, `nixie-solver`, `nixie-time` | – |
+| `nixie-smtcomp` | SMT-COMP entry tooling: runner, resumption, predictors, reports | `nixie-core`, `nixie-solver`, `nixie-time` | – |
 | `nixie-testcorpus` | Shared loader for the external test corpora (a test helper, never shipped) | – | – |
 | `bench-regression` | Performance regression testing for Nixie SMT solver | `nixie-core`, `nixie-opt`, `nixie-sat`, `nixie-smtcomp`, `nixie-solver` | – |
 | `bench-profile` | Profiling benchmarks for the Nixie SMT solver | `nixie-core`, `nixie-proof`, `nixie-sat`, `nixie-solver`, `nixie-theories` | – |

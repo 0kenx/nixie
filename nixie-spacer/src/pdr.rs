@@ -23,8 +23,6 @@ use crate::smt::{SmtError, SmtSolver, canon_cur_vars, var_subst};
 use nixie_core::ast::TermKind;
 use nixie_core::{TermId, TermManager};
 use smallvec::SmallVec;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 use tracing::{debug, trace};
 
@@ -165,11 +163,6 @@ pub struct Spacer<'a> {
     stats: SpacerStats,
     /// Current counterexample (if found)
     counterexample: Option<Counterexample>,
-    /// Optional cooperative cancellation token. When set and observed `true`
-    /// (e.g. by a parallel portfolio once a peer has decided), `solve` stops
-    /// at the next main-loop iteration and returns [`SpacerResult::Unknown`]
-    /// rather than an unsound answer.
-    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl<'a> Spacer<'a> {
@@ -193,20 +186,7 @@ impl<'a> Spacer<'a> {
             reach_facts: ReachFactStore::new(),
             stats: SpacerStats::default(),
             counterexample: None,
-            cancel: None,
         }
-    }
-
-    /// Attach a cooperative cancellation token.
-    ///
-    /// Once the token is set to `true`, the next iteration of the main PDR
-    /// loop returns [`SpacerResult::Unknown`]. This lets a parallel portfolio
-    /// stop the losing engines as soon as one worker reaches a verdict,
-    /// without ever fabricating a Safe/Unsafe answer for a cancelled run.
-    #[must_use]
-    pub fn with_cancel(mut self, token: Arc<AtomicBool>) -> Self {
-        self.cancel = Some(token);
-        self
     }
 
     /// Solve the CHC system.
@@ -248,15 +228,6 @@ impl<'a> Spacer<'a> {
 
         // Main PDR loop
         loop {
-            // Cooperative cancellation (e.g. a portfolio peer already decided).
-            if self
-                .cancel
-                .as_ref()
-                .is_some_and(|c| c.load(Ordering::Relaxed))
-            {
-                return Ok(SpacerResult::Unknown);
-            }
-
             // Check resource limits
             if self.stats.num_frames > self.config.max_level {
                 return Ok(SpacerResult::Unknown);

@@ -68,7 +68,7 @@ DESCRIBE = {
     "nixie-solver": "CDCL(T) orchestration: the SAT core drives the theories, SMT-LIB execution, model construction",
     "nixie-sat": "CDCL SAT core",
     "nixie-theories": "Theory solvers: EUF, arithmetic, BV, arrays, strings, floats, datatypes, sets, bags, transcendentals (δ-sat)",
-    "nixie-smtcomp": "SMT-COMP entry tooling: runner, resumption, predictors, dashboards",
+    "nixie-smtcomp": "SMT-COMP entry tooling: runner, resumption, predictors, reports",
     "nixie-testcorpus": "Shared loader for the external test corpora (a test helper, never shipped)",
     "nixie-ml": "Learned heuristics",
     "nixie-nostd-smoke": "The `no_std` configuration's smoke binary: runs the solver compiled without `std` (`just verify`)",

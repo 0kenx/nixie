@@ -428,24 +428,6 @@ fn test_html_report_generation() {
 }
 
 #[test]
-fn test_dashboard_generation() {
-    use nixie_smtcomp::dashboard::{DashboardConfig, DashboardGenerator};
-
-    let results = vec![
-        make_result("a.smt2", BenchmarkStatus::Sat, 100, "QF_LIA"),
-        make_result("b.smt2", BenchmarkStatus::Sat, 200, "QF_LIA"),
-    ];
-
-    let config = DashboardConfig::new("Test Dashboard");
-    let generator = DashboardGenerator::new(config);
-    let html = generator.generate(&results).unwrap();
-
-    assert!(html.contains("<!DOCTYPE html>"));
-    assert!(html.contains("Test Dashboard"));
-    assert!(html.contains("cactusChart"));
-}
-
-#[test]
 fn test_ci_integration() {
     use nixie_smtcomp::ci_integration::{
         CiConfig, CiConfigGenerator, CiSystem, generate_junit_xml,
@@ -472,27 +454,6 @@ fn test_ci_integration() {
     let generator = CiConfigGenerator::new(config);
     let script = generator.generate().unwrap();
     assert!(script.contains("#!/bin/bash"));
-}
-
-#[test]
-fn test_memory_limits() {
-    use nixie_smtcomp::memory::{MemoryLimit, MemoryMonitor, MemoryUsage};
-
-    // Create limits
-    let limit = MemoryLimit::from_gb(4).with_soft_limit(2 * 1024 * 1024 * 1024);
-
-    assert_eq!(limit.hard_limit, 4 * 1024 * 1024 * 1024);
-    assert!(!limit.is_unlimited());
-
-    // Test memory usage
-    let usage = MemoryUsage::current();
-    let _ = usage.format(); // Just ensure it doesn't panic
-
-    // Test monitor
-    let mut monitor = MemoryMonitor::new(MemoryLimit::from_gb(16));
-    monitor.sample();
-    monitor.sample();
-    assert_eq!(monitor.samples().len(), 2);
 }
 
 #[test]

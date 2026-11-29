@@ -6,18 +6,11 @@
 //!  * `existential`: `WitnessExtractor::extract_witnesses` must map witness
 //!    values to the variable they actually belong to (by name), never an
 //!    arbitrary model entry.
-//!  * `distributed`: `DistributedCoordinator::solve` / `Worker::run` must
-//!    return the real (sound) verdict, not a fabricated sleep-based result.
 
 use nixie_core::tactic::{Goal, TacticResult};
 use nixie_core::{TermId, TermKind, TermManager};
-use nixie_spacer::chc::{ChcSystem, PredicateApp};
-use nixie_spacer::{
-    BmcUnrollTactic, DistributedConfig, DistributedCoordinator, SharedState, SpacerResult,
-    WitnessExtractor, Worker,
-};
+use nixie_spacer::{BmcUnrollTactic, WitnessExtractor};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// Collect every variable name occurring in `term` (via the manager's free-var
 /// walk, which visits all term kinds).
@@ -118,89 +111,5 @@ fn witness_extraction_matches_variable_names() {
         witnesses.get("y2"),
         Some(&v2),
         "y2 must map to its own model value (22), not an arbitrary entry"
-    );
-}
-
-/// Build the classic "incrementing counter is non-negative" safe system used by
-/// the distributed solver tests.
-fn build_safe_counter(terms: &mut TermManager) -> ChcSystem {
-    let mut system = ChcSystem::new();
-    let inv = system.declare_predicate("Inv", [terms.sorts.int_sort]);
-
-    let x = terms.mk_var("x", terms.sorts.int_sort);
-    let x_prime = terms.mk_var("x'", terms.sorts.int_sort);
-    let zero = terms.mk_int(0);
-    let one = terms.mk_int(1);
-
-    let init_constraint = terms.mk_eq(x, zero);
-    system.add_init_rule(
-        [("x".to_string(), terms.sorts.int_sort)],
-        init_constraint,
-        inv,
-        [x],
-    );
-
-    let x_plus_one = terms.mk_add(vec![x, one]);
-    let transition_constraint = terms.mk_eq(x_prime, x_plus_one);
-    system.add_transition_rule(
-        [
-            ("x".to_string(), terms.sorts.int_sort),
-            ("x'".to_string(), terms.sorts.int_sort),
-        ],
-        [PredicateApp::new(inv, [x])],
-        transition_constraint,
-        inv,
-        [x_prime],
-    );
-
-    let query_constraint = terms.mk_lt(x, zero);
-    system.add_query(
-        [("x".to_string(), terms.sorts.int_sort)],
-        [PredicateApp::new(inv, [x])],
-        query_constraint,
-    );
-
-    system
-}
-
-/// The distributed coordinator must return the *real* verdict from the sound
-/// sequential engine (Safe here), not a fabricated `Unknown` from sleep-based
-/// simulated work.
-#[test]
-fn distributed_solve_returns_real_safe_verdict() {
-    let mut terms = TermManager::new();
-    let system = build_safe_counter(&mut terms);
-
-    let config = DistributedConfig::default();
-    let mut coordinator = DistributedCoordinator::new(&mut terms, &system, config);
-    let result = coordinator
-        .solve()
-        .expect("distributed solve should succeed");
-
-    assert_eq!(
-        result,
-        SpacerResult::Safe,
-        "distributed solve must return the real Safe verdict, not fabricated Unknown"
-    );
-}
-
-/// A `Worker::run` must publish the real verdict into the shared state, not a
-/// parity-based fake block result.
-#[test]
-fn distributed_worker_publishes_real_result() {
-    let mut terms = TermManager::new();
-    let system = build_safe_counter(&mut terms);
-    let config = nixie_spacer::SpacerConfig::default();
-
-    let shared = Arc::new(SharedState::new());
-    let mut worker = Worker::new(0, Arc::clone(&shared));
-    worker
-        .run(&mut terms, &system, &config)
-        .expect("worker run should succeed");
-
-    assert_eq!(
-        shared.get_result(),
-        Some(SpacerResult::Safe),
-        "worker must publish the real Safe verdict to shared state"
     );
 }

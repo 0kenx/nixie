@@ -43,8 +43,8 @@ fail-closed gate a caller can put in front of every verdict.
    `replay` re-executes a proof log against the solver that produced it
    (`VerificationResult`).
 4. **Operations on proofs** – trimming, compression, merging, slicing,
-   normalization, minimization, lazy production, streaming, parallel
-   checking, incremental proofs, fingerprinting and pattern extraction –
+   normalization, minimization, lazy production, streaming,
+   incremental proofs, fingerprinting and pattern extraction –
    preserve the proof's conclusion: an operation that cannot keep every
    step justified fails instead of producing a shorter unjustified proof.
 5. **Interpolation** (`interpolant`, `craig`) produces an interpolant for

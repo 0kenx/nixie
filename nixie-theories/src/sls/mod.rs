@@ -27,7 +27,6 @@
 //! let result = solver.solve();
 //! ```
 
-mod portfolio;
 mod repair;
 mod restart;
 mod scoring;
@@ -35,10 +34,6 @@ mod types;
 mod walk;
 
 // Re-export all public types from submodules
-pub use portfolio::{
-    HybridSlsInterface, PortfolioConfig, PortfolioSls, WeightedSlsConfig, WeightedSlsSolver,
-    WeightedSlsStats, YalsatConfig, YalsatSolver,
-};
 pub use repair::{
     BackboneDetector, ClauseSimplifier, DiversificationManager, DiversificationStrategy, PhaseMode,
     PhaseSaver, SolutionLearner, SolutionVerifier, VerificationResult,

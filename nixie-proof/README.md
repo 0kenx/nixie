@@ -5,7 +5,7 @@ LRAT with its checker, Alethe and LFSC, the Carcara export and validation,
 the Coq, Lean and Isabelle exports, the builders (`ProofBuilder`,
 `TheoryProofBuilder`), the checker (`ProofChecker`, `Checkable`), the proof
 operations (trimming, compression, merging, slicing, minimization, lazy and
-streaming production, parallel checking, incremental proofs), and the
+streaming production, incremental proofs), and the
 labelled interpolation algorithms (McMillan, Pudlák, Huang) with theory
 support.
 

@@ -149,19 +149,6 @@ fn test_reset() {
     assert_eq!(solver.num_clauses(), 0);
 }
 
-// Weighted SLS tests
-
-#[test]
-fn test_weighted_sls() {
-    let mut solver = WeightedSlsSolver::new(WeightedSlsConfig::default());
-    solver.add_hard_clause(&[1, 2]);
-    solver.add_soft_clause(&[-1]);
-    solver.add_soft_clause(&[-2]);
-    let (result, cost) = solver.solve();
-    assert!(matches!(result, SlsResult::Sat(_) | SlsResult::Unknown));
-    assert!(cost >= 0.0);
-}
-
 // Phase saver tests
 
 #[test]
@@ -543,29 +530,6 @@ fn test_sparrow_age_factor() {
     assert!(selector.age(2) > selector.age(3));
 }
 
-// Portfolio SLS tests
-
-#[test]
-fn test_portfolio_sls() {
-    let mut portfolio = PortfolioSls::new(PortfolioConfig::default());
-    portfolio.add_clause(&[1, 2]);
-    portfolio.add_clause(&[-1, 2]);
-    portfolio.add_clause(&[1, -2]);
-
-    let result = portfolio.solve(5);
-    assert!(matches!(result, SlsResult::Sat(_) | SlsResult::Unknown));
-}
-
-#[test]
-fn test_portfolio_reset() {
-    let mut portfolio = PortfolioSls::new(PortfolioConfig::default());
-    portfolio.add_clause(&[1, 2]);
-    let _ = portfolio.solve(1);
-
-    portfolio.reset();
-    assert_eq!(portfolio.best_unsat_count(), u32::MAX);
-}
-
 // BMS Selector tests
 
 #[test]
@@ -759,86 +723,4 @@ fn test_solution_learner_high_confidence() {
     let high_conf = learner.high_confidence_vars(0.9);
     // Var 1 and 2 should have high confidence (all or mostly same polarity)
     assert!(high_conf.iter().any(|&(v, _)| v == 1 || v == 2));
-}
-
-// Hybrid interface tests
-
-#[test]
-fn test_hybrid_interface() {
-    let mut interface = HybridSlsInterface::new();
-
-    interface.set_assumptions(vec![1, -2, 3]);
-    assert_eq!(interface.assumptions().len(), 3);
-
-    interface.add_learned_clause(vec![1, 2, 3]);
-    let learned = interface.take_learned_clauses();
-    assert_eq!(learned.len(), 1);
-    assert!(interface.take_learned_clauses().is_empty());
-}
-
-#[test]
-fn test_hybrid_interface_phase_hints() {
-    let mut interface = HybridSlsInterface::new();
-
-    interface.set_phase_hint(5, true);
-    interface.set_phase_hint(3, false);
-
-    assert_eq!(interface.phase_hint(5), Some(true));
-    assert_eq!(interface.phase_hint(3), Some(false));
-    assert_eq!(interface.phase_hint(1), None);
-}
-
-#[test]
-fn test_hybrid_interface_focus() {
-    let mut interface = HybridSlsInterface::new();
-
-    let mut focus = HashSet::new();
-    focus.insert(1u32);
-    focus.insert(3u32);
-    focus.insert(5u32);
-    interface.set_focus_vars(focus);
-
-    assert!(interface.focus_vars().contains(&1));
-    assert!(interface.focus_vars().contains(&3));
-    assert!(!interface.focus_vars().contains(&2));
-}
-
-// YalSAT tests
-
-#[test]
-fn test_yalsat_solver() {
-    let mut solver = YalsatSolver::new(YalsatConfig::default());
-    solver.add_clause(&[1, 2]);
-    solver.add_clause(&[-1, 2]);
-    solver.add_clause(&[1, -2]);
-
-    let result = solver.solve();
-    assert!(matches!(result, SlsResult::Sat(_) | SlsResult::Unknown));
-}
-
-#[test]
-fn test_yalsat_boost() {
-    let mut solver = YalsatSolver::new(YalsatConfig::default());
-    solver.add_clause(&[1, 2]);
-    solver.boost = vec![1.0; 3];
-
-    solver.update_boost(1, 2.0);
-    assert!((solver.boost[1] - 2.0).abs() < 0.01);
-
-    let score = solver.boosted_score(1, 10.0);
-    assert!((score - 20.0).abs() < 0.01);
-}
-
-#[test]
-fn test_yalsat_cache_invalidation() {
-    let mut solver = YalsatSolver::new(YalsatConfig::default());
-    solver.score_cache.insert(1, (5, 3));
-    solver.score_cache.insert(2, (2, 1));
-
-    solver.invalidate_cache(1);
-    assert!(!solver.score_cache.contains_key(&1));
-    assert!(solver.score_cache.contains_key(&2));
-
-    solver.clear_cache();
-    assert!(solver.score_cache.is_empty());
 }

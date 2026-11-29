@@ -3,7 +3,7 @@
 MaxSAT over CNF and WCNF: the core-guided and hitting-set stacks behind
 `MaxSatSolver` (`FuMalik`, `Oll`, `Msu3`, `WMax`, `Pmres`), the dedicated
 solvers (`Rc2Solver`, `MaxHsSolver`, `IhsSolver`, `PmresSolver`,
-`SortMaxSolver`, `SlsSolver`), the hybrid and the portfolio, the cardinality
+`SortMaxSolver`, `SlsSolver`), the hybrid, the cardinality
 encodings (totalizer, cardinality networks), the WCNF reader
 (`WcnfInstance`) and soft-clause preprocessing. It is the MaxSAT stack and
 only that: optimization over SMT formulas is `nixie_solver::optimization`

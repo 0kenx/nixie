@@ -128,10 +128,10 @@ Rules:
    formula.
 3. **Backbone.** `BackboneDetector` computes the literals true in every
    model, exactly or up to a filter.
-4. **Parallel.** `parallel` and `portfolio` run independent `Solver`
-   instances share-nothing: a portfolio of configurations, cube-and-conquer
-   with a cube generator, and a clause-exchange buffer between peers. The
-   parallel drivers SHALL return the verdict of a single core that
+4. **Parallel.** `cube_solver` runs independent `Solver` instances
+   share-nothing: cube-and-conquer with a cube generator, and a
+   clause-exchange buffer between peers. The portfolio of configurations
+   is the CLI's ([`cli.md`](cli.md) §3). The parallel drivers SHALL return the verdict of a single core that
    established it, and a `Sat` from one peer stops the others.
 5. **MaxSAT inside the core.** `nixie_sat::maxsat::MaxSatSolver` is the
    CNF-level MaxSAT of the SAT crate; the shipped MaxSAT stack is

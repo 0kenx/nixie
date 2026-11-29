@@ -48,14 +48,12 @@ SMT oracle. The crate is a client of the orchestrator
    violation at each depth; K-induction extends it; the hybrid engine
    switches between BMC and PDR by configuration.
 4. **Beyond the basics**: abduction, recursive rule analysis, nonlinear
-   rule support, interpolation (`Interpolator`) between frames, a portfolio
-   (`PortfolioSolver`, `Strategy`), distributed solving, and the
+   rule support, interpolation (`Interpolator`) between frames, and the
    invariant-synthesis helpers (`invariant`: Houdini-style inference and
    template-based synthesis). Each reports through the same result type and
    the same obligations.
-5. **Determinism and cancellation**: the engine is deterministic for a
-   system, a configuration and a seed; `with_cancel` attaches a
-   caller-owned flag whose setting ends the run with `unknown`.
+5. **Determinism**: the engine is deterministic for a system, a
+   configuration and a seed.
 
 ## 4. Reach
 

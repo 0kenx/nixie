@@ -68,14 +68,12 @@ pub mod metadata;
 pub mod minimize;
 pub mod mmap;
 pub mod normalize;
-pub mod parallel;
 pub mod pattern;
 pub mod pcc;
 pub mod proof;
 pub mod recorder;
 pub mod rules;
 pub mod sat_integration;
-pub mod simplify;
 pub mod streaming;
 pub mod template;
 pub mod theory;
@@ -149,7 +147,6 @@ pub use metadata::{Difficulty, Priority, ProofMetadata, Strategy};
 pub use minimize::{MinimizeConfig, MinimizeResult, ProofMinimizer};
 pub use mmap::{MmapConfig, MmapProof, MmapProofStorage};
 pub use normalize::{canonicalize_conclusions, normalize_proof};
-pub use parallel::{ParallelCheckResult, ParallelConfig, ParallelProcessor, ParallelStatsComputer};
 pub use pattern::{LemmaPattern, PatternExtractor, PatternStructure};
 pub use pcc::{CodeLocation, PccBuilder, ProofCarryingCode, SafetyProperty, VerificationCondition};
 pub use premise::{Premise, PremiseDependency, PremiseId, PremiseTracker};
@@ -169,7 +166,6 @@ pub use rules::{
 pub use sat_integration::{
     ProofRecordingSolver, drat_clause_to_sat, drat_lit_to_sat, sat_clause_to_drat, sat_lit_to_drat,
 };
-pub use simplify::{ProofSimplifier, SimplificationConfig, SimplificationStats, simplify_proof};
 pub use stats::{DetailedProofStats, ProofQuality, TheoryProofStats};
 pub use streaming::{
     ProofChunk, ProofChunkIterator, ProofStreamer, StreamConfig, StreamingProofBuilder,

@@ -19,15 +19,14 @@
 //!   tracer/dispatcher architecture (faithful port of cadical's
 //!   `Proof`/`Tracer`).
 //! - Local search integration
-//! - Parallel portfolio solving
 //! - AllSAT enumeration
 //!
 //! # Threading and cancellation model
 //!
 //! The search core is deliberately **single-threaded**, matching CaDiCaL
-//! (see `cadical.cpp`: the parallelism that exists – `parallel/`,
-//! `portfolio` – drives *independent* `Solver` instances share-nothing and
-//! is layered on top of this contract, not inside it).
+//! (see `cadical.cpp`: the parallelism that exists – the CLI's portfolio,
+//! the cube solver – drives *independent* `Solver` instances share-nothing
+//! and is layered on top of this contract, not inside it).
 //!
 //! * **Reentrant across instances.** A [`Solver`] owns all of its state
 //!   (trail, clause arena, heuristics, proof streams). The crate carries no
@@ -219,22 +218,14 @@ mod xor;
 
 // ======== std-only modules ========
 #[cfg(feature = "std")]
-mod benchmark;
-#[cfg(feature = "std")]
 mod clause_exchange;
 #[cfg(feature = "std")]
 mod cube_solver;
 #[cfg(feature = "std")]
 pub mod dimacs;
-#[cfg(feature = "std")]
-pub mod parallel;
-#[cfg(feature = "std")]
-mod portfolio;
 #[cfg(feature = "profiling")]
 pub mod profiling;
 mod proof;
-#[cfg(feature = "std")]
-mod stats_dashboard;
 
 // ======== Always-available exports ========
 pub use activity::{ActivityStats, ClauseActivityManager, VariableActivityManager};
@@ -1303,8 +1294,6 @@ pub use xor::{
 
 // ======== std-only exports ========
 #[cfg(feature = "std")]
-pub use benchmark::{BenchmarkHarness, BenchmarkResult};
-#[cfg(feature = "std")]
 pub use clause_exchange::{ClauseExchangeBuffer, ExchangeConfig, ExchangeStats, SharedClause};
 #[cfg(feature = "std")]
 pub use cube_solver::{
@@ -1312,14 +1301,6 @@ pub use cube_solver::{
 };
 #[cfg(feature = "std")]
 pub use dimacs::{DimacsError, DimacsParser, DimacsWriter};
-#[cfg(feature = "std")]
-pub use parallel::{
-    ParallelClauseSimplifier, ParallelProofChecker, PortfolioConfig as ParallelPortfolioConfig,
-    PortfolioResult as ParallelPortfolioResult, PortfolioSolver as ParallelPortfolioSolver,
-    ProofCheckConfig, ProofCheckResult, SimplificationConfig, SimplificationResult, SolverVariant,
-};
-#[cfg(feature = "std")]
-pub use portfolio::{PortfolioConfig, PortfolioResult, PortfolioSolver, PortfolioStats};
 #[cfg(feature = "profiling")]
 pub use profiling::{
     ProfilingCategory, ProfilingCategorySnapshot, ProfilingSnapshot, ProfilingStats, ScopedTimer,
@@ -1329,5 +1310,3 @@ pub use proof::{
 };
 #[cfg(feature = "std")]
 pub use proof::{DratTracer, DratWriter, LratTracer, LratWriter, ProofTrimmer};
-#[cfg(feature = "std")]
-pub use stats_dashboard::{StatsAggregator, StatsDashboard};

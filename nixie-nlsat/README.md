@@ -3,8 +3,8 @@
 Nonlinear arithmetic: cylindrical algebraic decomposition for the reals
 (McCallum/Collins projection, sample points from isolating intervals, a
 variable-ordering heuristic), integer branch-and-bound over it, and the
-solvers that compose them (`NlsatSolver`, `NiaSolver`, the `PortfolioSolver`
-and the `MaxSatSolver` over nonlinear constraints).
+solvers that compose them (`NlsatSolver`, `NiaSolver` and the `MaxSatSolver` over nonlinear
+constraints).
 
 - Specification: [`spec/system/theories.md`](../spec/system/theories.md) §13.
 

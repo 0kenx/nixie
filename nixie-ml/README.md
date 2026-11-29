@@ -2,8 +2,8 @@
 
 Learned heuristics and the tactic selector: the models (`DecisionTree`,
 `LinearModel`, `NeuralNetwork`), the learners for branching, restarts and
-clause deletion, the selector (`TacticSelector`, `MlTacticEngine`,
-`Portfolio` over `FormulaFeatures`), and the training loop
+clause deletion, the selector (`TacticSelector`, `MlTacticEngine`
+over `FormulaFeatures`), and the training loop
 (`DataCollector`, `OfflineTrainer`, `OnlineLearner`).
 
 - Specification: [`spec/system/tooling.md`](../spec/system/tooling.md) §1,

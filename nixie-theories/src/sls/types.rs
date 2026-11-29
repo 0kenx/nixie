@@ -106,8 +106,6 @@ pub(super) struct SlsClause {
     pub literals: Vec<Lit>,
     /// Number of true literals (satisfied count)
     pub sat_count: u32,
-    /// Weight for weighted SLS
-    pub weight: f64,
 }
 
 impl SlsClause {
@@ -115,7 +113,6 @@ impl SlsClause {
         Self {
             literals,
             sat_count: 0,
-            weight: 1.0,
         }
     }
 

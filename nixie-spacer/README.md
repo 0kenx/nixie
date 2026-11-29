@@ -4,8 +4,7 @@ Property-directed reachability and bounded model checking for constrained
 Horn clauses over Nixie's theories, with the solver as the SMT oracle:
 PDR/IC3 (`pdr::Spacer`, `FrameManager`, `PobManager`, the `Generalizer`),
 BMC and K-induction (`bmc`), abduction, interpolation between frames,
-recursive and nonlinear rules, a portfolio, distributed solving, and the
-invariant-synthesis helpers.
+recursive and nonlinear rules, and the invariant-synthesis helpers.
 
 - Specification: [`spec/system/model-checking.md`](../spec/system/model-checking.md).
 

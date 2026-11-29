@@ -214,9 +214,7 @@ impl ProofCarryingCode {
     /// Two things are verified:
     /// 1. Structural soundness: `node_id`, and every node it transitively
     ///    depends on, exists, and every premise reference resolves to an
-    ///    already-established (strictly earlier) node -- mirroring the
-    ///    corruption checks in
-    ///    [`crate::parallel::ParallelProcessor::check_proof_parallel`].
+    ///    already-established (strictly earlier) node.
     /// 2. Relevance: the node's conclusion matches `vc.condition` exactly,
     ///    so an unrelated (but otherwise valid) proof cannot be attached to
     ///    a VC and reported as verifying it.

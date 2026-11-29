@@ -11,7 +11,7 @@ of a product ([`architecture.md`](architecture.md) §4.1).
    `NeuralNetwork` under `models`), the learners for branching
    (`BranchingLearner`), restarts (`AdaptiveRestart`, `RestartPolicyLearner`)
    and clause deletion (`DeletionPolicy`, `UsefulnessPredictor`), the
-   tactic selector (`TacticSelector`, `MlTacticEngine`, `Portfolio` with
+   tactic selector (`TacticSelector`, `MlTacticEngine`, with
    `FormulaFeatures` extracted by `FeatureExtractor`), and the training
    loop (`DataCollector`, `OfflineTrainer`, `OnlineLearner`).
 2. **A prediction never changes a verdict.** A learned heuristic chooses a
@@ -33,12 +33,12 @@ of a product ([`architecture.md`](architecture.md) §4.1).
    loading (`loader`, `svcomp`), logic detection from a benchmark's name
    and content (`logic_detector::{detect_logic, detect_theory_bits,
    logic_from_bits}`), the result reporter (`reporter`), the statistics
-   (`statistics`), memory and time limits (`memory::MemoryLimiter`,
-   `starexec`), parallel execution (`parallel::ParallelRunner`),
+   (`statistics`), time limits
+   (`starexec`), parallel execution (`parallel::ParallelRunner`),
    resumption of an interrupted run (`resumption`), the virtual-best
    solver (`virtual_best`), filtering, sampling, the predictor, the
    submission packager, and the reports: HTML, PDF, plots, the regression
-   tracker, the CI integration and the dashboard (`dashboard`, `websocket`).
+   tracker, the CI integration and the progress stream (`websocket`).
 2. **Model verification**: `model_verify::ModelVerifier` re-checks every
    `sat` answer of a run against the benchmark; a disagreement is reported
    as a wrong answer, never as a match.

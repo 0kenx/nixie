@@ -16,8 +16,6 @@
 //! Cargo.toml if it installs a `#[global_allocator]` or mutates the process
 //! environment). `every_test_file_is_registered` fails until you do.
 
-#[path = "dashboard_interactive.rs"]
-mod dashboard_interactive;
 #[path = "integration.rs"]
 mod integration;
 #[path = "predictor_features.rs"]

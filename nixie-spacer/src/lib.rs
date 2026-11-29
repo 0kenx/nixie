@@ -78,25 +78,21 @@ pub mod chc;
 pub mod chccomp;
 pub mod ctg;
 pub mod diagnostics;
-pub mod distributed;
 pub mod existential;
 pub mod frames;
 pub mod generalize;
 pub mod interp;
 pub mod invariant;
 pub mod nonlinear;
-pub mod parallel;
 pub mod parser;
 pub mod pdr;
 pub mod pob;
-pub mod portfolio;
 pub mod proof;
 pub mod reach;
 pub mod recursive;
 pub mod smt;
 pub mod tactics;
 pub mod theory;
-pub mod translate;
 pub mod walk;
 
 // Re-exports for convenience
@@ -110,10 +106,6 @@ pub use chc::{ChcSystem, PredId, Predicate, PredicateApp, Rule, RuleBody, RuleHe
 pub use chccomp::{ChcCompError, ChcCompParser};
 pub use ctg::{CtgError, CtgResult, CtgStrengthener};
 pub use diagnostics::{InvariantFormatter, StatsReporter, TraceBuffer, TraceEvent, TraceLevel};
-pub use distributed::{
-    DistributedConfig, DistributedCoordinator, DistributedError, DistributedStats, SharedState,
-    WorkItem as DistributedWorkItem, Worker, WorkerMessage,
-};
 pub use existential::{
     ExistentialError, ExistentialHandler, ExistentialInfo, ExistentialProjector, ExistentialResult,
     SkolemContext, WitnessExtractor,
@@ -129,13 +121,9 @@ pub use nonlinear::{
     InterpolantTree, NonLinearAnalyzer, NonLinearError, NonLinearLemmaCombiner, NonLinearResult,
     NonLinearRuleAnalysis, NonLinearStats, TreeInterpolant,
 };
-pub use parallel::{
-    ParallelConfig, ParallelError, ParallelFrameSolver, ParallelPropagator, WorkItem, WorkResult,
-};
 pub use parser::{ChcParser, ParseError};
 pub use pdr::{Spacer, SpacerConfig, SpacerError, SpacerResult, SpacerStats};
 pub use pob::{Pob, PobId, PobManager, PobQueue};
-pub use portfolio::{PortfolioError, PortfolioResult, PortfolioSolver, Strategy};
 pub use proof::{ProofBuilder, ProofStep, SafetyProof};
 pub use reach::{
     CexState, ConcreteState, ConcreteValue, ConcreteWitness, ConcreteWitnessExtractor,
@@ -146,4 +134,3 @@ pub use recursive::{RecursionKind, RecursiveAnalyzer, RecursiveError, RecursiveI
 pub use smt::{MbpResult, Model, SmtError, SmtSolver, SmtStats};
 pub use tactics::{BmcEngine, BmcUnrollTactic};
 pub use theory::TheoryIntegration;
-pub use translate::translate_system;

@@ -14,7 +14,7 @@
 //! - Model verification for SAT results
 //! - StarExec format compatibility
 //! - Cactus plot and visualization generation
-//! - HTML report and dashboard generation
+//! - HTML report generation
 //! - Incremental result saving and resumption
 //! - Benchmark filtering and sampling
 //! - Virtual best solver calculation
@@ -96,7 +96,6 @@ pub mod statistics;
 pub mod svcomp;
 
 // High priority modules
-pub mod memory;
 pub mod model_verify;
 pub mod parallel;
 pub mod starexec;
@@ -112,7 +111,6 @@ pub mod virtual_best;
 
 // Low priority modules
 pub mod ci_integration;
-pub mod dashboard;
 pub mod regression;
 pub mod sampling;
 
@@ -153,9 +151,6 @@ pub use statistics::{
 
 // Re-export parallel types
 pub use parallel::{ParallelConfig, ParallelProgress, ParallelRunner};
-
-// Re-export memory types
-pub use memory::{MemoryLimit, MemoryLimiter, MemoryMonitor, MemoryUsage};
 
 // Re-export model verification types
 pub use model_verify::{Model, ModelVerifier, VerificationResult, VerificationSummary};
@@ -206,9 +201,6 @@ pub use sampling::{SampleSummary, Sampler, SamplingConfig, SamplingStrategy};
 pub use regression::{
     RegressionAnalysis, RegressionConfig, RegressionDetector, RegressionFinding, RegressionType,
 };
-
-// Re-export dashboard types
-pub use dashboard::{DashboardConfig, DashboardData, DashboardGenerator, generate_dashboard};
 
 // Re-export submission types
 pub use submission::{

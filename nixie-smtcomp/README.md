@@ -2,12 +2,12 @@
 
 The SMT-COMP entry tooling: the benchmark loader (`Loader`, `LoaderConfig`,
 the SV-COMP reader), logic detection (`detect_logic`, `detect_theory_bits`),
-the runner with memory and time limits and parallel execution
-(`ParallelRunner`, `MemoryLimiter`), resumption of an interrupted run, the
+the runner with time limits and parallel execution
+(`ParallelRunner`), resumption of an interrupted run, the
 virtual-best solver, filtering and sampling, the model verifier
 (`ModelVerifier`), the result reporter and the statistics, the submission
 packager, and the reports (HTML, PDF, plots, the regression tracker, the CI
-integration, the live dashboard and its WebSocket).
+integration, the WebSocket progress stream).
 
 - Specification: [`spec/system/tooling.md`](../spec/system/tooling.md) §2.
 

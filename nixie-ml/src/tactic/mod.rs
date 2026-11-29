@@ -4,7 +4,6 @@
 
 mod engine;
 mod formula_features;
-mod portfolio;
 mod selector;
 
 pub use engine::{MlTacticEngine, TacticRecommendation, tactic_name};
@@ -12,7 +11,6 @@ pub use formula_features::{
     FeatureExtractor, FormulaFeatures, FormulaStats, extract_formula_features,
     extract_formula_stats,
 };
-pub use portfolio::{Portfolio, PortfolioConfig, TacticResult};
 pub use selector::{TacticConfig, TacticId, TacticSelector};
 
 /// Tactic selection decision

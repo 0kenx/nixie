@@ -4,13 +4,9 @@
 //! * SP-01 – inductive (MIC) generalization is wired into the PDR engine: a
 //!   safe instance still verifies with generalization enabled.
 //! * The unsafe path still surfaces a concrete counterexample.
-//! * spacer-distributed – the real `std::thread` parallel portfolio returns the
-//!   same verdict as the sequential engine, actually spawns worker threads
-//!   (asserted via the coordinator's spawn counter), and terminates.
 
 use nixie_core::TermManager;
 use nixie_spacer::chc::{ChcSystem, PredicateApp};
-use nixie_spacer::distributed::{DistributedConfig, DistributedCoordinator};
 use nixie_spacer::pdr::{Spacer, SpacerConfig, SpacerResult};
 
 /// Build a safe single-predicate linear system:
@@ -121,66 +117,5 @@ fn unsafe_instance_yields_counterexample() {
     assert!(
         spacer.counterexample().is_some(),
         "an Unsafe verdict must carry a concrete counterexample trace"
-    );
-}
-
-#[test]
-fn distributed_matches_sequential_safe_and_spawns_threads() {
-    let mut terms = TermManager::new();
-    let system = build_safe_system(&mut terms);
-
-    // Sequential baseline.
-    let sequential = {
-        let mut spacer = Spacer::new(&mut terms, &system);
-        spacer.solve()
-    };
-    assert_eq!(sequential.ok(), Some(SpacerResult::Safe));
-
-    // Parallel portfolio over 3 real worker threads.
-    let config = DistributedConfig {
-        num_workers: 3,
-        ..DistributedConfig::default()
-    };
-    let mut coordinator = DistributedCoordinator::new(&mut terms, &system, config);
-    let distributed = coordinator.solve();
-
-    assert_eq!(
-        distributed.ok(),
-        Some(SpacerResult::Safe),
-        "distributed verdict must match the sequential engine"
-    );
-    assert_eq!(
-        coordinator.spawned_threads(),
-        3,
-        "the portfolio must actually spawn one thread per worker"
-    );
-}
-
-#[test]
-fn distributed_matches_sequential_unsafe() {
-    let mut terms = TermManager::new();
-    let system = build_unsafe_system(&mut terms);
-
-    let sequential = {
-        let mut spacer = Spacer::new(&mut terms, &system);
-        spacer.solve()
-    };
-    assert_eq!(sequential.ok(), Some(SpacerResult::Unsafe));
-
-    let config = DistributedConfig {
-        num_workers: 4,
-        ..DistributedConfig::default()
-    };
-    let mut coordinator = DistributedCoordinator::new(&mut terms, &system, config);
-    let distributed = coordinator.solve();
-
-    assert_eq!(
-        distributed.ok(),
-        Some(SpacerResult::Unsafe),
-        "distributed verdict must match the sequential engine on an unsafe instance"
-    );
-    assert!(
-        coordinator.spawned_threads() >= 2,
-        "multiple worker threads must have run"
     );
 }

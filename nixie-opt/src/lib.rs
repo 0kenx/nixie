@@ -20,7 +20,7 @@
 //! - **MaxSAT**: Core-guided algorithms (Fu-Malik, OLL, MSU3, WMax, RC2)
 //! - **Advanced**: MaxHS, IHS, SortMax, PMRES, totalizer and cardinality
 //!   networks
-//! - **Hybrid & portfolio**: SLS with exact solvers, LNS, algorithm selection
+//! - **Hybrid**: SLS with exact solvers, LNS
 //! - **WCNF**: the input format, read by the CLI
 //!
 //! ## Examples
@@ -117,7 +117,6 @@ pub mod maxhs;
 pub mod maxsat;
 pub mod pmres;
 pub mod pmres_enhanced;
-pub mod portfolio;
 pub mod preprocess;
 pub mod rc2;
 pub mod rc2_enhanced;
@@ -146,10 +145,6 @@ pub use pmres::{PmresConfig, PmresSolver, PmresStats};
 pub use pmres_enhanced::{
     PmresConfig as PmresEnhancedConfig, PmresSolver as PmresEnhancedSolver,
     PmresStats as PmresEnhancedStats,
-};
-pub use portfolio::{
-    PortfolioConfig, PortfolioError, PortfolioSolver, PortfolioStats, PortfolioStrategy,
-    ProblemFeatures,
 };
 pub use preprocess::{PreprocessConfig, PreprocessStats, Preprocessor};
 pub use rc2::{Rc2Config, Rc2Error, Rc2Solver, Rc2Stats};
