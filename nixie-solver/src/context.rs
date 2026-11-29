@@ -145,8 +145,12 @@ enum FsmDecl {
 pub struct Context {
     /// Term manager
     pub terms: TermManager,
-    /// Solver instance
-    solver: Solver,
+    /// Solver instance, on the heap: `Solver` is some 32 KiB of fields,
+    /// and a `Context` built by value carried it – and its construction's
+    /// temporaries – on the caller's stack (about 192 KiB at the peak,
+    /// which no 128 KiB thread survives; the sort-name tests are that
+    /// thread). The context itself is a few KiB now.
+    solver: Box<Solver>,
     /// Current logic
     logic: Option<String>,
     /// Whether `set-logic` was already issued (SMT-LIB permits it once;
@@ -253,7 +257,7 @@ impl Context {
     pub fn new() -> Self {
         Self {
             terms: TermManager::new(),
-            solver: Solver::new(),
+            solver: Box::new(Solver::new()),
             logic: None,
             logic_was_set: false,
             pending_contract_error: None,
