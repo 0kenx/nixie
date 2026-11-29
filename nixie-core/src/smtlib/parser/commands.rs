@@ -1014,9 +1014,27 @@ impl<'a> Parser<'a> {
                     self.bindings.insert(pname, term);
                 }
 
-                // Register function definition
-                self.function_defs
-                    .insert(name.clone(), super::DefinedFun { param_vars, body });
+                // Register function definition.  A redefinition withdraws
+                // every expansion: one made under the old body is not an
+                // expansion of the new.
+                if self
+                    .function_defs
+                    .insert(
+                        name.clone(),
+                        super::DefinedFun {
+                            param_vars: param_vars.clone(),
+                            body,
+                        },
+                    )
+                    .is_some()
+                {
+                    self.define_fun_expansions.clear();
+                }
+                // A definition applied to its own parameters is its body.
+                self.define_fun_expansions
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(param_vars, body);
 
                 // For nullary define-fun, inline it directly as a binding.
                 // Because that inlining is a *substitution* at every later

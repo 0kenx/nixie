@@ -255,6 +255,15 @@ pub struct Parser<'a> {
     /// enough: a wrong sort yields a different interned var and the body keeps
     /// free parameters).
     pub(super) function_defs: FxHashMap<String, DefinedFun>,
+    /// Expansions of `define-fun` applications, by name and then by the
+    /// argument list: a body is substituted once per distinct argument list
+    /// (a definition applied to its own parameters is its body, recorded at
+    /// the definition).  A chain `f_i(a) = (+ (f_{i-1} a) 1)` otherwise
+    /// substituted the already-expanded body of `f_{i-1}` at every level,
+    /// Θ(n²) in the chain length (issue #79).  Cleared when a name is
+    /// redefined: an expansion made under the old body is not an expansion
+    /// of the new.
+    pub(super) define_fun_expansions: FxHashMap<String, FxHashMap<Vec<TermId>, TermId>>,
     /// Recursive definitions by name, for introspection (`get-model`).
     /// Deliberately NOT consulted at call sites: expanding a recursive body
     /// would not terminate (see `parser/recfun.rs`).
@@ -318,6 +327,7 @@ impl<'a> Parser<'a> {
             functions: FxHashMap::default(),
             sort_aliases: FxHashMap::default(),
             function_defs: FxHashMap::default(),
+            define_fun_expansions: FxHashMap::default(),
             rec_function_defs: FxHashMap::default(),
             annotations: FxHashMap::default(),
             errors: Vec::new(),
@@ -421,6 +431,7 @@ impl<'a> Parser<'a> {
             functions: FxHashMap::default(),
             sort_aliases: FxHashMap::default(),
             function_defs: FxHashMap::default(),
+            define_fun_expansions: FxHashMap::default(),
             rec_function_defs: FxHashMap::default(),
             annotations: FxHashMap::default(),
             errors: Vec::new(),

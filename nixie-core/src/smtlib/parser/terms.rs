@@ -1073,12 +1073,26 @@ impl Parser<'_> {
         }
         // Substitute call-site arguments for the exact parameter variables
         // recorded in the body, avoiding any name/sort re-derivation that
-        // could mismatch the original binder.
+        // could mismatch the original binder.  Once per argument list: a
+        // chain of definitions applies every level to the same arguments,
+        // and the expansion of a level is its successor's body (issue #79).
+        if let Some(expanded) = self
+            .define_fun_expansions
+            .get(name)
+            .and_then(|by_args| by_args.get(args))
+        {
+            return Ok(*expanded);
+        }
         let mut substitution = FxHashMap::default();
         for (&param_var, &arg) in def.param_vars.iter().zip(args.iter()) {
             substitution.insert(param_var, arg);
         }
-        Ok(self.manager.substitute(def.body, &substitution))
+        let expanded = self.manager.substitute(def.body, &substitution);
+        self.define_fun_expansions
+            .entry(name.to_string())
+            .or_default()
+            .insert(args.to_vec(), expanded);
+        Ok(expanded)
     }
 
     /// Restore the scope a binder shadowed and build the quantifier.
