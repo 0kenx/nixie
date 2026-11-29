@@ -4,6 +4,15 @@
 
 use super::*;
 
+/// From these lengths on (the row, and the entering row whose terms arrive
+/// one at a time), a substitution indexes the destination row instead of
+/// scanning it for every arriving term.  The scan costs the product of the
+/// two lengths and the index its sum, so a short entering row is served
+/// faster by the scan: at an entering row of one to three terms the index
+/// was pure overhead (a QF_ANIA probe cell grew 1.5×).
+const INDEXED_ROW: usize = 16;
+const INDEXED_ENTERING_ROW: usize = 8;
+
 impl Simplex {
     /// Record that `row`'s tableau row now references `var`.
     ///
@@ -244,48 +253,80 @@ impl Simplex {
         // accumulation on overflow, narrowing each final; only a genuinely
         // unrepresentable row declines through `resource_limit` (the
         // intern is idempotent, so a declined row simply never lands).
-        let mut substituted_expr = LinExpr::constant(expr.constant);
-        let mut overflowed = false;
-        let mut rescaled = false;
-        'subst: for (var, coef) in &expr.terms {
-            // A WIDE basic variable must be substituted exactly like a
-            // narrow one – treating it as nonbasic (the tableau lookup
-            // misses it) would leak its term into the new row and break the
-            // "rows reference only nonbasics" invariant every pivot trusts
-            // (the debug column check caught exactly that: a stale columns
-            // entry and an entering choice of a basic variable). Route to
-            // the exact path, whose `intern_substitute_big` substitutes
-            // through wide rows.
-            if self.wide_rows.contains_key(var) {
-                overflowed = true;
-                break 'subst;
-            }
-            if let Some(basic_expr) = self.row_lin(*var) {
-                let Some(dc) = checked_mul_r64(*coef, basic_expr.constant) else {
+        // The substitution is the identity when no term of the row names a
+        // basic or a wide variable and the terms are pairwise distinct:
+        // nothing to substitute, nothing to merge, and no coefficient to
+        // add.  The loop below was the only path, and it rebuilt the row
+        // one linear search per term – a row of n distinct terms (a wide
+        // cardinality sum, a flow-conservation row) cost n² of them (issue
+        // #80, the half the equality solve did not own).
+        let identity = {
+            let mut seen: FxHashSet<VarId> = FxHashSet::default();
+            expr.terms.iter().all(|(var, _)| {
+                !self.wide_rows.contains_key(var)
+                    && !self.tableau.contains_key(var)
+                    && seen.insert(*var)
+            })
+        };
+        let (mut substituted_expr, overflowed, mut rescaled) = if identity {
+            (
+                LinExpr {
+                    constant: expr.constant,
+                    terms: expr
+                        .terms
+                        .iter()
+                        .copied()
+                        .filter(|(_, coef)| !coef.is_zero())
+                        .collect(),
+                },
+                false,
+                false,
+            )
+        } else {
+            let mut substituted_expr = LinExpr::constant(expr.constant);
+            let mut overflowed = false;
+            let rescaled = false;
+            'subst: for (var, coef) in &expr.terms {
+                // A WIDE basic variable must be substituted exactly like a
+                // narrow one – treating it as nonbasic (the tableau lookup
+                // misses it) would leak its term into the new row and break the
+                // "rows reference only nonbasics" invariant every pivot trusts
+                // (the debug column check caught exactly that: a stale columns
+                // entry and an entering choice of a basic variable). Route to
+                // the exact path, whose `intern_substitute_big` substitutes
+                // through wide rows.
+                if self.wide_rows.contains_key(var) {
                     overflowed = true;
                     break 'subst;
-                };
-                let Some(sum) = checked_add_r64(substituted_expr.constant, dc) else {
-                    overflowed = true;
-                    break 'subst;
-                };
-                substituted_expr.constant = sum;
-                for (inner_var, inner_coef) in &basic_expr.terms {
-                    let Some(p) = checked_mul_r64(*coef, *inner_coef) else {
+                }
+                if let Some(basic_expr) = self.row_lin(*var) {
+                    let Some(dc) = checked_mul_r64(*coef, basic_expr.constant) else {
                         overflowed = true;
                         break 'subst;
                     };
-                    // `add_term` is unchecked; route through `try_add_term`.
-                    if !substituted_expr.try_add_term(*inner_var, p) {
+                    let Some(sum) = checked_add_r64(substituted_expr.constant, dc) else {
                         overflowed = true;
                         break 'subst;
+                    };
+                    substituted_expr.constant = sum;
+                    for (inner_var, inner_coef) in &basic_expr.terms {
+                        let Some(p) = checked_mul_r64(*coef, *inner_coef) else {
+                            overflowed = true;
+                            break 'subst;
+                        };
+                        // `add_term` is unchecked; route through `try_add_term`.
+                        if !substituted_expr.try_add_term(*inner_var, p) {
+                            overflowed = true;
+                            break 'subst;
+                        }
                     }
+                } else if !substituted_expr.try_add_term(*var, *coef) {
+                    overflowed = true;
+                    break 'subst;
                 }
-            } else if !substituted_expr.try_add_term(*var, *coef) {
-                overflowed = true;
-                break 'subst;
             }
-        }
+            (substituted_expr, overflowed, rescaled)
+        };
         if overflowed {
             // Exact retry: accumulate per-variable in `BigRational`, narrow
             // each final. A final that still does not fit does NOT drop the
@@ -332,9 +373,24 @@ impl Simplex {
         // `slack` holds the *right-hand side* it equals, so it must not
         // reference `slack` itself; the substituted expression already
         // excludes every other basic variable, which keeps the row reduced.
+        // The same term-for-term row: copied when its terms are pairwise
+        // distinct (then `add_term` would merge nothing), built through
+        // `add_term` otherwise, as before.
+        let distinct = identity
+            || (substituted_expr.terms.len() >= 16 && {
+                let mut seen: FxHashSet<VarId> = FxHashSet::default();
+                substituted_expr
+                    .terms
+                    .iter()
+                    .all(|(var, _)| seen.insert(*var))
+            });
         let mut slack_expr = LinExpr::constant(substituted_expr.constant);
-        for (var, coef) in &substituted_expr.terms {
-            slack_expr.add_term(*var, *coef);
+        if distinct {
+            slack_expr.terms = substituted_expr.terms.clone();
+        } else {
+            for (var, coef) in &substituted_expr.terms {
+                slack_expr.add_term(*var, *coef);
+            }
         }
         self.rows_ver = self.rows_ver.wrapping_add(1);
         // Column index bookkeeping for the new row (from the expr in hand –
@@ -706,10 +762,50 @@ impl Simplex {
         new_row.terms.retain(|(v, _)| *v != nonbasic_var);
         new_row.constant =
             checked_add_r64(new_row.constant, checked_mul_r64(sc, new_expr.constant)?)?;
-        for (v, c) in &new_expr.terms {
-            if !new_row.try_add_term_mul(*v, sc, *c) {
-                return None;
+        if row.terms.len() < INDEXED_ROW || new_expr.terms.len() < INDEXED_ENTERING_ROW {
+            for (v, c) in &new_expr.terms {
+                if !new_row.try_add_term_mul(*v, sc, *c) {
+                    return None;
+                }
             }
+            return Some(new_row);
+        }
+        // A long row: the destination is indexed, so each arriving term
+        // finds its slot in one lookup instead of a scan of the row –
+        // `try_add_term_mul` searched it per term, and a pivot on rows of
+        // length L cost L of them times the entering row's length (issue
+        // #73: the dense-tableau term).  The arithmetic, the order of the
+        // terms and the dropping of a cancelled one are the scan's: a
+        // cancelled term leaves the index at once (a later term for the
+        // same variable is appended, as it would be) and its slot is
+        // dropped at the end.
+        let mut index: FxHashMap<VarId, usize> = FxHashMap::default();
+        for (at, (v, _)) in new_row.terms.iter().enumerate() {
+            index.entry(*v).or_insert(at);
+        }
+        let mut cancelled = false;
+        for (v, c) in &new_expr.terms {
+            if c.is_zero() {
+                continue;
+            }
+            match index.get(v).copied() {
+                Some(at) => {
+                    let sum = checked_mul_add_r64(new_row.terms[at].1, sc, *c)?;
+                    new_row.terms[at].1 = sum;
+                    if sum.is_zero() {
+                        index.remove(v);
+                        cancelled = true;
+                    }
+                }
+                None => {
+                    let prod = checked_mul_r64(sc, *c)?;
+                    index.insert(*v, new_row.terms.len());
+                    new_row.terms.push((*v, prod));
+                }
+            }
+        }
+        if cancelled {
+            new_row.terms.retain(|(_, c)| !c.is_zero());
         }
         Some(new_row)
     }

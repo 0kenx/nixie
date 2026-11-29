@@ -1034,11 +1034,18 @@ impl TableRow {
 /// honest give-up – the caller keeps the per-term rational path for that
 /// row; over-budget rows are the genuine determinant-ratio tail).
 fn int_row_from_lin(row: &LinExpr) -> Option<IntRow> {
+    // A denominator of 1 leaves the chain lcm unchanged; skipping it keeps
+    // an all-integer row free of gcds (the integral cells regressed on the
+    // per-term chain before the skip).
     let mut d: i128 = 1;
     for (_, c) in &row.terms {
-        d = lcm_i128(d, *c.denom() as i128)?;
+        if *c.denom() != 1 {
+            d = lcm_i128(d, *c.denom() as i128)?;
+        }
     }
-    d = lcm_i128(d, *row.constant.denom() as i128)?;
+    if *row.constant.denom() != 1 {
+        d = lcm_i128(d, *row.constant.denom() as i128)?;
+    }
     if d > INT_ROW_BUDGET as i128 {
         return None;
     }
@@ -1056,6 +1063,67 @@ fn int_row_from_lin(row: &LinExpr) -> Option<IntRow> {
         const_num: scaled(&row.constant)?,
         denom: d as i64,
     })
+}
+
+/// Whether [`int_row_from_lin`] would succeed on `row` – the same chain
+/// of lcm's and the same budget test, deciding without building the row.
+/// The commit sites of [`Simplex::pivot`] ask only this question (which
+/// tag the committed row takes, `Lin` or `LinNoInt`), and building a row
+/// to look at its `Option` was a `SmallVec` allocation and a gcd per term
+/// per updated row per pivot: 58 % of a chain `x_0 < x_1 < … < x_n`, all
+/// of it on rows whose integer form nothing read (issue #73).
+fn lin_int_form_fits(row: &LinExpr) -> bool {
+    if !lin_has_fraction(row) {
+        // Every denominator is 1: the common denominator is 1 and the
+        // numerators are the coefficients, so only their magnitudes are
+        // left to check (issue #73 – the chain's rows are all of this kind).
+        return row
+            .terms
+            .iter()
+            .all(|(_, c)| fits_budget(*c.numer() as i128))
+            && fits_budget(*row.constant.numer() as i128);
+    }
+    let mut d: i128 = 1;
+    for (_, c) in &row.terms {
+        if *c.denom() == 1 {
+            continue;
+        }
+        d = match lcm_i128(d, *c.denom() as i128) {
+            Some(d) => d,
+            None => return false,
+        };
+    }
+    if *row.constant.denom() != 1 {
+        d = match lcm_i128(d, *row.constant.denom() as i128) {
+            Some(d) => d,
+            None => return false,
+        };
+    }
+    if d > INT_ROW_BUDGET as i128 {
+        return false;
+    }
+    let scaled = |c: &Rational64| -> bool {
+        // d is the chain lcm, so the division is exact.
+        match (*c.numer() as i128).checked_mul(d / *c.denom() as i128) {
+            Some(n) => n.unsigned_abs() <= INT_ROW_BUDGET,
+            None => false,
+        }
+    };
+    row.terms.iter().all(|(_, c)| scaled(c)) && scaled(&row.constant)
+}
+
+/// `|v| ≤ `[`INT_ROW_BUDGET`]: the one test a numerator with denominator 1
+/// needs to scale into the fraction-free form.
+fn fits_budget(v: i128) -> bool {
+    v.unsigned_abs() <= INT_ROW_BUDGET
+}
+
+/// Whether any coefficient or the constant of `row` is a fraction.  An
+/// all-integer row has the common denominator 1, so the pivot's
+/// fraction-free gate (`denom > 1` on either side) is decided by this scan
+/// before any row is built.
+fn lin_has_fraction(row: &LinExpr) -> bool {
+    *row.constant.denom() != 1 || row.terms.iter().any(|(_, c)| *c.denom() != 1)
 }
 
 /// Materialize a fraction-free row's CANONICAL form: per-term

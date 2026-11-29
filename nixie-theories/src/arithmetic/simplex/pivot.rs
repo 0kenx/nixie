@@ -172,6 +172,14 @@ impl Simplex {
     pub(crate) fn find_pivot_col(&self, basic_var: VarId, bound: &Bound) -> Option<VarId> {
         let terms = self.row_term_signs(basic_var)?;
         // (non-free dependents, column length, variable) – smaller is better.
+        // z3's order (`find_beneficial_entering_tableau_rows`, the rule the
+        // doc on `row_term_signs` states).  The column length was tried
+        // first: a chain `x_0 < x_1 < … < x_n` then pivots `x_{k+1}` in
+        // before `x_k` and its rows stay short – the `Real` chain fell from
+        // 228 G to 5.8 G instructions at n = 1,000 – but the `Int` chain
+        // kept its cubic term and a relation-join cell of the suite lost its
+        // `sat` to a budget one trajectory earlier than it found it, so the
+        // order stays z3's and the measurement is in the study (issue #73).
         let mut best: Option<(usize, usize, VarId)> = None;
         for (var, sgn) in terms.iter() {
             if *sgn == 0 {
@@ -430,13 +438,33 @@ impl Simplex {
         // [`INT_ROW_BUDGET`] width – then every row keeps its historical
         // per-term rational path this pivot.
         let mut entering_big_cell = entering_wide.clone();
-        let entering_int = born_int.clone().or_else(|| {
-            if entering_wide.is_none() {
-                new_expr.as_ref().and_then(int_row_from_lin)
-            } else {
-                None
-            }
-        });
+        // The entering row's integer form, built at most once and only when
+        // a row of the column asks for it: an all-integer pivot (every
+        // difference-logic and unit-coefficient problem) never does, and the
+        // eager build was one row per pivot for nothing (issue #73).
+        let mut entering_int_cell: Option<Option<IntRow>> = None;
+        // Whether the entering row carries a fraction at all – readable
+        // without its integer form, whose `denom > 1` says exactly this.
+        let entering_has_fraction = match (&born_int, &new_expr, &entering_wide) {
+            (Some(born), _, _) => born.denom > 1,
+            (None, Some(expr), None) => lin_has_fraction(expr),
+            _ => true,
+        };
+        macro_rules! entering_int {
+            () => {
+                entering_int_cell
+                    .get_or_insert_with(|| {
+                        born_int.clone().or_else(|| {
+                            if entering_wide.is_none() {
+                                new_expr.as_ref().and_then(int_row_from_lin)
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                    .as_ref()
+            };
+        }
         // Collect the rows that reference the entering column – in O(column)
         // via the column index rather than a full-tableau scan – and compute
         // their substituted content into `row_updates` WITHOUT mutating the
@@ -488,7 +516,7 @@ impl Simplex {
                             // Commit-time negative marker (the same build
                             // the cache paid): buildable -> retryable `Lin`,
                             // else `LinNoInt`.
-                            let committed = if int_row_from_lin(&narrow).is_some() {
+                            let committed = if lin_int_form_fits(&narrow) {
                                 TableRow::Lin(Arc::new(narrow))
                             } else {
                                 TableRow::LinNoInt(Arc::new(narrow))
@@ -518,9 +546,9 @@ impl Simplex {
                 // are pure tax (measured: the integral cells regressed
                 // ~1.1x ungated).  An integral x integral substitution
                 // stays integral, so the gate is stable across pivots.
-                if let Some(e_int) = entering_int.as_ref()
-                    && let TableRow::Int(r_int) = &entry
-                    && (r_int.denom > 1 || e_int.denom > 1)
+                if let TableRow::Int(r_int) = &entry
+                    && (r_int.denom > 1 || entering_has_fraction)
+                    && let Some(e_int) = entering_int!()
                     && let Some(n_e) = r_int.numerator_of(nonbasic_var)
                     && let Some(new_int) = substitute_row_ff(r_int, n_e, e_int, nonbasic_var)
                 {
@@ -548,9 +576,12 @@ impl Simplex {
                 // success turns the row Int-native for every later pivot.
                 if entering_wide.is_none()
                     && matches!(entry, TableRow::Lin(_))
-                    && let Some(e_int) = entering_int.as_ref()
+                    // The gate before the build: with no fraction on
+                    // either side the built row's only reader is this
+                    // condition, and it declines – the build is not made.
+                    && (lin_has_fraction(&row) || entering_has_fraction)
+                    && let Some(e_int) = entering_int!()
                     && let Some(r_int) = int_row_from_lin(&row)
-                    && (r_int.denom > 1 || e_int.denom > 1)
                     && let Some(n_e) = r_int.numerator_of(nonbasic_var)
                     && let Some(new_int) = substitute_row_ff(&r_int, n_e, e_int, nonbasic_var)
                 {
@@ -578,7 +609,7 @@ impl Simplex {
                     // Commit-time negative marker: the same int-form build
                     // the cache paid, now deciding Lin (retryable) vs
                     // LinNoInt (the over-budget tail never rebuilds).
-                    let committed = if int_row_from_lin(&fast).is_some() {
+                    let committed = if lin_int_form_fits(&fast) {
                         TableRow::Lin(Arc::new(fast))
                     } else {
                         TableRow::LinNoInt(Arc::new(fast))
@@ -594,7 +625,7 @@ impl Simplex {
                     );
                     match Self::narrow_big_lin(&exact) {
                         Some(new_row) => {
-                            let committed = if int_row_from_lin(&new_row).is_some() {
+                            let committed = if lin_int_form_fits(&new_row) {
                                 TableRow::Lin(Arc::new(new_row))
                             } else {
                                 TableRow::LinNoInt(Arc::new(new_row))
@@ -1094,6 +1125,20 @@ impl Simplex {
         let mut new_expr = LinExpr::new();
         new_expr.terms.push((basic_var, inv_coef));
         new_expr.constant = new_constant;
+        if row_terms_merge_with_nothing(expr, basic_var) {
+            // Nothing merges and nothing can overflow: every term is
+            // appended, in order, as the scan below would have it.
+            new_expr.terms.reserve(expr.terms.len());
+            for (var, c) in &expr.terms {
+                if *var != nonbasic_var {
+                    let val = checked_div_r64(checked_neg_r64(*c)?, coef)?;
+                    if !val.is_zero() {
+                        new_expr.terms.push((*var, val));
+                    }
+                }
+            }
+            return Some(new_expr);
+        }
         for (var, c) in &expr.terms {
             if *var != nonbasic_var {
                 let val = checked_div_r64(checked_neg_r64(*c)?, coef)?;
@@ -1126,6 +1171,20 @@ impl Simplex {
             .terms
             .push((basic_var, narrow_big_r64(&coef_b.recip())?));
         new_expr.constant = narrow_big_r64(&(-big_r64(&expr.constant) / &coef_b))?;
+        if row_terms_merge_with_nothing(expr, basic_var) {
+            // Nothing merges (so the defensive decline below stays
+            // unreachable): every term is appended, in order.
+            new_expr.terms.reserve(expr.terms.len());
+            for (var, c) in &expr.terms {
+                if *var != nonbasic_var {
+                    let val = narrow_big_r64(&(-big_r64(c) / &coef_b))?;
+                    if !val.is_zero() {
+                        new_expr.terms.push((*var, val));
+                    }
+                }
+            }
+            return Some(new_expr);
+        }
         for (var, c) in &expr.terms {
             if *var != nonbasic_var {
                 let val = narrow_big_r64(&(-big_r64(c) / &coef_b))?;
@@ -1531,4 +1590,20 @@ impl Simplex {
     pub(crate) fn max_pivots(&self) -> usize {
         self.max_pivots
     }
+}
+
+/// Whether no term of `expr` merges with another or with `basic_var` when
+/// appended to a row that holds `basic_var` alone: the terms are pairwise
+/// distinct and none is `basic_var` (a tableau row never names its own basic
+/// variable).  A short row is not worth the check: the scan it saves (the
+/// square of the length, in cheap compares) is shorter than the set it
+/// builds until the row has some dozens of terms.
+fn row_terms_merge_with_nothing(expr: &LinExpr, basic_var: VarId) -> bool {
+    if expr.terms.len() < 64 {
+        return false;
+    }
+    let mut seen: FxHashSet<VarId> = FxHashSet::default();
+    expr.terms
+        .iter()
+        .all(|(var, _)| *var != basic_var && seen.insert(*var))
 }
