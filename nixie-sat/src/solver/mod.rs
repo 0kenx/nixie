@@ -22,6 +22,7 @@ pub mod heuristic;
 mod incremental;
 mod learn;
 mod root_clause;
+use eliminate::EliminationState;
 use incremental::RetractScratch;
 use learn::InprocBudgets;
 use subsume::SubsumeScratch;
@@ -1691,17 +1692,6 @@ pub struct Solver {
     pub(crate) and_gates_override: Option<bool>,
     /// Test/differential override for the eager-subsumption arm.
     pub(crate) eager_sub_override: Option<bool>,
-    /// Elimination ballast anatomy (NIXIE_LOG_ELIM round line):
-    /// resolvents added / clauses retired by the backward pass /
-    /// OTF antecedent shrinks fired in the resolvent loop – the
-    /// Timetable phase-collapse diagnosis counters.
-    pub(super) diag_elim_added: u64,
-    pub(super) diag_elim_bw_retired: u64,
-    pub(super) diag_elim_otf_shrunk: u64,
-    /// Round diagnostics (`NIXIE_LOG_ELIM`): variables popped from the
-    /// elimination schedule (cadical's `tried`) and the schedule remainder
-    /// at the round's end.
-    pub(super) diag_elim_tried: usize,
     /// Subsume-residue classification (`NIXIE_LOG_ELIM`): clause-id
     /// watermark set at elimination-round start; inter-round subsume
     /// removals/shrinks at or above it are *fresh* (round-created
@@ -1709,12 +1699,6 @@ pub struct Solver {
     pub(super) diag_fresh_from: u64,
     pub(super) diag_sub_old: usize,
     pub(super) diag_sub_fresh: usize,
-    /// Per-variable pair counters for the elimination differential trace
-    /// (`NIXIE_LOG_ELIMDTL`): skip/tautology, unit, non-taut resolvents.
-    pub(super) diag_pair_skip: usize,
-    pub(super) diag_pair_unit: usize,
-    pub(super) diag_pair_res: usize,
-    pub(super) diag_elim_remain: usize,
     /// Learnt clause for conflict analysis
     pub(super) learnt: SmallVec<[Lit; 32]>,
     /// Seen flags for conflict analysis
@@ -2204,25 +2188,15 @@ pub struct Solver {
     pub(super) elim_mark: Vec<bool>,
     /// Number of set bits in `elim_mark` (cadical `stats.mark.elim`).
     pub(super) elim_mark_count: usize,
-    /// Growing elimination bound (cadical `lim.elimbound`): extra resolvents
-    /// allowed beyond the removed-clause count. 0 → 1 → 2 → 4 → … → 16.
-    pub(super) elim_bound: i64,
-    /// Elimination phases run so far (cadical `stats.elimphases`).
-    pub(super) elim_phases: u64,
     /// Conflict threshold for the next elimination phase (cadical `lim.elim`).
     pub(super) lim_elim: u64,
-    /// Level-0 trail length at the last elimination phase (cadical
-    /// `last.elim.fixed`): new units re-arm elimination.
-    pub(super) last_elim_fixed: usize,
+    /// The elimination's own state – counters, the round's bookkeeping and the
+    /// resolution budget – owned here and touched by `solver::eliminate`
+    /// alone (ADR 0029).
+    pub(super) elim: EliminationState,
     /// Set when the elimination bound saturated and a phase completed with
     /// nothing eliminated: stop scheduling phases.
     pub(super) elim_finished: bool,
-    /// Cumulative resolution steps consumed by elimination rounds (cadical
-    /// `stats.elimres`), driving the per-round budget.
-    pub(super) elim_resolutions_total: u64,
-    /// Variables eliminated by the most recent elimination phase; drives the
-    /// pre-search fixpoint loop's productivity gate.
-    pub(super) last_elim_eliminated: u64,
     /// Originals live when the pre-search ELS fold (`NIXIE_ELS_PRESEARCH`)
     /// started – the denominator of the fold-collapse ratio.  0 when the
     /// arm never ran.
@@ -2520,17 +2494,9 @@ impl Solver {
             otfs_override: None,
             and_gates_override: None,
             eager_sub_override: None,
-            diag_elim_added: 0,
-            diag_elim_bw_retired: 0,
-            diag_elim_otf_shrunk: 0,
-            diag_elim_tried: 0,
             diag_fresh_from: 0,
             diag_sub_old: 0,
             diag_sub_fresh: 0,
-            diag_pair_skip: 0,
-            diag_pair_unit: 0,
-            diag_pair_res: 0,
-            diag_elim_remain: 0,
             learnt: SmallVec::new(),
             seen: Vec::new(),
             analyze_stack: Vec::new(),
@@ -2660,13 +2626,9 @@ impl Solver {
             ext_stack: Vec::new(),
             elim_mark: Vec::new(),
             elim_mark_count: 0,
-            elim_bound: 0,
-            elim_phases: 0,
             lim_elim: elim_interval,
-            last_elim_fixed: 0,
+            elim: EliminationState::new(),
             elim_finished: false,
-            elim_resolutions_total: 0,
-            last_elim_eliminated: 0,
             fold_orig_at_entry: 0,
             fold_retired: 0,
             elim_var_flag: Vec::new(),

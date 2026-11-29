@@ -66,11 +66,11 @@ fn interrupted_round_rearms_pivot_and_does_not_install_partial_plan() {
         }
         s.mark_elim_one(x.var());
         // A large historical counter must not hide or consume this round's budget.
-        s.elim_resolutions_total = 900_000_000;
+        s.elim.elim_resolutions_total = 900_000_000;
         let (eliminated, complete, _, _) = s.elim_round_with_budget(budget, &mut 0);
         assert_eq!(eliminated, 0);
         assert!(!complete);
-        assert_eq!(s.elim_resolutions_total, 900_000_000 + budget);
+        assert_eq!(s.elim.elim_resolutions_total, 900_000_000 + budget);
         assert!(s.elim_mark[x.var().index()]);
         assert_eq!(s.elim_mark_count, 1);
         assert_eq!(s.clauses.len(), 4);
@@ -85,7 +85,7 @@ fn interrupted_round_rearms_pivot_and_does_not_install_partial_plan() {
         assert_eq!(eliminated, 1);
         assert!(complete);
         assert!(s.var_eliminated(x.var()));
-        assert_eq!(s.elim_resolutions_total, 900_000_004 + budget);
+        assert_eq!(s.elim.elim_resolutions_total, 900_000_004 + budget);
         assert!(
             ids.iter()
                 .all(|&id| s.clauses.get(id).is_some_and(|c| c.deleted))

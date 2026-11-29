@@ -68,7 +68,15 @@ documented. Each rule names the decision behind it.
 4. **Ceilings**: no production file exceeds 5,000 lines; a parent module
    that reaches the ceiling is split by rule 1 rather than grown
    (ADR [0012](../ADRs/0012-module-layout.md)).
-5. **A public module of a library crate has a caller or a stated reason**
+5. **A continuation file's state is its own.** A field referenced from
+   one continuation file lives in a struct that file owns, stored once in
+   the parent, with the narrowest interface its other callers need; a new
+   field joins the component that owns it, never the flat parent. The two
+   `Solver` structs' field counts, and their `pub(super)` counts, are a
+   ratchet (`scripts/solver_fields.py`, `just fields-gate`) that may only
+   fall; a component or a new state struct has at most 40 fields (ADR
+   [0029](../ADRs/0029-solver-fields-are-components.md)).
+6. **A public module of a library crate has a caller or a stated reason**
    ([`term-language.md`](term-language.md) §1) – the rule of
    `nixie-core`, applied everywhere by the dead-code gate and by the
    public-API ratchet, which reports a `pub mod` no other crate names; a

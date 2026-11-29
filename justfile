@@ -72,6 +72,7 @@ lint:
     just state-gate
     just cite-gate
     just config-gate
+    just fields-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -167,6 +168,7 @@ verify:
     just state-gate
     just cite-gate
     just config-gate
+    just fields-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -293,6 +295,16 @@ config-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/env_sites.py
+
+# A continuation file's state is its own (ADR 0029): decision 0012 split the
+# two large `impl Solver` blocks into child files, and each `Solver` stayed
+# one flat struct that every child sees whole. The counts of fields and of
+# `pub(super)` fields on the two structs may only fall, as components with
+# one owner leave them for a struct their file owns.
+fields-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/solver_fields.py --fail-over sat=197,solver=127 --fail-over-super sat=195,solver=118
 
 manifest-gate:
     #!/usr/bin/env bash

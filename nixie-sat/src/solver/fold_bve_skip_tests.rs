@@ -51,12 +51,15 @@ fn skip_consumes_phase_one_trigger_without_eliminating() {
         "phase-1 trigger must be armed at lim_elim=0"
     );
     let _ = s.try_scheduled_elimination();
-    assert_eq!(s.elim_phases, 1, "the skip counts the phase as consumed");
+    assert_eq!(
+        s.elim.elim_phases, 1,
+        "the skip counts the phase as consumed"
+    );
     assert_eq!(
         s.stats.bve_eliminated, 0,
         "no resolution ran: nothing was eliminated"
     );
-    assert_eq!(s.last_elim_eliminated, 0);
+    assert_eq!(s.elim.last_elim_eliminated, 0);
     assert_eq!(s.elim_mark_count, 0, "pending marks were consumed");
     // The trigger must NOT re-fire: eliminating() now needs genuinely new
     // level-0 units or fresh marks (none exist).
@@ -78,7 +81,7 @@ fn policy_off_or_below_threshold_runs_the_phase() {
     s.fold_retired = 2;
     s.lim_elim = 0;
     let _ = s.try_scheduled_elimination();
-    assert_eq!(s.elim_phases, 1);
+    assert_eq!(s.elim.elim_phases, 1);
     assert!(
         s.stats.bve_eliminated >= 1,
         "the real phase-1 eliminated the resolvent variable"
@@ -91,7 +94,7 @@ fn policy_off_or_below_threshold_runs_the_phase() {
     s2.fold_retired = 20; // 20% < 90%
     s2.lim_elim = 0;
     let _ = s2.try_scheduled_elimination();
-    assert_eq!(s2.elim_phases, 1);
+    assert_eq!(s2.elim.elim_phases, 1);
     assert!(
         s2.stats.bve_eliminated >= 1,
         "below threshold the phase runs as usual"
@@ -110,7 +113,7 @@ fn zero_fold_recording_never_skips_even_when_armed() {
     s.lim_elim = 0;
     let _ = s.try_scheduled_elimination();
     assert_eq!(
-        s.elim_phases, 1,
+        s.elim.elim_phases, 1,
         "no fold bookkeeping: the phase runs (zero-denominator guard)"
     );
     assert!(s.stats.bve_eliminated >= 1, "the phase eliminated as usual");

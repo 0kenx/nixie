@@ -62,8 +62,8 @@ fn root_conflicts_preserve_lrat_at_phase_entry_and_after_round_units() {
             s.freeze_theory_vars([Var::new(1), Var::new(2)]);
         }
         assert_eq!(s.eliminate_phase(), SubstOutcome::Unsat);
-        assert_eq!(s.elim_phases, u64::from(after_round));
-        assert_eq!(s.elim_resolutions_total > 0, after_round);
+        assert_eq!(s.elim.elim_phases, u64::from(after_round));
+        assert_eq!(s.elim.elim_resolutions_total > 0, after_round);
         assert_eq!(s.solve(), SolverResult::Unsat);
         s.flush_proof();
         let trace = transcript.snapshot().expect("complete proof");
@@ -93,7 +93,7 @@ fn phase_scope_assumption_and_theory_guards_precede_elimination() {
         crate::test_knobs::set_definitions(Some(true));
         assert!(matches!(s.eliminate_phase(), SubstOutcome::Ok));
         crate::test_knobs::set_definitions(None);
-        assert_eq!(s.elim_phases, 0);
+        assert_eq!(s.elim.elim_phases, 0);
         assert_eq!(s.stats.definitions_extracted, 0);
         assert!(s.bve_order.is_empty());
     }

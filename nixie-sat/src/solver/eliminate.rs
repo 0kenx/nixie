@@ -38,6 +38,65 @@
 //! during a phase (occurrence lists are the only index); the phase ends by
 //! rebuilding both from scratch whenever anything changed.
 
+/// The elimination's own state: the round's diagnostics, the schedule's
+/// bookkeeping and the resolution budget. A component of `Solver` whose
+/// fields this file alone touches; the three the elimination's tests read
+/// stay `pub(super)` for them (ADR 0029).
+#[derive(Debug)]
+pub(crate) struct EliminationState {
+    /// Elimination ballast anatomy (NIXIE_LOG_ELIM round line):
+    /// resolvents added / clauses retired by the backward pass /
+    /// OTF antecedent shrinks fired in the resolvent loop – the
+    /// Timetable phase-collapse diagnosis counters.
+    diag_elim_added: u64,
+    diag_elim_bw_retired: u64,
+    diag_elim_otf_shrunk: u64,
+    /// Round diagnostics (`NIXIE_LOG_ELIM`): variables popped from the
+    /// elimination schedule (cadical's `tried`) and the schedule remainder
+    /// at the round's end.
+    diag_elim_tried: usize,
+    /// Per-variable pair counters for the elimination differential trace
+    /// (`NIXIE_LOG_ELIMDTL`): skip/tautology, unit, non-taut resolvents.
+    diag_pair_skip: usize,
+    diag_pair_unit: usize,
+    diag_pair_res: usize,
+    diag_elim_remain: usize,
+    /// Growing elimination bound (cadical `lim.elimbound`): extra resolvents
+    /// allowed beyond the removed-clause count. 0 → 1 → 2 → 4 → … → 16.
+    elim_bound: i64,
+    /// Elimination phases run so far (cadical `stats.elimphases`).
+    pub(super) elim_phases: u64,
+    /// Level-0 trail length at the last elimination phase (cadical
+    /// `last.elim.fixed`): new units re-arm elimination.
+    last_elim_fixed: usize,
+    /// Cumulative resolution steps consumed by elimination rounds (cadical
+    /// `stats.elimres`), driving the per-round budget.
+    pub(super) elim_resolutions_total: u64,
+    /// Variables eliminated by the most recent elimination phase; drives the
+    /// pre-search fixpoint loop's productivity gate.
+    pub(super) last_elim_eliminated: u64,
+}
+
+impl EliminationState {
+    pub(super) const fn new() -> Self {
+        Self {
+            diag_elim_added: 0,
+            diag_elim_bw_retired: 0,
+            diag_elim_otf_shrunk: 0,
+            diag_elim_tried: 0,
+            diag_pair_skip: 0,
+            diag_pair_unit: 0,
+            diag_pair_res: 0,
+            diag_elim_remain: 0,
+            elim_bound: 0,
+            elim_phases: 0,
+            last_elim_fixed: 0,
+            elim_resolutions_total: 0,
+            last_elim_eliminated: 0,
+        }
+    }
+}
+
 use super::*;
 use crate::literal::LBool;
 use crate::prelude::*;
@@ -505,8 +564,8 @@ impl Solver {
         self.config.enable_bve
             && self.elimination_allowed()
             && !self.elim_finished
-            && self.elim_phases < ELIM_PRESEARCH_PHASES
-            && (self.elim_phases == 0 || self.last_elim_eliminated > 0)
+            && self.elim.elim_phases < ELIM_PRESEARCH_PHASES
+            && (self.elim.elim_phases == 0 || self.elim.last_elim_eliminated > 0)
     }
 
     /// cadical `ineliminating`: the elimination conflict limit has passed and
@@ -528,10 +587,10 @@ impl Solver {
         // unconditionally once the conflict limit is crossed – the pre-search
         // fixpoint that normally arms it via mark-all is skipped unless
         // `presearch_collapse` is set.
-        if self.elim_phases == 0 && !self.config.presearch_collapse {
+        if self.elim.elim_phases == 0 && !self.config.presearch_collapse {
             return true;
         }
-        self.last_elim_fixed
+        self.elim.last_elim_fixed
             < self
                 .trail
                 .level_start(1)
@@ -553,7 +612,10 @@ impl Solver {
         // gate-dense families – is skipped.  Later phases still arm on
         // genuinely new level-0 units or fresh marks (cadical's
         // subsequent-phase semantics).
-        if self.elim_phases == 0 && !self.config.presearch_collapse && self.fold_bve_skip_armed() {
+        if self.elim.elim_phases == 0
+            && !self.config.presearch_collapse
+            && self.fold_bve_skip_armed()
+        {
             self.skip_elim_phase_one();
             return SubstOutcome::Ok;
         }
@@ -582,16 +644,16 @@ impl Solver {
     /// a bare `return false` in `eliminating()` would leave the trigger
     /// re-firing on every conflict.
     fn skip_elim_phase_one(&mut self) {
-        self.elim_phases = 1;
-        self.last_elim_eliminated = 0;
-        self.last_elim_fixed = self
+        self.elim.elim_phases = 1;
+        self.elim.last_elim_eliminated = 0;
+        self.elim.last_elim_fixed = self
             .trail
             .level_start(1)
             .min(self.trail.assignments().len());
         self.elim_mark.fill(false);
         self.elim_mark_count = 0;
         // cadical: `lim.elim = conflicts + elimint * (phases + 1)`.
-        let interval = self.config.elim_interval * (self.elim_phases + 1);
+        let interval = self.config.elim_interval * (self.elim.elim_phases + 1);
         self.lim_elim = self.stats.conflicts.saturating_add(interval);
         #[cfg(feature = "std")]
         if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
@@ -704,7 +766,7 @@ impl Solver {
 
         // The very first phase schedules every active variable (cadical's
         // fresh-variable flags start marked).
-        if self.elim_phases == 0 {
+        if self.elim.elim_phases == 0 {
             #[cfg(feature = "std")]
             if crate::env::get("NIXIE_DUMP_ELIM_ENTRY").is_ok() {
                 self.dump_elim_state(&crate::env::get("NIXIE_DUMP_ELIM_ENTRY").unwrap_or_default());
@@ -722,7 +784,7 @@ impl Solver {
             if let Ok(spec) = crate::env::get("NIXIE_DUMP_ELIM_PHASE")
                 && spec
                     .parse::<u32>()
-                    .is_ok_and(|n| u64::from(n) == self.elim_phases + 1)
+                    .is_ok_and(|n| u64::from(n) == self.elim.elim_phases + 1)
             {
                 self.dump_elim_state(&format!("{spec}-{}", spec));
             }
@@ -737,7 +799,7 @@ impl Solver {
             return SubstOutcome::Unsat;
         }
 
-        self.elim_phases += 1;
+        self.elim.elim_phases += 1;
         #[cfg(feature = "std")]
         if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
             let live_orig = self
@@ -751,12 +813,12 @@ impl Solver {
                 .count();
             tracing::debug!(
                 "[elim] phase {} start: conflicts={} vars={} orig={} live_orig={live_orig} marks={} bound={bound}",
-                self.elim_phases,
+                self.elim.elim_phases,
                 self.stats.conflicts,
                 self.num_vars,
                 self.clauses.num_original(),
                 self.elim_mark_count,
-                bound = self.elim_bound,
+                bound = self.elim.elim_bound,
             );
         }
 
@@ -795,11 +857,11 @@ impl Solver {
             return SubstOutcome::Unsat;
         }
 
-        self.diag_elim_added = 0;
-        self.diag_elim_bw_retired = 0;
-        self.diag_elim_otf_shrunk = 0;
-        self.diag_elim_tried = 0;
-        self.diag_elim_remain = 0;
+        self.elim.diag_elim_added = 0;
+        self.elim.diag_elim_bw_retired = 0;
+        self.elim.diag_elim_otf_shrunk = 0;
+        self.elim.diag_elim_tried = 0;
+        self.elim.diag_elim_remain = 0;
         let mut phase_complete = false;
         let mut round = 1usize;
         let mut eliminated_total = 0usize;
@@ -830,12 +892,12 @@ impl Solver {
                     complete,
                     round_dirty,
                     units.len(),
-                    self.elim_resolutions_total,
-                    self.diag_elim_added,
-                    self.diag_elim_bw_retired,
-                    self.diag_elim_otf_shrunk,
-                    tried = self.diag_elim_tried,
-                    remain = self.diag_elim_remain
+                    self.elim.elim_resolutions_total,
+                    self.elim.diag_elim_added,
+                    self.elim.diag_elim_bw_retired,
+                    self.elim.diag_elim_otf_shrunk,
+                    tried = self.elim.diag_elim_tried,
+                    remain = self.elim.diag_elim_remain
                 );
             }
             eliminated_total += eliminated;
@@ -944,23 +1006,23 @@ impl Solver {
             self.rephased = None;
             tracing::debug!(
                 "[elim-reset-phases] phase {} retired {} vars: phase tables reset",
-                self.elim_phases,
+                self.elim.elim_phases,
                 eliminated_total
             );
         }
 
-        self.last_elim_eliminated = eliminated_total as u64;
+        self.elim.last_elim_eliminated = eliminated_total as u64;
         self.stats.bve_eliminated += eliminated_total as u64;
-        self.last_elim_fixed = self
+        self.elim.last_elim_fixed = self
             .trail
             .level_start(1)
             .min(self.trail.assignments().len());
 
         // cadical: `lim.elim = conflicts + elimint * (phases + 1)`.
-        let interval = self.config.elim_interval * (self.elim_phases + 1);
+        let interval = self.config.elim_interval * (self.elim.elim_phases + 1);
         self.lim_elim = self.stats.conflicts.saturating_add(interval);
 
-        if eliminated_total == 0 && phase_complete && self.elim_bound >= ELIM_BOUND_MAX {
+        if eliminated_total == 0 && phase_complete && self.elim.elim_bound >= ELIM_BOUND_MAX {
             // Bound saturated and nothing left to try: stop scheduling.
             self.elim_finished = true;
         }
@@ -975,18 +1037,18 @@ impl Solver {
     /// cadical `increase_elimination_bound`: 0 → 1 → 2 → 4 → … → 16, then
     /// reschedule every active uneliminated variable.
     fn increase_elimination_bound(&mut self) {
-        if self.elim_bound >= ELIM_BOUND_MAX {
+        if self.elim.elim_bound >= ELIM_BOUND_MAX {
             return;
         }
-        if self.elim_bound < 0 {
-            self.elim_bound = 0;
-        } else if self.elim_bound == 0 {
-            self.elim_bound = 1;
+        if self.elim.elim_bound < 0 {
+            self.elim.elim_bound = 0;
+        } else if self.elim.elim_bound == 0 {
+            self.elim.elim_bound = 1;
         } else {
-            self.elim_bound *= 2;
+            self.elim.elim_bound *= 2;
         }
-        if self.elim_bound > ELIM_BOUND_MAX {
-            self.elim_bound = ELIM_BOUND_MAX;
+        if self.elim.elim_bound > ELIM_BOUND_MAX {
+            self.elim.elim_bound = ELIM_BOUND_MAX;
         }
         for idx in 0..self.num_vars {
             self.mark_elim_one(Var::new(idx as u32));
@@ -1177,8 +1239,8 @@ impl Solver {
         let units = ctx.units;
         // Diagnostics only (`NIXIE_LOG_ELIM` round line): the schedule
         // accounting cadical prints as "tried X variables (Y remain)".
-        self.diag_elim_tried = ctx.tried;
-        self.diag_elim_remain = ctx.schedule.len();
+        self.elim.diag_elim_tried = ctx.tried;
+        self.elim.diag_elim_remain = ctx.schedule.len();
 
         // cadical `mark_redundant_clauses_with_eliminated_variables_as_garbage`:
         // learned (redundant) clauses mentioning an eliminated variable are
@@ -1214,7 +1276,10 @@ impl Solver {
                 .retain(|&cid| self.clauses.get(cid).is_some_and(|c| !c.deleted));
         }
 
-        self.elim_resolutions_total = self.elim_resolutions_total.saturating_add(ctx.resolutions);
+        self.elim.elim_resolutions_total = self
+            .elim
+            .elim_resolutions_total
+            .saturating_add(ctx.resolutions);
         *definition_ticks = ctx.def_ticks;
         (eliminated, completed, dirty, units)
     }
@@ -1241,9 +1306,9 @@ impl Solver {
         let raw_neg = ctx.occs.len(pivot.negate().code() as usize);
         let dtl = elim_dtl_enabled();
         if dtl {
-            self.diag_pair_skip = 0;
-            self.diag_pair_unit = 0;
-            self.diag_pair_res = 0;
+            self.elim.diag_pair_skip = 0;
+            self.elim.diag_pair_unit = 0;
+            self.elim.diag_pair_res = 0;
             tracing::debug!(
                 "[dtl] trying v={} raw_pos={raw_pos} raw_neg={raw_neg}",
                 v.index() + 1
@@ -1275,7 +1340,7 @@ impl Solver {
             // so the mechanism ships default-off as the sixth amplitude
             // arm.  The 60 s cap's anti-correlation with elimination
             // amplitude is now confirmed five independent ways.
-            if self.elim_bound >= 0 && elim_onesided_enabled() {
+            if self.elim.elim_bound >= 0 && elim_onesided_enabled() {
                 self.elim_retire_pivot_clauses(ctx, pivot);
                 self.elim_var_flag[v.index()] = true;
                 ctx.eliminated += 1;
@@ -1342,7 +1407,7 @@ impl Solver {
         {
             self.stats.and_gates_found = self.stats.and_gates_found.saturating_add(1);
             let mut collected: Vec<(SmallVec<[Lit; 8]>, ClauseId, ClauseId)> = Vec::new();
-            let bound = (pos + neg) as i64 + self.elim_bound;
+            let bound = (pos + neg) as i64 + self.elim.elim_bound;
             if self.elim_definition_resolvents_bounded(
                 ctx,
                 pivot,
@@ -1374,7 +1439,7 @@ impl Solver {
                 }
                 DefOutcome::Defined { gates0, gates1 } => {
                     let mut collected: Vec<(SmallVec<[Lit; 8]>, ClauseId, ClauseId)> = Vec::new();
-                    let bound = (pos + neg) as i64 + self.elim_bound;
+                    let bound = (pos + neg) as i64 + self.elim.elim_bound;
                     if self.elim_definition_resolvents_bounded(
                         ctx,
                         pivot,
@@ -1403,9 +1468,9 @@ impl Solver {
             tracing::debug!(
                 "[dtl]   v={} -> elim pos={pos} neg={neg} skip={} unit={} res={}",
                 v.index() + 1,
-                self.diag_pair_skip,
-                self.diag_pair_unit,
-                self.diag_pair_res
+                self.elim.diag_pair_skip,
+                self.elim.diag_pair_unit,
+                self.elim.diag_pair_res
             );
 
             self.elim_add_resolvents(ctx, &collected);
@@ -1417,9 +1482,9 @@ impl Solver {
         tracing::debug!(
             "[dtl]   v={} -> not_bounded skip={} unit={} res={}",
             v.index() + 1,
-            self.diag_pair_skip,
-            self.diag_pair_unit,
-            self.diag_pair_res
+            self.elim.diag_pair_skip,
+            self.elim.diag_pair_unit,
+            self.elim.diag_pair_res
         );
 
         self.elim_backward_clauses(ctx);
@@ -1474,7 +1539,7 @@ impl Solver {
         neg: usize,
         collected: &mut Vec<(SmallVec<[Lit; 8]>, ClauseId, ClauseId)>,
     ) -> bool {
-        let bound = (pos + neg) as i64 + self.elim_bound;
+        let bound = (pos + neg) as i64 + self.elim.elim_bound;
         // NOTE: these clones are LOAD-BEARING, not borrow-appeasement. The
         // pair loop below mutates the live `ctx.occs[±pivot]` lists through
         // `elim_shrink_clause`'s self-subsumption path: dropping the pivot
@@ -1506,9 +1571,9 @@ impl Solver {
                     return false;
                 }
                 match self.elim_resolve_clauses(ctx, cid, pivot, nid) {
-                    ElimResolve::Skip => self.diag_pair_skip += 1,
+                    ElimResolve::Skip => self.elim.diag_pair_skip += 1,
                     ElimResolve::Unit(u) => {
-                        self.diag_pair_unit += 1;
+                        self.elim.diag_pair_unit += 1;
                         // LRAT unit-resolvent provenance (2026-09): the unit
                         // resolvent {u} of C(v) and D(¬v) is RUP with the
                         // resolvent shape – under ¬u every parent literal is
@@ -1561,7 +1626,7 @@ impl Solver {
                     }
                     ElimResolve::Resolvent(r) => {
                         resolvents += 1;
-                        self.diag_pair_res += 1;
+                        self.elim.diag_pair_res += 1;
                         if r.len() > ELIM_CLS_LIMIT || resolvents > bound {
                             tracing::debug!(
                                 "[dtl]   v={} -> too_many_res (resolvents={resolvents} bound={bound} len={})",
@@ -1788,7 +1853,7 @@ impl Solver {
         if let Some((sid, drop_lit)) = shrink
             && self.elim_shrink_clause(ctx, sid, &[drop_lit])
         {
-            self.diag_elim_otf_shrunk += 1;
+            self.elim.diag_elim_otf_shrunk += 1;
             return ElimResolve::Skip;
         }
         // A refused shrink (proof-attached run with an unprovable in-place
@@ -1887,7 +1952,7 @@ impl Solver {
                     }
                     ctx.backward.push(rid);
                     ctx.dirty = true;
-                    self.diag_elim_added += 1;
+                    self.elim.diag_elim_added += 1;
                 }
             } else {
                 let rid = self.clauses.add_original(r.iter().copied());
@@ -1900,7 +1965,7 @@ impl Solver {
                 }
                 ctx.backward.push(rid);
                 ctx.dirty = true;
-                self.diag_elim_added += 1;
+                self.elim.diag_elim_added += 1;
             }
             let _ = &proof_skip;
         }
@@ -2315,7 +2380,7 @@ impl Solver {
             }
             if satisfied {
                 self.elim_retire_clause(ctx, did);
-                self.diag_elim_bw_retired += 1;
+                self.elim.diag_elim_bw_retired += 1;
                 continue;
             }
             if found < size {
@@ -2326,7 +2391,7 @@ impl Solver {
                     // d is subsumed by the candidate: retire d.
                     self.stats.subsumed_removed += 1;
                     self.elim_retire_clause(ctx, did);
-                    self.diag_elim_bw_retired += 1;
+                    self.elim.diag_elim_bw_retired += 1;
                 }
                 Some(neg) => {
                     // Self-subsuming resolution: strengthen d by dropping
