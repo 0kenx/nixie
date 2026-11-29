@@ -14,6 +14,8 @@ use super::simplex::{
 use crate::prelude::*;
 use num_rational::Rational64;
 use num_traits::Zero;
+#[cfg(feature = "std")]
+use std::sync::Arc;
 
 /// Checked `(a - b) / eff` ratio computation (the ratio test's gap):
 /// `None` when the difference or the division does not fit `Rational64` –
@@ -76,7 +78,27 @@ impl Simplex {
         Some(val)
     }
 
-    /// Compute the reduced objective coefficient for a non-basic variable.
+    /// The rows the reduced costs of `obj` read: `(basic variable, its
+    /// objective coefficient, its row)` for every basic variable the
+    /// objective names with a nonzero coefficient, in tableau order.  A
+    /// basic variable with a zero coefficient contributes to no reduced
+    /// cost, and the rows are shared through their `Arc` so the selection
+    /// outlives the next pivot (issue #74).
+    fn objective_rows(&self, obj: &LinExpr) -> Vec<(VarId, Rational64, Arc<LinExpr>)> {
+        self.tableau_rows_arcs()
+            .filter_map(|(basic_var, row)| {
+                let obj_coef = obj
+                    .terms
+                    .iter()
+                    .find(|(v, _)| *v == basic_var)
+                    .map(|(_, c)| *c)?;
+                (!obj_coef.is_zero()).then_some((basic_var, obj_coef, row))
+            })
+            .collect()
+    }
+
+    /// Compute the reduced objective coefficient for a non-basic variable
+    /// over the rows [`Self::objective_rows`] materialized once per pivot.
     ///
     /// After substituting all basic variables, the objective becomes:
     ///
@@ -86,12 +108,14 @@ impl Simplex {
     ///
     ///   reduced_coef(v) = obj_coef(v)
     ///                   + Σ over basic b of (obj_coef(b) · tableau_coef(b, v))
+    ///
     /// CHECKED like [`Self::eval_linexpr`]: a wrapped reduced cost chooses
     /// phantom entering variables and mis-terminates the search.
-    pub(super) fn reduced_obj_coef(
+    fn reduced_obj_coef_over(
         &self,
         obj: &LinExpr,
         nonbasic_var: VarId,
+        relevant_rows: &[(VarId, Rational64, Arc<LinExpr>)],
     ) -> Option<Rational64> {
         // Direct coefficient of this variable in obj.
         let direct = obj
@@ -103,23 +127,14 @@ impl Simplex {
 
         // Indirect contribution via basic variables.
         let mut indirect = Rational64::zero();
-        for (basic_var, row) in self.tableau_iter() {
-            let obj_coef = obj
-                .terms
-                .iter()
-                .find(|(v, _)| *v == basic_var)
-                .map(|(_, c)| *c)
-                .unwrap_or_else(Rational64::zero);
-            if obj_coef.is_zero() {
-                continue;
-            }
+        for (_, obj_coef, row) in relevant_rows {
             let row_coef = row
                 .terms
                 .iter()
                 .find(|(v, _)| *v == nonbasic_var)
                 .map(|(_, c)| *c)
                 .unwrap_or_else(Rational64::zero);
-            indirect = checked_add_r64(indirect, checked_mul_r64(obj_coef, row_coef)?)?;
+            indirect = checked_add_r64(indirect, checked_mul_r64(*obj_coef, row_coef)?)?;
         }
 
         checked_add_r64(direct, indirect)
@@ -158,13 +173,29 @@ impl Simplex {
         let mut result = SimplexOptStatus::Unknown;
 
         'outer: for _ in 0..self.max_pivots() {
-            self.update_assignment();
-            // The re-derivation may itself hit the honest width limit
-            // (`resource_limit`): the vector is then stale, and every
-            // downstream read would be a guess.
-            if self.resource_limit_reached() {
-                return SimplexOptStatus::Unknown;
+            // The pivot keeps the assignment current by delta propagation;
+            // only a pivot that could not (a wide point) leaves the flag
+            // down, and only then is the full re-derivation – every row
+            // evaluated again – due.
+            if !self.assignment_is_current() {
+                self.update_assignment();
+                // The re-derivation may itself hit the honest width limit
+                // (`resource_limit`): the vector is then stale, and every
+                // downstream read would be a guess.
+                if self.resource_limit_reached() {
+                    return SimplexOptStatus::Unknown;
+                }
             }
+
+            // The rows the reduced costs read, materialized once per pivot
+            // and not once per candidate: the entering scan below asked
+            // [`Self::reduced_obj_coef`] per nonbasic variable, and each
+            // call collected the whole tableau into a fresh `Vec` (issue
+            // #74: 84–90 % of an array shape with integer indices was that
+            // collection).  The arithmetic per candidate is unchanged – the
+            // same products, added in the tableau's order – so Bland's
+            // choice and every overflow decline are the same.
+            let relevant_rows = self.objective_rows(obj);
 
             let num_vars = self.assignment_len();
 
@@ -178,7 +209,7 @@ impl Simplex {
                     continue;
                 }
 
-                let Some(rc) = self.reduced_obj_coef(obj, v_id) else {
+                let Some(rc) = self.reduced_obj_coef_over(obj, v_id, &relevant_rows) else {
                     // An unrepresentable reduced cost cannot be reasoned
                     // over: abandon with Unknown (the honest decline).
                     return SimplexOptStatus::Unknown;

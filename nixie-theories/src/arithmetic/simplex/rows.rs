@@ -1001,21 +1001,40 @@ impl Simplex {
         }
     }
 
-    /// Iterate over `(basic_var, row)` pairs in the tableau.
     /// Iterate `(basic_var, canonical row)` pairs.  Integer-form rows are
     /// materialized on the fly (unmemoized – `&self`): the cut/propagation
     /// readers this serves are cold relative to the pivot loop.
     pub(crate) fn tableau_iter(&self) -> Vec<(VarId, Cow<'_, LinExpr>)> {
-        self.tableau
-            .iter()
-            .map(|(v, entry)| {
-                let cow = match entry {
-                    TableRow::Lin(arc) | TableRow::LinNoInt(arc) => Cow::Borrowed(arc.as_ref()),
-                    TableRow::Int(int_row) => Cow::Owned(materialize_lin(int_row)),
-                };
-                (*v, cow)
-            })
-            .collect()
+        self.tableau_rows().collect()
+    }
+
+    /// The same pairs with every row shared through its `Arc` (an integer
+    /// form is materialized into a fresh one), so a reader can keep the
+    /// rows it selected past the next `&mut` pivot – a borrowing view ends
+    /// at the pivot.
+    pub(crate) fn tableau_rows_arcs(&self) -> impl Iterator<Item = (VarId, Arc<LinExpr>)> + '_ {
+        self.tableau.iter().map(|(v, entry)| {
+            let arc = match entry {
+                TableRow::Lin(arc) | TableRow::LinNoInt(arc) => Arc::clone(arc),
+                TableRow::Int(int_row) => Arc::new(materialize_lin(int_row)),
+            };
+            (*v, arc)
+        })
+    }
+
+    /// The same pairs, one at a time and nothing allocated: a reader that
+    /// looks for one row, or that runs inside a loop, materializes the
+    /// tableau only as far as it reads ([`Self::tableau_iter`] collects all
+    /// of it first, which a per-candidate caller paid once per candidate –
+    /// issue #74).
+    pub(crate) fn tableau_rows(&self) -> impl Iterator<Item = (VarId, Cow<'_, LinExpr>)> + '_ {
+        self.tableau.iter().map(|(v, entry)| {
+            let cow = match entry {
+                TableRow::Lin(arc) | TableRow::LinNoInt(arc) => Cow::Borrowed(arc.as_ref()),
+                TableRow::Int(int_row) => Cow::Owned(materialize_lin(int_row)),
+            };
+            (*v, cow)
+        })
     }
 
     /// Iterate over basic variable IDs in the tableau.
