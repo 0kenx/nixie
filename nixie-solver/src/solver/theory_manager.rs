@@ -1107,7 +1107,6 @@ impl TheoryCallback for TheoryManager<'_> {
         let is_positive = !lit.is_neg();
 
         if self.timed_out() || self.bv_embedded_budget_spent() {
-            eprintln!("[dbg50] resource exhausted (timeout/bv) at on_assignment");
             self.resource_exhausted = true;
             return TheoryCheckResult::Sat;
         }

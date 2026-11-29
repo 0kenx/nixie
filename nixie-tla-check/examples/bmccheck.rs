@@ -83,6 +83,10 @@ fn main() {
     let mut too_short = 0usize;
     let mut deadlocks: Vec<String> = Vec::new();
     let mut assumptions_unsat = 0usize;
+    // An unbounded result. A bounded `check` does not give one; the arm is
+    // here so that the day it does, the verdict is counted as what it is
+    // rather than folded into the bound it reached past.
+    let mut proved = 0usize;
     let mut weakened = 0usize;
     let mut cfg_unaware = 0usize;
     // The end-to-end check on a reported counterexample: decoded out of the
@@ -428,6 +432,13 @@ fn main() {
                 checked += 1;
                 assumptions_unsat += 1;
             }
+            Ok(Outcome::Proved { states }) => {
+                if list {
+                    println!("{path}\tproved\t{states}");
+                }
+                checked += 1;
+                proved += 1;
+            }
             // A specification that prepared and then failed to *encode* is
             // as blocked as one that never prepared, and must appear in the
             // per-spec list too – it went missing there at first, which is
@@ -471,6 +482,7 @@ fn main() {
         }
     }
     println!("    contradictory assumptions      : {assumptions_unsat}");
+    println!("    proved over the state space    : {proved}");
     for v in violations.iter().take(64) {
         println!("      {v}");
     }

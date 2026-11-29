@@ -161,7 +161,7 @@ impl TheoryManager<'_> {
                     let mut atom_reason: SmallVec<[Lit; 8]> = SmallVec::new();
                     for (term, _) in terms.iter() {
                         if *term == x {
-                            bounds.push((lower.clone(), upper.clone()));
+                            bounds.push((lower, upper));
                             continue;
                         }
                         let (lo, hi) = self.theories.arith().prop_bounds_of(*term);
@@ -426,19 +426,19 @@ mod tests {
         let t = TermId::new(1);
         let one = [(t, k(1))];
         assert_eq!(
-            interval_decides_order(&[pin.clone()], &one, k(2), ArithConstraintType::Le),
+            interval_decides_order(&[pin], &one, k(2), ArithConstraintType::Le),
             Some(true)
         );
         assert_eq!(
-            interval_decides_order(&[pin.clone()], &one, k(2), ArithConstraintType::Lt),
+            interval_decides_order(&[pin], &one, k(2), ArithConstraintType::Lt),
             Some(false)
         );
         assert_eq!(
-            interval_decides_order(&[pin.clone()], &one, k(1), ArithConstraintType::Gt),
+            interval_decides_order(&[pin], &one, k(1), ArithConstraintType::Gt),
             Some(true)
         );
         assert_eq!(
-            interval_decides_order(&[pin.clone()], &one, k(3), ArithConstraintType::Ge),
+            interval_decides_order(&[pin], &one, k(3), ArithConstraintType::Ge),
             Some(false)
         );
         assert_eq!(interval_decides_equality(&pin.0, &pin.1, k(2)), Some(true));
@@ -446,11 +446,11 @@ mod tests {
         // `k < 2`: `k > 1` is undecided (rationals), `k ≥ 2` is false.
         let below: Box = (None, Some(b(2, -1)));
         assert_eq!(
-            interval_decides_order(&[below.clone()], &one, k(1), ArithConstraintType::Gt),
+            interval_decides_order(&[below], &one, k(1), ArithConstraintType::Gt),
             None
         );
         assert_eq!(
-            interval_decides_order(&[below.clone()], &one, k(2), ArithConstraintType::Ge),
+            interval_decides_order(&[below], &one, k(2), ArithConstraintType::Ge),
             Some(false)
         );
         assert_eq!(
@@ -465,7 +465,7 @@ mod tests {
         let two = [(t, k(1)), (TermId::new(2), k(-1))];
         assert_eq!(
             interval_decides_order(
-                &[pin1.clone(), pin2.clone()],
+                &[pin1, pin2],
                 &two,
                 k(0),
                 ArithConstraintType::Lt
@@ -474,7 +474,7 @@ mod tests {
         );
         assert_eq!(
             interval_decides_order(
-                &[pin2.clone(), pin1.clone()],
+                &[pin2, pin1],
                 &two,
                 k(0),
                 ArithConstraintType::Lt
