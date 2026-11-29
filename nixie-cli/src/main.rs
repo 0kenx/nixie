@@ -6,10 +6,17 @@ mod checkpoint;
 mod checkpointing;
 mod cicd;
 mod core_min;
+// The dashboards: `perf` under `bench`, `live` under `dashboard` (which
+// needs `server` too); the module's own lines gate the two.
+#[cfg(any(feature = "bench", feature = "dashboard"))]
 mod dashboard;
 mod dependency;
 mod diagnostic;
 mod dimacs;
+// A front end that is not the solver is a feature, off by default (ADR
+// 0013): the four below stayed unconditional after that decision and are
+// features now, with the "built without this feature" exit of the others.
+#[cfg(feature = "distributed")]
 mod distributed;
 mod format;
 mod incremental;
@@ -22,13 +29,16 @@ mod maxsat;
 mod memory;
 #[cfg(feature = "ml")]
 mod ml_tactic;
+#[cfg(feature = "count")]
 mod model_counter;
 mod portfolio;
 mod processor;
 mod proof_checker;
 #[cfg(feature = "server")]
 mod server;
+#[cfg(feature = "tptp")]
 mod tptp;
+#[cfg(feature = "tutorial")]
 mod tutorial;
 mod unsat_core;
 
@@ -66,7 +76,11 @@ struct PerfDashboardRenderArgs {
     feature = "server",
     feature = "dashboard",
     feature = "bench",
-    feature = "ml"
+    feature = "ml",
+    feature = "tptp",
+    feature = "count",
+    feature = "distributed",
+    feature = "tutorial"
 )))]
 #[allow(
     clippy::print_stderr,
@@ -593,10 +607,6 @@ struct Args {
     #[arg(long, value_name = "ALGORITHM")]
     interpolate_algorithm: Option<String>,
 
-    /// Enable distributed solving mode
-    #[arg(long)]
-    distributed: bool,
-
     /// Run as distributed coordinator at HOST:PORT
     #[arg(long, value_name = "HOST:PORT")]
     coordinator: Option<String>,
@@ -707,24 +717,32 @@ async fn cli_main() {
         return;
     }
 
-    // Handle tutorial mode
+    // Handle tutorial mode (feature `tutorial`).
     if let Some(section_arg) = args.tutorial {
-        let section = section_arg
-            .as_ref()
-            .and_then(|s| tutorial::parse_tutorial_section(s));
-
-        if let Some(ref arg) = section_arg
-            && section.is_none()
+        #[cfg(feature = "tutorial")]
         {
-            eprintln!("Error: Invalid tutorial section '{}'", arg);
-            tutorial::list_tutorial_sections();
-            std::process::exit(1);
-        }
+            let section = section_arg
+                .as_ref()
+                .and_then(|s| tutorial::parse_tutorial_section(s));
 
-        if let Err(e) = tutorial::run_tutorial(section) {
-            eprintln!("Tutorial error: {}", e);
-            std::process::exit(1);
+            if let Some(ref arg) = section_arg
+                && section.is_none()
+            {
+                eprintln!("Error: Invalid tutorial section '{}'", arg);
+                tutorial::list_tutorial_sections();
+                std::process::exit(1);
+            }
+
+            if let Err(e) = tutorial::run_tutorial(section) {
+                eprintln!("Tutorial error: {}", e);
+                std::process::exit(1);
+            }
         }
+        #[cfg(not(feature = "tutorial"))]
+        let _ = section_arg;
+        #[cfg(not(feature = "tutorial"))]
+        feature_missing("--tutorial", "tutorial");
+        #[cfg(feature = "tutorial")]
         return;
     }
 
@@ -770,60 +788,83 @@ async fn cli_main() {
         return;
     }
 
-    // Handle distributed worker mode
+    // Handle distributed worker mode (feature `distributed`).
     if let Some(ref coordinator_addr) = args.worker {
-        let config = distributed::DistributedConfig {
-            address: coordinator_addr.clone(),
-            num_cubes: args.num_cubes,
-            ..Default::default()
-        };
-        if let Err(e) = distributed::run_worker(&config) {
-            eprintln!("Worker error: {}", e);
-            std::process::exit(1);
+        #[cfg(feature = "distributed")]
+        {
+            let config = distributed::DistributedConfig {
+                address: coordinator_addr.clone(),
+                num_cubes: args.num_cubes,
+                ..Default::default()
+            };
+            if let Err(e) = distributed::run_worker(&config) {
+                eprintln!("Worker error: {}", e);
+                std::process::exit(1);
+            }
         }
+        #[cfg(not(feature = "distributed"))]
+        let _ = coordinator_addr;
+        #[cfg(not(feature = "distributed"))]
+        feature_missing("--worker", "distributed");
+        #[cfg(feature = "distributed")]
         return;
     }
 
-    // Handle distributed coordinator mode
+    // Handle distributed coordinator mode (feature `distributed`).
     if let Some(ref bind_addr) = args.coordinator {
-        // Read input script first
-        let script = if args.input.is_empty() {
-            // Read from stdin. The workspace profile builds with
-            // `panic = "abort"`, so an `.expect()` here would abort the
-            // whole process on an ordinary I/O error (e.g. a broken pipe)
-            // instead of exiting cleanly with a message, unlike every other
-            // stdin-reading path in this file (see `processor::run_stdin`).
-            use std::io::Read;
-            let mut script = String::new();
-            if let Err(e) = std::io::stdin().read_to_string(&mut script) {
-                eprintln!("Failed to read from stdin: {}", e);
-                std::process::exit(1);
-            }
-            script
-        } else {
-            // Read from first input file
-            fs::read_to_string(&args.input[0]).unwrap_or_else(|e| {
-                eprintln!("Failed to read input file: {}", e);
-                std::process::exit(1);
-            })
-        };
+        #[cfg(feature = "distributed")]
+        {
+            // Read input script first
+            let script = if args.input.is_empty() {
+                // Read from stdin. The workspace profile builds with
+                // `panic = "abort"`, so an `.expect()` here would abort the
+                // whole process on an ordinary I/O error (e.g. a broken pipe)
+                // instead of exiting cleanly with a message, unlike every other
+                // stdin-reading path in this file (see `processor::run_stdin`).
+                use std::io::Read;
+                let mut script = String::new();
+                if let Err(e) = std::io::stdin().read_to_string(&mut script) {
+                    eprintln!("Failed to read from stdin: {}", e);
+                    std::process::exit(1);
+                }
+                script
+            } else {
+                // Read from first input file
+                fs::read_to_string(&args.input[0]).unwrap_or_else(|e| {
+                    eprintln!("Failed to read input file: {}", e);
+                    std::process::exit(1);
+                })
+            };
 
-        let config = distributed::DistributedConfig {
-            address: bind_addr.clone(),
-            num_cubes: args.num_cubes,
-            ..Default::default()
-        };
+            let config = distributed::DistributedConfig {
+                address: bind_addr.clone(),
+                num_cubes: args.num_cubes,
+                ..Default::default()
+            };
 
-        match distributed::run_coordinator(&script, &config) {
-            Ok(result) => {
-                println!("{}", distributed::format_distributed_result(&result));
-            }
-            Err(e) => {
-                eprintln!("Coordinator error: {}", e);
-                std::process::exit(1);
+            match distributed::run_coordinator(&script, &config) {
+                Ok(result) => {
+                    println!("{}", distributed::format_distributed_result(&result));
+                }
+                Err(e) => {
+                    eprintln!("Coordinator error: {}", e);
+                    std::process::exit(1);
+                }
             }
         }
+        #[cfg(not(feature = "distributed"))]
+        let _ = bind_addr;
+        #[cfg(not(feature = "distributed"))]
+        feature_missing("--coordinator", "distributed");
+        #[cfg(feature = "distributed")]
         return;
+    }
+
+    // `--tptp-output` is the TPTP front end's SZS rendering; without the
+    // front end it has nothing to render (feature `tptp`).
+    #[cfg(not(feature = "tptp"))]
+    if args.tptp_output {
+        feature_missing("--tptp-output", "tptp");
     }
 
     // Load configuration file and merge with args
@@ -1797,7 +1838,12 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
         return interpolate::execute_interpolation(script, format, algorithm);
     }
 
-    // If model counting mode, count satisfying models
+    // If model counting mode, count satisfying models (feature `count`).
+    #[cfg(not(feature = "count"))]
+    if args.count_models || args.count_export.is_some() {
+        feature_missing("--count-models", "count");
+    }
+    #[cfg(feature = "count")]
     if args.count_models || args.count_export.is_some() {
         let method = match args.count_method.as_str() {
             "exact" => model_counter::CountingMethod::Exact,

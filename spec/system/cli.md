@@ -15,7 +15,8 @@ nixie [OPTIONS] [FILE]...
    standard input; glob patterns and `-R/--recursive` expand to files.
    `--input-format` selects `smtlib`, `dimacs`, `qdimacs`, `tptp` or
    `wcnf`; a `.wcnf` file selects the MaxSAT path on its own, `--dimacs`
-   the DIMACS path, `--maxsat` the MaxSAT path.
+   the DIMACS path, `--maxsat` the MaxSAT path. `tptp` (and a `.p` or
+   `.tptp` file) needs the `tptp` feature (§2).
 2. **Streams.** SMT-LIB responses go to the standard output (or `-o`); every
    diagnostic – the progress line, statistics, warnings – goes to the
    standard error stream. A pipe on the standard output carries the
@@ -43,12 +44,17 @@ instead of solving without it (ADR [0013](../ADRs/0013-cli-features.md)).
 | `dashboard` (needs `server`, `bench`) | `--dashboard [--dashboard-port N]` | the live monitoring dashboard over the server's events |
 | `bench` | `nixie dashboard render` | the SMT-COMP-style performance report |
 | `ml` | `--ml-tactic-selection` | the learned tactic selector (`nixie-ml`) choosing a solver posture per formula and learning from outcomes |
+| `tptp` | `--input-format tptp`, `--tptp-output`, a `.p` or `.tptp` file | the TPTP front end: TPTP in, SMT-LIB out of it, SZS status output |
+| `count` | `--count-models`, `--count-method`, `--count-samples`, `--count-export` | the model counter, exact and approximate |
+| `distributed` | `--coordinator HOST:PORT`, `--worker HOST:PORT`, `--num-cubes N` | the distributed solver: a coordinator that listens and workers that connect |
+| `tutorial` | `--tutorial [SECTION]` | the built-in tutorial |
 | `all-fronts` | – | all of the above, what `just build`, `just test` and `just verify` compile |
 
-`cargo build -p nixie-cli` is the solve-only binary; `tokio` stays a plain
-dependency because `cli_main` is async whatever the features. Integration
-tests of a feature are `#![cfg(feature = …)]`, skipped rather than failed in
-a default build.
+`cargo build -p nixie-cli` is the solve-only binary: no TPTP parser, no
+model counter and no listening socket is linked into it; `tokio` stays a
+plain dependency because `cli_main` is async whatever the features.
+Integration tests of a feature are `#![cfg(feature = …)]`, skipped rather
+than failed in a default build.
 
 ## 3. Solver configuration from the command line
 
@@ -78,8 +84,9 @@ a default build.
 | DIMACS | `--dimacs` / `--input-format dimacs` | the verdict in SMT-LIB spelling; with `--dimacs-output`, the SAT-competition spelling `s SATISFIABLE`/`s UNSATISFIABLE` and a `v …` model line |
 | QDIMACS | `--input-format qdimacs` | posed to the solver as a quantified formula ([`sat-core.md`](sat-core.md) §5.4) |
 | MaxSAT | `--maxsat` / `--optimize` with CNF input | `unsat`, `optimal <cost>`, `sat <cost>` or `unknown`, then the model ([`optimization.md`](optimization.md) §1.1) |
-| TPTP | `--input-format tptp`, `--tptp-output` | the TPTP front end; SZS status output |
-| model enumeration and counting | `--enumerate-models`, `--max-models`, `--count-models`, `--count-method`, `--count-samples`, `--count-export` | every model distinct and validated; a count is exact or an estimate, labelled |
+| TPTP (`tptp`) | `--input-format tptp`, `--tptp-output` | the TPTP front end; SZS status output |
+| model enumeration | `--enumerate-models`, `--max-models` | every model distinct and validated |
+| model counting (`count`) | `--count-models`, `--count-method`, `--count-samples`, `--count-export` | a count is exact or an estimate, labelled |
 | unsat cores | `--unsat-core`, `--minimize-core` | the core printed after `unsat` |
 | proofs | `--proof-log FILE`, `--verify-proof-log FILE`, `--validate-proof`, `--verify-proof`, `--proof-dot FILE` | a binary proof log written after each solve; offline verification prints `PROOF VALID` or `PROOF INVALID: <reason>`; model validation with `--validate-model` |
 | interpolation | `--interpolate`, `--interpolate-format`, `--interpolate-algorithm` | a Craig interpolant of an unsatisfiable `A ∧ B` ([`proof-and-certification.md`](proof-and-certification.md) §1.4), where the script names the partitions with the CLI's `assert-partition A/B` commands; when the proof's steps cannot be attributed to the partitions the mode says so and returns no interpolant |
@@ -87,9 +94,9 @@ a default build.
 | formatting | `--format-smtlib`, `--validate-only` | pretty-print without solving; syntax validation only |
 | CI/CD | `--cicd`, `--cicd-report FILE`, `--cicd-strict` | machine-readable report; non-zero exit on any error |
 | caching and checkpoints | `--cache`, `--cache-dir`, `--benchmark-file`, `--checkpoint*`, `--resume*` | results cached by content hash; a long run's state checkpointed and resumable |
-| distributed | `--distributed`, `--coordinator HOST:PORT`, `--worker HOST:PORT`, `--num-cubes` | one coordinator and worker processes sharing cubes |
+| distributed (`distributed`) | `--coordinator HOST:PORT`, `--worker HOST:PORT`, `--num-cubes N` | one coordinator and worker processes sharing cubes |
 | completions | `--completions bash\|zsh\|fish\|elvish\|powershell` | the shell completion script |
-| tutorial and examples | `--tutorial [SECTION]`, `--examples` | the built-in tutorial; usage examples |
+| tutorial (`tutorial`) and examples | `--tutorial [SECTION]`, `--examples` | the built-in tutorial; usage examples |
 
 Rules for every mode:
 

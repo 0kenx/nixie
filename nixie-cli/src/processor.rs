@@ -28,6 +28,7 @@ use crate::cache;
 use crate::cicd;
 use crate::dimacs;
 use crate::memory;
+#[cfg(feature = "tptp")]
 use crate::tptp;
 
 // Import from crate::format
@@ -616,57 +617,77 @@ fn process_single_file(
     }
 
     if use_tptp {
+        // The TPTP front end is a feature of the binary (ADR 0013): a file
+        // that selects it is refused by name in a build without it, never
+        // read as SMT-LIB.
+        #[cfg(not(feature = "tptp"))]
+        {
+            let _ = start;
+            return SolverResult {
+                file: Some(file.display().to_string()),
+                result: String::new(),
+                error: Some(
+                    "`--input-format tptp` and `.p`/`.tptp` files need the `tptp` feature; \
+                     rebuild with `--features tptp`"
+                        .to_string(),
+                ),
+                time_ms: 0,
+            };
+        }
         // Parse TPTP format
-        let file_handle = match fs::File::open(file) {
-            Ok(f) => f,
-            Err(e) => {
-                return SolverResult {
-                    file: Some(file.display().to_string()),
-                    result: String::new(),
-                    error: Some(format!("Failed to open file: {}", e)),
-                    time_ms: start.elapsed().as_millis(),
-                };
-            }
-        };
+        #[cfg(feature = "tptp")]
+        {
+            let file_handle = match fs::File::open(file) {
+                Ok(f) => f,
+                Err(e) => {
+                    return SolverResult {
+                        file: Some(file.display().to_string()),
+                        result: String::new(),
+                        error: Some(format!("Failed to open file: {}", e)),
+                        time_ms: start.elapsed().as_millis(),
+                    };
+                }
+            };
 
-        let reader = BufReader::new(file_handle);
-        let problem = match tptp::TptpParser::parse_reader(reader) {
-            Ok(p) => p,
-            Err(e) => {
-                return SolverResult {
-                    file: Some(file.display().to_string()),
-                    result: String::new(),
-                    error: Some(format!("Failed to parse TPTP: {}", e)),
-                    time_ms: start.elapsed().as_millis(),
-                };
-            }
-        };
+            let reader = BufReader::new(file_handle);
+            let problem = match tptp::TptpParser::parse_reader(reader) {
+                Ok(p) => p,
+                Err(e) => {
+                    return SolverResult {
+                        file: Some(file.display().to_string()),
+                        result: String::new(),
+                        error: Some(format!("Failed to parse TPTP: {}", e)),
+                        time_ms: start.elapsed().as_millis(),
+                    };
+                }
+            };
 
-        // Track if there's a conjecture for proper SZS status formatting
-        let has_conjecture = problem.has_conjecture();
+            // Track if there's a conjecture for proper SZS status formatting
+            let has_conjecture = problem.has_conjecture();
 
-        // Convert to SMT-LIB2 and solve
-        let script = problem.to_smtlib2();
-        let result = execute_and_format(ctx, &script, args);
+            // Convert to SMT-LIB2 and solve
+            let script = problem.to_smtlib2();
+            let result = execute_and_format(ctx, &script, args);
 
-        // Format output based on args
-        let formatted_result = if args.tptp_output {
-            tptp::format_tptp_result(&result, has_conjecture)
-        } else {
-            result.clone()
-        };
-
-        let time_ms = start.elapsed().as_millis();
-
-        SolverResult {
-            file: Some(file.display().to_string()),
-            result: formatted_result,
-            error: if result.starts_with("(error") {
-                Some(result)
+            // Format output based on args
+            let formatted_result = if args.tptp_output {
+                tptp::format_tptp_result(&result, has_conjecture)
             } else {
-                None
-            },
-            time_ms,
+                result.clone()
+            };
+
+            let time_ms = start.elapsed().as_millis();
+
+            SolverResult {
+                file: Some(file.display().to_string()),
+                result: formatted_result,
+                error: if result.starts_with("(error") {
+                    Some(result)
+                } else {
+                    None
+                },
+                time_ms,
+            }
         }
     } else if use_qdimacs {
         // Parse QDIMACS format

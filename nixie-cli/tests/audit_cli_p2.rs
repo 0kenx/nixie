@@ -122,6 +122,7 @@ fn run_with_hard_kill(
 // Finding 1: --count-models must invoke the solver honestly.
 // ========  ========
 
+#[cfg(feature = "count")]
 #[test]
 fn count_models_exact_reports_real_count_not_zero() {
     let script = write_temp_smt2(
@@ -159,6 +160,7 @@ fn count_models_exact_reports_real_count_not_zero() {
     );
 }
 
+#[cfg(feature = "count")]
 #[test]
 fn count_models_exact_unsat_is_genuinely_zero() {
     let script = write_temp_smt2(
@@ -189,6 +191,7 @@ fn count_models_exact_unsat_is_genuinely_zero() {
     );
 }
 
+#[cfg(feature = "count")]
 #[test]
 fn count_models_approximate_invokes_solver_not_text_heuristic() {
     let script = write_temp_smt2(
