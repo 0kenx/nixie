@@ -300,3 +300,91 @@ fn test_mic_generalize_drops_irrelevant_literal() {
         "generalized lemma must be strictly shorter than the raw cube"
     );
 }
+
+// ======== an argument passed from the body to the head unchanged ========
+
+/// `Inv(x, n) ∧ x < n ∧ x' = x + 1 ⇒ Inv(x', n)`: the rule hands `n` from
+/// the body to the head as it is. The predecessor query and the inductive
+/// check moved the post image onto the rule's own `n` while the transition
+/// constraint spoke of the canonical current variable `n` had been mapped
+/// to – two variables, one of them free – and the engine answered `Unsafe`
+/// on a safe system (a "counterexample" from `x = 0, n = 1` into `x > n`)
+/// after minutes of lemmas that were never inductive. Both images now land
+/// on the canonical variable.
+#[test]
+fn an_unchanged_argument_is_one_variable_in_both_halves_of_a_step_query() {
+    let mut terms = TermManager::new();
+    let is = terms.sorts.int_sort;
+    let mut system = ChcSystem::new();
+    let inv = system.declare_predicate("Inv", [is, is]);
+    let (x, n, x1) = (
+        terms.mk_var("x", is),
+        terms.mk_var("n", is),
+        terms.mk_var("x1", is),
+    );
+    let zero = terms.mk_int(0);
+    let one = terms.mk_int(1);
+    let vars = [("x".to_string(), is), ("n".to_string(), is)];
+    let eq = terms.mk_eq(x, zero);
+    let ge = terms.mk_ge(n, zero);
+    let init = terms.mk_and([eq, ge]);
+    system.add_init_rule(vars.clone(), init, inv, [x, n]);
+    let lt = terms.mk_lt(x, n);
+    let inc = terms.mk_add([x, one]);
+    let step = terms.mk_eq(x1, inc);
+    let trans = terms.mk_and([lt, step]);
+    system.add_transition_rule(
+        [
+            ("x".to_string(), is),
+            ("n".to_string(), is),
+            ("x1".to_string(), is),
+        ],
+        [PredicateApp::new(inv, [x, n])],
+        trans,
+        inv,
+        [x1, n],
+    );
+    let bad = terms.mk_gt(x, n);
+    system.add_query(vars, [PredicateApp::new(inv, [x, n])], bad);
+    let mut spacer = Spacer::new(&mut terms, &system);
+    assert!(matches!(spacer.solve(), Ok(SpacerResult::Safe)));
+}
+
+/// The same shape, genuinely unsafe: with no `x < n` guard the counter
+/// passes `n`, and the fixed query must still find it.
+#[test]
+fn an_unchanged_argument_still_reaches_a_real_counterexample() {
+    let mut terms = TermManager::new();
+    let is = terms.sorts.int_sort;
+    let mut system = ChcSystem::new();
+    let inv = system.declare_predicate("Inv", [is, is]);
+    let (x, n, x1) = (
+        terms.mk_var("x", is),
+        terms.mk_var("n", is),
+        terms.mk_var("x1", is),
+    );
+    let zero = terms.mk_int(0);
+    let one = terms.mk_int(1);
+    let vars = [("x".to_string(), is), ("n".to_string(), is)];
+    let eq = terms.mk_eq(x, zero);
+    let ge = terms.mk_ge(n, zero);
+    let init = terms.mk_and([eq, ge]);
+    system.add_init_rule(vars.clone(), init, inv, [x, n]);
+    let inc = terms.mk_add([x, one]);
+    let step = terms.mk_eq(x1, inc);
+    system.add_transition_rule(
+        [
+            ("x".to_string(), is),
+            ("n".to_string(), is),
+            ("x1".to_string(), is),
+        ],
+        [PredicateApp::new(inv, [x, n])],
+        step,
+        inv,
+        [x1, n],
+    );
+    let bad = terms.mk_gt(x, n);
+    system.add_query(vars, [PredicateApp::new(inv, [x, n])], bad);
+    let mut spacer = Spacer::new(&mut terms, &system);
+    assert!(matches!(spacer.solve(), Ok(SpacerResult::Unsafe)));
+}

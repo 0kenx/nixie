@@ -673,7 +673,16 @@ impl<'a> Spacer<'a> {
             let trans = self.terms.substitute(constraint, &cur_subst);
 
             // Move `post` (over `pred`'s canonical current vars) onto the
-            // next-state (head arg) variables.
+            // next-state (head arg) variables. An argument the rule passes
+            // from the body to the head unchanged (`Inv(x, n) ∧ … ⇒ Inv(x',
+            // n)`) is `cur`'s variable in `trans` now, so it is the same
+            // variable the post image must land on: left as the rule's own
+            // `n`, the two halves of the query spoke of two variables, and a
+            // state reached the bad region through an unconstrained one.
+            let head_args: SmallVec<[TermId; 4]> = head_args
+                .iter()
+                .map(|a| self.terms.substitute(*a, &cur_subst))
+                .collect();
             let pred_cur = canon_cur_vars(self.terms, self.system, pred);
             let Some(next_subst) = var_subst(self.terms, &pred_cur, &head_args) else {
                 continue;

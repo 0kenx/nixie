@@ -439,24 +439,42 @@ impl<'a> SmtSolver<'a> {
                 return Ok(false);
             }
 
-            // Renaming of the lemma to the next state (head args).
+            // The renaming of the body's arguments onto the canonical
+            // current-state variables, and the transition constraint in that
+            // space. An init rule (no body predicate) has none: its constraint
+            // already defines the head state.
+            let cur_subst = if body_args.is_empty() {
+                None
+            } else {
+                let Some(s) = var_subst(self.terms, &body_args, &cur) else {
+                    return Ok(false);
+                };
+                Some(s)
+            };
+            let trans = match &cur_subst {
+                None => constraint,
+                Some(s) => self.terms.substitute(constraint, s),
+            };
+
+            // Renaming of the lemma to the next state (head args). An
+            // argument the rule passes from the body to the head unchanged
+            // (`Inv(x, n) ∧ … ⇒ Inv(x', n)`) is a canonical current variable
+            // in `trans` by now, and the lemma's image must land on that same
+            // variable – left as the rule's own name for it, the two halves
+            // of the query spoke of two variables, and no lemma over `n` was
+            // ever inductive.
+            let head_args: SmallVec<[TermId; 4]> = head_args
+                .iter()
+                .map(|a| match &cur_subst {
+                    Some(s) => self.terms.substitute(*a, s),
+                    None => *a,
+                })
+                .collect();
             let Some(next_subst) = var_subst(self.terms, &cur, &head_args) else {
                 return Ok(false);
             };
             let lemma_next = self.terms.substitute(lemma, &next_subst);
             let not_lemma_next = self.terms.mk_not(lemma_next);
-
-            // Transition constraint in canonical current-state space.
-            let trans = if body_args.is_empty() {
-                // Init rule (no body predicate): the constraint already defines
-                // the head state; the current state is unconstrained.
-                constraint
-            } else {
-                let Some(cur_subst) = var_subst(self.terms, &body_args, &cur) else {
-                    return Ok(false);
-                };
-                self.terms.substitute(constraint, &cur_subst)
-            };
 
             let is_sat = self.check_sat_fresh(&[frame_formula, trans, not_lemma_next])?;
 
