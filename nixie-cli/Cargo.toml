@@ -54,7 +54,6 @@ chrono = "0.4"
 axum = { workspace = true, optional = true }
 tower = { workspace = true, optional = true }
 tower-http = { workspace = true, optional = true }
-rustc-hash = { workspace = true, features = ["std"] }
 
 # The shipped MaxSAT path (`--maxsat`, issue #66): WCNF in, the `nixie-opt`
 # algorithms decide.

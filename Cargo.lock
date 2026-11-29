@@ -263,7 +263,6 @@ dependencies = [
  "nixie-solver",
  "nixie-theories",
  "num-rational",
- "rustc-hash",
 ]
 
 [[package]]
@@ -277,7 +276,6 @@ dependencies = [
  "nixie-sat",
  "nixie-smtcomp",
  "nixie-solver",
- "nixie-theories",
  "num-bigint",
  "serde",
  "serde_json",
@@ -849,26 +847,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "egg"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd40cfd4196d7a8f882ace95d623d4d6734588e502b4e188675a7c2f55eb4fb4"
-dependencies = [
- "env_logger",
- "hashbrown 0.15.5",
- "indexmap",
- "log",
- "num-bigint",
- "num-traits",
- "quanta",
- "rustc-hash",
- "smallvec",
- "symbol_table",
- "symbolic_expressions",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -885,15 +863,6 @@ name = "endian-type"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "869b0adbda23651a9c5c0c3d270aac9fcb52e8622a8f2b17e57802d7791962f2"
-
-[[package]]
-name = "env_logger"
-version = "0.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a12e6657c4c97ebab115a42dcee77225f7f482cdd841cf7088c657a42e9e00e7"
-dependencies = [
- "log",
-]
 
 [[package]]
 name = "equator"
@@ -966,12 +935,6 @@ name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
-
-[[package]]
-name = "foldhash"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "foldhash"
@@ -1081,11 +1044,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
- "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1144,24 +1105,13 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.15.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
-dependencies = [
- "allocator-api2",
- "equivalent",
- "foldhash 0.1.5",
-]
-
-[[package]]
-name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "allocator-api2",
  "equivalent",
- "foldhash 0.2.0",
+ "foldhash",
 ]
 
 [[package]]
@@ -1784,7 +1734,6 @@ dependencies = [
  "owo-colors",
  "pprof",
  "rayon",
- "rustc-hash",
  "rustyline",
  "serde",
  "serde_json",
@@ -1820,7 +1769,7 @@ dependencies = [
  "rustc-hash",
  "smallvec",
  "spin 0.9.9",
- "thiserror 2.0.21",
+ "thiserror",
  "tracing",
  "wide",
 ]
@@ -1854,7 +1803,7 @@ dependencies = [
  "rand 0.10.4",
  "rustc-hash",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
  "tracing",
 ]
 
@@ -1862,24 +1811,17 @@ dependencies = [
 name = "nixie-ml"
 version = "0.3.2"
 dependencies = [
- "anyhow",
  "criterion",
- "indexmap",
  "nixie-core",
  "nixie-sat",
- "nixie-solver",
  "nixie-time",
- "num-bigint",
- "num-rational",
- "num-traits",
  "proptest",
  "rand 0.10.4",
- "rayon",
  "rustc-hash",
  "serde",
  "serde_json",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -1887,7 +1829,6 @@ name = "nixie-nlsat"
 version = "0.3.2"
 dependencies = [
  "criterion",
- "nixie-core",
  "nixie-math",
  "nixie-time",
  "num-bigint",
@@ -1897,9 +1838,6 @@ dependencies = [
  "proptest",
  "rayon",
  "rustc-hash",
- "smallvec",
- "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]
@@ -1919,7 +1857,6 @@ name = "nixie-opt"
 version = "0.3.2"
 dependencies = [
  "criterion",
- "nixie-core",
  "nixie-sat",
  "nixie-time",
  "num-bigint",
@@ -1930,7 +1867,7 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
  "tracing",
 ]
 
@@ -1945,13 +1882,12 @@ dependencies = [
  "nixie-time",
  "num-bigint",
  "num-rational",
- "num-traits",
  "proptest",
  "regex",
  "rustc-hash",
  "serde",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
  "tracing",
 ]
 
@@ -1992,10 +1928,9 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror",
  "tokio",
  "tokio-tungstenite 0.30.0",
- "tower-http",
  "tracing",
  "walkdir",
 ]
@@ -2019,7 +1954,6 @@ dependencies = [
  "num-traits",
  "portable-atomic-util",
  "proptest",
- "rayon",
  "rustc-hash",
  "smallvec",
  "tracing",
@@ -2038,7 +1972,7 @@ dependencies = [
  "proptest",
  "rustc-hash",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
  "tracing",
 ]
 
@@ -2054,7 +1988,6 @@ name = "nixie-theories"
 version = "0.3.2"
 dependencies = [
  "criterion",
- "egg",
  "hashbrown 0.17.2",
  "nixie-core",
  "nixie-math",
@@ -2081,8 +2014,7 @@ name = "nixie-tla"
 version = "0.3.2"
 dependencies = [
  "nixie-tla-syntax",
- "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -2098,15 +2030,14 @@ dependencies = [
  "num-bigint",
  "rustc-hash",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
 name = "nixie-tla-syntax"
 version = "0.3.2"
 dependencies = [
- "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -2115,7 +2046,6 @@ version = "0.3.2"
 dependencies = [
  "console_error_panic_hook",
  "criterion",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "js-sys",
  "nixie-core",
@@ -2135,8 +2065,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "colored",
- "nixie",
- "nixie-core",
  "nixie-opt",
  "nixie-sat",
  "nixie-solver",
@@ -2382,7 +2310,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96b763cc6de0aa27860546559d1a439528aca2899dfd4b9e2d01016542d5cbf9"
 dependencies = [
  "oxiarc-core",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -2391,7 +2319,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7105e98c1e12eb2d8a4e003419455b13747f5b31d02740f451f5413491d1cf84"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -2574,7 +2502,7 @@ dependencies = [
  "spin 0.10.1",
  "symbolic-demangle",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -2644,21 +2572,6 @@ dependencies = [
  "rusty-fork",
  "tempfile",
  "unarray",
-]
-
-[[package]]
-name = "quanta"
-version = "0.12.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3ab5a9d756f0d97bdc89019bd2e4ea098cf9cde50ee7564dde6b81ccc8f06c7"
-dependencies = [
- "crossbeam-utils",
- "libc",
- "once_cell",
- "raw-cpuid",
- "wasi",
- "web-sys",
- "winapi",
 ]
 
 [[package]]
@@ -2763,15 +2676,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "raw-cpuid"
-version = "11.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "498cd0dc59d73224351ee52a95fee0f1a617a2eae0e7d9d720cc622c73a54186"
-dependencies = [
- "bitflags 2.13.2",
-]
-
-[[package]]
 name = "rayon"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2807,7 +2711,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -3209,17 +3113,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "symbol_table"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f19bffd69fb182e684d14e3c71d04c0ef33d1641ac0b9e81c712c734e83703bc"
-dependencies = [
- "crossbeam-utils",
- "foldhash 0.1.5",
- "hashbrown 0.15.5",
-]
-
-[[package]]
 name = "symbolic-common"
 version = "12.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3241,12 +3134,6 @@ dependencies = [
  "rustc-demangle",
  "symbolic-common",
 ]
-
-[[package]]
-name = "symbolic_expressions"
-version = "5.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c68d531d83ec6c531150584c42a4290911964d5f0d79132b193b67252a23b71"
 
 [[package]]
 name = "syn"
@@ -3357,31 +3244,11 @@ checksum = "d6a4b9ba8738cb4a4f399d37e266becfd475e75eb73425b87a05a2f2039ba63e"
 
 [[package]]
 name = "thiserror"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
-dependencies = [
- "thiserror-impl 1.0.69",
-]
-
-[[package]]
-name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
- "thiserror-impl 2.0.21",
-]
-
-[[package]]
-name = "thiserror-impl"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
+ "thiserror-impl",
 ]
 
 [[package]]
@@ -3695,7 +3562,7 @@ dependencies = [
  "log",
  "rand 0.9.5",
  "sha1 0.10.7",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -3711,7 +3578,7 @@ dependencies = [
  "log",
  "rand 0.10.4",
  "sha1 0.11.0",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]

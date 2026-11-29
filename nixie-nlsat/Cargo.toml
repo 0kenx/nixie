@@ -12,17 +12,13 @@ categories = ["algorithms", "mathematics"]
 autotests = false
 
 [dependencies]
-nixie-core = { workspace = true, features = ["std"] }
 nixie-math = { workspace = true, features = ["std"] }
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true, features = ["std"] }
 num-rational = { workspace = true, features = ["std"] }
 num-bigint = { workspace = true, features = ["std"] }
 num-traits = { workspace = true, features = ["std"] }
-smallvec.workspace = true
 rustc-hash = { workspace = true, features = ["std"] }
-thiserror = { workspace = true, features = ["std"] }
-tracing = { workspace = true, features = ["std"] }
 rayon.workspace = true
 num_cpus.workspace = true
 

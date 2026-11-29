@@ -21,7 +21,6 @@ nixie-proof = { workspace = true, features = ["profiling"] }
 nixie-sat = { workspace = true, default-features = false, features = ["profiling"] }
 nixie-solver = { workspace = true, default-features = false, features = ["profiling", "nlsat"] }
 nixie-theories = { workspace = true, default-features = false, features = ["profiling"] }
-rustc-hash = { workspace = true }
 
 [dev-dependencies]
 criterion.workspace = true

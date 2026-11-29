@@ -34,7 +34,6 @@ hashbrown.workspace = true
 portable-atomic-util = { workspace = true }
 
 # Optional (std-only)
-egg = { workspace = true, optional = true }
 nixie-nlsat = { workspace = true, optional = true }
 
 [features]
@@ -49,7 +48,6 @@ std = [
     "nixie-core/std",
     "nixie-sat/std",
     "nixie-math/std",
-    "egg",
     "tracing/std",
     "num-rational/std",
     "num-bigint/std",

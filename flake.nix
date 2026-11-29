@@ -200,6 +200,7 @@
           pkgs.cargo-nextest
           pkgs.cargo-deny
           pkgs.cargo-audit
+          pkgs.cargo-machete
           pkgs.sccache
           pkgs.just
           pkgs.wasm-pack

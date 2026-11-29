@@ -21,11 +21,9 @@ clause-traffic = ["dep:nixie-sat", "nixie-sat/clause-traffic"]
 
 [dependencies]
 nixie-sat = { path = "../../nixie-sat", optional = true }
-nixie = { path = "../../nixie" }
 nixie-solver = { path = "../../nixie-solver" }
 # The shipped MaxSAT path the parity suite's MaxSAT family runs through (issue #66).
 nixie-opt = { path = "../../nixie-opt" }
-nixie-core = { path = "../../nixie-core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 anyhow = "1.0"

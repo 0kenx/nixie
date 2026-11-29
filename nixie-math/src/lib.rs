@@ -44,10 +44,6 @@
 //!   configurations; the `std`-only `f64` methods it calls come from
 //!   the `F64Ext` trait (exported without `std`, `libm` underneath), so a
 //!   call site is written once.
-//! - **`simd`**: reserved. The kernels in [`simd`] are compiled
-//!   unconditionally and rely on auto-vectorization, so enabling this
-//!   feature currently changes nothing; it exists so that an explicit
-//!   opt-in does not become a breaking change later.
 //!
 //! # Examples
 //!

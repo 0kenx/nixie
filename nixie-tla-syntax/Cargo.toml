@@ -18,7 +18,6 @@ autotests = false
 
 [dependencies]
 thiserror = { workspace = true, default-features = true }
-smallvec = { workspace = true }
 
 [lints]
 workspace = true

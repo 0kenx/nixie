@@ -56,6 +56,13 @@ test-all:
 # is an error. `--force-warn` is what makes a lint immune to the blanket deny.
 lint:
     cargo clippy --workspace --all-features --all-targets -- -D warnings --force-warn clippy::expect_used --force-warn clippy::panic
+    # A dependency no source of its member names is deleted, not kept: a
+    # workspace edge is refused by `just doc-gate` (the architecture page's
+    # generator counts the references), a third-party one here. A dependency
+    # that exists for feature unification and is named by nothing is an
+    # exception the manifest states twice: a comment with the reason, and
+    # the `[package.metadata.cargo-machete]` ignore list (ADR 0015 §3).
+    cargo machete
     cargo deny check bans
     just clock-gate
     just env-gate

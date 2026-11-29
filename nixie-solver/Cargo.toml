@@ -29,7 +29,6 @@ hashbrown.workspace = true
 portable-atomic-util = { workspace = true }
 
 # Optional (std-only)
-rayon = { workspace = true, optional = true }
 nixie-proof = { workspace = true, optional = true }
 
 [features]
@@ -39,7 +38,6 @@ std = [
     "nixie-core/std",
     "nixie-sat/std",
     "nixie-theories/std",
-    "rayon",
     "tracing/std",
     "num-bigint/std",
     "num-rational/std",
@@ -52,7 +50,6 @@ std = [
 # cell-decomposition dispatch compile out and the honesty gate answers
 # `unknown` for nonlinear atoms.
 nlsat = ["nixie-theories/nlsat", "std"]
-parallel-theories = ["rayon"]
 property-tests = []
 profiling = [
     "std",

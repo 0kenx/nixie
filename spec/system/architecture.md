@@ -68,14 +68,14 @@ The CDCL(T) solver and the libraries it is made of. A bare `cargo build` builds 
 | `nixie-math` | Mathematical foundations for Nixie SMT solver | `nixie-time` | yes |
 | `nixie-time` | Wasm-safe `std::time` drop-ins: the one place any library crate reads a clock | – | yes |
 | `nixie-sat` | CDCL SAT core | `nixie-core`, `nixie-time` | yes |
-| `nixie-nlsat` | NLSAT / CAD solver for nonlinear arithmetic | `nixie-core`, `nixie-math`, `nixie-time` | yes |
+| `nixie-nlsat` | NLSAT / CAD solver for nonlinear arithmetic | `nixie-math`, `nixie-time` | yes |
 | `nixie-theories` | Theory solvers: EUF, arithmetic, BV, arrays, strings, floats, datatypes, sets, bags, transcendentals (δ-sat) | `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-sat`, `nixie-time` | yes |
 | `nixie-solver` | CDCL(T) orchestration: the SAT core drives the theories, SMT-LIB execution, model construction | `nixie-core`, `nixie-proof` (optional), `nixie-sat`, `nixie-theories`, `nixie-time` | yes |
 | `nixie-proof` | Proof generation and checking for Nixie SMT solver | `nixie-core`, `nixie-sat` (optional), `nixie-time` | yes |
 | `nixie-heap` | Separation-logic heaplets over the Nixie solver: a dedicated Rust API for emp, points-to and separating conjunction | `nixie-core`, `nixie-solver`, `nixie-time` | – |
-| `nixie-opt` | MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer` | `nixie-core`, `nixie-sat`, `nixie-time` | yes |
+| `nixie-opt` | MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer` | `nixie-sat`, `nixie-time` | yes |
 | `nixie-spacer` | Property Directed Reachability (PDR/IC3) engine for Nixie - Horn clause solving | `nixie-core`, `nixie-solver`, `nixie-time` | – |
-| `nixie-ml` | Learned heuristics | `nixie-core`, `nixie-sat`, `nixie-solver`, `nixie-time` | – |
+| `nixie-ml` | Learned heuristics | `nixie-core`, `nixie-sat`, `nixie-time` | – |
 | `nixie-nostd-smoke` | The `no_std` configuration's smoke binary: runs the solver compiled without `std` (`just verify`) | `nixie-core`, `nixie-solver` | – |
 | `nixie-cli` | CLI for Nixie SMT Solver (SMT-LIB2 compliant) | `nixie-core`, `nixie-ml` (optional), `nixie-opt`, `nixie-proof`, `nixie-sat`, `nixie-smtcomp` (optional), `nixie-solver` | yes |
 
@@ -105,9 +105,9 @@ Harnesses, not the product: the SMT-COMP entry tooling, the regression and profi
 |---|---|---|---|
 | `nixie-smtcomp` | SMT-COMP entry tooling: runner, resumption, predictors, dashboards | `nixie-core`, `nixie-solver`, `nixie-time` | – |
 | `nixie-testcorpus` | Shared loader for the external test corpora (a test helper, never shipped) | – | – |
-| `bench-regression` | Performance regression testing for Nixie SMT solver | `nixie-core`, `nixie-opt`, `nixie-sat`, `nixie-smtcomp`, `nixie-solver`, `nixie-theories` | – |
+| `bench-regression` | Performance regression testing for Nixie SMT solver | `nixie-core`, `nixie-opt`, `nixie-sat`, `nixie-smtcomp`, `nixie-solver` | – |
 | `bench-profile` | Profiling benchmarks for the Nixie SMT solver | `nixie-core`, `nixie-proof`, `nixie-sat`, `nixie-solver`, `nixie-theories` | – |
-| `nixie-z3-parity` | The Z3 differential (parity) suite – `just parity` | `nixie`, `nixie-core`, `nixie-opt`, `nixie-sat` (optional), `nixie-solver` | – |
+| `nixie-z3-parity` | The Z3 differential (parity) suite – `just parity` | `nixie-opt`, `nixie-sat` (optional), `nixie-solver` | – |
 | `nixie-obligation` | The obligation generator and runner for the encode-depth benchmarks | – | – |
 
 ### The edges, bottom up
@@ -117,14 +117,14 @@ A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only,
 - `nixie-math` → `nixie-time`
 - `nixie-core` → `nixie-math`, `nixie-time`
 - `nixie-sat` → `nixie-core`, `nixie-time`
-- `nixie-nlsat` → `nixie-core`, `nixie-math`, `nixie-time`
+- `nixie-nlsat` → `nixie-math`, `nixie-time`
 - `nixie-proof` → `nixie-core`, `nixie-sat` (optional), `nixie-time`
 - `nixie-theories` → `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-sat`, `nixie-time`
 - `nixie-solver` → `nixie-core`, `nixie-proof` (optional), `nixie-sat`, `nixie-theories`, `nixie-time`
 - `nixie-heap` → `nixie-core`, `nixie-solver`, `nixie-time`
 - `nixie-spacer` → `nixie-core`, `nixie-solver`, `nixie-time`
-- `nixie-opt` → `nixie-core`, `nixie-sat`, `nixie-time`
-- `nixie-ml` → `nixie-core`, `nixie-sat`, `nixie-solver`, `nixie-time`
+- `nixie-opt` → `nixie-sat`, `nixie-time`
+- `nixie-ml` → `nixie-core`, `nixie-sat`, `nixie-time`
 - `nixie-smtcomp` → `nixie-core`, `nixie-solver`, `nixie-time`
 - `nixie` → `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-opt` (optional), `nixie-proof` (optional), `nixie-sat`, `nixie-solver`, `nixie-spacer` (optional), `nixie-theories`
 - `nixie-cli` → `nixie-core`, `nixie-ml` (optional), `nixie-opt`, `nixie-proof`, `nixie-sat`, `nixie-smtcomp` (optional), `nixie-solver`
@@ -132,9 +132,9 @@ A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only,
 - `nixie-nostd-smoke` → `nixie-core`, `nixie-solver`
 - `nixie-tla` → `nixie-tla-syntax`
 - `nixie-tla-check` → `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time`, `nixie-tla`, `nixie-tla-syntax`
-- `bench-regression` → `nixie-core`, `nixie-opt`, `nixie-sat`, `nixie-smtcomp`, `nixie-solver`, `nixie-theories`
+- `bench-regression` → `nixie-core`, `nixie-opt`, `nixie-sat`, `nixie-smtcomp`, `nixie-solver`
 - `bench-profile` → `nixie-core`, `nixie-proof`, `nixie-sat`, `nixie-solver`, `nixie-theories`
-- `nixie-z3-parity` → `nixie`, `nixie-core`, `nixie-opt`, `nixie-sat` (optional), `nixie-solver`
+- `nixie-z3-parity` → `nixie-opt`, `nixie-sat` (optional), `nixie-solver`
 <!-- deps:end -->
 
 ## 4. Dependency rules

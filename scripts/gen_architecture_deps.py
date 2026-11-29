@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -74,6 +75,38 @@ DESCRIBE = {
     "nixie-obligation": "The obligation generator and runner for the encode-depth benchmarks",
     "nixie-opt": "MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer`",
 }
+
+
+def production_sources(member: dict) -> list[pathlib.Path]:
+    """The member's Rust sources outside its test modules."""
+    root = pathlib.Path(member["manifest_path"]).parent
+    test_file = re.compile(r"(^|/)(tests\.rs|[^/]*_tests?\.rs)$|(^|/)tests?/")
+    return [
+        p for p in sorted(root.rglob("*.rs"))
+        if "target" not in p.parts and not test_file.search(p.relative_to(root).as_posix())
+    ]
+
+
+def unreferenced_edges(meta: dict) -> list[tuple[str, str]]:
+    """The workspace edges A → B no production file of A names (`nixie_b`).
+
+    The table below is generated from the manifests, so it cannot drift from
+    them; it can drift from the code when a manifest keeps an edge nothing
+    uses (ADR 0015 §3: a dependency is declared with the reason it exists,
+    and for a workspace edge the reason is a reference). A bench target and
+    an example count as production here; a test module does not.
+    """
+    by_name = {p["name"]: p for p in meta["packages"]}
+    bad = []
+    for p in meta["packages"]:
+        text = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in production_sources(p))
+        for d in p["dependencies"]:
+            if d["kind"] is not None or d["name"] not in by_name:
+                continue
+            ident = re.escape(d["name"].replace("-", "_"))
+            if not re.search(r"\b" + ident + r"\b", text):
+                bad.append((p["name"], d["name"]))
+    return bad
 
 
 def metadata() -> dict:
@@ -141,7 +174,13 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    section = render(metadata())
+    meta = metadata()
+    empty = unreferenced_edges(meta)
+    if empty:
+        for a, b in empty:
+            print(f"error: `{a}` depends on `{b}` and no production file of `{a}` names `{b.replace('-', '_')}` – delete the edge, or keep it with the reason in its manifest comment and a reference (spec/system/engineering.md §4.4, ADR 0022)", file=sys.stderr)
+        return 1
+    section = render(meta)
     doc = DOC.read_text(encoding="utf-8")
     if BEGIN not in doc or END not in doc:
         print(f"error: {DOC.relative_to(ROOT)} lacks the {BEGIN}/{END} markers", file=sys.stderr)

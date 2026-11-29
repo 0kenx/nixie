@@ -58,7 +58,8 @@ A gate is a recipe that fails on a rule violation. Each names its rule.
 | lints | `just lint` (`clippy -D warnings`, `--force-warn` on `expect_used` and `panic`) | any warning in any crate; an `expect`/`panic!` without a message; an opt-out without a reason | [`engineering.md`](engineering.md) §3 |
 | dead code | `just verify`'s `cargo check` with `-W dead_code …` | an item nothing calls, an unused binding | [`engineering.md`](engineering.md) §3 |
 | formatting | `just fmt-check` | a file `rustfmt` would change | [`engineering.md`](engineering.md) §6 |
-| dependencies | `cargo deny check` (in `just lint` and `just audit`) | a banned crate, a licence outside the allow-list, a wildcard path, a non-registry source | [`engineering.md`](engineering.md) §4 |
+| dependencies | `cargo deny check` (in `just lint` and `just audit`) | a banned crate, a licence outside the allow-list, a wildcard path, a non-registry source | [`engineering.md`](engineering.md) §4.1 |
+| unused dependencies | `cargo machete` in `just lint`; the edge count in `just doc-gate` | a third-party dependency no source of the member names; a workspace edge no production file of the dependent names | [`engineering.md`](engineering.md) §4.4 |
 | public API | `just audit-pub` | the number of public items no other crate names rises above the recorded ceiling | [`engineering.md`](engineering.md) §3.4 |
 | manifests | `just manifest-gate` | a member does not inherit `rust-version`, `version` or `edition` from `[workspace.package]` | [`engineering.md`](engineering.md) §1.5 |
 | members | `just member-check` | a member fails to build alone (`cargo check -p <member>`), or a direct consumer of `nixie-solver` resolves it without `std` and `nlsat` and is not a `no_std` root | [`engineering.md`](engineering.md) §1.7 |

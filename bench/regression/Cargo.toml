@@ -18,12 +18,8 @@ path = "src/main.rs"
 nixie-core = { workspace = true, features = ["std"] }
 nixie-sat = { workspace = true, features = ["std"] }
 nixie-solver = { workspace = true, features = ["std"] }
-nixie-theories = { workspace = true, features = ["std"] }
 nixie-opt.workspace = true
 nixie-smtcomp.workspace = true
-
-# Benchmarking
-criterion.workspace = true
 
 # Utilities
 serde.workspace = true

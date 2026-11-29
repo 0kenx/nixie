@@ -94,9 +94,6 @@ collapsible_if = "allow"
 # (per-check Vec/SmallVec, conflict cores, clause learning, hashmap rehash);
 # mimalloc cuts a large fraction of that overhead vs the system allocator.
 mimalloc = { version = "0.1", default-features = false }
-# Meta crate
-nixie = { version = "0.3.2", path = "nixie" }
-
 # Core crates (default-features = false so downstream can control std)
 nixie-core = { version = "0.3.2", path = "nixie-core", default-features = false }
 # Wasm-safe std::time drop-ins: the single place any Nixie crate reads a
@@ -107,7 +104,6 @@ nixie-time = { version = "0.3.2", path = "nixie-time", default-features = false 
 nixie-tla-syntax = { version = "0.3.2", path = "nixie-tla-syntax" }
 # TLA+ IR: the KerA kernel and lowering from surface syntax.
 nixie-tla = { version = "0.3.2", path = "nixie-tla" }
-nixie-tla-check = { version = "0.3.2", path = "nixie-tla-check" }
 nixie-math = { version = "0.3.2", path = "nixie-math", default-features = false }
 nixie-sat = { version = "0.3.2", path = "nixie-sat", default-features = false }
 nixie-nlsat = { version = "0.3.2", path = "nixie-nlsat" }
@@ -116,7 +112,6 @@ nixie-solver = { version = "0.3.2", path = "nixie-solver", default-features = fa
 nixie-opt = { version = "0.3.2", path = "nixie-opt" }
 nixie-spacer = { version = "0.3.2", path = "nixie-spacer" }
 nixie-proof = { version = "0.3.2", path = "nixie-proof" }
-nixie-heap = { version = "0.3.2", path = "nixie-heap" }
 nixie-smtcomp = { version = "0.3.2", path = "nixie-smtcomp" }
 nixie-ml = { version = "0.3.2", path = "nixie-ml" }
 
@@ -130,9 +125,6 @@ rhai = "1.27"
 # SIMD
 wide = "1.7"
 
-
-# E-graph / Rewriting
-egg = "0.11"
 
 # Parallelism
 rayon = "1.12"

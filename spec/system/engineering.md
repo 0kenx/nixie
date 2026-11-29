@@ -112,11 +112,23 @@ documented. Each rule names the decision behind it.
 3. **A dependency is added with a reason** in the manifest comment: what it
    replaces, why a workspace crate cannot, and what it costs in build time
    and in the wasm bundle.
-4. **Features change the set of compiled dependencies, nothing else**
-   ([`architecture.md`](architecture.md) §4.8).
-5. **Duplicate versions warn**; a second major version of a crate the
+4. **A dependency has a reference.** `just doc-gate` refuses a workspace
+   edge no production file of the dependent names (the architecture page's
+   generator counts them: a bench target and an example count, a test
+   module does not), and `cargo machete` in `just lint` refuses a
+   third-party dependency no source of the member names. The one exception
+   is a dependency that exists for feature unification and is named by
+   nothing; its manifest carries the reason in a comment and the name in
+   `[package.metadata.cargo-machete]`'s ignore list. A `[workspace.dependencies]`
+   entry is inherited by a member, or removed (ADR
+   [0022](../ADRs/0022-dependencies-have-references.md)).
+5. **Features change the set of compiled dependencies, nothing else**
+   ([`architecture.md`](architecture.md) §4.8), and a feature that gates
+   no code and selects no dependency is deleted, not reserved (ADR
+   [0022](../ADRs/0022-dependencies-have-references.md)).
+6. **Duplicate versions warn**; a second major version of a crate the
    workspace already depends on is a decision.
-6. The SciRS2-specific prohibitions of the upstream ecosystem (no `rand`,
+7. The SciRS2-specific prohibitions of the upstream ecosystem (no `rand`,
    no `ndarray`) are not rules of this fork: the crates that need a random
    source depend on `rand`, and every random source that feeds a verdict
    is seeded deterministically.

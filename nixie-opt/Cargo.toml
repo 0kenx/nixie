@@ -12,7 +12,6 @@ categories = ["algorithms", "mathematics"]
 autotests = false
 
 [dependencies]
-nixie-core = { workspace = true, features = ["std"] }
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true, features = ["std"] }
 nixie-sat = { workspace = true, features = ["std"] }
