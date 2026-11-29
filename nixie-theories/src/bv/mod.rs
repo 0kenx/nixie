@@ -17,6 +17,7 @@ mod aig_builder;
 mod bitblast_advanced;
 mod bool_ir;
 mod division_opt;
+pub mod ground_check;
 mod propagator;
 pub mod simd_ops;
 mod solver;

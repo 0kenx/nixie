@@ -33,6 +33,7 @@
 
 mod abstraction;
 mod cardinality;
+pub mod ground_check;
 mod interpolation;
 mod multi_dimensional;
 mod property_fragments;
@@ -40,6 +41,7 @@ mod quantifier_elim;
 mod solver;
 
 // Re-export main solver
+pub use ground_check::provably_distinct_indices;
 pub use solver::ArraySolver;
 
 // Re-export multi-dimensional support

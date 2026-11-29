@@ -1077,27 +1077,27 @@ impl Solver {
             early_scan_features;
 
         // Check string constraints for early conflict detection
-        if goal_has_string && self.check_string_constraints(manager) {
+        if goal_has_string && self.goal().check_string_constraints(manager) {
             return SolverResult::Unsat;
         }
 
         // Check floating-point constraints for early conflict detection
-        if goal_has_fp && self.check_fp_constraints(manager) {
+        if goal_has_fp && self.fp_goal().check_fp_constraints(manager) {
             return SolverResult::Unsat;
         }
 
         // Check datatype constraints for early conflict detection
-        if goal_has_dt && self.check_dt_constraints(manager) {
+        if goal_has_dt && self.goal().check_dt_constraints(manager) {
             return SolverResult::Unsat;
         }
 
         // Check array constraints for early conflict detection
-        if goal_has_array && self.check_array_constraints(manager) {
+        if goal_has_array && self.goal().check_array_constraints(manager) {
             return SolverResult::Unsat;
         }
 
         // Check bitvector constraints for early conflict detection
-        if self.check_bv_constraints(manager) {
+        if self.goal().check_bv_constraints(manager) {
             return SolverResult::Unsat;
         }
 
@@ -1196,8 +1196,8 @@ impl Solver {
         // term to a bit-exact IEEE-754 value and only reports success when every
         // assertion evaluates to `true` under it, so the resulting `Sat` is a
         // genuine model witness rather than a guess.
-        if self.fp_atoms_need_theory(manager)
-            && self.try_fp_model_sat(manager)
+        if self.fp_goal().fp_atoms_need_theory(manager)
+            && self.goal().try_fp_model_sat(manager)
             && !self.downgrade_if_injective_model_dishonest(manager)
         {
             return SolverResult::Sat;
@@ -1211,7 +1211,7 @@ impl Solver {
         // treat it as a free Boolean, which would report a spurious `Sat` for
         // formulas like `(= s "abc") ∧ (str.contains s "xyz")` or
         // `fp.lt x y ∧ fp.lt y x`.
-        if self.string_atoms_need_theory(manager) {
+        if self.goal().string_atoms_need_theory(manager) {
             // Before conceding, try to construct and verify a concrete string
             // model. A verified witness is a sound `Sat` certificate; otherwise
             // keep the honest `Unknown`.
@@ -1224,7 +1224,7 @@ impl Solver {
                 return SolverResult::Unknown;
             }
         }
-        if self.fp_atoms_need_theory(manager) {
+        if self.fp_goal().fp_atoms_need_theory(manager) {
             // Fold clauses were asserted this check: the formula may be
             // refutable through them (the value-mark conflicts live in the
             // CDCL(T) search's EUF layer, not in this early phase), so the
@@ -1236,7 +1236,11 @@ impl Solver {
             // must first survive `try_fp_model_sat` (see the
             // `SatResult::Sat` arm) – the free-Boolean fp atoms mean a raw
             // search `Sat` proves nothing.
-            if self.fp_fold_pending || self.fp_predicates_have_congruence_candidates(manager) {
+            if self.fp_fold_pending
+                || self
+                    .fp_goal()
+                    .fp_predicates_have_congruence_candidates(manager)
+            {
                 self.fp_fold_verify = true;
             } else {
                 return SolverResult::Unknown;
@@ -1914,7 +1918,7 @@ impl Solver {
                     // the honest `Unknown` otherwise.  Runs before the
                     // refinement loops so every round's `Sat` is gated.
                     if self.fp_fold_verify
-                        && (!self.try_fp_model_sat(manager)
+                        && (!self.goal().try_fp_model_sat(manager)
                             || self.downgrade_if_injective_model_dishonest(manager))
                     {
                         self.model = None;

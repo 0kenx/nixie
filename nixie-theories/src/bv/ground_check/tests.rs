@@ -1,7 +1,7 @@
 //! `tests`: tests for `check_bv`, kept in a file of their own so the
 //! production module holds no test code (issue #64).
 
-use super::Solver;
+use crate::goal::Goal;
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_bigint::BigInt;
@@ -13,8 +13,7 @@ type BvFacts = (Vec<(TermId, TermId, TermId)>, FxHashMap<TermId, BigInt>);
 
 /// Run the bit-vector collector over `assertions`.
 fn collect(manager: &TermManager, assertions: Vec<TermId>) -> BvFacts {
-    let mut solver = Solver::new();
-    solver.assertions = assertions;
+    let solver = Goal::new(&assertions);
     let mut values = FxHashMap::default();
     let mut or_constraints = Vec::new();
     let mut sub_constraints = Vec::new();

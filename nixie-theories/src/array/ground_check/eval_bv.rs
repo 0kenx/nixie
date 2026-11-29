@@ -74,7 +74,7 @@
 //!
 //! The [`Solver::term_exceeds_encode_depth`](super::Solver::term_exceeds_encode_depth)
 //! gate bounds *structural* depth at
-//! [`ENCODE_DEPTH_LIMIT`](crate::solver::ENCODE_DEPTH_LIMIT) before `check`
+//! `ENCODE_DEPTH_LIMIT` (the orchestrator's encoder cap) before `check`
 //! reaches the array checks at all, but that bound was never a stack bound:
 //! with `opt-level = 0` the recursive version's native frame measured about
 //! 6.5 KiB, so a 1 MiB worker overflowed at roughly 160 levels – far below
@@ -105,7 +105,7 @@ use nixie_core::ast::{TermId, TermKind, TermManager, bv_fold};
 use num_bigint::BigInt;
 use smallvec::SmallVec;
 
-use super::Solver;
+use crate::goal::Goal;
 
 #[cfg(test)]
 mod tests;
@@ -305,7 +305,7 @@ enum Cursor {
     Close(Value),
 }
 
-impl Solver {
+impl Goal<'_> {
     /// Evaluate a BV expression to a concrete (value, width) pair given variable bindings.
     /// Returns None if the expression cannot be fully evaluated.
     ///
@@ -316,7 +316,7 @@ impl Solver {
     /// it, because every arm of the recursive version this replaced propagated
     /// the failure with `?` up to the root.  Callers treat `None` as "this check
     /// does not apply", so it is never a value standing in for one.
-    pub(super) fn evaluate_bv_expr(
+    pub fn evaluate_bv_expr(
         &self,
         term: TermId,
         var_equalities: &Bindings,

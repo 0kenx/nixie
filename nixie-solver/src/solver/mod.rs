@@ -11,16 +11,10 @@ pub(super) mod bv_unified;
 pub(super) mod candidates;
 pub(super) mod caps;
 pub(super) mod certification;
-pub(super) mod check_array;
-pub(super) mod check_bv;
-pub(super) mod check_dt;
 #[cfg(feature = "nlsat")]
 pub(super) mod check_ff;
-pub(super) mod check_fp;
-pub(super) mod check_fp_model;
 #[cfg(feature = "nlsat")]
 pub(super) mod check_nlsat;
-pub(super) mod check_string;
 pub(super) mod check_trans;
 pub(super) mod config;
 pub(super) mod dt_axioms;
@@ -29,6 +23,7 @@ pub(super) mod encode;
 pub(super) mod encode_guards;
 pub(super) mod equality_graph;
 pub(super) mod fp_fold;
+mod goal_view;
 pub(super) mod int_case_split;
 pub(super) mod ite_table;
 pub(crate) mod logic_contract;
@@ -45,6 +40,7 @@ mod set_model;
 mod set_refinement;
 pub(super) mod set_theory;
 pub(super) mod static_features;
+mod string_model;
 pub(super) mod term_walk;
 pub(super) use static_features::StaticFeatures;
 pub(super) mod theory_bv_encode;
@@ -1513,9 +1509,13 @@ mod check;
 mod model;
 mod scope;
 
+#[cfg(test)]
+mod array_ground_tests;
 mod assert_fold;
 mod branch_priority;
 mod bv_elim_uncnstr;
+#[cfg(test)]
+mod bv_nlz_audit;
 mod bv_preprocess;
 mod dispatch_pure_bv;
 mod fp_hybrid;

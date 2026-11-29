@@ -4,19 +4,14 @@ use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use num_traits::ToPrimitive;
 
-use super::Solver;
-use super::types::FpConstraintData;
+use crate::goal::FpConstraintData;
+use crate::goal::FpGoal;
 
 mod extended;
 #[cfg(test)]
 mod tests;
 
-impl Solver {
-    /// Invalidate FP constraint cache (call when assertions change)
-    pub(super) fn invalidate_fp_cache(&mut self) {
-        self.fp_constraint_cache.clear();
-    }
-
+impl FpGoal<'_> {
     fn collect_fp_data_cached(&self, assertion: TermId, manager: &TermManager) -> FpConstraintData {
         if let Some(cached) = self.fp_constraint_cache.get(&assertion) {
             return cached.clone();
@@ -46,9 +41,13 @@ impl Solver {
         data
     }
 
-    pub(super) fn check_fp_constraints(&mut self, manager: &TermManager) -> bool {
+    /// Whether the asserted floating-point facts are definitely contradictory.
+    ///
+    /// `true` is a refutation of the goal; `false` decides nothing. The
+    /// per-assertion constraint data is taken from, and added to, the cache.
+    pub fn check_fp_constraints(&mut self, manager: &TermManager) -> bool {
         let mut merged = FpConstraintData::new();
-        let assertions_snapshot: Vec<TermId> = self.assertions.clone();
+        let assertions_snapshot: Vec<TermId> = self.assertions.to_vec();
         for &assertion in &assertions_snapshot {
             let data = self.collect_fp_data_cached(assertion, manager);
             self.fp_constraint_cache
@@ -1111,9 +1110,9 @@ impl Solver {
     /// candidate – congruence may merge the operands in-search, and the
     /// strict comparison is then false for every value (NaN included).
     /// Syntactically identical operands are folded by the constant layer.
-    pub(super) fn fp_predicates_have_congruence_candidates(&self, manager: &TermManager) -> bool {
+    pub fn fp_predicates_have_congruence_candidates(&self, manager: &TermManager) -> bool {
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        let mut stack: Vec<TermId> = self.assertions.clone();
+        let mut stack: Vec<TermId> = self.assertions.to_vec();
         while let Some(term) = stack.pop() {
             if !visited.insert(term) {
                 continue;
@@ -1126,14 +1125,16 @@ impl Solver {
             {
                 return true;
             }
-            super::term_walk::collect_structural_children(&td.kind, &mut stack);
+            nixie_core::ast::traversal::structural_children(&td.kind, &mut stack);
         }
         false
     }
 
-    pub(super) fn fp_atoms_need_theory(&self, manager: &TermManager) -> bool {
+    /// Whether a floating-point atom is asserted that only a floating-point
+    /// decision could give a truth value to.
+    pub fn fp_atoms_need_theory(&self, manager: &TermManager) -> bool {
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        let mut stack: Vec<TermId> = self.assertions.clone();
+        let mut stack: Vec<TermId> = self.assertions.to_vec();
         while let Some(term) = stack.pop() {
             if !visited.insert(term) {
                 continue;
@@ -1179,7 +1180,7 @@ impl Solver {
             if gates {
                 return true;
             }
-            super::term_walk::collect_structural_children(&term_data.kind, &mut stack);
+            nixie_core::ast::traversal::structural_children(&term_data.kind, &mut stack);
         }
         false
     }

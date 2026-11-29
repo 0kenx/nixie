@@ -11,7 +11,7 @@
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 
-use super::Solver;
+use crate::goal::Goal;
 
 mod eval_bv;
 mod eval_int;
@@ -19,8 +19,8 @@ mod eval_int;
 #[cfg(test)]
 mod tests;
 
-impl Solver {
-    pub(super) fn check_array_constraints(&self, manager: &TermManager) -> bool {
+impl Goal<'_> {
+    pub fn check_array_constraints(&self, manager: &TermManager) -> bool {
         // Collect select constraints: (select a i) = v
         let mut select_values: FxHashMap<(TermId, TermId), TermId> = FxHashMap::default();
         // Collect store-select patterns: (select (store a i v) i)
@@ -223,7 +223,7 @@ impl Solver {
                 }
             }
             // Check for not(= (select a i) (select b i)) assertions
-            for &assertion in &self.assertions {
+            for &assertion in self.assertions {
                 if self.is_select_inequality_assertion(assertion, array_a, array_b, manager) {
                     return true;
                 }
@@ -376,7 +376,7 @@ impl Solver {
     /// version passed down:
     ///
     /// * `in_positive_context` – whether an odd number of `Not`s has been
-    ///   crossed.  Only [`super::term_walk::asserted_children`] decides which
+    ///   crossed.  Only [`nixie_core::ast::traversal::asserted_children`] decides which
     ///   children inherit assertedness, and at which polarity; in particular an
     ///   `And` hands out its conjuncts only at *positive* polarity, because
     ///   `(not (and a b))` is `(or (not a) (not b))` and entails neither.
@@ -546,8 +546,10 @@ impl Solver {
                 // through here previously refuted the satisfiable
                 // `(not (and (= (select (store a 3 5) 3) 5) p))`.
                 TermKind::And(_) | TermKind::Or(_) | TermKind::Not(_) => {
-                    let children =
-                        super::term_walk::asserted_children(&term_data.kind, in_positive_context);
+                    let children = nixie_core::ast::traversal::asserted_children(
+                        &term_data.kind,
+                        in_positive_context,
+                    );
                     worklist.extend(
                         children
                             .into_iter()
@@ -679,7 +681,7 @@ impl Solver {
 
         // Check if there is a positive equality assertion (= value_term target_val)
         // by scanning the assertions for direct equalities.
-        for &assertion in &self.assertions {
+        for &assertion in self.assertions {
             let Some(assertion_data) = manager.get(assertion) else {
                 continue;
             };
@@ -722,7 +724,7 @@ impl Solver {
         manager: &TermManager,
     ) -> FxHashMap<TermId, (num_bigint::BigInt, u32)> {
         let mut result: FxHashMap<TermId, (num_bigint::BigInt, u32)> = FxHashMap::default();
-        for &assertion in &self.assertions {
+        for &assertion in self.assertions {
             let Some(data) = manager.get(assertion) else {
                 continue;
             };
@@ -870,7 +872,7 @@ impl Solver {
     fn collect_array_var_aliases(&self, manager: &TermManager) -> FxHashMap<TermId, TermId> {
         let mut aliases: FxHashMap<TermId, TermId> = FxHashMap::default();
 
-        for &assertion in &self.assertions {
+        for &assertion in self.assertions {
             let Some(data) = manager.get(assertion) else {
                 continue;
             };
@@ -1020,7 +1022,7 @@ impl Solver {
         }
 
         // Scan assertions for `(= val (select B i))` or `(= (select B i) val)`.
-        for &assertion in &self.assertions {
+        for &assertion in self.assertions {
             let Some(data) = manager.get(assertion) else {
                 continue;
             };
@@ -1100,7 +1102,7 @@ impl Solver {
         // and w is a concrete BV constant, record val → (w_value, width).
         let mut derived_values: FxHashMap<TermId, (BigInt, u32)> = FxHashMap::default();
 
-        for &assertion in &self.assertions {
+        for &assertion in self.assertions {
             let Some(data) = manager.get(assertion) else {
                 continue;
             };
@@ -1127,7 +1129,7 @@ impl Solver {
         }
 
         // Step 2: Scan BV ordering assertions and check for conflicts.
-        for &assertion in &self.assertions {
+        for &assertion in self.assertions {
             let Some(data) = manager.get(assertion) else {
                 continue;
             };
@@ -1331,7 +1333,7 @@ impl Solver {
         aliases: &FxHashMap<TermId, TermId>,
         manager: &TermManager,
     ) -> bool {
-        for &assertion in &self.assertions {
+        for &assertion in self.assertions {
             let Some(data) = manager.get(assertion) else {
                 continue;
             };
@@ -1409,7 +1411,7 @@ impl Solver {
     /// Polarity-aware walker for
     /// [`Solver::collect_positive_array_term_equalities`]. Descends only into the
     /// sub-terms that are unconditionally asserted – see
-    /// [`super::term_walk::asserted_children`] – and records a store=store
+    /// [`nixie_core::ast::traversal::asserted_children`] – and records a store=store
     /// equality only at positive polarity.
     ///
     /// The descent used to pass `positive` straight through an `And`, which made
@@ -1441,7 +1443,8 @@ impl Solver {
             };
             match &data.kind {
                 TermKind::And(_) | TermKind::Or(_) | TermKind::Not(_) => {
-                    let children = super::term_walk::asserted_children(&data.kind, positive);
+                    let children =
+                        nixie_core::ast::traversal::asserted_children(&data.kind, positive);
                     worklist.extend(children.into_iter().rev());
                 }
                 TermKind::Eq(lhs, rhs)
@@ -1616,9 +1619,9 @@ impl Solver {
         // keeps the permutation fast path from fabricating equalities.)
         let pairwise_provably_distinct = |entries: &[(TermId, TermId)]| -> bool {
             entries.iter().enumerate().all(|(p, (ip, _))| {
-                entries[..p].iter().all(|(iq, _)| {
-                    iq == ip || super::array_axioms::provably_distinct_indices(*ip, *iq, manager)
-                })
+                entries[..p]
+                    .iter()
+                    .all(|(iq, _)| iq == ip || provably_distinct_indices(*ip, *iq, manager))
             })
         };
         if !pairwise_provably_distinct(&ex) || !pairwise_provably_distinct(&ey) {
@@ -1650,7 +1653,7 @@ impl Solver {
         // Map an int variable to its `(array, index)` select definition, for
         // shape (3): scan positive `(= var (select arr idx))`.
         let mut int_select_def: FxHashMap<TermId, (TermId, TermId)> = FxHashMap::default();
-        for &assertion in &self.assertions {
+        for &assertion in self.assertions {
             let Some(d) = manager.get(assertion) else {
                 continue;
             };
@@ -1683,7 +1686,8 @@ impl Solver {
             };
             match &data.kind {
                 TermKind::And(_) | TermKind::Or(_) | TermKind::Not(_) => {
-                    let children = super::term_walk::asserted_children(&data.kind, positive);
+                    let children =
+                        nixie_core::ast::traversal::asserted_children(&data.kind, positive);
                     worklist.extend(children.into_iter().rev());
                 }
                 // An asserted-true `Eq` at NEGATIVE polarity is a disequality.
@@ -1731,7 +1735,7 @@ impl Solver {
     /// unchecked array atom remains.
     ///
     /// [`store_extensionality_conflict`]: Solver::store_extensionality_conflict
-    pub(crate) fn array_atoms_need_theory(&self, manager: &TermManager) -> bool {
+    pub fn array_atoms_need_theory(&self, manager: &TermManager) -> bool {
         for &(x, y) in &self.collect_positive_array_term_equalities(manager) {
             if !self.store_extensionality_conflict(x, y, manager) {
                 return true;
@@ -1747,4 +1751,30 @@ enum IntOrdering {
     Le,
     Gt,
     Ge,
+}
+
+/// Whether two index terms are *provably* distinct in every model: two
+/// literals of the same sort with different values.  Deliberately narrow –
+/// anything the solver could not refute (`i` vs `j+1`) is "not provably
+/// distinct" and forces the guard below.  (Part of the v0.3.3-port fix for
+/// the unguarded finite-disjunction lemma.)
+pub fn provably_distinct_indices(a: TermId, b: TermId, manager: &TermManager) -> bool {
+    match (
+        manager.get(a).map(|d| &d.kind),
+        manager.get(b).map(|d| &d.kind),
+    ) {
+        (Some(TermKind::IntConst(x)), Some(TermKind::IntConst(y))) => x != y,
+        (Some(TermKind::RealConst(x)), Some(TermKind::RealConst(y))) => x != y,
+        (
+            Some(TermKind::BitVecConst {
+                value: xv,
+                width: xw,
+            }),
+            Some(TermKind::BitVecConst {
+                value: yv,
+                width: yw,
+            }),
+        ) => xw == yw && xv != yv,
+        _ => false,
+    }
 }

@@ -1,7 +1,7 @@
 //! Types and data structures for the SMT solver
 
 use crate::prelude::*;
-use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
+use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_sat::{Lit, RestartStrategy, Var};
 use num_rational::Rational64;
 use num_traits::{CheckedEuclid, Zero};
@@ -1838,78 +1838,4 @@ impl Default for UnsatCore {
     }
 }
 
-/// Cached FP constraint data for a single assertion term.
-#[derive(Debug, Clone)]
-pub struct FpConstraintData {
-    pub additions: Vec<(TermId, TermId, TermId, TermId, RoundingMode)>,
-    pub divisions: Vec<(TermId, TermId, TermId, TermId, RoundingMode)>,
-    pub multiplications: Vec<(TermId, TermId, TermId, TermId, RoundingMode)>,
-    pub comparisons: Vec<(TermId, TermId, bool)>,
-    pub equalities: Vec<(TermId, TermId)>,
-    pub literals: FxHashMap<TermId, f64>,
-    pub rounding_add_results: FxHashMap<(TermId, TermId, RoundingMode), TermId>,
-    pub is_zero: FxHashSet<TermId>,
-    pub is_positive: FxHashSet<TermId>,
-    pub is_negative: FxHashSet<TermId>,
-    pub not_nan: FxHashSet<TermId>,
-    pub gt_comparisons: Vec<(TermId, TermId)>,
-    pub lt_comparisons: Vec<(TermId, TermId)>,
-    pub conversions: Vec<(TermId, u32, u32, TermId)>,
-    pub real_to_fp_conversions: Vec<(TermId, u32, u32, TermId)>,
-    pub subtractions: Vec<(TermId, TermId, TermId)>,
-}
-
-impl FpConstraintData {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            additions: Vec::new(),
-            divisions: Vec::new(),
-            multiplications: Vec::new(),
-            comparisons: Vec::new(),
-            equalities: Vec::new(),
-            literals: FxHashMap::default(),
-            rounding_add_results: FxHashMap::default(),
-            is_zero: FxHashSet::default(),
-            is_positive: FxHashSet::default(),
-            is_negative: FxHashSet::default(),
-            not_nan: FxHashSet::default(),
-            gt_comparisons: Vec::new(),
-            lt_comparisons: Vec::new(),
-            conversions: Vec::new(),
-            real_to_fp_conversions: Vec::new(),
-            subtractions: Vec::new(),
-        }
-    }
-
-    pub fn merge(&mut self, other: &FpConstraintData) {
-        self.additions.extend_from_slice(&other.additions);
-        self.divisions.extend_from_slice(&other.divisions);
-        self.multiplications
-            .extend_from_slice(&other.multiplications);
-        self.comparisons.extend_from_slice(&other.comparisons);
-        self.equalities.extend_from_slice(&other.equalities);
-        for (&k, &v) in &other.literals {
-            self.literals.insert(k, v);
-        }
-        for (&k, &v) in &other.rounding_add_results {
-            self.rounding_add_results.insert(k, v);
-        }
-        self.is_zero.extend(other.is_zero.iter().copied());
-        self.is_positive.extend(other.is_positive.iter().copied());
-        self.is_negative.extend(other.is_negative.iter().copied());
-        self.not_nan.extend(other.not_nan.iter().copied());
-        self.gt_comparisons.extend_from_slice(&other.gt_comparisons);
-        self.lt_comparisons.extend_from_slice(&other.lt_comparisons);
-        self.conversions.extend_from_slice(&other.conversions);
-        self.real_to_fp_conversions
-            .extend_from_slice(&other.real_to_fp_conversions);
-        self.subtractions.extend_from_slice(&other.subtractions);
-    }
-}
-
-impl Default for FpConstraintData {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub use nixie_theories::goal::FpConstraintData;

@@ -1,11 +1,11 @@
 //! `tests`: tests for `check_dt`, kept in a file of their own so the
 //! production module holds no test code (issue #64).
 
-use super::Solver;
+use crate::goal::Goal;
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermManager};
 
-/// The four fact sets [`Solver::collect_dt_constraints_v2`] fills in.
+/// The four fact sets [`Goal::collect_dt_constraints_v2`] fills in.
 type DtFacts = (
     FxHashMap<TermId, Vec<String>>,
     FxHashMap<TermId, Vec<String>>,
@@ -15,8 +15,7 @@ type DtFacts = (
 
 /// Run the datatype collector over `assertions`.
 fn collect(manager: &TermManager, assertions: Vec<TermId>) -> DtFacts {
-    let mut solver = Solver::new();
-    solver.assertions = assertions;
+    let solver = Goal::new(&assertions);
     let mut testers = FxHashMap::default();
     let mut negative = FxHashMap::default();
     let mut equalities = FxHashMap::default();

@@ -20,8 +20,10 @@
 /// Constant folding at the term level: the pure half of the solver's
 /// `fp_fold` pass (values, operator shapes, rational conversions).
 pub mod fold;
+pub mod ground_check;
 pub mod ieee754_full;
 pub mod interval_arithmetic;
+pub mod model_finder;
 mod solver;
 
 pub use solver::{FpExactValue, FpFormat, FpRoundingMode, FpSolver, FpValue};

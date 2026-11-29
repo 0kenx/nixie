@@ -98,6 +98,7 @@ pub mod ff_theory;
 pub mod fp;
 pub mod fp_interval_prop;
 pub mod fsm;
+pub mod goal;
 pub mod graph;
 pub mod hashcons;
 pub(crate) mod lru_cache;

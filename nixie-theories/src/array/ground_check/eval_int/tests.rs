@@ -1,5 +1,5 @@
 //! Characterisation and equivalence tests for
-//! [`Solver::evaluate_int_expr_with_array_axiom`].
+//! [`Goal::evaluate_int_expr_with_array_axiom`].
 //!
 //! The evaluator decides `check_int_ordering_conflict`, which answers `Unsat`
 //! outright when the two sides of an `<`/`<=`/`>`/`>=` assertion both fold and
@@ -7,7 +7,7 @@
 //! is silently dropped from a sum, is therefore a spurious `unsat`.  Every arm
 //! is pinned here by value, and the whole corpus is pinned by digest.
 
-use super::Solver;
+use crate::goal::Goal;
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_bigint::BigInt;
@@ -20,7 +20,7 @@ type Aliases = FxHashMap<TermId, TermId>;
 struct Env {
     manager: TermManager,
     aliases: Aliases,
-    solver: Solver,
+    assertions: Vec<TermId>,
 }
 
 impl Env {
@@ -28,7 +28,7 @@ impl Env {
         Self {
             manager: TermManager::new(),
             aliases: Aliases::default(),
-            solver: Solver::new(),
+            assertions: Vec::new(),
         }
     }
 
@@ -86,8 +86,11 @@ impl Env {
     }
 
     fn eval(&self, term: TermId) -> Option<BigInt> {
-        self.solver
-            .evaluate_int_expr_with_array_axiom(term, &self.aliases, &self.manager)
+        Goal::new(&self.assertions).evaluate_int_expr_with_array_axiom(
+            term,
+            &self.aliases,
+            &self.manager,
+        )
     }
 
     fn rendered(&self, term: TermId) -> String {
@@ -1117,12 +1120,12 @@ fn a_cyclic_alias_assertion_does_not_abort_the_array_check() {
             let alias_eq = env.manager.mk_eq(aliased, store);
             let five = env.int(5);
             let ordering = env.manager.mk_lt(read, five);
-            env.solver.assertions = vec![alias_eq, ordering];
+            env.assertions = vec![alias_eq, ordering];
 
             // The alias the collector derives is exactly the cyclic one.
-            let aliases = env.solver.collect_array_var_aliases(&env.manager);
+            let aliases = Goal::new(&env.assertions).collect_array_var_aliases(&env.manager);
             let recorded = aliases.get(&aliased).copied();
-            let conflict = env.solver.check_array_constraints(&env.manager);
+            let conflict = Goal::new(&env.assertions).check_array_constraints(&env.manager);
             (recorded, store, conflict)
         })
         .expect("spawn worker thread")

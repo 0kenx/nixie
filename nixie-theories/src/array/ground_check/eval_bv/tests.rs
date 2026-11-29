@@ -1,4 +1,4 @@
-//! Characterisation and equivalence tests for [`Solver::evaluate_bv_expr`].
+//! Characterisation and equivalence tests for [`Goal::evaluate_bv_expr`].
 //!
 //! The evaluator answers the array cross-theory check on *input-shaped* terms,
 //! so its exact answer on every arm – including the width-mismatch rejections
@@ -6,7 +6,7 @@
 //! one bit turns a satisfiable formula into a reported conflict.  Every arm is
 //! pinned here by value, and the whole corpus is pinned by digest.
 
-use super::Solver;
+use crate::goal::Goal;
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_bigint::BigInt;
@@ -21,7 +21,7 @@ type Bindings = FxHashMap<TermId, (BigInt, u32)>;
 struct Env {
     manager: TermManager,
     bindings: Bindings,
-    solver: Solver,
+    assertions: Vec<TermId>,
 }
 
 impl Env {
@@ -29,7 +29,7 @@ impl Env {
         Self {
             manager: TermManager::new(),
             bindings: Bindings::default(),
-            solver: Solver::new(),
+            assertions: Vec::new(),
         }
     }
 
@@ -80,8 +80,7 @@ impl Env {
     }
 
     fn eval(&self, term: TermId) -> Option<(BigInt, u32)> {
-        self.solver
-            .evaluate_bv_expr(term, &self.bindings, &self.manager)
+        Goal::new(&self.assertions).evaluate_bv_expr(term, &self.bindings, &self.manager)
     }
 
     /// `eval`, rendered for comparison: `Some((value, width))` as `value/width`.

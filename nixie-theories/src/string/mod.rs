@@ -35,6 +35,7 @@
 pub mod advanced_regex;
 pub mod automata;
 pub mod char_ops;
+pub mod ground_check;
 pub mod ground_solver;
 pub mod normalization;
 mod regex;

@@ -1,7 +1,7 @@
 //! `tests`: tests for `check_string`, kept in a file of their own so the
 //! production module holds no test code (issue #64).
 
-use super::Solver;
+use crate::goal::Goal;
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use smallvec::smallvec;
@@ -11,8 +11,7 @@ type StringFacts = (FxHashMap<TermId, String>, FxHashMap<TermId, i64>);
 
 /// Run the string collector over `assertions`.
 fn collect(manager: &TermManager, assertions: Vec<TermId>) -> StringFacts {
-    let mut solver = Solver::new();
-    solver.assertions = assertions;
+    let solver = Goal::new(&assertions);
     let mut assignments = FxHashMap::default();
     let mut lengths = FxHashMap::default();
     let mut concats = Vec::new();
@@ -31,8 +30,7 @@ fn collect(manager: &TermManager, assertions: Vec<TermId>) -> StringFacts {
 
 /// The flattened operand list of the one concat equality in `assertions`.
 fn concat_operands(manager: &TermManager, assertions: Vec<TermId>) -> Vec<(Vec<TermId>, String)> {
-    let mut solver = Solver::new();
-    solver.assertions = assertions;
+    let solver = Goal::new(&assertions);
     let mut assignments = FxHashMap::default();
     let mut lengths = FxHashMap::default();
     let mut concats = Vec::new();

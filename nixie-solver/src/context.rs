@@ -622,7 +622,7 @@ impl Context {
         // enforcing element-wise agreement of their bases.  Answer `Unknown`
         // rather than a possibly-spurious `Sat` (never a silent wrong result).
         if result == SolverResult::Sat
-            && self.solver.array_atoms_need_theory(&self.terms)
+            && self.solver.goal().array_atoms_need_theory(&self.terms)
             && !self.solver.array_axioms_saturated
             && !self.solver.model_already_certified()
         {
@@ -1615,7 +1615,7 @@ impl Context {
         }
         let mut result = self.check_with_assumptions_raw(assumptions);
         if result == SolverResult::Sat
-            && self.solver.array_atoms_need_theory(&self.terms)
+            && self.solver.goal().array_atoms_need_theory(&self.terms)
             && !self.solver.array_axioms_saturated
             && !self.solver.model_already_certified()
         {
@@ -2050,7 +2050,7 @@ impl Context {
                     let mut result = self.check_with_assumptions_raw(&assumptions);
                     // Same array soundness honesty gate as `check_sat`.
                     if result == SolverResult::Sat
-                        && self.solver.array_atoms_need_theory(&self.terms)
+                        && self.solver.goal().array_atoms_need_theory(&self.terms)
                         && !self.solver.array_axioms_saturated
                         && !self.solver.model_already_certified()
                     {

@@ -71,7 +71,7 @@ use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use num_traits::ToPrimitive;
 
-use super::super::Solver;
+use crate::goal::FpGoal;
 
 /// One entry of the explicit worklist that replaces the former
 /// `collect_fp_constraints_extended` / `collect_fp_constraints_extended_recurse`
@@ -89,11 +89,11 @@ enum WalkItem {
     Recurse(TermId),
 }
 
-impl Solver {
+impl FpGoal<'_> {
     /// Collect FP constraints from a term (extended version with additional
     /// tracking), driven by an explicit worklist -- see the module doc for why
     /// this single function now covers what used to be two.
-    pub(super) fn collect_fp_constraints_extended(
+    pub fn collect_fp_constraints_extended(
         &self,
         term: TermId,
         manager: &TermManager,
@@ -274,7 +274,7 @@ impl Solver {
                         // `p = false`.
                         TermKind::And(_) | TermKind::Not(_) => {
                             for &(child, child_positive) in
-                                super::super::term_walk::asserted_children(
+                                nixie_core::ast::traversal::asserted_children(
                                     &term_data.kind,
                                     in_positive_context,
                                 )

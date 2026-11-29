@@ -19,7 +19,7 @@ fn empty_data() -> FpConstraintData {
 /// seventeen accumulator parameters, exactly mirroring
 /// `collect_fp_data_cached`'s own call shape in check_fp.rs.
 fn collect(
-    solver: &Solver,
+    solver: &FpGoal<'_>,
     term: TermId,
     manager: &TermManager,
     data: &mut FpConstraintData,
@@ -54,7 +54,11 @@ fn collect(
 
 #[test]
 fn is_zero_at_positive_polarity_is_collected() {
-    let solver = Solver::new();
+    let mut cache = FxHashMap::default();
+    let solver = FpGoal {
+        assertions: &[],
+        fp_constraint_cache: &mut cache,
+    };
     let mut manager = TermManager::new();
     let fp_sort = manager.sorts.float_sort(11, 53);
     let x = manager.mk_var("x", fp_sort);
@@ -73,7 +77,11 @@ fn is_nan_under_not_records_not_nan_not_is_nan() {
     // `(not (fp.isNaN w))`, asserted positively at the top: the walk enters
     // `Not`, flips polarity to `false`, and reaches `FpIsNaN` at negative
     // polarity, which is precisely the condition that records `not_nan`.
-    let solver = Solver::new();
+    let mut cache = FxHashMap::default();
+    let solver = FpGoal {
+        assertions: &[],
+        fp_constraint_cache: &mut cache,
+    };
     let mut manager = TermManager::new();
     let fp_sort = manager.sorts.float_sort(11, 53);
     let w = manager.mk_var("w", fp_sort);
@@ -92,7 +100,11 @@ fn de_morgan_not_and_asserts_neither_conjunct() {
     // so neither conjunct's isZero fact may be recorded -- the exact trap
     // `term_walk::asserted_children` exists to avoid, applied here through
     // the walk under test rather than through `asserted_children` directly.
-    let solver = Solver::new();
+    let mut cache = FxHashMap::default();
+    let solver = FpGoal {
+        assertions: &[],
+        fp_constraint_cache: &mut cache,
+    };
     let mut manager = TermManager::new();
     let fp_sort = manager.sorts.float_sort(11, 53);
     let a = manager.mk_var("a", fp_sort);
@@ -115,7 +127,11 @@ fn de_morgan_not_and_asserts_neither_conjunct() {
 fn and_at_positive_polarity_asserts_every_conjunct() {
     // Control for the De Morgan test above: a *positive* `and` does hand out
     // both conjuncts.
-    let solver = Solver::new();
+    let mut cache = FxHashMap::default();
+    let solver = FpGoal {
+        assertions: &[],
+        fp_constraint_cache: &mut cache,
+    };
     let mut manager = TermManager::new();
     let fp_sort = manager.sorts.float_sort(11, 53);
     let a = manager.mk_var("a", fp_sort);
@@ -139,7 +155,11 @@ fn or_disjunct_predicate_is_not_asserted_but_conversion_is_still_discovered() {
     // `collect_fp_constraints_extended_recurse`) is for, and `Or` is the one
     // arm in `Extended` mode that hands its children to `Recurse` instead of
     // continuing in `Extended` mode.
-    let solver = Solver::new();
+    let mut cache = FxHashMap::default();
+    let solver = FpGoal {
+        assertions: &[],
+        fp_constraint_cache: &mut cache,
+    };
     let mut manager = TermManager::new();
     let fp_sort = manager.sorts.float_sort(11, 53);
     let p = manager.mk_var("p", fp_sort);
@@ -170,7 +190,11 @@ fn equality_with_fp_add_records_equality_and_operation_result() {
     // -- because `lhs` is now known equal to an `FpAdd` term -- the addition
     // operands/result and the `(x, y, rm) -> lhs` rounding-result mapping
     // Check 5 (`check_fp_constraints`) depends on.
-    let solver = Solver::new();
+    let mut cache = FxHashMap::default();
+    let solver = FpGoal {
+        assertions: &[],
+        fp_constraint_cache: &mut cache,
+    };
     let mut manager = TermManager::new();
     let fp_sort = manager.sorts.float_sort(11, 53);
 
@@ -243,7 +267,11 @@ fn fp_to_fp_conversion_chain_survives_a_small_stack() {
     let handle = std::thread::Builder::new()
         .stack_size(STACK_SIZE)
         .spawn(|| {
-            let solver = Solver::new();
+            let mut cache = FxHashMap::default();
+            let solver = FpGoal {
+                assertions: &[],
+                fp_constraint_cache: &mut cache,
+            };
             let mut manager = TermManager::new();
             let deepest = build_fp_to_fp_chain(&mut manager, DEPTH);
 

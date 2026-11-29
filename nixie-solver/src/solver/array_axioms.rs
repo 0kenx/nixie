@@ -67,6 +67,7 @@ use nixie_core::ast::{TermId, TermKind, TermManager, get_children};
 use nixie_core::sort::SortId;
 
 use super::{EvalVal, Solver};
+use nixie_theories::array::provably_distinct_indices;
 
 mod finite_domains;
 use finite_domains::{build_cardinality_refutations, enumerable_index_values};
@@ -2186,31 +2187,6 @@ fn is_scalar_value(term: TermId, manager: &TermManager) -> bool {
 /// round.  Returns `None` when the precondition (common base + same index set +
 /// at least one store) does not hold, so the caller falls back to the
 /// fresh-witness extensionality.
-/// Whether two index terms are *provably* distinct in every model: two
-/// literals of the same sort with different values.  Deliberately narrow –
-/// anything the solver could not refute (`i` vs `j+1`) is "not provably
-/// distinct" and forces the guard below.  (Part of the v0.3.3-port fix for
-/// the unguarded finite-disjunction lemma.)
-pub(super) fn provably_distinct_indices(a: TermId, b: TermId, manager: &TermManager) -> bool {
-    match (
-        manager.get(a).map(|d| &d.kind),
-        manager.get(b).map(|d| &d.kind),
-    ) {
-        (Some(TermKind::IntConst(x)), Some(TermKind::IntConst(y))) => x != y,
-        (Some(TermKind::RealConst(x)), Some(TermKind::RealConst(y))) => x != y,
-        (
-            Some(TermKind::BitVecConst {
-                value: xv,
-                width: xw,
-            }),
-            Some(TermKind::BitVecConst {
-                value: yv,
-                width: yw,
-            }),
-        ) => xw == yw && xv != yv,
-        _ => false,
-    }
-}
 
 /// The pairwise-distinctness guard for one store chain's write map.
 ///

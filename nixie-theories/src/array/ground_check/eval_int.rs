@@ -53,7 +53,7 @@
 //!   term's depth, so
 //!   [`Solver::term_exceeds_encode_depth`](super::Solver::term_exceeds_encode_depth)
 //!   – which bounds structural depth at
-//!   [`ENCODE_DEPTH_LIMIT`](crate::solver::ENCODE_DEPTH_LIMIT) before `check`
+//!   `ENCODE_DEPTH_LIMIT` (the orchestrator's encoder cap) before `check`
 //!   reaches the array checks – does not bound it at all.  Each link
 //!   `(= b_k (store a 0 (select b_(k-1) 0)))` nests only four deep.  Two thousand
 //!   such assertions aborted the process with the depth gate reporting nothing
@@ -78,7 +78,7 @@ use num_bigint::BigInt;
 use num_traits::CheckedEuclid;
 use smallvec::SmallVec;
 
-use super::Solver;
+use crate::goal::Goal;
 
 #[cfg(test)]
 mod tests;
@@ -293,7 +293,7 @@ enum Cursor {
     Close(Value),
 }
 
-impl Solver {
+impl Goal<'_> {
     /// Evaluate an integer expression after reducing array selects through the
     /// read-over-write axiom.
     ///
@@ -305,7 +305,7 @@ impl Solver {
     /// recursive version, whose every arm propagated the failure with `?` to the
     /// root.  `check_int_ordering_conflict` skips an assertion it cannot fold both
     /// sides of, so `None` is never a value standing in for one.
-    pub(super) fn evaluate_int_expr_with_array_axiom(
+    pub fn evaluate_int_expr_with_array_axiom(
         &self,
         term: TermId,
         aliases: &Aliases,

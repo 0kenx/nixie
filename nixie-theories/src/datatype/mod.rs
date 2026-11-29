@@ -24,6 +24,7 @@
 //! ```
 
 pub mod constructor_theory;
+pub mod ground_check;
 mod solver;
 
 pub use constructor_theory::{

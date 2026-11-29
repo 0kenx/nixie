@@ -3,10 +3,14 @@
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 
-use super::Solver;
+use crate::goal::Goal;
 
-impl Solver {
-    pub(super) fn check_dt_constraints(&self, manager: &TermManager) -> bool {
+impl Goal<'_> {
+    /// Whether the asserted datatype facts (testers, constructor equalities)
+    /// are definitely contradictory.
+    ///
+    /// `true` is a refutation of the goal; `false` decides nothing.
+    pub fn check_dt_constraints(&self, manager: &TermManager) -> bool {
         // Collect positive constructor tester constraints: ((_ is Constructor) x)
         let mut constructor_testers: FxHashMap<TermId, Vec<String>> = FxHashMap::default();
         // Collect negative constructor tester constraints: (not ((_ is Constructor) x))
@@ -213,7 +217,7 @@ impl Solver {
     /// [`Self::check_dt_constraints`], which answers `Unsat` outright, so the
     /// descent is restricted to the sub-terms the assertion set genuinely
     /// entails – see
-    /// [`super::term_walk::asserted_children`] for the rule and its rationale.
+    /// [`nixie_core::ast::traversal::asserted_children`] for the rule and its rationale.
     /// The two boundaries this collector used to cross:
     ///
     /// * An equality's operands. This AST has no `Iff`, so `(= t p)` on two
@@ -307,8 +311,10 @@ impl Solver {
                 // single place that decides which – in particular it refuses to
                 // hand out `And` conjuncts at negative polarity.
                 TermKind::And(_) | TermKind::Or(_) | TermKind::Not(_) => {
-                    let children =
-                        super::term_walk::asserted_children(&term_data.kind, in_positive_context);
+                    let children = nixie_core::ast::traversal::asserted_children(
+                        &term_data.kind,
+                        in_positive_context,
+                    );
                     worklist.extend(children.into_iter().rev());
                 }
                 _ => {}

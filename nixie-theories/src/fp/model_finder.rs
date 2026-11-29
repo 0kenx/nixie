@@ -57,13 +57,13 @@
 //! still dominates an unknown sibling, and skipped operands were pure – only
 //! the work profile differs, and the memo keeps that linear in DAG size.
 
+use crate::fp::ieee754_full::{Ieee754Engine, convert_format};
 use crate::prelude::*;
+use crate::{FpFormat, FpRoundingMode, FpValue};
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
-use nixie_theories::fp::ieee754_full::{Ieee754Engine, convert_format};
-use nixie_theories::{FpFormat, FpRoundingMode, FpValue};
 use num_traits::ToPrimitive;
 
-use super::Solver;
+use crate::goal::Goal;
 
 /// Positive/negative special-value predicate constraints gathered for a free
 /// FP variable, used to synthesise a witness value.
@@ -236,7 +236,7 @@ impl<'a> FpModelFinder<'a> {
             TermKind::FpToSBV { rm, arg, width } | TermKind::FpToUBV { rm, arg, width } => {
                 let signed = matches!(&td.kind, TermKind::FpToSBV { .. });
                 let v = self.eval_fp(*arg)?;
-                let cell = super::fp_fold::fp_value_rounded_to_integer(&v, *rm)?;
+                let cell = crate::fp::fold::fp_value_rounded_to_integer(&v, *rm)?;
                 let fits = if signed {
                     let lo = -(num_bigint::BigInt::from(1)) << (*width - 1);
                     let hi = num_bigint::BigInt::from(1) << (*width - 1);
@@ -292,7 +292,7 @@ impl<'a> FpModelFinder<'a> {
             let Some(v) = slf.eval_fp_core(arg, fp_memo, &mut FxHashMap::default()) else {
                 return false;
             };
-            let Some(cell) = super::fp_fold::fp_value_rounded_to_integer(&v, rm) else {
+            let Some(cell) = crate::fp::fold::fp_value_rounded_to_integer(&v, rm) else {
                 return true; // NaN: underspecified too
             };
             let fits = if signed {
@@ -655,8 +655,9 @@ impl<'a> FpModelFinder<'a> {
                                 self.manager.get(term).map(|d| &d.kind),
                                 Some(TermKind::SBVToFp { .. })
                             );
-                            let value = super::fp_fold::bv_term_rational(arg, signed, self.manager)
-                                .and_then(|r| super::fp_fold::rational_to_fp(&r, eb, sb, rm));
+                            let value =
+                                crate::fp::fold::bv_term_rational(arg, signed, self.manager)
+                                    .and_then(|r| crate::fp::fold::rational_to_fp(&r, eb, sb, rm));
                             fp_memo.insert(term, value);
                         }
                         TermKind::RealToFp { rm, arg, eb, sb } => {
@@ -672,8 +673,8 @@ impl<'a> FpModelFinder<'a> {
                             // a real expression outside the exact-rational
                             // fragment declines honestly (None).
                             let (rm, arg, eb, sb) = (*rm, *arg, *eb, *sb);
-                            let value = super::fp_fold::eval_rational(arg, self.manager)
-                                .and_then(|r| super::fp_fold::rational_to_fp(&r, eb, sb, rm));
+                            let value = crate::fp::fold::eval_rational(arg, self.manager)
+                                .and_then(|r| crate::fp::fold::rational_to_fp(&r, eb, sb, rm));
                             fp_memo.insert(term, value);
                         }
                         // An FP-sorted `ite`. `needs_ite_elimination` leaves
@@ -1242,7 +1243,7 @@ impl<'a> FpModelFinder<'a> {
                 vars.push(term);
             }
             if let Some(td) = self.manager.get(term) {
-                super::term_walk::collect_structural_children(&td.kind, &mut stack);
+                nixie_core::ast::traversal::structural_children(&td.kind, &mut stack);
             }
         }
         vars
@@ -1275,7 +1276,7 @@ impl<'a> FpModelFinder<'a> {
                 free.push(term);
             }
             if let Some(td) = self.manager.get(term) {
-                super::term_walk::collect_structural_children(&td.kind, &mut stack);
+                nixie_core::ast::traversal::structural_children(&td.kind, &mut stack);
             }
         }
         if free.is_empty() {
@@ -1335,7 +1336,7 @@ impl<'a> FpModelFinder<'a> {
     }
 }
 
-impl Solver {
+impl Goal<'_> {
     /// Attempt to prove the current assertion set satisfiable by constructing
     /// and verifying a concrete floating-point model.
     ///
@@ -1345,7 +1346,7 @@ impl Solver {
     /// – it never reports a satisfiable verdict for an unsatisfiable formula,
     /// and it declines (returns `false`) whenever any assertion falls outside
     /// the concrete-evaluation fragment, letting the caller answer `Unknown`.
-    pub(super) fn try_fp_model_sat(&self, manager: &TermManager) -> bool {
+    pub fn try_fp_model_sat(&self, manager: &TermManager) -> bool {
         if self.assertions.is_empty() {
             return false;
         }
