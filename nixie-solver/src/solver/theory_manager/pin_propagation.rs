@@ -464,21 +464,11 @@ mod tests {
         let pin2: Box = (Some(b(5, 0)), Some(b(5, 0)));
         let two = [(t, k(1)), (TermId::new(2), k(-1))];
         assert_eq!(
-            interval_decides_order(
-                &[pin1, pin2],
-                &two,
-                k(0),
-                ArithConstraintType::Lt
-            ),
+            interval_decides_order(&[pin1, pin2], &two, k(0), ArithConstraintType::Lt),
             Some(true)
         );
         assert_eq!(
-            interval_decides_order(
-                &[pin2, pin1],
-                &two,
-                k(0),
-                ArithConstraintType::Lt
-            ),
+            interval_decides_order(&[pin2, pin1], &two, k(0), ArithConstraintType::Lt),
             Some(false)
         );
         // One of them unbounded: undecided.
