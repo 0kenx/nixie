@@ -79,7 +79,7 @@ Three places where I would not do the obvious thing:
 3. **cvc5's procedure is randomized and wall-clock-budgeted; ours must be neither.**
    `uni_roots.cpp` picks random shifts for Rabin/Cantor–Zassenhaus splitting, and
    `GBasisTimeout` cuts the basis computation on elapsed time. Both are forbidden
-   here: wall-clock is never a policy input (`AGENTS.md` → *Heuristic changes*), and a
+   here: wall-clock is never a policy input (`spec/system/measurement.md` §1), and a
    nondeterministic solver breaks `run_parity.sh`, bug reproduction and differential
    fuzzing. Derandomize the shift sequence (`a = 0, 1, 2, …`, which is complete and
    just as fast in practice) and budget the GB in **S-pair reductions**, not seconds.
@@ -89,7 +89,7 @@ and supports prime order only. Keep that restriction in the *solver*, but do not
 it into the *sort*: carry a field description behind a `FieldId` so `GF(2^k)` (AES,
 Binius-style binary towers) can be added later without an AST migration. A non-prime
 modulus must produce an honest error at `declare-sort`/parse time – never a silent
-reinterpretation as ℤ_n (`AGENTS.md` → *No silent fallthrough*).
+reinterpretation as ℤ_n (`spec/system/smtlib.md` §1.2).
 
 Phasing and exit criteria are in §11. The short form: Phase 0–2 (AST + 𝔽_p algebra +
 GB) is the critical path; a useful solver exists at Phase 3; Phase 5 is what makes it
@@ -150,8 +150,9 @@ There is deliberately **no subtraction, no division, no inverse**. `a − b` is
 `(= (ff.mul y d) n)`, which also forces the modeller to say what happens when `d = 0`
 instead of inheriting a convention. **Recommendation: keep it that way.** A total
 `ff.div` with a `div-by-zero` convention is precisely the shape that has produced
-soundness bugs in this codebase before (`AGENTS.md` → *Math must be real, not
-stubbed*), and the ZK community already writes the multiplicative form.
+soundness bugs in this codebase before (`spec/system/verification.md` §2.4:
+exhaustion never fabricates), and the ZK community already writes the multiplicative
+form.
 
 **Type rules.** All children of `ff.add`/`ff.mul`/`ff.neg`/`ff.bitsum` share one field
 sort; the result has that sort. A literal's modulus must match the ascribed sort.
@@ -219,7 +220,7 @@ appears at ~8 900 sites – but every existing walker, rewriter, model evaluator
 printer is written against flat variants, and a nested enum would buy compile-time
 convenience at the cost of an inconsistent AST. The breakage *is* the forcing
 function: exhaustive matches that do not handle a field term must fail to compile
-rather than fall through (`AGENTS.md` → *No silent fallthrough*). Budget for it.
+rather than fall through (`spec/system/smtlib.md` §1.2). Budget for it.
 
 ### 3.3 Parser, printer, lexer
 
@@ -264,8 +265,7 @@ Montgomery multiplication over 64-bit limbs, `SmallVec<[u64; 4]>` so the ZK prim
 Operations: `add/sub/neg/mul/square/pow/inv`, plus batch inversion (Montgomery's
 trick) because inversion inside GB reduction loops is the usual hot spot.
 
-**Exactness rule, stated because it has burned this codebase before** (`AGENTS.md` →
-*Wide bit-vectors and bignums are exact*): there is no `u64` fast path that drops high
+**Exactness rule, stated because it has burned this codebase before** (`spec/system/foundations.md` §2.2 rule 2; `spec/system/term-language.md` §3.7: wide bit-vectors and bignums are exact): there is no `u64` fast path that drops high
 limbs. A 1-limb specialization is legitimate *only* as a `const L: usize` /
 `enum Backend` dispatch whose arithmetic is exact for that width; the wide path must
 never be reached with a truncated value.
@@ -370,7 +370,7 @@ set as the "core" when a traced core is available; cvc5 does that when tracing i
 and it costs the SAT core a great deal of pruning.
 
 **Step 3 – `FindZero` (model construction).** Two explicit heap stacks – one of ideals,
-one of branchers – never native recursion (`AGENTS.md` → *Deep input must not overflow
+one of branchers – never native recursion (`spec/system/term-language.md` §3.4: *deep input must not overflow
 the stack*; cvc5 already flattens its Fig. 5 recursion this way in `multi_roots.cpp`).
 At each node:
 
@@ -405,7 +405,7 @@ the "unjustified conflict yields `Unknown`, never `Unsat`" rule.
 **Step 5 – validate the model, always.** Substitute and evaluate every asserted literal
 in 𝔽_p. This is exact and costs one pass; there is no excuse for skipping it, and a
 model that fails validation is an internal error that must surface as `Unknown` plus a
-loud diagnostic, never as `Sat` (`AGENTS.md` → *No fabrication*). In certified mode,
+loud diagnostic, never as `Sat` (`spec/system/verification.md` §2.4). In certified mode,
 re-verify the UNSAT certificate the same way.
 
 **Where `Unknown` comes from** (the complete list – a theory that cannot enumerate its
@@ -482,7 +482,8 @@ produce conflicts and propagations long before a GB would be justified.
 artifact – GB, echelon form, model, core – is invalidated whenever the trail moves.
 **Recommendation: recompute from the trail rather than incrementally undoing a GB.**
 Incremental rollback of a basis is a soundness trap, and scope leakage is a bug class
-this codebase has already bled from (`AGENTS.md` → *State must be scope-consistent*).
+this codebase has already bled from (`spec/system/theories.md` §1 rule 5, scope
+discipline).
 Take the recomputation cost until there is a measured reason not to, and then only with
 an invariant checker.
 
@@ -592,7 +593,7 @@ fresh Skolems and must appear in the certificate's signature.
 
 ## 9. Soundness rules, mapped
 
-| `AGENTS.md` rule | How this design satisfies it |
+| Rule | How this design satisfies it |
 |---|---|
 | No silent fallthrough | New `SortKind`/`TermKind` variants break every exhaustive match; non-prime modulus, extension fields and unsupported operators raise errors, never defaults |
 | No fabrication | `FfOutcome` separates `Exhausted` from `OutOfBudget`; mandatory model validation in 𝔽_p; cores are subsets of asserted literals; certificates re-checked in certified mode |

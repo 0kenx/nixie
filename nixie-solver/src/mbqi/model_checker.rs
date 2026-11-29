@@ -1904,7 +1904,7 @@ impl<'a> CompletionEval<'a> {
     }
 
     /// Post-order evaluation with an explicit stack (deep bodies must not
-    /// consume native stack; see AGENTS.md).
+    /// consume native stack; `spec/system/term-language.md` §3.4).
     fn eval(&mut self, root: TermId, manager: &mut TermManager) -> Result<TermId, &'static str> {
         enum Frame {
             Enter(TermId),
@@ -3155,7 +3155,7 @@ fn numeric_value(term: TermId, manager: &TermManager) -> Option<Rational64> {
     match manager.get(term).map(|t| &t.kind) {
         Some(TermKind::IntConst(n)) => {
             // Exact conversion only: a BigInt outside i64 declines rather
-            // than truncates (AGENTS.md: bignums are exact).
+            // than truncates (`spec/system/term-language.md` §3.7).
             Some(Rational64::new(n.to_i64()?, 1))
         }
         Some(TermKind::RealConst(r)) => Some(*r),

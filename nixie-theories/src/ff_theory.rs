@@ -12,8 +12,8 @@
 //! * **Step 2 – Gröbner** (degrevlex). Basis `{nonzero constant}` →
 //!   **UNSAT**, core = the traced subset of asserted facts.
 //! * **Step 3 – `FindZero`** (model construction): an explicit heap stack –
-//!   never native recursion (`AGENTS.md` → deep input must not overflow
-//!   the stack). At each node: every variable has a linear univariate
+//!   never native recursion (`spec/system/term-language.md` §3.4: deep input
+//!   must not overflow the stack). At each node: every variable has a linear univariate
 //!   `xᵢ − cᵢ` → model; otherwise a brancher: a super-linear univariate
 //!   element → branch on its roots; zero-dimensional → branch on a
 //!   variable's minimal polynomial; positive-dimensional → round-robin

@@ -205,7 +205,6 @@
           pkgs.wasm-pack
           pkgs.binaryen
           pkgs.wasmtime
-          pkgs.maturin
           pkgs.python3
           pkgs.bash
           pkgs.git

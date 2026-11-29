@@ -8,8 +8,9 @@ use thiserror::Error;
 pub enum LowerErrorKind {
     /// A construct that is real TLA+ but has no kernel form.
     ///
-    /// Never silently dropped: `AGENTS.md` requires unhandled input to raise
-    /// an error rather than take a default, and a model checker that quietly
+    /// Never silently dropped: `spec/system/tla.md` §3.1 requires a construct
+    /// the lowering cannot reduce to be an error naming it, never a default,
+    /// and a model checker that quietly
     /// ignores a conjunct is exactly how a wrong `sat` ships.
     #[error("{construct} has no kernel form: {note}")]
     Unsupported {

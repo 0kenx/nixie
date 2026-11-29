@@ -498,8 +498,9 @@ struct Checker {
 
 /// A step in the explicit walk.
 ///
-/// `AGENTS.md` forbids new unbounded native recursion over user-controlled
-/// input, and an AST built from a user's `.tla` file is exactly that, so the
+/// `spec/system/term-language.md` §3.4 forbids unbounded native recursion over
+/// user-controlled input, and an AST built from a user's `.tla` file is
+/// exactly that, so the
 /// walk carries its own stack with resume state in the frame – the
 /// `Expand` / `Combine` shape the rule prescribes.
 enum Frame<'a> {
@@ -1047,7 +1048,7 @@ impl Checker {
                 // The walk pushes exactly one value per `Expand`, so a short
                 // stack is unreachable for a tree this module built. Treating
                 // it as unknown keeps the impossible case from becoming an
-                // `unwrap`, per AGENTS.md.
+                // `unwrap` (`spec/system/engineering.md` §3.3).
                 None => kids.push(Lvl::tainted(Level::Constant)),
             }
         }

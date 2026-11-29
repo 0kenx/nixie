@@ -72,10 +72,10 @@ The CDCL(T) solver and the libraries it is made of. A bare `cargo build` builds 
 | `nixie-theories` | Theory solvers: EUF, arithmetic, BV, arrays, strings, floats, datatypes, sets, bags, transcendentals (δ-sat) | `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-sat`, `nixie-time` | yes |
 | `nixie-solver` | CDCL(T) orchestration: the SAT core drives the theories, SMT-LIB execution, model construction | `nixie-core`, `nixie-proof` (optional), `nixie-sat`, `nixie-theories`, `nixie-time` | yes |
 | `nixie-proof` | Proof generation and checking for Nixie SMT solver | `nixie-core`, `nixie-sat` (optional), `nixie-time` | yes |
-| `nixie-heap` | Separation-logic heaplets over the Nixie solver: a dedicated Rust API for emp, points-to and separating conjunction | `nixie-core`, `nixie-solver`, `nixie-time` | yes |
+| `nixie-heap` | Separation-logic heaplets over the Nixie solver: a dedicated Rust API for emp, points-to and separating conjunction | `nixie-core`, `nixie-solver`, `nixie-time` | – |
 | `nixie-opt` | MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer` | `nixie-core`, `nixie-sat`, `nixie-time` | yes |
-| `nixie-spacer` | Property Directed Reachability (PDR/IC3) engine for Nixie - Horn clause solving | `nixie-core`, `nixie-solver`, `nixie-time` | yes |
-| `nixie-ml` | Learned heuristics | `nixie-core`, `nixie-sat`, `nixie-solver`, `nixie-time` | yes |
+| `nixie-spacer` | Property Directed Reachability (PDR/IC3) engine for Nixie - Horn clause solving | `nixie-core`, `nixie-solver`, `nixie-time` | – |
+| `nixie-ml` | Learned heuristics | `nixie-core`, `nixie-sat`, `nixie-solver`, `nixie-time` | – |
 | `nixie-nostd-smoke` | The `no_std` configuration's smoke binary: runs the solver compiled without `std` (`just verify`) | `nixie-core`, `nixie-solver` | – |
 | `nixie-cli` | CLI for Nixie SMT Solver (SMT-LIB2 compliant) | `nixie-core`, `nixie-ml` (optional), `nixie-opt`, `nixie-proof`, `nixie-sat`, `nixie-smtcomp` (optional), `nixie-solver` | yes |
 
@@ -231,9 +231,12 @@ contribution SHALL keep each of them green:
 | `wasm32-unknown-unknown` with and without `nlsat` | `cargo check -p nixie-wasm --target wasm32-unknown-unknown [--no-default-features]` | the wasm build compiles on the frozen clock, in both shipped profiles |
 | the TLA+ front end | `cargo build -p nixie-tla-check` | `nixie-tla` builds on request |
 
-A bare `cargo build` builds the solver group of §3 and nothing else; the
-front end, the wasm `cdylib` and the bench harnesses are built on request
-(ADR [0009](../ADRs/0009-workspace-shape.md)). `Cargo.lock` is committed.
+A bare `cargo build` builds the rows of §3 marked `yes` – the library
+stack, the meta-crate and the CLI – and nothing else; the clients of the
+solver, the front end, the wasm `cdylib` and the tooling are built on
+request (ADRs [0009](../ADRs/0009-workspace-shape.md),
+[0021](../ADRs/0021-default-members-and-inheritance.md)). `Cargo.lock` is
+committed.
 
 ## 7. Extension points
 

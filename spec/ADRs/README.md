@@ -33,6 +33,7 @@ commit hashes, no counts of what a change deleted or added.
 | [0018](0018-measurement-protocol.md) | Search changes are measured against a matched null at deterministic counters | 2026-11-28 |
 | [0019](0019-test-inputs.md) | Test inputs come through one loader; a missing input fails loudly | 2026-11-28 |
 | [0020](0020-member-builds-alone.md) | Every member builds alone, and the solver as a dependency is `std` + `nlsat` (amends 0009) | 2026-11-29 |
+| [0021](0021-default-members-and-inheritance.md) | A default member is the library stack and its two front doors; every member inherits the workspace's `rust-version` (amends 0009) | 2026-11-29 |
 
 ## Writing a record
 

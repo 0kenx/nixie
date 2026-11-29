@@ -7,8 +7,9 @@
 //!
 //! ## Exactness
 //!
-//! There is no `u64` fast path that drops high limbs (`AGENTS.md` → *Wide
-//! bit-vectors and bignums are exact*): the limb count is sized to `p` once,
+//! There is no `u64` fast path that drops high limbs (`spec/system/foundations.md`
+//! §2.2 rule 2: exactness is not optional where a verdict depends on it): the
+//! limb count is sized to `p` once,
 //! in [`FieldCtx::new`], and every operation runs at that width. A 1-limb
 //! field is handled by the *same* code with `n_limbs == 1`, not by a separate
 //! truncated path.

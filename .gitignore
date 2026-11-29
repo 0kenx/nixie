@@ -69,10 +69,9 @@ perf.data.old
 /target-baseline/
 /target-bench/
 
-# Prebuilt solver binaries cached per commit SHA (see AGENTS.md →
-# "Git: precompile binary cache"); never commit binaries
+# Prebuilt solver binaries and benchmark records cached per commit SHA:
+# per-machine, never committed (agent/memory/guides/precompile-cache.md)
 /precompile
-/precompile/
 
 # Rustc ICE dumps
 rustc-ice-*.txt
@@ -83,7 +82,8 @@ rustc-ice-*.txt
 /result-*
 /outputs/
 
-# AGENTS.md is local-only agent guidance, intentionally untracked
+# A local agent-instructions file is intentionally untracked: the rules it
+# would carry are the tracked pages under spec/
 /AGENTS.md
 
 # The corpus can also be materialized as a symlink in worktrees; the

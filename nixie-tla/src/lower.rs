@@ -2,8 +2,9 @@
 //!
 //! # Shape of the walk
 //!
-//! `AGENTS.md` forbids new unbounded native recursion over user-controlled
-//! input, and a surface tree parsed from a `.tla` file is exactly that. The
+//! `spec/system/term-language.md` §3.4 forbids unbounded native recursion over
+//! user-controlled input, and a surface tree parsed from a `.tla` file is
+//! exactly that. The
 //! walk therefore carries its own stack, with resume state in the frame: a
 //! an `Expand` frame pushes one kernel value, a `Build` frame pops the
 //! children it asked for and pushes the node built from them, and scope frames
@@ -1460,7 +1461,8 @@ fn digits_to_decimal(base: nixie_tla_syntax::NumBase, digits: &str) -> Option<St
         NumBase::Hex => 16,
     };
     // Accumulate in decimal by hand so that a wide literal is exact rather
-    // than truncated through `u64` – `AGENTS.md`: wide values stay exact.
+    // than truncated through `u64` – `spec/system/term-language.md` §3.7:
+    // widths beyond a machine word are exact.
     let mut acc: Vec<u8> = vec![0];
     for c in digits.chars() {
         let d = c.to_digit(radix)? as u8;
@@ -1896,7 +1898,8 @@ fn build_case(arms: &[CaseArm], has_other: bool, kids: &[KeraRef], span: Span) -
     } else {
         // TLA+ leaves `CASE` with no matching arm undefined. Marking it
         // explicitly is the honest lowering: a silent default here would be a
-        // fabricated value, which `AGENTS.md` forbids outright.
+        // fabricated value, which `spec/system/verification.md` §2.4 forbids
+        // outright.
         Kera::Opaque(Name("$CaseNoMatch".to_string()), Vec::new()).rc()
     };
     for i in (0..arms.len()).rev() {

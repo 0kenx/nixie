@@ -5,11 +5,13 @@ documented. Each rule names the decision behind it.
 
 ## 1. Workspace
 
-1. **A bare `cargo build` pays for the solver only.** `default-members` is
-   the solver group of [`architecture.md`](architecture.md) §3; the TLA+
-   front end, the wasm `cdylib` and the bench harnesses are built on
-   request, and the README names the commands (ADR
-   [0009](../ADRs/0009-workspace-shape.md)).
+1. **A bare `cargo build` pays for the library stack, the meta-crate and
+   the CLI.** `default-members` is the set [`architecture.md`](architecture.md)
+   §3 marks as built by default: a client of the solver (`nixie-heap`,
+   `nixie-spacer`, `nixie-ml`), the TLA+ front end, the wasm `cdylib` and
+   the tooling are built on request, and the README names the commands
+   (ADRs [0009](../ADRs/0009-workspace-shape.md),
+   [0021](../ADRs/0021-default-members-and-inheritance.md)).
 2. **One lockfile, committed.** The workspace ships binaries and decides
    from benchmark deltas, so a fresh clone resolves the dependency versions
    the tree was verified against. Every bench crate is a workspace member
@@ -25,7 +27,12 @@ documented. Each rule names the decision behind it.
    info in debug builds.
 5. **Toolchain**: the MSRV is stated in `Cargo.toml` with the evidence for
    the floor (the language features the tree uses) and is lowered only when
-   those uses are removed.
+   those uses are removed. Every member inherits it, with `version` and
+   `edition`, from `[workspace.package]`; `just manifest-gate` fails on a
+   member that writes its own. `.cargo/config.toml` sets rustdoc's
+   warnings-as-errors and nothing else: a linker flag is the crate's that
+   needs it, and `target-cpu` is a local opt-in, never a committed
+   default (ADR [0021](../ADRs/0021-default-members-and-inheritance.md)).
 6. **A new member** is added to a group of the architecture page's
    generator, or `just doc-gate` fails: the page cannot omit a crate.
 7. **Every member builds alone, with the solver as shipped.** A package

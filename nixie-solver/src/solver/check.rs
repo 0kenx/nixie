@@ -1737,8 +1737,9 @@ impl Solver {
         // – measured on QF_UFLIA/wisas/xs_8_13.smt2: identical invocations of
         // the same binary flipped 7×`sat` / 1×`unsat`, and forcing the two
         // arms gave 5×`sat` (budget 0) vs 5×`unsat` (budget ∞).  A skipped
-        // closing round is a potentially-wrong `sat`, which per AGENTS.md is
-        // the one outcome this codebase may never trade for speed.  The
+        // closing round is a potentially-wrong `sat`, which
+        // `spec/system/verification.md` §2.1 makes a bug at n = 1, never a
+        // trade for speed.  The
         // refinement's own cost is bounded deterministically
         // (`MAX_CASE_SPLIT_ROUNDS`, `PER_ROUND_CAP`); an overall unaffordable
         // search is the user's resource limit's business (`timeout_ms` →

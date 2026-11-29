@@ -1615,7 +1615,7 @@ impl MBQIIntegration {
         self.blind_attempted = false;
         self.tables_goal_cache = None;
         self.compound_representations.clear();
-        // Scope consistency (AGENTS.md): the persistent structure was
+        // Scope consistency (`spec/system/solver.md` §4): the persistent structure was
         // derived under the popped assertions – its rows, frozen domains
         // and minted points do not roll back per-atom, so the whole
         // table-search state resets and the next check re-derives it.

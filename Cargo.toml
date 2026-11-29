@@ -28,12 +28,15 @@ members = [
     "bench/obligation",
 ]
 
-# What a bare `cargo build` pays for: the library crates, the meta-crate
-# and the `nixie` binary. Everything else is built on request (`-p`), so a
-# plain build compiles neither the wasm cdylib (`nixie-wasm`, whose host
-# artifact is a shared library nobody loads: `just wasm`), nor the TLA+
-# front end (`nixie-tla-*`, a separate product: `cargo build -p nixie-tla`),
-# nor the benchmark and competition binaries (issue #67).
+# What a bare `cargo build` pays for: the library stack, the meta-crate and
+# the `nixie` binary. Everything else is built on request (`-p`), so a plain
+# build compiles neither the clients of the solver (`nixie-heap`,
+# `nixie-spacer`, `nixie-ml`: a product reaches each one, and `nixie-ml` is
+# reached by the CLI's off-by-default `ml` feature alone), nor the wasm
+# cdylib (`nixie-wasm`, whose host artifact is a shared library nobody
+# loads: `just wasm`), nor the TLA+ front end (`nixie-tla-*`, a separate
+# product: `cargo build -p nixie-tla-check`), nor the benchmark and
+# competition binaries (ADR 0021).
 default-members = [
     "nixie",
     "nixie-core",
@@ -44,10 +47,7 @@ default-members = [
     "nixie-theories",
     "nixie-solver",
     "nixie-opt",
-    "nixie-spacer",
     "nixie-proof",
-    "nixie-heap",
-    "nixie-ml",
     "nixie-cli",
 ]
 

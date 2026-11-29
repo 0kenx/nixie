@@ -6,8 +6,8 @@
 //! deterministically** instead of being sampled at random. The sequence is
 //! complete (an equal-degree product splits for at most `d` of the `p`
 //! possible shifts, so a non-splitting shift is rare and never repeats
-//! forever), and determinism is a hard requirement here (`AGENTS.md` →
-//! reproducibility for parity runs and differential fuzzing).
+//! forever), and determinism is a hard requirement here (`spec/system/foundations.md`
+//! §2.2 rule 4: reproducibility for parity runs and differential fuzzing).
 //!
 //! `p = 2` needs its own splitting map (the half-field trick
 //! `x^{(p-1)/2} - 1` degenerates), implemented by the trace map
@@ -30,7 +30,8 @@ pub enum RootError {
 }
 
 /// A step budget for root finding: counts field multiplications. Never a
-/// clock (`AGENTS.md` → tick counters only).
+/// clock (`spec/system/measurement.md` §1: a deterministic work counter,
+/// never wall-clock time).
 #[derive(Debug, Clone)]
 pub struct RootBudget {
     remaining: u64,

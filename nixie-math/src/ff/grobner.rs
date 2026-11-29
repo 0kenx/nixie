@@ -11,7 +11,7 @@
 //! The step counter counts S-pairs processed and reduction steps
 //! performed. Exceeding the budget surfaces as [`GrobnerError::Budget`] –
 //! never a silently wrong basis, and never a seconds-based cutoff
-//! (determinism requirement, `AGENTS.md`).
+//! (determinism requirement, `spec/system/foundations.md` §2.2 rule 4).
 //!
 //! ## Determinism
 //!
@@ -550,8 +550,8 @@ fn lm_cache_mp(basis: &[MPoly]) -> Vec<Monomial> {
 pub const DEGREVLEX: MonomialOrder = MonomialOrder::GRevLex;
 
 /// Why a basis computation stopped without a definitive answer. This must
-/// be carried in the return type, not inferred (`AGENTS.md` → *No
-/// fabrication*): a budget-cut basis is not a basis.
+/// be carried in the return type, not inferred (`spec/system/verification.md`
+/// §2.4, exhaustion never fabricates): a budget-cut basis is not a basis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum GrobnerError {
     /// The S-pair/reduction budget ran out.

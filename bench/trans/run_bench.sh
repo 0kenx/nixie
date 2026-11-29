@@ -5,9 +5,10 @@
 #   - `unknown` never counts as a match or as a decision;
 #   - a z3 PARSE ERROR (z3 4.16.0 has no exp/log/sqrt on Reals) is recorded
 #     as `z3-error`, not as a verdict;
-#   - wall time is informational only (per AGENTS.md, wall-clock is never
-#     a policy input inside the solver; here it is the reported metric of
-#     a finished run, over a deterministic corpus, one process per file).
+#   - wall time is informational only (per `spec/system/measurement.md` §1,
+#     wall-clock is never a policy input inside the solver; here it is the
+#     reported metric of a finished run, over a deterministic corpus, one
+#     process per file).
 #
 # Usage:
 #   ./run_bench.sh [nixie-binary]     (default: ../../precompile/<BASELINE>/nixie

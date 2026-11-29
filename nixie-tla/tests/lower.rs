@@ -145,7 +145,7 @@ fn literals_and_names() {
 #[test]
 fn based_numerals_are_exact() {
     // A 96-bit literal: truncating through `u64` would lose it, and
-    // `AGENTS.md` is explicit that wide values stay exact.
+    // `spec/system/term-language.md` §3.7 is explicit that wide values stay exact.
     let src = module("A == \\hFFFFFFFFFFFFFFFFFFFFFFFF");
     assert_eq!(
         show(&lower(&src, "A")),
@@ -205,7 +205,8 @@ fn case_becomes_nested_ite() {
 #[test]
 fn case_without_other_is_marked_not_defaulted() {
     // TLA+ leaves a `CASE` with no matching arm undefined. Inventing a value
-    // here would be exactly the fabrication AGENTS.md forbids.
+    // here would be exactly the fabrication `spec/system/verification.md` §2.4
+    // forbids.
     let k = lower(&module("A == CASE x = 1 -> 10"), "A");
     assert!(show(&k).contains("$CaseNoMatch"), "got {}", show(&k));
 }

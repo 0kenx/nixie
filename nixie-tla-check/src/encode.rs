@@ -13,8 +13,8 @@
 //!
 //! Until then every unencodable construct is **declined by name**. An encoder
 //! that silently approximated would be the worst possible place for it: a
-//! wrong answer from a model checker is exactly the catastrophe `AGENTS.md`
-//! opens with.
+//! wrong answer from a model checker is exactly the outcome
+//! `spec/system/overview.md` §3.7 calls a defect at any sample size.
 //!
 //! # Why the division operators line up
 //!
@@ -3676,7 +3676,8 @@ fn scalar(t: TermId) -> Result<Rc<Value>> {
 // on the order is a fold with no value. `ApaFoldSet` is Apalache's operator
 // and Apalache documents the same assumption ("the operator should be AC")
 // without enforcing it; Nixie enforces it, because a silent order-dependent
-// answer is exactly the class of wrong answer `AGENTS.md` opens with.
+// answer is exactly the class of wrong answer `spec/system/overview.md` §3.7
+// calls a defect at any sample size.
 //
 // The classes below are **syntactic and conservative**: every one carries a
 // one-line argument for why the n-fold composition of that shape commutes,

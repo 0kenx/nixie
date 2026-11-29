@@ -91,7 +91,8 @@ pub enum Value {
     ///
     /// Exact (`BigInt`), because the ZK moduli are 254 bits wide – a
     /// fixed-width payload would truncate the very values the theory exists
-    /// to decide (`AGENTS.md` → *Wide bit-vectors and bignums are exact*).
+    /// to decide (`spec/system/term-language.md` §3.7: widths beyond a
+    /// machine word are exact).
     FiniteField {
         /// The element's residue in `[0, p)`.
         value: num_bigint::BigInt,

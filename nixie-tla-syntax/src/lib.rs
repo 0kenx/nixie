@@ -57,8 +57,8 @@
 //! Milestone 1 targets the fragment Apalache accepts. Constructs that are real
 //! TLA+ but outside that fragment – `RECURSIVE`, structured `<n>` proofs –
 //! are **rejected with a named diagnostic**, never silently accepted or
-//! given a default. That is the `AGENTS.md` no-silent-fallthrough rule applied
-//! to the front end.
+//! given a default. That is the no-silent-drop rule of
+//! `spec/system/smtlib.md` §1.2 applied to the front end.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]

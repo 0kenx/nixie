@@ -542,7 +542,8 @@ impl TransBuild {
     }
 
     /// Tseitin-encode `term` under polarity `pos`.  Explicit stack, no
-    /// native recursion over user DAGs (AGENTS.md); `pending` carries
+    /// native recursion over user DAGs (`spec/system/term-language.md` §3.4);
+    /// `pending` carries
     /// child results to the combine frames in argument order.
     #[allow(
         clippy::too_many_lines,

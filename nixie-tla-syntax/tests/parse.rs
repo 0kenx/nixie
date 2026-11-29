@@ -682,7 +682,8 @@ fn unknown_backslash_word_is_rejected() {
 
 #[test]
 fn deep_nesting_yields_a_diagnostic_not_a_stack_overflow() {
-    // AGENTS.md: deep user-controlled input must not overflow the stack.
+    // `spec/system/term-language.md` §3.4: deep user-controlled input must not
+    // overflow the stack.
     let depth = 5_000;
     let src = format!("{}x{}", "(".repeat(depth), ")".repeat(depth));
     let err = parse_expr_str(&src).map(|_| ()).unwrap_err();

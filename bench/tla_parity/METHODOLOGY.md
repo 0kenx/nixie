@@ -61,7 +61,7 @@ bench/tla_parity/run_parity.sh /path/to/specs   # or your own
 TLA2TOOLS_JAR=/path/to/tla2tools.jar bench/tla_parity/run_parity.sh
 ```
 
-Corpora are the read-only sibling checkouts from `AGENTS.md`:
+Corpora are read-only sibling checkouts (`spec/system/verification.md` §5):
 
 ```
 ../temp/tlaplus-examples    github.com/tlaplus/Examples

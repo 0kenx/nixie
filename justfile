@@ -60,6 +60,7 @@ lint:
     just clock-gate
     just env-gate
     just doc-gate
+    just manifest-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -147,6 +148,7 @@ verify:
     just clock-gate
     just env-gate
     just doc-gate
+    just manifest-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -219,6 +221,25 @@ env-gate:
         exit 1
     fi
     python3 scripts/gen_environment_doc.py --check
+
+# Every member inherits `rust-version`, `version` and `edition` from
+# `[workspace.package]` (spec/system/engineering.md §1.5): cargo checks the
+# MSRV against the toolchain and publishes it per package, so a floor stated
+# on a quarter of the crates is a flag, not a floor – the let-chain floor the
+# root manifest gives the evidence for is enforced where it matters, on every
+# crate. A version or an edition written by hand in a member is the same
+# drift one bump later.
+manifest-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    for manifest in $(cargo metadata --format-version 1 --no-deps \
+        | python3 -c 'import json, sys; print(" ".join(p["manifest_path"] for p in json.load(sys.stdin)["packages"]))'); do
+        for key in rust-version version edition; do
+            grep -q "^$key.workspace = true$" "$manifest" \
+                || { echo "error: $manifest does not inherit $key from [workspace.package] (spec/system/engineering.md §1.5)" >&2; exit 1; }
+        done
+    done
+    echo "manifest-gate: every member inherits rust-version, version and edition from [workspace.package]"
 
 # `spec/system/architecture.md`'s crate section (count, roles, dependency edges,
 # default build) is generated from `cargo metadata` (issue #68): the page

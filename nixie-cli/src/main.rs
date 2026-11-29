@@ -1031,7 +1031,8 @@ pub(crate) enum CliPreset {
 
 /// Resolve a `--preset` name against both domains.
 ///
-/// Errors on unknown names – never silently fall through (AGENTS.md):
+/// Errors on unknown names – never silently fall through
+/// (`spec/system/smtlib.md` §1.2):
 /// a typo like `--preset cadicla` must stop the run, not solve with an
 /// unintended default configuration.
 pub(crate) fn parse_preset(name: &str) -> Result<CliPreset, String> {

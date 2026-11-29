@@ -14,7 +14,8 @@
 //!   5×`sat` at budget 0 vs 5×`unsat` at budget ∞ – the clock was the
 //!   sole decider between the wrong and the right answer;
 //! * z3 says `unsat`; a skipped closing round is an uncertifiable `sat`,
-//!   which per AGENTS.md may never be traded for speed.
+//!   which `spec/system/verification.md` §2.1 makes a bug at n = 1, never a
+//!   trade for speed.
 //!
 //! The gate is removed (the refinement's own deterministic caps bound its
 //! cost; an unaffordable search is `timeout_ms`'s business, reported as an

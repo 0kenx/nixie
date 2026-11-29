@@ -441,7 +441,7 @@ impl TermManager {
     /// z3 `bool_rewriter::try_ite_value` – the guard-extraction core –
     /// as an explicit worklist (z3 re-enters its rewriter via
     /// `BR_REWRITE2`; the worklist is the re-entry, without native
-    /// recursion over the chain – the AGENTS.md stack rule).
+    /// recursion over the chain – `spec/system/term-language.md` §3.4).
     ///
     /// Rules on `(= (ite c t e) v)`, `v` a value, in z3's order:
     /// * `try_ite_eq` re-check (the rewriter re-runs it per rewrite);

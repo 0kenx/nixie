@@ -8,8 +8,9 @@
 //! The first is that a violation with no trace is unactionable – "`Inv` fails
 //! after 2 steps" does not say what the states were.
 //!
-//! The second is that the claim was never checked. `AGENTS.md` is explicit: *a
-//! model you cannot concretely verify yields `Unknown`, never `Sat`*. The path
+//! The second is that the claim was never checked. `spec/system/overview.md`
+//! §3.1 is explicit: *a model that is not checked is not published, and the
+//! answer is `unknown`*. The path
 //! from a TLA+ specification to a verdict runs through lowering, type
 //! inference, an encoding and a solver, and every hop but the last is
 //! cross-checked against an independent implementation. The verdict itself was

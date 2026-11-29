@@ -167,7 +167,7 @@ fn standard_module_operators_resolve() {
 
 #[test]
 fn deep_expressions_do_not_overflow_the_stack() {
-    // The walk carries its own stack, per AGENTS.md. Build a deep tree via the
+    // The walk carries its own stack (`spec/system/term-language.md` §3.4). Build a deep tree via the
     // parser's own limit and check the level walk survives it.
     let depth = 300;
     let src = format!(

@@ -15,9 +15,10 @@ cargo nextest run --workspace --all-features   # the test suite
 just verify                                   # build, clippy, fmt, docs, the gates, no_std and wasm checks
 ```
 
-Rust 1.88 or later, edition 2024. A bare `cargo build` builds the solver
-group only; the front end, the wasm `cdylib` and the bench harnesses are
-built on request. `Cargo.lock` is committed. There is no CI configuration:
+Rust 1.88 or later, edition 2024. A bare `cargo build` builds the library
+stack, the meta-crate and the `nixie` binary; the solver's client crates,
+the front end, the wasm `cdylib` and the tooling are built on request.
+`Cargo.lock` is committed. There is no CI configuration:
 the merge gate is `just verify` and `just test`, run locally. Some
 soundness pins read two gitignored corpora; [`agent/memory/guides/corpora.md`](agent/memory/guides/corpora.md)
 says how to fetch them and what a fresh clone runs without them.

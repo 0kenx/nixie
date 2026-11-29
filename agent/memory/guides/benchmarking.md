@@ -12,7 +12,7 @@ branching, phase/polarity, restarts, rephasing, clause deletion, inprocessing sc
 stabilization, cache and tier policies, and every learned or auto-tuned variant of these.
 
 It does **not** apply to soundness changes. A wrong answer is a bug at n=1; no statistics
-required. See `AGENTS.md`.
+required. See `spec/system/verification.md` §2.
 
 ---
 
@@ -343,7 +343,7 @@ reused by every later experiment that needs that exact cell.
 ### Layout
 
 Results live in the same per-machine, gitignored tree as the precompiled binaries
-(`AGENTS.md` → *Git: precompile binary cache*):
+([`precompile-cache.md`](precompile-cache.md)):
 
 ```
 precompile/<sha-short>/benchmark/runs/<suite>/<instance>__<inst8>__c<cfghex16>__s<seed>.json
@@ -451,7 +451,7 @@ measure; these rules say how an experiment is allowed to proceed.
    four recent wall-clock-tuned experiments.
 6. **Complete fallback or no merge.** Any new mechanism degrades to the trusted path or returns
    `Unknown`; exhaustion never fabricates a consequence, a model, or an answer.
-7. **Negative results land in `agent/memory/studies/`.** Already `AGENTS.md` policy; a cancelled idea with
+7. **Negative results land in `agent/memory/studies/`.** `agent/README.md` rule 4; a cancelled idea with
    a recorded verdict is a finished step.
 
 ---

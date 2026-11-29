@@ -4,8 +4,8 @@
 //! they add *tautologies over fresh variables* or duplicate clauses – but
 //! they stress parsing, simplification, hash-consing and stack discipline:
 //! deep nesting over user-controlled terms is a known bug class for
-//! recursive walkers (see AGENTS.md: "Deep input must not overflow the
-//! stack").
+//! recursive walkers (the iterative-walk rule of `spec/system/term-language.md`
+//! §3.4).
 
 use crate::Rng;
 use std::fmt::Write as _;

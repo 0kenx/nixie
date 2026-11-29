@@ -115,7 +115,7 @@ impl<'a> Lowerer<'a> {
             // a use of it would fail much later with a name error that
             // points at the use, not at the cause. (The previous behaviour
             // – return quietly and let a use fail – is exactly the
-            // silent-fallthrough class AGENTS.md opens with.)
+            // silent-drop class `spec/system/smtlib.md` §1.2 forbids.)
             self.missing_instances
                 .push((instance.module.name.clone(), unit.span));
             return;

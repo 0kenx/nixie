@@ -48,7 +48,8 @@ baseline per-cell distributions and solved-at-cap. Go bar: callback geomean
 >1.05 vs current Nixie; require >5% end-to-end gain or the documented inert
 component-gain/neutral-system corollary. Confirm on fresh seeds. Do not claim
 whole-solver speed or compare callbacks directly with Z3. Record negative
-results; finish all AGENTS.md gates, land main and clean up.
+results; clear the verification bar of `spec/system/verification.md` §1 and
+the landing gate of `spec/system/measurement.md` §2, land on main and clean up.
 
 ## Pre-registered second stage: model replay evaluation reuse
 

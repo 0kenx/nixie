@@ -243,7 +243,8 @@ impl CompletedModel {
     /// merge-forcing `seteq` instances must keep seeing every ground
     /// pair).
     ///
-    /// Explicit-stack walk over the constructor spine (AGENTS.md rule):
+    /// Explicit-stack walk over the constructor spine (`spec/system/term-language.md`
+    /// §3.4):
     /// nesting depth is bounded by the term's argument depth, not the
     /// native call stack.  Entry results are *not* re-entered – the
     /// nesting lives in the arguments, which the stack walks – so the
@@ -2632,8 +2633,8 @@ impl core::error::Error for CompletionError {}
 
 /// Whether `term` has any of `points` in its subterm closure
 /// (including itself): the "touches" test the merge's pollution channels
-/// and repair rules key on.  Explicit subterm walk (AGENTS.md rule: no
-/// unbounded native recursion over user-controlled DAGs).
+/// and repair rules key on.  Explicit subterm walk (`spec/system/term-language.md`
+/// §3.4: no unbounded native recursion over user-controlled DAGs).
 fn term_touches(term: TermId, points: &FxHashSet<TermId>, manager: &TermManager) -> bool {
     if points.is_empty() {
         return false;

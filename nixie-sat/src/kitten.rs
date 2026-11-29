@@ -48,7 +48,7 @@
 //!   extracted core (see [`Kitten::compute_clausal_core`]) sound to reuse.
 //! * All walks (analysis, failed-assumption analysis, core computation)
 //!   are iterative; no unbounded native recursion over user-controlled
-//!   structure (see AGENTS.md).
+//!   structure (`spec/system/term-language.md` §3.4).
 //! * Klause-arena overflow (`>= 2³²` words, where kissat aborts the
 //!   process) latches [`Kitten::solve`] to `Unknown` forever: original
 //!   klauses are refused (a *weaker* environment – sound), learned

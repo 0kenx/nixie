@@ -80,8 +80,9 @@ pub enum ErrorKind {
 
     /// Nesting deeper than the configured limit.
     ///
-    /// Returned rather than overflowing the stack. `AGENTS.md` forbids
-    /// unbounded native recursion over user-controlled input; a hand-written
+    /// Returned rather than overflowing the stack. `spec/system/tla.md` §2.3
+    /// holds the front end to the iterative-walk rule of
+    /// `spec/system/term-language.md` §3.4 over user-controlled input; a hand-written
     /// recursive-descent parser is recursion over user-controlled input, so
     /// the depth is bounded explicitly and the limit is a diagnostic.
     #[error("expression nests deeper than the limit of {limit}")]
@@ -92,8 +93,9 @@ pub enum ErrorKind {
 
     /// A construct that is real TLA+ but outside the milestone-1 fragment.
     ///
-    /// Never silently ignored. `AGENTS.md`: unhandled input raises an error,
-    /// it does not get a default.
+    /// Never silently ignored. `spec/system/smtlib.md` §1.2 and
+    /// `spec/system/tla.md` §3.1: unhandled input raises an error, it does not
+    /// get a default.
     #[error("{construct} is not supported: {note}")]
     Unsupported {
         /// The construct that was found.

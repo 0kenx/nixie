@@ -168,7 +168,7 @@ one. So the operator table is closed and can be a static table in the lexer.
 - **Level checking.** Four levels – constant, state, action, temporal. Primes only at action
   level; `ENABLED`, `UNCHANGED`, `[A]_v`, `<<A>>_v`, `WF_v`/`SF_v` have their own rules. This
   is not optional polish: the symbolic-transition analysis in §2 needs levels, and mislevelled
-  input must be **rejected**, never silently accepted (`AGENTS.md`: no silent fallthrough).
+  input must be **rejected**, never silently accepted (`spec/system/smtlib.md` §1.2).
 - **Higher-order operator parameters.** `Op(f(_), x)` and `LAMBDA`. Apalache supports these
   only where they can be inlined; parity means matching that restriction, and *saying so* when
   it is violated.
@@ -314,7 +314,8 @@ frame can be replicated to every other step by renaming. Sound, cheap, and impos
 externally because the renaming is invisible there.
 
 Transfer: clause sharing under symmetry (BreakID) crossed with IC3's frame-to-frame clause
-pushing. This is a **heuristic** change, so `AGENTS.md` applies in full – it ships with a
+pushing. This is a **heuristic** change, so the landing gate of `spec/system/measurement.md`
+§2 applies in full – it ships with a
 matched null (replicate randomly chosen clauses at the same rate and size distribution),
 ≥10 seeds, tick counters not wall clock, and the reported number is treatment / matched-null.
 
@@ -368,7 +369,7 @@ natural market.
 
 ### O9. Determinism end to end
 
-`AGENTS.md` forbids wall-clock as a policy input; Apalache drives Z3 on wall-clock timeouts,
+`spec/system/measurement.md` §1 forbids wall-clock as a policy input; Apalache drives Z3 on wall-clock timeouts,
 so its results are not reproducible under load. In-process, the model-checking search – which
 transition to expand, when to abandon a step – runs on Nixie's tick counters, as `kitten`
 already demonstrates for sub-solving. Whole-pipeline determinism is worth a great deal for a
@@ -419,7 +420,8 @@ milestone 1 rejects them, so the parser never has to be revisited for this.
 
 ## 5. Verification bar
 
-A wrong `sat`/`unsat` is catastrophic here for exactly the reasons `AGENTS.md` gives, and a
+A wrong `sat`/`unsat` is catastrophic here for exactly the reasons `spec/system/overview.md`
+§3.7 gives, and a
 model checker multiplies the blast radius. Three oracles, all cheap:
 
 1. **Parser differential** – every file in the Apalache test suite and the public TLA+ examples

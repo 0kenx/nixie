@@ -73,7 +73,8 @@ fn set_operators_still_may_not_be_mixed_unparenthesised() {
 
 /// Acceptance over the external TLA+ corpora, when they are checked out.
 ///
-/// `AGENTS.md` keeps reference material in sibling directories, read-only:
+/// The external corpora are read-only sibling checkouts
+/// (`agent/memory/guides/corpora.md`; `spec/system/verification.md` §5):
 ///
 /// ```text
 /// ../temp/tlaplus-examples   github.com/tlaplus/Examples

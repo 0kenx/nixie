@@ -62,7 +62,8 @@
 //!   non-compound elements are never merged (the `seteq` merge-forcing
 //!   instances must keep seeing every ground pair).
 //! * **Explicit stacks everywhere.**  `semantic_value_of` walks the
-//!   constructor-spine with a heap frame machine (the AGENTS.md rule);
+//!   constructor-spine with a heap frame machine (`spec/system/term-language.md`
+//!   §3.4);
 //!   the row/target evaluation reuses `CompletionEval`, itself a frame
 //!   machine.
 //!
@@ -1088,7 +1089,7 @@ fn compute_one(
             // deeper).  Constants anchor it.
             //
             // **Matched null** (`NIXIE_CT_NULL=<seed>`, the constructor-
-            // tables unit's AGENTS.md formality): the same machinery –
+            // tables unit's landing gate, `spec/system/measurement.md` §2): the same machinery –
             // tuple walk, row computation, miss recording, mint, caps,
             // entry counts – with the *semantic content* removed: when
             // the treatment's row match finds a candidate, the null

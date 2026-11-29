@@ -18,8 +18,9 @@
 //!
 //! # Recursion depth
 //!
-//! `AGENTS.md` forbids unbounded native recursion over user-controlled input.
-//! A recursive-descent parser *is* recursion over user-controlled input, so
+//! `spec/system/term-language.md` §3.4 forbids unbounded native recursion over
+//! user-controlled input. A recursive-descent parser *is* recursion over
+//! user-controlled input, so
 //! depth is counted and [`ErrorKind::RecursionLimit`] is returned before the
 //! native stack can overflow. Deep input yields a diagnostic, never a crash.
 
@@ -2338,8 +2339,8 @@ enum BracketShape {
 ///
 /// The lexer always emits a trailing [`TokenKind::Eof`], so this is dead for
 /// every stream this crate produces; it exists so that the "no `unwrap`"
-/// rule is satisfied without an `expect("unreachable")`, which `AGENTS.md`
-/// explicitly calls out as the wrong shape.
+/// rule of `spec/system/engineering.md` §3.3 is satisfied without an
+/// `expect("unreachable")`, the shape that rule calls wrong.
 static EOF_TOKEN_SENTINEL: Token = Token {
     kind: TokenKind::Eof,
     text: String::new(),

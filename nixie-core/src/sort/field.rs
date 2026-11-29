@@ -171,8 +171,8 @@ const MR_LARGE_EXTRA_BASES: [u64; 58] = [
 ///
 /// Returns [`Primality`] and is a pure function of `n`: no randomness, no
 /// clock, so the same modulus always interns to the same verdict – a
-/// reproducibility requirement (`AGENTS.md` → *Determinism*; parity runs and
-/// differential fuzzing break otherwise).
+/// reproducibility requirement (`spec/system/foundations.md` §2.2 rule 4;
+/// parity runs and differential fuzzing break otherwise).
 fn classify_primality(n: &BigUint) -> Primality {
     use num_integer::Integer;
 

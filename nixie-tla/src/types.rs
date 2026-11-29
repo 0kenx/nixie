@@ -41,8 +41,9 @@
 //! An index into a value whose shape is still unknown (`f[1]` where nothing
 //! constrains `f`) is genuinely ambiguous: tuple, sequence and function are
 //! all consistent, and they encode differently. Rather than pick one, the
-//! inferencer **reports it**. `AGENTS.md` is explicit that an unhandled input
-//! must raise an error rather than take a plausible default, and a type that
+//! inferencer **reports it**. `spec/system/tla.md` §3.2 is explicit that an
+//! ill-typed specification is rejected with the two types named rather than
+//! solved under a guessed one, and a type that
 //! was guessed is exactly the kind of plausible default that turns into a
 //! wrong `sat` three layers down.
 //!

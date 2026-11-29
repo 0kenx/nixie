@@ -40,8 +40,9 @@ admission/integration microbenchmarks, not hard packing/UNSAT or a general
 solver speed claim. Z3 model checking runs outside its measured process;
 Nixie's model/certificate checking is included. Keep all certification gates.
 
-Complete release-mode AGENTS.md verification, Z3 parity and the perf landing
-gate before landing. Record negative experiments rather than dropping them.
+Complete the release-mode verification bar (`spec/system/verification.md` §1),
+the Z3 parity suite and the perf landing gate (`spec/system/measurement.md` §2)
+before landing. Record negative experiments rather than dropping them.
 
 ## Second stage, before its edits or measurements
 

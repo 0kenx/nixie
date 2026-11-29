@@ -277,8 +277,9 @@ fn standard_operators_are_polymorphic() {
     assert_eq!(ty_of(&src, "A"), Type::Int);
 }
 
-/// Deep input must not overflow the stack: `AGENTS.md` requires an explicit
-/// heap stack for every walk over user-controlled structure, and a type walk
+/// Deep input must not overflow the stack: `spec/system/term-language.md` §3.4
+/// requires an explicit heap stack for every walk over user-controlled
+/// structure, and a type walk
 /// is one.
 #[test]
 fn deep_nesting_does_not_overflow() {
