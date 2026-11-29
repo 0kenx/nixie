@@ -975,3 +975,132 @@ fn finite_interface_ownership_after_pop() {
         s.statistics
     );
 }
+
+/// A shared sum is walked once per DAG node, not once per leaf path (issue
+/// #78).  `d_i = d_{i-1} + d_{i-1}` has 41 nodes and 2⁴⁰ leaves; the walk
+/// used to append every leaf (11 G instructions at depth 40, and no answer
+/// beyond), and now restarts into its memoized mode and merges like terms as
+/// they arrive: the form is `x` with coefficient 2³⁹.
+#[test]
+fn extract_linear_terms_walks_a_shared_dag_once_per_node() {
+    let solver = Solver::new();
+    let mut manager = TermManager::new();
+    let int_sort = manager.sorts.int_sort;
+    let x = manager.mk_var("x", int_sort);
+    let y = manager.mk_var("y", int_sort);
+    let one = manager.mk_int(1);
+    let base = manager.mk_add([x, y, one]);
+    let mut dag = base;
+    for _ in 0..40 {
+        dag = manager.mk_add([dag, dag]);
+    }
+    fn walk(
+        solver: &Solver,
+        manager: &TermManager,
+        term: TermId,
+    ) -> (
+        Option<()>,
+        bool,
+        SmallVec<[(TermId, Rational64); 4]>,
+        num_rational::BigRational,
+    ) {
+        let mut terms: SmallVec<[(TermId, Rational64); 4]> = SmallVec::new();
+        let mut constant = num_rational::BigRational::zero();
+        let mut overflow = false;
+        let ok = solver.extract_linear_terms(
+            term,
+            Rational64::from_integer(1),
+            &mut terms,
+            &mut constant,
+            manager,
+            &mut overflow,
+        );
+        (ok, overflow, terms, constant)
+    }
+
+    let (ok, overflow, terms, constant) = walk(&solver, &manager, dag);
+    assert_eq!(ok, Some(()));
+    assert!(!overflow, "2^39 is inside `Rational64`");
+    let scale = Rational64::from_integer(1 << 40);
+    let mut expected = vec![(x, scale), (y, scale)];
+    expected.sort_by_key(|&(t, _)| t);
+    let mut got: Vec<(TermId, Rational64)> = terms.into_iter().collect();
+    got.sort_by_key(|&(t, _)| t);
+    assert_eq!(got, expected, "every leaf of the DAG is counted once");
+    assert_eq!(
+        constant,
+        num_rational::BigRational::from_integer(num_bigint::BigInt::from(1i64 << 40))
+    );
+
+    // The memoized walk (a tree far larger than its DAG) and the historical
+    // walk (no sharing) read the same form: `d_7` against the flat sum of
+    // its 128 `x`s, 128 `y`s and 128 ones.  The historical walk appends one
+    // entry per leaf and leaves the combining to its consumer; the memoized
+    // one combines as it goes – so the two are compared combined.
+    let combine = |terms: SmallVec<[(TermId, Rational64); 4]>| {
+        let mut combined: Vec<(TermId, i128)> = Vec::new();
+        for (term, coef) in terms {
+            match combined.iter_mut().find(|(t, _)| *t == term) {
+                Some((_, sum)) => *sum += i128::from(*coef.numer()),
+                None => combined.push((term, i128::from(*coef.numer()))),
+            }
+        }
+        combined
+    };
+    let mut shared = base;
+    for _ in 0..7 {
+        shared = manager.mk_add([shared, shared]);
+    }
+    let flat = manager.mk_add((0..128).flat_map(|_| [x, y, one]));
+    let shared_walk = walk(&solver, &manager, shared);
+    let flat_walk = walk(&solver, &manager, flat);
+    assert_eq!(shared_walk.0, flat_walk.0);
+    assert_eq!(shared_walk.1, flat_walk.1);
+    assert_eq!(shared_walk.3, flat_walk.3);
+    assert_eq!(combine(shared_walk.2), combine(flat_walk.2));
+}
+
+/// Past `i64` width the shared DAG takes the documented give-up: the narrow
+/// walk fails with `overflow` set (the atom is gated to the exact retry),
+/// and the exact walk reads the same DAG in one pass.
+#[test]
+fn extract_linear_terms_shared_dag_past_i64_width_overflows_and_the_exact_walk_reads_it() {
+    let solver = Solver::new();
+    let mut manager = TermManager::new();
+    let int_sort = manager.sorts.int_sort;
+    let x = manager.mk_var("x", int_sort);
+    let mut dag = x;
+    for _ in 0..80 {
+        dag = manager.mk_add([dag, dag]);
+    }
+    let mut terms: SmallVec<[(TermId, Rational64); 4]> = SmallVec::new();
+    let mut constant = num_rational::BigRational::zero();
+    let mut overflow = false;
+    let ok = solver.extract_linear_terms(
+        dag,
+        Rational64::from_integer(1),
+        &mut terms,
+        &mut constant,
+        &manager,
+        &mut overflow,
+    );
+    assert_eq!(ok, None, "2^80 leaves no `Rational64` coefficient");
+    assert!(overflow, "the width failure is reported as one");
+
+    let mut exact: Vec<(TermId, num_rational::BigRational)> = Vec::new();
+    let mut exact_constant = num_rational::BigRational::zero();
+    let ok = solver.extract_linear_terms_exact(
+        dag,
+        num_rational::BigRational::from_integer(num_bigint::BigInt::from(1)),
+        &mut exact,
+        &mut exact_constant,
+        &manager,
+    );
+    assert_eq!(ok, Some(()));
+    assert_eq!(exact.len(), 1, "like terms are merged in the memoized walk");
+    assert_eq!(
+        exact[0].1,
+        num_rational::BigRational::from_integer(num_bigint::BigInt::from(1) << 80)
+    );
+    assert_eq!(exact_constant, num_rational::BigRational::zero());
+}

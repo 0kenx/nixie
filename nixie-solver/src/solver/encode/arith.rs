@@ -394,15 +394,87 @@ impl Solver {
             /// `(= v0 (+ (* 9223372036854775808 v1) 1))` with
             /// `v0 = 0, v1 > 0`).
             wide_const: bool,
+            /// How many wide-constant columns were pushed so far: lets a
+            /// finished sub-walk (the memo below) say whether ITS terms
+            /// hold one, where the flag only says the whole walk does.
+            wide_marks: u32,
+            /// `term → index in terms`, once the terms outgrow the inline
+            /// capacity of the list (a memoized walk's levels only).
+            index: Option<FxHashMap<TermId, usize>>,
         }
         impl Level {
             fn new() -> Self {
                 Level {
                     wide_const: false,
+                    wide_marks: 0,
+                    index: None,
                     terms: SmallVec::new(),
                     constant: BigRational::zero(),
                 }
             }
+
+            /// Add `coef` to `term`'s coefficient, merging it with the
+            /// entry an earlier arrival made – the way the consumer of the
+            /// walk combines like terms, one coefficient at a time from
+            /// left to right.  A memoized walk's levels combine as they go:
+            /// a shared sub-term's form is appended once per path that
+            /// reaches it, and unmerged that grows with the tree (2ⁿ
+            /// entries for `d_n = d_{n-1} + d_{n-1}`) where the combined
+            /// form is one entry.  `None` when the sum leaves `Rational64`.
+            fn add(&mut self, term: TermId, coef: Rational64) -> Option<()> {
+                if let Some(index) = &self.index {
+                    if let Some(&at) = index.get(&term) {
+                        self.terms[at].1 = self.terms[at].1.checked_add(&coef)?;
+                        return Some(());
+                    }
+                } else if let Some(entry) = self.terms.iter_mut().find(|(t, _)| *t == term) {
+                    entry.1 = entry.1.checked_add(&coef)?;
+                    return Some(());
+                }
+                if self.index.is_none() && self.terms.len() >= self.terms.inline_size() {
+                    self.index = Some(
+                        self.terms
+                            .iter()
+                            .enumerate()
+                            .map(|(at, &(t, _))| (t, at))
+                            .collect(),
+                    );
+                }
+                self.terms.push((term, coef));
+                if let Some(index) = &mut self.index {
+                    index.insert(term, self.terms.len() - 1);
+                }
+                Some(())
+            }
+
+            /// Append another level's whole form (a memo hit).
+            fn add_form(&mut self, form: &Level) -> Option<()> {
+                for &(term, coef) in &form.terms {
+                    self.add(term, coef)?;
+                }
+                self.constant += &form.constant;
+                self.wide_marks += form.wide_marks;
+                self.wide_const |= form.wide_const;
+                Some(())
+            }
+        }
+        /// A leaf's coefficient enters the current level: merged in a
+        /// memoized walk, appended as the recursive version did otherwise.
+        fn push(
+            cur: &mut Level,
+            term: TermId,
+            coef: Rational64,
+            merge: bool,
+            overflow: &mut bool,
+        ) -> Option<()> {
+            if merge && cur.add(term, coef).is_none() {
+                *overflow = true;
+                return None;
+            }
+            if !merge {
+                cur.terms.push((term, coef));
+            }
+            Some(())
         }
         /// Resume state for one `Mul` node.  A product is linear iff at most
         /// one factor is non-constant; each factor is evaluated into a fresh
@@ -442,19 +514,96 @@ impl Solver {
             /// Classify the factor that just finished (when `next > 0`) and
             /// either evaluate the next factor or finalize the product.
             Mul(Box<MulFrame>),
+            /// The sub-walk of `term` is complete and `cur` holds its
+            /// linear form (memoized walks, where every compound term
+            /// accumulates into a level of its own).
+            Finish(TermId, Rational64),
         }
 
         let exact = |r: &Rational64| -> BigRational {
             BigRational::new(BigInt::from(*r.numer()), BigInt::from(*r.denom()))
         };
 
+        // A term whose DAG has n nodes and whose tree has 2ⁿ leaves (`d_i =
+        // d_{i-1} + d_{i-1}`, `let` bindings, every generated encoding) is
+        // walked once per leaf path here, 2ⁿ times.  The walk counts its
+        // compound visits against the distinct compound terms it has seen;
+        // a tree far larger than its DAG restarts in a memoized mode: every
+        // compound term accumulates into a level of its own, with like
+        // terms merged as they arrive, and the level is recorded by `(term,
+        // scale)` – the same form a re-walk would append, appended from the
+        // memo at the next visit (issue #78: `d_39` was 11 G instructions,
+        // and 2ⁿ leaf entries in the output list).  Formulas without
+        // sharing never restart: they take the historical walk unchanged
+        // and pay one set insert per compound term.
+        let mut visits: usize = 0;
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
+        let mut memo: Option<FxHashMap<(TermId, Rational64), Level>> = None;
+        // The levels suspended under the compound terms being walked
+        // (memoized mode only).
+        let mut levels: Vec<Level> = Vec::new();
+        const SHARING_VISITS: usize = 64;
+        const SHARING_RATIO: usize = 4;
         let mut cur = Level::new();
         let mut work: Vec<Work> = vec![Work::Visit(term_id, scale)];
 
+        // A compound term `$id` about to be walked at `$sc`.
+        macro_rules! compound {
+            ($id:expr, $sc:expr) => {{
+                visits += 1;
+                if memo.is_some() {
+                    levels.push(core::mem::replace(&mut cur, Level::new()));
+                    work.push(Work::Finish($id, $sc));
+                } else {
+                    seen.insert($id);
+                    if visits > SHARING_VISITS && visits > SHARING_RATIO * seen.len() {
+                        seen = FxHashSet::default();
+                        memo = Some(FxHashMap::default());
+                        work = vec![Work::Visit(term_id, scale)];
+                        cur = Level::new();
+                        continue;
+                    }
+                }
+            }};
+        }
+
         while let Some(item) = work.pop() {
             match item {
+                Work::Finish(id, sc) => {
+                    // Only a completed sub-walk reaches its finish (a
+                    // failure returns from the whole function), so `cur` is
+                    // the term's form.  It is recorded, then appended to
+                    // the level it was walked under – read back from the
+                    // memo, so the form is held once.
+                    let form = core::mem::replace(&mut cur, levels.pop()?);
+                    if let Some(memo) = memo.as_mut() {
+                        memo.insert((id, sc), form);
+                    }
+                    if let Some(form) = memo.as_ref().and_then(|memo| memo.get(&(id, sc)))
+                        && cur.add_form(form).is_none()
+                    {
+                        *overflow = true;
+                        return None;
+                    }
+                }
                 Work::Visit(id, sc) => {
                     let term = manager.get(id)?;
+                    let is_compound = matches!(
+                        term.kind,
+                        TermKind::Add(_)
+                            | TermKind::Sub(_, _)
+                            | TermKind::Neg(_)
+                            | TermKind::Mul(_)
+                    );
+                    if is_compound
+                        && let Some(form) = memo.as_ref().and_then(|memo| memo.get(&(id, sc)))
+                    {
+                        if cur.add_form(form).is_none() {
+                            *overflow = true;
+                            return None;
+                        }
+                        continue;
+                    }
                     match &term.kind {
                         // Integer constant.  The constant pipeline is exact
                         // (`BigRational`), so a sum of individually-fitting
@@ -484,8 +633,9 @@ impl Solver {
                                 // Replacing this arm's old `?` rejection is
                                 // what kept the Verus `uHi 64 = 2^64`
                                 // family answerable only by `unknown`.
-                                cur.terms.push((id, sc));
+                                push(&mut cur, id, sc, memo.is_some(), overflow)?;
                                 cur.wide_const = true;
+                                cur.wide_marks += 1;
                             }
                         },
 
@@ -502,7 +652,7 @@ impl Solver {
 
                         // Variable (or bitvector variable - treat as integer variable)
                         TermKind::Var(_) => {
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some(), overflow)?;
                         }
 
                         // Uninterpreted function application whose sort is numeric -- treat
@@ -530,7 +680,7 @@ impl Solver {
                                 // Non-numeric Apply (e.g. uninterpreted predicate) -- not linear.
                                 return None;
                             }
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some(), overflow)?;
                         }
 
                         // Array select with numeric sort: treat `(select a i) : Int/Real` as
@@ -545,7 +695,7 @@ impl Solver {
                                 // Select of non-numeric sort (e.g. Bool array) -- not linear.
                                 return None;
                             }
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some(), overflow)?;
                         }
 
                         // Datatype accessor with numeric sort: `(head l) : Int` is an opaque
@@ -563,7 +713,7 @@ impl Solver {
                                 // Accessor of a non-numeric field -- not a linear atom.
                                 return None;
                             }
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some(), overflow)?;
                         }
 
                         // Addition: fold every operand at the same scale.
@@ -571,6 +721,7 @@ impl Solver {
                         // append to `cur.terms`) left-to-right, exactly like the
                         // recursive descent did.
                         TermKind::Add(args) => {
+                            compound!(id, sc);
                             for &arg in args.iter().rev() {
                                 work.push(Work::Visit(arg, sc));
                             }
@@ -584,6 +735,7 @@ impl Solver {
                                 *overflow = true;
                                 return None;
                             };
+                            compound!(id, sc);
                             work.push(Work::Visit(*rhs, neg_sc));
                             work.push(Work::Visit(*lhs, sc));
                         }
@@ -594,6 +746,7 @@ impl Solver {
                                 *overflow = true;
                                 return None;
                             };
+                            compound!(id, sc);
                             work.push(Work::Visit(*arg, neg_sc));
                         }
 
@@ -602,6 +755,7 @@ impl Solver {
                         // into a fresh one (matching the recursive version's
                         // per-factor `sub_terms`/`sub_constant` buffers).
                         TermKind::Mul(args) => {
+                            compound!(id, sc);
                             work.push(Work::Mul(Box::new(MulFrame {
                                 args: args.iter().copied().collect(),
                                 next: 0,
@@ -624,16 +778,16 @@ impl Solver {
                         // rational division, whose defining identity `x = y * (x / y)` is
                         // nonlinear, so it keeps failing the parse and stays gated.
                         TermKind::Mod(_, _) if term.sort == manager.sorts.int_sort => {
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some(), overflow)?;
                         }
                         TermKind::Div(_, _) if term.sort == manager.sorts.int_sort => {
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some(), overflow)?;
                         }
                         TermKind::Ite(_, _, _)
                             if term.sort == manager.sorts.int_sort
                                 || term.sort == manager.sorts.real_sort =>
                         {
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some(), overflow)?;
                         }
 
                         // Not linear.  The catch-all is the honest reject
@@ -713,7 +867,7 @@ impl Solver {
                                         *overflow = true;
                                         return None;
                                     };
-                                    cur.terms.push((v, scaled));
+                                    push(&mut cur, v, scaled, memo.is_some(), overflow)?;
                                 }
                                 cur.constant += c_exact * &level.constant;
                             }
@@ -760,13 +914,59 @@ impl Solver {
         struct Level {
             terms: Vec<(TermId, BigRational)>,
             constant: BigRational,
+            /// `term → index in terms` (a memoized walk's levels only).
+            index: Option<FxHashMap<TermId, usize>>,
         }
         impl Level {
             fn new() -> Self {
                 Level {
+                    index: None,
                     terms: Vec::new(),
                     constant: BigRational::zero(),
                 }
+            }
+
+            /// Add `coef` to `term`'s coefficient, merging it with an
+            /// earlier entry (as the narrow walk's memoized levels do).
+            fn add(&mut self, term: TermId, coef: BigRational) {
+                if self.index.is_none() {
+                    self.index = Some(
+                        self.terms
+                            .iter()
+                            .enumerate()
+                            .map(|(at, &(t, _))| (t, at))
+                            .collect(),
+                    );
+                }
+                let at = self
+                    .index
+                    .as_ref()
+                    .and_then(|index| index.get(&term))
+                    .copied();
+                if let Some(at) = at {
+                    self.terms[at].1 += coef;
+                    return;
+                }
+                self.terms.push((term, coef));
+                if let Some(index) = self.index.as_mut() {
+                    index.insert(term, self.terms.len() - 1);
+                }
+            }
+
+            fn add_form(&mut self, form: &Level) {
+                for &(term, ref coef) in &form.terms {
+                    self.add(term, coef.clone());
+                }
+                self.constant += &form.constant;
+            }
+        }
+        /// A leaf's coefficient enters the current level: merged in a
+        /// memoized walk, appended as the historical walk does otherwise.
+        fn push(cur: &mut Level, term: TermId, coef: BigRational, merge: bool) {
+            if merge {
+                cur.add(term, coef);
+            } else {
+                cur.terms.push((term, coef));
             }
         }
         struct MulFrame {
@@ -780,15 +980,90 @@ impl Solver {
         enum Work {
             Visit(TermId, BigRational),
             Mul(Box<MulFrame>),
+            /// The sub-walk of `term` is complete and `cur` holds its form
+            /// (memoized walks; see the narrow walk's `Finish`).
+            Finish(TermId, BigRational),
         }
 
+        // The same sharing memo as the narrow walk (issue #78): a tree far
+        // larger than its DAG restarts with every compound term accumulating
+        // into a level of its own, merged and recorded by `(term, scale)`.
+        let mut visits: usize = 0;
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
+        // By term, then by scale: a borrowed scale cannot key a map entry
+        // that owns one, and a term is shared under few distinct scales.
+        let mut memo: Option<FxHashMap<TermId, Vec<(BigRational, Level)>>> = None;
+        let mut levels: Vec<Level> = Vec::new();
+        const SHARING_VISITS: usize = 64;
+        const SHARING_RATIO: usize = 4;
+        let root_scale = scale.clone();
         let mut cur = Level::new();
         let mut work: Vec<Work> = vec![Work::Visit(term_id, scale)];
 
+        macro_rules! compound {
+            ($id:expr, $sc:expr) => {{
+                visits += 1;
+                if memo.is_some() {
+                    levels.push(core::mem::replace(&mut cur, Level::new()));
+                    work.push(Work::Finish($id, $sc.clone()));
+                } else {
+                    seen.insert($id);
+                    if visits > SHARING_VISITS && visits > SHARING_RATIO * seen.len() {
+                        seen = FxHashSet::default();
+                        memo = Some(FxHashMap::default());
+                        work = vec![Work::Visit(term_id, root_scale.clone())];
+                        cur = Level::new();
+                        continue;
+                    }
+                }
+            }};
+        }
+
         while let Some(item) = work.pop() {
             match item {
+                Work::Finish(id, sc) => {
+                    let form = core::mem::replace(&mut cur, levels.pop()?);
+                    let at = memo.as_mut().map(|memo| {
+                        let forms = memo.entry(id).or_default();
+                        match forms.iter().position(|(scale, _)| *scale == sc) {
+                            Some(at) => {
+                                forms[at].1 = form;
+                                at
+                            }
+                            None => {
+                                forms.push((sc, form));
+                                forms.len() - 1
+                            }
+                        }
+                    });
+                    let recorded = at.and_then(|at| {
+                        memo.as_ref()
+                            .and_then(|memo| memo.get(&id))
+                            .map(|forms| &forms[at].1)
+                    });
+                    if let Some(form) = recorded {
+                        cur.add_form(form);
+                    }
+                }
                 Work::Visit(id, sc) => {
                     let term = manager.get(id)?;
+                    let is_compound = matches!(
+                        term.kind,
+                        TermKind::Add(_)
+                            | TermKind::Sub(_, _)
+                            | TermKind::Neg(_)
+                            | TermKind::Mul(_)
+                    );
+                    let recorded = memo
+                        .as_ref()
+                        .filter(|_| is_compound)
+                        .and_then(|memo| memo.get(&id))
+                        .and_then(|forms| forms.iter().find(|(at, _)| *at == sc))
+                        .map(|(_, form)| form);
+                    if let Some(form) = recorded {
+                        cur.add_form(form);
+                        continue;
+                    }
                     match &term.kind {
                         TermKind::IntConst(n) => {
                             cur.constant += &sc * BigRational::from(n.clone());
@@ -800,7 +1075,7 @@ impl Solver {
                             cur.constant += &sc * BigRational::from(value.clone());
                         }
                         TermKind::Var(_) => {
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some());
                         }
                         TermKind::Apply { .. }
                         | TermKind::Select(_, _)
@@ -811,35 +1086,39 @@ impl Solver {
                             if !is_numeric {
                                 return None;
                             }
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some());
                         }
                         TermKind::Mod(_, _) if term.sort == manager.sorts.int_sort => {
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some());
                         }
                         TermKind::Div(_, _) if term.sort == manager.sorts.int_sort => {
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some());
                         }
                         TermKind::Ite(_, _, _)
                             if term.sort == manager.sorts.int_sort
                                 || term.sort == manager.sorts.real_sort =>
                         {
-                            cur.terms.push((id, sc));
+                            push(&mut cur, id, sc, memo.is_some());
                         }
                         TermKind::Add(args) => {
+                            compound!(id, sc);
                             for &arg in args.iter().rev() {
                                 work.push(Work::Visit(arg, sc.clone()));
                             }
                         }
                         TermKind::Sub(lhs, rhs) => {
                             let neg_sc = -&sc;
+                            compound!(id, sc);
                             work.push(Work::Visit(*rhs, neg_sc));
                             work.push(Work::Visit(*lhs, sc));
                         }
                         TermKind::Neg(inner) => {
                             let neg_sc = -&sc;
+                            compound!(id, sc);
                             work.push(Work::Visit(*inner, neg_sc));
                         }
                         TermKind::Mul(args) => {
+                            compound!(id, sc);
                             work.push(Work::Mul(Box::new(MulFrame {
                                 args: args.iter().copied().collect(),
                                 next: 0,
@@ -882,7 +1161,7 @@ impl Solver {
                             }
                             Some(level) => {
                                 for (v, coef) in level.terms {
-                                    cur.terms.push((v, &c_exact * &coef));
+                                    push(&mut cur, v, &c_exact * &coef, memo.is_some());
                                 }
                                 cur.constant += c_exact * &level.constant;
                             }

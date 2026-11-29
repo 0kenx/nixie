@@ -183,6 +183,20 @@ impl LinearForm {
             ..Default::default()
         }
     }
+
+    /// Add another form's contributions to this one, coefficient by
+    /// coefficient – what the collector's stack would have folded in one
+    /// leaf at a time.  The same sums unless one saturates.
+    fn merge(&mut self, other: &LinearForm) {
+        for (&var, &coef) in &other.vars {
+            let at = self.vars.entry(var).or_insert(0);
+            *at = at.saturating_add(coef);
+        }
+        self.const_term = self.const_term.saturating_add(other.const_term);
+        self.overflow_const |= other.overflow_const;
+        self.saw_ite |= other.saw_ite;
+        self.linear &= other.linear;
+    }
 }
 
 impl StaticFeatures {
@@ -769,12 +783,80 @@ impl LinearFormCollector {
     /// variable, and marks `ite`, `div`, `mod`, and products of two or more
     /// variables as breaking difference logic.
     fn run(manager: &TermManager, seeds: &[(TermId, i64)]) -> LinearForm {
+        // A shared sum is one DAG node with many leaf paths (`d_i = d_{i-1}
+        // + d_{i-1}`: n nodes, 2ⁿ leaves), and the stack below walked every
+        // path.  The walk counts its compound visits against the distinct
+        // compound terms it has seen; a tree far larger than its DAG restarts
+        // in a memoized mode where every compound term collects into a form
+        // of its own, merged into the term it was collected under and
+        // recorded by `(term, multiplier)` – the same coefficients, unless a
+        // sum saturates (issue #78, the other half of the walk).
+        enum Work {
+            Enter(TermId, i64),
+            /// The form of `(term, multiplier)` is complete in `lf`.
+            Exit(TermId, i64),
+        }
         let mut lf = LinearForm::new();
-        let mut stack: Vec<(TermId, i64)> = seeds.iter().map(|&(t, m)| (t, m)).collect();
-        while let Some((t, mult)) = stack.pop() {
+        let mut stack: Vec<Work> = seeds.iter().map(|&(t, m)| Work::Enter(t, m)).collect();
+        let mut visits: usize = 0;
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
+        let mut memo: Option<FxHashMap<(TermId, i64), LinearForm>> = None;
+        // The forms of the compound terms being collected (memoized mode).
+        let mut suspended: Vec<LinearForm> = Vec::new();
+        const SHARING_VISITS: usize = 64;
+        const SHARING_RATIO: usize = 4;
+
+        while let Some(item) = stack.pop() {
+            let (t, mult) = match item {
+                Work::Exit(t, mult) => {
+                    let form = core::mem::replace(
+                        &mut lf,
+                        match suspended.pop() {
+                            Some(parent) => parent,
+                            None => LinearForm::new(),
+                        },
+                    );
+                    if let Some(memo) = memo.as_mut() {
+                        memo.insert((t, mult), form);
+                    }
+                    if let Some(form) = memo.as_ref().and_then(|memo| memo.get(&(t, mult))) {
+                        lf.merge(form);
+                    }
+                    continue;
+                }
+                Work::Enter(t, mult) => (t, mult),
+            };
             let Some(td) = manager.get(t) else {
                 continue;
             };
+            let is_compound = matches!(
+                td.kind,
+                TermKind::Neg(_) | TermKind::Add(_) | TermKind::Sub(_, _) | TermKind::Mul(_)
+            );
+            if is_compound && let Some(form) = memo.as_ref().and_then(|memo| memo.get(&(t, mult))) {
+                lf.merge(form);
+                continue;
+            }
+            // A compound term about to be collected: counted, and in a
+            // memoized walk given a form of its own.
+            macro_rules! compound {
+                () => {{
+                    if memo.is_some() {
+                        suspended.push(core::mem::replace(&mut lf, LinearForm::new()));
+                        stack.push(Work::Exit(t, mult));
+                    } else {
+                        visits += 1;
+                        seen.insert(t);
+                        if visits > SHARING_VISITS && visits > SHARING_RATIO * seen.len() {
+                            seen = FxHashSet::default();
+                            memo = Some(FxHashMap::default());
+                            lf = LinearForm::new();
+                            stack = seeds.iter().map(|&(t, m)| Work::Enter(t, m)).collect();
+                            continue;
+                        }
+                    }
+                }};
+            }
             match &td.kind {
                 TermKind::IntConst(n) => match n.to_i64() {
                     Some(v) => lf.const_term = lf.const_term.saturating_add(v.saturating_mul(mult)),
@@ -791,17 +873,23 @@ impl LinearFormCollector {
                         lf.overflow_const = true;
                     }
                 }
-                TermKind::Neg(a) => stack.push((*a, mult.saturating_neg())),
+                TermKind::Neg(a) => {
+                    compound!();
+                    stack.push(Work::Enter(*a, mult.saturating_neg()));
+                }
                 TermKind::Add(args) => {
+                    compound!();
                     for a in args.iter().rev() {
-                        stack.push((*a, mult));
+                        stack.push(Work::Enter(*a, mult));
                     }
                 }
                 TermKind::Sub(a, b) => {
-                    stack.push((*b, mult.saturating_neg()));
-                    stack.push((*a, mult));
+                    compound!();
+                    stack.push(Work::Enter(*b, mult.saturating_neg()));
+                    stack.push(Work::Enter(*a, mult));
                 }
                 TermKind::Mul(args) => {
+                    compound!();
                     let mut const_prod: i64 = 1;
                     let mut var_factor: Option<TermId> = None;
                     let mut var_count = 0u32;
@@ -835,7 +923,7 @@ impl LinearFormCollector {
                             lf.overflow_const = true;
                         }
                         match var_factor {
-                            Some(v) => stack.push((v, combined)),
+                            Some(v) => stack.push(Work::Enter(v, combined)),
                             None => lf.const_term = lf.const_term.saturating_add(combined),
                         }
                     }
