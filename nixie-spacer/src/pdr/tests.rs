@@ -388,3 +388,63 @@ fn an_unchanged_argument_still_reaches_a_real_counterexample() {
     let mut spacer = Spacer::new(&mut terms, &system);
     assert!(matches!(spacer.solve(), Ok(SpacerResult::Unsafe)));
 }
+
+// ======== a query or init rule with a variable of its own ========
+
+/// `Inv(x) ∧ x' = x + 1 ∧ x' > 3 → false` over `x = 0 → Inv(x)`, `Inv(x)
+/// ∧ x' = x + 1 → Inv(x')`: the bad step exists (from `x = 3`), and the
+/// engine answered `Safe`, learning `¬(x' = x + 1 ∧ x' > 3)` with `x'`
+/// free – an existential of the rule read as one constant shared by every
+/// lemma. A rule whose constraint becomes a state fact may carry no
+/// variable of its own; one that does is outside the fragment, and the
+/// answer is `Unknown`, never a verdict.
+#[test]
+fn a_query_with_a_variable_of_its_own_is_outside_the_fragment() {
+    let mut terms = TermManager::new();
+    let is = terms.sorts.int_sort;
+    let (x, x1) = (terms.mk_var("x", is), terms.mk_var("x1", is));
+    let zero = terms.mk_int(0);
+    let one = terms.mk_int(1);
+    let three = terms.mk_int(3);
+    let mut system = ChcSystem::new();
+    let inv = system.declare_predicate("Inv", [is]);
+    let v = [("x".to_string(), is)];
+    let v2 = [("x".to_string(), is), ("x1".to_string(), is)];
+    system.add_init_rule(v.clone(), terms.mk_eq(x, zero), inv, [x]);
+    let inc = terms.mk_add([x, one]);
+    let step = terms.mk_eq(x1, inc);
+    system.add_transition_rule(v2.clone(), [PredicateApp::new(inv, [x])], step, inv, [x1]);
+    let gt = terms.mk_gt(x1, three);
+    let bad = terms.mk_and([step, gt]);
+    system.add_query(v2, [PredicateApp::new(inv, [x])], bad);
+    let mut spacer = Spacer::new(&mut terms, &system);
+    assert!(
+        matches!(spacer.solve(), Ok(SpacerResult::Unknown)),
+        "a rule with a variable of its own is refused, not answered"
+    );
+}
+
+/// The same for an init rule: a witness of the initial state is a variable
+/// the fact `F_0` would carry dangling.
+#[test]
+fn an_init_rule_with_a_witness_is_outside_the_fragment() {
+    let mut terms = TermManager::new();
+    let is = terms.sorts.int_sort;
+    let (x, c) = (terms.mk_var("x", is), terms.mk_var("c", is));
+    let one = terms.mk_int(1);
+    let mut system = ChcSystem::new();
+    let inv = system.declare_predicate("Inv", [is]);
+    let v = [("x".to_string(), is)];
+    let v2 = [("x".to_string(), is), ("c".to_string(), is)];
+    // x = c + 1 -> Inv(x)
+    let plus = terms.mk_add([c, one]);
+    let init = terms.mk_eq(x, plus);
+    system.add_init_rule(v2, init, inv, [x]);
+    system.add_query(
+        v.clone(),
+        [PredicateApp::new(inv, [x])],
+        terms.mk_lt(x, one),
+    );
+    let mut spacer = Spacer::new(&mut terms, &system);
+    assert!(matches!(spacer.solve(), Ok(SpacerResult::Unknown)));
+}

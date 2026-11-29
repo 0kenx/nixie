@@ -324,6 +324,35 @@ impl<'a> Spacer<'a> {
             {
                 return false;
             }
+
+            // An init rule's constraint and a query rule's constraint become
+            // a **state fact** of the predicate's canonical variables (`F_0`
+            // and the blocked bad state). A variable of either that is not
+            // an argument of that application would dangle in the fact: an
+            // existential of the rule read as one constant shared by every
+            // lemma. That answered `Safe` on `Inv(x) ∧ x' = x + 1 ∧ x' > 3 →
+            // false` over `x = 0 → Inv(x)`, `Inv(x) ∧ x' = x + 1 → Inv(x')`,
+            // by learning `¬(x' = x + 1 ∧ x' > 3)` with `x'` free. Such a
+            // rule is outside the fragment: `Unknown`, never an answer.
+            // (A transition rule's witnesses are existentials of a
+            // satisfiability query, which is what they should be.)
+            if rule.is_init() || rule.is_query() {
+                let args: SmallVec<[TermId; 4]> = rule
+                    .head
+                    .as_predicate()
+                    .map(|app| app.args.clone())
+                    .unwrap_or_else(|| {
+                        rule.body
+                            .predicates
+                            .first()
+                            .map(|app| app.args.clone())
+                            .unwrap_or_default()
+                    });
+                let free = nixie_core::ast::collect_free_vars(rule.body.constraint, self.terms);
+                if free.iter().any(|v| !args.contains(v)) {
+                    return false;
+                }
+            }
         }
         true
     }
