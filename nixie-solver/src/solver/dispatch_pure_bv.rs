@@ -757,8 +757,9 @@ fn term_in_blastable_fragment(
     // `slice_contains` dominating).  Only positives are cached: a failed
     // walk returns early and proves nothing about the visited prefix.
     // Solver-owned, NOT thread-local: TermIds are manager-relative, and a
-    // thread can own two solvers (e.g. two `Context`s on one Python
-    // thread via nixie-py) whose id spaces collide – a thread-local memo
+    // thread can own two solvers (two `Context`s on one thread: a pool, a
+    // server's sessions, two solvers in one test) whose id spaces collide
+    // – a thread-local memo
     // would hand solver B a *false positive* proven by solver A, keeping
     // the pure-BV dispatch flag up on unblastable terms (partial-encode
     // territory).  One solver owns one manager, so a solver-owned memo
