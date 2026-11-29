@@ -189,13 +189,13 @@ impl Solver {
     /// loop into a wrong `unsat` (binaries/units alone were bisected
     /// sound there). Pure-SAT corpora keep the full mechanism.
     pub(super) fn sweep_allowed(&self) -> bool {
-        !self.theory_ever_attached
+        !self.simp.theory_ever_attached
             && self.trail.decision_level() == 0
             && self.assertion_levels.len() <= 1
             && self.proof.is_none()
             && !self.lrat
             && !self.trivially_unsat
-            && !self.assumptions_active
+            && !self.incr.assumptions_active
             && self.destructive_preprocessing_safe()
     }
 
@@ -205,7 +205,7 @@ impl Solver {
     /// the env knob is a `OnceLock` resolved once per process, which
     /// parallel test binaries cannot arm selectively.
     pub fn set_sweep_enabled(&mut self, on: bool) {
-        self.sweep_disabled = !on;
+        self.simp.sweep_disabled = !on;
     }
 
     /// Whether `var` is sweepable: in range, unassigned at level 0, not
@@ -230,13 +230,14 @@ impl Solver {
     /// `TERMINATED` callback analog for the sweep loops).
     #[inline]
     fn sweep_interrupted(&self) -> bool {
-        self.interrupt
+        self.control
+            .interrupt
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
 
     pub(super) fn sweep_round(&mut self, window: u64) -> SweepOutcome {
-        if !crate::kitten_sweep_enabled() || self.sweep_disabled || !self.sweep_allowed() {
+        if !crate::kitten_sweep_enabled() || self.simp.sweep_disabled || !self.sweep_allowed() {
             return SweepOutcome::Ok;
         }
         // Cooperative cancellation (kissat `TERMINATED
@@ -250,8 +251,8 @@ impl Solver {
         // this, files where the sweep finds nothing pay the full
         // per-round budget every round – measured +30 % wall on qwh at
         // the raised effort.
-        if self.sweep_delay_count > 0 {
-            self.sweep_delay_count -= 1;
+        if self.simp.sweep_delay_count > 0 {
+            self.simp.sweep_delay_count -= 1;
             return SweepOutcome::Ok;
         }
         let equivalences0 = self.stats.sweep_equivalences;
@@ -274,8 +275,8 @@ impl Solver {
             let Some(idx) = sweeper.next_scheduled() else {
                 break;
             };
-            if (idx as usize) < self.sweep_incomplete_flags.len() {
-                self.sweep_incomplete_flags[idx as usize] = false;
+            if (idx as usize) < self.simp.sweep_incomplete_flags.len() {
+                self.simp.sweep_incomplete_flags[idx as usize] = false;
             }
             self.sweep_one_variable(&mut sweeper, idx);
             swept += 1;
@@ -321,11 +322,11 @@ impl Solver {
         // nothing counts as average 0 (unproductive).
         let eliminated = equivalences + units;
         if (eliminated as f64) < 0.001 * (swept as f64) {
-            self.sweep_delay_current = self.sweep_delay_current.saturating_add(1);
-            self.sweep_delay_count = self.sweep_delay_current;
-        } else if self.sweep_delay_current > 0 {
-            self.sweep_delay_current /= 2;
-            self.sweep_delay_count = self.sweep_delay_current;
+            self.simp.sweep_delay_current = self.simp.sweep_delay_current.saturating_add(1);
+            self.simp.sweep_delay_count = self.simp.sweep_delay_current;
+        } else if self.simp.sweep_delay_current > 0 {
+            self.simp.sweep_delay_current /= 2;
+            self.simp.sweep_delay_count = self.simp.sweep_delay_current;
         }
 
         // Apply the proved equivalences through the existing hardened
@@ -1409,6 +1410,7 @@ impl Solver {
                 continue;
             }
             if self
+                .simp
                 .sweep_incomplete_flags
                 .get(idx as usize)
                 .copied()
@@ -1436,7 +1438,7 @@ impl Sweeper {
 
         // Limits grow with completed sweeps (kissat `sweep_completed`
         // doubling), capped.
-        let completed = solver.sweep_completed.min(32) as u64;
+        let completed = solver.simp.sweep_completed.min(32) as u64;
         let vars_limit = (SWEEP_VARS << completed).min(SWEEP_MAX_VARS);
         let depth_limit = (SWEEP_DEPTH + completed).min(SWEEP_MAX_DEPTH);
         let clause_limit = (SWEEP_CLAUSES << completed).min(SWEEP_MAX_CLAUSES);
@@ -1456,7 +1458,7 @@ impl Sweeper {
         // sub-solver (kissat's embedded kitten checks the main solver's
         // termination in `decide`): an external interrupt aborts even a
         // single kitten solve, not just the round around it.
-        if let Some(flag) = solver.interrupt.clone() {
+        if let Some(flag) = solver.control.interrupt.clone() {
             kitten.set_termination(flag);
         }
 
@@ -1527,7 +1529,7 @@ impl Sweeper {
     /// Returns the scheduled count.
     fn schedule_sweeping(&mut self, solver: &mut Solver) -> u32 {
         // `reschedule_previously_remaining`
-        let remaining = core::mem::take(&mut solver.sweep_schedule);
+        let remaining = core::mem::take(&mut solver.simp.sweep_schedule);
         let mut rescheduled = 0u32;
         for idx in remaining {
             if !solver.sweep_active(idx) {
@@ -1542,8 +1544,8 @@ impl Sweeper {
                     rescheduled += 1;
                 }
                 None => {
-                    if (idx as usize) < solver.sweep_incomplete_flags.len() {
-                        solver.sweep_incomplete_flags[idx as usize] = false;
+                    if (idx as usize) < solver.simp.sweep_incomplete_flags.len() {
+                        solver.simp.sweep_incomplete_flags[idx as usize] = false;
                     }
                 }
             }
@@ -1556,11 +1558,12 @@ impl Sweeper {
                 continue;
             }
             let flagged = solver
+                .simp
                 .sweep_incomplete_flags
                 .get(idx as usize)
                 .copied()
                 .unwrap_or(false);
-            if solver.sweep_incomplete && !flagged {
+            if solver.simp.sweep_incomplete && !flagged {
                 continue;
             }
             if solver.sweep_scheduled(self, idx) {
@@ -1569,8 +1572,8 @@ impl Sweeper {
             match solver.sweep_occurrences(self, idx, self.limit.clauses) {
                 Some(occ) => fresh.push((occ, idx)),
                 None => {
-                    if (idx as usize) < solver.sweep_incomplete_flags.len() {
-                        solver.sweep_incomplete_flags[idx as usize] = false;
+                    if (idx as usize) < solver.simp.sweep_incomplete_flags.len() {
+                        solver.simp.sweep_incomplete_flags[idx as usize] = false;
                     }
                 }
             }
@@ -1595,8 +1598,8 @@ impl Sweeper {
         // re-mark this round's scheduled set.
         let incomplete = solver.sweep_incomplete_variables();
         if incomplete == 0 {
-            if solver.sweep_incomplete {
-                solver.sweep_completed += 1;
+            if solver.simp.sweep_incomplete {
+                solver.simp.sweep_completed += 1;
             }
             self.mark_incomplete(solver);
         }
@@ -1606,15 +1609,18 @@ impl Sweeper {
     /// Flag every currently scheduled variable as incomplete
     /// (`mark_incomplete`).
     fn mark_incomplete(&mut self, solver: &mut Solver) {
-        if solver.sweep_incomplete_flags.len() < solver.num_vars {
-            solver.sweep_incomplete_flags.resize(solver.num_vars, false);
+        if solver.simp.sweep_incomplete_flags.len() < solver.num_vars {
+            solver
+                .simp
+                .sweep_incomplete_flags
+                .resize(solver.num_vars, false);
         }
         let mut idx = self.first;
         while idx != INVALID {
-            solver.sweep_incomplete_flags[idx as usize] = true;
+            solver.simp.sweep_incomplete_flags[idx as usize] = true;
             idx = self.next[idx as usize];
         }
-        solver.sweep_incomplete = true;
+        solver.simp.sweep_incomplete = true;
     }
 
     /// `unschedule_sweeping`: retain the untried scheduled variables for
@@ -1624,14 +1630,14 @@ impl Sweeper {
         let mut idx = self.first;
         while idx != INVALID {
             if solver.sweep_active(idx) {
-                solver.sweep_schedule.push(idx);
+                solver.simp.sweep_schedule.push(idx);
             }
             idx = self.next[idx as usize];
         }
         let incomplete = solver.sweep_incomplete_variables();
         if incomplete == 0 {
-            solver.sweep_incomplete = false;
-            solver.sweep_completed += 1;
+            solver.simp.sweep_incomplete = false;
+            solver.simp.sweep_completed += 1;
         }
         let _ = (swept, scheduled);
     }

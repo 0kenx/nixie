@@ -4,7 +4,7 @@ use nixie_proof::lrat_check::check_lrat_proof;
 fn raw_solver(legacy: bool, reverse: bool, hbr: bool) -> (Solver, Vec<ClauseId>) {
     let mut s = Solver::new();
     s.ensure_vars(5);
-    s.propagate_legacy_oracle = legacy;
+    s.probes.propagate_legacy_oracle = legacy;
     s.config.enable_lazy_hyper_binary = hbr;
     let [t, a, b, c, d] = std::array::from_fn(|i| Lit::from_code(2 * i as u32));
     let clauses = [
@@ -33,7 +33,7 @@ fn raw_solver(legacy: bool, reverse: bool, hbr: bool) -> (Solver, Vec<ClauseId>)
 fn saved_position_scan_moves_the_first_non_false_tail_literal() {
     for legacy in [false, true] {
         let mut s = Solver::new();
-        s.propagate_legacy_oracle = legacy;
+        s.probes.propagate_legacy_oracle = legacy;
         s.ensure_vars(6);
         let [t, w, a, b, u] = [
             Lit::from_code(0),
@@ -62,7 +62,7 @@ fn saved_position_scan_moves_the_first_non_false_tail_literal() {
 fn stale_watcher_does_not_rewrite_clause_literals() {
     for legacy in [false, true] {
         let mut s = Solver::new();
-        s.propagate_legacy_oracle = legacy;
+        s.probes.propagate_legacy_oracle = legacy;
         s.ensure_vars(5);
         let [a, b, extra, junk] = [
             Lit::from_code(0),
@@ -119,7 +119,7 @@ fn exhaustive_small_states_preserve_units_moves_conflicts_and_budgets() {
                         while s.trail.next_to_propagate().is_some() {}
                         s.trail.new_decision_level();
                         s.trail.assign_decision(Lit::from_code(0));
-                        s.propagate_step_limit = limit;
+                        s.control.propagate_step_limit = limit;
                         if pattern % 5 == 0 {
                             s.clauses.mark_deleted_raw(ids[0]);
                         }
@@ -128,8 +128,8 @@ fn exhaustive_small_states_preserve_units_moves_conflicts_and_budgets() {
                     assert_state(&a, &b);
                     for s in [&mut a, &mut b] {
                         s.trail.backtrack_to(0);
-                        s.propagate_step_limit = None;
-                        s.propagate_aborted = false;
+                        s.control.propagate_step_limit = None;
+                        s.control.propagate_aborted = false;
                         s.trail.new_decision_level();
                         s.trail.assign_decision(Lit::from_code(0));
                     }
@@ -297,20 +297,20 @@ fn active_observers_select_the_complete_legacy_loop() {
     {
         s.enable_watch_group_stats(std::num::NonZeroU64::MIN);
         assert!(!s.use_watch_kernel(false));
-        s.watch_group_stats = None;
+        s.probes.watch_group_stats = None;
     }
     #[cfg(feature = "bcp-regions")]
     {
         s.enable_region_stats(std::num::NonZeroU64::MIN)
             .expect("collector");
         assert!(!s.use_watch_kernel(false));
-        s.region_stats = None;
+        s.probes.region_stats = None;
     }
     #[cfg(feature = "clause-traffic")]
     {
         s.enable_clause_traffic(std::num::NonZeroU64::MIN);
         assert!(!s.use_watch_kernel(false));
-        s.clause_traffic = None;
+        s.probes.clause_traffic = None;
     }
     assert!(s.use_watch_kernel(false));
 }
@@ -358,16 +358,16 @@ fn assert_state(a: &Solver, b: &Solver) {
         format!("{:?}", a.binary_graph),
         format!("{:?}", b.binary_graph)
     );
-    assert_eq!(a.subsume_dirty, b.subsume_dirty);
-    assert_eq!(a.subsume_dirty_list, b.subsume_dirty_list);
-    assert_eq!(a.subsume_rounds_done, b.subsume_rounds_done);
-    assert_eq!(a.elim_mark, b.elim_mark);
-    assert_eq!(a.elim_mark_count, b.elim_mark_count);
-    assert_eq!(a.no_conflict_until, b.no_conflict_until);
-    assert_eq!(a.propagate_aborted, b.propagate_aborted);
+    assert_eq!(a.simp.subsume_dirty, b.simp.subsume_dirty);
+    assert_eq!(a.simp.subsume_dirty_list, b.simp.subsume_dirty_list);
+    assert_eq!(a.simp.subsume_rounds_done, b.simp.subsume_rounds_done);
+    assert_eq!(a.recon.elim_mark, b.recon.elim_mark);
+    assert_eq!(a.recon.elim_mark_count, b.recon.elim_mark_count);
+    assert_eq!(a.phases.no_conflict_until, b.phases.no_conflict_until);
+    assert_eq!(a.control.propagate_aborted, b.control.propagate_aborted);
     assert_eq!(
-        (a.ticks_focused, a.ticks_stable),
-        (b.ticks_focused, b.ticks_stable)
+        (a.restarts.ticks_focused, a.restarts.ticks_stable),
+        (b.restarts.ticks_focused, b.restarts.ticks_stable)
     );
     assert_eq!(a.trivially_unsat, b.trivially_unsat);
 }
@@ -378,7 +378,7 @@ fn delayed_moves_cross_units_and_flush_before_next_literal_and_conflict() {
         for burst in [1, 7, 97] {
             let mut a = Solver::new();
             let mut b = Solver::new();
-            b.propagate_legacy_oracle = true;
+            b.probes.propagate_legacy_oracle = true;
             for s in [&mut a, &mut b] {
                 s.ensure_vars(6);
                 let [t, no, destination, u, v, tail] =
@@ -492,8 +492,8 @@ fn pair(
 ) {
     let mut a = Solver::new();
     let mut b = Solver::new();
-    b.propagate_legacy_oracle = true;
-    b.subsume_database_oracle = true;
+    b.probes.propagate_legacy_oracle = true;
+    b.probes.subsume_database_oracle = true;
     a.ensure_vars(nvars);
     b.ensure_vars(nvars);
     let pa = proof.then(|| a.enable_lrat_transcript());
@@ -518,10 +518,10 @@ fn rounds_preserve_strengthening_connection_and_budget_exits() {
     for proof in [false, true] {
         for budget in [1, 2, 100_000] {
             let (mut a, mut b, pa, pb) = pair(8, &clauses, proof);
-            a.inproc_budgets.window = 1;
-            b.inproc_budgets.window = 1;
-            a.inproc_budgets.subsume_checks = budget;
-            b.inproc_budgets.subsume_checks = budget;
+            a.inproc.inproc_budgets.window = 1;
+            b.inproc.inproc_budgets.window = 1;
+            a.inproc.inproc_budgets.subsume_checks = budget;
+            b.inproc.inproc_budgets.subsume_checks = budget;
             for round in 0..3 {
                 // Explicit dirty marks avoid a vacuous empty later round.
                 for code in 0..16 {
@@ -631,7 +631,7 @@ fn bounded_cursors_match_scalar_for_all_short_truth_patterns() {
                     for reverse in [false, true] {
                         let mut a = Solver::new();
                         let mut b = Solver::new();
-                        b.propagate_legacy_oracle = true;
+                        b.probes.propagate_legacy_oracle = true;
                         let trigger = Lit::from_code(0);
                         let first = Lit::from_code(2);
                         let no = Lit::from_code(4);

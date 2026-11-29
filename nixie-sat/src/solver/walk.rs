@@ -41,9 +41,12 @@ impl Solver {
         // Budget: per-mille of the search ticks accumulated since the last
         // walk (cadical `walkeffort`, default 80 = 8%), clamped to
         // [walkmineff, 1e3·walkmaxeff] = [0, 1e10].
-        let ticks = self.ticks_focused.saturating_add(self.ticks_stable);
-        let delta = ticks.saturating_sub(self.last_walk_ticks);
-        self.last_walk_ticks = ticks;
+        let ticks = self
+            .restarts
+            .ticks_focused
+            .saturating_add(self.restarts.ticks_stable);
+        let delta = ticks.saturating_sub(self.phases.last_walk_ticks);
+        self.phases.last_walk_ticks = ticks;
         let limit = delta.saturating_mul(self.config.walk_effort) / 1000;
         if self.config.walk_warmup {
             self.warmup();
@@ -116,8 +119,8 @@ impl Solver {
         let null_scramble = crate::warmup_null_enabled();
         for &lit in self.trail.assignments() {
             let vi = lit.var().index();
-            if vi < self.phase.len() {
-                self.phase[vi] = lit.is_pos() != null_scramble;
+            if vi < self.phases.phase.len() {
+                self.phases.phase[vi] = lit.is_pos() != null_scramble;
             }
         }
         self.backtrack_to_root();
@@ -148,9 +151,9 @@ impl Solver {
                     // the target phase while target phases are active, else
                     // the saved phase.
                     values[i] = if self.target_phase_active() {
-                        self.target_phase.get(i).copied().unwrap_or(false)
+                        self.phases.target_phase.get(i).copied().unwrap_or(false)
                     } else {
-                        self.phase.get(i).copied().unwrap_or(false)
+                        self.phases.phase.get(i).copied().unwrap_or(false)
                     };
                 }
             }
@@ -521,9 +524,13 @@ impl Solver {
             ref clauses,
             ref binary_graph,
             ref mut stats,
-            ref mut rng_state,
-            ref interrupt,
-            ref mut phase,
+            phases:
+                state::Phases {
+                    ref mut rng_state,
+                    ref mut phase,
+                    ..
+                },
+            control: state::Control { ref interrupt, .. },
             ..
         } = *self;
         // The flip loop's RNG: the same xorshift64 the Solver methods run,

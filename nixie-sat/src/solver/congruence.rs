@@ -648,8 +648,8 @@ impl Solver {
             // the hyper flag exempts the resolvent from transitive reduction
             // (it is a consequence of the ternary + subsumer binary).
             self.attach_watchers(id, l, k);
-            self.clause_hyper.resize(id.index() + 1, false);
-            self.clause_hyper[id.index()] = true;
+            self.inproc.clause_hyper.resize(id.index() + 1, false);
+            self.inproc.clause_hyper[id.index()] = true;
             added += 1;
         }
         added

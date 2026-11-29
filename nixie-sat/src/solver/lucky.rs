@@ -60,7 +60,8 @@ enum Discrepancy {
 impl Solver {
     /// Cheap external-interrupt poll (CaDiCaL `terminated_asynchronously`).
     fn lucky_interrupted(&self) -> bool {
-        self.interrupt
+        self.control
+            .interrupt
             .as_ref()
             .is_some_and(|f| f.load(Ordering::Relaxed))
     }
@@ -141,8 +142,8 @@ impl Solver {
             tracing::debug!(
                 "[lucky] enter conflicts={} ts={} tf={}",
                 self.stats.conflicts,
-                self.ticks_stable,
-                self.ticks_focused
+                self.restarts.ticks_stable,
+                self.restarts.ticks_focused
             );
         }
         let mut snap_ids: Vec<ClauseId> = Vec::new();
@@ -161,8 +162,8 @@ impl Solver {
             }
         }
         let snap_ticks = (
-            self.ticks_focused,
-            self.ticks_stable,
+            self.restarts.ticks_focused,
+            self.restarts.ticks_stable,
             self.stats.propagations,
         );
 
@@ -197,8 +198,8 @@ impl Solver {
                 "[lucky] exit sat={} conflicts={} ts={} tf={}",
                 matches!(res, LuckyOutcome::Sat),
                 self.stats.conflicts,
-                self.ticks_stable,
-                self.ticks_focused
+                self.restarts.ticks_stable,
+                self.restarts.ticks_focused
             );
         }
         match res {
@@ -225,8 +226,8 @@ impl Solver {
                     start = end;
                 }
                 let (tf, ts, prop) = snap_ticks;
-                self.ticks_focused = tf;
-                self.ticks_stable = ts;
+                self.restarts.ticks_focused = tf;
+                self.restarts.ticks_stable = ts;
                 self.stats.propagations = prop;
                 debug_assert_eq!(
                     self.trail.decision_level(),

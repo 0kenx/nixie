@@ -46,7 +46,7 @@ impl Solver {
                 false
             }
             &[lit] => {
-                self.root_units.push((lit, proof_id));
+                self.incr.root_units.push((lit, proof_id));
                 self.backtrack_to_root();
                 self.install_root_unit(lit, proof_id)
             }
@@ -142,14 +142,14 @@ impl Solver {
         }
         if let PreAttachOutcome::ForceUnitAtLevelZero(lit) = outcome {
             self.trail.assign_propagation_at(lit, id, 0);
-            self.pending_parse_unit_flushes.push((lit, id));
+            self.lrat_ids.pending_parse_unit_flushes.push((lit, id));
         }
         true
     }
 
     pub(super) fn replay_root_units(&mut self) {
-        for i in 0..self.root_units.len() {
-            let (lit, proof_id) = self.root_units[i];
+        for i in 0..self.incr.root_units.len() {
+            let (lit, proof_id) = self.incr.root_units[i];
             self.install_root_unit(lit, proof_id);
         }
     }

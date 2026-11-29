@@ -13,13 +13,13 @@ impl Solver {
     /// [`Solver::set_max_conflicts`], this lets callers bound solving by both
     /// wall-clock time (via an external timer that sets the flag) and work.
     pub fn set_interrupt(&mut self, flag: Arc<AtomicBool>) {
-        self.interrupt = Some(flag);
+        self.control.interrupt = Some(flag);
     }
 
     /// Set the conflict budget (`None` clears it). When set, the CDCL search
     /// loop returns [`SolverResult::Unknown`] once the budget is reached.
     pub fn set_max_conflicts(&mut self, max_conflicts: Option<u64>) {
-        self.max_conflicts = max_conflicts;
+        self.control.max_conflicts = max_conflicts;
     }
 
     /// Test/differential override for the analyze-time OTFS arm
@@ -29,21 +29,21 @@ impl Solver {
     /// off in a process that set the env for other solvers.
     #[doc(hidden)]
     pub fn set_otfs(&mut self, on: bool) {
-        self.otfs_override = Some(on);
+        self.control.otfs_override = Some(on);
     }
 
     /// Test/differential override for the AND-gate elimination arm
     /// (`NIXIE_AND_GATES`) – same rationale as [`Self::set_otfs`].
     #[doc(hidden)]
     pub fn set_and_gates(&mut self, on: bool) {
-        self.and_gates_override = Some(on);
+        self.control.and_gates_override = Some(on);
     }
 
     /// Test/differential override for the eager-subsumption arm
     /// (`NIXIE_EAGER_SUB`) – same rationale as [`Self::set_otfs`].
     #[doc(hidden)]
     pub fn set_eager_sub(&mut self, on: bool) {
-        self.eager_sub_override = Some(on);
+        self.control.eager_sub_override = Some(on);
     }
 
     /// Set the decision budget (`None` clears it). When set, the CDCL search
@@ -52,7 +52,7 @@ impl Solver {
     /// Same cumulative-counter caveat as [`Solver::set_max_conflicts`]: the
     /// budget is compared against [`SolverStats::decisions`].
     pub fn set_max_decisions(&mut self, max_decisions: Option<u64>) {
-        self.max_decisions = max_decisions;
+        self.control.max_decisions = max_decisions;
     }
 
     /// Set a wall-clock deadline for the search (`None` clears it).
@@ -70,14 +70,14 @@ impl Solver {
     /// should bound the search with [`Solver::set_max_conflicts`] /
     /// [`Solver::set_max_decisions`] instead. See the `nixie_time` crate docs.
     pub fn set_deadline(&mut self, deadline: Option<nixie_time::Instant>) {
-        self.deadline = deadline;
-        self.deadline_poll_countdown = 0;
+        self.control.deadline = deadline;
+        self.control.deadline_poll_countdown = 0;
     }
 
     /// The absolute decision ceiling of the active query, if bounded.
     #[must_use]
     pub fn max_decisions(&self) -> Option<u64> {
-        self.max_decisions
+        self.control.max_decisions
     }
 
     /// The current conflict budget ([`Self::set_max_conflicts`]); `None`
@@ -85,7 +85,7 @@ impl Solver {
     /// with a caller-supplied global budget.
     #[must_use]
     pub fn max_conflicts(&self) -> Option<u64> {
-        self.max_conflicts
+        self.control.max_conflicts
     }
 
     /// Update the search-schedule fields on a **live** solver (the portfolio
@@ -131,14 +131,14 @@ impl Solver {
     /// extraction – drives theory combination.
     pub fn set_preferred_phase(&mut self, var: Var, phase: bool) {
         let idx = var.index();
-        if idx < self.phase.len() {
-            self.phase[idx] = phase;
+        if idx < self.phases.phase.len() {
+            self.phases.phase[idx] = phase;
         }
-        if idx < self.best_phase.len() {
-            self.best_phase[idx] = phase;
+        if idx < self.phases.best_phase.len() {
+            self.phases.best_phase[idx] = phase;
         }
-        if idx < self.target_phase.len() {
-            self.target_phase[idx] = phase;
+        if idx < self.phases.target_phase.len() {
+            self.phases.target_phase[idx] = phase;
         }
     }
 
@@ -164,7 +164,7 @@ impl Solver {
     /// heuristic: random polarity and global rephasing do not replace it.
     /// It does not assign the variable or constrain the Boolean problem.
     pub fn set_deterministic_phase(&mut self, var: Var, phase: bool) {
-        if let Some(slot) = self.deterministic_phase.get_mut(var.index()) {
+        if let Some(slot) = self.phases.deterministic_phase.get_mut(var.index()) {
             *slot = Some(phase);
         }
         self.set_preferred_phase(var, phase);
@@ -179,12 +179,18 @@ impl Solver {
     /// applied on top of the cadical source polarity, exactly where it used
     /// to apply to the saved phase alone.
     pub(crate) fn decision_polarity(&mut self, var: Var) -> bool {
-        if let Some(phase) = self.deterministic_phase.get(var.index()).copied().flatten() {
+        if let Some(phase) = self
+            .phases
+            .deterministic_phase
+            .get(var.index())
+            .copied()
+            .flatten()
+        {
             return phase;
         }
         if self.config.sat_caching != 0
-            && self.sat_caching_sat_phase
-            && let Some(&phase) = self.sat_caching_phase.get(var.index())
+            && self.phases.sat_caching_sat_phase
+            && let Some(&phase) = self.phases.sat_caching_phase.get(var.index())
         {
             return if self.config.sat_caching == 2 {
                 !phase
@@ -193,11 +199,11 @@ impl Solver {
             };
         }
         let source = if self.target_phase_active() {
-            self.target_phase.get(var.index()).copied()
+            self.phases.target_phase.get(var.index()).copied()
         } else {
             None
         };
-        let rand_p = if self.stable {
+        let rand_p = if self.restarts.stable {
             self.config
                 .random_polarity_prob_stable
                 .unwrap_or(self.config.random_polarity_prob)
@@ -208,14 +214,14 @@ impl Solver {
             self.rand_bool(0.5)
         } else {
             source
-                .or_else(|| self.phase.get(var.index()).copied())
+                .or_else(|| self.phases.phase.get(var.index()).copied())
                 .unwrap_or(false)
         }
     }
 
     /// cadical `const bool target = (opts.target > 1 || (stable && opts.target))`.
     pub(crate) fn target_phase_active(&self) -> bool {
-        self.config.target > 1 || (self.stable && self.config.target == 1)
+        self.config.target > 1 || (self.restarts.stable && self.config.target == 1)
     }
 
     /// Raise VSIDS activity so `var` is decided early.
@@ -242,36 +248,36 @@ impl Solver {
     /// Finite-domain table-index equalities: O(|priority|) per decision instead
     /// of scanning all unassigned vars via external branching.
     pub fn set_domain_priority(&mut self, vars: Vec<Var>) {
-        self.domain_priority = vars;
+        self.phases.domain_priority = vars;
     }
 
     /// Returns `true` when the search must stop early: the conflict budget has
     /// been reached, a caller deadline expired, or an interrupt was raised.
     #[inline]
     pub(crate) fn should_stop_search(&mut self) -> bool {
-        if let Some(max) = self.max_conflicts
+        if let Some(max) = self.control.max_conflicts
             && self.stats.conflicts >= max
         {
             return true;
         }
-        if let Some(max) = self.max_decisions
+        if let Some(max) = self.control.max_decisions
             && self.stats.decisions >= max
         {
             return true;
         }
-        if let Some(flag) = &self.interrupt
+        if let Some(flag) = &self.control.interrupt
             && flag.load(Ordering::Relaxed)
         {
             return true;
         }
-        if let Some(deadline) = self.deadline {
-            if self.deadline_poll_countdown == 0 {
-                self.deadline_poll_countdown = 255;
+        if let Some(deadline) = self.control.deadline {
+            if self.control.deadline_poll_countdown == 0 {
+                self.control.deadline_poll_countdown = 255;
                 if nixie_time::Instant::now() >= deadline {
                     return true;
                 }
             } else {
-                self.deadline_poll_countdown -= 1;
+                self.control.deadline_poll_countdown -= 1;
             }
         }
         false
@@ -309,57 +315,57 @@ impl Solver {
     pub(crate) fn grow_var_tables(&mut self) {
         const VAR_TABLE_SLACK: usize = 64;
         let n = self.num_vars + VAR_TABLE_SLACK;
-        if self.seen.len() < n {
-            self.seen.resize(n, false);
+        if self.analysis.seen.len() < n {
+            self.analysis.seen.resize(n, false);
         }
         if self.model.len() < n {
             self.model.resize(n, LBool::Undef);
         }
-        if self.phase.len() < n {
-            self.phase.resize(n, false); // Default phase: negative
+        if self.phases.phase.len() < n {
+            self.phases.phase.resize(n, false); // Default phase: negative
         }
-        if self.deterministic_phase.len() < n {
-            self.deterministic_phase.resize(n, None);
+        if self.phases.deterministic_phase.len() < n {
+            self.phases.deterministic_phase.resize(n, None);
         }
-        if self.best_phase.len() < n {
-            self.best_phase.resize(n, false);
+        if self.phases.best_phase.len() < n {
+            self.phases.best_phase.resize(n, false);
         }
-        if self.target_phase.len() < n {
-            self.target_phase.resize(n, false);
+        if self.phases.target_phase.len() < n {
+            self.phases.target_phase.resize(n, false);
         }
-        if self.sat_caching_phase.len() < n {
-            self.sat_caching_phase.resize(n, false);
+        if self.phases.sat_caching_phase.len() < n {
+            self.phases.sat_caching_phase.resize(n, false);
         }
         // Enough for decision levels (bounded by num_vars).
-        if self.level_marks.len() < n {
-            self.level_marks.resize(n, 0);
+        if self.analysis.level_marks.len() < n {
+            self.analysis.level_marks.resize(n, 0);
         }
         // Per-decision-level `seen` statistics (cadical `Level::seen`).
-        if self.seen_level_count.len() < n {
-            self.seen_level_count.resize(n, 0);
-            self.seen_level_trail.resize(n, u32::MAX);
+        if self.analysis.seen_level_count.len() < n {
+            self.analysis.seen_level_count.resize(n, 0);
+            self.analysis.seen_level_trail.resize(n, u32::MAX);
         }
         // `lrat_flags`: KEEP/POISON/REMOVABLE minimization flags (see
         // `conflict.rs`), used by BOTH minimizers – with the table empty
         // the plain minimizer degenerates to keeping every literal.
         // `unit_clauses_idx` only while an LRAT tracer is connected.
         // Both per-LITERAL (x2).
-        if self.lrat && self.unit_clauses_idx.len() < 2 * n {
-            self.unit_clauses_idx.resize(2 * n, 0);
+        if self.lrat && self.lrat_ids.unit_clauses_idx.len() < 2 * n {
+            self.lrat_ids.unit_clauses_idx.resize(2 * n, 0);
         }
-        if self.lrat_flags.len() < 2 * n {
-            self.lrat_flags.resize(2 * n, 0);
+        if self.lrat_ids.lrat_flags.len() < 2 * n {
+            self.lrat_ids.lrat_flags.resize(2 * n, 0);
         }
         // Elimination state (candidates marked lazily; pre-search marks
         // everything).
-        if self.elim_mark.len() < n {
-            self.elim_mark.resize(n, false);
+        if self.recon.elim_mark.len() < n {
+            self.recon.elim_mark.resize(n, false);
         }
-        if self.elim_var_flag.len() < n {
-            self.elim_var_flag.resize(n, false);
+        if self.recon.elim_var_flag.len() < n {
+            self.recon.elim_var_flag.resize(n, false);
         }
-        if self.probe_propfixed.len() < 2 * n {
-            self.probe_propfixed.resize(2 * n, -1);
+        if self.inproc.probe_propfixed.len() < 2 * n {
+            self.inproc.probe_propfixed.resize(2 * n, -1);
         }
     }
 
@@ -466,7 +472,7 @@ impl Solver {
     /// replication: without it, every CLI measurement is a single
     /// trajectory sample.
     pub fn set_rng_seed(&mut self, seed: u64) {
-        self.rng_seed = seed;
-        self.rng_state = seed;
+        self.phases.rng_seed = seed;
+        self.phases.rng_state = seed;
     }
 }

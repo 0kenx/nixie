@@ -348,14 +348,14 @@ impl Solver {
     /// Capacity failure leaves prior observations unchanged and returns an error.
     pub fn enable_region_stats(&mut self, stride: NonZeroU64) -> io::Result<()> {
         let c = Collector::build(&self.clauses, self.num_vars(), stride, LIMIT)?;
-        self.region_stats = Some(Box::new(c));
+        self.probes.region_stats = Some(Box::new(c));
         Ok(())
     }
 
     /// Write sampled traffic as JSON. Instrumented timings are not throughput
     /// results; the study documents array dimensions and opportunity limits.
     pub fn write_region_report(&self, out: impl Write) -> io::Result<()> {
-        match &self.region_stats {
+        match &self.probes.region_stats {
             Some(c) => c.write_report(out),
             None => Err(io::Error::other("region observations are disabled")),
         }

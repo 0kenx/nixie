@@ -47,14 +47,14 @@ fn fixture(lrat: bool, bad: Option<(BadReason, bool)>) -> (Solver, [Var; 4]) {
     solver.trail.assign_propagation(Lit::pos(c), cc);
     solver.trail.new_decision_level();
     solver.trail.assign_decision(Lit::pos(u));
-    solver.current_conflict_level = 2;
-    solver.seen_level_count.resize(3, 0);
-    solver.seen_level_count[1] = 2;
-    solver.seen_level_trail.resize(3, 0);
-    solver.seen_level_trail[1] = 0;
+    solver.analysis.current_conflict_level = 2;
+    solver.analysis.seen_level_count.resize(3, 0);
+    solver.analysis.seen_level_count[1] = 2;
+    solver.analysis.seen_level_trail.resize(3, 0);
+    solver.analysis.seen_level_trail[1] = 0;
     solver.lrat = lrat;
     solver.mf_set(a, MF_KEEP);
-    solver.learnt = [Lit::neg(u), Lit::neg(a), Lit::neg(c)]
+    solver.analysis.learnt = [Lit::neg(u), Lit::neg(a), Lit::neg(c)]
         .into_iter()
         .collect();
 
@@ -131,12 +131,15 @@ fn lrat_minimization_keeps_unjustified_literals_and_adds_no_chain() {
         for nested in [false, true] {
             let (mut solver, [a, _, _, _]) = fixture(true, Some((kind, nested)));
             solver.mf_unset(a, MF_KEEP);
-            let original = solver.learnt.clone();
+            let original = solver.analysis.learnt.clone();
             solver.minimize_clause_lrat();
-            assert_eq!(solver.learnt, original, "{kind:?}, nested={nested}");
-            assert!(solver.lrat_chain.is_empty());
-            assert!(solver.mini_chain.is_empty());
-            assert!(solver.lrat_flags.iter().all(|&flags| flags == 0));
+            assert_eq!(
+                solver.analysis.learnt, original,
+                "{kind:?}, nested={nested}"
+            );
+            assert!(solver.lrat_ids.lrat_chain.is_empty());
+            assert!(solver.lrat_ids.mini_chain.is_empty());
+            assert!(solver.lrat_ids.lrat_flags.iter().all(|&flags| flags == 0));
         }
     }
 }
@@ -162,15 +165,15 @@ fn shrink_minimization_keeps_literals_with_invalid_reasons() {
                 let mut bumped = SmallVec::new();
                 solver.shrink_and_minimize_clause(&mut bumped);
                 assert_eq!(
-                    solver.learnt.len(),
+                    solver.analysis.learnt.len(),
                     3,
                     "{kind:?}, nested={nested}, LRAT={lrat}"
                 );
-                assert!(solver.learnt.contains(&Lit::neg(a)));
-                assert!(solver.learnt.contains(&Lit::neg(c)));
-                assert_eq!(solver.learnt[0], Lit::neg(u));
-                assert!(solver.lrat_chain.is_empty());
-                assert!(solver.lrat_flags.iter().all(|&flags| flags == 0));
+                assert!(solver.analysis.learnt.contains(&Lit::neg(a)));
+                assert!(solver.analysis.learnt.contains(&Lit::neg(c)));
+                assert_eq!(solver.analysis.learnt[0], Lit::neg(u));
+                assert!(solver.lrat_ids.lrat_chain.is_empty());
+                assert!(solver.lrat_ids.lrat_flags.iter().all(|&flags| flags == 0));
             }
         }
     }
@@ -203,7 +206,7 @@ fn minimized_clause_preserves_a_countermodel_when_reason_is_unavailable() {
                     value == lit.is_pos()
                 })
             };
-            assert!(satisfies(&solver.learnt));
+            assert!(satisfies(&solver.analysis.learnt));
             assert!(!satisfies(&[Lit::neg(u), Lit::neg(a)]));
             assert!(solver.clauses.iter_ids().all(|cid| {
                 solver
@@ -218,7 +221,7 @@ fn minimized_clause_preserves_a_countermodel_when_reason_is_unavailable() {
                 let mut bumped = SmallVec::new();
                 solver.shrink_and_minimize_clause(&mut bumped);
             }
-            assert!(satisfies(&solver.learnt), "{kind:?}, LRAT={lrat}");
+            assert!(satisfies(&solver.analysis.learnt), "{kind:?}, LRAT={lrat}");
         }
     }
 }
@@ -241,9 +244,9 @@ fn valid_chain_depth_limit_and_flags_agree_between_minimizers() {
             }
             solver.trail.new_decision_level();
             solver.trail.assign_decision(Lit::pos(vars[length + 1]));
-            solver.current_conflict_level = 2;
-            solver.seen_level_count[1] = 2;
-            solver.seen_level_trail[1] = 0;
+            solver.analysis.current_conflict_level = 2;
+            solver.analysis.seen_level_count[1] = 2;
+            solver.analysis.seen_level_trail[1] = 0;
             solver.mf_set(vars[0], MF_KEEP);
             solver.lrat = lrat;
             (solver, Lit::pos(vars[length]))
@@ -253,7 +256,13 @@ fn valid_chain_depth_limit_and_flags_agree_between_minimizers() {
         let actual = removable(&mut plain, lit);
         assert_eq!(actual, removable(&mut lrat, lit), "length={length}");
         assert_eq!(actual, length <= 101, "length={length}");
-        assert_eq!(plain.lrat_flags, lrat.lrat_flags, "length={length}");
-        assert_eq!(plain.lrat_minimized, lrat.lrat_minimized, "length={length}");
+        assert_eq!(
+            plain.lrat_ids.lrat_flags, lrat.lrat_ids.lrat_flags,
+            "length={length}"
+        );
+        assert_eq!(
+            plain.lrat_ids.lrat_minimized, lrat.lrat_ids.lrat_minimized,
+            "length={length}"
+        );
     }
 }

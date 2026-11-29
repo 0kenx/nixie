@@ -130,7 +130,7 @@ def find_block(text: str, opener: re.Pattern) -> tuple[int, int, str]:
     m = opener.search(text)
     if not m:
         raise SystemExit(f"block not found: {opener.pattern}")
-    line_start = text.rfind("\n", 0, m.start()) + 1
+    line_start = text.rfind("\n", 0, m.end() - 1) + 1
     indent = re.match(r"\s*", text[line_start:]).group(0)
     start = text.index("\n", m.end() - 1) + 1
     close = re.compile(r"^" + re.escape(indent) + r"\}", re.M)

@@ -247,7 +247,7 @@ impl Solver {
     /// Requires the `clause-traffic` feature. Each outer solve starts a new
     /// session; push/pop/reset also clear it. Ordinary builds have no observer.
     pub fn enable_clause_traffic(&mut self, stride: NonZeroU64) {
-        self.clause_traffic = Some(Box::new(Collector::new(stride, self.stats.conflicts)));
+        self.probes.clause_traffic = Some(Box::new(Collector::new(stride, self.stats.conflicts)));
     }
 
     /// Write the current session's JSON census, including omissions/overflow.
@@ -258,14 +258,14 @@ impl Solver {
     /// Returns an error if disabled, the conflict clock moved backwards, or
     /// the output writer fails. Counter overflow is explicit in the report.
     pub fn write_clause_traffic(&self, writer: impl Write) -> io::Result<()> {
-        let Some(stats) = &self.clause_traffic else {
+        let Some(stats) = &self.probes.clause_traffic else {
             return Err(io::Error::other("clause traffic census is disabled"));
         };
         stats.write(&self.clauses, self.stats.conflicts, writer)
     }
 
     pub(crate) fn begin_clause_traffic_session(&mut self) -> Option<Session> {
-        let stats = self.clause_traffic.as_mut()?;
+        let stats = self.probes.clause_traffic.as_mut()?;
         if stats.active.load(Ordering::Relaxed) {
             return None;
         }
@@ -275,7 +275,7 @@ impl Solver {
     }
 
     pub(crate) fn clear_clause_traffic(&mut self) {
-        if let Some(stats) = &mut self.clause_traffic {
+        if let Some(stats) = &mut self.probes.clause_traffic {
             stats.clear(self.stats.conflicts);
         }
     }

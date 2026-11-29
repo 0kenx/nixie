@@ -187,16 +187,25 @@ fn popped_support_invalidates_fixed_snapshot_and_activation_resets_it() {
     s.add_clause([lit(0).negate(), lit(2)]);
     assert!(s.enable_region_stats(NonZeroU64::MIN).is_ok());
     assert_eq!(
-        s.region_stats.as_ref().map(|c| c.class(&s.clauses, id)),
+        s.probes
+            .region_stats
+            .as_ref()
+            .map(|c| c.class(&s.clauses, id)),
         Some(1)
     );
     s.pop();
     assert_eq!(
-        s.region_stats.as_ref().map(|c| c.class(&s.clauses, id)),
+        s.probes
+            .region_stats
+            .as_ref()
+            .map(|c| c.class(&s.clauses, id)),
         Some(2)
     );
     assert!(s.enable_region_stats(NonZeroU64::MIN).is_ok());
-    assert_eq!(s.region_stats.as_ref().map(|c| c.gates.len()), Some(0));
+    assert_eq!(
+        s.probes.region_stats.as_ref().map(|c| c.gates.len()),
+        Some(0)
+    );
 }
 
 #[test]
@@ -209,10 +218,14 @@ fn reset_discards_certificates_before_database_ids_are_reused() {
     s.add_clause([lit(0).negate(), lit(1)]);
     s.add_clause([lit(0).negate(), lit(2)]);
     assert!(s.enable_region_stats(NonZeroU64::MIN).is_ok());
-    assert_eq!(s.region_stats.as_ref().map(|c| c.gates.len()), Some(1));
+    assert_eq!(
+        s.probes.region_stats.as_ref().map(|c| c.gates.len()),
+        Some(1)
+    );
     s.reset();
     assert!(
-        s.region_stats
+        s.probes
+            .region_stats
             .as_ref()
             .is_none_or(|c| c.gates.is_empty() && c.regions.is_empty())
     );
@@ -222,7 +235,10 @@ fn reset_discards_certificates_before_database_ids_are_reused() {
     s.add_clause([lit(0), lit(1), lit(2)]);
     assert!(s.enable_region_stats(NonZeroU64::MIN).is_ok());
     assert_eq!(
-        s.region_stats.as_ref().map(|c| (c.gates.len(), c.triggers)),
+        s.probes
+            .region_stats
+            .as_ref()
+            .map(|c| (c.gates.len(), c.triggers)),
         Some((0, 0))
     );
 }
@@ -233,7 +249,7 @@ fn sat_unsat_scope_state_and_lrat_transcripts_match() {
         let mut outputs = Vec::new();
         for enabled in [false, true] {
             let mut s = Solver::with_config(ConfigPreset::CaDiCaL.config());
-            s.region_stats = None;
+            s.probes.region_stats = None;
             let handle = s.enable_lrat_transcript();
             let vars: Vec<_> = (0..4 * holes).map(|_| s.new_var()).collect();
             for p in 0..4 {
@@ -271,7 +287,8 @@ fn sat_unsat_scope_state_and_lrat_transcripts_match() {
             );
             if enabled {
                 assert!(
-                    s.region_stats
+                    s.probes
+                        .region_stats
                         .as_ref()
                         .is_some_and(|c| c.counts.iter().any(|ch| ch[0][0] > 0))
                 );

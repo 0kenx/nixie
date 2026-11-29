@@ -32,7 +32,7 @@ impl Solver {
         // Hoist the bounded check out of the hot loop: a single predictable
         // branch at loop entry instead of an Option pattern match per
         // propagation step (the limit is always None during search).
-        let bounded = self.propagate_step_limit.is_some();
+        let bounded = self.control.propagate_step_limit.is_some();
         #[cfg(feature = "bcp-stats")]
         let bcp_stats = crate::diag_bcp::enabled();
         #[cfg(not(feature = "bcp-stats"))]
@@ -42,8 +42,8 @@ impl Solver {
             let conflict = self.propagate_session();
             if conflict.is_some() {
                 self.note_conflict_prefix();
-            } else if !self.propagate_aborted {
-                self.no_conflict_until = self.trail.size();
+            } else if !self.control.propagate_aborted {
+                self.phases.no_conflict_until = self.trail.size();
             }
             return conflict;
         }
@@ -57,9 +57,9 @@ impl Solver {
                 crate::diag_bcp::LITS.fetch_add(1, Relaxed);
             }
 
-            if bounded && let Some(ref mut limit) = self.propagate_step_limit {
+            if bounded && let Some(ref mut limit) = self.control.propagate_step_limit {
                 if *limit == 0 {
-                    self.propagate_aborted = true;
+                    self.control.propagate_aborted = true;
                     return None;
                 }
                 *limit -= 1;
@@ -109,7 +109,8 @@ impl Solver {
                 } else {
                     !self.watches.get(lit).is_empty()
                 };
-                self.region_stats
+                self.probes
+                    .region_stats
                     .as_mut()
                     .is_some_and(|s| s.begin(plen + xlen != 0 || nonempty))
             };
@@ -145,7 +146,7 @@ impl Solver {
                     let value = self.trail.lit_val(implied_lit);
                     #[cfg(feature = "clause-traffic")]
                     let traffic_event = traffic::visit(
-                        &mut self.clause_traffic,
+                        &mut self.probes.clause_traffic,
                         &self.clauses,
                         clause_id,
                         0,
@@ -153,11 +154,15 @@ impl Solver {
                     );
                     #[cfg(feature = "clause-traffic")]
                     if value > 0 {
-                        traffic::record(&mut self.clause_traffic, traffic_event, traffic::HIT);
+                        traffic::record(
+                            &mut self.probes.clause_traffic,
+                            traffic_event,
+                            traffic::HIT,
+                        );
                     }
                     #[cfg(feature = "bcp-regions")]
                     let region_event = regions::visit(
-                        &mut self.region_stats,
+                        &mut self.probes.region_stats,
                         region_sample,
                         &self.clauses,
                         clause_id,
@@ -166,13 +171,21 @@ impl Solver {
                     );
                     #[cfg(feature = "bcp-regions")]
                     if value > 0 {
-                        regions::record(&mut self.region_stats, region_event, regions::HIT);
+                        regions::record(&mut self.probes.region_stats, region_event, regions::HIT);
                     }
                     if value < 0 {
                         #[cfg(feature = "clause-traffic")]
-                        traffic::record(&mut self.clause_traffic, traffic_event, traffic::CONFLICT);
+                        traffic::record(
+                            &mut self.probes.clause_traffic,
+                            traffic_event,
+                            traffic::CONFLICT,
+                        );
                         #[cfg(feature = "bcp-regions")]
-                        regions::record(&mut self.region_stats, region_event, regions::CONFLICT);
+                        regions::record(
+                            &mut self.probes.region_stats,
+                            region_event,
+                            regions::CONFLICT,
+                        );
                         // Conflict in binary clause. `lit`'s remaining implication
                         // edges (and its whole watch list) have not been examined,
                         // so requeue the literal (see
@@ -191,9 +204,13 @@ impl Solver {
                         return Some(clause_id);
                     } else if value == 0 {
                         #[cfg(feature = "clause-traffic")]
-                        traffic::record(&mut self.clause_traffic, traffic_event, traffic::UNIT);
+                        traffic::record(
+                            &mut self.probes.clause_traffic,
+                            traffic_event,
+                            traffic::UNIT,
+                        );
                         #[cfg(feature = "bcp-regions")]
-                        regions::record(&mut self.region_stats, region_event, regions::UNIT);
+                        regions::record(&mut self.probes.region_stats, region_event, regions::UNIT);
                         if bcp_stats {
                             crate::diag_bcp::BIG_PROPS.fetch_add(1, Relaxed);
                         }
@@ -271,10 +288,10 @@ impl Solver {
             let phantom_bins = self.watches.phantom_len(lit);
             let ghosts = self.watches.take_ghost_debt(lit);
             let ticks = 1u64 + (((watches.len() + phantom_bins + ghosts) as u64) * 8).div_ceil(128);
-            if self.stable {
-                self.ticks_stable = self.ticks_stable.saturating_add(ticks);
+            if self.restarts.stable {
+                self.restarts.ticks_stable = self.restarts.ticks_stable.saturating_add(ticks);
             } else {
-                self.ticks_focused = self.ticks_focused.saturating_add(ticks);
+                self.restarts.ticks_focused = self.restarts.ticks_focused.saturating_add(ticks);
             }
             let mut conflict_found: Option<ClauseId> = None;
 
@@ -285,10 +302,10 @@ impl Solver {
             let mut write = 0usize;
 
             #[cfg(feature = "bcp-groups")]
-            let mut group_sample = self
-                .watch_group_stats
-                .as_mut()
-                .and_then(|stats| stats.begin(lit, &watches, &self.trail, self.stats.conflicts));
+            let mut group_sample =
+                self.probes.watch_group_stats.as_mut().and_then(|stats| {
+                    stats.begin(lit, &watches, &self.trail, self.stats.conflicts)
+                });
 
             if use_kernel {
                 (write, conflict_found) = self.scan_watch_list(lit, &mut watches);
@@ -301,7 +318,7 @@ impl Solver {
                     }
                     #[cfg(feature = "clause-traffic")]
                     let traffic_event = traffic::visit(
-                        &mut self.clause_traffic,
+                        &mut self.probes.clause_traffic,
                         &self.clauses,
                         watcher.clause,
                         1,
@@ -309,7 +326,7 @@ impl Solver {
                     );
                     #[cfg(feature = "bcp-regions")]
                     let region_event = regions::visit(
-                        &mut self.region_stats,
+                        &mut self.probes.region_stats,
                         region_sample,
                         &self.clauses,
                         watcher.clause,
@@ -324,9 +341,13 @@ impl Solver {
                     }
                     if blocker_true {
                         #[cfg(feature = "clause-traffic")]
-                        traffic::record(&mut self.clause_traffic, traffic_event, traffic::HIT);
+                        traffic::record(
+                            &mut self.probes.clause_traffic,
+                            traffic_event,
+                            traffic::HIT,
+                        );
                         #[cfg(feature = "bcp-regions")]
-                        regions::record(&mut self.region_stats, region_event, regions::HIT);
+                        regions::record(&mut self.probes.region_stats, region_event, regions::HIT);
                         // Kept watcher. While `write == read` (no watcher dropped
                         // yet in this scan) the write-back would be a pure
                         // self-write – skip it; the compaction copy is only
@@ -346,9 +367,17 @@ impl Solver {
                     // with deleted/invalid slots reading as "no clause" exactly
                     // like the id-based path.
                     #[cfg(feature = "bcp-regions")]
-                    regions::record(&mut self.region_stats, region_event, regions::PAYLOAD);
+                    regions::record(
+                        &mut self.probes.region_stats,
+                        region_event,
+                        regions::PAYLOAD,
+                    );
                     #[cfg(feature = "clause-traffic")]
-                    traffic::record(&mut self.clause_traffic, traffic_event, traffic::PAYLOAD);
+                    traffic::record(
+                        &mut self.probes.clause_traffic,
+                        traffic_event,
+                        traffic::PAYLOAD,
+                    );
                     #[cfg(feature = "bcp-work")]
                     {
                         self.stats.propagation_work.clause_reads += 1;
@@ -435,13 +464,13 @@ impl Solver {
                                     || {
                                         #[cfg(feature = "clause-traffic")]
                                         traffic::record(
-                                            &mut self.clause_traffic,
+                                            &mut self.probes.clause_traffic,
                                             traffic_event,
                                             traffic::SCAN,
                                         );
                                         #[cfg(feature = "bcp-regions")]
                                         regions::record(
-                                            &mut self.region_stats,
+                                            &mut self.probes.region_stats,
                                             region_event,
                                             regions::SCAN,
                                         );
@@ -533,9 +562,17 @@ impl Solver {
 
                     if self.trail.lit_val_hot(first) < 0 {
                         #[cfg(feature = "clause-traffic")]
-                        traffic::record(&mut self.clause_traffic, traffic_event, traffic::CONFLICT);
+                        traffic::record(
+                            &mut self.probes.clause_traffic,
+                            traffic_event,
+                            traffic::CONFLICT,
+                        );
                         #[cfg(feature = "bcp-regions")]
-                        regions::record(&mut self.region_stats, region_event, regions::CONFLICT);
+                        regions::record(
+                            &mut self.probes.region_stats,
+                            region_event,
+                            regions::CONFLICT,
+                        );
                         if bcp_stats {
                             crate::diag_bcp::CONFLICTS.fetch_add(1, Relaxed);
                             // Entries after the conflicting one were never
@@ -559,9 +596,13 @@ impl Solver {
                     } else {
                         // Unit propagation
                         #[cfg(feature = "clause-traffic")]
-                        traffic::record(&mut self.clause_traffic, traffic_event, traffic::UNIT);
+                        traffic::record(
+                            &mut self.probes.clause_traffic,
+                            traffic_event,
+                            traffic::UNIT,
+                        );
                         #[cfg(feature = "bcp-regions")]
-                        regions::record(&mut self.region_stats, region_event, regions::UNIT);
+                        regions::record(&mut self.probes.region_stats, region_event, regions::UNIT);
                         if bcp_stats {
                             crate::diag_bcp::UNIT.fetch_add(1, Relaxed);
                         }
@@ -596,7 +637,7 @@ impl Solver {
 
             #[cfg(feature = "bcp-groups")]
             if let Some(sample) = group_sample {
-                let Some(stats) = self.watch_group_stats.as_mut() else {
+                let Some(stats) = self.probes.watch_group_stats.as_mut() else {
                     panic!("watch group collector disappeared during propagation");
                 };
                 stats.finish(sample, &watches, conflict_found.is_some());
@@ -620,8 +661,8 @@ impl Solver {
         // (cadical `no_conflict_until = propagated`). Not recorded when a
         // step-limit abort stopped propagation early – the trail is *not*
         // known to be conflict-free past the head.
-        if !self.propagate_aborted {
-            self.no_conflict_until = self.trail.size();
+        if !self.control.propagate_aborted {
+            self.phases.no_conflict_until = self.trail.size();
         }
 
         None
@@ -633,19 +674,19 @@ impl Solver {
             return false;
         }
         #[cfg(test)]
-        if self.propagate_legacy_oracle {
+        if self.probes.propagate_legacy_oracle {
             return false;
         }
         #[cfg(feature = "bcp-groups")]
-        if self.watch_group_stats.is_some() {
+        if self.probes.watch_group_stats.is_some() {
             return false;
         }
         #[cfg(feature = "bcp-regions")]
-        if self.region_stats.is_some() {
+        if self.probes.region_stats.is_some() {
             return false;
         }
         #[cfg(feature = "clause-traffic")]
-        if self.clause_traffic.is_some() {
+        if self.probes.clause_traffic.is_some() {
             return false;
         }
         true
@@ -707,10 +748,10 @@ impl Solver {
     /// `stats.stable_conflicts` exactly where cadical counts
     /// `stats.stabconflicts` (propagate.cpp).
     fn note_conflict_prefix(&mut self) {
-        if self.stable {
+        if self.restarts.stable {
             self.stats.stable_conflicts += 1;
         }
-        self.no_conflict_until = self.trail.level_start(self.trail.decision_level());
+        self.phases.no_conflict_until = self.trail.level_start(self.trail.decision_level());
     }
 
     /// Check for hyper-binary resolution opportunity
@@ -824,7 +865,7 @@ impl Solver {
                 //   rolls the trail back.  A surviving hyper-binary clause
                 //   whose level-0 premises have just been retracted is no
                 //   longer implied by the remaining constraints.
-                self.learned_clause_ids.push(clause_id);
+                self.reduction.learned_clause_ids.push(clause_id);
                 if let Some(current_level_clauses) = self
                     .assertion_levels
                     .last_mut()

@@ -2178,18 +2178,6 @@ fn is_scalar_value(term: TermId, manager: &TermManager) -> bool {
     )
 }
 
-/// Finite-disjunction extensionality for two store chains over a *common base*
-/// that write the *same index set*: returns the valid lemma
-/// `a = b ∨ ∨_{k∈K} val_a(k) ≠ val_b(k)`, where each `val_·(k)` is the chain's
-/// value TERM at `k`.  Because the operands share a base and an index set, the
-/// two arrays can differ only at `K`, so this single clause fully decides the
-/// pair – and it compares value terms directly (no `select`, no
-/// read-over-write unfolding), so a depth-60 `storecomm` chain becomes one flat
-/// clause instead of a 60-deep unfolding that costs seconds per refinement
-/// round.  Returns `None` when the precondition (common base + same index set +
-/// at least one store) does not hold, so the caller falls back to the
-/// fresh-witness extensionality.
-
 /// The pairwise-distinctness guard for one store chain's write map.
 ///
 /// A write map `{i₁→v₁, …, iₖ→vₖ}` is a faithful model of its chain **only
@@ -2231,6 +2219,17 @@ fn index_distinctness_guard(
     }
 }
 
+/// Finite-disjunction extensionality for two store chains over a *common base*
+/// that write the *same index set*: returns the valid lemma
+/// `a = b ∨ ∨_{k∈K} val_a(k) ≠ val_b(k)`, where each `val_·(k)` is the chain's
+/// value TERM at `k`.  Because the operands share a base and an index set, the
+/// two arrays can differ only at `K`, so this single clause fully decides the
+/// pair – and it compares value terms directly (no `select`, no
+/// read-over-write unfolding), so a depth-60 `storecomm` chain becomes one flat
+/// clause instead of a 60-deep unfolding that costs seconds per refinement
+/// round.  Returns `None` when the precondition (common base + same index set +
+/// at least one store) does not hold, so the caller falls back to the
+/// fresh-witness extensionality.
 fn finite_disjunction_extensionality(
     manager: &mut TermManager,
     a: TermId,

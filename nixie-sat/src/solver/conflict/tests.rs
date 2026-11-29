@@ -294,7 +294,7 @@ fn test_lbd_matches_learned_clause_glue() {
     // (len == 1) keep the default lbd 0 but their hook LBD is 1, so we add 1 for
     // every unit clause to the allowed set.
     let mut stored_lbds: BTreeSet<u32> = BTreeSet::new();
-    for &cid in &solver.learned_clause_ids {
+    for &cid in &solver.reduction.learned_clause_ids {
         if let Some(clause) = solver.clauses.get(cid) {
             if clause.lits.len() == 1 {
                 stored_lbds.insert(1);
@@ -385,7 +385,7 @@ fn test_lbd_le_clause_size() {
 
     // Invariant on every surviving learned clause: lbd <= number of literals.
     let mut max_learnt_len: usize = 0;
-    for &cid in &solver.learned_clause_ids {
+    for &cid in &solver.reduction.learned_clause_ids {
         if let Some(clause) = solver.clauses.get(cid) {
             let len = clause.lits.len();
             max_learnt_len = max_learnt_len.max(len);

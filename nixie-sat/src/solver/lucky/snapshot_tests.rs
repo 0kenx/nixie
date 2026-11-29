@@ -11,8 +11,8 @@ fn compare(a: &mut Solver, b: &mut Solver) {
     assert_eq!(a.trail.assignments(), b.trail.assignments());
     assert_eq!(a.trail.decision_level(), b.trail.decision_level());
     assert_eq!(a.trivially_unsat, b.trivially_unsat);
-    assert_eq!(a.ticks_focused, b.ticks_focused);
-    assert_eq!(a.ticks_stable, b.ticks_stable);
+    assert_eq!(a.restarts.ticks_focused, b.restarts.ticks_focused);
+    assert_eq!(a.restarts.ticks_stable, b.restarts.ticks_stable);
     assert_eq!(format!("{:?}", a.stats), format!("{:?}", b.stats));
     assert_eq!(
         format!("{:?}", a.watches.packed_snapshot()),

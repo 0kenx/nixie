@@ -71,8 +71,8 @@ fn sweep_respects_interrupt() {
     // Not interrupted: the round runs (and counts) again after the
     // delay-latch reset – sweep_rounds advances.
     flag.store(false, Ordering::Relaxed);
-    s.sweep_delay_count = 0;
-    s.sweep_presearch_done = true;
+    s.simp.sweep_delay_count = 0;
+    s.simp.sweep_presearch_done = true;
     assert_eq!(s.sweep_round(0), SweepOutcome::Ok);
     assert!(s.stats.sweep_rounds >= 1);
 }

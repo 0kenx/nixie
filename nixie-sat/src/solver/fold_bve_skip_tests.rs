@@ -42,10 +42,10 @@ fn skip_consumes_phase_one_trigger_without_eliminating() {
     let mut s = eliminable_solver();
     // Fake the fold-collapse bookkeeping the ELS arm would have recorded:
     // 2 of 3 originals retired (67% ≥ 25%).
-    s.fold_orig_at_entry = 3;
-    s.fold_retired = 2;
+    s.recon.fold_orig_at_entry = 3;
+    s.recon.fold_retired = 2;
     // Arm the phase-1 trigger: conflicts at/over the (lowered) limit.
-    s.lim_elim = 0;
+    s.recon.lim_elim = 0;
     assert!(
         s.eliminating(),
         "phase-1 trigger must be armed at lim_elim=0"
@@ -60,7 +60,7 @@ fn skip_consumes_phase_one_trigger_without_eliminating() {
         "no resolution ran: nothing was eliminated"
     );
     assert_eq!(s.elim.last_elim_eliminated, 0);
-    assert_eq!(s.elim_mark_count, 0, "pending marks were consumed");
+    assert_eq!(s.recon.elim_mark_count, 0, "pending marks were consumed");
     // The trigger must NOT re-fire: eliminating() now needs genuinely new
     // level-0 units or fresh marks (none exist).
     assert!(
@@ -77,9 +77,9 @@ fn policy_off_or_below_threshold_runs_the_phase() {
     // Same solver, policy override off: the phase runs and eliminates var 0.
     test_knobs::set_fold_bve_skip(Some((false, 25)));
     let mut s = eliminable_solver();
-    s.fold_orig_at_entry = 3;
-    s.fold_retired = 2;
-    s.lim_elim = 0;
+    s.recon.fold_orig_at_entry = 3;
+    s.recon.fold_retired = 2;
+    s.recon.lim_elim = 0;
     let _ = s.try_scheduled_elimination();
     assert_eq!(s.elim.elim_phases, 1);
     assert!(
@@ -90,9 +90,9 @@ fn policy_off_or_below_threshold_runs_the_phase() {
     // Armed but collapse below the threshold: the phase still runs.
     test_knobs::set_fold_bve_skip(Some((true, 90)));
     let mut s2 = eliminable_solver();
-    s2.fold_orig_at_entry = 100;
-    s2.fold_retired = 20; // 20% < 90%
-    s2.lim_elim = 0;
+    s2.recon.fold_orig_at_entry = 100;
+    s2.recon.fold_retired = 20; // 20% < 90%
+    s2.recon.lim_elim = 0;
     let _ = s2.try_scheduled_elimination();
     assert_eq!(s2.elim.elim_phases, 1);
     assert!(
@@ -108,9 +108,9 @@ fn zero_fold_recording_never_skips_even_when_armed() {
     // disarm the policy, not divide by zero.
     test_knobs::set_fold_bve_skip(Some((true, 0)));
     let mut s = eliminable_solver();
-    assert_eq!(s.fold_orig_at_entry, 0);
-    assert_eq!(s.fold_retired, 0);
-    s.lim_elim = 0;
+    assert_eq!(s.recon.fold_orig_at_entry, 0);
+    assert_eq!(s.recon.fold_retired, 0);
+    s.recon.lim_elim = 0;
     let _ = s.try_scheduled_elimination();
     assert_eq!(
         s.elim.elim_phases, 1,
@@ -154,9 +154,9 @@ fn fold_entry_is_recorded_by_the_els_arm() {
     s.add_clause([l(4, true), l(5, false), l(6, true)]);
     assert_eq!(s.solve(), crate::SolverResult::Sat);
     assert!(
-        s.fold_orig_at_entry >= 7,
+        s.recon.fold_orig_at_entry >= 7,
         "the ELS arm recorded the originals at entry (got {}) – did the solve reach the arm?",
-        s.fold_orig_at_entry
+        s.recon.fold_orig_at_entry
     );
     test_knobs::set_els_presearch(None);
     test_knobs::set_ssr_binaries(None);

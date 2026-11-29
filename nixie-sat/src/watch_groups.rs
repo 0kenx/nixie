@@ -338,7 +338,7 @@ impl Solver {
     /// Observed timings include instrumentation overhead and are not solver
     /// throughput measurements. Sampling uses nonempty watch-list ordinals.
     pub fn enable_watch_group_stats(&mut self, stride: NonZeroU64) {
-        self.watch_group_stats = Some(Box::new(Collector::new(stride)));
+        self.probes.watch_group_stats = Some(Box::new(Collector::new(stride)));
     }
 
     /// Write one JSON report. Counters describe sampled visits, and persistence
@@ -346,7 +346,7 @@ impl Solver {
     /// history capacity omissions are explicitly counted. Collection must
     /// first be enabled with [`Self::enable_watch_group_stats`].
     pub fn write_watch_group_report(&self, out: impl Write) -> io::Result<()> {
-        match &self.watch_group_stats {
+        match &self.probes.watch_group_stats {
             Some(stats) => stats.write_report(out),
             None => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -356,7 +356,7 @@ impl Solver {
     }
 
     pub(crate) fn clear_watch_group_history(&mut self) {
-        if let Some(stats) = &mut self.watch_group_stats {
+        if let Some(stats) = &mut self.probes.watch_group_stats {
             stats.clear_history();
         }
     }

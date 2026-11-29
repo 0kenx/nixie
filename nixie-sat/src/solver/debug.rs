@@ -132,22 +132,22 @@ impl Solver {
     /// per entry), for external reconstruction audits.
     #[doc(hidden)]
     pub fn debug_ext_stack(&self) -> &[u32] {
-        &self.ext_stack
+        &self.recon.ext_stack
     }
 
     /// Study tooling: `bve_def[v]` (the reconstruction snapshots).
     #[doc(hidden)]
     pub fn debug_bve_def(&self, v: Var) -> Option<&[SmallVec<[Lit; 4]>]> {
-        self.bve_def.get(v.index()).map(|v| v.as_slice())
+        self.recon.bve_def.get(v.index()).map(|v| v.as_slice())
     }
 
     /// Debug method: print all learned clauses
     pub fn debug_print_learned_clauses(&self) {
         tracing::info!(
             "=== Learned Clauses ({}) ===",
-            self.learned_clause_ids.len()
+            self.reduction.learned_clause_ids.len()
         );
-        for (i, &cid) in self.learned_clause_ids.iter().enumerate() {
+        for (i, &cid) in self.reduction.learned_clause_ids.iter().enumerate() {
             if let Some(clause) = self.clauses.get(cid)
                 && !clause.deleted
             {

@@ -137,27 +137,39 @@ fn nested_sessions_scope_changes_and_reset_preserve_lifecycle() {
     s.enable_clause_traffic(NonZeroU64::MIN);
     let outer = s.begin_clause_traffic_session();
     let id = learned(&mut s.clauses);
-    let _ = visit(&mut s.clause_traffic, &s.clauses, id, 1, 0);
+    let _ = visit(&mut s.probes.clause_traffic, &s.clauses, id, 1, 0);
     assert!(s.begin_clause_traffic_session().is_none());
-    assert_eq!(s.clause_traffic.as_ref().map(|c| c.rows.len()), Some(1));
+    assert_eq!(
+        s.probes.clause_traffic.as_ref().map(|c| c.rows.len()),
+        Some(1)
+    );
     drop(outer);
     let next = s.begin_clause_traffic_session();
-    assert_eq!(s.clause_traffic.as_ref().map(|c| c.rows.len()), Some(0));
+    assert_eq!(
+        s.probes.clause_traffic.as_ref().map(|c| c.rows.len()),
+        Some(0)
+    );
     drop(next);
     for reset in 0..3 {
-        let _ = visit(&mut s.clause_traffic, &s.clauses, id, 1, 0);
+        let _ = visit(&mut s.probes.clause_traffic, &s.clauses, id, 1, 0);
         match reset {
             0 => s.push(),
             1 => s.pop(),
             2 => s.reset(),
             _ => unreachable!(),
         }
-        assert_eq!(s.clause_traffic.as_ref().map(|c| c.rows.len()), Some(0));
+        assert_eq!(
+            s.probes.clause_traffic.as_ref().map(|c| c.rows.len()),
+            Some(0)
+        );
     }
     let reused = learned(&mut s.clauses);
     assert_eq!(id, reused);
-    let _ = visit(&mut s.clause_traffic, &s.clauses, reused, 1, 0);
-    assert_eq!(s.clause_traffic.as_ref().map(|c| c.rows.len()), Some(1));
+    let _ = visit(&mut s.probes.clause_traffic, &s.clauses, reused, 1, 0);
+    assert_eq!(
+        s.probes.clause_traffic.as_ref().map(|c| c.rows.len()),
+        Some(1)
+    );
 }
 
 #[test]
@@ -196,7 +208,7 @@ fn sat_unsat_search_models_and_lrat_transcripts_are_identical() {
                 }
             );
             if enabled {
-                let Some(c) = &s.clause_traffic else {
+                let Some(c) = &s.probes.clause_traffic else {
                     panic!("missing collector");
                 };
                 assert!(c.original.iter().flatten().any(|&v| v > 0));

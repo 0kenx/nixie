@@ -442,7 +442,7 @@ impl Solver {
         if self.trail.decision_level() != 0
             || self.proof.is_some()
             || self.lrat
-            || self.real_theory_attached
+            || self.incr.real_theory_attached
             || self.assertion_levels.len() > 1
             || self.trivially_unsat
         {
@@ -459,7 +459,7 @@ impl Solver {
         }
         // kissat `limits.factor.marked`: skip entirely when no literal has
         // been marked since the last completed pass.
-        if self.factor_marked_watermark >= self.factor_marked_total {
+        if self.simp.factor_marked_watermark >= self.simp.factor_marked_total {
             return 0;
         }
         if self.propagate().is_some() {
@@ -500,12 +500,12 @@ impl Solver {
             let assigned: usize = (0..self.num_vars)
                 .filter(|&i| self.trail.is_assigned(Var::new(i as u32)))
                 .count();
-            let dirty_bits: usize = self.factor_dirty.iter().filter(|&&b| b).count();
+            let dirty_bits: usize = self.simp.factor_dirty.iter().filter(|&&b| b).count();
             let sched_able: usize = (0..initial)
                 .filter(|&code| {
                     let cu = code as usize;
-                    cu < self.factor_dirty.len()
-                        && self.factor_dirty[cu]
+                    cu < self.simp.factor_dirty.len()
+                        && self.simp.factor_dirty[cu]
                         && self.lit_code_active(code)
                         && self.factor_raw_degree(&occ_tmp, code) > 1
                 })
@@ -514,7 +514,7 @@ impl Solver {
                 "factor_entry: live_binaries={live_bins} big_edges={big_edges} \
                  vars={} marks={} assigned={} dirty_bits={} sched_able={}",
                 self.num_vars,
-                self.factor_marked_total,
+                self.simp.factor_marked_total,
                 assigned,
                 dirty_bits,
                 sched_able
@@ -560,7 +560,7 @@ impl Solver {
         // kissat `update_candidate`).
         for code in 0..initial {
             let cu = code as usize;
-            if cu >= self.factor_dirty.len() || !self.factor_dirty[cu] {
+            if cu >= self.simp.factor_dirty.len() || !self.simp.factor_dirty[cu] {
                 continue;
             }
             if !self.lit_code_active(code) {
@@ -666,7 +666,7 @@ impl Solver {
 
         let completed = state.schedule.is_empty();
         if completed {
-            self.factor_marked_watermark = self.factor_marked_total;
+            self.simp.factor_marked_watermark = self.simp.factor_marked_total;
         }
         self.factor_adjust_fresh(&mut state);
         self.stats.factor_ticks += state.ticks;
@@ -733,11 +733,11 @@ impl Solver {
     /// the flag bit when a literal is popped as a first pivot).
     fn factor_take_dirty(&mut self, code: u32) -> bool {
         let c = code as usize;
-        if c >= self.factor_dirty.len() {
+        if c >= self.simp.factor_dirty.len() {
             return false;
         }
-        if self.factor_dirty[c] {
-            self.factor_dirty[c] = false;
+        if self.simp.factor_dirty[c] {
+            self.simp.factor_dirty[c] = false;
             true
         } else {
             false

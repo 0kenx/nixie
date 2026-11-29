@@ -25,7 +25,7 @@ impl Solver {
             proof.close(false);
         }
         self.lrat = false;
-        self.lrat_finalized = true;
+        self.lrat_ids.lrat_finalized = true;
     }
 
     /// Back-compat alias for [`Solver::disable_proof`].
@@ -62,7 +62,7 @@ impl Solver {
         } else {
             crate::proof::DratTracer::open(s)?
         };
-        let clause_id = self.clause_id;
+        let clause_id = self.lrat_ids.clause_id;
         let proof = self.proof_ensure();
         proof.begin_proof(clause_id);
         proof.connect(Box::new(tracer));
@@ -92,9 +92,9 @@ impl Solver {
         };
         // LRAT needs clause ids + RUP chains: switch on the bookkeeping.
         self.lrat = true;
-        self.unit_clauses_idx.resize(2 * self.num_vars, 0);
-        self.lrat_flags.resize(2 * self.num_vars, 0);
-        let clause_id = self.clause_id;
+        self.lrat_ids.unit_clauses_idx.resize(2 * self.num_vars, 0);
+        self.lrat_ids.lrat_flags.resize(2 * self.num_vars, 0);
+        let clause_id = self.lrat_ids.clause_id;
         let proof = self.proof_ensure();
         proof.begin_proof(clause_id);
         proof.connect(Box::new(tracer));
@@ -116,9 +116,9 @@ impl Solver {
     pub fn enable_lrat_transcript(&mut self) -> crate::proof::LratTranscriptHandle {
         let (tracer, handle) = crate::proof::MemoryLratTracer::new();
         self.lrat = true;
-        self.unit_clauses_idx.resize(2 * self.num_vars, 0);
-        self.lrat_flags.resize(2 * self.num_vars, 0);
-        let clause_id = self.clause_id;
+        self.lrat_ids.unit_clauses_idx.resize(2 * self.num_vars, 0);
+        self.lrat_ids.lrat_flags.resize(2 * self.num_vars, 0);
+        let clause_id = self.lrat_ids.clause_id;
         let proof = self.proof_ensure();
         proof.begin_proof(clause_id);
         proof.connect(Box::new(tracer));
@@ -150,8 +150,8 @@ impl Solver {
     /// proof is active (ids are meaningless without a tracer).
     pub(crate) fn proof_next_id(&mut self) -> i64 {
         if self.proof.is_some() {
-            self.clause_id += 1;
-            self.clause_id
+            self.lrat_ids.clause_id += 1;
+            self.lrat_ids.clause_id
         } else {
             0
         }
@@ -165,17 +165,17 @@ impl Solver {
             return;
         }
         let idx = cid.index();
-        if idx >= self.clause_lrat_id.len() {
-            self.clause_lrat_id.resize(idx + 1, 0);
+        if idx >= self.lrat_ids.clause_lrat_id.len() {
+            self.lrat_ids.clause_lrat_id.resize(idx + 1, 0);
         }
-        self.clause_lrat_id[idx] = id;
+        self.lrat_ids.clause_lrat_id[idx] = id;
     }
 
     /// Look up the LRAT id of stored clause `cid` (0 if unassigned/unknown).
     pub(crate) fn proof_clause_id(&self, cid: ClauseId) -> i64 {
         let idx = cid.index();
-        if idx < self.clause_lrat_id.len() {
-            self.clause_lrat_id[idx]
+        if idx < self.lrat_ids.clause_lrat_id.len() {
+            self.lrat_ids.clause_lrat_id[idx]
         } else {
             0
         }
@@ -189,11 +189,11 @@ impl Solver {
         }
         let lit = Lit::from_dimacs(lit_dimacs);
         let li = lit.index();
-        if li >= self.unit_clauses_idx.len() {
+        if li >= self.lrat_ids.unit_clauses_idx.len() {
             let need = 2 * self.num_vars.max(lit.var().index() + 1);
-            self.unit_clauses_idx.resize(need, 0);
+            self.lrat_ids.unit_clauses_idx.resize(need, 0);
         }
-        self.unit_clauses_idx[li] = id;
+        self.lrat_ids.unit_clauses_idx[li] = id;
     }
 
     /// Look up the LRAT id of the unit clause fixing *true* literal `lit_dimacs`
@@ -209,8 +209,8 @@ impl Solver {
         }
         let lit = Lit::from_dimacs(lit_dimacs);
         let li = lit.index();
-        if li < self.unit_clauses_idx.len() {
-            self.unit_clauses_idx[li]
+        if li < self.lrat_ids.unit_clauses_idx.len() {
+            self.lrat_ids.unit_clauses_idx[li]
         } else {
             0
         }
@@ -219,7 +219,7 @@ impl Solver {
     /// Flush delayed parsing implications in their assignment order. A pop may
     /// have removed an implication (and its reason) before the next solve.
     pub(crate) fn flush_pending_parse_units(&mut self) {
-        let pending = core::mem::take(&mut self.pending_parse_unit_flushes);
+        let pending = core::mem::take(&mut self.lrat_ids.pending_parse_unit_flushes);
         for (lit, cid) in pending {
             if self.trail.lit_value(lit).is_true()
                 && self.trail.level(lit.var()) == 0
@@ -319,7 +319,7 @@ impl Solver {
         }
         let id = self.proof_next_id();
         let chain = if self.lrat {
-            let c = core::mem::take(&mut self.lrat_chain);
+            let c = core::mem::take(&mut self.lrat_ids.lrat_chain);
             // A 0 hint id means a clause/unit id was never bound – the proof
             // would be un-checkable. Catch it early in debug builds.
             debug_assert!(
@@ -479,7 +479,7 @@ impl Solver {
     /// Emit the empty clause (unconditional UNSAT). For LRAT this first builds
     /// the empty clause's RUP chain from the current conflict.
     pub(crate) fn drat_emit_empty(&mut self, conflict: Option<ClauseId>) {
-        if self.proof.is_none() || self.lrat_finalized {
+        if self.proof.is_none() || self.lrat_ids.lrat_finalized {
             return;
         }
         if self.lrat {
@@ -503,7 +503,7 @@ impl Solver {
     /// v0.3.2's general `lrat_build_hint_chain` reduces to this same chain for
     /// a level-0-falsified clause (no deeper antecedents to recurse into).
     pub(crate) fn drat_emit_empty_from_seed(&mut self, seed_lits: &[Lit], final_id: i64) {
-        if self.proof.is_none() || self.lrat_finalized {
+        if self.proof.is_none() || self.lrat_ids.lrat_finalized {
             return;
         }
         if self.lrat {
@@ -515,15 +515,16 @@ impl Solver {
             // Same per-literal walk as `build_chain_for_empty`, but driven by
             // the explicit seed literals + id rather than a stored ClauseId.
             debug_assert!(
-                self.lrat_chain.is_empty(),
+                self.lrat_ids.lrat_chain.is_empty(),
                 "lrat_chain must be clean before seeding the empty-clause chain"
             );
             for lit in seed_lits {
                 // `lit` is falsified; its negation is the level-0 unit fixing it.
-                self.lrat_chain
+                self.lrat_ids
+                    .lrat_chain
                     .push(self.proof_unit_id(lit.negate().to_dimacs()));
             }
-            self.lrat_chain.push(final_id);
+            self.lrat_ids.lrat_chain.push(final_id);
         }
         self.finalize_empty_clause();
     }
@@ -535,14 +536,14 @@ impl Solver {
     pub(crate) fn finalize_empty_clause(&mut self) {
         let id = self.proof_next_id();
         let chain = if self.lrat {
-            core::mem::take(&mut self.lrat_chain)
+            core::mem::take(&mut self.lrat_ids.lrat_chain)
         } else {
             Vec::new()
         };
         if let Some(proof) = &mut self.proof {
             proof.add_derived_empty_clause(id, &chain);
         }
-        self.lrat_chain.clear();
+        self.lrat_ids.lrat_chain.clear();
         // The empty clause finalizes the proof: no further additions can
         // affect verification (a checker stops reading at the empty clause),
         // and a caller reusing the solver must not keep appending to a
@@ -552,6 +553,6 @@ impl Solver {
         // matches v0.3.2's `writer.flush()` in `lrat_emit_empty_from`.
         self.flush_proof();
         self.lrat = false;
-        self.lrat_finalized = true;
+        self.lrat_ids.lrat_finalized = true;
     }
 }

@@ -194,9 +194,9 @@ fn phase_copies_survive_slack_grown_arrays() {
     });
     solver.new_var();
     // The slack precondition: every grown table now exceeds num_vars.
-    assert!(solver.phase.len() > solver.num_vars);
-    assert!(solver.best_phase.len() > solver.num_vars);
-    assert!(solver.target_phase.len() > solver.num_vars);
+    assert!(solver.phases.phase.len() > solver.num_vars);
+    assert!(solver.phases.best_phase.len() > solver.num_vars);
+    assert!(solver.phases.target_phase.len() > solver.num_vars);
     // The panic sites, in order of discovery: copy_phases (both
     // destinations), update_target_and_best's inline copy, rephase_best,
     // and the hint seeder.
@@ -243,10 +243,10 @@ fn deterministic_theory_phase_ignores_randomization_and_rephasing() {
     // The cadical-faithful rephase strategies mutate `phase` in place; a
     // global inversion flag no longer exists. Flip every saved phase instead
     // (the `flipping` strategy) and check the deterministic phases survive.
-    for p in &mut solver.phase {
+    for p in &mut solver.phases.phase {
         *p = !*p;
     }
-    for p in &mut solver.target_phase {
+    for p in &mut solver.phases.target_phase {
         *p = !*p;
     }
 
@@ -955,16 +955,16 @@ fn learned_clauses_feed_glue_emas_and_gate_restarts() {
     let b = solver.new_var();
     let _ = (a, b);
 
-    assert_eq!(solver.glue_current.fast.value(), 0.0);
+    assert_eq!(solver.restarts.glue_current.fast.value(), 0.0);
     // The EMA input is the analysis-walk glue (cadical `levels.size() - 1`),
     // set by the analysis itself; the clause LBD argument feeds LocalLbd/stats.
-    solver.analysis_walk_glue = 3;
+    solver.analysis.analysis_walk_glue = 3;
     solver.note_learned_lbd(5);
     assert!(
-        (solver.glue_current.fast.value() - 3.0).abs() < 1e-9,
+        (solver.restarts.glue_current.fast.value() - 3.0).abs() < 1e-9,
         "a walk glue of 3 moves the (freshly-initialised, unbiased) fast EMA to 3"
     );
-    assert!((solver.glue_current.slow.value() - 3.0).abs() < 1e-9);
+    assert!((solver.restarts.glue_current.slow.value() - 3.0).abs() < 1e-9);
 }
 
 /// With a *healthy* (non-degrading) glue signal, the conflict handler must not
@@ -985,10 +985,10 @@ fn healthy_glue_ema_suppresses_glucose_restart() {
     // moved to their target by repeated samples (an EMA converges towards its
     // input, it is not assigned by one update).
     for _ in 0..1000 {
-        solver.glue_current.fast.update(1.0);
-        solver.glue_current.slow.update(10.0);
+        solver.restarts.glue_current.fast.update(1.0);
+        solver.restarts.glue_current.slow.update(10.0);
     }
-    solver.stats.conflicts = solver.restart_threshold + 5;
+    solver.stats.conflicts = solver.restarts.restart_threshold + 5;
 
     let restarts_before = solver.stats.restarts;
     solver.handle_clause_deletion_and_restart();
@@ -1001,7 +1001,7 @@ fn healthy_glue_ema_suppresses_glucose_restart() {
     // count past the every-2-conflicts check gate first.
     solver.stats.conflicts += 2;
     for _ in 0..1000 {
-        solver.glue_current.fast.update(12.0);
+        solver.restarts.glue_current.fast.update(12.0);
     }
     solver.handle_clause_deletion_and_restart();
     assert_eq!(
@@ -1042,7 +1042,7 @@ fn lazy_theory_reason_resolves_like_a_materialized_clause() {
         let reasons: SmallVec<[Lit; 8]> = SmallVec::from_iter([Lit::pos(x), Lit::pos(y)]);
         if lazy {
             // Arm the adaptive switch so the lazy path is taken.
-            solver.theory_reason_clauses = super::learn::THEORY_LAZY_SWITCH_AFTER;
+            solver.incr.theory_reason_clauses = super::learn::THEORY_LAZY_SWITCH_AFTER;
             assert!(solver.theory_lazy_reasons_enabled());
             solver.assign_theory_propagation(Lit::pos(z), reasons);
         } else {
@@ -1089,7 +1089,7 @@ fn theory_lazy_switch_flips_at_the_configured_count() {
     assert!(solver.add_clause([Lit::pos(a), Lit::neg(a)]));
     assert!(!solver.theory_lazy_reasons_enabled());
 
-    solver.theory_reason_clauses = super::learn::THEORY_LAZY_SWITCH_AFTER;
+    solver.incr.theory_reason_clauses = super::learn::THEORY_LAZY_SWITCH_AFTER;
     assert!(solver.theory_lazy_reasons_enabled());
 }
 
@@ -1110,7 +1110,7 @@ fn rephase_no_conflict_until_tracks_prefixes() {
     solver.add_clause([Lit::pos(a), Lit::neg(a)]); // keep a busy
     solver.add_clause([Lit::pos(a), Lit::pos(b)]);
     solver.propagate();
-    assert_eq!(solver.no_conflict_until, solver.trail.size());
+    assert_eq!(solver.phases.no_conflict_until, solver.trail.size());
 
     // Decide a = false at level 1 → propagates b at level 1 → conflict with
     // the tautology-watch clause... instead force a real conflict: clause
@@ -1126,7 +1126,7 @@ fn rephase_no_conflict_until_tracks_prefixes() {
     let _ = c;
     assert!(solver.propagate().is_some());
     assert_eq!(
-        solver.no_conflict_until,
+        solver.phases.no_conflict_until,
         solver.trail.level_start(solver.trail.decision_level())
     );
 }
@@ -1152,13 +1152,13 @@ fn rephase_target_and_best_update_on_backtrack() {
     let result = solver.solve();
     assert_eq!(result, SolverResult::Unsat);
     assert!(
-        solver.best_assigned > 0 || solver.stats.conflicts == 0,
+        solver.phases.best_assigned > 0 || solver.stats.conflicts == 0,
         "best_assigned must be established from a conflict-free prefix \
          (conflicts: {}, best_assigned: {})",
         solver.stats.conflicts,
-        solver.best_assigned
+        solver.phases.best_assigned
     );
-    assert_eq!(solver.best_assigned, solver.target_assigned);
+    assert_eq!(solver.phases.best_assigned, solver.phases.target_assigned);
 }
 
 /// The per-mode strategy schedule matches cadical's stable-mode cycle:
@@ -1174,7 +1174,7 @@ fn rephase_schedule_matches_cadical_stable_cycle() {
         ..SolverConfig::default()
     });
     let _a = solver.new_var();
-    solver.stable = true;
+    solver.restarts.stable = true;
     let kinds = [
         RephaseKind::Original,
         RephaseKind::Inverted,
@@ -1187,7 +1187,7 @@ fn rephase_schedule_matches_cadical_stable_cycle() {
     ];
     for expected in kinds {
         solver.rephase();
-        assert_eq!(solver.rephased, Some(expected));
+        assert_eq!(solver.phases.rephased, Some(expected));
     }
 
     // stable && walk: original,inverted,(best,walk,original,best,walk,inverted)^ω
@@ -1198,7 +1198,7 @@ fn rephase_schedule_matches_cadical_stable_cycle() {
         ..SolverConfig::default()
     });
     let _a = solver.new_var();
-    solver.stable = true;
+    solver.restarts.stable = true;
     let kinds = [
         RephaseKind::Original,
         RephaseKind::Inverted,
@@ -1211,7 +1211,7 @@ fn rephase_schedule_matches_cadical_stable_cycle() {
     ];
     for expected in kinds {
         solver.rephase();
-        assert_eq!(solver.rephased, Some(expected));
+        assert_eq!(solver.phases.rephased, Some(expected));
     }
 }
 
@@ -1228,7 +1228,7 @@ fn rephase_schedule_matches_cadical_focused_cycle() {
         ..SolverConfig::default()
     });
     let _a = solver.new_var();
-    solver.stable = false;
+    solver.restarts.stable = false;
     let kinds = [
         RephaseKind::Original,
         RephaseKind::Random,
@@ -1241,7 +1241,7 @@ fn rephase_schedule_matches_cadical_focused_cycle() {
     ];
     for expected in kinds {
         solver.rephase();
-        assert_eq!(solver.rephased, Some(expected));
+        assert_eq!(solver.phases.rephased, Some(expected));
     }
 }
 
@@ -1257,34 +1257,34 @@ fn rephase_best_replays_and_rearms() {
     });
     let a = solver.new_var();
     let b = solver.new_var();
-    solver.stable = true;
+    solver.restarts.stable = true;
     // round 0 = original (all false)
     solver.rephase();
-    assert_eq!(solver.rephased, Some(RephaseKind::Original));
-    assert!(!solver.phase[a.index()] && !solver.phase[b.index()]);
+    assert_eq!(solver.phases.rephased, Some(RephaseKind::Original));
+    assert!(!solver.phases.phase[a.index()] && !solver.phases.phase[b.index()]);
 
     // Record a best phase: assign a trail, let propagate succeed, backtrack.
     solver.trail.new_decision_level();
     solver.trail.assign_decision(Lit::pos(a));
     solver.propagate();
     solver.backtrack_with_phase_saving(0);
-    assert!(solver.best_phase[a.index()]);
-    assert!(solver.best_assigned > 0);
+    assert!(solver.phases.best_phase[a.index()]);
+    assert!(solver.phases.best_assigned > 0);
 
     // round 1 = inverted (all true), round 2 = best → replays a = true.
     solver.rephase();
     solver.rephase();
-    assert_eq!(solver.rephased, Some(RephaseKind::Best));
-    assert!(solver.phase[a.index()]);
+    assert_eq!(solver.phases.rephased, Some(RephaseKind::Best));
+    assert!(solver.phases.phase[a.index()]);
 
     // After the rephase, the first conflict (conflicts advanced past
     // last_rephase_conflicts) resets best_assigned via update_target_and_best.
     solver.stats.conflicts += 1;
-    let armed_best = solver.best_assigned;
+    let armed_best = solver.phases.best_assigned;
     solver.update_target_and_best();
-    assert_eq!(solver.best_assigned, 0);
-    assert_eq!(solver.target_assigned, 0);
-    assert_eq!(solver.rephased, None);
+    assert_eq!(solver.phases.best_assigned, 0);
+    assert_eq!(solver.phases.target_assigned, 0);
+    assert_eq!(solver.phases.rephased, None);
     let _ = armed_best;
 }
 
@@ -1299,19 +1299,19 @@ fn rephase_target_phase_decision_fallback() {
     });
     let a = solver.new_var();
     let b = solver.new_var();
-    solver.phase[a.index()] = false;
-    solver.target_phase[a.index()] = true;
-    solver.phase[b.index()] = false;
-    solver.target_phase[b.index()] = true;
+    solver.phases.phase[a.index()] = false;
+    solver.phases.target_phase[a.index()] = true;
+    solver.phases.phase[b.index()] = false;
+    solver.phases.target_phase[b.index()] = true;
     solver.set_deterministic_phase(b, false);
 
     // Focused (stable = false): saved phase wins for a, forced for b.
-    solver.stable = false;
+    solver.restarts.stable = false;
     assert!(!solver.decision_polarity(a));
     assert!(!solver.decision_polarity(b));
 
     // Stable: target phase for a, forced still wins for b.
-    solver.stable = true;
+    solver.restarts.stable = true;
     assert!(solver.decision_polarity(a));
     assert!(!solver.decision_polarity(b));
 }
@@ -1326,11 +1326,11 @@ fn sat_caching_sat_phase_uses_sticky_prefix() {
         ..SolverConfig::default()
     });
     let a = solver.new_var();
-    solver.phase[a.index()] = false;
-    solver.target_phase[a.index()] = false;
-    solver.sat_caching_phase[a.index()] = true;
-    solver.sat_caching_sat_phase = true;
-    solver.stable = false;
+    solver.phases.phase[a.index()] = false;
+    solver.phases.target_phase[a.index()] = false;
+    solver.phases.sat_caching_phase[a.index()] = true;
+    solver.phases.sat_caching_sat_phase = true;
+    solver.restarts.stable = false;
     assert!(solver.decision_polarity(a));
 
     solver.config.sat_caching = 2;
@@ -1352,17 +1352,17 @@ fn sat_caching_toggles_and_records_prefix() {
     solver.add_clause([Lit::pos(a), Lit::pos(b)]);
     solver.trail.new_decision_level();
     solver.trail.assign_decision(Lit::pos(a));
-    solver.no_conflict_until = 1;
-    solver.sat_caching_trail_avg = 1.0;
+    solver.phases.no_conflict_until = 1;
+    solver.phases.sat_caching_trail_avg = 1.0;
     for _ in 0..400 {
         solver.sat_caching_on_conflict();
     }
-    assert!(solver.sat_caching_sat_phase);
-    assert_eq!(solver.sat_caching_next_toggle, 800);
+    assert!(solver.phases.sat_caching_sat_phase);
+    assert_eq!(solver.phases.sat_caching_next_toggle, 800);
 
     solver.sat_caching_on_conflict();
-    assert!(solver.sat_caching_phase[a.index()]);
-    assert_eq!(solver.sat_caching_best_size, 1);
+    assert!(solver.phases.sat_caching_phase[a.index()]);
+    assert_eq!(solver.phases.sat_caching_best_size, 1);
 }
 
 /// Hamming-distance-1 width-8 cubes self-subsume to a 7-lit clause, matching
@@ -1537,16 +1537,16 @@ fn rephase_walk_satisfies_original_clauses_and_respects_fixed() {
 
     // Run a walk with a generous budget from a bad phase (both false).
     solver.backtrack_with_phase_saving(0);
-    solver.phase[a.index()] = false;
-    solver.phase[b.index()] = false;
-    solver.last_walk_ticks = 0;
-    solver.ticks_focused = 100_000; // budget = 8000 ticks
+    solver.phases.phase[a.index()] = false;
+    solver.phases.phase[b.index()] = false;
+    solver.phases.last_walk_ticks = 0;
+    solver.restarts.ticks_focused = 100_000; // budget = 8000 ticks
     solver.walk();
 
     // The walk must have repaired the phases: (¬a ∨ b) satisfied and the
     // fixed variable c untouched by the flip loop (its value is forced).
-    let a_true = solver.phase[a.index()];
-    let b_true = solver.phase[b.index()];
+    let a_true = solver.phases.phase[a.index()];
+    let b_true = solver.phases.phase[b.index()];
     assert!(a_true == b_true || !a_true, "phase a={a_true} b={b_true}");
 }
 
@@ -1567,7 +1567,7 @@ fn rephase_incremental_push_pop_stays_consistent() {
     solver.pop();
     // Model restored: both rounds SAT with the original clauses only.
     assert_eq!(solver.solve(), SolverResult::Sat);
-    let _ = solver.rephase_rounds;
+    let _ = solver.phases.rephase_rounds;
 }
 
 /// Pins the `inprocess()` soundness defect CLOSED.  `config_presets`' module
@@ -3041,13 +3041,15 @@ fn pure_literal_pin_is_voided_and_restored_on_reintroduction() {
     solver.inprocess();
     assert!(
         solver
+            .recon
             .pure_literal_reconstruction
             .contains(&Lit::pos(Var::new(0))),
         "fixture must actually eliminate x as pure"
     );
-    assert_eq!(solver.pure_literal_reconstruction.len(), 1);
+    assert_eq!(solver.recon.pure_literal_reconstruction.len(), 1);
     assert!(
         solver
+            .recon
             .pure_deleted_clauses
             .iter()
             .any(|(pin, retired)| *pin == Lit::pos(Var::new(0)) && retired.len() == 2),
@@ -3060,6 +3062,7 @@ fn pure_literal_pin_is_voided_and_restored_on_reintroduction() {
     assert!(solver.add_clause_dimacs(&[-4])); // ¬c  ⇒ x = false
     assert!(
         !solver
+            .recon
             .pure_literal_reconstruction
             .contains(&Lit::pos(Var::new(0))),
         "the opposite-polarity mention must void the pin"
@@ -3092,12 +3095,14 @@ fn pure_literal_pin_survives_own_polarity_mention() {
     solver.inprocess();
     assert!(
         solver
+            .recon
             .pure_literal_reconstruction
             .contains(&Lit::pos(Var::new(0)))
     );
     solver.add_clause_dimacs(&[1, -2]); // mentions +x only
     assert!(
         solver
+            .recon
             .pure_literal_reconstruction
             .contains(&Lit::pos(Var::new(0))),
         "own-polarity mention must keep the pin"
@@ -3155,7 +3160,7 @@ fn equiv_substitution_grown_tail_stays_identity() {
         "a never-equated new variable must not read as eliminated"
     );
     assert_eq!(
-        solver.equiv_substitution.get(2),
+        solver.recon.equiv_substitution.get(2),
         Some(&Lit::pos(Var::new(2))),
         "the grown tail must be identity, not the resize fill value"
     );

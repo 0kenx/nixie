@@ -523,7 +523,7 @@ impl Solver {
     /// variables first – the passes skip frozen variables, so they only
     /// transform Boolean-structure variables the theory never observes.
     pub(super) fn destructive_preprocessing_safe(&self) -> bool {
-        !self.real_theory_attached || self.theory_vars_frozen
+        !self.incr.real_theory_attached || self.recon.theory_vars_frozen
     }
 
     /// Whether destructive inprocessing (elimination) may run right now.
@@ -546,7 +546,7 @@ impl Solver {
             // Assumption solving routes through the limited restart handler
             // and never reaches the inprocessing schedule, but stay
             // defensive: an eliminated variable can no longer be assumed.
-            && !self.assumptions_active
+            && !self.incr.assumptions_active
     }
 
     /// Pre-search fixpoint gate: unlike [`Self::eliminating`], the conflict
@@ -563,7 +563,7 @@ impl Solver {
         // advancing `elim_phases`, so an unguarded loop would spin forever.
         self.config.enable_bve
             && self.elimination_allowed()
-            && !self.elim_finished
+            && !self.recon.elim_finished
             && self.elim.elim_phases < ELIM_PRESEARCH_PHASES
             && (self.elim.elim_phases == 0 || self.elim.last_elim_eliminated > 0)
     }
@@ -572,7 +572,7 @@ impl Solver {
     /// there is something new to eliminate (units fixed at level 0 or
     /// original clauses removed/shrunk since the last phase).
     pub(super) fn eliminating(&self) -> bool {
-        if !self.config.enable_bve || self.elim_finished {
+        if !self.config.enable_bve || self.recon.elim_finished {
             return false;
         }
         // Proof-attached runs eliminate in both the pre-search fixpoint and
@@ -580,7 +580,7 @@ impl Solver {
         // justification (resolvent chains lead with the units of dropped
         // level-0 literals, then the parents; deletions are justification-
         // free; refuses cover the unprovable cases – see the study).
-        if self.stats.conflicts < self.lim_elim {
+        if self.stats.conflicts < self.recon.lim_elim {
             return false;
         }
         // Conflict scheduling (cadical parity): the first phase fires
@@ -595,7 +595,7 @@ impl Solver {
                 .trail
                 .level_start(1)
                 .min(self.trail.assignments().len())
-            || self.elim_mark_count > 0
+            || self.recon.elim_mark_count > 0
     }
 
     /// Scheduled elimination entry for the conflict handler: backtracks to
@@ -629,11 +629,11 @@ impl Solver {
     /// (armed env, `fold_retired / fold_orig_at_entry >= pct%`).
     fn fold_bve_skip_armed(&self) -> bool {
         let (armed, pct) = crate::fold_bve_skip_policy();
-        if !armed || self.fold_orig_at_entry == 0 {
+        if !armed || self.recon.fold_orig_at_entry == 0 {
             return false;
         }
-        let retired = u64::try_from(self.fold_retired).unwrap_or(u64::MAX);
-        let at_entry = u64::try_from(self.fold_orig_at_entry).unwrap_or(u64::MAX);
+        let retired = u64::try_from(self.recon.fold_retired).unwrap_or(u64::MAX);
+        let at_entry = u64::try_from(self.recon.fold_orig_at_entry).unwrap_or(u64::MAX);
         retired.saturating_mul(100) >= pct.saturating_mul(at_entry)
     }
 
@@ -650,17 +650,17 @@ impl Solver {
             .trail
             .level_start(1)
             .min(self.trail.assignments().len());
-        self.elim_mark.fill(false);
-        self.elim_mark_count = 0;
+        self.recon.elim_mark.fill(false);
+        self.recon.elim_mark_count = 0;
         // cadical: `lim.elim = conflicts + elimint * (phases + 1)`.
         let interval = self.config.elim_interval * (self.elim.elim_phases + 1);
-        self.lim_elim = self.stats.conflicts.saturating_add(interval);
+        self.recon.lim_elim = self.stats.conflicts.saturating_add(interval);
         #[cfg(feature = "std")]
         if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
             tracing::debug!(
                 "[elim] phase 1 skipped: fold collapse {}/{} originals (NIXIE_FOLD_BVE_SKIP)",
-                self.fold_retired,
-                self.fold_orig_at_entry
+                self.recon.fold_retired,
+                self.recon.fold_orig_at_entry
             );
         }
     }
@@ -684,7 +684,7 @@ impl Solver {
 
     fn mark_elim_one(&mut self, v: Var) {
         let i = v.index();
-        if i >= self.elim_mark.len() || self.elim_mark[i] {
+        if i >= self.recon.elim_mark.len() || self.recon.elim_mark[i] {
             return;
         }
         if self.trail.is_assigned(v) || self.var_eliminated(v) {
@@ -693,11 +693,11 @@ impl Solver {
         // Freeze set: theory-mapped variables are never eliminated (their
         // assignments surface to the theory, and the SMT layer's
         // term-to-var maps would dangle).
-        if self.frozen_vars.contains(&v) {
+        if self.recon.frozen_vars.contains(&v) {
             return;
         }
-        self.elim_mark[i] = true;
-        self.elim_mark_count += 1;
+        self.recon.elim_mark[i] = true;
+        self.recon.elim_mark_count += 1;
     }
 
     /// Controlled-differential formula dump (phase-1 yield-gap study and
@@ -760,9 +760,9 @@ impl Solver {
         if !self.elimination_allowed() {
             return SubstOutcome::Ok;
         }
-        self.elim_mark.resize(self.num_vars, false);
-        self.elim_var_flag.resize(self.num_vars, false);
-        self.bve_def.resize(self.num_vars, Vec::new());
+        self.recon.elim_mark.resize(self.num_vars, false);
+        self.recon.elim_var_flag.resize(self.num_vars, false);
+        self.recon.bve_def.resize(self.num_vars, Vec::new());
 
         // The very first phase schedules every active variable (cadical's
         // fresh-variable flags start marked).
@@ -817,7 +817,7 @@ impl Solver {
                 self.stats.conflicts,
                 self.num_vars,
                 self.clauses.num_original(),
-                self.elim_mark_count,
+                self.recon.elim_mark_count,
                 bound = self.elim.elim_bound,
             );
         }
@@ -876,11 +876,11 @@ impl Solver {
                 // `residue_fresh` every resolvent the eliminator ever added
                 // (the per-round form conflated prior phases' resolvents
                 // with originals - measured 75-90% "old" was ambiguous).
-                if self.diag_fresh_from == 0 {
-                    self.diag_fresh_from = self.clauses.num_slots() as u64;
+                if self.inproc.diag_fresh_from == 0 {
+                    self.inproc.diag_fresh_from = self.clauses.num_slots() as u64;
                 }
-                self.diag_sub_old = 0;
-                self.diag_sub_fresh = 0;
+                self.inproc.diag_sub_old = 0;
+                self.inproc.diag_sub_fresh = 0;
             }
             let (eliminated, complete, round_dirty, units) = self.elim_round(&mut definition_ticks);
             #[cfg(feature = "std")]
@@ -950,15 +950,15 @@ impl Solver {
             // two and (with the round now creating none of its own marks,
             // any residue the subsume pass retires still counts) keeps
             // round 2 running forever – the bound-growth blocker.
-            let marks_before = self.elim_mark_count;
+            let marks_before = self.recon.elim_mark_count;
             let (s, st) = self.subsume_round();
             #[cfg(feature = "std")]
             if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
                 tracing::debug!(
                     "[elim]   inter-round subsume: subsumed={s} strengthened={st} new_marks={} residue_old={} residue_fresh={}",
-                    self.elim_mark_count.saturating_sub(marks_before),
-                    self.diag_sub_old,
-                    self.diag_sub_fresh
+                    self.recon.elim_mark_count.saturating_sub(marks_before),
+                    self.inproc.diag_sub_old,
+                    self.inproc.diag_sub_fresh
                 );
             }
             subsumed += s;
@@ -967,7 +967,7 @@ impl Solver {
             if self.trivially_unsat {
                 return SubstOutcome::Unsat;
             }
-            if self.elim_mark_count > marks_before {
+            if self.recon.elim_mark_count > marks_before {
                 continue;
             }
             phase_complete = true;
@@ -993,17 +993,17 @@ impl Solver {
             && eliminated_total >= threshold as usize
         {
             for phase in [
-                &mut self.phase,
-                &mut self.best_phase,
-                &mut self.target_phase,
+                &mut self.phases.phase,
+                &mut self.phases.best_phase,
+                &mut self.phases.target_phase,
             ] {
                 phase.resize(self.num_vars, false);
                 phase.iter_mut().for_each(|p| *p = false);
             }
-            self.best_assigned = 0;
-            self.target_assigned = 0;
-            self.no_conflict_until = self.trail.assignments().len();
-            self.rephased = None;
+            self.phases.best_assigned = 0;
+            self.phases.target_assigned = 0;
+            self.phases.no_conflict_until = self.trail.assignments().len();
+            self.phases.rephased = None;
             tracing::debug!(
                 "[elim-reset-phases] phase {} retired {} vars: phase tables reset",
                 self.elim.elim_phases,
@@ -1020,11 +1020,11 @@ impl Solver {
 
         // cadical: `lim.elim = conflicts + elimint * (phases + 1)`.
         let interval = self.config.elim_interval * (self.elim.elim_phases + 1);
-        self.lim_elim = self.stats.conflicts.saturating_add(interval);
+        self.recon.lim_elim = self.stats.conflicts.saturating_add(interval);
 
         if eliminated_total == 0 && phase_complete && self.elim.elim_bound >= ELIM_BOUND_MAX {
             // Bound saturated and nothing left to try: stop scheduling.
-            self.elim_finished = true;
+            self.recon.elim_finished = true;
         }
 
         if self.trivially_unsat {
@@ -1078,7 +1078,10 @@ impl Solver {
         // to [1e7, 2e9] resolutions. Generous: elimination that completes is
         // almost always a net win; the budget only guards the pathological
         // case of a huge unproductive schedule.
-        let ticks = self.ticks_focused.saturating_add(self.ticks_stable);
+        let ticks = self
+            .restarts
+            .ticks_focused
+            .saturating_add(self.restarts.ticks_stable);
         let delta = ticks.clamp(ELIM_MIN_EFFORT, ELIM_MAX_EFFORT);
         self.elim_round_with_budget(delta, definition_ticks)
     }
@@ -1197,8 +1200,8 @@ impl Solver {
 
         // Seed the schedule from the mark vector (cheapest first).
         for idx in 0..num_vars {
-            if self.elim_mark[idx] {
-                self.elim_mark[idx] = false;
+            if self.recon.elim_mark[idx] {
+                self.recon.elim_mark[idx] = false;
                 let rank = ElimRank::of(
                     ctx.noccs[Lit::pos(Var::new(idx as u32)).code() as usize],
                     ctx.noccs[Lit::neg(Var::new(idx as u32)).code() as usize],
@@ -1206,7 +1209,7 @@ impl Solver {
                 ctx.schedule.push(core::cmp::Reverse((rank, idx as u32)));
             }
         }
-        self.elim_mark_count = 0;
+        self.recon.elim_mark_count = 0;
 
         while let Some(core::cmp::Reverse((_, v))) = ctx.schedule.pop() {
             if self.trivially_unsat {
@@ -1272,7 +1275,8 @@ impl Solver {
                 self.elim_retire(cid);
                 self.stats.deleted_clauses += 1;
             }
-            self.learned_clause_ids
+            self.reduction
+                .learned_clause_ids
                 .retain(|&cid| self.clauses.get(cid).is_some_and(|c| !c.deleted));
         }
 
@@ -1286,7 +1290,10 @@ impl Solver {
 
     /// cadical `try_to_eliminate_variable`.
     fn elim_try_variable(&mut self, ctx: &mut Eliminator, v: Var) {
-        if self.trail.is_assigned(v) || self.var_eliminated(v) || self.frozen_vars.contains(&v) {
+        if self.trail.is_assigned(v)
+            || self.var_eliminated(v)
+            || self.recon.frozen_vars.contains(&v)
+        {
             return;
         }
         let mut pivot = Lit::pos(v);
@@ -1342,7 +1349,7 @@ impl Solver {
             // amplitude is now confirmed five independent ways.
             if self.elim.elim_bound >= 0 && elim_onesided_enabled() {
                 self.elim_retire_pivot_clauses(ctx, pivot);
-                self.elim_var_flag[v.index()] = true;
+                self.recon.elim_var_flag[v.index()] = true;
                 ctx.eliminated += 1;
                 ctx.dirty = true;
                 if dtl {
@@ -1399,6 +1406,7 @@ impl Solver {
         // `NIXIE_AND_GATES`, proof-free runs only (same policy as the
         // definition path).
         if self
+            .control
             .and_gates_override
             .unwrap_or_else(crate::and_gates_enabled)
             && self.proof.is_none()
@@ -1418,7 +1426,7 @@ impl Solver {
             ) {
                 self.elim_add_resolvents(ctx, &collected);
                 self.elim_retire_pivot_clauses(ctx, pivot);
-                self.elim_var_flag[pivot.var().index()] = true;
+                self.recon.elim_var_flag[pivot.var().index()] = true;
                 ctx.eliminated += 1;
                 self.stats.and_gate_eliminated = self.stats.and_gate_eliminated.saturating_add(1);
                 ctx.dirty = true;
@@ -1450,7 +1458,7 @@ impl Solver {
                     ) {
                         self.elim_add_resolvents(ctx, &collected);
                         self.elim_retire_pivot_clauses(ctx, pivot);
-                        self.elim_var_flag[pivot.var().index()] = true;
+                        self.recon.elim_var_flag[pivot.var().index()] = true;
                         ctx.eliminated += 1;
                         self.stats.definition_eliminated =
                             self.stats.definition_eliminated.saturating_add(1);
@@ -1475,7 +1483,7 @@ impl Solver {
 
             self.elim_add_resolvents(ctx, &collected);
             self.elim_retire_pivot_clauses(ctx, pivot);
-            self.elim_var_flag[v.index()] = true;
+            self.recon.elim_var_flag[v.index()] = true;
             ctx.eliminated += 1;
             ctx.dirty = true;
         }
@@ -1806,7 +1814,7 @@ impl Solver {
             // non-empty chain intact); a missing unit id leaves the chain
             // empty (the verdict stays correct – search rediscovers the
             // conflict – but the proof would not verify).
-            if self.lrat && self.lrat_chain.is_empty() {
+            if self.lrat && self.lrat_ids.lrat_chain.is_empty() {
                 let mut ok = true;
                 let mut chain: SmallVec<[i64; 8]> = SmallVec::new();
                 'z: for parent in [cid, nid] {
@@ -1828,7 +1836,7 @@ impl Solver {
                 if ok {
                     chain.push(self.proof_clause_id(cid));
                     chain.push(self.proof_clause_id(nid));
-                    self.lrat_chain.extend(chain.iter().copied());
+                    self.lrat_ids.lrat_chain.extend(chain.iter().copied());
                 }
             }
             self.trivially_unsat = true;
@@ -1999,20 +2007,20 @@ impl Solver {
                 // of `x` retired here because it contains `±y`) must be
                 // repairable too, which a positive-side-only record cannot
                 // express (the summle_X4053 false-model root cause).
-                self.ext_stack.push(side.code());
-                self.ext_stack.extend(lits.iter().map(|l| l.code()));
-                self.ext_stack.push(u32::MAX);
+                self.recon.ext_stack.push(side.code());
+                self.recon.ext_stack.extend(lits.iter().map(|l| l.code()));
+                self.recon.ext_stack.push(u32::MAX);
                 if side == pos_lit {
                     let stripped: SmallVec<[Lit; 4]> =
                         lits.iter().copied().filter(|&l| l != side).collect();
-                    self.bve_def[pivot.var().index()].push(stripped);
+                    self.recon.bve_def[pivot.var().index()].push(stripped);
                 }
                 self.elim_retire_clause_lits(ctx, cid, &lits);
             }
             ctx.occs.clear(side.code() as usize);
             ctx.noccs[side.code() as usize] = 0;
         }
-        self.bve_order.push(pivot.var());
+        self.recon.bve_order.push(pivot.var());
     }
 
     /// Retire (mark deleted) one clause and reschedule the variables of all
@@ -2060,7 +2068,7 @@ impl Solver {
             let v = lit.var();
             if !self.trail.is_assigned(v)
                 && !self.var_eliminated(v)
-                && !self.frozen_vars.contains(&v)
+                && !self.recon.frozen_vars.contains(&v)
             {
                 let rank = ElimRank::of(
                     ctx.noccs[Lit::pos(v).code() as usize],
@@ -2174,7 +2182,7 @@ impl Solver {
         for v in vars {
             if !self.trail.is_assigned(v)
                 && !self.var_eliminated(v)
-                && !self.frozen_vars.contains(&v)
+                && !self.recon.frozen_vars.contains(&v)
             {
                 let rank = ElimRank::of(
                     ctx.noccs[Lit::pos(v).code() as usize],
@@ -2205,12 +2213,12 @@ impl Solver {
                 // first propagates its literal, the second conflicts. Seed
                 // the chain for `drat_emit_empty(None)`; a missing id leaves
                 // it empty (verdict still correct, proof degraded).
-                if self.lrat && self.lrat_chain.is_empty() {
+                if self.lrat && self.lrat_ids.lrat_chain.is_empty() {
                     let a = self.proof_unit_id_get_or_zero(lit.negate().to_dimacs());
                     let b = self.proof_unit_id_get_or_zero(lit.to_dimacs());
                     if a != 0 && b != 0 {
-                        self.lrat_chain.push(a);
-                        self.lrat_chain.push(b);
+                        self.lrat_ids.lrat_chain.push(a);
+                        self.lrat_ids.lrat_chain.push(b);
                     }
                 }
                 self.trivially_unsat = true;

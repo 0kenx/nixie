@@ -37,10 +37,10 @@ impl Solver {
     /// Pick next variable to branch on
     pub(super) fn pick_branch_var(&mut self) -> Option<Var> {
         // Finite-domain equalities first (O(|priority|), not O(num_vars)).
-        if !self.domain_priority.is_empty() {
-            for &v in &self.domain_priority {
+        if !self.phases.domain_priority.is_empty() {
+            for &v in &self.phases.domain_priority {
                 if !self.trail.is_assigned(v) && self.branchable(v) {
-                    self.last_branch_source = BranchSource::Domain;
+                    self.phases.last_branch_source = BranchSource::Domain;
                     return Some(v);
                 }
             }
@@ -56,7 +56,7 @@ impl Solver {
             if let Ok(mut h) = ext.lock()
                 && let Some(chosen) = h.select(&candidates, &scores)
             {
-                self.last_branch_source = BranchSource::External;
+                self.phases.last_branch_source = BranchSource::External;
                 return Some(chosen);
             }
         }
@@ -66,7 +66,7 @@ impl Solver {
             while let Some(var) = self.lrb.select() {
                 if !self.trail.is_assigned(var) && self.branchable(var) {
                     self.lrb.on_assign(var);
-                    self.last_branch_source = BranchSource::Lrb;
+                    self.phases.last_branch_source = BranchSource::Lrb;
                     return Some(var);
                 }
             }
@@ -79,7 +79,7 @@ impl Solver {
 
             while let Some(var) = self.chb.pop_max() {
                 if !self.trail.is_assigned(var) && self.branchable(var) {
-                    self.last_branch_source = BranchSource::Chb;
+                    self.phases.last_branch_source = BranchSource::Chb;
                     return Some(var);
                 }
             }
@@ -97,7 +97,7 @@ impl Solver {
                 let policy_focused = if tiered {
                     !self.policy_stable()
                 } else {
-                    !self.stable
+                    !self.restarts.stable
                 };
                 policy_focused && self.config.focused_vmtf
             } else {
@@ -111,9 +111,9 @@ impl Solver {
                 // `!branchable`: eliminated unless its retired clauses were
                 // resurrected by re-introduction (see `branchable`).
                 let trail = &self.trail;
-                let subst = &self.equiv_substitution;
-                let bve = &self.bve_def;
-                let rementioned = &self.ext_rementioned;
+                let subst = &self.recon.equiv_substitution;
+                let bve = &self.recon.bve_def;
+                let rementioned = &self.recon.ext_rementioned;
                 let unbranchable = |v: Var| {
                     (subst.get(v.index()).is_some_and(|&r| r.var() != v)
                         || bve.get(v.index()).is_some_and(|d| !d.is_empty()))
@@ -134,7 +134,7 @@ impl Solver {
                     }
                     assigned || unbranchable(v)
                 }) {
-                    self.last_branch_source = BranchSource::Vmtf;
+                    self.phases.last_branch_source = BranchSource::Vmtf;
                     return Some(var);
                 }
             }
@@ -147,7 +147,7 @@ impl Solver {
                 );
 
                 if !self.trail.is_assigned(var) && self.branchable(var) {
-                    self.last_branch_source = BranchSource::Vsids;
+                    self.phases.last_branch_source = BranchSource::Vsids;
                     return Some(var);
                 }
             }
@@ -184,7 +184,7 @@ impl Solver {
                 }
             });
         if fallback.is_some() {
-            self.last_branch_source = BranchSource::Fallback;
+            self.phases.last_branch_source = BranchSource::Fallback;
         }
         fallback
     }
@@ -211,7 +211,7 @@ impl Solver {
             self.stats.decisions,
             level,
             var.index(),
-            self.last_branch_source,
+            self.phases.last_branch_source,
             u8::from(polarity),
         );
     }
@@ -284,7 +284,7 @@ impl Solver {
         self.update_target_and_best();
         // Borrow disjoint Solver fields (everything except `trail`, which the
         // `backtrack_to_with_callback` call borrows mutably).
-        let phase = &mut self.phase;
+        let phase = &mut self.phases.phase;
         let lrb = &mut self.lrb;
         let vsids = &mut self.vsids;
         let chb = &mut self.chb;
@@ -319,7 +319,7 @@ impl Solver {
         // cadical `backtrack_without_updating_phases`: the conflict-free
         // prefix can never point past the surviving trail.
         let kept = self.trail.assignments().len();
-        self.no_conflict_until = self.no_conflict_until.min(kept);
+        self.phases.no_conflict_until = self.phases.no_conflict_until.min(kept);
         // In-search XOR propagation: roll the matrix folds back with the
         // trail (see `backtrack`'s call for the LIFO argument).
         self.xor_search_rollback();
@@ -354,7 +354,7 @@ impl Solver {
         // (`backtrack_without_updating_phases`); target/best are *not* updated
         // from probe/assumption unwinds (cadical reserves that for `backtrack`).
         let kept = self.trail.assignments().len();
-        self.no_conflict_until = self.no_conflict_until.min(kept);
+        self.phases.no_conflict_until = self.phases.no_conflict_until.min(kept);
         // In-search XOR propagation: roll the matrix folds back with the
         // trail (fold indices are strictly increasing, so this restores
         // the propagate/undo LIFO contract exactly).  No-op unless
@@ -441,7 +441,7 @@ impl Solver {
             let policy_focused = if tiered_rt {
                 !self.policy_stable()
             } else {
-                !self.stable
+                !self.restarts.stable
             };
             policy_focused && self.config.focused_vmtf
         } else {
@@ -497,9 +497,9 @@ impl Solver {
     /// coupling is severed (pre-registration in the tiered-port study).
     pub(super) fn policy_stable(&self) -> bool {
         if crate::tiered_null_enabled() {
-            self.tiered_policy_stable
+            self.restarts.tiered_policy_stable
         } else {
-            self.stable
+            self.restarts.stable
         }
     }
 
@@ -510,7 +510,8 @@ impl Solver {
     pub(super) fn tiered_update_focused_restart_limit(&mut self) {
         let n = self.stats.restarts;
         let delta = (n as f64 + 9.0).log10().max(1.0) as u64;
-        self.tiered_focused_restart_limit = self.stats.conflicts.saturating_add(delta.max(1));
+        self.restarts.tiered_focused_restart_limit =
+            self.stats.conflicts.saturating_add(delta.max(1));
     }
 
     /// The tiered per-mode schedule (`NIXIE_TIERED`, pre-registered in
@@ -529,17 +530,20 @@ impl Solver {
     ///   search cursor to the queue tail (`reset_search_of_queue`), and
     ///   re-arm the focused restart min-gap.
     fn check_stabilize_tiered(&mut self) {
-        let total_ticks = self.ticks_focused.saturating_add(self.ticks_stable);
+        let total_ticks = self
+            .restarts
+            .ticks_focused
+            .saturating_add(self.restarts.ticks_stable);
         // Lazy init (kissat `init_mode_limit`: `modeinit` conflicts).
-        if self.tiered_switched == 0 && self.tiered_lim_conflicts == 0 {
-            self.tiered_lim_conflicts = self.stats.conflicts.saturating_add(1000);
-            self.tiered_phase_entry_ticks = total_ticks;
+        if self.restarts.tiered_switched == 0 && self.restarts.tiered_lim_conflicts == 0 {
+            self.restarts.tiered_lim_conflicts = self.stats.conflicts.saturating_add(1000);
+            self.restarts.tiered_phase_entry_ticks = total_ticks;
             return;
         }
-        let switching = if self.stable {
-            total_ticks >= self.tiered_lim_ticks
+        let switching = if self.restarts.stable {
+            total_ticks >= self.restarts.tiered_lim_ticks
         } else {
-            self.stats.conflicts >= self.tiered_lim_conflicts
+            self.stats.conflicts >= self.restarts.tiered_lim_conflicts
         };
         if !switching {
             return;
@@ -548,26 +552,26 @@ impl Solver {
         // schedule that length becomes the next *stable* phase's budget
         // whenever the outgoing phase is focused (odd switch count →
         // entering stable, even → entering focused).
-        let delta_ticks = total_ticks.saturating_sub(self.tiered_phase_entry_ticks);
-        self.tiered_switched = self.tiered_switched.saturating_add(1);
-        self.stable = !self.stable;
-        self.stabphases = self.stabphases.saturating_add(1);
-        if self.stable {
-            self.tiered_lim_ticks = total_ticks.saturating_add(delta_ticks.max(1));
+        let delta_ticks = total_ticks.saturating_sub(self.restarts.tiered_phase_entry_ticks);
+        self.restarts.tiered_switched = self.restarts.tiered_switched.saturating_add(1);
+        self.restarts.stable = !self.restarts.stable;
+        self.restarts.stabphases = self.restarts.stabphases.saturating_add(1);
+        if self.restarts.stable {
+            self.restarts.tiered_lim_ticks = total_ticks.saturating_add(delta_ticks.max(1));
         } else {
-            let count = self.tiered_switched / 2;
+            let count = self.restarts.tiered_switched / 2;
             let growth = (count as f64 + 9.0).log10().max(1.0).powi(4);
             let scaled = ((1000.0 * count as f64) * growth).max(1.0) as u64;
-            self.tiered_lim_conflicts = self.stats.conflicts.saturating_add(scaled);
+            self.restarts.tiered_lim_conflicts = self.stats.conflicts.saturating_add(scaled);
         }
-        self.tiered_phase_entry_ticks = total_ticks;
+        self.restarts.tiered_phase_entry_ticks = total_ticks;
         // Null arm: re-draw the policy coin at every phase boundary.
         if crate::tiered_null_enabled() {
-            self.tiered_policy_stable = self.rand_u64() & 1 == 1;
+            self.restarts.tiered_policy_stable = self.rand_u64() & 1 == 1;
         }
         // Switch hooks (kissat `switch_to_{stable,focused}_mode`).
         if self.policy_stable() {
-            self.reluctant.enable(1024, 1 << 20);
+            self.restarts.reluctant.enable(1024, 1 << 20);
             // kissat `update_scores`: re-push any active variable the heap
             // lost (elimination/freeze bookkeeping can drop entries).
             let n = self.num_vars;
@@ -578,7 +582,7 @@ impl Solver {
                 }
             }
         } else {
-            self.reluctant.disable();
+            self.restarts.reluctant.disable();
             self.vmtf.reset_search_cursor();
             self.tiered_update_focused_restart_limit();
         }
@@ -598,32 +602,35 @@ impl Solver {
             self.check_stabilize_tiered();
             return;
         }
-        let current_ticks = if self.stable {
-            self.ticks_stable
+        let current_ticks = if self.restarts.stable {
+            self.restarts.ticks_stable
         } else {
-            self.ticks_focused
+            self.restarts.ticks_focused
         };
         let faithful = crate::stab_faithful_enabled() || crate::stab_null_enabled();
         // First switch: the faithful port uses cadical `stabilizing ()`'s
         // conflict-based trigger (`stats.conflicts <= lim.stabilize` with
         // `stabilizeinit` = 1000); the historical schedule used a fixed tick
         // budget (`stabilize_base`).
-        let ready = if self.stabphases == 0 {
+        let ready = if self.restarts.stabphases == 0 {
             if faithful {
                 self.stats.conflicts < 1000
             } else {
-                self.ticks_focused < self.config.stabilize_base
+                self.restarts.ticks_focused < self.config.stabilize_base
             }
         } else {
-            current_ticks < self.lim_stabilize
+            current_ticks < self.restarts.lim_stabilize
         };
         if ready {
             return;
         }
         // Swap per-mode averages and switch mode.
-        core::mem::swap(&mut self.glue_current, &mut self.glue_saved);
-        self.stable = !self.stable;
-        self.stabphases = self.stabphases.saturating_add(1);
+        core::mem::swap(
+            &mut self.restarts.glue_current,
+            &mut self.restarts.glue_saved,
+        );
+        self.restarts.stable = !self.restarts.stable;
+        self.restarts.stabphases = self.restarts.stabphases.saturating_add(1);
 
         if faithful {
             // cadical restart.cpp::stabilizing tail:
@@ -635,41 +642,42 @@ impl Solver {
             //
             // The increment is *measured* from phase 1's consumed ticks, not
             // a config constant; growth is quadratic in completed phases.
-            let old_mode_ticks = if self.stable {
-                self.ticks_focused
+            let old_mode_ticks = if self.restarts.stable {
+                self.restarts.ticks_focused
             } else {
-                self.ticks_stable
+                self.restarts.ticks_stable
             };
-            let delta_ticks = old_mode_ticks.saturating_sub(self.stab_last_ticks);
+            let delta_ticks = old_mode_ticks.saturating_sub(self.restarts.stab_last_ticks);
             // Phase-1 delta defines the increment; later deltas are ignored
             // by cadical (`if (!inc.stabilize)`).
-            if self.stab_inc == 0 {
-                self.stab_inc = delta_ticks.max(1);
+            if self.restarts.stab_inc == 0 {
+                self.restarts.stab_inc = delta_ticks.max(1);
             }
-            let stabphases = self.stabphases;
+            let stabphases = self.restarts.stabphases;
             let next_delta = if crate::stab_null_enabled() && stabphases > 1 {
                 // NULL ARM: same multiset of quadratic lengths
                 // {inc*k^2 : k <= stabphases}, drawn without replacement in a
                 // pseudo-random order – growth semantics removed.
-                if self.stab_null_pending.is_empty() {
-                    self.stab_null_pending = (1..=stabphases)
-                        .map(|k| self.stab_inc.saturating_mul(k).saturating_mul(k))
+                if self.restarts.stab_null_pending.is_empty() {
+                    self.restarts.stab_null_pending = (1..=stabphases)
+                        .map(|k| self.restarts.stab_inc.saturating_mul(k).saturating_mul(k))
                         .collect();
                 }
-                let idx = (self.rand_u64() as usize) % self.stab_null_pending.len();
-                self.stab_null_pending.swap_remove(idx)
+                let idx = (self.rand_u64() as usize) % self.restarts.stab_null_pending.len();
+                self.restarts.stab_null_pending.swap_remove(idx)
             } else {
-                self.stab_inc
+                self.restarts
+                    .stab_inc
                     .saturating_mul(stabphases)
                     .saturating_mul(stabphases)
             };
-            let new_mode_ticks = if self.stable {
-                self.ticks_stable
+            let new_mode_ticks = if self.restarts.stable {
+                self.restarts.ticks_stable
             } else {
-                self.ticks_focused
+                self.restarts.ticks_focused
             };
-            self.lim_stabilize = new_mode_ticks.saturating_add(next_delta.max(1));
-            self.stab_last_ticks = new_mode_ticks;
+            self.restarts.lim_stabilize = new_mode_ticks.saturating_add(next_delta.max(1));
+            self.restarts.stab_last_ticks = new_mode_ticks;
         } else {
             // Quadratic growth of the next phase length (cadical `next_delta =
             // inc × stabphases²`), measured in the new mode's ticks. The
@@ -677,27 +685,27 @@ impl Solver {
             let next_delta = self
                 .config
                 .stabilize_base
-                .saturating_mul(self.stabphases)
-                .saturating_mul(self.stabphases);
-            let new_mode_ticks = if self.stable {
-                self.ticks_stable
+                .saturating_mul(self.restarts.stabphases)
+                .saturating_mul(self.restarts.stabphases);
+            let new_mode_ticks = if self.restarts.stable {
+                self.restarts.ticks_stable
             } else {
-                self.ticks_focused
+                self.restarts.ticks_focused
             };
-            self.lim_stabilize = new_mode_ticks.saturating_add(next_delta);
+            self.restarts.lim_stabilize = new_mode_ticks.saturating_add(next_delta);
         }
         // Enable/disable the reluctant (Luby) restart trigger for stable mode.
-        if self.stable {
-            self.reluctant.enable(1024, 1 << 20);
+        if self.restarts.stable {
+            self.restarts.reluctant.enable(1024, 1 << 20);
         } else {
-            self.reluctant.disable();
+            self.restarts.reluctant.disable();
         }
     }
 
     /// Restart
     pub(super) fn restart(&mut self) {
         self.stats.restarts += 1;
-        if self.stable {
+        if self.restarts.stable {
             self.stats.restarts_stable += 1;
         }
         // T1 bookkeeping (inert unless the stall trigger is armed): the
@@ -706,10 +714,10 @@ impl Solver {
             let gap = self
                 .stats
                 .conflicts
-                .saturating_sub(self.last_restart_conflict);
-            self.last_restart_conflict = self.stats.conflicts;
+                .saturating_sub(self.restarts.last_restart_conflict);
+            self.restarts.last_restart_conflict = self.stats.conflicts;
             let a = 1.0 / 8.0;
-            self.restart_gap_ema += a * (gap as f64 - self.restart_gap_ema);
+            self.restarts.restart_gap_ema += a * (gap as f64 - self.restarts.restart_gap_ema);
             // Null arm (`NIXIE_RESTART_STALL_NULL=1`): a second EMA fed
             // from a pseudo-randomly chosen RING entry of the same gaps –
             // same magnitudes and window, no current-stall alignment. The
@@ -717,10 +725,11 @@ impl Solver {
             // trajectory-identical.
             if crate::restart_stall_null_enabled() {
                 let slot = (self.stats.restarts % 8) as usize;
-                self.restart_gap_ring[slot] = gap as f64;
+                self.restarts.restart_gap_ring[slot] = gap as f64;
                 let pick = (self.rand_u64() % 8) as usize;
-                let scrambled = self.restart_gap_ring[pick];
-                self.restart_gap_ema_null += a * (scrambled - self.restart_gap_ema_null);
+                let scrambled = self.restarts.restart_gap_ring[pick];
+                self.restarts.restart_gap_ema_null +=
+                    a * (scrambled - self.restarts.restart_gap_ema_null);
             }
         }
         // Target/best phase bookkeeping no longer lives here: every
@@ -746,7 +755,7 @@ impl Solver {
         // Calculate next restart threshold based on strategy
         match self.config.restart_strategy {
             RestartStrategy::Luby => {
-                self.luby_index += 1;
+                self.restarts.luby_index += 1;
                 // Cap the Luby value: the sequence grows as 2^k, so on long runs
                 // the restart interval explodes into multi-10k-conflict grinds
                 // (a 3-30x slowdown vs cadical on r3sat n300/n350). Capping
@@ -754,7 +763,7 @@ impl Solver {
                 // structure. Mode-dependent under the stable/focused schedule:
                 // focused = frequent (focused_luby_cap), stable = rare (uncapped).
                 let cap = if self.config.enable_stabilize {
-                    if self.stable {
+                    if self.restarts.stable {
                         0
                     } else {
                         self.config.focused_luby_cap
@@ -763,21 +772,22 @@ impl Solver {
                     self.config.luby_cap
                 };
                 let luby = if cap == 0 {
-                    Self::luby(self.luby_index)
+                    Self::luby(self.restarts.luby_index)
                 } else {
-                    Self::luby(self.luby_index).min(cap)
+                    Self::luby(self.restarts.luby_index).min(cap)
                 };
-                self.restart_threshold = self.stats.conflicts + luby * self.config.restart_interval;
+                self.restarts.restart_threshold =
+                    self.stats.conflicts + luby * self.config.restart_interval;
             }
             RestartStrategy::Geometric => {
-                let current_interval = if self.restart_threshold > self.stats.conflicts {
-                    self.restart_threshold - self.stats.conflicts
+                let current_interval = if self.restarts.restart_threshold > self.stats.conflicts {
+                    self.restarts.restart_threshold - self.stats.conflicts
                 } else {
                     self.config.restart_interval
                 };
                 let next_interval =
                     (current_interval as f64 * self.config.restart_multiplier) as u64;
-                self.restart_threshold = self.stats.conflicts + next_interval;
+                self.restarts.restart_threshold = self.stats.conflicts + next_interval;
             }
             RestartStrategy::Glucose => {
                 // LBD-driven restart: the restart *decision* is made in the solve
@@ -785,29 +795,32 @@ impl Solver {
                 // Here we just enforce a minimum gap between restarts
                 // (`restart_interval`) so the solver does not thrash, then wait
                 // for the next degradation.
-                self.restart_threshold = self.stats.conflicts + self.config.restart_interval;
+                self.restarts.restart_threshold =
+                    self.stats.conflicts + self.config.restart_interval;
             }
             RestartStrategy::LocalLbd => {
                 // Local restarts based on LBD
                 // Check if we should do a local restart
-                self.conflicts_since_local_restart += 1;
+                self.restarts.conflicts_since_local_restart += 1;
 
-                if self.conflicts_since_local_restart >= 50 && self.should_local_restart() {
+                if self.restarts.conflicts_since_local_restart >= 50 && self.should_local_restart()
+                {
                     // Perform local restart - backtrack to a safe level, not to 0
                     let local_level = self.compute_local_restart_level();
                     self.backtrack_with_phase_saving(local_level);
-                    self.conflicts_since_local_restart = 0;
+                    self.restarts.conflicts_since_local_restart = 0;
                     // Reset recent LBD for next window
-                    self.recent_lbd_sum = 0;
-                    self.recent_lbd_count = 0;
+                    self.restarts.recent_lbd_sum = 0;
+                    self.restarts.recent_lbd_count = 0;
                 } else {
                     // Standard restart if too many conflicts
-                    let current_interval = if self.restart_threshold > self.stats.conflicts {
-                        self.restart_threshold - self.stats.conflicts
+                    let current_interval = if self.restarts.restart_threshold > self.stats.conflicts
+                    {
+                        self.restarts.restart_threshold - self.stats.conflicts
                     } else {
                         self.config.restart_interval
                     };
-                    self.restart_threshold = self.stats.conflicts + current_interval;
+                    self.restarts.restart_threshold = self.stats.conflicts + current_interval;
                 }
                 return; // Don't do full backtrack to 0
             }
@@ -851,30 +864,31 @@ impl Solver {
         let policy_stable = if tiered {
             self.policy_stable()
         } else {
-            self.stable
+            self.restarts.stable
         };
         if (self.config.rephase == 2 || tiered) && !policy_stable {
             return;
         }
-        let reset = self.rephased.is_some() && self.stats.conflicts > self.last_rephase_conflicts;
+        let reset = self.phases.rephased.is_some()
+            && self.stats.conflicts > self.phases.last_rephase_conflicts;
         if reset {
-            self.target_assigned = 0;
+            self.phases.target_assigned = 0;
             // A `best` rephase just replayed the old best array; re-arm it so
             // the next conflict-free prefix can establish a fresh best.
-            if self.rephased == Some(RephaseKind::Best) {
-                self.best_assigned = 0;
+            if self.phases.rephased == Some(RephaseKind::Best) {
+                self.phases.best_assigned = 0;
             }
         }
-        if self.no_conflict_until > self.target_assigned {
+        if self.phases.no_conflict_until > self.phases.target_assigned {
             self.copy_phases(PhaseArray::Target);
-            self.target_assigned = self.no_conflict_until;
+            self.phases.target_assigned = self.phases.no_conflict_until;
         }
-        if self.no_conflict_until > self.best_assigned {
+        if self.phases.no_conflict_until > self.phases.best_assigned {
             self.copy_phases(PhaseArray::Best);
-            self.best_assigned = self.no_conflict_until;
+            self.phases.best_assigned = self.phases.no_conflict_until;
         }
         if reset {
-            self.rephased = None;
+            self.phases.rephased = None;
         }
     }
 
@@ -896,23 +910,23 @@ impl Solver {
         // trail first (see the doc comment on `PhaseArray`); then snapshot.
         for &lit in self.trail.assignments() {
             let vi = lit.var().index();
-            if vi < self.phase.len() {
-                self.phase[vi] = lit.is_pos();
+            if vi < self.phases.phase.len() {
+                self.phases.phase[vi] = lit.is_pos();
             }
         }
         let dst = match dst {
-            PhaseArray::Target => &mut self.target_phase,
-            PhaseArray::Best => &mut self.best_phase,
+            PhaseArray::Target => &mut self.phases.target_phase,
+            PhaseArray::Best => &mut self.phases.best_phase,
         };
         // Guarded grow (slack arrays are never truncated back – the
         // per-var slack policy keeps `len >= num_vars`), then a
         // min-length copy: `copy_from_slice` demands equal lengths, and
-        // `self.phase` may legally carry slack rows.
+        // `self.phases.phase` may legally carry slack rows.
         if dst.len() < self.num_vars {
             dst.resize(self.num_vars, false);
         }
-        let n = dst.len().min(self.phase.len());
-        dst[..n].copy_from_slice(&self.phase[..n]);
+        let n = dst.len().min(self.phases.phase.len());
+        dst[..n].copy_from_slice(&self.phases.phase[..n]);
     }
 
     /// cadical `Internal::rephasing()`: whether the rephase limit was reached.
@@ -923,12 +937,12 @@ impl Solver {
         // Tiered arm (kissat `rephasing`): stable-only, on TOTAL conflicts
         // (not per-mode counters) - focused phases never rephase or walk.
         if crate::tiered_enabled() || crate::tiered_null_enabled() {
-            return self.policy_stable() && self.stats.conflicts > self.lim_rephase;
+            return self.policy_stable() && self.stats.conflicts > self.phases.lim_rephase;
         }
         if self.config.rephase == 2 {
-            self.stable && self.stats.stable_conflicts > self.lim_rephase
+            self.restarts.stable && self.stats.stable_conflicts > self.phases.lim_rephase
         } else {
-            self.stats.conflicts > self.lim_rephase
+            self.stats.conflicts > self.phases.lim_rephase
         }
     }
 
@@ -937,11 +951,11 @@ impl Solver {
     /// (`solve`'s inlined loop and `solve_with_theory`).
     pub(super) fn init_rephase_limits(&mut self) {
         if self.config.rephase > 0 && self.config.rephase_interval > 0 {
-            self.lim_rephase = self
+            self.phases.lim_rephase = self
                 .stats
                 .conflicts
                 .saturating_add(self.config.rephase_interval);
-            self.rephase_rounds = [0, 0];
+            self.phases.rephase_rounds = [0, 0];
         }
         // cadical's initial probe limit (init_search_limits): conflicts +
         // `inprobeint × log10(irredundant + 10)²`, i.e. scaled by the size of
@@ -949,12 +963,12 @@ impl Solver {
         // 13k, ≈ 2 300 at 60k) – and kept as-is on incremental solves once
         // initialized (cadical's `incremental` branch). Only the first solve
         // of a solver instance takes this branch (`lim_inprobe_inited`).
-        if !self.lim_inprobe_inited {
-            self.lim_inprobe_inited = true;
+        if !self.inproc.lim_inprobe_inited {
+            self.inproc.lim_inprobe_inited = true;
             let irredundant = self.clauses.num_original() as f64;
             let delta = (irredundant + 10.0).log10();
             let delta = (delta * delta) * super::probe::INPROBE_BASE_INTERVAL as f64;
-            self.lim_inprobe = self.stats.conflicts.saturating_add(delta.max(1.0) as u64);
+            self.inproc.lim_inprobe = self.stats.conflicts.saturating_add(delta.max(1.0) as u64);
         }
         self.reset_sat_caching_period();
     }
@@ -963,13 +977,13 @@ impl Solver {
     const SAT_CACHING_TRAIL_ALPHA: f64 = 1e-5;
 
     fn reset_sat_caching_period(&mut self) {
-        self.sat_caching_sat_phase = false;
-        self.sat_caching_phase_counter = 0;
-        self.sat_caching_next_toggle = Self::SAT_CACHING_PERIOD;
-        self.sat_caching_unsat_budget = Self::SAT_CACHING_PERIOD;
-        self.sat_caching_sat_budget = Self::SAT_CACHING_PERIOD;
-        self.sat_caching_best_size = 0;
-        self.sat_caching_trail_avg = 0.0;
+        self.phases.sat_caching_sat_phase = false;
+        self.phases.sat_caching_phase_counter = 0;
+        self.phases.sat_caching_next_toggle = Self::SAT_CACHING_PERIOD;
+        self.phases.sat_caching_unsat_budget = Self::SAT_CACHING_PERIOD;
+        self.phases.sat_caching_sat_budget = Self::SAT_CACHING_PERIOD;
+        self.phases.sat_caching_best_size = 0;
+        self.phases.sat_caching_trail_avg = 0.0;
     }
 
     /// Z3 `updt_phase_of_vars` + `updt_phase_counters` for `PS_SAT_CACHING`.
@@ -977,52 +991,59 @@ impl Solver {
         if self.config.sat_caching == 0 {
             return;
         }
-        if self.sat_caching_sat_phase {
-            let head = self.no_conflict_until;
-            if head >= self.sat_caching_best_size {
-                self.sat_caching_best_size = head;
-                self.sat_caching_phase.resize(self.num_vars, false);
+        if self.phases.sat_caching_sat_phase {
+            let head = self.phases.no_conflict_until;
+            if head >= self.phases.sat_caching_best_size {
+                self.phases.sat_caching_best_size = head;
+                self.phases.sat_caching_phase.resize(self.num_vars, false);
                 for &lit in self.trail.assignments().iter().take(head) {
                     let i = lit.var().index();
-                    if let Some(slot) = self.sat_caching_phase.get_mut(i) {
+                    if let Some(slot) = self.phases.sat_caching_phase.get_mut(i) {
                         *slot = lit.is_pos();
                     }
                 }
             }
         } else {
-            let x = self.no_conflict_until as f64;
-            if self.sat_caching_trail_avg == 0.0 {
-                self.sat_caching_trail_avg = x;
+            let x = self.phases.no_conflict_until as f64;
+            if self.phases.sat_caching_trail_avg == 0.0 {
+                self.phases.sat_caching_trail_avg = x;
             } else {
                 let a = Self::SAT_CACHING_TRAIL_ALPHA;
-                self.sat_caching_trail_avg = self.sat_caching_trail_avg * (1.0 - a) + x * a;
+                self.phases.sat_caching_trail_avg =
+                    self.phases.sat_caching_trail_avg * (1.0 - a) + x * a;
             }
         }
-        self.sat_caching_phase_counter = self.sat_caching_phase_counter.saturating_add(1);
-        let trail_gate = self.sat_caching_sat_phase
-            || (self.sat_caching_trail_avg > 0.0
-                && (self.no_conflict_until as f64) > 0.5 * self.sat_caching_trail_avg);
-        if self.sat_caching_phase_counter >= self.sat_caching_next_toggle && trail_gate {
+        self.phases.sat_caching_phase_counter =
+            self.phases.sat_caching_phase_counter.saturating_add(1);
+        let trail_gate = self.phases.sat_caching_sat_phase
+            || (self.phases.sat_caching_trail_avg > 0.0
+                && (self.phases.no_conflict_until as f64)
+                    > 0.5 * self.phases.sat_caching_trail_avg);
+        if self.phases.sat_caching_phase_counter >= self.phases.sat_caching_next_toggle
+            && trail_gate
+        {
             self.toggle_sat_caching();
         }
     }
 
     fn toggle_sat_caching(&mut self) {
-        self.sat_caching_best_size = 0;
-        if self.sat_caching_sat_phase {
-            self.sat_caching_unsat_budget = self
+        self.phases.sat_caching_best_size = 0;
+        if self.phases.sat_caching_sat_phase {
+            self.phases.sat_caching_unsat_budget = self
+                .phases
                 .sat_caching_unsat_budget
                 .saturating_add(Self::SAT_CACHING_PERIOD);
-            self.sat_caching_sat_phase = false;
-            self.sat_caching_next_toggle = self.sat_caching_unsat_budget;
+            self.phases.sat_caching_sat_phase = false;
+            self.phases.sat_caching_next_toggle = self.phases.sat_caching_unsat_budget;
         } else {
-            self.sat_caching_sat_budget = self
+            self.phases.sat_caching_sat_budget = self
+                .phases
                 .sat_caching_sat_budget
                 .saturating_add(Self::SAT_CACHING_PERIOD);
-            self.sat_caching_sat_phase = true;
-            self.sat_caching_next_toggle = self.sat_caching_sat_budget;
+            self.phases.sat_caching_sat_phase = true;
+            self.phases.sat_caching_next_toggle = self.phases.sat_caching_sat_budget;
         }
-        self.sat_caching_phase_counter = 0;
+        self.phases.sat_caching_phase_counter = 0;
     }
 
     /// cadical `Internal::rephase()`: backtrack to the root (routing through
@@ -1030,7 +1051,7 @@ impl Solver {
     /// then overwrite the saved phases according to the mode-dependent
     /// strategy schedule, and make the new phases the fresh target.
     pub(super) fn rephase(&mut self) {
-        self.rephase_skipped = false;
+        self.phases.rephase_skipped = false;
         self.stats.rephased.total += 1;
 
         // cadical's leading `backtrack()`: full root backtrack, which updates
@@ -1045,10 +1066,10 @@ impl Solver {
         let stable = if tiered {
             self.policy_stable()
         } else {
-            self.stable
+            self.restarts.stable
         };
-        let count = self.rephase_rounds[usize::from(stable)];
-        self.rephase_rounds[usize::from(stable)] += 1;
+        let count = self.phases.rephase_rounds[usize::from(stable)];
+        self.phases.rephase_rounds[usize::from(stable)] += 1;
 
         // cadical `single = !opts.stabilize || opts.stabilizeonly`: with the
         // stable/focused schedule active (default), the strategy cycles are
@@ -1169,10 +1190,10 @@ impl Solver {
         // The new phases become the new target (cadical: `copy_phases
         // (phases.target); target_assigned = 0;` – the walk reads the saved
         // phases first, hence the ordering).
-        self.target_phase.resize(self.num_vars, false);
-        let n = self.target_phase.len().min(self.phase.len());
-        self.target_phase[..n].copy_from_slice(&self.phase[..n]);
-        self.target_assigned = 0;
+        self.phases.target_phase.resize(self.num_vars, false);
+        let n = self.phases.target_phase.len().min(self.phases.phase.len());
+        self.phases.target_phase[..n].copy_from_slice(&self.phases.phase[..n]);
+        self.phases.target_assigned = 0;
 
         // Arithmetic growth of the next interval, in the schedule's own
         // conflict counter (stable-only schedule counts stable conflicts).
@@ -1195,19 +1216,19 @@ impl Solver {
                 .rephase_interval
                 .saturating_mul(self.stats.rephased.total + 1)
         };
-        self.lim_rephase = conflicts.saturating_add(delta);
+        self.phases.lim_rephase = conflicts.saturating_add(delta);
 
         // Arms `update_target_and_best` to reset target (and best for a `best`
         // rephase) at the first backtrack after the next conflict.
-        self.last_rephase_conflicts = self.stats.conflicts;
-        self.rephased = Some(kind);
+        self.phases.last_rephase_conflicts = self.stats.conflicts;
+        self.phases.rephased = Some(kind);
     }
 
     /// All phases to the initial phase (negative) – cadical `rephase_original`.
     fn rephase_original(&mut self) -> RephaseKind {
         self.stats.rephased.original += 1;
-        self.phase.clear();
-        self.phase.resize(self.num_vars, false);
+        self.phases.phase.clear();
+        self.phases.phase.resize(self.num_vars, false);
         RephaseKind::Original
     }
 
@@ -1215,28 +1236,28 @@ impl Solver {
     /// `rephase_inverted`.
     fn rephase_inverted(&mut self) -> RephaseKind {
         self.stats.rephased.inverted += 1;
-        self.phase.clear();
-        self.phase.resize(self.num_vars, true);
+        self.phases.phase.clear();
+        self.phases.phase.resize(self.num_vars, true);
         RephaseKind::Inverted
     }
 
     /// Flip every phase in place – cadical `rephase_flipping` (`saved *= -1`).
     fn rephase_flipping(&mut self) -> RephaseKind {
         self.stats.rephased.flipped += 1;
-        for p in &mut self.phase {
+        for p in &mut self.phases.phase {
             *p = !*p;
         }
-        self.phase.resize(self.num_vars, false);
+        self.phases.phase.resize(self.num_vars, false);
         RephaseKind::Flipping
     }
 
     /// Randomize all phases – cadical `rephase_random`.
     fn rephase_random(&mut self) -> RephaseKind {
         self.stats.rephased.random += 1;
-        self.phase.clear();
-        self.phase.resize(self.num_vars, false);
-        let mut rng_state = self.rng_state;
-        for p in &mut self.phase {
+        self.phases.phase.clear();
+        self.phases.phase.resize(self.num_vars, false);
+        let mut rng_state = self.phases.rng_state;
+        for p in &mut self.phases.phase {
             // Inline xorshift (the shared `rand_bool` needs `&mut self`).
             let mut x = rng_state;
             x ^= x << 13;
@@ -1245,7 +1266,7 @@ impl Solver {
             *p = (x & 1) == 1;
             rng_state = x;
         }
-        self.rng_state = rng_state;
+        self.phases.rng_state = rng_state;
         RephaseKind::Random
     }
 
@@ -1257,14 +1278,14 @@ impl Solver {
         // Guarded grows: `resize` truncates when shorter than the request
         // is absent, but a slack-carrying array would be chopped and
         // regrown every rephase – grow only when short.
-        if self.phase.len() < self.num_vars {
-            self.phase.resize(self.num_vars, false);
+        if self.phases.phase.len() < self.num_vars {
+            self.phases.phase.resize(self.num_vars, false);
         }
-        if self.best_phase.len() < self.num_vars {
-            self.best_phase.resize(self.num_vars, false);
+        if self.phases.best_phase.len() < self.num_vars {
+            self.phases.best_phase.resize(self.num_vars, false);
         }
-        let n = self.phase.len().min(self.best_phase.len());
-        self.phase[..n].copy_from_slice(&self.best_phase[..n]);
+        let n = self.phases.phase.len().min(self.phases.best_phase.len());
+        self.phases.phase[..n].copy_from_slice(&self.phases.best_phase[..n]);
         RephaseKind::Best
     }
 
@@ -1281,12 +1302,12 @@ impl Solver {
     /// Check if we should perform a local restart
     /// Returns true if recent average LBD is significantly higher than global average
     pub(super) fn should_local_restart(&self) -> bool {
-        if self.recent_lbd_count < 50 || self.global_lbd_count < 100 {
+        if self.restarts.recent_lbd_count < 50 || self.restarts.global_lbd_count < 100 {
             return false;
         }
 
-        let recent_avg = self.recent_lbd_sum / self.recent_lbd_count.max(1);
-        let global_avg = self.global_lbd_sum / self.global_lbd_count.max(1);
+        let recent_avg = self.restarts.recent_lbd_sum / self.restarts.recent_lbd_count.max(1);
+        let global_avg = self.restarts.global_lbd_sum / self.restarts.global_lbd_count.max(1);
 
         // Local restart if recent average is 1.25x higher than global average
         recent_avg * 4 > global_avg * 5
@@ -1317,19 +1338,19 @@ impl Solver {
         if hint.is_empty() {
             return;
         }
-        if self.phase.len() < self.num_vars {
-            self.phase.resize(self.num_vars, false);
+        if self.phases.phase.len() < self.num_vars {
+            self.phases.phase.resize(self.num_vars, false);
         }
-        if self.target_phase.len() < self.num_vars {
-            self.target_phase.resize(self.num_vars, false);
+        if self.phases.target_phase.len() < self.num_vars {
+            self.phases.target_phase.resize(self.num_vars, false);
         }
-        if self.best_phase.len() < self.num_vars {
-            self.best_phase.resize(self.num_vars, false);
+        if self.phases.best_phase.len() < self.num_vars {
+            self.phases.best_phase.resize(self.num_vars, false);
         }
         let n = hint.len().min(self.num_vars);
-        self.phase[..n].copy_from_slice(&hint[..n]);
-        self.target_phase[..n].copy_from_slice(&hint[..n]);
-        self.best_phase[..n].copy_from_slice(&hint[..n]);
+        self.phases.phase[..n].copy_from_slice(&hint[..n]);
+        self.phases.target_phase[..n].copy_from_slice(&hint[..n]);
+        self.phases.best_phase[..n].copy_from_slice(&hint[..n]);
     }
 
     /// Seed the internal xorshift64 PRNG from a user-supplied `:random-seed`.
@@ -1347,8 +1368,8 @@ impl Solver {
         // instead of stomping back to the built-in constant (a user seed used
         // to survive only until the first reset, silently reverting every
         // randomized decision to the default trajectory mid-portfolio).
-        self.rng_seed = state;
-        self.rng_state = state;
+        self.phases.rng_seed = state;
+        self.phases.rng_state = state;
     }
 
     /// Derive a nonzero xorshift64 state from a user seed via one splitmix64
@@ -1369,11 +1390,11 @@ impl Solver {
 
     /// Generate a random u64 using xorshift64
     pub(super) fn rand_u64(&mut self) -> u64 {
-        let mut x = self.rng_state;
+        let mut x = self.phases.rng_state;
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        self.rng_state = x;
+        self.phases.rng_state = x;
         x
     }
 

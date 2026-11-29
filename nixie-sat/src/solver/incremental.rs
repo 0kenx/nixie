@@ -55,7 +55,7 @@ impl Solver {
     /// drop exactly the clauses a single [`Self::solve`] added.
     #[must_use]
     pub fn learned_clause_count(&self) -> usize {
-        self.learned_clause_ids.len()
+        self.reduction.learned_clause_ids.len()
     }
 
     /// Forget every learned clause recorded after `checkpoint`
@@ -74,10 +74,10 @@ impl Solver {
     /// clauses, keeping only the asserted (original) clauses as the sound,
     /// reusable core.
     pub fn forget_learned_since(&mut self, checkpoint: usize) {
-        if checkpoint >= self.learned_clause_ids.len() {
+        if checkpoint >= self.reduction.learned_clause_ids.len() {
             return;
         }
-        let to_remove: Vec<ClauseId> = self.learned_clause_ids.split_off(checkpoint);
+        let to_remove: Vec<ClauseId> = self.reduction.learned_clause_ids.split_off(checkpoint);
         // Purges each forgotten clause's binary-implication-graph edges
         // before removing it (the graph is a direct fast-path index that, at
         // its hot-loop call sites, trusts its edges; a stale edge for a
@@ -117,7 +117,7 @@ impl Solver {
     /// A null or already-removed id is skipped by the parts that would read
     /// its clause, as the per-clause code did.
     pub(super) fn retract_clauses(&mut self, ids: &[ClauseId], filter_learned: bool) {
-        let mut scratch = core::mem::take(&mut self.retract_scratch);
+        let mut scratch = core::mem::take(&mut self.simp.retract_scratch);
         let RetractScratch {
             dead,
             trigger_pending,
@@ -135,7 +135,7 @@ impl Solver {
         // A registry filter reads every id of the batch, so they all go
         // into the marks; otherwise only the ids sent through the batched
         // pass below are marked, as they are met.
-        let mark_all = filter_learned && !self.learned_clause_ids.is_empty();
+        let mark_all = filter_learned && !self.reduction.learned_clause_ids.is_empty();
         // One pass, in the per-clause order: a binary clause's edges (read
         // while its literals still are), then its proof deletion and its
         // removal from the database.
@@ -194,7 +194,8 @@ impl Solver {
             }
         }
         if mark_all {
-            self.learned_clause_ids
+            self.reduction
+                .learned_clause_ids
                 .retain(|&id| !dead.get(id.index()).copied().unwrap_or(false));
         }
         if any_marked {
@@ -204,7 +205,7 @@ impl Solver {
                 }
             }
         }
-        self.retract_scratch = scratch;
+        self.simp.retract_scratch = scratch;
     }
 
     /// Current trail size (number of assigned literals across all levels).
@@ -273,7 +274,7 @@ impl Solver {
         self.trail.backtrack_to_size(trail_size);
         // The conflict-free prefix cannot reach past the surviving trail
         // (same clamp every solver backtrack applies).
-        self.no_conflict_until = self.no_conflict_until.min(trail_size);
+        self.phases.no_conflict_until = self.phases.no_conflict_until.min(trail_size);
 
         // `backtrack_to_size` parks the propagation head at the end of the
         // surviving trail – correct for ordinary CDCL backtracking, where every

@@ -8,15 +8,15 @@ fn freezing_after_marking_still_protects_every_scheduled_variable() {
         s.ensure_vars(2);
         s.add_clause_dimacs(&[1, -2]);
         s.add_clause_dimacs(&[-1, 2]);
-        s.elim_mark.resize(2, false);
-        s.elim_var_flag.resize(2, false);
-        s.bve_def.resize(2, Vec::new());
+        s.recon.elim_mark.resize(2, false);
+        s.recon.elim_var_flag.resize(2, false);
+        s.recon.bve_def.resize(2, Vec::new());
         s.mark_elim_all();
-        assert_eq!(s.elim_mark_count, 2);
+        assert_eq!(s.recon.elim_mark_count, 2);
         s.freeze_theory_vars([Var::new(0), Var::new(1)]);
-        assert_eq!(s.elim_mark_count, 0);
+        assert_eq!(s.recon.elim_mark_count, 0);
         s.freeze_theory_vars([Var::new(0), Var::new(1)]);
-        assert_eq!(s.elim_mark_count, 0);
+        assert_eq!(s.recon.elim_mark_count, 0);
         crate::test_knobs::set_definitions(Some(armed));
         // Independently protect the consumer, even for an already prepared candidate.
         let mut ctx = Eliminator::new(2, &s.trail);
@@ -53,12 +53,12 @@ fn root_conflicts_preserve_lrat_at_phase_entry_and_after_round_units() {
         for c in &cnf {
             assert!(s.add_clause_dimacs(c));
         }
-        assert!(s.pending_parse_unit_flushes.is_empty());
+        assert!(s.lrat_ids.pending_parse_unit_flushes.is_empty());
         if after_round {
             // Isolate the round-unit epilogue: subsumption has no budget,
             // only x may be eliminated, and resolving its parents forces y.
-            s.inproc_budgets.window = 1;
-            s.inproc_budgets.subsume_checks = 0;
+            s.inproc.inproc_budgets.window = 1;
+            s.inproc.inproc_budgets.subsume_checks = 0;
             s.freeze_theory_vars([Var::new(1), Var::new(2)]);
         }
         assert_eq!(s.eliminate_phase(), SubstOutcome::Unsat);
@@ -86,8 +86,8 @@ fn phase_scope_assumption_and_theory_guards_precede_elimination() {
         }
         match mode {
             0 => s.push(),
-            1 => s.assumptions_active = true,
-            2 => s.real_theory_attached = true,
+            1 => s.incr.assumptions_active = true,
+            2 => s.incr.real_theory_attached = true,
             _ => unreachable!(),
         }
         crate::test_knobs::set_definitions(Some(true));
@@ -95,6 +95,6 @@ fn phase_scope_assumption_and_theory_guards_precede_elimination() {
         crate::test_knobs::set_definitions(None);
         assert_eq!(s.elim.elim_phases, 0);
         assert_eq!(s.stats.definitions_extracted, 0);
-        assert!(s.bve_order.is_empty());
+        assert!(s.recon.bve_order.is_empty());
     }
 }

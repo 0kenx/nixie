@@ -194,7 +194,7 @@ impl Solver {
         if self.trail.decision_level() != 0
             || self.proof.is_some()
             || self.lrat
-            || self.real_theory_attached
+            || self.incr.real_theory_attached
             || self.assertion_levels.len() > 1
             || self.trivially_unsat
         {
@@ -209,16 +209,16 @@ impl Solver {
             Err(()) => (n_constraints, 0, true),
             Ok(assignment) => {
                 let mut seeded = 0usize;
-                self.phase.resize(self.num_vars, false);
-                self.target_phase.resize(self.num_vars, false);
-                self.best_phase.resize(self.num_vars, false);
-                self.sat_caching_phase.resize(self.num_vars, false);
+                self.phases.phase.resize(self.num_vars, false);
+                self.phases.target_phase.resize(self.num_vars, false);
+                self.phases.best_phase.resize(self.num_vars, false);
+                self.phases.sat_caching_phase.resize(self.num_vars, false);
                 for (&v, &val) in &assignment {
                     if (v as usize) < self.num_vars {
-                        self.phase[v as usize] = val;
-                        self.target_phase[v as usize] = val;
-                        self.best_phase[v as usize] = val;
-                        self.sat_caching_phase[v as usize] = val;
+                        self.phases.phase[v as usize] = val;
+                        self.phases.target_phase[v as usize] = val;
+                        self.phases.best_phase[v as usize] = val;
+                        self.phases.sat_caching_phase[v as usize] = val;
                         seeded += 1;
                     }
                 }
@@ -252,7 +252,7 @@ impl Solver {
         if self.trail.decision_level() != 0
             || self.proof.is_some()
             || self.lrat
-            || self.real_theory_attached
+            || self.incr.real_theory_attached
             || self.assertion_levels.len() > 1
             || self.trivially_unsat
         {
@@ -473,7 +473,7 @@ pub(crate) struct XorSearch {
 impl Solver {
     /// Whether in-search XOR propagation is live.
     pub(super) fn xor_search_active(&self) -> bool {
-        self.xor_search.as_ref().is_some_and(|x| !x.disabled)
+        self.incr.xor_search.as_ref().is_some_and(|x| !x.disabled)
     }
 
     /// Build and install the search matrix (pre-search, gated).  Add-time
@@ -484,7 +484,7 @@ impl Solver {
         if self.trail.decision_level() != 0
             || self.proof.is_some()
             || self.lrat
-            || self.real_theory_attached
+            || self.incr.real_theory_attached
             || self.assertion_levels.len() > 1
             || self.trivially_unsat
         {
@@ -529,7 +529,7 @@ impl Solver {
                 }
             }
         }
-        self.xor_search = Some(Box::new(XorSearch {
+        self.incr.xor_search = Some(Box::new(XorSearch {
             matrix,
             fold_idx: Vec::new(),
             watermark: 0,
@@ -554,6 +554,7 @@ impl Solver {
         loop {
             let trail_len = self.trail.assignments().len();
             let watermark = self
+                .incr
                 .xor_search
                 .as_ref()
                 .map_or(trail_len, |x| x.watermark.min(trail_len));
@@ -567,10 +568,10 @@ impl Solver {
             let mut conflict: Option<crate::clause::ClauseId> = None;
             for (k, lit) in delta.iter().enumerate() {
                 let results = {
-                    let xs = self.xor_search.as_mut().expect("checked active");
+                    let xs = self.incr.xor_search.as_mut().expect("checked active");
                     xs.matrix.propagate(lit.var(), lit.is_pos())
                 };
-                if let Some(xs) = self.xor_search.as_mut() {
+                if let Some(xs) = self.incr.xor_search.as_mut() {
                     xs.fold_idx.push(watermark + k);
                     xs.watermark = watermark + k + 1;
                 }
@@ -584,7 +585,7 @@ impl Solver {
                                 .collect();
                             if !lits.is_empty() {
                                 let cid = self.clauses.add_original(lits.iter().copied());
-                                if let Some(xs) = self.xor_search.as_mut() {
+                                if let Some(xs) = self.incr.xor_search.as_mut() {
                                     xs.reasons += 1;
                                 }
                                 conflict = Some(cid);
@@ -625,7 +626,7 @@ impl Solver {
                         reason_lits(&mut lits);
                         lits.push(lit);
                         let cid = self.clauses.add_original(lits.iter().copied());
-                        if let Some(xs) = self.xor_search.as_mut() {
+                        if let Some(xs) = self.incr.xor_search.as_mut() {
                             xs.reasons += 1;
                         }
                         if self.trail.decision_level() == 0 {
@@ -635,11 +636,12 @@ impl Solver {
                     }
                     LBool::Undef => {
                         let over = self
+                            .incr
                             .xor_search
                             .as_ref()
                             .is_some_and(|x| x.reasons >= MAX_XOR_REASONS);
                         if over {
-                            if let Some(xs) = self.xor_search.as_mut() {
+                            if let Some(xs) = self.incr.xor_search.as_mut() {
                                 xs.disabled = true;
                             }
                             break;
@@ -648,7 +650,7 @@ impl Solver {
                         reason_lits(&mut lits);
                         lits.push(lit);
                         let cid = self.clauses.add_original(lits.iter().copied());
-                        if let Some(xs) = self.xor_search.as_mut() {
+                        if let Some(xs) = self.incr.xor_search.as_mut() {
                             xs.reasons += 1;
                         }
                         self.trail.assign_propagation(lit, cid);
@@ -674,7 +676,7 @@ impl Solver {
     /// popping while the last index is ≥ `t` restores the LIFO contract
     /// exactly).
     pub(super) fn xor_search_rollback(&mut self) {
-        let Some(xs) = self.xor_search.as_mut() else {
+        let Some(xs) = self.incr.xor_search.as_mut() else {
             return;
         };
         let t = self.trail.assignments().len();

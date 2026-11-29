@@ -91,7 +91,7 @@ struct State {
 fn state_snapshot(s: &Solver) -> State {
     State {
         graph: graph_snapshot(s),
-        learned: s.learned_clause_ids.clone(),
+        learned: s.reduction.learned_clause_ids.clone(),
         clauses: s.num_clauses(),
         learned_count: s.num_learned_clauses(),
         live: (0..s.clauses.num_slots())
@@ -234,7 +234,7 @@ fn add_fans(s: &mut Solver, lits: &[Lit], leaves: usize) {
 /// After a retraction the learned-clause registry names no retracted id,
 /// and only live clauses.
 fn assert_registry_clean(s: &Solver, retracted: &[ClauseId], what: &str) {
-    for &id in &s.learned_clause_ids {
+    for &id in &s.reduction.learned_clause_ids {
         assert!(
             !retracted.contains(&id),
             "{what}: retracted id {id:?} still registered"
@@ -331,7 +331,7 @@ fn pop_leaves_what_the_per_clause_removals_leave() {
         // A learned clause of the scope retired before the pop, edges
         // first (as the search's clause-database reduction does): its id
         // stays in the scope and names no live clause at the pop.
-        let retired = oracle.learned_clause_ids.first().copied();
+        let retired = oracle.reduction.learned_clause_ids.first().copied();
         for s in [&mut oracle, &mut batched] {
             if let Some(id) = retired {
                 s.purge_binary_edges(id);
@@ -413,8 +413,8 @@ fn forget_leaves_what_the_per_clause_removals_leave() {
             s.rebuild_watches_and_binary_graph();
         }
         assert_same_state(&oracle, &batched, "before the forget");
-        let tail: Vec<ClauseId> = oracle.learned_clause_ids.clone();
-        assert_eq!(tail, batched.learned_clause_ids);
+        let tail: Vec<ClauseId> = oracle.reduction.learned_clause_ids.clone();
+        assert_eq!(tail, batched.reduction.learned_clause_ids);
         assert!(
             tail.len() >= 200,
             "the search must have learned clauses (got {})",
@@ -434,7 +434,7 @@ fn forget_leaves_what_the_per_clause_removals_leave() {
         batched.forget_learned_since(0);
         assert_same_state(&oracle, &batched, "after the forget");
         assert_registry_clean(&oracle, &tail, "oracle after the forget");
-        assert!(batched.learned_clause_ids.is_empty());
+        assert!(batched.reduction.learned_clause_ids.is_empty());
         assert_same_search(&mut oracle, &mut batched, "after the forget");
     }
 }
@@ -456,7 +456,7 @@ fn a_scope_of_short_lists_alone_is_retracted_by_the_per_edge_path() {
     }
     assert_eq!(s.binary_graph.get(Lit::neg(vars[0])).len(), 1);
     s.pop();
-    assert!(s.learned_clause_ids.is_empty());
+    assert!(s.reduction.learned_clause_ids.is_empty());
     for v in &vars {
         assert!(s.binary_graph.get(Lit::pos(*v)).is_empty());
         assert!(s.binary_graph.get(Lit::neg(*v)).is_empty());
@@ -464,8 +464,8 @@ fn a_scope_of_short_lists_alone_is_retracted_by_the_per_edge_path() {
     for id in ids {
         assert!(s.clauses.get(id).is_none_or(|c| c.deleted));
     }
-    assert!(s.retract_scratch.dead.iter().all(|&m| !m));
-    assert!(s.retract_scratch.trigger_pending.iter().all(|&p| !p));
+    assert!(s.simp.retract_scratch.dead.iter().all(|&m| !m));
+    assert!(s.simp.retract_scratch.trigger_pending.iter().all(|&p| !p));
     crate::invariants::check_binary_graph_backing(&s).unwrap();
     assert_eq!(SolverResult::Sat, s.solve());
 }
@@ -486,8 +486,8 @@ fn a_scope_of_one_edge_lists_under_one_trigger_is_retracted_in_a_pass() {
     for &x in &xs {
         assert!(s.binary_graph.get(x.negate()).is_empty());
     }
-    assert!(s.retract_scratch.dead.iter().all(|&m| !m));
-    assert!(s.retract_scratch.trigger_pending.iter().all(|&p| !p));
+    assert!(s.simp.retract_scratch.dead.iter().all(|&m| !m));
+    assert!(s.simp.retract_scratch.trigger_pending.iter().all(|&p| !p));
     crate::invariants::check_binary_graph_backing(&s).unwrap();
     assert_eq!(SolverResult::Sat, s.solve());
 }

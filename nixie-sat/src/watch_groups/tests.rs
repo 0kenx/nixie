@@ -145,7 +145,7 @@ fn sampling_and_memory_omissions_are_explicit() {
 }
 
 fn seed_history(solver: &mut Solver) {
-    let Some(c) = solver.watch_group_stats.as_mut() else {
+    let Some(c) = solver.probes.watch_group_stats.as_mut() else {
         panic!("collector disabled");
     };
     let w = watches(&[2]);
@@ -162,24 +162,40 @@ fn scope_and_solve_boundaries_invalidate_history() {
     seed_history(&mut solver);
     solver.push();
     assert_eq!(
-        solver.watch_group_stats.as_ref().map(|c| c.history.len()),
+        solver
+            .probes
+            .watch_group_stats
+            .as_ref()
+            .map(|c| c.history.len()),
         Some(0)
     );
     seed_history(&mut solver);
     solver.pop();
     assert_eq!(
-        solver.watch_group_stats.as_ref().map(|c| c.history.len()),
+        solver
+            .probes
+            .watch_group_stats
+            .as_ref()
+            .map(|c| c.history.len()),
         Some(0)
     );
     seed_history(&mut solver);
     assert_eq!(solver.solve(), SolverResult::Sat);
     assert_eq!(
-        solver.watch_group_stats.as_ref().map(|c| c.history.len()),
+        solver
+            .probes
+            .watch_group_stats
+            .as_ref()
+            .map(|c| c.history.len()),
         Some(0)
     );
     solver.enable_watch_group_stats(NonZeroU64::MIN);
     assert_eq!(
-        solver.watch_group_stats.as_ref().map(|c| c.counts.samples),
+        solver
+            .probes
+            .watch_group_stats
+            .as_ref()
+            .map(|c| c.counts.samples),
         Some(0)
     );
 }
@@ -220,6 +236,7 @@ fn observation_preserves_search_on_sat_and_unsat_pigeonholes() {
         );
         assert!(
             observed
+                .probes
                 .watch_group_stats
                 .as_ref()
                 .is_some_and(|c| c.counts.visited > 0)

@@ -107,20 +107,20 @@ fn state_matches(a: &Solver, b: &Solver) {
         format!("{:?}", a.binary_graph),
         format!("{:?}", b.binary_graph)
     );
-    assert_eq!(a.subsume_dirty, b.subsume_dirty);
-    assert_eq!(a.subsume_dirty_list, b.subsume_dirty_list);
-    assert_eq!(a.elim_mark, b.elim_mark);
-    assert_eq!(a.elim_mark_count, b.elim_mark_count);
+    assert_eq!(a.simp.subsume_dirty, b.simp.subsume_dirty);
+    assert_eq!(a.simp.subsume_dirty_list, b.simp.subsume_dirty_list);
+    assert_eq!(a.recon.elim_mark, b.recon.elim_mark);
+    assert_eq!(a.recon.elim_mark_count, b.recon.elim_mark_count);
     assert_eq!(a.trivially_unsat, b.trivially_unsat);
     assert_eq!(
-        (a.ticks_focused, a.ticks_stable),
-        (b.ticks_focused, b.ticks_stable)
+        (a.restarts.ticks_focused, a.restarts.ticks_stable),
+        (b.restarts.ticks_focused, b.restarts.ticks_stable)
     );
 }
 
 fn round(solver: &mut Solver, budget: u64) -> (usize, usize) {
-    solver.inproc_budgets.window = 1;
-    solver.inproc_budgets.subsume_checks = budget;
+    solver.inproc.inproc_budgets.window = 1;
+    solver.inproc.inproc_budgets.subsume_checks = budget;
     for code in 0..2 * solver.num_vars {
         solver.mark_subsume_lit(Lit::from_code(code as u32));
     }
@@ -131,7 +131,7 @@ fn round(solver: &mut Solver, budget: u64) -> (usize, usize) {
 fn empty_reusable_buffers_cover_budget_scope_and_collection_boundaries() {
     let mut a = Solver::new();
     let mut b = Solver::new();
-    b.subsume_database_oracle = true;
+    b.probes.subsume_database_oracle = true;
     let pa = a.enable_lrat_transcript();
     let pb = b.enable_lrat_transcript();
     let mut clauses = Vec::new();
@@ -151,7 +151,7 @@ fn empty_reusable_buffers_cover_budget_scope_and_collection_boundaries() {
     for budget in [100_000, 0, 1, 100_000] {
         assert_eq!(round(&mut a, budget), round(&mut b, budget));
         state_matches(&a, &b);
-        let scratch = &a.subsume_scratch;
+        let scratch = &a.simp.subsume_scratch;
         assert!(scratch.schedule.is_empty());
         assert!(scratch.schedule.capacity() >= clauses.len());
         assert_eq!(scratch.occs.len(), 20);
@@ -201,7 +201,7 @@ fn empty_reusable_buffers_cover_budget_scope_and_collection_boundaries() {
 fn cached_subsumer_survives_promotion_before_later_queries() {
     let mut a = Solver::new();
     let mut b = Solver::new();
-    b.subsume_database_oracle = true;
+    b.probes.subsume_database_oracle = true;
     let lits = [Lit::from_code(0), Lit::from_code(2), Lit::from_code(4)];
     for s in [&mut a, &mut b] {
         s.ensure_vars(4);

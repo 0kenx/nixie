@@ -58,18 +58,18 @@ impl Solver {
         // `TheoryCallback::is_real_theory`).  Saved and restored so a nesting
         // `solve` (which calls this with a no-op theory) does not inherit the
         // flag.
-        let saved_theory_attached = self.real_theory_attached;
-        self.real_theory_attached = theory.is_real_theory();
+        let saved_theory_attached = self.incr.real_theory_attached;
+        self.incr.real_theory_attached = theory.is_real_theory();
         // Sticky theory marker for the sweep's soundness gate
         // (`sweep_allowed`): once a real theory has driven this solver,
         // destructive equivalence folding is off for the solver's life –
         // later no-theory inner solves (the quantifier path alternates
         // them) must not re-arm it.
-        if self.real_theory_attached {
-            self.theory_ever_attached = true;
+        if self.incr.real_theory_attached {
+            self.simp.theory_ever_attached = true;
         }
         let result = self.solve_with_theory_inner(theory);
-        self.real_theory_attached = saved_theory_attached;
+        self.incr.real_theory_attached = saved_theory_attached;
         result
     }
 
@@ -169,11 +169,11 @@ impl Solver {
                         }
                     }
                     let mut th = 1469598103934665603u64;
-                    for (i, &l) in self.equiv_substitution.iter().enumerate() {
+                    for (i, &l) in self.recon.equiv_substitution.iter().enumerate() {
                         th ^= (l.code() as u64).wrapping_mul(31 + i as u64);
                         th = th.rotate_left(3);
                     }
-                    for (i, d) in self.bve_def.iter().enumerate() {
+                    for (i, d) in self.recon.bve_def.iter().enumerate() {
                         th ^= (i as u64).wrapping_mul(97);
                         for part in d {
                             for &l in part {
@@ -182,7 +182,7 @@ impl Solver {
                         }
                         th = th.rotate_left(5);
                     }
-                    for (i, &pf) in self.probe_propfixed.iter().enumerate() {
+                    for (i, &pf) in self.inproc.probe_propfixed.iter().enumerate() {
                         th ^= (pf as u64).wrapping_mul(31 + (i as u64 % 997));
                         th = th.rotate_left(3);
                     }
@@ -192,8 +192,8 @@ impl Solver {
                         live,
                         h,
                         th,
-                        self.ticks_stable,
-                        self.ticks_focused
+                        self.restarts.ticks_stable,
+                        self.restarts.ticks_focused
                     );
                     if let Ok(rng) = crate::env::get("NIXIE_WDUMP_RANGE")
                         && let Some((lo, hi)) = rng.split_once('-')
@@ -435,7 +435,7 @@ impl Solver {
                             // search loses the lemma (+30% conflicts on
                             // propagation-storm inputs).
                             let clause_id = self.add_theory_reason_clause(&reason_lits, lit);
-                            self.theory_reason_clauses += 1;
+                            self.incr.theory_reason_clauses += 1;
                             self.trail.assign_propagation(lit, clause_id);
                         }
                         made_propagation = true;
@@ -541,7 +541,7 @@ impl Solver {
                 tracing::debug!(
                     "[decide] var={} src={:?} polar_conf={:x}",
                     var.index(),
-                    self.last_branch_source,
+                    self.phases.last_branch_source,
                     0u32
                 );
 
@@ -664,7 +664,7 @@ impl Solver {
                                     } else {
                                         let clause_id =
                                             self.add_theory_reason_clause(&reason_lits, lit);
-                                        self.theory_reason_clauses += 1;
+                                        self.incr.theory_reason_clauses += 1;
                                         self.trail.assign_propagation(lit, clause_id);
                                     }
                                 }

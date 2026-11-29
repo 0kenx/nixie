@@ -60,7 +60,7 @@ impl Solver {
         if !self.config.enable_inprocessing || !self.config.enable_failed_literal_probing {
             return false;
         }
-        self.stats.conflicts >= self.lim_inprobe
+        self.stats.conflicts >= self.inproc.lim_inprobe
     }
 
     /// One probe round (cadical `probe`): schedule roots, probe each within
@@ -78,10 +78,10 @@ impl Solver {
             self.trivially_unsat = true;
             return (0, 0, 0);
         }
-        self.elim_probes_done = self.elim_probes_done.saturating_add(1);
+        self.inproc.elim_probes_done = self.inproc.elim_probes_done.saturating_add(1);
 
         // Budget: fraction of accumulated search ticks (cadical SET_EFFORT_LIMIT).
-        let ticks = self.ticks_focused + self.ticks_stable;
+        let ticks = self.restarts.ticks_focused + self.restarts.ticks_stable;
         // Study knob: probe effort per-mille of accumulated search ticks
         // (kissat spends up to ~26% of its ticks on probing on the
         // 6s167 class; our default is 80 permille = 8%).
@@ -107,8 +107,8 @@ impl Solver {
                 self.stats.conflicts,
                 queue.len(),
                 qs,
-                self.ticks_stable,
-                self.ticks_focused
+                self.restarts.ticks_stable,
+                self.restarts.ticks_focused
             );
         }
         let (mut probed, mut failed, mut hyper) = (0usize, 0usize, 0usize);
@@ -125,7 +125,7 @@ impl Solver {
             }
             // `propfixed` memoization: skip if propagated before with no new
             // level-0 facts since.
-            let pf = self.probe_propfixed[probe.code() as usize];
+            let pf = self.inproc.probe_propfixed[probe.code() as usize];
             if pf >= self.trail.size() as i64 {
                 continue;
             }
@@ -136,7 +136,7 @@ impl Solver {
                 tracing::debug!(
                     "[pdo] lit={} pf={} tsize={}",
                     probe.code(),
-                    self.probe_propfixed[probe.code() as usize],
+                    self.inproc.probe_propfixed[probe.code() as usize],
                     self.trail.size()
                 );
             }
@@ -161,7 +161,7 @@ impl Solver {
             // `derive_hyper_binaries_dominator`), then record propfixed.
             self.derive_hyper_binaries_dominator(&mut hyper);
             self.backtrack(0);
-            self.probe_propfixed[probe.code() as usize] = self.trail.size() as i64;
+            self.inproc.probe_propfixed[probe.code() as usize] = self.trail.size() as i64;
         }
 
         // Propagate any forced units to fixpoint (force_level0 assigns; the
@@ -170,12 +170,12 @@ impl Solver {
             self.trivially_unsat = true;
         }
 
-        self.last_probe_units = self.trail.size();
+        self.inproc.last_probe_units = self.trail.size();
         // Next round: 25 × interval × log10(rounds + 9) conflicts out (cadical).
-        let rounds = self.elim_probes_done;
+        let rounds = self.inproc.elim_probes_done;
         let delta =
             (INPROBE_BASE_INTERVAL.saturating_mul(25)).saturating_mul(round_log10(rounds + 9));
-        self.lim_inprobe = self.stats.conflicts.saturating_add(delta);
+        self.inproc.lim_inprobe = self.stats.conflicts.saturating_add(delta);
 
         (probed, failed, hyper)
     }
@@ -353,11 +353,13 @@ impl Solver {
             // misses.  Gated on `NIXIE_PROBE_BOTH` (default on).
             let both = crate::env::get("NIXIE_PROBE_BOTH").is_ok_and(|v| v == "0");
             let total = n_pos + n_neg;
-            if self.probe_propfixed[first.code() as usize] >= self.trail.size() as i64 {
+            if self.inproc.probe_propfixed[first.code() as usize] >= self.trail.size() as i64 {
                 continue;
             }
             probes.push((total, first));
-            if both && self.probe_propfixed[second.code() as usize] < self.trail.size() as i64 {
+            if both
+                && self.inproc.probe_propfixed[second.code() as usize] < self.trail.size() as i64
+            {
                 probes.push((total.saturating_sub(1), second)); // rank just below
             }
         }
@@ -494,8 +496,8 @@ impl Solver {
             // BIG registration (and the phantom tick count) happens inside
             // `attach_watchers` for binaries – BIG-authoritative BCP, 2026-09.
             self.attach_watchers(id, neg_dom, q);
-            self.clause_hyper.resize(id.index() + 1, false);
-            self.clause_hyper[id.index()] = true;
+            self.inproc.clause_hyper.resize(id.index() + 1, false);
+            self.inproc.clause_hyper[id.index()] = true;
             *hyper += 1;
 
             // Case (B): the resolvent subsumes R when ¬dom ∈ R. cadical's

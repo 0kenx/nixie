@@ -28,12 +28,12 @@ impl Solver {
         let mut queue = session.queue;
         let mut arena = self.clauses.propagation();
         let (destinations, phantom, ghost_debt, csr) = self.watches.propagation_parts();
-        let stable_mode = self.stable;
+        let stable_mode = self.restarts.stable;
         let graph = &self.binary_graph;
-        let ticks = if self.stable {
-            &mut self.ticks_stable
+        let ticks = if self.restarts.stable {
+            &mut self.restarts.ticks_stable
         } else {
-            &mut self.ticks_focused
+            &mut self.restarts.ticks_focused
         };
         while let Some(lit) = queue.next() {
             self.stats.propagations += 1;
@@ -41,9 +41,9 @@ impl Solver {
             {
                 self.stats.propagation_work.dequeued += 1;
             }
-            if let Some(limit) = &mut self.propagate_step_limit {
+            if let Some(limit) = &mut self.control.propagate_step_limit {
                 if *limit == 0 {
-                    self.propagate_aborted = true;
+                    self.control.propagate_aborted = true;
                     return None;
                 }
                 *limit -= 1;
@@ -260,7 +260,7 @@ impl Solver {
                     arena.reborrow(),
                     &mut dest,
                     vm_ref.as_deref_mut(),
-                    &self.scan_probes,
+                    &self.probes.scan_probes,
                 );
                 let mut r2 = list_kernel::ScanResult::default();
                 if r1.conflict.is_null() {
@@ -273,7 +273,7 @@ impl Solver {
                             arena.reborrow(),
                             &mut dest,
                             vm_ref,
-                            &self.scan_probes,
+                            &self.probes.scan_probes,
                         );
                         v.truncate(r2.write);
                     }
@@ -315,7 +315,7 @@ impl Solver {
                     arena.reborrow(),
                     &mut dest,
                     None,
-                    &self.scan_probes,
+                    &self.probes.scan_probes,
                 )
             };
             #[cfg(feature = "bcp-work")]

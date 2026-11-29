@@ -12,6 +12,7 @@ fn restored_pure_clauses_survive_the_scope_that_reintroduced_them() {
     solver.inprocess();
     assert!(
         solver
+            .recon
             .pure_literal_reconstruction
             .contains(&Lit::from_dimacs(1))
     );
@@ -31,8 +32,11 @@ fn restoration_finishes_after_a_scoped_conflict() {
     let mut solver = Solver::new();
     solver.ensure_vars(3);
     // State after pure elimination at base: both clauses were retired by x.
-    solver.pure_literal_reconstruction.push(Lit::from_dimacs(1));
-    solver.pure_deleted_clauses.push((
+    solver
+        .recon
+        .pure_literal_reconstruction
+        .push(Lit::from_dimacs(1));
+    solver.recon.pure_deleted_clauses.push((
         Lit::from_dimacs(1),
         vec![
             smallvec::smallvec![Lit::from_dimacs(1), Lit::from_dimacs(2)],
@@ -66,8 +70,9 @@ fn restoration_closure_uses_a_heap_worklist() {
     for i in 0..N - 1 {
         let x = Lit::pos(Var::new(i as u32));
         let next = Lit::neg(Var::new(i as u32 + 1));
-        solver.pure_literal_reconstruction.push(x);
+        solver.recon.pure_literal_reconstruction.push(x);
         solver
+            .recon
             .pure_deleted_clauses
             .push((x, vec![smallvec::smallvec![x, next]]));
     }
@@ -76,5 +81,5 @@ fn restoration_closure_uses_a_heap_worklist() {
     solver.pop();
     solver.add_clause([Lit::pos(Var::new(N as u32 - 1))]);
     assert_eq!(solver.solve(), SolverResult::Unsat);
-    assert!(solver.pure_deleted_clauses.is_empty());
+    assert!(solver.recon.pure_deleted_clauses.is_empty());
 }

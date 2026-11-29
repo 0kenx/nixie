@@ -373,16 +373,16 @@ impl Solver {
         if self.trail.decision_level() != 0
             || self.proof.is_some()
             || self.lrat
-            || self.real_theory_attached
+            || self.incr.real_theory_attached
             || self.assertion_levels.len() > 1
             || self.trivially_unsat
         {
             return 0;
         }
-        let (scan_cap, max_intros) = if self.inproc_budgets.window > 0 {
+        let (scan_cap, max_intros) = if self.inproc.inproc_budgets.window > 0 {
             (
-                (self.inproc_budgets.bva_entries as usize).clamp(100_000, 4_000_000),
-                (self.inproc_budgets.bva_intros as usize).clamp(50, 10_000),
+                (self.inproc.inproc_budgets.bva_entries as usize).clamp(100_000, 4_000_000),
+                (self.inproc.inproc_budgets.bva_intros as usize).clamp(50, 10_000),
             )
         } else {
             (4_000_000, 20_000)
@@ -554,10 +554,11 @@ impl Solver {
     /// watch/BIG rebuild and re-propagation when this returns
     /// `introduced > 0`.
     pub(super) fn structured_bva_mid(&mut self) -> (usize, i64) {
-        let (entries, intros) = if self.inproc_budgets.window > 0 {
+        let (entries, intros) = if self.inproc.inproc_budgets.window > 0 {
             (
-                (self.inproc_budgets.bva_entries as usize).clamp(200_000, MAX_PAIR_INDEX_ENTRIES),
-                (self.inproc_budgets.bva_intros as usize).clamp(50, 10_000),
+                (self.inproc.inproc_budgets.bva_entries as usize)
+                    .clamp(200_000, MAX_PAIR_INDEX_ENTRIES),
+                (self.inproc.inproc_budgets.bva_intros as usize).clamp(50, 10_000),
             )
         } else {
             (MAX_PAIR_INDEX_ENTRIES, MAX_INTRODUCTIONS)
@@ -576,7 +577,7 @@ impl Solver {
         if self.trail.decision_level() != 0
             || self.proof.is_some()
             || self.lrat
-            || self.real_theory_attached
+            || self.incr.real_theory_attached
             || self.assertion_levels.len() > 1
             || self.trivially_unsat
         {

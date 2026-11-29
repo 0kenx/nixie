@@ -54,9 +54,9 @@ fn bve_eliminated_var_remention_resurrects_its_retired_clauses() {
     solver.add_clause_dimacs(&[1, 2, 3]); // v ∨ a ∨ s
     solver.add_clause_dimacs(&[-1, 4]); // ¬v ∨ b
     // Eliminate v (var 0) directly, mirroring the eliminator's own tests.
-    solver.elim_mark.resize(4, false);
-    solver.elim_var_flag.resize(4, false);
-    solver.bve_def.resize(4, Vec::new());
+    solver.recon.elim_mark.resize(4, false);
+    solver.recon.elim_var_flag.resize(4, false);
+    solver.recon.bve_def.resize(4, Vec::new());
     solver.mark_elim_one(Var::new(0));
     let mut ticks = 64_000_000u64; // DEFINITION_PHASE_TICKS (private const)
     let (eliminated, _complete, _, _) = solver.elim_round_with_budget(10, &mut ticks);
@@ -67,7 +67,7 @@ fn bve_eliminated_var_remention_resurrects_its_retired_clauses() {
     // units force v = a = s = false – falsifying the retired (v ∨ a ∨ s).
     assert!(solver.add_clause_dimacs(&[-1, 5])); // ¬v ∨ c
     assert!(
-        solver.ext_rementioned.contains(&Var::new(0)),
+        solver.recon.ext_rementioned.contains(&Var::new(0)),
         "the mention must void v's extension-stack obligations"
     );
     assert!(
@@ -96,9 +96,9 @@ fn bve_remention_model_keeps_the_reintroduced_constraint() {
     solver.ensure_vars(4);
     solver.add_clause_dimacs(&[1, 2, 3]); // v ∨ a ∨ s
     solver.add_clause_dimacs(&[-1, 4]); // ¬v ∨ b
-    solver.elim_mark.resize(4, false);
-    solver.elim_var_flag.resize(4, false);
-    solver.bve_def.resize(4, Vec::new());
+    solver.recon.elim_mark.resize(4, false);
+    solver.recon.elim_var_flag.resize(4, false);
+    solver.recon.bve_def.resize(4, Vec::new());
     solver.mark_elim_one(Var::new(0));
     let mut ticks = 64_000_000u64; // DEFINITION_PHASE_TICKS (private const)
     let _ = solver.elim_round_with_budget(10, &mut ticks);

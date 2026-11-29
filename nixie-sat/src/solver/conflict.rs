@@ -235,16 +235,20 @@ impl Solver {
     /// antecedents instead. Shared by the stored-clause path and the lazy
     /// theory-explanation path so both resolve with identical semantics.
     #[inline]
-    /// Stamped hot-path LBD over `self.learnt`, excluding level 0 – the exact
+    /// Stamped hot-path LBD over `self.analysis.learnt`, excluding level 0 – the exact
     /// semantics of [`compute_lbd_from_literals`] at O(n) instead of
     /// O(n·levels). See [`compute_lbd_stamped`] for the equivalence argument;
     /// the property test below pins the two implementations together.
     fn compute_learnt_lbd_stamped(&mut self) -> u32 {
         let Self {
-            level_marks,
-            lbd_mark,
-            learnt,
             trail,
+            analysis:
+                state::Analysis {
+                    level_marks,
+                    lbd_mark,
+                    learnt,
+                    ..
+                },
             ..
         } = self;
         compute_lbd_stamped(level_marks, lbd_mark, learnt, trail)
@@ -266,16 +270,16 @@ impl Solver {
     #[inline]
     fn note_seen_level(&mut self, var: Var, level: u32) {
         let lv = level as usize;
-        if lv >= self.seen_level_count.len() {
+        if lv >= self.analysis.seen_level_count.len() {
             return;
         }
-        if self.seen_level_count[lv] == 0 {
-            self.seen_levels.push(level);
+        if self.analysis.seen_level_count[lv] == 0 {
+            self.analysis.seen_levels.push(level);
         }
-        self.seen_level_count[lv] += 1;
+        self.analysis.seen_level_count[lv] += 1;
         let ti = self.trail.trail_index(var);
-        if ti < self.seen_level_trail[lv] {
-            self.seen_level_trail[lv] = ti;
+        if ti < self.analysis.seen_level_trail[lv] {
+            self.analysis.seen_level_trail[lv] = ti;
         }
     }
 
@@ -284,14 +288,14 @@ impl Solver {
     /// `seen.count = 0`, `seen.trail = INT_MAX`). Must run *after*
     /// minimization, which is the only consumer of the statistics.
     fn clear_analyzed_levels(&mut self) {
-        for &l in &self.seen_levels {
+        for &l in &self.analysis.seen_levels {
             let lv = l as usize;
-            if lv < self.seen_level_count.len() {
-                self.seen_level_count[lv] = 0;
-                self.seen_level_trail[lv] = u32::MAX;
+            if lv < self.analysis.seen_level_count.len() {
+                self.analysis.seen_level_count[lv] = 0;
+                self.analysis.seen_level_trail[lv] = u32::MAX;
             }
         }
-        self.seen_levels.clear();
+        self.analysis.seen_levels.clear();
     }
 
     /// Walk the trail backwards for the most recent still-unresolved (`seen`)
@@ -359,8 +363,8 @@ impl Solver {
             }
         }
 
-        self.learnt.clear();
-        self.learnt.push(Lit::from_code(0)); // Placeholder for asserting literal
+        self.analysis.learnt.clear();
+        self.analysis.learnt.push(Lit::from_code(0)); // Placeholder for asserting literal
 
         let mut counter = 0;
         let mut p = None;
@@ -371,11 +375,14 @@ impl Solver {
         // an LRAT mini-chain for it; not ported). While armed, every newly
         // marked literal is collected so a strengthening can un-mark exactly
         // this analysis's set on restart.
-        let otfs_armed = self.otfs_override.unwrap_or_else(crate::otfs_enabled)
+        let otfs_armed = self
+            .control
+            .otfs_override
+            .unwrap_or_else(crate::otfs_enabled)
             && !self.lrat
             && self.proof.is_none();
         if otfs_armed {
-            self.otfs_analyzed.clear();
+            self.analysis.otfs_analyzed.clear();
         }
         // Number of antecedent resolutions completed before the current one
         // (cadical's `resolved`): 0 while processing the conflict clause
@@ -435,17 +442,17 @@ impl Solver {
             // (a trail-order reason walk mirroring this function), invoked from
             // the UNSAT emission site. Leave `lrat_chain` empty here so that
             // path runs.
-            self.learnt.clear();
+            self.analysis.learnt.clear();
             return (0, SmallVec::new());
         }
         // Record the genuine conflict level for the minimizer (cadical reads
         // its `level` member, which always equals the conflict level; here the
         // two can differ under chronological backtracking, and minimizing
         // through a conflict-level literal over-strengthens the clause).
-        self.current_conflict_level = current_level;
+        self.analysis.current_conflict_level = current_level;
 
         // Reset seen flags
-        self.seen.fill(false);
+        self.analysis.seen.fill(false);
 
         // Collect variables to bump in batch (avoids repeated heap sift-ups)
         let mut vars_to_bump: SmallVec<[Var; 32]> = SmallVec::new();
@@ -465,7 +472,7 @@ impl Solver {
         'resolve: while let Some(clause) = self.clauses.get(reason_clause) {
             #[cfg(feature = "clause-traffic")]
             crate::clause_traffic::analyze(
-                &mut self.clause_traffic,
+                &mut self.probes.clause_traffic,
                 &self.clauses,
                 reason_clause,
                 self.stats.conflicts,
@@ -478,7 +485,9 @@ impl Solver {
             // reversed into checker order at the end of `analyze` (mirrors
             // `analyze_reason`'s `lrat_chain.push_back(reason->id)`).
             if self.lrat {
-                self.lrat_chain.push(self.proof_clause_id(reason_clause));
+                self.lrat_ids
+                    .lrat_chain
+                    .push(self.proof_clause_id(reason_clause));
             }
 
             // Record clause usage for tier promotion and bump activity (if it's a learned clause)
@@ -491,18 +500,19 @@ impl Solver {
                     || crate::kissat_reduce_enabled()
                 {
                     let slot = reason_clause.index();
-                    if slot >= self.cadical_used.len() {
-                        self.cadical_used.resize(slot + 1, 0);
+                    if slot >= self.analysis.cadical_used.len() {
+                        self.analysis.cadical_used.resize(slot + 1, 0);
                     }
-                    self.cadical_used[slot] = 31;
+                    self.analysis.cadical_used[slot] = 31;
                     // kissat `statistics.used[mode].glue[glue]++` – feeds the
                     // dynamic tier bounds (NIXIE_KISSAT_REDUCE arm).
                     if crate::kissat_reduce_enabled()
                         && let Some(c) = self.clauses.get(reason_clause)
                     {
                         let g = (c.lbd.max(1) as usize).min(31);
-                        self.kissat_used_hist[usize::from(self.stable)][g] =
-                            self.kissat_used_hist[usize::from(self.stable)][g].saturating_add(1);
+                        self.analysis.kissat_used_hist[usize::from(self.restarts.stable)][g] =
+                            self.analysis.kissat_used_hist[usize::from(self.restarts.stable)][g]
+                                .saturating_add(1);
                     }
                 }
                 // Promote to Core if LBD ≤ 2 (GLUE clause)
@@ -513,7 +523,7 @@ impl Solver {
                 // schedule stays f64 (precision of the growth/decay cycle);
                 // the accumulated activity itself is f32 in the arena.
                 self.clauses
-                    .bump_activity(reason_clause, self.clause_bump_increment as f32);
+                    .bump_activity(reason_clause, self.analysis.clause_bump_increment as f32);
             }
 
             let Some(clause) = self.clauses.get(reason_clause) else {
@@ -541,14 +551,18 @@ impl Solver {
             // collect), which dominated on giant-clause instances.
             {
                 let Solver {
-                    seen,
                     trail,
-                    learnt,
-                    seen_levels,
-                    seen_level_count,
-                    seen_level_trail,
                     lrat,
-                    otfs_analyzed,
+                    analysis:
+                        state::Analysis {
+                            seen,
+                            learnt,
+                            seen_levels,
+                            seen_level_count,
+                            seen_level_trail,
+                            otfs_analyzed,
+                            ..
+                        },
                     ..
                 } = self;
                 let otfs_armed_here = otfs_armed;
@@ -591,7 +605,7 @@ impl Solver {
                 // appended to `unit_chain`, so the sequence is identical to
                 // the eager form).
                 for dimacs in lrat_units {
-                    self.unit_chain.push(self.proof_unit_id(dimacs));
+                    self.lrat_ids.unit_chain.push(self.proof_unit_id(dimacs));
                 }
             }
 
@@ -628,8 +642,9 @@ impl Solver {
                 && let Some(piv) = p
                 && let Some(a) = self.clauses.get(reason_clause)
                 && a.lits.len() > 2
-                && (counter as usize + self.learnt.len().saturating_sub(1)) < a.lits.len()
+                && (counter as usize + self.analysis.learnt.len().saturating_sub(1)) < a.lits.len()
                 && self
+                    .analysis
                     .otfs_analyzed
                     .iter()
                     .all(|&l| l == piv.negate() || a.lits.contains(&l))
@@ -654,9 +669,9 @@ impl Solver {
                     // here (the top-of-function level-0 early return runs
                     // before any marking and carries no such obligation).
                     self.clear_analyzed_levels();
-                    self.learnt.clear();
-                    self.learnt.extend_from_slice(&a_prime);
-                    return (0, core::mem::take(&mut self.learnt));
+                    self.analysis.learnt.clear();
+                    self.analysis.learnt.extend_from_slice(&a_prime);
+                    return (0, core::mem::take(&mut self.analysis.learnt));
                 }
                 // `resolved == 1`: the accumulated resolvent IS the original
                 // conflict clause's resolution with this first antecedent;
@@ -726,15 +741,15 @@ impl Solver {
                 // – the restarted analysis derives a consequence of A', and
                 // A' is formula-entailed (the self-subsumption argument
                 // above).
-                for l in self.otfs_analyzed.drain(..) {
+                for l in self.analysis.otfs_analyzed.drain(..) {
                     let vi = l.var().index();
-                    if vi < self.seen.len() {
-                        self.seen[vi] = false;
+                    if vi < self.analysis.seen.len() {
+                        self.analysis.seen[vi] = false;
                     }
                 }
                 self.clear_analyzed_levels();
-                self.learnt.clear();
-                self.learnt.push(Lit::from_code(0));
+                self.analysis.learnt.clear();
+                self.analysis.learnt.push(Lit::from_code(0));
                 counter = 0;
                 index = self.trail.assignments().len();
                 p = None;
@@ -744,7 +759,7 @@ impl Solver {
                     .map(|l| self.trail.level(l.var()))
                     .max()
                     .unwrap_or(0);
-                self.current_conflict_level = current_level;
+                self.analysis.current_conflict_level = current_level;
                 continue 'resolve;
             }
 
@@ -762,9 +777,12 @@ impl Solver {
             // literals, i.e. stronger than what resolution actually derives.
             // Reference: Z3's `sat_solver.cpp`, whose 1-UIP loop skips marked
             // literals with `lvl(c_var) != m_conflict_lvl` for the same reason.
-            let Some(next_lit) =
-                Self::analyze_scan_pivot(&self.seen, &self.trail, &mut index, current_level)
-            else {
+            let Some(next_lit) = Self::analyze_scan_pivot(
+                &self.analysis.seen,
+                &self.trail,
+                &mut index,
+                current_level,
+            ) else {
                 break 'resolve;
             };
             p = Some(next_lit);
@@ -798,14 +816,18 @@ impl Solver {
                         };
                         {
                             let Solver {
-                                seen,
                                 trail,
-                                learnt,
-                                seen_levels,
-                                seen_level_count,
-                                seen_level_trail,
                                 lrat,
-                                otfs_analyzed,
+                                analysis:
+                                    state::Analysis {
+                                        seen,
+                                        learnt,
+                                        seen_levels,
+                                        seen_level_count,
+                                        seen_level_trail,
+                                        otfs_analyzed,
+                                        ..
+                                    },
                                 ..
                             } = self;
                             let otfs_armed_here = otfs_armed;
@@ -833,11 +855,11 @@ impl Solver {
                                 }
                             }
                             for dimacs in lrat_units {
-                                self.unit_chain.push(self.proof_unit_id(dimacs));
+                                self.lrat_ids.unit_chain.push(self.proof_unit_id(dimacs));
                             }
                         }
                         let Some(next) = Self::analyze_scan_pivot(
-                            &self.seen,
+                            &self.analysis.seen,
                             &self.trail,
                             &mut index,
                             current_level,
@@ -864,7 +886,7 @@ impl Solver {
 
         // Set asserting literal (p is guaranteed to be Some at this point)
         if let Some(lit) = p {
-            self.learnt[0] = lit.negate();
+            self.analysis.learnt[0] = lit.negate();
         }
 
         // Repair an early exit from the resolution loop.
@@ -873,7 +895,7 @@ impl Solver {
         // reason (a decision, or a theory propagation whose explanation is not a
         // clause in the database). If `counter` has not reached 0 by then, some
         // conflict-level literals were counted but never resolved away, and they
-        // are simply missing from `self.learnt` – an over-strong clause, which is
+        // are simply missing from `self.analysis.learnt` – an over-strong clause, which is
         // unsound: it can drive the solver to a bogus root-level unit and hence
         // to a false `unsat`. Every such literal is still `seen`, and its
         // contribution to the resolvent is the negation of its trail assignment
@@ -883,13 +905,13 @@ impl Solver {
             let uip_var = p.map(|lit| lit.var());
             for &lit in self.trail.assignments() {
                 let var = lit.var();
-                if self.seen[var.index()]
+                if self.analysis.seen[var.index()]
                     && self.trail.level(var) == current_level
                     && Some(var) != uip_var
                 {
                     // Stays `seen`: that flag is how minimization recognises the
                     // literals that are in the learned clause.
-                    self.learnt.push(lit.negate());
+                    self.analysis.learnt.push(lit.negate());
                 }
             }
         }
@@ -902,10 +924,10 @@ impl Solver {
         if awalk {
             use std::fmt::Write as _;
             let mut ls = String::new();
-            for &l in &self.learnt {
+            for &l in &self.analysis.learnt {
                 let _ = write!(ls, "{}@{},", l.code(), self.trail.level(l.var()));
             }
-            tracing::debug!("[learnt] n={} {}", self.learnt.len(), ls);
+            tracing::debug!("[learnt] n={} {}", self.analysis.learnt.len(), ls);
         }
         self.improve_learnt_clause(&mut vars_to_bump);
 
@@ -923,7 +945,8 @@ impl Solver {
         // Configs where VSIDS owns both modes (`focused_vmtf = false`, or no
         // VMTF at all) keep unconditional score bumps: there is no inactive
         // structure to gate.
-        let scores_active = !self.config.use_vmtf || !self.config.focused_vmtf || self.stable;
+        let scores_active =
+            !self.config.use_vmtf || !self.config.focused_vmtf || self.restarts.stable;
         let gate = crate::bump_mode_gate_enabled() || crate::bump_mode_gate_null_enabled();
 
         if scores_active || !gate {
@@ -1019,9 +1042,11 @@ impl Solver {
             // Finalize the LRAT chain: append the level-0 unit ids collected
             // during the walk, then reverse the whole chain into the checker's
             // forward-propagation order (cadical's tail of `analyze`).
-            self.lrat_chain.append(&mut self.unit_chain);
-            self.lrat_chain.reverse();
-            self.unit_analyzed.clear();
+            self.lrat_ids
+                .lrat_chain
+                .append(&mut self.lrat_ids.unit_chain);
+            self.lrat_ids.lrat_chain.reverse();
+            self.lrat_ids.unit_analyzed.clear();
         }
 
         // Compute the real LBD from the FINAL learned (1-UIP) clause literals.
@@ -1058,10 +1083,10 @@ impl Solver {
         let uip_level = self.reorder_learnt_watches();
 
         // Level at which the clause becomes unit (the second highest level).
-        let assertion_level = if self.learnt.len() <= 1 {
+        let assertion_level = if self.analysis.learnt.len() <= 1 {
             0
         } else {
-            self.trail.level(self.learnt[1].var())
+            self.trail.level(self.analysis.learnt[1].var())
         };
 
         // Apply chronological backtracking if enabled, then cadical's
@@ -1073,9 +1098,9 @@ impl Solver {
         // level-filtered trail: the kept out-of-order literals survive later
         // backtracks by recorded level, and `backtrack_to_with_callback`
         // re-propagates the kept region from the level boundary.
-        let plain = self.chrono_backtrack.compute_backtrack_level(
+        let plain = self.analysis.chrono_backtrack.compute_backtrack_level(
             &self.trail,
-            &self.learnt,
+            &self.analysis.learnt,
             uip_level,
             assertion_level,
         );
@@ -1101,6 +1126,7 @@ impl Solver {
         #[cfg(feature = "analyze-debug")]
         if self.num_vars <= 5 {
             let lits_str: Vec<String> = self
+                .analysis
                 .learnt
                 .iter()
                 .map(|lit| {
@@ -1123,15 +1149,16 @@ impl Solver {
         // re-asserts it. If either invariant is violated the trail would be
         // corrupted by an in-place re-assignment.
         debug_assert!(
-            self.learnt.is_empty()
-                || !self.trail.is_assigned(self.learnt[0].var())
-                || self.trail.level(self.learnt[0].var()) > backtrack_level,
+            self.analysis.learnt.is_empty()
+                || !self.trail.is_assigned(self.analysis.learnt[0].var())
+                || self.trail.level(self.analysis.learnt[0].var()) > backtrack_level,
             "asserting literal must be above the backtrack level (uip level {}, backtrack {})",
-            self.trail.level(self.learnt[0].var()),
+            self.trail.level(self.analysis.learnt[0].var()),
             backtrack_level
         );
         debug_assert!(
-            self.learnt
+            self.analysis
+                .learnt
                 .iter()
                 .skip(1)
                 .all(|lit| self.trail.level(lit.var()) <= backtrack_level),
@@ -1144,17 +1171,17 @@ impl Solver {
         // the resolution walk), so `len - 1` is cadical's `glue` – the
         // statistic the restart EMAs are fed with (see
         // `Solver::analysis_walk_glue`).
-        self.analysis_walk_glue =
-            u32::try_from(self.seen_levels.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        self.analysis.analysis_walk_glue =
+            u32::try_from(self.analysis.seen_levels.len().saturating_sub(1)).unwrap_or(u32::MAX);
 
         // Reset the per-level `seen` statistics now that minimization (their
         // only consumer) has run (cadical `clear_analyzed_levels`).
         self.clear_analyzed_levels();
 
-        (backtrack_level, self.learnt.clone())
+        (backtrack_level, self.analysis.learnt.clone())
     }
 
-    /// Move the two highest-level literals of `self.learnt` into the watched
+    /// Move the two highest-level literals of `self.analysis.learnt` into the watched
     /// positions – `learnt[0]` highest, `learnt[1]` second highest – and return
     /// `learnt[0]`'s decision level.
     ///
@@ -1162,32 +1189,32 @@ impl Solver {
     /// For a textbook 1-UIP clause `learnt[0]` already holds the unique
     /// conflict-level literal, so only the second watch actually moves.
     fn reorder_learnt_watches(&mut self) -> u32 {
-        if self.learnt.is_empty() {
+        if self.analysis.learnt.is_empty() {
             return 0;
         }
 
         let mut max_idx = 0;
-        let mut max_level = self.trail.level(self.learnt[0].var());
-        for i in 1..self.learnt.len() {
-            let level = self.trail.level(self.learnt[i].var());
+        let mut max_level = self.trail.level(self.analysis.learnt[0].var());
+        for i in 1..self.analysis.learnt.len() {
+            let level = self.trail.level(self.analysis.learnt[i].var());
             if level > max_level {
                 max_level = level;
                 max_idx = i;
             }
         }
-        self.learnt.swap(0, max_idx);
+        self.analysis.learnt.swap(0, max_idx);
 
-        if self.learnt.len() > 1 {
+        if self.analysis.learnt.len() > 1 {
             let mut second_idx = 1;
-            let mut second_level = self.trail.level(self.learnt[1].var());
-            for i in 2..self.learnt.len() {
-                let level = self.trail.level(self.learnt[i].var());
+            let mut second_level = self.trail.level(self.analysis.learnt[1].var());
+            for i in 2..self.analysis.learnt.len() {
+                let level = self.trail.level(self.analysis.learnt[i].var());
                 if level > second_level {
                     second_level = level;
                     second_idx = i;
                 }
             }
-            self.learnt.swap(1, second_idx);
+            self.analysis.learnt.swap(1, second_idx);
         }
 
         max_level
@@ -1203,7 +1230,7 @@ impl Solver {
     /// the units force the conflict clause's literals false, falsifying it →
     /// conflict. No-op when LRAT is off or the chain was already populated.
     pub(super) fn build_chain_for_empty(&mut self, conflict: Option<ClauseId>) {
-        if !self.lrat || !self.lrat_chain.is_empty() {
+        if !self.lrat || !self.lrat_ids.lrat_chain.is_empty() {
             return;
         }
         let Some(cid) = conflict else {
@@ -1216,10 +1243,11 @@ impl Solver {
             .unwrap_or_default();
         for lit in clits {
             // `lit` is falsified; its negation is the level-0 unit.
-            self.lrat_chain
+            self.lrat_ids
+                .lrat_chain
                 .push(self.proof_unit_id(lit.negate().to_dimacs()));
         }
-        self.lrat_chain.push(self.proof_clause_id(cid));
+        self.lrat_ids.lrat_chain.push(self.proof_clause_id(cid));
     }
 
     /// LRAT-path learned-clause minimization with RUP-chain extension –
@@ -1232,7 +1260,7 @@ impl Solver {
     /// reason sub-graph so the smaller clause stays RUP-checkable. Enabled by
     /// the level-0-to-units flush ([`Self::flush_level0_unit`]).
     fn minimize_clause_lrat(&mut self) {
-        let n = self.learnt.len();
+        let n = self.analysis.learnt.len();
         if n <= 2 {
             return;
         }
@@ -1241,8 +1269,8 @@ impl Solver {
         // later one resolves through is already decided (kept→`MF_KEEP`, or
         // dropped→`MF_REMOVABLE`) before it is reached – the recursive base case
         // (cadical `minimize_sort_clause`).
-        let asserting = self.learnt[0];
-        let mut order: SmallVec<[Lit; 32]> = self.learnt[1..].iter().copied().collect();
+        let asserting = self.analysis.learnt[0];
+        let mut order: SmallVec<[Lit; 32]> = self.analysis.learnt[1..].iter().copied().collect();
         order.sort_by_key(|&l| self.trail.trail_index(l.var()));
 
         let mut kept: SmallVec<[Lit; 32]> = SmallVec::new();
@@ -1253,19 +1281,19 @@ impl Solver {
                 // Removable: drop `lit` and extend the chain with its antecedents.
                 self.calculate_minimize_chain_lrat(lit.negate());
                 // cadical: `minimize_chain` accumulates `mini_chain` forward.
-                for &id in &self.mini_chain {
+                for &id in &self.lrat_ids.mini_chain {
                     minimize_chain.push(id);
                 }
-                self.mini_chain.clear();
+                self.lrat_ids.mini_chain.clear();
             } else {
                 self.mf_set(lit.var(), MF_KEEP);
                 kept.push(lit);
             }
         }
         // Rebuild the learnt clause: asserting literal first, then the kept ones.
-        self.learnt.clear();
-        self.learnt.push(asserting);
-        self.learnt.extend(kept);
+        self.analysis.learnt.clear();
+        self.analysis.learnt.push(asserting);
+        self.analysis.learnt.extend(kept);
         // Clear the per-var minimize flags touched above.
         self.clear_minimize_flags();
         // Append the minimization sub-chains (reversed) to `lrat_chain`, ahead of
@@ -1273,7 +1301,7 @@ impl Solver {
         // `minimize_clause`: `lrat_chain += reverse(minimize_chain)`; the later
         // global reverse in `analyze` flips it back to forward order).
         for &id in minimize_chain.iter().rev() {
-            self.lrat_chain.push(id);
+            self.lrat_ids.lrat_chain.push(id);
         }
     }
 
@@ -1320,11 +1348,11 @@ impl Solver {
         let no_reason = !matches!(reason, Reason::Propagation(_));
         if depth == 0 {
             if no_reason {
-                self.mini_reject_no_reason += 1;
+                self.analysis.mini_reject_no_reason += 1;
             } else if (f & MF_POISON) != 0 {
-                self.mini_reject_poison += 1;
-            } else if level == self.current_conflict_level {
-                self.mini_reject_conflict_level += 1;
+                self.analysis.mini_reject_poison += 1;
+            } else if level == self.analysis.current_conflict_level {
+                self.analysis.mini_reject_conflict_level += 1;
             }
         }
         // cadical compares against the conflict level (`v.level == level`),
@@ -1333,7 +1361,7 @@ impl Solver {
         // resolves the UIP's own level through the clause – over-strengthening
         // it into a clause resolution does not derive (false UNSAT on
         // `circuit_48in64out…dist128_seed1`, SAT verified by CaDiCaL).
-        if no_reason || (f & MF_POISON) != 0 || level == self.current_conflict_level {
+        if no_reason || (f & MF_POISON) != 0 || level == self.analysis.current_conflict_level {
             #[cfg(feature = "bcp-stats")]
             {
                 use crate::diag_bcp::analysis::*;
@@ -1347,8 +1375,8 @@ impl Solver {
         // literal (itself) cannot be resolved out through its own level.
         if depth == 0 {
             let lv = level as usize;
-            if lv < self.seen_level_count.len() && self.seen_level_count[lv] < 2 {
-                self.mini_reject_knuth += 1;
+            if lv < self.analysis.seen_level_count.len() && self.analysis.seen_level_count[lv] < 2 {
+                self.analysis.mini_reject_knuth += 1;
                 return Err(false);
             }
         }
@@ -1357,11 +1385,11 @@ impl Solver {
         // one of them; walking it would only chase lower levels in vain.
         {
             let lv = level as usize;
-            if lv < self.seen_level_trail.len()
-                && self.trail.trail_index(var) <= self.seen_level_trail[lv]
+            if lv < self.analysis.seen_level_trail.len()
+                && self.trail.trail_index(var) <= self.analysis.seen_level_trail[lv]
             {
                 if depth == 0 {
-                    self.mini_reject_early_abort += 1;
+                    self.analysis.mini_reject_early_abort += 1;
                 }
                 return Err(false);
             }
@@ -1452,7 +1480,9 @@ impl Solver {
             if stack.last().is_some_and(|f| f.failed) {
                 if let Some(frame) = stack.pop() {
                     self.mf_set(frame.lit.var(), MF_POISON);
-                    self.lrat_minimized.push(frame.lit.var().index() as i32);
+                    self.lrat_ids
+                        .lrat_minimized
+                        .push(frame.lit.var().index() as i32);
                 }
                 if let Some(parent) = stack.last_mut() {
                     parent.failed = true;
@@ -1494,7 +1524,9 @@ impl Solver {
                 // Children exhausted without failure: removable.
                 if let Some(frame) = stack.pop() {
                     self.mf_set(frame.lit.var(), MF_REMOVABLE);
-                    self.lrat_minimized.push(frame.lit.var().index() as i32);
+                    self.lrat_ids
+                        .lrat_minimized
+                        .push(frame.lit.var().index() as i32);
                 }
                 continue;
             };
@@ -1540,19 +1572,19 @@ impl Solver {
         let no_reason = !matches!(reason, Reason::Propagation(_));
         // See `minimize_literal_plain`: the conflict level, not
         // `decision_level()`.
-        if no_reason || (f & MF_POISON) != 0 || level == self.current_conflict_level {
+        if no_reason || (f & MF_POISON) != 0 || level == self.analysis.current_conflict_level {
             return false;
         }
         if depth == 0 {
             let lv = level as usize;
-            if lv < self.seen_level_count.len() && self.seen_level_count[lv] < 2 {
+            if lv < self.analysis.seen_level_count.len() && self.analysis.seen_level_count[lv] < 2 {
                 return false;
             }
         }
         {
             let lv = level as usize;
-            if lv < self.seen_level_trail.len()
-                && self.trail.trail_index(var) <= self.seen_level_trail[lv]
+            if lv < self.analysis.seen_level_trail.len()
+                && self.trail.trail_index(var) <= self.analysis.seen_level_trail[lv]
             {
                 return false;
             }
@@ -1582,7 +1614,7 @@ impl Solver {
         } else {
             self.mf_set(var, MF_POISON);
         }
-        self.lrat_minimized.push(var.index() as i32);
+        self.lrat_ids.lrat_minimized.push(var.index() as i32);
         res
     }
 
@@ -1597,7 +1629,7 @@ impl Solver {
     /// 0-based, so `-0 == 0` would otherwise alias var 0 with its own marker.
     fn calculate_minimize_chain_lrat(&mut self, lit: Lit) {
         debug_assert!(self.lrat);
-        self.mini_chain.clear();
+        self.lrat_ids.mini_chain.clear();
         let mut stack: SmallVec<[i32; 64]> = SmallVec::new();
         stack.push(lit.var().index() as i32 + 1); // 1-based
         while let Some(idx) = stack.pop() {
@@ -1605,7 +1637,7 @@ impl Solver {
                 // Marker: emit this var's reason-clause id.
                 let var = Var::new(((-idx) - 1) as u32);
                 if let Reason::Propagation(cid) = self.trail.reason(var) {
-                    self.mini_chain.push(self.proof_clause_id(cid));
+                    self.lrat_ids.mini_chain.push(self.proof_clause_id(cid));
                 }
                 continue;
             }
@@ -1622,9 +1654,11 @@ impl Solver {
                     continue;
                 }
                 self.mf_set(var, MF_SEEN);
-                self.unit_analyzed.push(var.index() as i32);
+                self.lrat_ids.unit_analyzed.push(var.index() as i32);
                 let true_dimacs = self.true_lit_dimacs(var);
-                self.unit_chain.push(self.proof_unit_id(true_dimacs));
+                self.lrat_ids
+                    .unit_chain
+                    .push(self.proof_unit_id(true_dimacs));
                 continue;
             }
             let reason = self.trail.reason(var);
@@ -1664,22 +1698,22 @@ impl Solver {
     /// indexed by `var.index()`).
     fn mf_get(&self, var: Var) -> u8 {
         let i = var.index();
-        if i < self.lrat_flags.len() {
-            self.lrat_flags[i]
+        if i < self.lrat_ids.lrat_flags.len() {
+            self.lrat_ids.lrat_flags[i]
         } else {
             0
         }
     }
     fn mf_set(&mut self, var: Var, bit: u8) {
         let i = var.index();
-        if i < self.lrat_flags.len() {
-            self.lrat_flags[i] |= bit;
+        if i < self.lrat_ids.lrat_flags.len() {
+            self.lrat_ids.lrat_flags[i] |= bit;
         }
     }
     fn mf_unset(&mut self, var: Var, bit: u8) {
         let i = var.index();
-        if i < self.lrat_flags.len() {
-            self.lrat_flags[i] &= !bit;
+        if i < self.lrat_ids.lrat_flags.len() {
+            self.lrat_ids.lrat_flags[i] &= !bit;
         }
     }
 
@@ -1706,14 +1740,14 @@ impl Solver {
 
     #[cfg(feature = "std")]
     fn shrink_trace_record(&mut self, dbg: ShrinkTraceDbg) {
-        self.shrink_trace.0 += 1;
-        self.shrink_trace.1 += dbg.learnt_len as u64;
-        self.shrink_trace.2 += dbg.singleton_blocks;
-        self.shrink_trace.3 += dbg.multi_blocks;
-        self.shrink_trace.4 += dbg.multi_block_lits;
-        self.shrink_trace.5 += dbg.walk_success;
-        self.shrink_trace.6 += dbg.walk_fail;
-        self.shrink_trace.7 += dbg.fallback_saved;
+        self.analysis.shrink_trace.0 += 1;
+        self.analysis.shrink_trace.1 += dbg.learnt_len as u64;
+        self.analysis.shrink_trace.2 += dbg.singleton_blocks;
+        self.analysis.shrink_trace.3 += dbg.multi_blocks;
+        self.analysis.shrink_trace.4 += dbg.multi_block_lits;
+        self.analysis.shrink_trace.5 += dbg.walk_success;
+        self.analysis.shrink_trace.6 += dbg.walk_fail;
+        self.analysis.shrink_trace.7 += dbg.fallback_saved;
     }
 
     #[cfg(not(feature = "std"))]
@@ -1727,29 +1761,29 @@ impl Solver {
         // common case once shrink marks are included; `clear_minimize_flags`
         // was 11.5 % self-time in the 2026-08-21 noL profile).
         const MINIMIZED_MASK: u8 = MF_REMOVABLE | MF_POISON | MF_ADDED | MF_SHRINKABLE;
-        let n = self.lrat_minimized.len();
+        let n = self.lrat_ids.lrat_minimized.len();
         for i in 0..n {
-            let vi = self.lrat_minimized[i] as usize;
-            if vi < self.lrat_flags.len() {
-                self.lrat_flags[vi] &= !MINIMIZED_MASK;
+            let vi = self.lrat_ids.lrat_minimized[i] as usize;
+            if vi < self.lrat_ids.lrat_flags.len() {
+                self.lrat_ids.lrat_flags[vi] &= !MINIMIZED_MASK;
             }
         }
-        self.lrat_minimized.clear();
-        let m = self.learnt.len();
+        self.lrat_ids.lrat_minimized.clear();
+        let m = self.analysis.learnt.len();
         for i in 0..m {
-            let vi = self.learnt[i].var().index();
-            if vi < self.lrat_flags.len() {
-                self.lrat_flags[vi] &= !MF_KEEP;
+            let vi = self.analysis.learnt[i].var().index();
+            if vi < self.lrat_ids.lrat_flags.len() {
+                self.lrat_ids.lrat_flags[vi] &= !MF_KEEP;
             }
         }
-        let a = self.unit_analyzed.len();
+        let a = self.lrat_ids.unit_analyzed.len();
         for i in 0..a {
-            let vi = self.unit_analyzed[i] as usize;
-            if vi < self.lrat_flags.len() {
-                self.lrat_flags[vi] &= !MF_SEEN;
+            let vi = self.lrat_ids.unit_analyzed[i] as usize;
+            if vi < self.lrat_ids.lrat_flags.len() {
+                self.lrat_ids.lrat_flags[vi] &= !MF_SEEN;
             }
         }
-        self.unit_analyzed.clear();
+        self.lrat_ids.unit_analyzed.clear();
     }
 
     /// We use a recursive check: a literal l is redundant if its reason clause
@@ -1779,9 +1813,9 @@ impl Solver {
             return;
         }
         if crate::shrink_null_enabled() {
-            let saved = self.learnt.clone();
+            let saved = self.analysis.learnt.clone();
             self.shrink_and_minimize_clause(vars_to_bump);
-            self.learnt = saved;
+            self.analysis.learnt = saved;
             self.minimize_learnt_clause();
         } else {
             self.shrink_and_minimize_clause(vars_to_bump);
@@ -1804,7 +1838,7 @@ impl Solver {
             return None;
         }
         let null = crate::chrono_reuse_null_enabled();
-        let use_scores = self.config.enable_stabilize && self.stable;
+        let use_scores = self.config.enable_stabilize && self.restarts.stable;
         let mut best: Option<Var> = None;
         let mut best_key = 0u64;
         for &lit in &trail[start..] {
@@ -1854,7 +1888,7 @@ impl Solver {
     /// non-clausal reason is met), the block falls back to per-literal
     /// recursive minimization (`shrunken_block_no_uip`).
     pub(super) fn shrink_and_minimize_clause(&mut self, vars_to_bump: &mut SmallVec<[Var; 32]>) {
-        let n = self.learnt.len();
+        let n = self.analysis.learnt.len();
         if n <= 2 {
             // cadical gates on `size > 1`; a binary clause has a one-literal
             // "block" at most and nothing to shrink.
@@ -1863,7 +1897,7 @@ impl Solver {
         let original_len = n;
         // Sentinel marking removed slots (cadical reuses `uip0 = clause[0]`,
         // which cannot occur elsewhere in the deduplicated clause).
-        let sentinel = self.learnt[0];
+        let sentinel = self.analysis.learnt[0];
 
         // Sort `learnt[1..]` by (decision level, trail index) DESCENDING
         // (cadical `shrink_trail_negative_rank` MSORT; `learnt[0]` is the
@@ -1871,7 +1905,7 @@ impl Solver {
         // Level-first ordering is what makes chronological backtracking safe
         // here: blocks are same-level runs regardless of trail order.
         {
-            let mut keyed: SmallVec<[(u64, Lit); 16]> = self.learnt[1..]
+            let mut keyed: SmallVec<[(u64, Lit); 16]> = self.analysis.learnt[1..]
                 .iter()
                 .map(|&l| {
                     let key = ((self.trail.level(l.var()) as u64) << 32)
@@ -1887,7 +1921,7 @@ impl Solver {
                 SHRINK_SORT_N.fetch_add(keyed.len() as u64, Relaxed);
             }
             for (i, (_, lit)) in keyed.into_iter().enumerate() {
-                self.learnt[i + 1] = lit;
+                self.analysis.learnt[i + 1] = lit;
             }
         }
 
@@ -1903,7 +1937,7 @@ impl Solver {
         // but afterwards ... the same algorithm works for both", cadical
         // `analyze.cpp`).
         let old_clause: SmallVec<[Lit; 32]> = if self.lrat {
-            self.learnt[1..].iter().copied().collect()
+            self.analysis.learnt[1..].iter().copied().collect()
         } else {
             SmallVec::new()
         };
@@ -1920,15 +1954,15 @@ impl Solver {
         };
         let mut i = n - 1;
         while i >= 1 {
-            let blevel = self.trail.level(self.learnt[i].var());
+            let blevel = self.trail.level(self.analysis.learnt[i].var());
             let mut j = i;
-            while j > 1 && self.trail.level(self.learnt[j - 1].var()) == blevel {
+            while j > 1 && self.trail.level(self.analysis.learnt[j - 1].var()) == blevel {
                 j -= 1;
             }
             if i - j + 1 < 2 {
                 // Singleton block: kept (nothing to resolve against).
                 dbg.singleton_blocks += 1;
-                self.mf_set(self.learnt[i].var(), MF_KEEP);
+                self.mf_set(self.analysis.learnt[i].var(), MF_KEEP);
             } else {
                 dbg.multi_blocks += 1;
                 dbg.multi_block_lits += (i - j + 1) as u64;
@@ -1962,24 +1996,24 @@ impl Solver {
         // which the equality check expresses exactly.
         let mut w = 1;
         for r in 1..n {
-            let lit = self.learnt[r];
+            let lit = self.analysis.learnt[r];
             if self.lrat {
                 let old = old_clause[r - 1];
                 if lit != old {
                     self.calculate_minimize_chain_lrat(old.negate());
-                    for &id in &self.mini_chain {
+                    for &id in &self.lrat_ids.mini_chain {
                         minimize_chain.push(id);
                     }
-                    self.mini_chain.clear();
+                    self.lrat_ids.mini_chain.clear();
                 }
             }
             if lit == sentinel && r != 0 {
                 continue;
             }
-            self.learnt[w] = lit;
+            self.analysis.learnt[w] = lit;
             w += 1;
         }
-        self.learnt.truncate(w);
+        self.analysis.learnt.truncate(w);
 
         // Minimize-flag hygiene, exactly like `minimize_learnt_clause`'s tail:
         // every flag this pass touched (keep on kept literals,
@@ -1997,11 +2031,11 @@ impl Solver {
         // append + global reverse turns them into checker replay order.
         if self.lrat {
             for &id in minimize_chain.iter().rev() {
-                self.lrat_chain.push(id);
+                self.lrat_ids.lrat_chain.push(id);
             }
         }
 
-        let final_len = self.learnt.len();
+        let final_len = self.analysis.learnt.len();
         if final_len < original_len {
             self.stats.minimizations += 1;
             self.stats.literals_removed += (original_len - final_len) as u64;
@@ -2036,12 +2070,12 @@ impl Solver {
         // signature of a sparse stretch).  Until then the block pays
         // nothing – no epoch bump, no sizing, no marking.  `shrink_literal`
         // reads this to decide whether to mark walk-discovered literals.
-        self.shrink_active_epoch = None;
+        self.analysis.shrink_active_epoch = None;
         for k in start..=end {
-            let var = self.learnt[k].var();
+            let var = self.analysis.learnt[k].var();
             let ti = self.trail.trail_index(var) as usize;
             self.mf_set(var, MF_SHRINKABLE);
-            self.lrat_minimized.push(var.index() as i32);
+            self.lrat_ids.lrat_minimized.push(var.index() as i32);
             shrinkable.push(var);
             max_trail = max_trail.max(ti);
             open += 1;
@@ -2095,7 +2129,7 @@ impl Solver {
             // in every mix, and even a wrong summary could not mis-pop.
             let popped;
             'pop: loop {
-                if self.shrink_active_epoch.is_none() {
+                if self.analysis.shrink_active_epoch.is_none() {
                     let mut probes = 0;
                     loop {
                         let pos = cursor;
@@ -2115,25 +2149,26 @@ impl Solver {
                     // the complete flagged set (positions already popped
                     // included – harmless, the cursor never revisits them),
                     // then the summary-jump path below takes over.
-                    self.shrink_epoch = self.shrink_epoch.wrapping_add(1);
-                    let epoch = self.shrink_epoch;
+                    self.analysis.shrink_epoch = self.analysis.shrink_epoch.wrapping_add(1);
+                    let epoch = self.analysis.shrink_epoch;
                     let chunks_needed = self.trail.assignments().len().div_ceil(64);
-                    if self.shrink_summary.len() < chunks_needed {
-                        self.shrink_summary
+                    if self.analysis.shrink_summary.len() < chunks_needed {
+                        self.analysis
+                            .shrink_summary
                             .resize(chunks_needed, ShrinkChunk::EMPTY);
                     }
                     for &var in shrinkable.iter().chain(walk_marked.iter()) {
                         self.shrink_flag_position(self.trail.trail_index(var) as usize, epoch);
                     }
-                    self.shrink_active_epoch = Some(epoch);
+                    self.analysis.shrink_active_epoch = Some(epoch);
                 }
                 // Summary-jump descent (the epoch is always valid here:
                 // the probe path above activates before falling through).
-                let epoch = self.shrink_active_epoch.unwrap_or(u64::MAX);
+                let epoch = self.analysis.shrink_active_epoch.unwrap_or(u64::MAX);
                 let c = cursor >> 6;
                 let in_pos = cursor & 63;
                 let avail = {
-                    let s = &self.shrink_summary[c];
+                    let s = &self.analysis.shrink_summary[c];
                     if s.epoch == epoch {
                         s.bits & (u64::MAX >> (63 - in_pos))
                     } else {
@@ -2163,7 +2198,7 @@ impl Solver {
                 // Exactness makes this unreachable; clear the phantom bit
                 // anyway so the descent always makes progress (liveness
                 // guard, not a correctness path).
-                self.shrink_summary[c].bits &= !(1 << (pos & 63));
+                self.analysis.shrink_summary[c].bits &= !(1 << (pos & 63));
             }
             // `popped` is `None` only on the impossible-exhaustion path above.
             let Some((pos, uip_lit)) = popped else {
@@ -2248,9 +2283,9 @@ impl Solver {
             // (the pre-existing order) is equally SOUND – each removal is
             // still individually justified; it merely saves less.
             for k in start..=end {
-                let lit = self.learnt[k];
+                let lit = self.analysis.learnt[k];
                 if self.minimize_literal_plain(lit.negate(), 0) {
-                    self.learnt[k] = sentinel;
+                    self.analysis.learnt[k] = sentinel;
                     minimized += 1;
                 } else {
                     self.mf_set(lit.var(), MF_KEEP);
@@ -2266,25 +2301,25 @@ impl Solver {
             };
             let repl = self.trail.assignments()[uip_pos].negate();
             debug_assert_eq!(self.trail.level(repl.var()), blevel);
-            self.learnt[end] = repl;
+            self.analysis.learnt[end] = repl;
             for k in start..end {
-                self.learnt[k] = sentinel;
+                self.analysis.learnt[k] = sentinel;
             }
             let block_shrunken = (end - start) as u64;
             // Keep-flag + analysis bookkeeping (cadical marks the replacement
             // `keep`, adds it to `analyzed`, and resets the level's seen
             // statistics as if it were the level's sole contributor).
             self.mf_set(uvar, MF_KEEP);
-            if !self.seen[uvar.index()] {
-                self.seen[uvar.index()] = true;
+            if !self.analysis.seen[uvar.index()] {
+                self.analysis.seen[uvar.index()] = true;
                 if !vars_to_bump.contains(&uvar) {
                     vars_to_bump.push(uvar);
                 }
             }
             let bl = blevel as usize;
-            if bl < self.seen_level_count.len() {
-                self.seen_level_count[bl] = 1;
-                self.seen_level_trail[bl] = self.trail.trail_index(uvar);
+            if bl < self.analysis.seen_level_count.len() {
+                self.analysis.seen_level_count[bl] = 1;
+                self.analysis.seen_level_trail[bl] = self.trail.trail_index(uvar);
             }
             // `mark_shrinkable_as_removable`: block and chain literals were
             // resolved away; they carry the REMOVABLE flag until the
@@ -2304,8 +2339,8 @@ impl Solver {
     #[inline]
     fn shrink_flag_position(&mut self, ti: usize, epoch: u64) {
         let c = ti >> 6;
-        debug_assert!(c < self.shrink_summary.len());
-        let e = &mut self.shrink_summary[c];
+        debug_assert!(c < self.analysis.shrink_summary.len());
+        let e = &mut self.analysis.shrink_summary[c];
         if e.epoch != epoch {
             e.epoch = epoch;
             e.bits = 1 << (ti & 63);
@@ -2340,7 +2375,7 @@ impl Solver {
             if self.minimize_literal_plain(lit.negate(), 1) {
                 return ShrinkStep::Skip;
             }
-            self.shrink_fail_low += 1;
+            self.analysis.shrink_fail_low += 1;
             return ShrinkStep::Fail;
         }
         if level > blevel {
@@ -2348,22 +2383,22 @@ impl Solver {
             // under our chronological backtracking that invariant is not
             // guaranteed, so degrade to failure (the block falls back to
             // plain minimization) instead of resolving through it.
-            self.shrink_fail_above += 1;
+            self.analysis.shrink_fail_above += 1;
             return ShrinkStep::Fail;
         }
         self.mf_set(var, MF_SHRINKABLE);
-        self.lrat_minimized.push(var.index() as i32);
+        self.lrat_ids.lrat_minimized.push(var.index() as i32);
         // Walk-discovered marking site: keep the chunk summary exact once
         // the block's scan has activated it (dense blocks never do – see
         // `shrink_block`).
-        if let Some(epoch) = self.shrink_active_epoch {
+        if let Some(epoch) = self.analysis.shrink_active_epoch {
             self.shrink_flag_position(self.trail.trail_index(var) as usize, epoch);
         }
         ShrinkStep::NewlyShrinkable
     }
 
     pub(super) fn minimize_learnt_clause(&mut self) {
-        if self.learnt.len() <= 2 {
+        if self.analysis.learnt.len() <= 2 {
             // Don't minimize very small clauses
             return;
         }
@@ -2378,7 +2413,7 @@ impl Solver {
             return;
         }
 
-        let original_len = self.learnt.len();
+        let original_len = self.analysis.learnt.len();
 
         // Faithful port of cadical's `minimize_clause` (plain, proof-off
         // path).  The previous implementation was a MiniSat-style DFS that
@@ -2400,8 +2435,9 @@ impl Solver {
             // Process the rest in trail order (cadical `minimize_sort_clause`)
             // so a literal another resolves through is already decided
             // (kept → `MF_KEEP`, dropped → `MF_REMOVABLE`) when reached.
-            let asserting = self.learnt[0];
-            let mut order: SmallVec<[Lit; 32]> = self.learnt[1..].iter().copied().collect();
+            let asserting = self.analysis.learnt[0];
+            let mut order: SmallVec<[Lit; 32]> =
+                self.analysis.learnt[1..].iter().copied().collect();
             order.sort_by_key(|&l| self.trail.trail_index(l.var()));
 
             let mut kept: SmallVec<[Lit; 32]> = SmallVec::new();
@@ -2413,14 +2449,14 @@ impl Solver {
                     kept.push(lit);
                 }
             }
-            self.learnt.clear();
-            self.learnt.push(asserting);
-            self.learnt.extend(kept);
+            self.analysis.learnt.clear();
+            self.analysis.learnt.push(asserting);
+            self.analysis.learnt.extend(kept);
             self.clear_minimize_flags();
         }
 
         // Track minimization statistics
-        let final_len = self.learnt.len();
+        let final_len = self.analysis.learnt.len();
         if final_len < original_len {
             self.stats.minimizations += 1;
         }
@@ -2462,8 +2498,8 @@ impl Solver {
         {
             return self.analyze_theory_asserting_lemma(conflict_lits);
         }
-        self.learnt.clear();
-        self.learnt.push(Lit::from_code(0)); // Placeholder
+        self.analysis.learnt.clear();
+        self.analysis.learnt.push(Lit::from_code(0)); // Placeholder
 
         let mut counter = 0;
 
@@ -2487,22 +2523,22 @@ impl Solver {
         };
 
         // Reset seen flags
-        self.seen.fill(false);
+        self.analysis.seen.fill(false);
 
         // Collect variables for batch bumping
         let mut vars_to_bump: SmallVec<[Var; 32]> = SmallVec::new();
 
         // Conflict level for the minimizer (see `analyze`).
-        self.current_conflict_level = current_level;
+        self.analysis.current_conflict_level = current_level;
         // Process conflict literals
         let mut all_level_zero = true;
         for &lit in conflict_lits {
             let var = lit.var();
             let level = self.trail.level(var);
 
-            if !self.seen[var.index()] && level > 0 {
+            if !self.analysis.seen[var.index()] && level > 0 {
                 all_level_zero = false;
-                self.seen[var.index()] = true;
+                self.analysis.seen[var.index()] = true;
                 vars_to_bump.push(var);
                 self.note_seen_level(var, level);
 
@@ -2513,7 +2549,7 @@ impl Solver {
                     // The conflict clause has all literals FALSE. To prevent this
                     // conflict, we need at least one of these literals to become TRUE.
                     // So we add the literal directly to the learned clause.
-                    self.learnt.push(lit);
+                    self.analysis.learnt.push(lit);
                 }
             }
         }
@@ -2540,9 +2576,12 @@ impl Solver {
         let mut p = None;
 
         while counter > 0 {
-            let Some(current_lit) =
-                Self::analyze_scan_pivot(&self.seen, &self.trail, &mut index, current_level)
-            else {
+            let Some(current_lit) = Self::analyze_scan_pivot(
+                &self.analysis.seen,
+                &self.trail,
+                &mut index,
+                current_level,
+            ) else {
                 break; // Trail exhausted (degenerate state) – keep `p` as-is.
             };
             p = Some(current_lit);
@@ -2569,12 +2608,16 @@ impl Solver {
                 // level-0 deferral must stay dormant here.
                 {
                     let Solver {
-                        seen,
                         trail,
-                        learnt,
-                        seen_levels,
-                        seen_level_count,
-                        seen_level_trail,
+                        analysis:
+                            state::Analysis {
+                                seen,
+                                learnt,
+                                seen_levels,
+                                seen_level_count,
+                                seen_level_trail,
+                                ..
+                            },
                         ..
                     } = self;
                     let mut dormant_units: SmallVec<[i32; 4]> = SmallVec::new();
@@ -2610,15 +2653,15 @@ impl Solver {
                     let reason_var = lit.var();
                     let level = self.trail.level(reason_var);
 
-                    if !self.seen[reason_var.index()] && level > 0 {
-                        self.seen[reason_var.index()] = true;
+                    if !self.analysis.seen[reason_var.index()] && level > 0 {
+                        self.analysis.seen[reason_var.index()] = true;
                         vars_to_bump.push(reason_var);
                         self.note_seen_level(reason_var, level);
 
                         if level == current_level {
                             counter += 1;
                         } else {
-                            self.learnt.push(lit);
+                            self.analysis.learnt.push(lit);
                         }
                     }
                 }
@@ -2636,7 +2679,7 @@ impl Solver {
 
         // Set asserting literal
         if let Some(uip) = p {
-            self.learnt[0] = uip.negate();
+            self.analysis.learnt[0] = uip.negate();
         }
 
         // Improve (shrink/minimize) the learned clause before the bump batch,
@@ -2661,19 +2704,19 @@ impl Solver {
         }
 
         // Calculate backtrack level
-        let backtrack_level = if self.learnt.len() == 1 {
+        let backtrack_level = if self.analysis.learnt.len() == 1 {
             0
         } else {
             let mut max_level = 0;
             let mut max_idx = 1;
-            for (i, &lit) in self.learnt.iter().enumerate().skip(1) {
+            for (i, &lit) in self.analysis.learnt.iter().enumerate().skip(1) {
                 let level = self.trail.level(lit.var());
                 if level > max_level {
                     max_level = level;
                     max_idx = i;
                 }
             }
-            self.learnt.swap(1, max_idx);
+            self.analysis.learnt.swap(1, max_idx);
             max_level
         };
 
@@ -2682,15 +2725,16 @@ impl Solver {
         // unassigns it before it is re-asserted, and every other learned
         // literal must be at or below the backtrack level. See `analyze`.
         debug_assert!(
-            self.learnt.is_empty()
-                || !self.trail.is_assigned(self.learnt[0].var())
-                || self.trail.level(self.learnt[0].var()) > backtrack_level,
+            self.analysis.learnt.is_empty()
+                || !self.trail.is_assigned(self.analysis.learnt[0].var())
+                || self.trail.level(self.analysis.learnt[0].var()) > backtrack_level,
             "theory: asserting literal must be above the backtrack level (uip level {}, backtrack {})",
-            self.trail.level(self.learnt[0].var()),
+            self.trail.level(self.analysis.learnt[0].var()),
             backtrack_level
         );
         debug_assert!(
-            self.learnt
+            self.analysis
+                .learnt
                 .iter()
                 .skip(1)
                 .all(|lit| self.trail.level(lit.var()) <= backtrack_level),
@@ -2703,14 +2747,14 @@ impl Solver {
         // the resolution walk), so `len - 1` is cadical's `glue` – the
         // statistic the restart EMAs are fed with (see
         // `Solver::analysis_walk_glue`).
-        self.analysis_walk_glue =
-            u32::try_from(self.seen_levels.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        self.analysis.analysis_walk_glue =
+            u32::try_from(self.analysis.seen_levels.len().saturating_sub(1)).unwrap_or(u32::MAX);
 
         // Reset the per-level `seen` statistics now that minimization (their
         // only consumer) has run (cadical `clear_analyzed_levels`).
         self.clear_analyzed_levels();
 
-        (backtrack_level, self.learnt.clone())
+        (backtrack_level, self.analysis.learnt.clone())
     }
 
     /// Build a learned clause from a theory lemma that is *asserting* rather than
@@ -2735,7 +2779,7 @@ impl Solver {
         &mut self,
         conflict_lits: &[Lit],
     ) -> (u32, SmallVec<[Lit; 32]>) {
-        self.learnt.clear();
+        self.analysis.learnt.clear();
 
         // Deduplicate by variable (a lemma may legitimately list a literal twice;
         // it must appear at most once in the learned clause). First occurrence
@@ -2749,8 +2793,8 @@ impl Solver {
                 continue;
             }
             seen_vars.push(vi);
-            let idx = self.learnt.len();
-            self.learnt.push(lit);
+            let idx = self.analysis.learnt.len();
+            self.analysis.learnt.push(lit);
             if self.trail.lit_value(lit) == LBool::Undef {
                 if asserting_idx.is_none() {
                     asserting_idx = Some(idx);
@@ -2765,14 +2809,14 @@ impl Solver {
         // A lemma with no literals cannot arise from a real theory conflict; guard
         // by signalling a fundamental refutation (empty clause), matching the
         // all-level-0 convention of `analyze_theory_conflict`.
-        if self.learnt.is_empty() {
+        if self.analysis.learnt.is_empty() {
             return (0, SmallVec::new());
         }
 
         // Place the (first) unassigned literal at index 0 as the asserting literal.
         // `any(... == Undef)` in the caller guarantees `asserting_idx` is `Some`.
         if let Some(ai) = asserting_idx {
-            self.learnt.swap(0, ai);
+            self.analysis.learnt.swap(0, ai);
         }
 
         // Bump activity for the falsified literals, mirroring 1-UIP conflict
@@ -2790,8 +2834,8 @@ impl Solver {
         // Promote that literal to index 1 to serve as the second watch.
         let mut backtrack_level = 0u32;
         let mut second_idx = 0usize;
-        for i in 1..self.learnt.len() {
-            let lit = self.learnt[i];
+        for i in 1..self.analysis.learnt.len() {
+            let lit = self.analysis.learnt[i];
             if self.trail.is_assigned(lit.var()) {
                 let level = self.trail.level(lit.var());
                 if level >= backtrack_level {
@@ -2801,10 +2845,10 @@ impl Solver {
             }
         }
         if second_idx >= 1 {
-            self.learnt.swap(1, second_idx);
+            self.analysis.learnt.swap(1, second_idx);
         }
 
-        (backtrack_level, self.learnt.clone())
+        (backtrack_level, self.analysis.learnt.clone())
     }
 
     /// Extract the core of assumptions responsible for a *directly conflicting*
@@ -2871,23 +2915,23 @@ impl Solver {
             let var = lit.var();
             if self.trail.level(var) > 0 {
                 let vi = var.index();
-                if vi < self.seen.len() && !self.seen[vi] {
-                    self.seen[vi] = true;
+                if vi < self.analysis.seen.len() && !self.analysis.seen[vi] {
+                    self.analysis.seen[vi] = true;
                     touched.push(vi);
                 }
             }
         }
 
         // Walk the trail newest-to-oldest. `assignments()` is a snapshot copy so
-        // the loop can freely borrow `self.clauses` / `self.trail` / `self.seen`.
+        // the loop can freely borrow `self.clauses` / `self.trail` / `self.analysis.seen`.
         let trail_lits: Vec<Lit> = self.trail.assignments().to_vec();
         for &tlit in trail_lits.iter().rev() {
             let var = tlit.var();
             let vi = var.index();
-            if vi >= self.seen.len() || !self.seen[vi] {
+            if vi >= self.analysis.seen.len() || !self.analysis.seen[vi] {
                 continue;
             }
-            self.seen[vi] = false;
+            self.analysis.seen[vi] = false;
             if self.trail.level(var) == 0 {
                 continue;
             }
@@ -2916,8 +2960,8 @@ impl Solver {
                     for av in antecedents {
                         if self.trail.level(av) > 0 {
                             let avi = av.index();
-                            if avi < self.seen.len() && !self.seen[avi] {
-                                self.seen[avi] = true;
+                            if avi < self.analysis.seen.len() && !self.analysis.seen[avi] {
+                                self.analysis.seen[avi] = true;
                                 touched.push(avi);
                             }
                         }
@@ -2928,8 +2972,8 @@ impl Solver {
 
         // Restore the shared scratch buffer (any marks not cleared during the walk).
         for vi in touched {
-            if vi < self.seen.len() {
-                self.seen[vi] = false;
+            if vi < self.analysis.seen.len() {
+                self.analysis.seen[vi] = false;
             }
         }
 

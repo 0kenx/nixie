@@ -1351,7 +1351,7 @@ impl Goal<'_> {
             return false;
         }
         let mut finder = FpModelFinder::new(manager);
-        finder.find(&self.assertions)
+        finder.find(self.assertions)
     }
 }
 

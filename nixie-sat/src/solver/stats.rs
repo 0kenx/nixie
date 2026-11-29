@@ -133,20 +133,20 @@ impl Solver {
     /// `stats.stabphases`). Diagnostic accessor for the search-shape studies.
     #[must_use]
     pub fn stabilization_phases(&self) -> u64 {
-        self.stabphases
+        self.restarts.stabphases
     }
 
     /// Total search ticks per mode (`ticks_focused`, `ticks_stable`).
     /// Diagnostic accessor for cross-solver schedule calibration.
     #[must_use]
     pub fn search_ticks(&self) -> (u64, u64) {
-        (self.ticks_focused, self.ticks_stable)
+        (self.restarts.ticks_focused, self.restarts.ticks_stable)
     }
 
     /// Shrink-study accumulator (see `conflict.rs`; `NIXIE_SHRINK_TRACE=1`).
     #[must_use]
     pub fn shrink_trace_stats(&self) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
-        self.shrink_trace
+        self.analysis.shrink_trace
     }
 
     /// Shrink-study failure-reason counters (doc-hidden measurement API;
@@ -154,20 +154,20 @@ impl Solver {
     #[doc(hidden)]
     pub fn shrink_fail_stats(&self) -> (u64, u64, u64, u64, u64, u64, u64) {
         (
-            self.shrink_fail_low,
-            self.shrink_fail_above,
-            self.mini_reject_no_reason,
-            self.mini_reject_poison,
-            self.mini_reject_conflict_level,
-            self.mini_reject_knuth,
-            self.mini_reject_early_abort,
+            self.analysis.shrink_fail_low,
+            self.analysis.shrink_fail_above,
+            self.analysis.mini_reject_no_reason,
+            self.analysis.mini_reject_poison,
+            self.analysis.mini_reject_conflict_level,
+            self.analysis.mini_reject_knuth,
+            self.analysis.mini_reject_early_abort,
         )
     }
 
     /// Get memory optimizer statistics
     #[must_use]
     pub fn memory_opt_stats(&self) -> &crate::memory_opt::MemoryOptStats {
-        self.memory_optimizer.stats()
+        self.reduction.memory_optimizer.stats()
     }
 
     /// Get number of variables

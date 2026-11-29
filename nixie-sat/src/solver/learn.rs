@@ -291,7 +291,9 @@ impl Solver {
         if !inproc_sched_enabled() {
             return self.config.inprocessing_interval;
         }
-        let growth = ((self.inproc_rounds_done + 9) as f64).log10().max(1.0);
+        let growth = ((self.inproc.inproc_rounds_done + 9) as f64)
+            .log10()
+            .max(1.0);
         ((self.config.inprocessing_interval as f64) * growth).ceil() as u64
     }
 
@@ -327,7 +329,7 @@ impl Solver {
         let cum_search = self
             .stats
             .propagations
-            .saturating_sub(self.inproc_round_props_total);
+            .saturating_sub(self.inproc.inproc_round_props_total);
         let subsume_checks = cum_search.clamp(SUBSUME_MIN_CHECKS, SUBSUME_MAX_CHECKS);
         InprocBudgets {
             window: w,
@@ -442,21 +444,21 @@ impl Solver {
     /// Compute LBD (Literal Block Distance) of a clause
     /// LBD is the number of distinct decision levels in the clause
     pub(super) fn compute_lbd(&mut self, lits: &[Lit]) -> u32 {
-        self.lbd_mark = self.lbd_mark.wrapping_add(1);
-        if self.lbd_mark == 0 {
+        self.analysis.lbd_mark = self.analysis.lbd_mark.wrapping_add(1);
+        if self.analysis.lbd_mark == 0 {
             // Wrapped onto the virgin-slot sentinel: reset once and restart
             // the generation sequence (same guard as
             // `conflict::compute_lbd_stamped`, which shares this counter).
-            self.level_marks.fill(0);
-            self.lbd_mark = 1;
+            self.analysis.level_marks.fill(0);
+            self.analysis.lbd_mark = 1;
         }
-        let mark = self.lbd_mark;
+        let mark = self.analysis.lbd_mark;
 
         let mut count = 0u32;
         for &lit in lits {
             let level = self.trail.level(lit.var()) as usize;
-            if level < self.level_marks.len() && self.level_marks[level] != mark {
-                self.level_marks[level] = mark;
+            if level < self.analysis.level_marks.len() && self.analysis.level_marks[level] != mark {
+                self.analysis.level_marks[level] = mark;
                 count += 1;
             }
         }
@@ -496,27 +498,27 @@ impl Solver {
         // to the walk glue's semantics rather than to the noise level or the
         // trajectory reshuffling the change induces (agent/memory/guides/benchmarking.md).
         let ema_glue = if crate::glue_null_enabled() {
-            self.analysis_walk_glue_prev
+            self.analysis.analysis_walk_glue_prev
         } else if crate::glue_legacy_enabled() {
             // A/B switch for the study: the pre-port EMA input (the stored
             // clause's LBD) – see agent/memory/studies.
             lbd
         } else {
-            self.analysis_walk_glue
+            self.analysis.analysis_walk_glue
         };
-        self.analysis_walk_glue_prev = self.analysis_walk_glue;
+        self.analysis.analysis_walk_glue_prev = self.analysis.analysis_walk_glue;
         let g = f64::from(ema_glue);
-        self.glue_current.fast.update(g);
-        self.glue_current.slow.update(g);
+        self.restarts.glue_current.fast.update(g);
+        self.restarts.glue_current.slow.update(g);
 
-        self.reluctant.tick();
-        self.recent_lbd_sum += u64::from(lbd);
-        self.recent_lbd_count += 1;
-        self.global_lbd_sum += u64::from(lbd);
-        self.global_lbd_count += 1;
-        if self.recent_lbd_count >= 5000 {
-            self.recent_lbd_sum /= 2;
-            self.recent_lbd_count /= 2;
+        self.restarts.reluctant.tick();
+        self.restarts.recent_lbd_sum += u64::from(lbd);
+        self.restarts.recent_lbd_count += 1;
+        self.restarts.global_lbd_sum += u64::from(lbd);
+        self.restarts.global_lbd_count += 1;
+        if self.restarts.recent_lbd_count >= 5000 {
+            self.restarts.recent_lbd_sum /= 2;
+            self.restarts.recent_lbd_count /= 2;
         }
     }
 
@@ -526,7 +528,10 @@ impl Solver {
         // next subsume round.
         self.mark_subsume_lits(learnt_clause.iter());
         // Track allocation in memory optimizer for pool accounting
-        let _pool_buf = self.memory_optimizer.allocate(learnt_clause.len());
+        let _pool_buf = self
+            .reduction
+            .memory_optimizer
+            .allocate(learnt_clause.len());
 
         // Record the learned clause in the proof (no-op unless enabled). It is
         // RUP-derivable from the current database by 1-UIP construction; the
@@ -539,7 +544,7 @@ impl Solver {
             self.proof_set_clause_id(clause_id, proof_id);
             self.stats.learned_clauses += 1;
             self.stats.unit_clauses += 1;
-            self.learned_clause_ids.push(clause_id);
+            self.reduction.learned_clause_ids.push(clause_id);
 
             // Record the learned clause at the current assertion scope so a
             // SAT-level `pop` retracts it together with the scope's original
@@ -576,7 +581,7 @@ impl Solver {
             self.clauses.assign_tier_from_lbd(clause_id);
             self.debug_check_learned_clause_lbd(clause_id);
 
-            self.learned_clause_ids.push(clause_id);
+            self.reduction.learned_clause_ids.push(clause_id);
             if let Some(current_level_clauses) = self
                 .assertion_levels
                 .last_mut()
@@ -598,6 +603,7 @@ impl Solver {
             // driving clause may be binary; `retire_clause` purges its BIG
             // edges).
             if self
+                .control
                 .eager_sub_override
                 .unwrap_or_else(crate::eager_sub_enabled)
             {
@@ -615,7 +621,7 @@ impl Solver {
             self.clauses.assign_tier_from_lbd(clause_id);
             self.debug_check_learned_clause_lbd(clause_id);
 
-            self.learned_clause_ids.push(clause_id);
+            self.reduction.learned_clause_ids.push(clause_id);
             if let Some(current_level_clauses) = self
                 .assertion_levels
                 .last_mut()
@@ -692,6 +698,7 @@ impl Solver {
             // shape, measured at 51 672 retirements on Timetable_C (48 %
             // of its total subsumed).
             if self
+                .control
                 .eager_sub_override
                 .unwrap_or_else(crate::eager_sub_enabled)
             {
@@ -720,10 +727,10 @@ impl Solver {
         // (garbage/self entries included – cadical counts them), so it
         // visits exactly the newest `min(len, LIM)` entries. Snapshot those
         // ids first: `retire_clause` needs `&mut self`.
-        let take = (EAGER_SUB_LIM as usize).min(self.learned_clause_ids.len());
+        let take = (EAGER_SUB_LIM as usize).min(self.reduction.learned_clause_ids.len());
         self.stats.eager_sub_tried += take as u64;
-        let ids: SmallVec<[ClauseId; 20]> = self.learned_clause_ids
-            [self.learned_clause_ids.len() - take..]
+        let ids: SmallVec<[ClauseId; 20]> = self.reduction.learned_clause_ids
+            [self.reduction.learned_clause_ids.len() - take..]
             .iter()
             .rev()
             .copied()
@@ -763,7 +770,7 @@ impl Solver {
 
         // Check against learned clauses only
         let mut to_remove = Vec::new();
-        for &cid in &self.learned_clause_ids {
+        for &cid in &self.reduction.learned_clause_ids {
             if cid == new_clause_id {
                 continue;
             }
@@ -823,7 +830,7 @@ impl Solver {
     /// Always materializes while a proof tracer is connected: a DRAT/LRAT
     /// proof must be verifiable from the clause database alone.
     pub(super) fn theory_lazy_reasons_enabled(&self) -> bool {
-        self.proof.is_none() && self.theory_reason_clauses >= THEORY_LAZY_SWITCH_AFTER
+        self.proof.is_none() && self.incr.theory_reason_clauses >= THEORY_LAZY_SWITCH_AFTER
     }
 
     /// Assign `lit` as a theory propagation whose explanation is kept
@@ -857,7 +864,7 @@ impl Solver {
             "every theory reason must be TRUE on the trail at assignment time"
         );
         let tail: SmallVec<[Lit; 8]> = reason_lits.iter().map(|l| l.negate()).collect();
-        self.theory_prop_reasons.insert(lit.var(), tail);
+        self.incr.theory_prop_reasons.insert(lit.var(), tail);
         self.trail.assign_theory(lit);
     }
 
@@ -873,7 +880,7 @@ impl Solver {
         if self.proof.is_some() {
             return None;
         }
-        self.theory_prop_reasons.get(&var)
+        self.incr.theory_prop_reasons.get(&var)
     }
 
     /// Add a *reasoned* theory explanation clause for a propagation.
@@ -969,7 +976,7 @@ impl Solver {
         // only learns a clause when conflict resolution actually resolves
         // through it; deletable reasons approximate that laziness while keeping
         // the `Reason::Propagation(ClauseId)` architecture.
-        self.learned_clause_ids.push(clause_id);
+        self.reduction.learned_clause_ids.push(clause_id);
         if let Some(current_level_clauses) = self
             .assertion_levels
             .last_mut()
@@ -1021,7 +1028,7 @@ impl Solver {
         );
         // Store the unit lemma (Core tier, tracked for reduction).
         let clause_id = self.clauses.add_learned(core::iter::once(lit));
-        self.learned_clause_ids.push(clause_id);
+        self.reduction.learned_clause_ids.push(clause_id);
         // Scope-record like every other learned clause (see `learn_clause`):
         // a level-0 theory fact is entailed by the current scope's atoms;
         // `pop` rolls the trail assignment but must also retract the unit
@@ -1063,8 +1070,10 @@ impl Solver {
         {
             // First use sizes the used-stamp table (dense over clause ids;
             // ids are dense and append-only).
-            if self.cadical_used.len() < self.clauses.num_slots() {
-                self.cadical_used.resize(self.clauses.num_slots(), 0);
+            if self.analysis.cadical_used.len() < self.clauses.num_slots() {
+                self.analysis
+                    .cadical_used
+                    .resize(self.clauses.num_slots(), 0);
             }
             return true;
         }
@@ -1079,8 +1088,8 @@ impl Solver {
     /// own edge case). `NIXIE_KISSAT_REDUCE` study arm.
     pub(super) fn kissat_tier_limits(&self) -> (u32, u32) {
         const FALLBACK: (u32, u32) = (2, 6);
-        let mode = usize::from(self.stable);
-        let hist = &self.kissat_used_hist[mode];
+        let mode = usize::from(self.restarts.stable);
+        let hist = &self.analysis.kissat_used_hist[mode];
         let total: u64 = hist.iter().sum();
         if total == 0 {
             return FALLBACK;
@@ -1155,7 +1164,7 @@ impl Solver {
         const TIER2_GLUE: u32 = 6; // cadical opts.reducetier2glue
         const MAX_USED: u8 = 31; // cadical max_used
 
-        if self.stats.conflicts < self.cadical_reduce_next {
+        if self.stats.conflicts < self.reduction.cadical_reduce_next {
             return;
         }
 
@@ -1172,7 +1181,7 @@ impl Solver {
             (TIER1_GLUE, TIER2_GLUE)
         };
         let target_pct = if kissat {
-            let n = self.cadical_reductions + 9; // this round's count + offset
+            let n = self.reduction.cadical_reductions + 9; // this round's count + offset
             let high = 900.0_f64;
             let low = 500.0_f64;
             (high - (high - low) / (n as f64).log10()).clamp(0.0, 100.0) as usize
@@ -1188,7 +1197,7 @@ impl Solver {
             ClauseId,
         )> = Vec::new();
 
-        for &cid in &self.learned_clause_ids {
+        for &cid in &self.reduction.learned_clause_ids {
             let Some(v) = self.clauses.get(cid) else {
                 continue;
             };
@@ -1201,12 +1210,12 @@ impl Solver {
             // Decrement the used stamp of every surviving candidate first
             // (cadical does this inline in the marking scan). Saturating at 0.
             let slot = cid.index();
-            if slot >= self.cadical_used.len() {
-                self.cadical_used.resize(slot + 1, 0);
+            if slot >= self.analysis.cadical_used.len() {
+                self.analysis.cadical_used.resize(slot + 1, 0);
             }
-            let used = self.cadical_used[slot];
+            let used = self.analysis.cadical_used[slot];
             if used > 0 {
-                self.cadical_used[slot] = used - 1;
+                self.analysis.cadical_used[slot] = used - 1;
             }
             let glue = v.lbd.max(1); // stored LBD; glue-1 units exist as lbd=1
             let size = v.lits.len() as u32;
@@ -1341,14 +1350,14 @@ impl Solver {
         self.debug_check_invariants("after cadical-style reduction");
 
         // Schedule the next reduction (cadical reduceopt=1 default).
-        self.cadical_reductions += 1;
+        self.reduction.cadical_reductions += 1;
         let mut delta = REDUCE_INT * (self.stats.conflicts.max(1) as f64).sqrt();
         let irredundant = self.clauses.num_original() as f64;
         if irredundant > 1e5 {
             delta *= irredundant.log10() - 4.0;
         }
         let delta = delta.max(1.0) as u64;
-        self.cadical_reduce_next = self.stats.conflicts + delta;
+        self.reduction.cadical_reduce_next = self.stats.conflicts + delta;
     }
 
     /// Reduce the learned clause database using tier-based deletion strategy
@@ -1362,7 +1371,7 @@ impl Solver {
         let mut mid_candidates: Vec<(ClauseId, f32)> = Vec::new();
         let mut local_candidates: Vec<(ClauseId, f32)> = Vec::new();
 
-        for &cid in &self.learned_clause_ids {
+        for &cid in &self.reduction.learned_clause_ids {
             if let Some(clause) = self.clauses.get(cid) {
                 if clause.deleted {
                     continue;
@@ -1486,8 +1495,8 @@ impl Solver {
             // Track clause size for memory pool accounting before removal
             if let Some(clause) = self.clauses.get(*cid) {
                 let num_lits = clause.lits.len();
-                let buf = self.memory_optimizer.allocate(num_lits);
-                self.memory_optimizer.free(buf, num_lits);
+                let buf = self.reduction.memory_optimizer.allocate(num_lits);
+                self.reduction.memory_optimizer.free(buf, num_lits);
             }
             self.drat_delete(*cid);
             detach(self, *cid);
@@ -1498,8 +1507,8 @@ impl Solver {
         for (cid, _) in mid_candidates.iter().take(num_mid_delete) {
             if let Some(clause) = self.clauses.get(*cid) {
                 let num_lits = clause.lits.len();
-                let buf = self.memory_optimizer.allocate(num_lits);
-                self.memory_optimizer.free(buf, num_lits);
+                let buf = self.reduction.memory_optimizer.allocate(num_lits);
+                self.reduction.memory_optimizer.free(buf, num_lits);
             }
             self.drat_delete(*cid);
             detach(self, *cid);
@@ -1510,8 +1519,8 @@ impl Solver {
         for (cid, _) in local_candidates.iter().take(num_local_delete) {
             if let Some(clause) = self.clauses.get(*cid) {
                 let num_lits = clause.lits.len();
-                let buf = self.memory_optimizer.allocate(num_lits);
-                self.memory_optimizer.free(buf, num_lits);
+                let buf = self.reduction.memory_optimizer.allocate(num_lits);
+                self.reduction.memory_optimizer.free(buf, num_lits);
             }
             self.drat_delete(*cid);
             detach(self, *cid);
@@ -1524,13 +1533,14 @@ impl Solver {
         // the last round"); approximate by halving, which preserves
         // ordering and reaches 0 in O(log rounds).
         if crate::reduce_used_shield_enabled() {
-            for &cid in &self.learned_clause_ids {
+            for &cid in &self.reduction.learned_clause_ids {
                 self.clauses.decay_usage(cid);
             }
         }
 
         // Clean up learned_clause_ids (remove deleted clauses)
-        self.learned_clause_ids
+        self.reduction
+            .learned_clause_ids
             .retain(|&cid| self.clauses.get(cid).is_some_and(|c| !c.deleted));
 
         // Arena reclamation (standing-gap lever 1): reclaim the deleted
@@ -1540,13 +1550,13 @@ impl Solver {
         self.compact_clause_arena_if_due();
 
         // Apply memory optimizer recommendations after deletion
-        match self.memory_optimizer.recommend_action() {
+        match self.reduction.memory_optimizer.recommend_action() {
             MemoryAction::Compact => {
-                self.memory_optimizer.compact();
+                self.reduction.memory_optimizer.compact();
             }
             MemoryAction::ReduceClauseDatabase => {
                 // Already reduced; just compact the pool
-                self.memory_optimizer.compact();
+                self.reduction.memory_optimizer.compact();
             }
             MemoryAction::ExpandPools | MemoryAction::None => {
                 // No action needed
@@ -1634,11 +1644,11 @@ impl Solver {
         // run above decision level 0: the scan considers only literals
         // *recorded* at level 0, which are prefix-stable.
         if self.assertion_levels.len() > 1
-            || self.real_theory_attached
+            || self.incr.real_theory_attached
             || !self.destructive_preprocessing_safe()
             || self.proof.is_some()
             || self.lrat
-            || self.assumptions_active
+            || self.incr.assumptions_active
         {
             return;
         }
@@ -1646,10 +1656,10 @@ impl Solver {
             .trail
             .level_start(1)
             .min(self.trail.assignments().len());
-        if fixed_now <= self.last_sweep_fixed {
+        if fixed_now <= self.reduction.last_sweep_fixed {
             return;
         }
-        self.last_sweep_fixed = fixed_now;
+        self.reduction.last_sweep_fixed = fixed_now;
 
         // Deferred effects so the scan itself holds only the immutable arena
         // borrow (same shape as the elimination connect pass).
@@ -1809,30 +1819,32 @@ impl Solver {
 
     /// Handle clause deletion check and restart check
     pub(super) fn handle_clause_deletion_and_restart(&mut self) {
-        self.conflicts_since_deletion += 1;
+        self.reduction.conflicts_since_deletion += 1;
         if focused_adaptive_enabled() {
             // Decisions-per-conflict EMA (window 64). Maintained only while
             // the adaptive arm is armed; the default path pays nothing.
             let dec = self.stats.decisions;
-            let delta = dec.saturating_sub(self.dec_conf_last_decisions) as f64;
-            self.dec_conf_last_decisions = dec;
-            self.dec_conf_ema += (delta - self.dec_conf_ema) / 64.0;
+            let delta = dec.saturating_sub(self.restarts.dec_conf_last_decisions) as f64;
+            self.restarts.dec_conf_last_decisions = dec;
+            self.restarts.dec_conf_ema += (delta - self.restarts.dec_conf_ema) / 64.0;
         }
         // Per-conflict inprocessing clock: the old inlined `solve` loop bumped
         // this next to `stats.conflicts`; the unified loop routes every
         // conflict through this handler, so the clock ticks here instead.
         // Without it the periodic-inprocessing schedule below never fires.
-        self.conflicts_since_inprocessing += 1;
+        self.inproc.conflicts_since_inprocessing += 1;
 
         if self.cadical_reduce_enabled() {
             // cadical `reducing ()`: schedule-driven, not threshold-driven.
             self.cadical_reduce_if_due();
             self.sweep_root_fixed_clauses();
-        } else if self.conflicts_since_deletion >= self.config.clause_deletion_threshold as u64 {
+        } else if self.reduction.conflicts_since_deletion
+            >= self.config.clause_deletion_threshold as u64
+        {
             self.reduce_clause_database();
             self.sweep_root_fixed_clauses();
             self.debug_check_invariants("after clause database reduction");
-            self.conflicts_since_deletion = 0;
+            self.reduction.conflicts_since_deletion = 0;
         }
 
         // Restart decision, mirroring the plain `solve()` loop's cadical-style
@@ -1860,7 +1872,7 @@ impl Solver {
         // when the current gap exceeds k x the recent gap EMA (floor 200):
         // a healthy search never sees 8x its own restart cadence, a stalled
         // one lives above it.
-        let stall_k = (!self.stable)
+        let stall_k = (!self.restarts.stable)
             .then(|| {
                 crate::restart_stall_multiplier()
                     .or_else(|| crate::restart_stall_null_enabled().then_some(8.0))
@@ -1869,7 +1881,7 @@ impl Solver {
         let gap = self
             .stats
             .conflicts
-            .saturating_sub(self.last_restart_conflict);
+            .saturating_sub(self.restarts.last_restart_conflict);
         // Max-gap fallback (`NIXIE_RESTART_MAXGAP=<n>`): a flat floor on
         // the restart gap, independent of any EMA. Checked before the
         // stall trigger so the two arms compose predictably when both are
@@ -1899,8 +1911,8 @@ impl Solver {
         let drought_restart = drought.is_some_and(|n| {
             gap >= n
                 && self.stats.conflicts >= DROUGHT_WARMUP
-                && self.glue_current.fast.value() > DROUGHT_GLUE_GATE
-                && gap >= (DROUGHT_GAP_K * self.restart_gap_ema).max(200.0) as u64
+                && self.restarts.glue_current.fast.value() > DROUGHT_GLUE_GATE
+                && gap >= (DROUGHT_GAP_K * self.restarts.restart_gap_ema).max(200.0) as u64
         });
         let stall_restart = maxgap.is_some_and(|n| gap >= n)
             || drought_restart
@@ -1908,9 +1920,9 @@ impl Solver {
                 // Null arm: threshold from the scrambled-history EMA (same gap
                 // magnitudes, no stall information); treatment: the real one.
                 let ema = if crate::restart_stall_null_enabled() {
-                    self.restart_gap_ema_null
+                    self.restarts.restart_gap_ema_null
                 } else {
-                    self.restart_gap_ema
+                    self.restarts.restart_gap_ema
                 };
                 gap >= (k * ema).max(200.0) as u64
             });
@@ -1925,16 +1937,16 @@ impl Solver {
             let policy_stable = if tiered {
                 self.policy_stable()
             } else {
-                self.stable
+                self.restarts.stable
             };
             if policy_stable {
-                self.reluctant.activated()
+                self.restarts.reluctant.activated()
             } else if tiered {
-                if self.stats.conflicts < self.tiered_focused_restart_limit {
+                if self.stats.conflicts < self.restarts.tiered_focused_restart_limit {
                     false
                 } else {
-                    let slow = self.glue_current.slow.value();
-                    let fast = self.glue_current.fast.value();
+                    let slow = self.restarts.glue_current.slow.value();
+                    let fast = self.restarts.glue_current.fast.value();
                     let margin = focused_restart_margin();
                     slow > 0.0 && fast >= margin * slow
                 }
@@ -1951,16 +1963,16 @@ impl Solver {
                 match self.config.restart_strategy {
                     RestartStrategy::Glucose | RestartStrategy::LocalLbd => {
                         // Focused Glucose: check every 2 conflicts.
-                        if self.stats.conflicts < self.lim_restart {
+                        if self.stats.conflicts < self.restarts.lim_restart {
                             false
                         } else {
-                            self.lim_restart = self.stats.conflicts.saturating_add(2);
-                            let slow = self.glue_current.slow.value();
-                            let fast = self.glue_current.fast.value();
+                            self.restarts.lim_restart = self.stats.conflicts.saturating_add(2);
+                            let slow = self.restarts.glue_current.slow.value();
+                            let fast = self.restarts.glue_current.fast.value();
                             // 10% margin (cadical restartmarginfocused); guard
                             // against the all-zero initial state.
                             let margin = if focused_adaptive_enabled() {
-                                adaptive_margin(self.dec_conf_ema)
+                                adaptive_margin(self.restarts.dec_conf_ema)
                             } else {
                                 focused_restart_margin()
                             };
@@ -1977,8 +1989,10 @@ impl Solver {
                                 // reference fires at the base rate (j3037 null
                                 // 33k restarts vs treatment 1.4k) and is not a
                                 // null at all - see the study.
-                                self.glue_null_pos = self.glue_null_pos.wrapping_add(1);
-                                self.glue_null_pos
+                                self.restarts.glue_null_pos =
+                                    self.restarts.glue_null_pos.wrapping_add(1);
+                                self.restarts
+                                    .glue_null_pos
                                     .is_multiple_of(focused_fire_every() as usize)
                             } else {
                                 glucose
@@ -1986,14 +2000,15 @@ impl Solver {
                         }
                     }
                     RestartStrategy::Luby | RestartStrategy::Geometric => {
-                        self.stats.conflicts >= self.restart_threshold
+                        self.stats.conflicts >= self.restarts.restart_threshold
                     }
                 }
             }
         } else {
-            let past_threshold = self.stats.conflicts >= self.restart_threshold;
+            let past_threshold = self.stats.conflicts >= self.restarts.restart_threshold;
             let is_glucose = matches!(self.config.restart_strategy, RestartStrategy::Glucose);
-            past_threshold && (!is_glucose || self.lbd_ema_fast >= 1.1 * self.lbd_ema_slow)
+            past_threshold
+                && (!is_glucose || self.restarts.lbd_ema_fast >= 1.1 * self.restarts.lbd_ema_slow)
         };
         if do_restart {
             self.restart();
@@ -2020,7 +2035,7 @@ impl Solver {
             // level-0 restart invariant applies regardless of `reuse_trail` –
             // except when the round was a debug no-op (no backtrack ran), in
             // which case the conflict handler's own backtrack level stands.
-            if !self.rephase_skipped {
+            if !self.phases.rephase_skipped {
                 self.debug_check_restart_consistency();
             }
             self.debug_check_invariants("after rephase");
@@ -2035,7 +2050,7 @@ impl Solver {
         // level 0 or while an LRAT tracer is attached, which keeps these
         // passes exactly as safe mid-search as they were pre-search.
         if self.config.enable_inprocessing
-            && self.conflicts_since_inprocessing >= self.inproc_interval_now()
+            && self.inproc.conflicts_since_inprocessing >= self.inproc_interval_now()
         {
             // 2026-09-04 telemetry (study
             // `2026-09-04-inprocessing-standing-corpus.md` -> gating follow-up):
@@ -2074,28 +2089,29 @@ impl Solver {
             let true_window = self
                 .stats
                 .propagations
-                .saturating_sub(self.inproc_search_props_mark);
-            let null_window = if self.inproc_window_ring[0] > 0 {
-                self.inproc_window_ring[0]
+                .saturating_sub(self.inproc.inproc_search_props_mark);
+            let null_window = if self.inproc.inproc_window_ring[0] > 0 {
+                self.inproc.inproc_window_ring[0]
             } else {
                 true_window
             };
-            self.inproc_budgets = if inproc_sched_enabled() {
+            self.inproc.inproc_budgets = if inproc_sched_enabled() {
                 self.inproc_round_budgets(true_window, null_window)
             } else {
                 InprocBudgets::legacy()
             };
-            let budgets_used = self.inproc_budgets;
+            let budgets_used = self.inproc.inproc_budgets;
             let round_entry_props = self.stats.propagations;
             self.inprocess();
-            self.inproc_budgets = InprocBudgets::legacy();
-            self.conflicts_since_inprocessing = 0;
-            self.inproc_rounds_done += 1;
-            self.inproc_round_props_total = self
+            self.inproc.inproc_budgets = InprocBudgets::legacy();
+            self.inproc.conflicts_since_inprocessing = 0;
+            self.inproc.inproc_rounds_done += 1;
+            self.inproc.inproc_round_props_total = self
+                .inproc
                 .inproc_round_props_total
                 .saturating_add(self.stats.propagations.saturating_sub(round_entry_props));
-            self.inproc_search_props_mark = self.stats.propagations;
-            self.inproc_window_ring = [self.inproc_window_ring[1], true_window];
+            self.inproc.inproc_search_props_mark = self.stats.propagations;
+            self.inproc.inproc_window_ring = [self.inproc.inproc_window_ring[1], true_window];
             if let Some((cf0, props0, orig0, lrnd0, work0)) = trace_pre {
                 let props_in_round = self.stats.propagations - props0;
                 let work_yield = self.stats.subsumed_removed
@@ -2124,27 +2140,27 @@ impl Solver {
                     lrnd0,
                     self.clauses.num_learned(),
                     self.clauses.num_original() + self.clauses.num_learned(),
-                    self.lbd_ema_fast,
-                    self.lbd_ema_slow,
-                    self.inproc_diag[0],
-                    self.inproc_diag[1],
-                    self.inproc_diag[2],
-                    self.inproc_diag[3],
-                    self.inproc_diag[4],
-                    self.inproc_diag[5],
-                    self.inproc_diag[6],
-                    self.inproc_diag[7],
-                    self.inproc_diag_props[0],
-                    self.inproc_diag_props[1],
-                    self.inproc_diag_props[2],
-                    self.inproc_diag_props[3],
-                    self.inproc_diag_props[4],
+                    self.restarts.lbd_ema_fast,
+                    self.restarts.lbd_ema_slow,
+                    self.inproc.inproc_diag[0],
+                    self.inproc.inproc_diag[1],
+                    self.inproc.inproc_diag[2],
+                    self.inproc.inproc_diag[3],
+                    self.inproc.inproc_diag[4],
+                    self.inproc.inproc_diag[5],
+                    self.inproc.inproc_diag[6],
+                    self.inproc.inproc_diag[7],
+                    self.inproc.inproc_diag_props[0],
+                    self.inproc.inproc_diag_props[1],
+                    self.inproc.inproc_diag_props[2],
+                    self.inproc.inproc_diag_props[3],
+                    self.inproc.inproc_diag_props[4],
                     self.stats.bva_introduced,
-                    self.inproc_diag_wall[0],
-                    self.inproc_diag_wall[1],
-                    self.inproc_diag_wall[2],
-                    self.inproc_diag_wall[3],
-                    self.inproc_diag_wall[4],
+                    self.inproc.inproc_diag_wall[0],
+                    self.inproc.inproc_diag_wall[1],
+                    self.inproc.inproc_diag_wall[2],
+                    self.inproc.inproc_diag_wall[3],
+                    self.inproc.inproc_diag_wall[4],
                 );
             }
         }
@@ -2184,13 +2200,13 @@ impl Solver {
         // measurement had measured BVE alone.  The latch-free `_round`
         // variant (the one `inprocess()` rounds use) is called here now.
         if !self.config.presearch_collapse
-            && !self.did_equiv_subst
-            && self.stats.conflicts >= self.lim_elim
+            && !self.recon.did_equiv_subst
+            && self.stats.conflicts >= self.recon.lim_elim
         {
             if self.trail.decision_level() > 0 {
                 self.backtrack_with_phase_saving(0);
             }
-            self.did_equiv_subst = true;
+            self.recon.did_equiv_subst = true;
             #[cfg(feature = "std")]
             tracing::debug!("els_one_shot: firing at conflicts={}", self.stats.conflicts);
 
@@ -2228,24 +2244,24 @@ impl Solver {
 
     /// Handle clause deletion and restart, but don't backtrack past assumptions
     pub(super) fn handle_clause_deletion_and_restart_limited(&mut self, min_level: u32) {
-        self.conflicts_since_deletion += 1;
+        self.reduction.conflicts_since_deletion += 1;
 
-        if self.conflicts_since_deletion >= self.config.clause_deletion_threshold as u64 {
+        if self.reduction.conflicts_since_deletion >= self.config.clause_deletion_threshold as u64 {
             self.reduce_clause_database();
             self.debug_check_invariants("after clause database reduction (assumptions)");
-            self.conflicts_since_deletion = 0;
+            self.reduction.conflicts_since_deletion = 0;
         }
 
-        if self.stats.conflicts >= self.restart_threshold {
+        if self.stats.conflicts >= self.restarts.restart_threshold {
             // Limited restart - don't backtrack past assumptions, so unlike
             // `Solver::restart` this does NOT land at decision level 0;
             // `debug_check_restart_consistency` (which asserts exactly that)
             // does not apply here.
             self.backtrack(min_level);
             self.stats.restarts += 1;
-            self.luby_index += 1;
-            self.restart_threshold =
-                self.stats.conflicts + self.config.restart_interval * Self::luby(self.luby_index);
+            self.restarts.luby_index += 1;
+            self.restarts.restart_threshold = self.stats.conflicts
+                + self.config.restart_interval * Self::luby(self.restarts.luby_index);
             self.debug_check_invariants("after limited restart (assumptions)");
         }
     }
@@ -2262,7 +2278,7 @@ impl Solver {
         // the search may have assigned the variable the opposite phase, so force
         // it here. This can only satisfy additional clauses: no remaining clause
         // contains the opposite polarity (that is exactly what "pure" means).
-        for &lit in &self.pure_literal_reconstruction {
+        for &lit in &self.recon.pure_literal_reconstruction {
             let idx = lit.var().index();
             if idx < self.model.len() {
                 self.model[idx] = if lit.is_pos() {
@@ -2309,7 +2325,7 @@ impl Solver {
         // earlier already went through its own repair, and the resolvents
         // added at each elimination carry cross-variable obligations as
         // live clauses (or as later-walked entries themselves).
-        if !self.ext_stack.is_empty() {
+        if !self.recon.ext_stack.is_empty() {
             // Fixpoint wrapper (2026-09-18, the b21/seed-1 false-sat): the
             // one-pass backward walk's order argument covers flips within a
             // witness group, but a variable can carry SEVERAL obligation
@@ -2335,26 +2351,26 @@ impl Solver {
             while repaired_any && passes < 8 {
                 repaired_any = false;
                 passes += 1;
-                let mut i = self.ext_stack.len();
+                let mut i = self.recon.ext_stack.len();
                 while i > 0 {
                     // entry layout: witness, lit, ..., lit, SENTINEL
                     let end = i - 1;
-                    debug_assert_eq!(self.ext_stack[end], u32::MAX);
-                    let start = self.ext_stack[..end]
+                    debug_assert_eq!(self.recon.ext_stack[end], u32::MAX);
+                    let start = self.recon.ext_stack[..end]
                         .iter()
                         .rposition(|&c| c == u32::MAX)
                         .map_or(0, |p| p + 1);
-                    let witness = Lit::from_code(self.ext_stack[start]);
+                    let witness = Lit::from_code(self.recon.ext_stack[start]);
                     // Reintroduced variables skip the walk: their retired
                     // clauses were resurrected as live originals
                     // (`void_elimination_promises`), so the search already
                     // enforces them – and a toggle here could now falsify one
                     // of those live clauses, which the walk has no knowledge of.
-                    if self.ext_rementioned.contains(&witness.var()) {
+                    if self.recon.ext_rementioned.contains(&witness.var()) {
                         i = start;
                         continue;
                     }
-                    let satisfied = self.ext_stack[start + 1..end].iter().any(|&code| {
+                    let satisfied = self.recon.ext_stack[start + 1..end].iter().any(|&code| {
                         let lit = Lit::from_code(code);
                         match self.model.get(lit.var().index()).copied() {
                             Some(LBool::True) => lit.is_pos(),
@@ -2438,16 +2454,16 @@ impl Solver {
         // screens.
         #[cfg(debug_assertions)]
         {
-            let mut i = self.ext_stack.len();
+            let mut i = self.recon.ext_stack.len();
             let mut entry = 0usize;
             while i > 0 {
                 let end = i - 1;
-                debug_assert_eq!(self.ext_stack[end], u32::MAX);
-                let start = self.ext_stack[..end]
+                debug_assert_eq!(self.recon.ext_stack[end], u32::MAX);
+                let start = self.recon.ext_stack[..end]
                     .iter()
                     .rposition(|&c| c == u32::MAX)
                     .map_or(0, |p| p + 1);
-                let satisfied = self.ext_stack[start + 1..end].iter().any(|&code| {
+                let satisfied = self.recon.ext_stack[start + 1..end].iter().any(|&code| {
                     let lit = Lit::from_code(code);
                     match self
                         .model
@@ -2463,7 +2479,7 @@ impl Solver {
                     satisfied,
                     "solve() reported Sat but the model violates retired clause \
                      (extension entry {entry}): {:?}",
-                    self.ext_stack[start + 1..end]
+                    self.recon.ext_stack[start + 1..end]
                         .iter()
                         .map(|&c| Lit::from_code(c).to_dimacs())
                         .collect::<Vec<_>>()
@@ -2777,12 +2793,12 @@ impl Solver {
         // (not floored) when that allowance is below `vivifythresh × live
         // clauses` (cadical vivifythresh = 20).  Legacy rounds keep the
         // absolute 10M budget.
-        let scheduled = self.inproc_budgets.window > 0;
-        if scheduled && !self.inproc_budgets.vivify_allowed {
+        let scheduled = self.inproc.inproc_budgets.window > 0;
+        if scheduled && !self.inproc.inproc_budgets.vivify_allowed {
             return (0, 0);
         }
         let prop_budget = if scheduled {
-            self.inproc_budgets.vivify_props.max(1)
+            self.inproc.inproc_budgets.vivify_props.max(1)
         } else {
             MAX_VIVIFY_PROPS
         };
@@ -2796,6 +2812,7 @@ impl Solver {
         // vivifying the irredundant core is what collapses hard combinatorial
         // instances (`noL-*`), where there are no learned clauses yet.
         let mut candidates: SmallVec<[ClauseId; 64]> = self
+            .reduction
             .learned_clause_ids
             .iter()
             .copied()
@@ -3146,12 +3163,12 @@ impl Solver {
     /// model). Used by preprocessing passes (probing/vivify) so a single
     /// doomed cascade can't run unbounded (a ~7s slowdown on Urquhart).
     pub(super) fn propagate_bounded(&mut self, limit: u64) -> (bool, bool) {
-        self.propagate_step_limit = Some(limit);
-        self.propagate_aborted = false;
+        self.control.propagate_step_limit = Some(limit);
+        self.control.propagate_aborted = false;
         let conflict = self.propagate().is_some();
-        let aborted = self.propagate_aborted;
-        self.propagate_step_limit = None;
-        self.propagate_aborted = false;
+        let aborted = self.control.propagate_aborted;
+        self.control.propagate_step_limit = None;
+        self.control.propagate_aborted = false;
         (conflict, aborted)
     }
 
@@ -3252,8 +3269,8 @@ impl Solver {
             // BIG registration (and the phantom tick count) happens inside
             // `attach_watchers` for binaries.
             self.attach_watchers(id, r.negate(), q);
-            self.clause_hyper.resize(id.index() + 1, false);
-            self.clause_hyper[id.index()] = true;
+            self.inproc.clause_hyper.resize(id.index() + 1, false);
+            self.inproc.clause_hyper[id.index()] = true;
             *hyper += 1;
             added += 1;
         }
@@ -3453,7 +3470,7 @@ impl Solver {
         // BVA/factor so introduced structure sees the folded formula.
         // Inert unless `NIXIE_SWEEP=1`.
         if crate::kitten_sweep_enabled()
-            && self.sweep_round(self.inproc_budgets.window) == sweep::SweepOutcome::Unsat
+            && self.sweep_round(self.inproc.inproc_budgets.window) == sweep::SweepOutcome::Unsat
         {
             self.trivially_unsat = true;
             return;
@@ -3499,8 +3516,10 @@ impl Solver {
         // effort window (kissat `factoreffort=50‰`, floored at
         // `mineffort`); delayed per `factordelay` inside the pass.
         if self.factor_enabled() && super::factor::factor_mid_rounds_enabled() {
-            introduced_now +=
-                self.factor_pass(self.inproc_rounds_done + 1, self.inproc_budgets.window);
+            introduced_now += self.factor_pass(
+                self.inproc.inproc_rounds_done + 1,
+                self.inproc.inproc_budgets.window,
+            );
         } else if self.config.enable_mid_andgate {
             introduced_now += self.and_gate_factoring_mid();
         }
@@ -3583,7 +3602,7 @@ impl Solver {
                         // Freeze set: theory-mapped variables never
                         // pure-eliminated (their polarity belongs to the
                         // theory, not to one-sided Boolean occurrence).
-                        || self.frozen_vars.contains(&Var::new(i as u32))
+                        || self.recon.frozen_vars.contains(&Var::new(i as u32))
                 })
                 .collect();
             let _pure_elim = preprocessor.pure_literal_elimination(&mut self.clauses, &assigned);
@@ -3609,17 +3628,18 @@ impl Solver {
             // reconstruction).
             for &lit in preprocessor.eliminated_pure_literals() {
                 let already = self
+                    .recon
                     .pure_literal_reconstruction
                     .iter()
                     .any(|existing| existing.var() == lit.var());
                 if !already {
-                    self.pure_literal_reconstruction.push(lit);
+                    self.recon.pure_literal_reconstruction.push(lit);
                     let retired = newly_deleted
                         .iter()
                         .filter(|(_, lits)| lits.contains(&lit))
                         .map(|(_, lits)| lits.clone())
                         .collect();
-                    self.pure_deleted_clauses.push((lit, retired));
+                    self.recon.pure_deleted_clauses.push((lit, retired));
                 }
             }
         }
@@ -3712,7 +3732,7 @@ impl Solver {
 
         // Stash the per-pass deltas for the round-site trace (telemetry).
         if let (Some(e0), Some(u0), Some(s0), Some(b0)) = (els0, units0, shr0, sub0) {
-            self.inproc_diag = [
+            self.inproc.inproc_diag = [
                 self.stats.substitutions - e0,
                 self.stats.unit_clauses - u0,
                 self.stats.shrunken - s0,
@@ -3722,8 +3742,8 @@ impl Solver {
                 viv_short,
                 viv_sub,
             ];
-            self.inproc_diag_props = diag_props;
-            self.inproc_diag_wall = diag_wall;
+            self.inproc.inproc_diag_props = diag_props;
+            self.inproc.inproc_diag_wall = diag_wall;
         }
 
         // Re-arm unit propagation over the whole surviving trail.

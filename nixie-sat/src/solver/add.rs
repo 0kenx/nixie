@@ -40,7 +40,7 @@ impl Solver {
             // counts, re-derived by its `phantom_reset`) in one exact-size
             // CSR build from the arena – same edges, same order, no
             // per-literal doubling churn.
-            if !self.deferred_big_attach {
+            if !self.incr.deferred_big_attach {
                 self.binary_graph.add(l0.negate(), l1, cid);
                 self.binary_graph.add(l1.negate(), l0, cid);
             }
@@ -48,7 +48,7 @@ impl Solver {
             self.watches.phantom_bump(l1.negate());
             return;
         }
-        if self.deferred_watch_attach {
+        if self.incr.deferred_watch_attach {
             // Slice-6 deferral: the counting-sort build at
             // `finish_deferred_watches` re-derives both watchers from the
             // stored `lits[0..2]` – the same pair, with zero per-literal
@@ -137,7 +137,7 @@ impl Solver {
         // while 15.8M fresh exact allocations touch new slabs).  Do not
         // retry a third time without a different allocator.
         if crate::watched::csr_b_enabled() {
-            self.deferred_watch_attach = true;
+            self.incr.deferred_watch_attach = true;
         }
     }
 
@@ -153,10 +153,10 @@ impl Solver {
     /// The counting sort over the stored `lits[0..2]` pairs is the whole
     /// materialization.
     pub fn finish_deferred_watches(&mut self) {
-        if !self.deferred_watch_attach {
+        if !self.incr.deferred_watch_attach {
             return;
         }
-        self.deferred_watch_attach = false;
+        self.incr.deferred_watch_attach = false;
         // Safety guard: the counting-sort materialization replaces the CSR
         // wholesale.  It is exact when nothing was attached before the
         // latch (the bulk-load shape: the CSR is an empty layout whose
@@ -217,7 +217,7 @@ impl Solver {
     /// [`Solver::finish_deferred_big`] – which materializes the graph in
     /// one exact-size CSR build – before the next propagation.
     pub fn begin_deferred_big(&mut self) {
-        self.deferred_big_attach = true;
+        self.incr.deferred_big_attach = true;
     }
 
     /// End a deferred bulk load: materialize the BIG (and watches) from the
@@ -225,10 +225,10 @@ impl Solver {
     /// defensively at `solve*` entry in case a bulk loader aborted between
     /// the pair.
     pub fn finish_deferred_big(&mut self) {
-        if !self.deferred_big_attach {
+        if !self.incr.deferred_big_attach {
             return;
         }
-        self.deferred_big_attach = false;
+        self.incr.deferred_big_attach = false;
         self.rebuild_watches_and_binary_graph();
     }
 
@@ -367,22 +367,22 @@ impl Solver {
     /// subsumption opportunities only.
     pub(crate) fn mark_subsume_lit(&mut self, l: Lit) {
         let code = l.code() as usize;
-        if self.subsume_dirty.len() <= code {
-            self.subsume_dirty.resize(code + 1, false);
+        if self.simp.subsume_dirty.len() <= code {
+            self.simp.subsume_dirty.resize(code + 1, false);
         }
-        if !self.subsume_dirty[code] {
-            self.subsume_dirty[code] = true;
-            self.subsume_dirty_list.push(code as u32);
+        if !self.simp.subsume_dirty[code] {
+            self.simp.subsume_dirty[code] = true;
+            self.simp.subsume_dirty_list.push(code as u32);
         }
         // kissat `kissat_mark_added_literal` sets the subsume and factor
         // dirty bits together – mirror it (the chain factor's candidate
         // gating; see `solver/factor.rs`).
-        if self.factor_dirty.len() <= code {
-            self.factor_dirty.resize(code + 1, false);
+        if self.simp.factor_dirty.len() <= code {
+            self.simp.factor_dirty.resize(code + 1, false);
         }
-        if !self.factor_dirty[code] {
-            self.factor_dirty[code] = true;
-            self.factor_marked_total += 1;
+        if !self.simp.factor_dirty[code] {
+            self.simp.factor_dirty[code] = true;
+            self.simp.factor_marked_total += 1;
         }
     }
 
@@ -445,7 +445,7 @@ impl Solver {
         // until an elimination pass actually runs; `elim_var_flag` alone is
         // checked per-literal below, keeping this O(1) – a whole-array scan
         // here made define-heavy ingestions quadratic).
-        if self.pure_literal_reconstruction.is_empty() && self.bve_def.is_empty() {
+        if self.recon.pure_literal_reconstruction.is_empty() && self.recon.bve_def.is_empty() {
             return obligations;
         }
         // (a) Pure-literal pins: only the *opposite* polarity voids the pin;
@@ -454,20 +454,22 @@ impl Solver {
             .iter()
             .filter_map(|l| {
                 let opp = l.negate();
-                self.pure_literal_reconstruction
+                self.recon
+                    .pure_literal_reconstruction
                     .iter()
                     .find(|p| **p == opp)
                     .copied()
             })
             .collect();
         for pin in voided_pins {
-            self.pure_literal_reconstruction.retain(|p| *p != pin);
+            self.recon.pure_literal_reconstruction.retain(|p| *p != pin);
             if let Some(pos) = self
+                .recon
                 .pure_deleted_clauses
                 .iter()
                 .position(|(p, _)| *p == pin)
             {
-                let (_, retired) = self.pure_deleted_clauses.swap_remove(pos);
+                let (_, retired) = self.recon.pure_deleted_clauses.swap_remove(pos);
                 obligations.extend(retired);
             }
         }
@@ -482,27 +484,29 @@ impl Solver {
             .iter()
             .map(|l| l.var())
             .filter(|&v| {
-                !self.ext_rementioned.contains(&v)
-                    && ((self.bve_def.len() > v.index() && !self.bve_def[v.index()].is_empty())
-                        || (self.elim_var_flag.len() > v.index() && self.elim_var_flag[v.index()]))
+                !self.recon.ext_rementioned.contains(&v)
+                    && ((self.recon.bve_def.len() > v.index()
+                        && !self.recon.bve_def[v.index()].is_empty())
+                        || (self.recon.elim_var_flag.len() > v.index()
+                            && self.recon.elim_var_flag[v.index()]))
             })
             .collect();
         for var in reintroduced {
-            self.ext_rementioned.insert(var);
+            self.recon.ext_rementioned.insert(var);
             // Resurrect every extension-stack entry whose witness is `var` –
             // exactly the clauses retired *by this variable's* elimination
             // (both sides push the pivot as the witness).
             let mut resurrect: Vec<SmallVec<[Lit; 8]>> = Vec::new();
             let mut i = 0usize;
-            while i < self.ext_stack.len() {
+            while i < self.recon.ext_stack.len() {
                 // entry layout: witness, lit, ..., lit, SENTINEL
-                let end = self.ext_stack[i..]
+                let end = self.recon.ext_stack[i..]
                     .iter()
                     .position(|&c| c == u32::MAX)
-                    .map_or(self.ext_stack.len(), |p| i + p);
-                let witness = Lit::from_code(self.ext_stack[i]);
+                    .map_or(self.recon.ext_stack.len(), |p| i + p);
+                let witness = Lit::from_code(self.recon.ext_stack[i]);
                 if witness.var() == var {
-                    let lits: SmallVec<[Lit; 8]> = self.ext_stack[i + 1..end]
+                    let lits: SmallVec<[Lit; 8]> = self.recon.ext_stack[i + 1..end]
                         .iter()
                         .map(|&c| Lit::from_code(c))
                         .collect();
@@ -725,7 +729,9 @@ impl Solver {
                     // 1..K in file order for the checker's CNF numbering);
                     // the collision shifted every later original's id and
                     // broke every chain referencing them (6s167, 2026-09-02).
-                    self.pending_parse_unit_flushes.push((forced, clause_id));
+                    self.lrat_ids
+                        .pending_parse_unit_flushes
+                        .push((forced, clause_id));
                 }
                 return true;
             }
@@ -822,7 +828,9 @@ impl Solver {
             self.trail.assign_propagation_at(forced, clause_id, 0);
             // LRAT: deferred like the binary branch above – see the comment
             // there for the original-prefix id-contiguity argument.
-            self.pending_parse_unit_flushes.push((forced, clause_id));
+            self.lrat_ids
+                .pending_parse_unit_flushes
+                .push((forced, clause_id));
         }
 
         true
@@ -914,17 +922,17 @@ impl Solver {
     /// variable, so only Boolean-structure variables are touched.
     pub fn freeze_theory_vars<I: IntoIterator<Item = Var>>(&mut self, vars: I) {
         for v in vars {
-            self.frozen_vars.insert(v);
+            self.recon.frozen_vars.insert(v);
             // Assertions and previous preprocessing can have marked this
             // variable before the caller supplied the theory's freeze set.
-            if let Some(marked) = self.elim_mark.get_mut(v.index())
+            if let Some(marked) = self.recon.elim_mark.get_mut(v.index())
                 && *marked
             {
                 *marked = false;
-                self.elim_mark_count -= 1;
+                self.recon.elim_mark_count -= 1;
             }
         }
-        self.theory_vars_frozen = true;
+        self.recon.theory_vars_frozen = true;
     }
 
     /// Number of model-reconstruction obligations on the extension stack
@@ -934,6 +942,6 @@ impl Solver {
     /// skip the mechanism under test.
     #[must_use]
     pub fn extension_obligations(&self) -> usize {
-        self.ext_stack.len()
+        self.recon.ext_stack.len()
     }
 }

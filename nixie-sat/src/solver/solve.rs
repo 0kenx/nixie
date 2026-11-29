@@ -141,7 +141,7 @@ impl Solver {
             && self.config.enable_equiv_substitution
             && self.destructive_preprocessing_safe()
         {
-            self.did_equiv_subst = true;
+            self.recon.did_equiv_subst = true;
             for _ in 0..ELS_PRESEARCH_MAX_ROUNDS {
                 let subst_before = self.stats.substitutions;
                 let orig_before = self.clauses.num_original();
@@ -182,7 +182,7 @@ impl Solver {
                     self.drat_emit_empty(None);
                     return SolverResult::Unsat;
                 }
-                if self.elim_finished {
+                if self.recon.elim_finished {
                     break;
                 }
             }
@@ -330,7 +330,7 @@ impl Solver {
         if !self.config.enable_bve
             && !sched_parity
             && (self.config.enable_equiv_substitution || self.config.enable_inprocessing)
-            && !self.did_equiv_subst
+            && !self.recon.did_equiv_subst
         {
             self.forward_subsumption();
             self.self_subsumption_pass();
@@ -384,8 +384,8 @@ impl Solver {
         // and a fold between two solves of a caller-owned protocol
         // desynced it (the pr30 wrong-unsat, 2026-09-08).
         // Inert unless `NIXIE_SWEEP=1` (one cached bool load).
-        if !self.sweep_presearch_done {
-            self.sweep_presearch_done = true;
+        if !self.simp.sweep_presearch_done {
+            self.simp.sweep_presearch_done = true;
             if crate::kitten_sweep_enabled() && self.sweep_round(0) == sweep::SweepOutcome::Unsat {
                 self.drat_emit_empty(None);
                 return SolverResult::Unsat;
@@ -405,11 +405,11 @@ impl Solver {
         // the congruence cascade feeds on (129K gates before elim, 4K
         // after on the bv_ILA anatomy).  Env-gated for the A/B; all the
         // round's own soundness gates apply.
-        if !self.did_equiv_subst
+        if !self.recon.did_equiv_subst
             && congruence::els_presearch_arm_enabled()
             && self.destructive_preprocessing_safe()
         {
-            self.did_equiv_subst = true;
+            self.recon.did_equiv_subst = true;
             // Fold-collapse accounting for the BVE-after-fold policy
             // (`NIXIE_FOLD_BVE_SKIP`): the ratio of originals this fixpoint
             // retires is the gate that decides whether the unconditional
@@ -444,8 +444,9 @@ impl Solver {
                     break;
                 }
             }
-            self.fold_retired = fold_orig_at_entry.saturating_sub(self.clauses.num_original());
-            self.fold_orig_at_entry = fold_orig_at_entry;
+            self.recon.fold_retired =
+                fold_orig_at_entry.saturating_sub(self.clauses.num_original());
+            self.recon.fold_orig_at_entry = fold_orig_at_entry;
         }
 
         // ======== CDCL search ========
@@ -515,9 +516,9 @@ impl Solver {
         // fold assumption variables out of the search (cadical freezes
         // assumed variables). Cleared on every exit path below via the
         // epilogue helper.
-        self.assumptions_active = true;
+        self.incr.assumptions_active = true;
         let (res, core) = self.solve_with_assumptions_inner(assumptions);
-        self.assumptions_active = false;
+        self.incr.assumptions_active = false;
         let core = match core {
             Some(core) => {
                 let translated: Option<Vec<Lit>> = core
@@ -559,7 +560,7 @@ impl Solver {
         for &lit in assumptions {
             self.ensure_vars(lit.var().index() + 1);
         }
-        self.seen.fill(false);
+        self.analysis.seen.fill(false);
         loop {
             if self.should_stop_search() {
                 self.backtrack_with_phase_saving(0);
@@ -701,7 +702,7 @@ impl Solver {
         // path).  Scan originals unconditionally; scan learned clauses
         // only in sessions that never pushed, preserving the old
         // strictness where it was sound.
-        let check_learned = !self.ever_pushed;
+        let check_learned = !self.incr.ever_pushed;
         self.clauses.iter_ids().any(|id| {
             self.clauses.get(id).is_some_and(|c| {
                 !c.deleted
@@ -722,7 +723,7 @@ impl Solver {
         self.clear_clause_traffic();
         #[cfg(feature = "bcp-groups")]
         self.clear_watch_group_history();
-        self.ever_pushed = true;
+        self.incr.ever_pushed = true;
         // Backtrack to level 0 to ensure clean state
         // This is necessary because solve() may leave assignments on the trail
         // Use phase-saving backtrack to properly re-insert variables into decision heaps
@@ -784,7 +785,7 @@ impl Solver {
                 // FUTURE conflict against antecedents whose truth depended
                 // on the popped scope (false unsat across check/pop/check).
                 for var in &unassigned_vars {
-                    self.theory_prop_reasons.remove(var);
+                    self.incr.theory_prop_reasons.remove(var);
                     // A later propagation of this literal needs a new proof
                     // based on the surviving clauses, not its scoped reason.
                     self.proof_set_unit_id(Lit::pos(*var).to_dimacs(), 0);
@@ -794,7 +795,7 @@ impl Solver {
                 self.trail.backtrack_to_size(trail_size);
                 // The conflict-free prefix cannot reach past the surviving
                 // trail (same clamp every solver backtrack applies).
-                self.no_conflict_until = self.no_conflict_until.min(trail_size);
+                self.phases.no_conflict_until = self.phases.no_conflict_until.min(trail_size);
 
                 // Re-insert unassigned variables into decision heaps
                 for var in unassigned_vars {
@@ -850,31 +851,31 @@ impl Solver {
     /// Reset the solver
     pub fn reset(&mut self) {
         #[cfg(feature = "clause-traffic")]
-        if let Some(stats) = &mut self.clause_traffic {
+        if let Some(stats) = &mut self.probes.clause_traffic {
             stats.clear(0);
         }
         // Clause and variable IDs restart at zero below. A census snapshot
         // belongs to the old database and must never classify reused IDs.
         #[cfg(feature = "bcp-regions")]
         {
-            self.region_stats = crate::region_stats::parity_collector();
+            self.probes.region_stats = crate::region_stats::parity_collector();
         }
         self.clauses = ClauseDatabase::new();
         self.trail.clear();
         // The trail is empty now, so no `Reason::Theory` assignment is
         // observable; drop the lazy explanations with it.
-        self.theory_prop_reasons.clear();
-        self.theory_reason_clauses = 0;
+        self.incr.theory_prop_reasons.clear();
+        self.incr.theory_reason_clauses = 0;
         self.watches.clear();
         self.vsids.clear();
-        self.domain_priority.clear();
+        self.phases.domain_priority.clear();
         self.chb.clear();
         self.stats = SolverStats::default();
-        self.learnt.clear();
-        self.seen.clear();
-        self.analyze_stack.clear();
-        self.root_units.clear();
-        self.pending_parse_unit_flushes.clear();
+        self.analysis.learnt.clear();
+        self.analysis.seen.clear();
+        self.analysis.analyze_stack.clear();
+        self.incr.root_units.clear();
+        self.lrat_ids.pending_parse_unit_flushes.clear();
         self.assertion_levels.clear();
         self.assertion_levels.push(AssertionScope::default());
         self.model.clear();
@@ -891,81 +892,81 @@ impl Solver {
         // Rebuild them empty so `new_var` repopulates from scratch.
         self.vmtf = VMTF::new(0);
         self.lrb = LRB::new(0);
-        self.best_phase.clear();
-        self.target_phase.clear();
-        self.sat_caching_phase.clear();
-        self.sat_caching_sat_phase = false;
-        self.sat_caching_phase_counter = 0;
-        self.sat_caching_next_toggle = 400;
-        self.sat_caching_unsat_budget = 400;
-        self.sat_caching_sat_budget = 400;
-        self.sat_caching_best_size = 0;
-        self.sat_caching_trail_avg = 0.0;
-        self.target_assigned = 0;
-        self.best_assigned = 0;
-        self.no_conflict_until = 0;
-        self.rephased = None;
-        self.last_rephase_conflicts = 0;
-        self.lim_rephase = 0;
-        self.rephase_rounds = [0, 0];
-        self.last_walk_ticks = 0;
+        self.phases.best_phase.clear();
+        self.phases.target_phase.clear();
+        self.phases.sat_caching_phase.clear();
+        self.phases.sat_caching_sat_phase = false;
+        self.phases.sat_caching_phase_counter = 0;
+        self.phases.sat_caching_next_toggle = 400;
+        self.phases.sat_caching_unsat_budget = 400;
+        self.phases.sat_caching_sat_budget = 400;
+        self.phases.sat_caching_best_size = 0;
+        self.phases.sat_caching_trail_avg = 0.0;
+        self.phases.target_assigned = 0;
+        self.phases.best_assigned = 0;
+        self.phases.no_conflict_until = 0;
+        self.phases.rephased = None;
+        self.phases.last_rephase_conflicts = 0;
+        self.phases.lim_rephase = 0;
+        self.phases.rephase_rounds = [0, 0];
+        self.phases.last_walk_ticks = 0;
         // `ever_pushed` latches once push/pop is used and restricts
         // `trail_falsifies_live_clause` to ORIGINAL clauses (scope-stale
         // learned clauses would fire it spuriously).  It must be cleared on
         // reset so a fresh problem gets the full backstop again.
-        self.ever_pushed = false;
-        self.restart_threshold = self.config.restart_interval;
+        self.incr.ever_pushed = false;
+        self.restarts.restart_threshold = self.config.restart_interval;
         self.trivially_unsat = false;
-        self.phase.clear();
-        self.deterministic_phase.clear();
-        self.luby_index = 0;
-        self.level_marks.clear();
-        self.lbd_mark = 0;
-        self.learned_clause_ids.clear();
-        self.conflicts_since_deletion = 0;
-        self.rng_state = self.rng_seed;
-        self.recent_lbd_sum = 0;
-        self.recent_lbd_count = 0;
+        self.phases.phase.clear();
+        self.phases.deterministic_phase.clear();
+        self.restarts.luby_index = 0;
+        self.analysis.level_marks.clear();
+        self.analysis.lbd_mark = 0;
+        self.reduction.learned_clause_ids.clear();
+        self.reduction.conflicts_since_deletion = 0;
+        self.phases.rng_state = self.phases.rng_seed;
+        self.restarts.recent_lbd_sum = 0;
+        self.restarts.recent_lbd_count = 0;
         self.binary_graph.clear();
-        self.global_lbd_sum = 0;
-        self.global_lbd_count = 0;
-        self.conflicts_since_local_restart = 0;
-        self.conflicts_since_inprocessing = 0;
-        self.inproc_diag_props = [0; 5];
-        self.inproc_diag_wall = [0; 5];
-        self.inproc_rounds_done = 0;
+        self.restarts.global_lbd_sum = 0;
+        self.restarts.global_lbd_count = 0;
+        self.restarts.conflicts_since_local_restart = 0;
+        self.inproc.conflicts_since_inprocessing = 0;
+        self.inproc.inproc_diag_props = [0; 5];
+        self.inproc.inproc_diag_wall = [0; 5];
+        self.inproc.inproc_rounds_done = 0;
         // Sweep scheduling state is per-solve (kissat resets its sweep
         // schedule with the solver): a fresh search re-ranks from
         // scratch. Proved equivalences/units are already applied to the
         // formula and survive via the substitution ledger.
-        self.sweep_schedule.clear();
-        self.sweep_incomplete_flags.clear();
-        self.sweep_incomplete = false;
-        self.sweep_completed = 0;
-        self.sweep_delay_count = 0;
-        self.sweep_delay_current = 0;
-        self.inproc_search_props_mark = 0;
-        self.inproc_window_ring = [0, 0];
-        self.inproc_round_props_total = 0;
-        self.inproc_budgets = InprocBudgets::legacy();
-        self.kissat_used_hist = [[0; 32]; 2];
-        self.pure_literal_reconstruction.clear();
+        self.simp.sweep_schedule.clear();
+        self.simp.sweep_incomplete_flags.clear();
+        self.simp.sweep_incomplete = false;
+        self.simp.sweep_completed = 0;
+        self.simp.sweep_delay_count = 0;
+        self.simp.sweep_delay_current = 0;
+        self.inproc.inproc_search_props_mark = 0;
+        self.inproc.inproc_window_ring = [0, 0];
+        self.inproc.inproc_round_props_total = 0;
+        self.inproc.inproc_budgets = InprocBudgets::legacy();
+        self.analysis.kissat_used_hist = [[0; 32]; 2];
+        self.recon.pure_literal_reconstruction.clear();
         // Retired-clause bookkeeping for the pure pins above, and the
         // reintroduced-variable set: both refer to the previous formula's
         // eliminations.
-        self.pure_deleted_clauses.clear();
-        self.ext_rementioned.clear();
+        self.recon.pure_deleted_clauses.clear();
+        self.recon.ext_rementioned.clear();
         // Elimination/ELS bookkeeping refers to the previous formula's
         // clauses and variables: stale extension-stack entries (and the
         // `bve_*`/equiv maps feeding `var_eliminated`) would corrupt model
         // reconstruction and branching-skip decisions of the next solve –
         // obligations of clauses that no longer exist.  Cleared with the
         // other per-formula state.
-        self.ext_stack.clear();
-        self.bve_def.clear();
-        self.bve_order.clear();
-        self.equiv_substitution.clear();
-        self.equiv_subst_inited = false;
+        self.recon.ext_stack.clear();
+        self.recon.bve_def.clear();
+        self.recon.bve_order.clear();
+        self.recon.equiv_substitution.clear();
+        self.recon.equiv_subst_inited = false;
         // Drop any proof logger: its clause ids refer to the now-cleared database,
         // so continuing to emit against it would produce a meaningless proof.
         self.disable_proof();

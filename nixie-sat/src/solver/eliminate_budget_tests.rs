@@ -3,9 +3,9 @@ use super::*;
 fn fixture() -> (Solver, Eliminator, Lit, [ClauseId; 4]) {
     let mut solver = Solver::new();
     solver.ensure_vars(4);
-    solver.elim_mark.resize(4, false);
-    solver.elim_var_flag.resize(4, false);
-    solver.bve_def.resize(4, Vec::new());
+    solver.recon.elim_mark.resize(4, false);
+    solver.recon.elim_var_flag.resize(4, false);
+    solver.recon.bve_def.resize(4, Vec::new());
     let [x, y, a, b] = std::array::from_fn(|i| Lit::from_code(2 * i as u32));
     let mut ctx = Eliminator::new(4, &solver.trail);
     let ids = [[x, !y], [x, a], [!x, y], [!x, b]].map(|lits| {
@@ -62,7 +62,7 @@ fn interrupted_round_rearms_pivot_and_does_not_install_partial_plan() {
         crate::test_knobs::set_definitions(Some(false));
         let (mut s, _, x, ids) = fixture();
         for i in 1..4 {
-            s.frozen_vars.insert(Var::new(i));
+            s.recon.frozen_vars.insert(Var::new(i));
         }
         s.mark_elim_one(x.var());
         // A large historical counter must not hide or consume this round's budget.
@@ -71,8 +71,8 @@ fn interrupted_round_rearms_pivot_and_does_not_install_partial_plan() {
         assert_eq!(eliminated, 0);
         assert!(!complete);
         assert_eq!(s.elim.elim_resolutions_total, 900_000_000 + budget);
-        assert!(s.elim_mark[x.var().index()]);
-        assert_eq!(s.elim_mark_count, 1);
+        assert!(s.recon.elim_mark[x.var().index()]);
+        assert_eq!(s.recon.elim_mark_count, 1);
         assert_eq!(s.clauses.len(), 4);
         assert!(
             ids.iter()
@@ -99,8 +99,8 @@ fn zero_budget_preserves_all_pending_variables_and_nonoverflowing_charge() {
     s.mark_elim_all();
     let (_, complete, _, _) = s.elim_round_with_budget(0, &mut 0);
     assert!(!complete);
-    assert_eq!(s.elim_mark_count, 4);
-    assert!(s.elim_mark.iter().all(|&marked| marked));
+    assert_eq!(s.recon.elim_mark_count, 4);
+    assert!(s.recon.elim_mark.iter().all(|&marked| marked));
     let mut ctx = Eliminator::new(1, &s.trail);
     ctx.resolutions = u64::MAX - 1;
     assert!(ctx.charge_resolution());
@@ -116,9 +116,9 @@ fn semantic_extraction_budget_is_carried_into_each_round() {
         s.ensure_vars(3);
         s.add_clause_dimacs(&[1, 2]);
         s.add_clause_dimacs(&[-1, 3]);
-        s.elim_mark.resize(3, false);
-        s.elim_var_flag.resize(3, false);
-        s.bve_def.resize(3, Vec::new());
+        s.recon.elim_mark.resize(3, false);
+        s.recon.elim_var_flag.resize(3, false);
+        s.recon.bve_def.resize(3, Vec::new());
         s.freeze_theory_vars([Var::new(1), Var::new(2)]);
         s.mark_elim_one(Var::new(0));
         crate::test_knobs::set_definitions(Some(true));

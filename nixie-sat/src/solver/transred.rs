@@ -54,12 +54,12 @@ impl Solver {
             return (0, 0);
         }
 
-        let ticks = self.ticks_focused + self.ticks_stable;
+        let ticks = self.restarts.ticks_focused + self.restarts.ticks_stable;
         // Effort-scheduled rounds (2026-09-07): cadical's window form –
         // `transredeffort` (100‰) of the search work since the last round,
         // in this round's step budget, instead of the cumulative-tick form.
-        let budget = if self.inproc_budgets.window > 0 {
-            self.inproc_budgets.transred_steps
+        let budget = if self.inproc.inproc_budgets.window > 0 {
+            self.inproc.inproc_budgets.transred_steps
         } else {
             (ticks.saturating_mul(TRANSRED_EFFORT_PERMILLE) / 1000)
                 .clamp(TRANSRED_MIN_EFFORT, TRANSRED_MAX_EFFORT)
@@ -69,8 +69,8 @@ impl Solver {
         // Candidate list: live, non-hyper, unchecked binaries whose literals
         // are still unassigned at level 0.
         let n = self.clauses.num_slots();
-        self.clause_transred_checked.resize(n, false);
-        self.clause_hyper.resize(n, false);
+        self.inproc.clause_transred_checked.resize(n, false);
+        self.inproc.clause_hyper.resize(n, false);
         let mut candidates: Vec<ClauseId> = Vec::new();
         let mut any_unchecked = false;
         for idx in 0..n {
@@ -81,8 +81,8 @@ impl Solver {
             if c.deleted || c.lits.len() != 2 {
                 continue;
             }
-            any_unchecked |= !self.clause_transred_checked[idx];
-            if self.clause_transred_checked[idx] || self.clause_hyper[idx] {
+            any_unchecked |= !self.inproc.clause_transred_checked[idx];
+            if self.inproc.clause_transred_checked[idx] || self.inproc.clause_hyper[idx] {
                 continue;
             }
             candidates.push(id);
@@ -90,15 +90,15 @@ impl Solver {
         if !any_unchecked {
             // Every binary has been checked: reset wholesale (cadical's
             // rescheduling sweep) so future rounds re-examine.
-            self.clause_transred_checked.fill(false);
+            self.inproc.clause_transred_checked.fill(false);
             candidates.clear();
             for idx in 0..n {
                 let id = ClauseId::new(idx as u32);
                 let Some(c) = self.clauses.get(id) else {
                     continue;
                 };
-                if !c.deleted && c.lits.len() == 2 && !self.clause_hyper[idx] {
-                    self.clause_transred_checked[idx] = false;
+                if !c.deleted && c.lits.len() == 2 && !self.inproc.clause_hyper[idx] {
+                    self.inproc.clause_transred_checked[idx] = false;
                     candidates.push(id);
                 }
             }
@@ -124,7 +124,7 @@ impl Solver {
                 continue;
             };
             let idx = id.index();
-            self.clause_transred_checked[idx] = true;
+            self.inproc.clause_transred_checked[idx] = true;
             let (a, b) = (c.lits[0], c.lits[1]);
             let learned = c.learned;
             // Candidate edge: src → dst (clause (¬src ∨ dst) ≡ (a ∨ b) with

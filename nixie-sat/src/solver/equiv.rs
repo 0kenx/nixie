@@ -57,7 +57,7 @@ impl Solver {
         // [`Self::substitute_equivalent_literals_round`], which deliberately
         // re-runs: the substitution map composes across rounds (see the
         // `equiv_subst_inited` logic below).
-        if self.did_equiv_subst {
+        if self.recon.did_equiv_subst {
             return SubstOutcome::Ok;
         }
         self.substitute_equivalent_literals_round()
@@ -124,7 +124,7 @@ impl Solver {
         // every SCC pop resets; the loops below read `on_stack[w]` /
         // `lowlink[w]` only for nodes whose epoch matches this round, and
         // both are written before their first read within a visit).
-        let mut scratch = core::mem::take(&mut self.equiv_scratch);
+        let mut scratch = core::mem::take(&mut self.simp.equiv_scratch);
         if scratch.sub.len() != num_lits {
             scratch.sub = (0..num_lits as u32).map(Lit::from_code).collect();
             scratch.index = vec![0; num_lits];
@@ -138,8 +138,8 @@ impl Solver {
         }
         // Epoch stamps: u32::MAX initial + wrapping round counter means a
         // fresh round's stamp never collides with an unused entry.
-        let stamp = self.equiv_epoch;
-        self.equiv_epoch = self.equiv_epoch.wrapping_add(1);
+        let stamp = self.simp.equiv_epoch;
+        self.simp.equiv_epoch = self.simp.equiv_epoch.wrapping_add(1);
         let EquivScratch {
             sub,
             index,
@@ -215,9 +215,11 @@ impl Solver {
                         // clauses onto the representative and stop its
                         // atom from ever reaching the theory
                         // (`on_assignment` desync).
-                        let class_has_frozen = scc_members
-                            .iter()
-                            .any(|&c| self.frozen_vars.contains(&Lit::from_code(c as u32).var()));
+                        let class_has_frozen = scc_members.iter().any(|&c| {
+                            self.recon
+                                .frozen_vars
+                                .contains(&Lit::from_code(c as u32).var())
+                        });
                         if scc_members.len() > 1
                             && !class_has_frozen
                             && let Some(&min_c) = scc_members.iter().min()
@@ -239,7 +241,7 @@ impl Solver {
         // code.  The clone is one 2·V memcpy, the amortized equivalent of
         // the per-round identity fill it replaces.
         let sub: Vec<Lit> = scratch.sub.clone();
-        self.equiv_scratch = scratch;
+        self.simp.equiv_scratch = scratch;
         let sub = &sub;
 
         // Contradiction check: pos(v) ≡ neg(v) (both resolve to the same rep)
@@ -462,12 +464,13 @@ impl Solver {
         // elimination. (Overwriting was the inprocessing soundness bug: a var
         // eliminated in round 1 became non-eliminated in round 2's map, got
         // re-branched, and took an unreconstructed value.)
-        if !self.equiv_subst_inited {
-            self.equiv_substitution.clear();
-            self.equiv_substitution
+        if !self.recon.equiv_subst_inited {
+            self.recon.equiv_substitution.clear();
+            self.recon
+                .equiv_substitution
                 .extend((0..num_vars).map(|v| Lit::pos(Var::new(v as u32))));
-            self.equiv_subst_inited = true;
-        } else if self.equiv_substitution.len() < num_vars {
+            self.recon.equiv_subst_inited = true;
+        } else if self.recon.equiv_substitution.len() < num_vars {
             // Variables created since the last round (incremental callers,
             // CDCL(T) refinement encoding new atoms) start at IDENTITY. A
             // uniform fill value here poisoned the grown tail: every new
@@ -479,10 +482,11 @@ impl Solver {
             // extension stack, whose walk then toggled the variable to the
             // fill variable's value against live clauses (invalid `Sat`
             // witnesses; observed on Rodin/smt3878551918658299427).
-            let old_len = self.equiv_substitution.len();
-            self.equiv_substitution
+            let old_len = self.recon.equiv_substitution.len();
+            self.recon
+                .equiv_substitution
                 .resize(num_vars, Lit::pos(Var::new(0)));
-            for (v, slot) in self.equiv_substitution[..num_vars]
+            for (v, slot) in self.recon.equiv_substitution[..num_vars]
                 .iter_mut()
                 .enumerate()
                 .skip(old_len)
@@ -491,9 +495,9 @@ impl Solver {
             }
         }
         for v in 0..num_vars {
-            let cur = self.equiv_substitution[v];
+            let cur = self.recon.equiv_substitution[v];
             let rep = sub[cur.code() as usize];
-            self.equiv_substitution[v] = rep;
+            self.recon.equiv_substitution[v] = rep;
             if rep.var().index() != v {
                 eliminated += 1;
                 // Extension-stack witness clauses for the equivalence
@@ -509,15 +513,15 @@ impl Solver {
                 let var = Var::new(v as u32);
                 let lit = Lit::pos(var);
                 // (v ∨ ¬rep) with witness v
-                self.ext_stack.push(lit.code());
-                self.ext_stack.push(lit.code());
-                self.ext_stack.push(rep.negate().code());
-                self.ext_stack.push(u32::MAX);
+                self.recon.ext_stack.push(lit.code());
+                self.recon.ext_stack.push(lit.code());
+                self.recon.ext_stack.push(rep.negate().code());
+                self.recon.ext_stack.push(u32::MAX);
                 // (¬v ∨ rep) with witness ¬v
-                self.ext_stack.push(lit.negate().code());
-                self.ext_stack.push(lit.negate().code());
-                self.ext_stack.push(rep.code());
-                self.ext_stack.push(u32::MAX);
+                self.recon.ext_stack.push(lit.negate().code());
+                self.recon.ext_stack.push(lit.negate().code());
+                self.recon.ext_stack.push(rep.code());
+                self.recon.ext_stack.push(u32::MAX);
             }
         }
 
@@ -577,7 +581,7 @@ impl Solver {
     /// are rewritten to the representative), so they remain unbranchable.
     #[inline]
     pub(super) fn branchable(&self, v: Var) -> bool {
-        !self.var_eliminated(v) || self.ext_rementioned.contains(&v)
+        !self.var_eliminated(v) || self.recon.ext_rementioned.contains(&v)
     }
 
     /// True if `v` was folded away by equivalent-literal substitution or
@@ -585,9 +589,10 @@ impl Solver {
     /// pass ran.
     #[inline]
     pub fn var_eliminated(&self, v: Var) -> bool {
-        (self.equiv_substitution.len() > v.index() && self.equiv_substitution[v.index()].var() != v)
-            || (self.bve_def.len() > v.index() && !self.bve_def[v.index()].is_empty())
-            || (self.elim_var_flag.len() > v.index() && self.elim_var_flag[v.index()])
+        (self.recon.equiv_substitution.len() > v.index()
+            && self.recon.equiv_substitution[v.index()].var() != v)
+            || (self.recon.bve_def.len() > v.index() && !self.recon.bve_def[v.index()].is_empty())
+            || (self.recon.elim_var_flag.len() > v.index() && self.recon.elim_var_flag[v.index()])
     }
 
     /// Rewrite a literal a later `add_clause`/assumption tries to reintroduce
@@ -603,8 +608,8 @@ impl Solver {
     #[inline]
     pub(super) fn resolve_reintroduced_literal(&self, lit: Lit) -> Lit {
         let v = lit.var();
-        if self.equiv_substitution.len() > v.index() {
-            let rep = self.equiv_substitution[v.index()];
+        if self.recon.equiv_substitution.len() > v.index() {
+            let rep = self.recon.equiv_substitution[v.index()];
             if rep.var() != v {
                 // `v` was folded into `rep.var()`; `lit`'s polarity carries
                 // over (pos(v) == rep, neg(v) == neg(rep)).
@@ -784,7 +789,10 @@ impl Solver {
                 clauses,
                 watches,
                 binary_graph,
-                learned_clause_ids,
+                reduction:
+                    state::Reduction {
+                        learned_clause_ids, ..
+                    },
                 ..
             } = self;
             for cid in clauses.iter_ids() {

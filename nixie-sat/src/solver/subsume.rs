@@ -628,11 +628,11 @@ impl Solver {
                                     true
                                 };
                                 if emitted {
-                                    if self.diag_fresh_from > 0 {
-                                        if u64::from(c2_id.0) >= self.diag_fresh_from {
-                                            self.diag_sub_fresh += 1;
+                                    if self.inproc.diag_fresh_from > 0 {
+                                        if u64::from(c2_id.0) >= self.inproc.diag_fresh_from {
+                                            self.inproc.diag_sub_fresh += 1;
                                         } else {
-                                            self.diag_sub_old += 1;
+                                            self.inproc.diag_sub_old += 1;
                                         }
                                     }
                                     self.mark_elim_vars(c2_lits.iter().copied());
@@ -669,7 +669,7 @@ impl Solver {
     /// subsumer is unit on it, propagating it and falsifying `c`).
     pub(super) fn subsume_round(&mut self) -> (usize, usize) {
         #[cfg(test)]
-        if self.subsume_database_oracle {
+        if self.probes.subsume_database_oracle {
             return self.subsume_round_impl::<false>();
         }
         self.subsume_round_impl::<true>()
@@ -686,8 +686,8 @@ impl Solver {
         // exactly: cumulative SEARCH propagation (round-internal propagation
         // excluded via `inproc_round_props_total`), clamped
         // [subsumemineff=1e6, subsumemaxeff=1e9].
-        let budget: u64 = if self.inproc_budgets.window > 0 {
-            self.inproc_budgets.subsume_checks
+        let budget: u64 = if self.inproc.inproc_budgets.window > 0 {
+            self.inproc.inproc_budgets.subsume_checks
         } else {
             self.stats
                 .propagations
@@ -700,23 +700,23 @@ impl Solver {
         // alloc/free per round on big-DB instances - the dominant round
         // wall cost (measured 78 ms/round on g2-slp).  Same contents, same
         // order: trajectory-identical by construction.
-        let mut sched = core::mem::take(&mut self.subsume_scratch.schedule);
-        let mut occs = core::mem::take(&mut self.subsume_scratch.occs);
-        let mut mark = core::mem::take(&mut self.subsume_scratch.mark);
-        let mut payloads = core::mem::take(&mut self.subsume_scratch.payloads);
+        let mut sched = core::mem::take(&mut self.simp.subsume_scratch.schedule);
+        let mut occs = core::mem::take(&mut self.simp.subsume_scratch.occs);
+        let mut mark = core::mem::take(&mut self.simp.subsume_scratch.mark);
+        let mut payloads = core::mem::take(&mut self.simp.subsume_scratch.payloads);
         // No connection is evidence across rounds, scopes or arena collection.
         payloads.words.clear();
         sched.clear();
-        self.subsume_rounds_done = self.subsume_rounds_done.wrapping_add(1);
+        self.simp.subsume_rounds_done = self.simp.subsume_rounds_done.wrapping_add(1);
         let mode = subsume2_mode();
         let mut dirty = mode != SubsumeScheduleMode::Full;
         let fullk = subsume2_fullk();
-        if fullk > 0 && self.subsume_rounds_done.is_multiple_of(fullk) {
+        if fullk > 0 && self.simp.subsume_rounds_done.is_multiple_of(fullk) {
             dirty = false; // periodic full-scan hygiene round
         }
         let num_lits = 2 * self.num_vars;
-        if self.subsume_dirty.len() < num_lits {
-            self.subsume_dirty.resize(num_lits, false);
+        if self.simp.subsume_dirty.len() < num_lits {
+            self.simp.subsume_dirty.resize(num_lits, false);
         }
         if occs.len() == num_lits {
             debug_assert!(occs.iter().all(|entry| entry.is_empty()));
@@ -762,7 +762,7 @@ impl Solver {
                     .iter()
                     .filter(|&&l| {
                         let code = l.code() as usize;
-                        code < self.subsume_dirty.len() && self.subsume_dirty[code]
+                        code < self.simp.subsume_dirty.len() && self.simp.subsume_dirty[code]
                     })
                     .count();
                 if n < 2 {
@@ -773,15 +773,15 @@ impl Solver {
             has_candidate = true;
         }
         if !has_candidate {
-            self.subsume_scratch.schedule = sched;
-            self.subsume_scratch.occs = occs;
-            self.subsume_scratch.mark = mark;
-            self.subsume_scratch.payloads = payloads;
+            self.simp.subsume_scratch.schedule = sched;
+            self.simp.subsume_scratch.occs = occs;
+            self.simp.subsume_scratch.mark = mark;
+            self.simp.subsume_scratch.payloads = payloads;
             return (0, 0);
         }
         if dirty && subsume_round_trace_enabled() {
-            let marked: usize = self.subsume_dirty_list.len();
-            let space = self.subsume_dirty.len().max(1);
+            let marked: usize = self.simp.subsume_dirty_list.len();
+            let space = self.simp.subsume_dirty.len().max(1);
             tracing::debug!(
                 "sub2: scheduled={} marked={}/{} ({:.1}%)",
                 sched.len(),
@@ -819,7 +819,7 @@ impl Solver {
                 // subsumers (all-dirty connected clauses).
                 if dirty {
                     let code = l.code() as usize;
-                    if !self.subsume_dirty[code] {
+                    if !self.simp.subsume_dirty[code] {
                         continue;
                     }
                 }
@@ -952,11 +952,11 @@ impl Solver {
                     if !subsumed_learned && self.clauses.get(subsumer).is_some_and(|s| s.learned) {
                         self.clauses.clear_learned(subsumer);
                     }
-                    if self.diag_fresh_from > 0 {
-                        if u64::from(cid.0) >= self.diag_fresh_from {
-                            self.diag_sub_fresh += 1;
+                    if self.inproc.diag_fresh_from > 0 {
+                        if u64::from(cid.0) >= self.inproc.diag_fresh_from {
+                            self.inproc.diag_sub_fresh += 1;
                         } else {
-                            self.diag_sub_old += 1;
+                            self.inproc.diag_sub_old += 1;
                         }
                     }
                     if let Some(c) = self.clauses.get(cid) {
@@ -1034,14 +1034,17 @@ impl Solver {
             // discoverable by exactly the candidates plausibly containing
             // this clause.  Deterministic draw (clause-id hash).
             let hotp = subsume2_hotp();
-            let all_dirty = !dirty || cur.iter().all(|&l| self.subsume_dirty[l.code() as usize]);
+            let all_dirty = !dirty
+                || cur
+                    .iter()
+                    .all(|&l| self.simp.subsume_dirty[l.code() as usize]);
             let mut connect_lit = minlit;
             let mut do_connect = all_dirty;
             if !all_dirty && hotp > 0 {
                 let mut hot: Option<Lit> = None;
                 let mut hot_size = usize::MAX;
                 for &l in cur.iter() {
-                    if self.subsume_dirty[l.code() as usize] {
+                    if self.simp.subsume_dirty[l.code() as usize] {
                         let size = occs[l.code() as usize].len();
                         if size < hot_size {
                             hot = Some(l);
@@ -1051,7 +1054,7 @@ impl Solver {
                 }
                 if let Some(h) = hot {
                     let draw = (cid.index().wrapping_mul(0x9E37_79B9).wrapping_add(
-                        (self.subsume_rounds_done as usize).wrapping_mul(0x85EB_CA6B),
+                        (self.simp.subsume_rounds_done as usize).wrapping_mul(0x85EB_CA6B),
                     )) % 1000;
                     if draw < hotp as usize {
                         connect_lit = h;
@@ -1078,27 +1081,27 @@ impl Solver {
             // mode (default) instead re-places the same count of codes
             // uniformly (deterministic xorshift) – the measured winner.
             let null_arm = subsume2_null() || subsume2_mode() == SubsumeScheduleMode::RandomSlice;
-            for &code in &self.subsume_dirty_list {
+            for &code in &self.simp.subsume_dirty_list {
                 let c = code as usize;
-                if c < self.subsume_dirty.len() {
-                    self.subsume_dirty[c] = false;
+                if c < self.simp.subsume_dirty.len() {
+                    self.simp.subsume_dirty[c] = false;
                 }
             }
-            let n_marked = self.subsume_dirty_list.len();
-            self.subsume_dirty_list.clear();
+            let n_marked = self.simp.subsume_dirty_list.len();
+            self.simp.subsume_dirty_list.clear();
             if null_arm && n_marked > 0 {
                 let mut x: u64 = 0x9E37_79B9_7F4A_7C15_u64
                     .wrapping_add(n_marked as u64)
                     .wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                let space = self.subsume_dirty.len() as u64;
+                let space = self.simp.subsume_dirty.len() as u64;
                 for _ in 0..n_marked {
                     x ^= x << 13;
                     x ^= x >> 7;
                     x ^= x << 17;
                     let code = (x % space) as usize;
-                    if !self.subsume_dirty[code] {
-                        self.subsume_dirty[code] = true;
-                        self.subsume_dirty_list.push(code as u32);
+                    if !self.simp.subsume_dirty[code] {
+                        self.simp.subsume_dirty[code] = true;
+                        self.simp.subsume_dirty_list.push(code as u32);
                     }
                 }
             }
@@ -1115,10 +1118,10 @@ impl Solver {
                 entry.clear();
             }
             payloads.words.clear();
-            self.subsume_scratch.schedule = sched;
-            self.subsume_scratch.occs = occs;
-            self.subsume_scratch.mark = mark;
-            self.subsume_scratch.payloads = payloads;
+            self.simp.subsume_scratch.schedule = sched;
+            self.simp.subsume_scratch.occs = occs;
+            self.simp.subsume_scratch.mark = mark;
+            self.simp.subsume_scratch.payloads = payloads;
         }
         (subsumed, strengthened)
     }

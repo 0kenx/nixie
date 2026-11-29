@@ -8,7 +8,7 @@ fn ledger_counts_live_and_deleted_misses_without_visiting_conflict_suffix() {
             for reverse in [false, true] {
                 let mut s = Solver::new();
                 s.ensure_vars(6);
-                s.propagate_legacy_oracle = legacy;
+                s.probes.propagate_legacy_oracle = legacy;
                 let [t, yes, no, spare, u0, u1] =
                     std::array::from_fn(|i| Lit::from_code(2 * i as u32));
                 // Five blocker hits, eight reads, two units separated by the
@@ -145,7 +145,7 @@ fn ledger_distinguishes_empty_scans_from_budget_aborts() {
         let mut s = Solver::new();
         s.ensure_vars(1);
         s.trail.assign_decision(Lit::from_code(0));
-        s.propagate_step_limit = Some(budget);
+        s.control.propagate_step_limit = Some(budget);
         assert_eq!(s.propagate(), None);
         assert_eq!(
             s.stats.propagation_work,
