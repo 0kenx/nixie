@@ -3483,8 +3483,14 @@ impl Solver {
         // to enable fine-grained core extraction
     }
 
-    /// Minimize an unsat core using greedy deletion
-    /// This creates a minimal (but not necessarily minimum) unsatisfiable subset
+    /// From this many candidates on, core minimization tries removing blocks
+    /// of assertions before single ones ([`Self::minimize_unsat_core`]).
+    pub(super) const CORE_REMOVAL_BLOCK_MIN: usize = 32;
+
+    /// Minimize an unsat core by greedy deletion: an assertion whose removal
+    /// leaves the candidate set unsatisfiable is dropped, a block of
+    /// candidates at a time before one at a time.  This creates a minimal
+    /// (but not necessarily minimum) unsatisfiable subset.
     pub fn minimize_unsat_core(&mut self, manager: &mut TermManager) -> Option<UnsatCore> {
         if !self.outcome.produce_unsat_cores {
             return None;
@@ -3519,29 +3525,51 @@ impl Solver {
             return None;
         };
 
-        // Try to remove each assertion one by one
-        let mut i = 0;
-        while i < core_assertions.len() {
-            // Create a temporary solver with all assertions except the i-th one
-            let mut temp_solver = Solver::new();
-            temp_solver.set_logic(self.asserted.logic.as_deref().unwrap_or("ALL"));
+        // Try to remove assertions, a block at a time before one at a time.
+        // The candidate pass is every named assertion (the conservative core
+        // above), and one-at-a-time removal asked the solver n questions
+        // over n assertions: Θ(n²) assertions for a core of any size, 34 G
+        // instructions at n = 2,000 for the core `(a0 neg)` (issue #76).  A
+        // block of half the candidates is tried first, then a quarter, and
+        // so on to single assertions: when the core is a small part of the
+        // candidates the blocks shrink the set geometrically and the single
+        // assertions finish the job on what is left.  The last pass is the
+        // historical one, so the result is still a minimal unsatisfiable
+        // subset; a small candidate set takes that pass alone, as before.
+        let mut chunk = if core_assertions.len() > Self::CORE_REMOVAL_BLOCK_MIN {
+            core_assertions.len() / 2
+        } else {
+            1
+        };
+        while chunk >= 1 {
+            let mut i = 0;
+            while i < core_assertions.len() {
+                let end = (i + chunk).min(core_assertions.len());
+                // Create a temporary solver with all assertions except the block
+                let mut temp_solver = Solver::new();
+                temp_solver.set_logic(self.asserted.logic.as_deref().unwrap_or("ALL"));
 
-            // Add all assertions except the i-th one
-            for (j, &(_, assertion, _)) in core_assertions.iter().enumerate() {
-                if i != j {
-                    temp_solver.assert(assertion, manager);
+                // Add all assertions except the block
+                for (j, &(_, assertion, _)) in core_assertions.iter().enumerate() {
+                    if j < i || j >= end {
+                        temp_solver.assert(assertion, manager);
+                    }
+                }
+
+                // Check if still unsat
+                if temp_solver.check(manager) == SolverResult::Unsat {
+                    // Still unsat without this block - remove it
+                    core_assertions.drain(i..end);
+                    // Don't advance i, check the next block which now starts at i
+                } else {
+                    // Something in this block is needed
+                    i = end;
                 }
             }
-
-            // Check if still unsat
-            if temp_solver.check(manager) == SolverResult::Unsat {
-                // Still unsat without this assertion - remove it
-                core_assertions.remove(i);
-                // Don't increment i, check the next element which is now at position i
-            } else {
-                // This assertion is needed
-                i += 1;
+            if chunk == 1 {
+                break;
             }
+            chunk /= 2;
         }
 
         // Build the minimized core
