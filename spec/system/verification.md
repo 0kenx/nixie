@@ -60,6 +60,7 @@ A gate is a recipe that fails on a rule violation. Each names its rule.
 | formatting | `just fmt-check` | a file `rustfmt` would change | [`engineering.md`](engineering.md) §6 |
 | dependencies | `cargo deny check` (in `just lint` and `just audit`) | a banned crate, a licence outside the allow-list, a wildcard path, a non-registry source | [`engineering.md`](engineering.md) §4 |
 | public API | `just audit-pub` | the number of public items no other crate names rises above the recorded ceiling | [`engineering.md`](engineering.md) §3.4 |
+| members | `just member-check` | a member fails to build alone (`cargo check -p <member>`), or a direct consumer of `nixie-solver` resolves it without `std` and `nlsat` and is not a `no_std` root | [`engineering.md`](engineering.md) §1.7 |
 
 A gate is added with the rule it enforces, in the same commit, and its
 message names the rule's page.
@@ -72,6 +73,7 @@ message names the rule's page.
 | `no_std` | `RUSTFLAGS=-Dwarnings cargo check -p nixie --no-default-features`; `cargo run -p nixie-nostd-smoke` | the solver builds without `std` and answers a goal |
 | wasm, `nlsat` on and off | `cargo check -p nixie-wasm --target wasm32-unknown-unknown [--no-default-features]` | the shipped profiles compile on the frozen clock |
 | TLA+ front end | `cargo build -p nixie-tla-check` | `nixie-tla` builds on request |
+| every member alone | `just member-check` | each package resolves and compiles on its own, with the solver features its manifest asks for |
 
 ## 5. Test corpora
 

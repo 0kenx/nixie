@@ -308,8 +308,6 @@ nixie-wasm/
 │   ├── browser.rs      # Browser tests (wasm-pack test)
 │   ├── nodejs.rs       # Node.js tests
 │   └── regression.rs   # Regression test suite
-├── fuzz/
-│   └── fuzz_targets/   # Fuzzing targets
 ├── benches/
 │   └── performance.rs  # Benchmarks (criterion)
 └── docs/
@@ -444,9 +442,6 @@ Optimizations applied:
        │ Regression  │   Specific bugs
        │   Tests     │   and edge cases
        ├─────────────┤
-       │    Fuzz     │   Random inputs
-       │   Tests     │   (cargo fuzz)
-       ├─────────────┤
        │    Unit     │   Individual
        │   Tests     │   components
        └─────────────┘
@@ -457,7 +452,9 @@ Optimizations applied:
 - **Unit tests** - 80%+ coverage
 - **Integration tests** - All API methods
 - **Regression tests** - All fixed bugs
-- **Fuzz tests** - Continuous (CI)
+- **Fuzz tests** - None of the binding: it needs a JavaScript host. The
+  solver behind it is fuzzed end to end by the root `fuzz/` crate
+  (`fuzz_parse_and_solve`, `fuzz_solver`).
 
 ---
 

@@ -162,6 +162,9 @@ verify:
     # profile the script ships); the target is pinned in rust-toolchain.toml.
     cargo check -p nixie-wasm --target wasm32-unknown-unknown
     cargo check -p nixie-wasm --target wasm32-unknown-unknown --no-default-features
+    # Every member on its own (`-p`): the one recipe that resolves each
+    # package alone, so it runs after everything that shares artifacts.
+    just member-check
 
 verify-full:
     just verify
@@ -224,6 +227,33 @@ doc-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/gen_architecture_deps.py --check
+
+# A package built with `-p` is resolved on its own (resolver 2): it gets only
+# the features its own dependency declarations ask for, which the `--workspace
+# --all-features` builds above never see – there every member's request is
+# unified onto the same library crates. Decision 0009 made the TLA+ front
+# end, the wasm cdylib and the bench harnesses "built on request", which is
+# to say `-p`, and no gate resolved a member by itself: the
+# heaplet crate did not compile alone (the workspace's `rustc-hash` is
+# `default-features = false`, and nothing in its own graph turned `std` on
+# for it), and a consumer that asked the solver for less than the shipped
+# `std` + `nlsat` got a solver that answers `unknown` where the binaries
+# `just build` makes solve. So: every member builds alone, and the solver
+# each direct consumer resolves is read back from cargo (ADR 0020,
+# spec/system/engineering.md §1.7). This is the one recipe that pays for a
+# second compilation of the library crates per distinct feature set – the
+# cost rule 1.3 of that page was written to avoid – so it runs last in
+# `verify`, where its artifacts are reused by the next run.
+member-check:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/member_features.py
+    for member in $(cargo metadata --format-version 1 --no-deps \
+        | python3 -c 'import json, sys; print(" ".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))'); do
+        echo "member-check: cargo check -p $member"
+        cargo check -p "$member" || exit 1
+    done
+    echo "member-check: every member builds alone"
 
 # ======== Perf ========
 

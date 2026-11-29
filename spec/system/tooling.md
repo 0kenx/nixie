@@ -112,6 +112,7 @@ expected one. `just verify` builds and runs it
 `scripts/` holds the generators and the gates' helpers: the two
 documentation generators ([`engineering.md`](engineering.md) §5), the
 unreachable-public-API census (`unreachable_pub.py`, `just audit-pub`), the
-wasm build, the flamegraph, the perf checks and the parity and SMT-COMP
+per-member feature assertion (`member_features.py`, `just member-check`),
+the wasm build, the flamegraph, the perf checks and the parity and SMT-COMP
 packaging helpers. A script that generates a page or a gate's input is the
 only way that page or input changes.

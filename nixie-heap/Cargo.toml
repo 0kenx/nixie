@@ -13,12 +13,17 @@ categories = ["algorithms", "science"]
 [dependencies]
 # The heaplet API drives the CDCL(T) solver; it is a client of it, not an
 # orchestration concern of it (issue #61: it lived in nixie-solver/src/heap).
-nixie-solver = { workspace = true }
-nixie-core = { workspace = true }
+# The features are this crate's own request, because a package built with
+# `-p` is resolved alone: the solver as shipped (`std` + `nlsat`), the real
+# clock (`nixie-time/std`; without it the heaplet API would run on the frozen
+# clock in a `std` process), and `rustc-hash`'s `std` for `FxHashMap`
+# (ADR 0020).
+nixie-solver = { workspace = true, features = ["std", "nlsat"] }
+nixie-core = { workspace = true, features = ["std"] }
 num-bigint = { workspace = true }
 num-traits = { workspace = true }
-nixie-time = { workspace = true }
-rustc-hash = { workspace = true }
+nixie-time = { workspace = true, features = ["std"] }
+rustc-hash = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true

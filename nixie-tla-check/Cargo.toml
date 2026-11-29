@@ -24,7 +24,11 @@ nixie-tla-syntax = { workspace = true }
 # `nixie-math` asserts at compile time that it has not been frozen.
 nixie-core = { workspace = true, features = ["std"] }
 nixie-time = { workspace = true, features = ["std"] }
-nixie-solver = { workspace = true, features = ["std"] }
+# The solver as shipped, `std` + `nlsat` (ADR 0020): the README's `cargo
+# build --release -p nixie-tla-check` resolves this package alone, and a
+# solver built without `nlsat` answers `unknown` where the workspace build
+# decides – `just member-check` reads the request back.
+nixie-solver = { workspace = true, features = ["std", "nlsat"] }
 # The ranking-function proof of a liveness property (`Bmc::prove_progress`)
 # hands each condition of the progress rule to the PDR engine as a Horn
 # clause system: the inductive invariant each condition needs is found, not

@@ -28,6 +28,17 @@ documented. Each rule names the decision behind it.
    those uses are removed.
 6. **A new member** is added to a group of the architecture page's
    generator, or `just doc-gate` fails: the page cannot omit a crate.
+7. **Every member builds alone, with the solver as shipped.** A package
+   built with `-p` is resolved on its own and gets only the features its
+   own dependency declarations ask for, which a `--workspace` build never
+   sees. A member that depends on `nixie-solver` and runs on a host asks
+   for `std` and `nlsat` in its manifest – without `nlsat` the honesty
+   gate answers `unknown` for nonlinear atoms, so less is a different
+   solver; the roots of the `no_std` configuration ask for neither and
+   are the named exceptions, and a consumer that wants less says so with
+   its reason. `just member-check` builds every member alone and reads
+   the resolved features back from cargo (ADR
+   [0020](../ADRs/0020-member-builds-alone.md)).
 
 ## 2. Module layout
 

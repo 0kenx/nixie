@@ -10,10 +10,15 @@ publish = false
 
 [dependencies]
 num-rational = { workspace = true, default-features = false, features = ["num-bigint"] }
+# The profiled solver is the solver as shipped, with the counters compiled
+# in: `nixie-solver`'s `profiling` feature forwards to the four crates
+# below, and `nlsat` is requested here because a profile of a solver that
+# answers `unknown` for nonlinear atoms profiles a different binary from
+# the one `just build` makes (ADR 0020).
 nixie-core = { workspace = true, default-features = false, features = ["profiling"] }
 nixie-proof = { workspace = true, features = ["profiling"] }
 nixie-sat = { workspace = true, default-features = false, features = ["profiling"] }
-nixie-solver = { workspace = true, default-features = false, features = ["profiling"] }
+nixie-solver = { workspace = true, default-features = false, features = ["profiling", "nlsat"] }
 nixie-theories = { workspace = true, default-features = false, features = ["profiling"] }
 rustc-hash = { workspace = true }
 
