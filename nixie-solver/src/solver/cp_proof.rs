@@ -532,7 +532,7 @@ impl Solver {
         match checked {
             Ok(()) => result,
             Err(reason) => {
-                self.certification_failure = Some(reason);
+                self.outcome.certification_failure = Some(reason);
                 SolverResult::Unknown
             }
         }
@@ -569,7 +569,7 @@ mod tests {
             if count == 2 {
                 // A corrupted main-encoder ledger entry for a CP domain must
                 // not become an original premise of the independent proof.
-                solver.certificate_assertions[0] = tm.mk_false();
+                solver.asserted.certificate_assertions[0] = tm.mk_false();
                 assert!(solver.build_cp_proof(&mut tm).is_err());
                 solver.user_state.proof_lemmas.push((tm.mk_false(), vec![]));
                 assert!(solver.build_cp_proof(&mut tm).is_err());

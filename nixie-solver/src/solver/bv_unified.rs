@@ -146,23 +146,23 @@ impl Solver {
     /// generation rather than falling back per-atom.
     fn bv_unified_window_open(&self) -> bool {
         Self::bv_unify_enabled()
-            && self.context_stack.is_empty()
-            && !self.has_quantifiers
-            && !self.has_array_ops
-            && self.array_select_terms.is_empty()
-            && self.array_store_terms.is_empty()
+            && self.scopes.context_stack.is_empty()
+            && !self.quant.has_quantifiers
+            && !self.arrays.has_array_ops
+            && self.arrays.array_select_terms.is_empty()
+            && self.arrays.array_store_terms.is_empty()
             && self.proof.is_none()
             && self.config.certification_mode == CertificationMode::Uncertified
-            && !self.has_bv_uf_interface
+            && !self.bv_route.has_bv_uf_interface
             // The eager dispatch owns the all-blastable fragment (its
             // single-shot embedded solve is the better architecture there;
             // unification would blast every file twice) – unless stage 4's
             // routing mode hands the fragment to the unified core.
-            && (self.bv_dispatch_unified() || !self.all_assertions_bv_fragment)
+            && (self.bv_dispatch_unified() || !self.bv_route.all_assertions_bv_fragment)
             // Ring-dominated + relaxation active: the arith relaxation is
             // the better procedure (the dispatch applies the same routing);
             // eager circuits would only bloat the main core.
-            && (!self.has_bv_ring_ops || self.arith_terms.is_empty())
+            && (!self.bv_route.has_bv_ring_ops || self.arith_enc.arith_terms.is_empty())
     }
 
     /// Begin (or continue) a unified generation and link every BV atom of
@@ -194,7 +194,7 @@ impl Solver {
         // per-assertion cost O(assertion) instead of O(all encoded
         // constraints) for pure non-BV goals (e.g. graph models asserting
         // thousands of Boolean clauses).
-        if !self.bv_terms.is_empty() {
+        if !self.bv_route.bv_terms.is_empty() {
             self.collect_unified_constraint_atoms(manager, &mut bv_sorted, &mut bv_atoms);
         }
         // A Bool-selector-only sweep (no BV atoms or operands in *this*
@@ -227,7 +227,7 @@ impl Solver {
         }
 
         // ---- Pass 2: build, inside a window over the main core.
-        let term_to_var = &self.term_to_var;
+        let term_to_var = &self.atoms.term_to_var;
         let mut linked_atoms = 0usize;
         // Atom-level blast attribution (`NIXIE_BV_BLAST_STATS=trace`):
         // same flush pattern as the word-op instrument.
@@ -329,7 +329,7 @@ impl Solver {
         // dispatch's single-shot embedded solve is the better architecture
         // for that fragment; linking first would blast every file twice).
         if !super::dispatch_pure_bv::assertion_in_bv_fragment(self, term, manager) {
-            self.all_assertions_bv_fragment = false;
+            self.bv_route.all_assertions_bv_fragment = false;
         }
         // elim-uncnstr deferral: when the check-time unconstrained-variable
         // elimination is predicted to *delete* this assertion's expensive
@@ -342,7 +342,7 @@ impl Solver {
         // `bv_restore_deferred_circuits` pays the bet back before the
         // general path runs.
         if self.bv_elim_defer_eager_blast(term, manager) {
-            self.bv_elim_deferred.push(term);
+            self.bv_route.bv_elim_deferred.push(term);
             return;
         }
         self.link_or_blast_bv_circuits_inner(term, manager);
@@ -353,9 +353,9 @@ impl Solver {
     /// re-triggering the deferral scan.
     fn link_or_blast_bv_circuits_inner(&mut self, term: TermId, manager: &TermManager) {
         if self.bv_unified_window_open() {
-            if !self.bv_unified {
+            if !self.bv_route.bv_unified {
                 self.bv.enter_unified();
-                self.bv_unified = true;
+                self.bv_route.bv_unified = true;
                 #[cfg(feature = "std")]
                 if crate::env::get("NIXIE_BV_UNIFIED_TRACE").is_ok() {
                     tracing::debug!("[bv-unified] generation entered");
@@ -375,10 +375,10 @@ impl Solver {
     /// declines a goal – the only situation where the deferred circuits are
     /// still wanted.
     pub(super) fn bv_restore_deferred_circuits(&mut self, manager: &TermManager) {
-        if self.bv_elim_deferred.is_empty() {
+        if self.bv_route.bv_elim_deferred.is_empty() {
             return;
         }
-        let deferred = core::mem::take(&mut self.bv_elim_deferred);
+        let deferred = core::mem::take(&mut self.bv_route.bv_elim_deferred);
         for term in deferred {
             self.link_or_blast_bv_circuits_inner(term, manager);
         }
@@ -437,7 +437,11 @@ impl Solver {
             // occurrence site – see `collect_unconstrained`); compound terms
             // are walked once.
             if is_var {
-                let count = self.bv_elim_var_occurrences.entry(tid).or_insert(0);
+                let count = self
+                    .bv_route
+                    .bv_elim_var_occurrences
+                    .entry(tid)
+                    .or_insert(0);
                 *count += 1;
                 if *count == 1 && parent.is_some_and(Self::parent_is_elim_eligible) {
                     candidate = true;
@@ -523,7 +527,7 @@ impl Solver {
     /// caller's honesty gate decides what an unlinkable atom means for the
     /// verdict.
     pub(super) fn link_pending_bv_atoms(&mut self, manager: &TermManager) -> usize {
-        if !self.bv_unified {
+        if !self.bv_route.bv_unified {
             return 0;
         }
         let pending = self.bv.take_pending_unlinked_atoms();
@@ -560,7 +564,7 @@ impl Solver {
                 _ => {}
             }
         }
-        let term_to_var = &self.term_to_var;
+        let term_to_var = &self.atoms.term_to_var;
         self.bv.build_with(&mut self.sat, |bv| {
             let mut encoded: FxHashSet<TermId> = FxHashSet::default();
             for &t in &bv_sorted {
@@ -678,7 +682,7 @@ impl Solver {
                     // theory exchange, absent from the unified circuit. Make the
                     // sighting sticky so later assertions do not re-enter a
                     // doomed generation.
-                    self.has_bv_uf_interface = true;
+                    self.bv_route.has_bv_uf_interface = true;
                     return false;
                 }
                 TermKind::Eq(lhs, _) if term.sort == bool_sort => {
@@ -757,8 +761,8 @@ impl Solver {
         // round was the quadratic that dominated ASP-class cells (12% of
         // a duthen-50 run, two sort lookups per constraint per sweep).
         let this = &*self;
-        let start = this.constraint_sweep_cursor;
-        let pending: &[(Var, Constraint)] = &this.constraint_sweep_pending[start..];
+        let start = this.atoms.constraint_sweep_cursor;
+        let pending: &[(Var, Constraint)] = &this.atoms.constraint_sweep_pending[start..];
         for &(var, ref constraint) in pending {
             let (lhs, rhs) = match *constraint {
                 Constraint::Eq(a, b) => (a, b),
@@ -773,7 +777,7 @@ impl Solver {
             }
             // The atom term is whatever term the var was created for; only
             // Eq/comparison shapes are linkable through `encode_bool_node`.
-            let Some(&term) = this.var_to_term.get(var.index()) else {
+            let Some(&term) = this.atoms.var_to_term.get(var.index()) else {
                 continue;
             };
             let Some(term_data) = manager.get(term) else {
@@ -808,7 +812,7 @@ impl Solver {
                 bv_sorted.push(rhs);
             }
         }
-        self.constraint_sweep_cursor = self.constraint_sweep_pending.len();
+        self.atoms.constraint_sweep_cursor = self.atoms.constraint_sweep_pending.len();
     }
 
     /// Allocate a free bit-vector for `term` in whichever instance the
@@ -819,7 +823,7 @@ impl Solver {
     /// main core or the leaf would be unassignable by the search that
     /// constrains it.
     pub(super) fn bv_new_free_vector(&mut self, term: TermId, width: u32) {
-        if self.bv_unified {
+        if self.bv_route.bv_unified {
             self.bv.build_with(&mut self.sat, |bv| {
                 bv.new_bv(term, width);
             });
@@ -853,15 +857,15 @@ impl Solver {
         {
             return false;
         }
-        if !(self.context_stack.is_empty()
-            && !self.has_quantifiers
-            && !self.has_array_ops
-            && self.array_select_terms.is_empty()
-            && self.array_store_terms.is_empty()
-            && !self.has_bv_uf_interface
+        if !(self.scopes.context_stack.is_empty()
+            && !self.quant.has_quantifiers
+            && !self.arrays.has_array_ops
+            && self.arrays.array_select_terms.is_empty()
+            && self.arrays.array_store_terms.is_empty()
+            && !self.bv_route.has_bv_uf_interface
             && self.proof.is_none()
             && self.config.certification_mode == CertificationMode::Uncertified
-            && (self.bv_dispatch_unified() || !self.all_assertions_bv_fragment))
+            && (self.bv_dispatch_unified() || !self.bv_route.all_assertions_bv_fragment))
         {
             return false;
         }
@@ -919,11 +923,11 @@ impl Solver {
         for i in args.len()..n2 {
             let name = nixie_core::reserved::reserved_name(
                 "order-pad",
-                &format!("{}!{i}", self.bv_order_specs.len()),
+                &format!("{}!{i}", self.bv_route.bv_order_specs.len()),
             );
             wires.push(manager.mk_var(&name, sort));
         }
-        self.bv_order_specs.push(BvOrderSpec {
+        self.bv_route.bv_order_specs.push(BvOrderSpec {
             term,
             var: result_var,
             wires,
@@ -937,10 +941,10 @@ impl Solver {
     /// `bv_order_built`, refused ones stay pending for the pairwise
     /// fallback at `check`.
     pub(super) fn build_order_specs_in_window(&mut self, manager: &TermManager) {
-        if self.bv_order_specs.is_empty() {
+        if self.bv_route.bv_order_specs.is_empty() {
             return;
         }
-        let specs = core::mem::take(&mut self.bv_order_specs);
+        let specs = core::mem::take(&mut self.bv_route.bv_order_specs);
         let mut built: Vec<BvOrderSpec> = Vec::new();
         self.bv.build_with(&mut self.sat, |bv| {
             let mut encoded: FxHashSet<TermId> = FxHashSet::default();
@@ -963,9 +967,11 @@ impl Solver {
             }
         });
         let built_set: FxHashSet<nixie_sat::Var> = built.iter().map(|s| s.var).collect();
-        self.bv_order_built.retain(|s| !built_set.contains(&s.var));
-        self.bv_order_built.extend(built);
-        self.bv_order_specs = specs
+        self.bv_route
+            .bv_order_built
+            .retain(|s| !built_set.contains(&s.var));
+        self.bv_route.bv_order_built.extend(built);
+        self.bv_route.bv_order_specs = specs
             .into_iter()
             .filter(|s| !built_set.contains(&s.var))
             .collect();
@@ -986,7 +992,7 @@ impl Solver {
     pub(super) fn materialise_pending_order_specs(&mut self, manager: &mut TermManager) {
         self.add_order_spec_eq_guards();
         const MAX_PAIRS: usize = 200_000;
-        let specs = core::mem::take(&mut self.bv_order_specs);
+        let specs = core::mem::take(&mut self.bv_route.bv_order_specs);
         for spec in specs {
             // The pairwise atoms are over the *arguments*; recover them
             // from the term so pads are excluded (cloned out so the
@@ -1032,10 +1038,11 @@ impl Solver {
     /// unconditionally: `distinct` implies every pair differs, so
     /// `¬R ∨ ¬E` is valid for any pair, atom or not.
     fn add_order_spec_eq_guards(&mut self) {
-        if self.bv_order_built.is_empty() || self.var_to_constraint.is_empty() {
+        if self.bv_route.bv_order_built.is_empty() || self.atoms.var_to_constraint.is_empty() {
             return;
         }
         let entries: Vec<(nixie_sat::Var, TermId, TermId)> = self
+            .atoms
             .var_to_constraint
             .iter()
             .filter_map(|(&v, c)| match c {
@@ -1046,11 +1053,11 @@ impl Solver {
         if entries.is_empty() {
             return;
         }
-        for spec in &self.bv_order_built {
+        for spec in &self.bv_route.bv_order_built {
             for &(eq_var, a, b) in &entries {
                 if spec.wires.contains(&a)
                     && spec.wires.contains(&b)
-                    && self.bv_order_guarded.insert((spec.term, eq_var))
+                    && self.bv_route.bv_order_guarded.insert((spec.term, eq_var))
                 {
                     self.sat.add_clause([Lit::neg(spec.var), Lit::neg(eq_var)]);
                 }
@@ -1062,13 +1069,13 @@ impl Solver {
     /// drop the solver-side flag.  Safe at any point – already-added circuits
     /// are definitional clauses that stay sound in the main core.
     pub(super) fn end_bv_unified_generation(&mut self) {
-        if self.bv_unified {
-            self.bv_unified = false;
+        if self.bv_route.bv_unified {
+            self.bv_route.bv_unified = false;
             self.bv.exit_unified();
             // The ended generation's sweeps are done; the next generation
             // re-examines every still-registered constraint exactly as the
             // pre-cursor rescan did.
-            self.constraint_sweep_cursor = 0;
+            self.atoms.constraint_sweep_cursor = 0;
         }
     }
 
@@ -1080,7 +1087,7 @@ impl Solver {
     #[cfg(debug_assertions)]
     pub(super) fn debug_verify_unified_circuits(&self, manager: &TermManager) {
         use super::theory_bv_encode::debug_verify_bv_circuits;
-        if !self.bv_unified {
+        if !self.bv_route.bv_unified {
             return;
         }
         // Stand-down gate: destructive preprocessing (ELS substitution, BVE)

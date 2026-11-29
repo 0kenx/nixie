@@ -1097,7 +1097,7 @@ impl Solver {
     /// such blocks stays `Unknown` (upstream #40's rule, now scoped to
     /// exactly the unsound half).
     pub(super) fn model_refutation_kind(&self, manager: &TermManager) -> ModelRefutation {
-        let Some(model) = self.model.as_ref() else {
+        let Some(model) = self.outcome.model.as_ref() else {
             return ModelRefutation::No;
         };
         // One memo for the whole pass (the model is fixed within it):
@@ -1105,7 +1105,7 @@ impl Solver {
         // re-evaluated the shared prefixes once per assertion (the hdp
         // class spent 25 % of a run in exactly that).
         let mut pass_memo: FxHashMap<(TermId, u32), EvalOutcome> = FxHashMap::default();
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             // An assertion that is (or unfolds at its top level to) a
             // conjunction is checked conjunct by conjunct, and a conjunct
             // that is an `Eq`/`Not(Eq)` ATOM is decided by the SAT core's
@@ -1185,7 +1185,7 @@ impl Solver {
     /// [`CertStatus::Undecided`] (a conjunct the evaluator cannot decide –
     /// the honest decline, never blocked).
     pub(super) fn model_certificate_status(&self, manager: &TermManager) -> CertStatus {
-        let Some(model) = self.model.as_ref() else {
+        let Some(model) = self.outcome.model.as_ref() else {
             return CertStatus::Undecided;
         };
         // CERTIFICATE mode: an exact `=` collision verifies (see
@@ -1194,10 +1194,10 @@ impl Solver {
         // ([`Solver::certify_delta0`] – the dive leaf's trick, item 90,
         // applied to the certificate's reads).  Both restored before
         // returning: evaluation-local by contract.
-        let saved = self.eq_collision_verifies.get();
-        let saved_d0 = self.certify_delta0.borrow().clone();
-        self.eq_collision_verifies.set(true);
-        *self.certify_delta0.borrow_mut() = self.arith.delta_instantiation_exact();
+        let saved = self.certify.eq_collision_verifies.get();
+        let saved_d0 = self.certify.certify_delta0.borrow().clone();
+        self.certify.eq_collision_verifies.set(true);
+        *self.certify.certify_delta0.borrow_mut() = self.arith.delta_instantiation_exact();
         // Value-only derivation, sharing the refutation gate's `And`-spine
         // flattening but *never* the SAT core's committed polarity: that
         // shortcut trusts the core's atom decisions, and a certificate
@@ -1212,19 +1212,19 @@ impl Solver {
         // provenance leak into (or be hidden from) another's shared
         // subterm – see the 2026-11-19 study addendum.  Each conjunct
         // evaluates with its own per-walk memo.
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             conjuncts.clear();
             match manager.get(assertion).map(|t| &t.kind) {
                 Some(TermKind::And(args)) => conjuncts.extend_from_slice(args),
                 _ => conjuncts.push(assertion),
             }
             for &conj in &conjuncts {
-                self.certify_live_read.set(false);
+                self.certify.certify_live_read.set(false);
                 match self.eval_in_model_outcome(conj, model, manager, 0) {
                     EvalOutcome::Value(EvalVal::Bool(true)) => {}
                     other => {
-                        self.eq_collision_verifies.set(saved);
-                        *self.certify_delta0.borrow_mut() = saved_d0;
+                        self.certify.eq_collision_verifies.set(saved);
+                        *self.certify.certify_delta0.borrow_mut() = saved_d0;
                         return match other {
                             EvalOutcome::Value(EvalVal::Bool(false)) => CertStatus::Refuted,
                             _ => CertStatus::Undecided,
@@ -1233,8 +1233,8 @@ impl Solver {
                 }
             }
         }
-        self.eq_collision_verifies.set(saved);
-        *self.certify_delta0.borrow_mut() = saved_d0;
+        self.certify.eq_collision_verifies.set(saved);
+        *self.certify.certify_delta0.borrow_mut() = saved_d0;
         CertStatus::Pass
     }
 
@@ -1337,7 +1337,7 @@ impl Solver {
     /// case 78).
     pub(super) fn repair_congruence_gap(&mut self, manager: &mut TermManager) -> bool {
         const MAX_GAP_REPAIR_ROUNDS: u32 = 4;
-        if self.congruence_gap_repair_rounds >= MAX_GAP_REPAIR_ROUNDS {
+        if self.certify.congruence_gap_repair_rounds >= MAX_GAP_REPAIR_ROUNDS {
             return false;
         }
         let splits = self.congruence_gap_splits(manager);
@@ -1347,7 +1347,7 @@ impl Solver {
         let mut added = false;
         for (a, b) in splits {
             let pair = if a < b { (a, b) } else { (b, a) };
-            if !self.care_split_pairs.insert(pair) {
+            if !self.distinct.care_split_pairs.insert(pair) {
                 continue;
             }
             let eq_term = manager.mk_eq(pair.0, pair.1);
@@ -1362,14 +1362,16 @@ impl Solver {
             // and the collision half blocks every candidate until its
             // budget dies – the exact starvation that failed the audit.
             self.emit_collision_trichotomy(pair.0, pair.1, manager);
-            self.trail.push(super::trail::TrailOp::CareSplitAdded {
-                a: pair.0,
-                b: pair.1,
-            });
+            self.scopes
+                .trail
+                .push(super::trail::TrailOp::CareSplitAdded {
+                    a: pair.0,
+                    b: pair.1,
+                });
             added = true;
         }
         if added {
-            self.congruence_gap_repair_rounds += 1;
+            self.certify.congruence_gap_repair_rounds += 1;
         }
         added
     }
@@ -1419,14 +1421,13 @@ impl Solver {
                     continue;
                 }
             };
-            let committed =
-                self.term_to_var
-                    .get(&eq_atom)
-                    .and_then(|&var| match self.sat.model_value(var) {
-                        nixie_sat::LBool::True => Some(true),
-                        nixie_sat::LBool::False => Some(false),
-                        _ => None,
-                    });
+            let committed = self.atoms.term_to_var.get(&eq_atom).and_then(|&var| {
+                match self.sat.model_value(var) {
+                    nixie_sat::LBool::True => Some(true),
+                    nixie_sat::LBool::False => Some(false),
+                    _ => None,
+                }
+            });
             match committed {
                 // Contradicts the asserted sense: the trail itself refutes.
                 Some(p) if p == negated => return EvalOutcome::boolean(false),
@@ -1511,12 +1512,12 @@ impl Solver {
         // are the tracked next items (array value-graph re-derivation;
         // functional store equality).  Every array-free collision shape is
         // repaired and gated.
-        if self.has_array_ops || !self.config.enable_collision_gate {
+        if self.arrays.has_array_ops || !self.config.enable_collision_gate {
             return None;
         }
 
-        let model = self.model.as_ref()?;
-        for (&var, constraint) in &self.var_to_constraint {
+        let model = self.outcome.model.as_ref()?;
+        for (&var, constraint) in &self.atoms.var_to_constraint {
             let Constraint::Eq(lhs, rhs) = *constraint else {
                 continue;
             };
@@ -1563,7 +1564,7 @@ impl Solver {
                         && !matches!(&n.kind, TermKind::Select(..) | TermKind::DtSelector { .. })
                         && (!matches!(&n.kind, TermKind::Var(v)
                             if nixie_core::reserved::is_reserved_tag(manager.resolve_str(*v), "dtsize"))
-                            || self.dt_derived_size_vars.contains(&t))
+                            || self.dt.dt_derived_size_vars.contains(&t))
                 })
             };
             if !side_ok(lhs) || !side_ok(rhs) {
@@ -1640,9 +1641,12 @@ impl Solver {
         manager: &TermManager,
         depth: u32,
     ) -> EvalOutcome {
-        Self::eval_with_reader(term, depth, &self.certify_live_read, |term, depth| {
-            self.open_in_model(term, model, manager, depth)
-        })
+        Self::eval_with_reader(
+            term,
+            depth,
+            &self.certify.certify_live_read,
+            |term, depth| self.open_in_model(term, model, manager, depth),
+        )
     }
 
     /// The pass-threaded form of [`Self::eval_in_model_outcome`]: one memo
@@ -1664,7 +1668,7 @@ impl Solver {
             depth,
             |term, depth| self.open_in_model(term, model, manager, depth),
             memo,
-            &self.certify_live_read,
+            &self.certify.certify_live_read,
         )
     }
 
@@ -1777,9 +1781,9 @@ impl Solver {
         // trick; `value()` drops the delta and the comparison
         // softens).  The snapshot (concrete) and the honest
         // delta read both flow through `delta_value_term`.
-        if self.eq_collision_verifies.get()
+        if self.certify.eq_collision_verifies.get()
             && sort == manager.sorts.real_sort
-            && let Some(d0) = self.certify_delta0.borrow().clone()
+            && let Some(d0) = self.certify.certify_delta0.borrow().clone()
         {
             let out = self
                 .arith
@@ -1910,7 +1914,7 @@ impl Solver {
                     // `(* 1.0 55340232221128654948)` included): evaluate it
                     // exactly through this same evaluator; fall through to
                     // the honest tableau reads when it does not decide.
-                    if self.eq_collision_verifies.get()
+                    if self.certify.eq_collision_verifies.get()
                         && let Some(value_term) = model.get(term)
                     {
                         let parsed = parse_value_term(value_term, manager);
@@ -1929,7 +1933,7 @@ impl Solver {
                     }
                     let (outcome, live) = self.numeric_fallback(term, sort, manager);
                     if live {
-                        self.certify_live_read.set(true);
+                        self.certify.certify_live_read.set(true);
                     }
                     outcome
                 } else {
@@ -1973,7 +1977,7 @@ impl Solver {
                 },
                 depth,
             )),
-            TermKind::Eq(a, b) if self.eq_collision_verifies.get() => {
+            TermKind::Eq(a, b) if self.certify.eq_collision_verifies.get() => {
                 Opened::Frame(Frame::binary(*a, *b, EagerKind::EqCertify, depth))
             }
             TermKind::Eq(a, b) => {
@@ -2168,7 +2172,7 @@ impl Solver {
             TermKind::Lt(a, b) => Opened::Frame(Frame::binary(
                 *a,
                 *b,
-                if self.eq_collision_verifies.get() {
+                if self.certify.eq_collision_verifies.get() {
                     EagerKind::CmpStrictCertify { less: true }
                 } else {
                     EagerKind::CmpStrict { less: true }
@@ -2178,7 +2182,7 @@ impl Solver {
             TermKind::Gt(a, b) => Opened::Frame(Frame::binary(
                 *a,
                 *b,
-                if self.eq_collision_verifies.get() {
+                if self.certify.eq_collision_verifies.get() {
                     EagerKind::CmpStrictCertify { less: false }
                 } else {
                     EagerKind::CmpStrict { less: false }

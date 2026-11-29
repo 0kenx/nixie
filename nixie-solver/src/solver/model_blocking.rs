@@ -99,7 +99,7 @@ impl Solver {
     /// `has_false_assertion` fast path and the nonlinear dispatch do not,
     /// because none of them reads the SAT clause database.
     pub(super) fn blocking_clauses_present(&self) -> bool {
-        self.model_blocking_active > 0
+        self.outcome.model_blocking_active > 0
     }
 
     /// The clause that excludes the assignment currently on the SAT trail:
@@ -116,8 +116,8 @@ impl Solver {
     /// be tested literal by literal, independently of the budget and of the
     /// SAT database it would otherwise be written into.
     pub(super) fn refuted_model_projection(&self) -> Vec<Lit> {
-        let mut lits: Vec<Lit> = Vec::with_capacity(self.var_to_term.len());
-        for idx in 0..self.var_to_term.len() {
+        let mut lits: Vec<Lit> = Vec::with_capacity(self.atoms.var_to_term.len());
+        for idx in 0..self.atoms.var_to_term.len() {
             // `var_to_term` is indexed by SAT variable index, which
             // `nixie_sat::Var` stores as a `u32`; a length past `u32::MAX` is
             // unreachable, and skipping is the sound response either way (a
@@ -158,7 +158,7 @@ impl Solver {
         if !self.config.enable_model_blocking {
             return false;
         }
-        if self.model_blocking_active >= self.config.max_model_blocking_rounds {
+        if self.outcome.model_blocking_active >= self.config.max_model_blocking_rounds {
             return false;
         }
 
@@ -169,7 +169,7 @@ impl Solver {
             return false;
         }
 
-        self.model_blocking_active += 1;
+        self.outcome.model_blocking_active += 1;
         self.statistics.model_blocking_clauses += 1;
         // The return value is intentionally ignored: see the doc comment.
         let _ = self.sat.add_clause(lits);

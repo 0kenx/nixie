@@ -202,18 +202,21 @@ impl Solver {
         use super::types::Constraint;
 
         const MAX_BIG_CONST_DISTINCT: usize = 256;
-        let n = self.arith_big_const_terms.len();
-        if n <= self.arith_big_const_pair_watermark || n > MAX_BIG_CONST_DISTINCT {
+        let n = self.arith_enc.arith_big_const_terms.len();
+        if n <= self.arith_enc.arith_big_const_pair_watermark || n > MAX_BIG_CONST_DISTINCT {
             return;
         }
         // Only pairs involving a constant collected since the last pass;
         // oldest first for determinism.
-        let wm = self.arith_big_const_pair_watermark;
+        let wm = self.arith_enc.arith_big_const_pair_watermark;
         let mut pairs: Vec<(TermId, TermId)> = Vec::new();
         for i in wm..n {
             for j in 0..n {
                 if i != j {
-                    pairs.push((self.arith_big_const_terms[i], self.arith_big_const_terms[j]));
+                    pairs.push((
+                        self.arith_enc.arith_big_const_terms[i],
+                        self.arith_enc.arith_big_const_terms[j],
+                    ));
                 }
             }
         }
@@ -238,9 +241,11 @@ impl Solver {
                 core::cmp::Ordering::Greater => Constraint::Gt(a, b),
                 core::cmp::Ordering::Equal => continue,
             };
-            let name =
-                nixie_core::reserved::reserved_name("bigord", &self.next_skolem_id.to_string());
-            self.next_skolem_id = self.next_skolem_id.wrapping_add(1);
+            let name = nixie_core::reserved::reserved_name(
+                "bigord",
+                &self.quant.next_skolem_id.to_string(),
+            );
+            self.quant.next_skolem_id = self.quant.next_skolem_id.wrapping_add(1);
             let atom = manager.mk_apply(&name, [a, b], manager.sorts.bool_sort);
             let var = self.get_or_create_var(atom);
             // The parsed row is what the theory check turns into a tableau
@@ -267,28 +272,30 @@ impl Solver {
             for &col in &[a, b] {
                 if let Some(node) = manager.get(col)
                     && (node.sort == manager.sorts.int_sort || node.sort == manager.sorts.real_sort)
-                    && !self.arith_terms.contains(&col)
+                    && !self.arith_enc.arith_terms.contains(&col)
                 {
-                    self.arith_terms.insert(col);
-                    self.trail.push(TrailOp::ArithTermAdded { term: col });
+                    self.arith_enc.arith_terms.insert(col);
+                    self.scopes
+                        .trail
+                        .push(TrailOp::ArithTermAdded { term: col });
                     self.arith.intern(col);
                 }
             }
             self.record_constraint(var, constraint);
-            self.var_to_parsed_arith.insert(var, parsed);
+            self.atoms.var_to_parsed_arith.insert(var, parsed);
             let _ = self.sat.add_clause([nixie_sat::Lit::pos(var)]);
         }
-        self.arith_big_const_pair_watermark = n;
+        self.arith_enc.arith_big_const_pair_watermark = n;
     }
 
     pub(super) fn instantiate_arith_axioms(&mut self, manager: &mut TermManager) {
-        if self.arith_terms.is_empty() {
+        if self.arith_enc.arith_terms.is_empty() {
             return;
         }
 
         // Deterministic order: `arith_terms` is a hash set, and the order in
         // which lemmas enter the SAT core perturbs the search.
-        let mut candidates: Vec<TermId> = self.arith_terms.iter().copied().collect();
+        let mut candidates: Vec<TermId> = self.arith_enc.arith_terms.iter().copied().collect();
         candidates.sort_unstable();
 
         // Euclidean semantics rest on the quotient being an *integer*; in real
@@ -306,7 +313,7 @@ impl Solver {
             let Some(def) = classify(term, manager) else {
                 continue;
             };
-            let already_defined = self.arith_defined_terms.contains(&term);
+            let already_defined = self.arith_enc.arith_defined_terms.contains(&term);
 
             match def {
                 ArithDef::Euclidean {
@@ -317,7 +324,7 @@ impl Solver {
                     if already_defined || !integer_mode {
                         continue;
                     }
-                    if self.arith_defined_terms.len() >= MAX_ARITH_DEFINED_TERMS {
+                    if self.arith_enc.arith_defined_terms.len() >= MAX_ARITH_DEFINED_TERMS {
                         break;
                     }
                     self.assert_euclidean_axioms(dividend, divisor_term, divisor, manager);
@@ -342,7 +349,7 @@ impl Solver {
                         fresh,
                     });
                     if fresh {
-                        if self.arith_defined_terms.len() >= MAX_ARITH_DEFINED_TERMS {
+                        if self.arith_enc.arith_defined_terms.len() >= MAX_ARITH_DEFINED_TERMS {
                             break;
                         }
                         self.mark_arith_defined(term);
@@ -356,7 +363,7 @@ impl Solver {
                     if already_defined {
                         continue;
                     }
-                    if self.arith_defined_terms.len() >= MAX_ARITH_DEFINED_TERMS {
+                    if self.arith_enc.arith_defined_terms.len() >= MAX_ARITH_DEFINED_TERMS {
                         break;
                     }
                     self.assert_ite_axioms(term, cond, then_br, else_br, manager);
@@ -492,8 +499,10 @@ impl Solver {
     /// Record that `term` now carries its defining axioms, journalling the mark
     /// so a `pop` drops it alongside the lemma clauses it stands for.
     fn mark_arith_defined(&mut self, term: TermId) {
-        if self.arith_defined_terms.insert(term) {
-            self.trail.push(TrailOp::ArithDefinedTermAdded { term });
+        if self.arith_enc.arith_defined_terms.insert(term) {
+            self.scopes
+                .trail
+                .push(TrailOp::ArithDefinedTermAdded { term });
         }
     }
 }

@@ -32,7 +32,7 @@ impl Solver {
                 continue;
             }
             let Some(node) = manager.get(term) else {
-                self.encode_depth_exceeded = true;
+                self.asserted.encode_depth_exceeded = true;
                 continue;
             };
             // Bound terms are instantiated before they acquire ground circuits.
@@ -71,11 +71,11 @@ impl Solver {
                     // encoding omits. Generated model-only applications and
                     // internal distinct witnesses did not pass this interface.
                     if numeric_args.into_iter().any(|arg| {
-                        !self.interface_const_pins.contains_key(&arg)
+                        !self.arith_enc.interface_const_pins.contains_key(&arg)
                             && self.interface_constant_value(arg, manager).is_some()
-                    }) && self.unpinned_uf_apps.insert(term)
+                    }) && self.certify.unpinned_uf_apps.insert(term)
                     {
-                        self.trail.push(TrailOp::UnpinnedUfAppAdded { term });
+                        self.scopes.trail.push(TrailOp::UnpinnedUfAppAdded { term });
                     }
                 } else {
                     numeric.extend(numeric_args);
@@ -92,8 +92,8 @@ impl Solver {
         arguments.sort_unstable();
         // A Boolean in a term position is used at both polarities, even if
         // its enclosing formula was analysed under just one polarity.
-        let polarity_aware = self.polarity_aware;
-        self.polarity_aware = false;
+        let polarity_aware = self.atoms.polarity_aware;
+        self.atoms.polarity_aware = false;
         for arg in arguments {
             self.encode_depth(arg, manager, 0);
         }
@@ -103,10 +103,10 @@ impl Solver {
         // Use the original term as its EUF name, avoiding duplicate array roots.
         array_ites.sort_unstable();
         for (term, cond, then_term, else_term) in array_ites {
-            if !self.array_ite_definitions.insert(term) {
+            if !self.arrays.array_ite_definitions.insert(term) {
                 continue;
             }
-            self.trail.push(TrailOp::ArrayIteDefined { term });
+            self.scopes.trail.push(TrailOp::ArrayIteDefined { term });
             let cond_lit = self.encode_depth(cond, manager, 0);
             let then_eq = manager.mk_eq(term, then_term);
             let else_eq = manager.mk_eq(term, else_term);
@@ -119,7 +119,7 @@ impl Solver {
             self.sat.add_clause([cond_lit.negate(), then_lit]);
             self.sat.add_clause([cond_lit, else_lit]);
         }
-        self.polarity_aware = polarity_aware;
+        self.atoms.polarity_aware = polarity_aware;
     }
 
     /// Depth-tracked recursive Tseitin encoder: memo check, depth guard, then
@@ -240,7 +240,7 @@ impl Solver {
                     &nixie_core::reserved::reserved_name("ite", &st.0.to_string()),
                     t.sort,
                 );
-                self.ite_result_terms.insert(v);
+                self.ite.ite_result_terms.insert(v);
                 map.insert(st, v);
             }
         }
@@ -265,7 +265,7 @@ impl Solver {
             // variable's two-phase image exactly.  Idempotent: the fresh
             // variable is keyed by the hash-consed `ite` term, so a
             // re-assertion of the same `ite` re-inserts the same entry.
-            self.ite_defs.insert(*v, (c_sub, t_sub, e_sub));
+            self.ite.ite_defs.insert(*v, (c_sub, t_sub, e_sub));
             let eq_v_t = manager.mk_eq(*v, t_sub);
             let eq_v_e = manager.mk_eq(*v, e_sub);
             let not_c = manager.mk_not(c_sub);
@@ -292,7 +292,7 @@ impl Solver {
         // firewire, `unit_eq_rep` balloons to tens of thousands of ordinary
         // `(= var var)` constraint equalities, and rebinding them per-mux turns a
         // 1.5s solve into 23s).  Skip unless this formula actually has tables.
-        if !self.table_index_terms.is_empty() {
+        if !self.ite.table_index_terms.is_empty() {
             self.rebind_aliases_through_map(manager, &map);
             self.rebind_table_indices_through_map(manager, &map);
         }
@@ -402,21 +402,22 @@ impl Solver {
         // The polarity the And/Or arms would emit clauses under right now.
         // This must be the same lookup those arms perform; the map is not
         // mutated while an encode is in flight, so the two reads agree.
-        let needed = if self.polarity_aware {
-            self.polarities
+        let needed = if self.atoms.polarity_aware {
+            self.atoms
+                .polarities
                 .get(&term)
                 .copied()
                 .unwrap_or(Polarity::Both)
         } else {
             Polarity::Both
         };
-        if let Some(&(lit, cached)) = self.encoded_terms.get(&term) {
+        if let Some(&(lit, cached)) = self.atoms.encoded_terms.get(&term) {
             if cached == Polarity::Both || cached == needed {
                 return lit;
             }
         }
         if depth > super::super::encode_depth_limit() {
-            self.encode_depth_exceeded = true;
+            self.asserted.encode_depth_exceeded = true;
             let var = self.get_or_create_var(term);
             return Lit::pos(var);
         }
@@ -424,7 +425,7 @@ impl Solver {
         // The And/Or arms have already inserted their entry with the polarity
         // they actually used; every other arm's clause set is
         // polarity-independent, so `Both` is the correct coverage for it.
-        if !self.encoded_terms.contains_key(&term) {
+        if !self.atoms.encoded_terms.contains_key(&term) {
             self.memoize_encoding(term, lit, Polarity::Both);
         }
         lit
@@ -473,7 +474,7 @@ impl Solver {
                     _ => None,
                 })
         };
-        let mut stack: Vec<TermId> = self.certificate_assertions.clone();
+        let mut stack: Vec<TermId> = self.asserted.certificate_assertions.clone();
         stack.push(term);
         let mut seen = FxHashSet::default();
         while let Some(t) = stack.pop() {
@@ -510,7 +511,7 @@ impl Solver {
 
         match &t.kind {
             TermKind::Sequence(_, _) => {
-                self.set_terms_unconstrained = true;
+                self.sets.set_terms_unconstrained = true;
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
             }
@@ -540,7 +541,7 @@ impl Solver {
             | TermKind::SetRelProduct(_, _)
             | TermKind::SetRelTranspose(_)
             | TermKind::SetRelIden(_) => {
-                self.set_terms_unconstrained = true;
+                self.sets.set_terms_unconstrained = true;
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
             }
@@ -558,7 +559,7 @@ impl Solver {
             | TermKind::BagCount(_, _)
             | TermKind::BagCard(_)
             | TermKind::BagSetof(_) => {
-                self.set_terms_unconstrained = true;
+                self.sets.set_terms_unconstrained = true;
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
             }
@@ -568,7 +569,7 @@ impl Solver {
             // same way the bag compounds' arm does. `bag.map`/`bag.filter`
             // are bag compounds of the same kind as the arm above.
             TermKind::BagChoose(_) | TermKind::BagMap { .. } | TermKind::BagFilter { .. } => {
-                self.set_terms_unconstrained = true;
+                self.sets.set_terms_unconstrained = true;
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
             }
@@ -610,9 +611,9 @@ impl Solver {
 
                 if is_int || is_real {
                     // Track arithmetic terms
-                    if !self.arith_terms.contains(&term) {
-                        self.arith_terms.insert(term);
-                        self.trail.push(TrailOp::ArithTermAdded { term });
+                    if !self.arith_enc.arith_terms.contains(&term) {
+                        self.arith_enc.arith_terms.insert(term);
+                        self.scopes.trail.push(TrailOp::ArithTermAdded { term });
                         // Register with arithmetic solver; Int-sorted terms
                         // are integer variables (per-sort integrality).
                         if is_int {
@@ -623,16 +624,16 @@ impl Solver {
                     }
                 } else if let Some(sort) = manager.sorts.get(t.sort)
                     && sort.is_bitvec()
-                    && !self.bv_terms.contains(&term)
+                    && !self.bv_route.bv_terms.contains(&term)
                 {
                     if matches!(
                         sort.kind,
                         nixie_core::SortKind::Set(_) | nixie_core::SortKind::Bag(_)
                     ) {
-                        self.has_set_or_bag_terms = true;
+                        self.sets.has_set_or_bag_terms = true;
                     }
-                    self.bv_terms.insert(term);
-                    self.trail.push(TrailOp::BvTermAdded { term });
+                    self.bv_route.bv_terms.insert(term);
+                    self.scopes.trail.push(TrailOp::BvTermAdded { term });
                     // Register with BV solver if not already registered
                     if let Some(width) = sort.bitvec_width() {
                         self.bv_new_free_vector(term, width);
@@ -668,8 +669,9 @@ impl Solver {
                 }
 
                 // Get polarity for optimization
-                let polarity = if self.polarity_aware {
-                    self.polarities
+                let polarity = if self.atoms.polarity_aware {
+                    self.atoms
+                        .polarities
                         .get(&term)
                         .copied()
                         .unwrap_or(Polarity::Both)
@@ -711,8 +713,9 @@ impl Solver {
                 }
 
                 // Get polarity for optimization
-                let polarity = if self.polarity_aware {
-                    self.polarities
+                let polarity = if self.atoms.polarity_aware {
+                    self.atoms
+                        .polarities
                         .get(&term)
                         .copied()
                         .unwrap_or(Polarity::Both)
@@ -824,7 +827,7 @@ impl Solver {
                 });
                 let lhs_is_array = array_domain_sort.is_some();
                 if lhs_is_array {
-                    self.has_array_ops = true;
+                    self.arrays.has_array_ops = true;
                     if let Some(domain) = array_domain_sort {
                         let (lo, hi) = if lhs.raw() <= rhs.raw() {
                             (lhs.raw(), rhs.raw())
@@ -840,7 +843,9 @@ impl Solver {
                         );
                         let sa = manager.mk_select(*lhs, k);
                         let sb = manager.mk_select(*rhs, k);
-                        self.array_theory.add_ext_witness(*lhs, *rhs, k, sa, sb);
+                        self.arrays
+                            .array_theory
+                            .add_ext_witness(*lhs, *rhs, k, sa, sb);
                     }
                 }
                 let lhs_term = manager.get(*lhs);
@@ -921,7 +926,7 @@ impl Solver {
                         // structure is present.  This is not an assignment:
                         // asserted equalities and lemma propagation still force
                         // `var` true in the usual way.
-                        if self.has_array_ops {
+                        if self.arrays.has_array_ops {
                             self.sat.set_deterministic_phase(var, false);
                         }
                         // We use Le type as placeholder since equality will be asserted
@@ -937,14 +942,14 @@ impl Solver {
                             // can skip equality atoms without probing
                             // `var_to_constraint` per atom.
                             parsed.eq_placeholder = true;
-                            self.var_to_parsed_arith.insert(var, parsed);
+                            self.atoms.var_to_parsed_arith.insert(var, parsed);
                         }
                         // Lemma-minted atoms only: the assertion spine is
                         // covered by `ensure_numeric_equality_splits` at the
                         // top of `check`, and queueing spine atoms here as
                         // well would only move the identical clauses earlier.
-                        if self.solving && !self.suppress_numeric_eq_trichotomy {
-                            self.pending_numeric_eq_splits.push((*lhs, *rhs));
+                        if self.solving && !self.distinct.suppress_numeric_eq_trichotomy {
+                            self.distinct.pending_numeric_eq_splits.push((*lhs, *rhs));
                         }
                     }
 
@@ -1095,7 +1100,7 @@ impl Solver {
                 if let Some(parsed) =
                     self.parse_arith_comparison(*lhs, *rhs, ArithConstraintType::Lt, term, manager)
                 {
-                    self.var_to_parsed_arith.insert(var, parsed);
+                    self.atoms.var_to_parsed_arith.insert(var, parsed);
                 }
                 // Track theory variables for model extraction
                 self.track_theory_vars(*lhs, manager);
@@ -1110,7 +1115,7 @@ impl Solver {
                 if let Some(parsed) =
                     self.parse_arith_comparison(*lhs, *rhs, ArithConstraintType::Le, term, manager)
                 {
-                    self.var_to_parsed_arith.insert(var, parsed);
+                    self.atoms.var_to_parsed_arith.insert(var, parsed);
                 }
                 // Track theory variables for model extraction
                 self.track_theory_vars(*lhs, manager);
@@ -1125,7 +1130,7 @@ impl Solver {
                 if let Some(parsed) =
                     self.parse_arith_comparison(*lhs, *rhs, ArithConstraintType::Gt, term, manager)
                 {
-                    self.var_to_parsed_arith.insert(var, parsed);
+                    self.atoms.var_to_parsed_arith.insert(var, parsed);
                 }
                 // Track theory variables for model extraction
                 self.track_theory_vars(*lhs, manager);
@@ -1140,7 +1145,7 @@ impl Solver {
                 if let Some(parsed) =
                     self.parse_arith_comparison(*lhs, *rhs, ArithConstraintType::Ge, term, manager)
                 {
-                    self.var_to_parsed_arith.insert(var, parsed);
+                    self.atoms.var_to_parsed_arith.insert(var, parsed);
                 }
                 // Track theory variables for model extraction
                 self.track_theory_vars(*lhs, manager);
@@ -1164,12 +1169,12 @@ impl Solver {
                 // Ring operations: recorded for the unified-blasting routing
                 // gate (`bv_unified::bv_unified_window_open` – ring-dominated
                 // formulas with the arith relaxation active stay lazy).
-                self.has_bv_ring_ops = true;
+                self.bv_route.has_bv_ring_ops = true;
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
             }
             TermKind::BvMul(lhs, _) => {
-                self.has_bv_ring_ops = true;
+                self.bv_route.has_bv_ring_ops = true;
                 // Wide multipliers keep the dispatch under stage-4 routing
                 // (CEGAR preservation; over-approximates the abstraction's
                 // non-constant-operand condition).
@@ -1179,7 +1184,7 @@ impl Solver {
                     .and_then(|s| s.bitvec_width())
                     .is_some_and(|w| w >= 32)
                 {
-                    self.has_bv_wide_mul = true;
+                    self.bv_route.has_bv_wide_mul = true;
                 }
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
@@ -1190,7 +1195,7 @@ impl Solver {
             | TermKind::BvSrem(_, _) => {
                 // Bitvector arithmetic terms (division/remainder)
                 // Mark that we have arithmetic BV ops for conflict checking
-                self.has_bv_arith_ops = true;
+                self.bv_route.has_bv_arith_ops = true;
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
             }
@@ -1202,7 +1207,7 @@ impl Solver {
                 if let Some(parsed) =
                     self.parse_arith_comparison(*lhs, *rhs, ArithConstraintType::Lt, term, manager)
                 {
-                    self.var_to_parsed_arith.insert(var, parsed);
+                    self.atoms.var_to_parsed_arith.insert(var, parsed);
                 }
                 // Track theory variables for model extraction
                 self.track_theory_vars(*lhs, manager);
@@ -1216,7 +1221,7 @@ impl Solver {
                 if let Some(parsed) =
                     self.parse_arith_comparison(*lhs, *rhs, ArithConstraintType::Le, term, manager)
                 {
-                    self.var_to_parsed_arith.insert(var, parsed);
+                    self.atoms.var_to_parsed_arith.insert(var, parsed);
                 }
                 // Track theory variables for model extraction
                 self.track_theory_vars(*lhs, manager);
@@ -1275,7 +1280,7 @@ impl Solver {
             | TermKind::SetCard(_)
             | TermKind::SetComplement(_)
             | TermKind::SetChoose(_) => {
-                self.set_terms_unconstrained = true;
+                self.sets.set_terms_unconstrained = true;
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
             }
@@ -1290,21 +1295,21 @@ impl Solver {
             | TermKind::FfMul(_)
             | TermKind::FfNeg(_)
             | TermKind::FfBitsum(_) => {
-                self.ff_terms_unconstrained = true;
+                self.ff.ff_terms_unconstrained = true;
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)
             }
             TermKind::Select(_, _) | TermKind::Store(_, _, _) => {
                 // Array operations - theory terms
-                self.has_array_ops = true;
+                self.arrays.has_array_ops = true;
                 // Stage 1 array-theory bookkeeping (agent/memory/handoffs/2026-09-array-theory-plan.md):
                 // record the read/write structure so the incremental theory
                 // (stages 2–5) can react to it during search.  Pure
                 // bookkeeping; no behaviour change.
                 match &manager.get(term).map(|d| d.kind.clone()) {
                     Some(TermKind::Select(array, index)) => {
-                        self.array_select_terms.push((term, *array, *index));
-                        self.array_theory.add_select(*array, term);
+                        self.arrays.array_select_terms.push((term, *array, *index));
+                        self.arrays.array_theory.add_select(*array, term);
                         // Pre-create the read-over-write-DIFFERENT target
                         // `select(base, index)` for a select that reads a store
                         // directly, so the theory-side propagation can fire
@@ -1332,12 +1337,12 @@ impl Solver {
                                     let (base, store_idx, store_val) =
                                         (*base, *store_idx, *store_val);
                                     let base_read = manager.mk_select(base, read_idx);
-                                    self.array_theory.add_row_target(
+                                    self.arrays.array_theory.add_row_target(
                                         cur_select, store_idx, read_idx, store_val, base_read,
                                     );
                                     // Index `base_read` so the propagation
                                     // pass visits it and fires its own RoW too.
-                                    self.array_theory.add_select(base, base_read);
+                                    self.arrays.array_theory.add_select(base, base_read);
                                     cur_array = base;
                                     cur_select = base_read;
                                 }
@@ -1345,8 +1350,10 @@ impl Solver {
                         }
                     }
                     Some(TermKind::Store(base, index, value)) => {
-                        self.array_store_terms.push((term, *base, *index, *value));
-                        self.array_theory.add_store(*base, term);
+                        self.arrays
+                            .array_store_terms
+                            .push((term, *base, *index, *value));
+                        self.arrays.array_theory.add_store(*base, term);
                     }
                     _ => {}
                 }
@@ -1375,7 +1382,7 @@ impl Solver {
             // polarity boundary refuted satisfiable formulas such as
             // `(not (forall ((x Int)) (P x))) ∧ (not (P 5))`.
             TermKind::Forall { .. } | TermKind::Exists { .. } => {
-                self.has_quantifiers = true;
+                self.quant.has_quantifiers = true;
                 // Create a boolean variable for the quantifier
                 let var = self.get_or_create_var(term);
                 Lit::pos(var)

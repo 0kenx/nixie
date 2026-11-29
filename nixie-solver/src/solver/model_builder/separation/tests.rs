@@ -79,7 +79,7 @@ fn encoded_ground_roots_pin_fields_not_visible_in_source_assertions() {
     let mut solver = Solver::new();
     for term in [p, q] {
         let accessor = manager.mk_dt_selector("item", term, color);
-        solver.ground_instance_roots.insert(accessor);
+        solver.quant.ground_instance_roots.insert(accessor);
     }
     let mut model = Model::new();
     model.set(p, value);
@@ -122,6 +122,7 @@ fn wide_single_offset_trial(forbid_increment: bool) {
     if forbid_increment {
         let equality = solver.sat.new_var();
         solver
+            .atoms
             .var_to_constraint
             .insert(equality, Constraint::Eq(accessor, forbidden));
         solver.sat.add_clause([Lit::neg(equality)]);

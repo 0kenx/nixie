@@ -26,10 +26,11 @@ impl Solver {
     /// next assertion mentioning it would silently skip registering its
     /// variables.
     fn claim_tracked_compound(&mut self, term_id: TermId) -> bool {
-        if !self.tracked_compound_terms.insert(term_id) {
+        if !self.atoms.tracked_compound_terms.insert(term_id) {
             return false;
         }
-        self.trail
+        self.scopes
+            .trail
             .push(TrailOp::TrackedCompoundAdded { term: term_id });
         true
     }
@@ -81,9 +82,10 @@ impl Solver {
     pub(super) fn track_theory_vars(&mut self, term_id: TermId, manager: &TermManager) {
         // Internal encodings can bypass assert(). Inspect the whole typed DAG,
         // including arguments of applications this tracking walk treats atomically.
-        if !self.ff_terms_unconstrained && super::super::ff_presence::contains(&[term_id], manager)
+        if !self.ff.ff_terms_unconstrained
+            && super::super::ff_presence::contains(&[term_id], manager)
         {
-            self.ff_terms_unconstrained = true;
+            self.ff.ff_terms_unconstrained = true;
         }
         let mut stack: Vec<TermId> = vec![term_id];
 
@@ -98,9 +100,9 @@ impl Solver {
                     let is_int = term.sort == manager.sorts.int_sort;
                     let is_real = term.sort == manager.sorts.real_sort;
                     if is_int || is_real {
-                        if !self.arith_terms.contains(&current) {
-                            self.arith_terms.insert(current);
-                            self.trail.push(TrailOp::ArithTermAdded { term: current });
+                        if !self.arith_enc.arith_terms.contains(&current) {
+                            self.arith_enc.arith_terms.insert(current);
+                            self.scopes.trail.push(TrailOp::ArithTermAdded { term: current });
                             // Int-sorted variables are integer variables
                             // (per-sort integrality; see `register_arith_atom`).
                             if is_int {
@@ -111,10 +113,10 @@ impl Solver {
                         }
                     } else if let Some(sort) = manager.sorts.get(term.sort)
                         && sort.is_bitvec()
-                        && !self.bv_terms.contains(&current)
+                        && !self.bv_route.bv_terms.contains(&current)
                     {
-                        self.bv_terms.insert(current);
-                        self.trail.push(TrailOp::BvTermAdded { term: current });
+                        self.bv_route.bv_terms.insert(current);
+                        self.scopes.trail.push(TrailOp::BvTermAdded { term: current });
                         if let Some(width) = sort.bitvec_width() {
                             self.bv_new_free_vector(current, width);
                         }
@@ -170,7 +172,7 @@ impl Solver {
                     ) {
                         // Ring operation seen: input to the unified-blasting
                         // routing gate (`bv_unified::bv_unified_window_open`).
-                        self.has_bv_ring_ops = true;
+                        self.bv_route.has_bv_ring_ops = true;
                     }
                     stack.push(*rhs);
                     stack.push(*lhs);
@@ -191,7 +193,7 @@ impl Solver {
                     if !self.claim_tracked_compound(current) {
                         continue;
                     }
-                    self.has_bv_arith_ops = true;
+                    self.bv_route.has_bv_arith_ops = true;
                     stack.push(*rhs);
                     stack.push(*lhs);
                 }
@@ -270,9 +272,9 @@ impl Solver {
                 TermKind::Apply { .. } => {
                     let is_int = term.sort == manager.sorts.int_sort;
                     let is_real = term.sort == manager.sorts.real_sort;
-                    if (is_int || is_real) && !self.arith_terms.contains(&current) {
-                        self.arith_terms.insert(current);
-                        self.trail.push(TrailOp::ArithTermAdded { term: current });
+                    if (is_int || is_real) && !self.arith_enc.arith_terms.contains(&current) {
+                        self.arith_enc.arith_terms.insert(current);
+                        self.scopes.trail.push(TrailOp::ArithTermAdded { term: current });
                         if is_int {
                             self.arith.intern_integer(current);
                         } else {
@@ -339,10 +341,10 @@ impl Solver {
                 // which never reaches the Tseitin FF arm) means no CDCL(T)
                 // engine owns it, so the sat gate must degrade.
                 TermKind::FfConst { .. } => {
-                    self.ff_terms_unconstrained = true;
+                    self.ff.ff_terms_unconstrained = true;
                 }
                 TermKind::FfAdd(args) | TermKind::FfMul(args) | TermKind::FfBitsum(args) => {
-                    self.ff_terms_unconstrained = true;
+                    self.ff.ff_terms_unconstrained = true;
                     // A shared squaring DAG has exponentially many paths but
                     // only linearly many nodes. Use the same scope-journalled
                     // memo as the other compound operations; set the honesty
@@ -355,19 +357,19 @@ impl Solver {
                     }
                 }
                 TermKind::FfNeg(a) => {
-                    self.ff_terms_unconstrained = true;
+                    self.ff.ff_terms_unconstrained = true;
                     if !self.claim_tracked_compound(current) {
                         continue;
                     }
                     stack.push(*a);
                 }
                 TermKind::Select(_, _) => {
-                    self.has_array_ops = true;
+                    self.arrays.has_array_ops = true;
                     let is_int = term.sort == manager.sorts.int_sort;
                     let is_real = term.sort == manager.sorts.real_sort;
-                    if (is_int || is_real) && !self.arith_terms.contains(&current) {
-                        self.arith_terms.insert(current);
-                        self.trail.push(TrailOp::ArithTermAdded { term: current });
+                    if (is_int || is_real) && !self.arith_enc.arith_terms.contains(&current) {
+                        self.arith_enc.arith_terms.insert(current);
+                        self.scopes.trail.push(TrailOp::ArithTermAdded { term: current });
                         if is_int {
                             self.arith.intern_integer(current);
                         } else {

@@ -171,31 +171,31 @@ impl Solver {
     ///   verdict about the old stack in exactly the way `model` is, so it is
     ///   cleared through exactly the same hook.
     pub(super) fn invalidate_results(&mut self) {
-        self.certified_array_model = None;
-        self.replaced_candidate = None;
-        self.candidate_certified_as_printed = false;
+        self.arrays.certified_array_model = None;
+        self.arrays.replaced_candidate = None;
+        self.arrays.candidate_certified_as_printed = false;
         self.model_euf_snapshot = None;
         self.mbqi.publication_candidate = None;
-        self.completion_work = Arc::default();
+        self.arrays.completion_work = Arc::default();
         #[cfg(feature = "std")]
         {
             self.user_state.cp_proof = None;
         }
-        self.certification_failure = None;
-        self.model = None;
-        self.unsat_core = None;
+        self.outcome.certification_failure = None;
+        self.outcome.model = None;
+        self.outcome.unsat_core = None;
         // The FF UNSAT certificate is a property of the refuted stack,
         // not of the current one (§8): it travels with the verdict.
-        self.ff_certificate = None;
-        self.last_check = None;
+        self.ff.ff_certificate = None;
+        self.outcome.last_check = None;
         // A delta-sat flag belongs to the check that produced it.
-        self.trans_delta_sat = false;
+        self.outcome.trans_delta_sat = false;
         // The algebraic side-channel belongs to the check that populated it:
         // it travels with the model, not the stack.
-        self.nl_algebraic_values.clear();
+        self.outcome.nl_algebraic_values.clear();
         // Drop the cached feature snapshot: the assertion stack moved, so the
         // features (and the knob decisions derived from them) are stale.
-        self.last_features = None;
+        self.asserted.last_features = None;
         if let Some(proof) = self.proof.as_mut() {
             *proof = Proof::new();
         }
@@ -204,27 +204,27 @@ impl Solver {
     /// Structural summary of the current goal – see [`GoalFingerprint`].
     pub(super) fn goal_fingerprint(&self) -> GoalFingerprint {
         GoalFingerprint {
-            num_assertions: self.assertions.len(),
-            num_named_assertions: self.named_assertions.len(),
-            num_scopes: self.context_stack.len(),
-            trail_len: self.trail.len(),
+            num_assertions: self.asserted.assertions.len(),
+            num_named_assertions: self.asserted.named_assertions.len(),
+            num_scopes: self.scopes.context_stack.len(),
+            trail_len: self.scopes.trail.len(),
             num_sat_vars: self.sat.num_vars(),
             num_original_clauses: self.sat.num_original_clauses(),
             num_mbqi_quantifiers: self.mbqi.num_quantifiers(),
             num_ematch_quantifiers: self.ematch_engine.num_quantifiers(),
             num_mbqi_candidates: self.mbqi.num_candidates(),
-            has_false_assertion: self.has_false_assertion,
-            unowned_quantifier_seen: self.unowned_quantifier_seen,
-            settings_epoch: self.settings_epoch,
+            has_false_assertion: self.asserted.has_false_assertion,
+            unowned_quantifier_seen: self.quant.unowned_quantifier_seen,
+            settings_epoch: self.outcome.settings_epoch,
             config: self.config.clone(),
-            produce_unsat_cores: self.produce_unsat_cores,
-            theory_aware_branching: self.theory_aware_branching,
+            produce_unsat_cores: self.outcome.produce_unsat_cores,
+            theory_aware_branching: self.atoms.theory_aware_branching,
         }
     }
 
     /// The verdict of the previous `check`, if this query is the same one.
     pub(super) fn cached_verdict(&self, fingerprint: &GoalFingerprint) -> Option<SolverResult> {
-        match &self.last_check {
+        match &self.outcome.last_check {
             Some((cached, result)) if cached == fingerprint => Some(*result),
             _ => None,
         }
@@ -240,10 +240,10 @@ impl Solver {
     /// answered from the cache precisely because re-running is not idempotent.
     #[cfg(test)]
     pub(crate) fn forget_cached_verdict(&mut self) {
-        self.last_check = None;
+        self.outcome.last_check = None;
         // The algebraic side-channel belongs to the check that populated it:
         // it travels with the model, not the stack.
-        self.nl_algebraic_values.clear();
+        self.outcome.nl_algebraic_values.clear();
     }
 
     /// Remember `result` for the goal as it stands *now*.
@@ -255,6 +255,6 @@ impl Solver {
     /// against this one is what makes "nothing happened in between" the
     /// condition for a hit.
     pub(super) fn remember_verdict(&mut self, result: SolverResult) {
-        self.last_check = Some((self.goal_fingerprint(), result));
+        self.outcome.last_check = Some((self.goal_fingerprint(), result));
     }
 }

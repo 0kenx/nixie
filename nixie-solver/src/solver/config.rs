@@ -53,9 +53,9 @@ impl Solver {
         {
             self.user_state.cp_proof = None;
         }
-        self.settings_epoch = self.settings_epoch.wrapping_add(1);
-        self.certification_failure = None;
-        self.last_check = None;
+        self.outcome.settings_epoch = self.outcome.settings_epoch.wrapping_add(1);
+        self.outcome.certification_failure = None;
+        self.outcome.last_check = None;
     }
 
     /// Get the configuration
@@ -96,7 +96,7 @@ impl Solver {
     /// Why certified mode declined the most recent candidate verdict.
     #[must_use]
     pub fn certification_failure(&self) -> Option<&str> {
-        self.certification_failure.as_deref()
+        self.outcome.certification_failure.as_deref()
     }
 
     /// Set a wall-clock timeout.
@@ -119,13 +119,13 @@ impl Solver {
 
     /// Enable or disable theory-aware branching
     pub fn set_theory_aware_branching(&mut self, enabled: bool) {
-        self.theory_aware_branching = enabled;
+        self.atoms.theory_aware_branching = enabled;
         self.settings_changed();
     }
 
     /// Enable or disable unsat core production
     pub fn set_produce_unsat_cores(&mut self, produce: bool) {
-        self.produce_unsat_cores = produce;
+        self.outcome.produce_unsat_cores = produce;
         self.settings_changed();
     }
 
@@ -156,7 +156,7 @@ impl Solver {
     /// LRA even though NIRA includes integer terms; the registry's
     /// `arith ∧ integer` field routes it (and AUFNIRA) to LIA.
     pub fn set_logic(&mut self, logic: &str) {
-        self.logic = Some(logic.to_string());
+        self.asserted.logic = Some(logic.to_string());
         self.settings_changed();
         // The nested model-checker solver should route theories the same
         // way (see `mbqi::model_checker`).
@@ -307,7 +307,7 @@ impl Solver {
         let mut stack: Vec<(TermId, Polarity)> = vec![(term, polarity)];
         while let Some((term, polarity)) = stack.pop() {
             // Update the polarity for this term
-            let current = self.polarities.get(&term).copied();
+            let current = self.atoms.polarities.get(&term).copied();
             let new_polarity = match (current, polarity) {
                 (Some(Polarity::Both), _) | (_, Polarity::Both) => Polarity::Both,
                 (Some(Polarity::Positive), Polarity::Negative)
@@ -323,7 +323,7 @@ impl Solver {
             if current == Some(new_polarity) {
                 continue;
             }
-            self.polarities.insert(term, new_polarity);
+            self.atoms.polarities.insert(term, new_polarity);
 
             let Some(t) = manager.get(term) else {
                 continue;

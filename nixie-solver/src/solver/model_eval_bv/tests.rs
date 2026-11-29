@@ -632,8 +632,8 @@ fn distinct_decides_only_uniform_bit_vectors() {
 /// A solver holding exactly `assertions` and `model`, ready for the gate.
 fn solver_with(assertions: Vec<TermId>, model: Model) -> Solver {
     let mut solver = Solver::new();
-    solver.assertions = assertions;
-    solver.model = Some(model);
+    solver.asserted.assertions = assertions;
+    solver.outcome.model = Some(model);
     solver
 }
 

@@ -544,7 +544,7 @@ fn encode_at_cap_depth_survives_a_one_mib_stack() {
             let lit = solver.encode(chain, &mut manager);
             let _ = lit;
             assert!(
-                !solver.encode_depth_exceeded,
+                !solver.asserted.encode_depth_exceeded,
                 "a chain exactly at the cap must encode completely (the guard \
                  is `depth > LIMIT`, and the pre-check already admitted it)"
             );
@@ -888,7 +888,7 @@ fn check_sat_only_respects_false_and_truncation_flags() {
     let mut solver = Solver::new();
     let deep = build_implies_chain(&mut manager, 100_000);
     solver.assert(deep, &mut manager);
-    assert!(solver.encode_depth_exceeded);
+    assert!(solver.asserted.encode_depth_exceeded);
     assert_eq!(
         solver.check_sat_only(&mut manager),
         SolverResult::Unknown,
@@ -910,11 +910,14 @@ fn generated_array_interfaces_encode_both_boolean_polarities_and_numeric_pins() 
     let read = tm.mk_select(a, condition);
     let three = tm.mk_int(3);
     let atom = tm.mk_eq(read, three);
-    solver.polarity_aware = true;
-    solver.polarities.insert(condition, Polarity::Positive);
+    solver.atoms.polarity_aware = true;
+    solver
+        .atoms
+        .polarities
+        .insert(condition, Polarity::Positive);
     solver.encode(atom, &mut tm);
     assert_eq!(
-        solver.encoded_terms.get(&condition).map(|e| e.1),
+        solver.atoms.encoded_terms.get(&condition).map(|e| e.1),
         Some(Polarity::Both)
     );
     let nested_sort = tm.sorts.array(int, int);
@@ -923,7 +926,7 @@ fn generated_array_interfaces_encode_both_boolean_polarities_and_numeric_pins() 
     let eq = tm.mk_eq(numeric_read, three);
     solver.encode(eq, &mut tm);
     assert_eq!(
-        solver.interface_const_pins.get(&three),
+        solver.arith_enc.interface_const_pins.get(&three),
         Some(&Rational64::from_integer(3))
     );
 }
@@ -938,13 +941,13 @@ fn resetting_the_solver_drops_interface_pins_and_proxy_ownership() {
     let x = tm.mk_var("x", int);
     let fx = tm.mk_apply("f", [x], int);
     solver.collect_quantifier_funcs(fx, &tm);
-    solver.numarg_proxies.insert(three, x);
-    assert!(!solver.interface_const_pins.is_empty());
-    assert!(!solver.quantifier_uf_funcs.is_empty());
+    solver.quant.numarg_proxies.insert(three, x);
+    assert!(!solver.arith_enc.interface_const_pins.is_empty());
+    assert!(!solver.quant.quantifier_uf_funcs.is_empty());
     solver.reset();
-    assert!(solver.interface_const_pins.is_empty());
-    assert!(solver.quantifier_uf_funcs.is_empty());
-    assert!(solver.numarg_proxies.is_empty());
+    assert!(solver.arith_enc.interface_const_pins.is_empty());
+    assert!(solver.quant.quantifier_uf_funcs.is_empty());
+    assert!(solver.quant.numarg_proxies.is_empty());
 }
 
 #[test]
@@ -956,19 +959,19 @@ fn finite_interface_ownership_after_pop() {
         (assert (distinct (f x) (f y) (f z)))(check-sat)").unwrap();
     let s = ctx.solver();
     assert!(
-        s.quantifier_uf_funcs.is_empty(),
+        s.quant.quantifier_uf_funcs.is_empty(),
         "owners={:?}",
-        s.quantifier_uf_funcs
+        s.quant.quantifier_uf_funcs
     );
     assert_eq!(
         output,
         ["unsat"],
         "quant={} apps={} bv={} unified={} constraints={} stats={:?}",
-        s.has_quantifiers,
+        s.quant.has_quantifiers,
         s.euf.has_app_nodes(),
         s.bv.has_circuits(),
         s.bv.is_unified(),
-        s.var_to_constraint.len(),
+        s.atoms.var_to_constraint.len(),
         s.statistics
     );
 }

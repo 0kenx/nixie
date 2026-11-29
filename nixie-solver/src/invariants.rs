@@ -81,18 +81,18 @@ pub fn check_all_invariants(solver: &Solver) -> Result<(), String> {
 /// Returns a description of the first inconsistent or duplicated mapping.
 pub fn check_var_term_mapping(solver: &Solver) -> Result<(), String> {
     let mut seen: FxHashSet<usize> = FxHashSet::default();
-    for (&term, &var) in &solver.term_to_var {
+    for (&term, &var) in &solver.atoms.term_to_var {
         let idx = var.index();
-        if idx >= solver.var_to_term.len() {
+        if idx >= solver.atoms.var_to_term.len() {
             return Err(format!(
                 "term {term:?} maps to SAT variable {idx} but var_to_term only has {} entries",
-                solver.var_to_term.len()
+                solver.atoms.var_to_term.len()
             ));
         }
-        if solver.var_to_term[idx] != term {
+        if solver.atoms.var_to_term[idx] != term {
             return Err(format!(
                 "term {term:?} maps to SAT variable {idx}, but var_to_term[{idx}] is {:?}",
-                solver.var_to_term[idx]
+                solver.atoms.var_to_term[idx]
             ));
         }
         if !seen.insert(idx) {
@@ -117,8 +117,8 @@ pub fn check_var_term_mapping(solver: &Solver) -> Result<(), String> {
 ///
 /// Returns a description of the first out-of-range side-table key.
 pub fn check_side_table_vars(solver: &Solver) -> Result<(), String> {
-    let num_vars = solver.var_to_term.len();
-    for var in solver.var_to_constraint.keys() {
+    let num_vars = solver.atoms.var_to_term.len();
+    for var in solver.atoms.var_to_constraint.keys() {
         if var.index() >= num_vars {
             return Err(format!(
                 "var_to_constraint holds SAT variable {} but the solver only has {num_vars} variables",
@@ -126,7 +126,7 @@ pub fn check_side_table_vars(solver: &Solver) -> Result<(), String> {
             ));
         }
     }
-    for var in solver.var_to_parsed_arith.keys() {
+    for var in solver.atoms.var_to_parsed_arith.keys() {
         if var.index() >= num_vars {
             return Err(format!(
                 "var_to_parsed_arith holds SAT variable {} but the solver only has {num_vars} variables",
@@ -136,8 +136,8 @@ pub fn check_side_table_vars(solver: &Solver) -> Result<(), String> {
     }
     // A parsed linear constraint is only ever recorded alongside a
     // `Constraint` for the same variable, so the arithmetic map is a subset.
-    for var in solver.var_to_parsed_arith.keys() {
-        if !solver.var_to_constraint.contains_key(var) {
+    for var in solver.atoms.var_to_parsed_arith.keys() {
+        if !solver.atoms.var_to_constraint.contains_key(var) {
             return Err(format!(
                 "SAT variable {} has a parsed arithmetic constraint but no Constraint entry",
                 var.index()
@@ -161,8 +161,8 @@ pub fn check_side_table_vars(solver: &Solver) -> Result<(), String> {
 ///
 /// Returns a description of the first memo entry naming an unknown variable.
 pub fn check_encoded_terms(solver: &Solver) -> Result<(), String> {
-    let num_vars = solver.var_to_term.len();
-    for (&term, &(lit, _polarity)) in &solver.encoded_terms {
+    let num_vars = solver.atoms.var_to_term.len();
+    for (&term, &(lit, _polarity)) in &solver.atoms.encoded_terms {
         if lit.var().index() >= num_vars {
             return Err(format!(
                 "encoded_terms maps {term:?} to a literal over SAT variable {} but the solver only has {num_vars} variables",
@@ -190,7 +190,7 @@ pub fn check_context_stack(solver: &Solver) -> Result<(), String> {
     let mut prev_vars = 0usize;
     let mut prev_trail = 0usize;
 
-    for (depth, state) in solver.context_stack.iter().enumerate() {
+    for (depth, state) in solver.scopes.context_stack.iter().enumerate() {
         if state.num_assertions < prev_assertions {
             return Err(format!(
                 "context level {depth} snapshots {} assertions, fewer than the enclosing level's {prev_assertions}",
@@ -214,22 +214,22 @@ pub fn check_context_stack(solver: &Solver) -> Result<(), String> {
         prev_trail = state.trail_position;
     }
 
-    if prev_assertions > solver.assertions.len() {
+    if prev_assertions > solver.asserted.assertions.len() {
         return Err(format!(
             "innermost context snapshots {prev_assertions} assertions but the solver now holds {}",
-            solver.assertions.len()
+            solver.asserted.assertions.len()
         ));
     }
-    if prev_vars > solver.var_to_term.len() {
+    if prev_vars > solver.atoms.var_to_term.len() {
         return Err(format!(
             "innermost context snapshots {prev_vars} SAT variables but the solver now holds {}",
-            solver.var_to_term.len()
+            solver.atoms.var_to_term.len()
         ));
     }
-    if prev_trail > solver.trail.len() {
+    if prev_trail > solver.scopes.trail.len() {
         return Err(format!(
             "innermost context snapshots undo-trail position {prev_trail} but the trail is only {} long",
-            solver.trail.len()
+            solver.scopes.trail.len()
         ));
     }
     Ok(())
@@ -246,9 +246,9 @@ pub fn check_context_stack(solver: &Solver) -> Result<(), String> {
 ///
 /// Returns a description of the first dangling or duplicated entry.
 pub fn check_assertion_registry(solver: &Solver) -> Result<(), String> {
-    let num_assertions = solver.assertions.len();
+    let num_assertions = solver.asserted.assertions.len();
     let mut seen: FxHashSet<u32> = FxHashSet::default();
-    for (position, named) in solver.named_assertions.iter().enumerate() {
+    for (position, named) in solver.asserted.named_assertions.iter().enumerate() {
         if named.index as usize >= num_assertions {
             return Err(format!(
                 "named assertion at position {position} tracks assertion #{} but only {num_assertions} assertions exist",
@@ -276,10 +276,10 @@ pub fn check_assertion_registry(solver: &Solver) -> Result<(), String> {
 ///
 /// Returns a description of the first malformed core entry.
 pub fn check_unsat_core(solver: &Solver) -> Result<(), String> {
-    let Some(core) = solver.unsat_core.as_ref() else {
+    let Some(core) = solver.outcome.unsat_core.as_ref() else {
         return Ok(());
     };
-    let num_assertions = solver.assertions.len();
+    let num_assertions = solver.asserted.assertions.len();
     let mut seen: FxHashSet<u32> = FxHashSet::default();
     for &index in &core.indices {
         if index as usize >= num_assertions {

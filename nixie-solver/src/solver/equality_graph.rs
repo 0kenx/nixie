@@ -47,8 +47,8 @@ impl Solver {
                 // lemmas: an Unsat over a restricted database is not `unsat`
                 // (see `model_blocking`; upstream #40).
                 if self.blocking_clauses_present() {
-                    self.model = None;
-                    self.unsat_core = None;
+                    self.outcome.model = None;
+                    self.outcome.unsat_core = None;
                     return super::SolverResult::Unknown;
                 }
                 self.build_unsat_core();
@@ -56,8 +56,8 @@ impl Solver {
             }
             nixie_sat::SolverResult::Sat => {
                 let Some(partition) = self.equality_model_partition(manager) else {
-                    self.model = None;
-                    self.unsat_core = None;
+                    self.outcome.model = None;
+                    self.outcome.unsat_core = None;
                     return super::SolverResult::Unknown;
                 };
                 // The partition is an interpretation, never a permanent theory
@@ -69,8 +69,8 @@ impl Solver {
                 if refuted {
                     // The SAT core committed a trail that violates an assertion
                     // (a backstop for any skeleton-encoding gap). Stay honest.
-                    self.model = None;
-                    self.unsat_core = None;
+                    self.outcome.model = None;
+                    self.outcome.unsat_core = None;
                     return super::SolverResult::Unknown;
                 }
                 // The chordal-Sparse path decides pure equality logic with
@@ -80,7 +80,7 @@ impl Solver {
                 // classes from the SAT model into EUF – the independent
                 // union-find backstop for the pure-equality fragment.
 
-                self.unsat_core = None;
+                self.outcome.unsat_core = None;
                 super::SolverResult::Sat
             }
             nixie_sat::SolverResult::Unknown => super::SolverResult::Unknown,
@@ -138,8 +138,8 @@ impl Solver {
         manager: &TermManager,
     ) -> Option<nixie_theories::euf::EufSolver> {
         let mut atoms = Vec::new();
-        for &assertion in &self.assertions {
-            if !Self::gather_eq_atoms(assertion, manager, &self.term_to_var, &mut atoms) {
+        for &assertion in &self.asserted.assertions {
+            if !Self::gather_eq_atoms(assertion, manager, &self.atoms.term_to_var, &mut atoms) {
                 return None;
             }
         }
@@ -175,7 +175,7 @@ impl Solver {
     /// transitivity clauses to the SAT core and return `true`. Returns `false`
     /// (changing nothing) otherwise, so it is safe to call unconditionally.
     pub(super) fn equality_transitivity_preprocess(&mut self, manager: &TermManager) -> bool {
-        if self.has_quantifiers || self.has_array_ops {
+        if self.quant.has_quantifiers || self.arrays.has_array_ops {
             return false;
         }
 
@@ -185,14 +185,14 @@ impl Solver {
         let mut edge_var: FxHashMap<(TermId, TermId), Var> = FxHashMap::default();
         let mut pure = true;
         let euf_apps = self.euf.has_app_nodes();
-        let arr_ops = self.has_array_ops;
-        for &assertion in &self.assertions {
+        let arr_ops = self.arrays.has_array_ops;
+        for &assertion in &self.asserted.assertions {
             Self::collect_eq_edges(
                 assertion,
                 manager,
                 euf_apps,
                 arr_ops,
-                &self.term_to_var,
+                &self.atoms.term_to_var,
                 &mut edge_var,
                 &mut pure,
             );

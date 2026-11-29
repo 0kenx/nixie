@@ -48,14 +48,14 @@ pub(crate) struct ReplacedCandidate {
 impl Solver {
     /// Take the candidate the last `check` replaced, if any (decision (48)).
     pub(crate) fn take_replaced_candidate(&mut self) -> Option<ReplacedCandidate> {
-        self.replaced_candidate.take()
+        self.arrays.replaced_candidate.take()
     }
 
     /// The arrays the installed completion interprets: every model key the
     /// current model binds to an installed array value.
     #[must_use]
     pub(crate) fn completed_arrays(&self, manager: &TermManager) -> Vec<TermId> {
-        let Some(model) = self.model.as_ref() else {
+        let Some(model) = self.outcome.model.as_ref() else {
             return Vec::new();
         };
         let mut arrays: Vec<TermId> = model
@@ -78,7 +78,7 @@ impl Solver {
         rendered: &FxHashMap<TermId, TermId>,
         manager: &mut TermManager,
     ) -> bool {
-        let assertions = self.certificate_assertions.clone();
+        let assertions = self.asserted.certificate_assertions.clone();
         let Some(goal) = Goal::build(&assertions, candidate.model.assignments(), manager) else {
             return false;
         };
@@ -89,7 +89,7 @@ impl Solver {
         {
             return false;
         }
-        let logic = self.logic.clone();
+        let logic = self.asserted.logic.clone();
         let mut queries = super::QueryBudget::for_solver(self);
         goal.certificate_passes(self, rendered, manager, logic.as_deref(), &mut queries)
     }
@@ -97,8 +97,8 @@ impl Solver {
     /// Put the candidate model back in place of the completion (decision
     /// (48)); the caller has certified that it satisfies every assertion.
     pub(crate) fn restore_candidate_model(&mut self, candidate: ReplacedCandidate) {
-        self.model = Some(candidate.model);
-        self.certified_array_model = None;
-        self.candidate_certified_as_printed = true;
+        self.outcome.model = Some(candidate.model);
+        self.arrays.certified_array_model = None;
+        self.arrays.candidate_certified_as_printed = true;
     }
 }

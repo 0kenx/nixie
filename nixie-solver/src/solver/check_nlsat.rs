@@ -100,7 +100,7 @@ impl Solver {
         // decomposition. Clearing on entry makes "populated" mean
         // "populated by the procedure that just answered", with no path
         // that inherits a stale root-obj from an earlier check.
-        self.nl_algebraic_values.clear();
+        self.outcome.nl_algebraic_values.clear();
 
         // The NIA-over-LP relaxation engine runs BEFORE the cell-decomposition
         // dispatch in this fork's wiring (upstream slots it after; the fork's
@@ -123,15 +123,15 @@ impl Solver {
         // opaque reads, retain purification so their scalar witnesses remain
         // connected to the array renderer's ownership tables.
         let original_stores = nixie_theories::ania_ground::assertions_contain_store(
-            &self.certificate_assertions,
+            &self.asserted.certificate_assertions,
             manager,
         );
         let result = match backend {
             NlBackend::Nia => {
                 let roots = if original_stores {
-                    &self.certificate_assertions
+                    &self.asserted.certificate_assertions
                 } else {
-                    &self.assertions
+                    &self.asserted.assertions
                 };
                 let result = dispatch_nia_constraints(
                     roots,
@@ -141,7 +141,7 @@ impl Solver {
                 );
                 if result.is_none() && original_stores {
                     dispatch_nia_constraints(
-                        &self.assertions,
+                        &self.asserted.assertions,
                         manager,
                         true,
                         self.config.nonlinear_model_search,
@@ -150,7 +150,7 @@ impl Solver {
                     result
                 }
             }
-            NlBackend::Nra => dispatch_nra_constraints(&self.assertions, manager),
+            NlBackend::Nra => dispatch_nra_constraints(&self.asserted.assertions, manager),
         }?;
 
         match result {
@@ -172,7 +172,7 @@ impl Solver {
                         return None;
                     }
                 } else {
-                    self.nl_algebraic_values = nl_model.algebraic;
+                    self.outcome.nl_algebraic_values = nl_model.algebraic;
                 }
                 Some(SolverResult::Sat)
             }
@@ -187,6 +187,7 @@ impl Solver {
         // polynomial translator would treat `exp`/`sin`/… as opaque
         // variables, dropping the terms' semantics.
         if self
+            .asserted
             .assertions
             .iter()
             .any(|&a| super::check_trans::term_has_trans(a, manager))
@@ -194,7 +195,7 @@ impl Solver {
             return None;
         }
         // Unset logic behaves like SMT-LIB `ALL` (no theory restriction).
-        let logic = self.logic.as_deref().unwrap_or("ALL");
+        let logic = self.asserted.logic.as_deref().unwrap_or("ALL");
 
         // Explicit nonlinear logics win over shape detection.  Routing is
         // registry-driven (never substrings): a KNOWN header with the
@@ -220,6 +221,7 @@ impl Solver {
         }
 
         let has_nl = self
+            .asserted
             .assertions
             .iter()
             .any(|&a| term_is_nonlinear(a, manager));
@@ -230,8 +232,8 @@ impl Solver {
         // Arrays + nonlinear → ANIA (NIA backend with purification + ground).
         // Any Int-sorted arithmetic in a nonlinear formula → NIA.
         // Otherwise pure-real nonlinear → NRA.
-        if assertions_have_array(manager, &self.assertions)
-            || assertions_have_int_arith(manager, &self.assertions)
+        if assertions_have_array(manager, &self.asserted.assertions)
+            || assertions_have_int_arith(manager, &self.asserted.assertions)
         {
             Some(NlBackend::Nia)
         } else {
@@ -239,7 +241,7 @@ impl Solver {
         }
     }
 
-    /// Install an NL-dispatch model into `self.model` for `(get-model)`.
+    /// Install an NL-dispatch model into `self.outcome.model` for `(get-model)`.
     fn install_nl_model(&mut self, nl_model: NlSatModel, manager: &mut TermManager) -> bool {
         let mut model = Model::new();
         let mut interpretation = nixie_theories::nl_eval::Interpretation::empty();
@@ -293,13 +295,17 @@ impl Solver {
         // merely abstains (an array read this exact-arithmetic walk cannot
         // resolve) does not veto: the fork's nonlinear model searches verify
         // their goals their own way, and abstention is not refutation.
-        if nixie_theories::nl_eval::refuted_under(&self.assertions, manager, &interpretation) {
+        if nixie_theories::nl_eval::refuted_under(
+            &self.asserted.assertions,
+            manager,
+            &interpretation,
+        ) {
             return false;
         }
-        let previous = self.model.replace(model);
+        let previous = self.outcome.model.replace(model);
         self.recover_ground_model_definitions(manager);
-        if self.model.as_ref().is_some_and(|model| {
-            self.certificate_assertions.iter().any(|&term| {
+        if self.outcome.model.as_ref().is_some_and(|model| {
+            self.asserted.certificate_assertions.iter().any(|&term| {
                 matches!(
                     self.eval_under_interpretation(term, model, manager)
                         .value_owned(),
@@ -307,7 +313,7 @@ impl Solver {
                 )
             })
         }) {
-            self.model = previous;
+            self.outcome.model = previous;
             return false;
         }
         true
@@ -319,13 +325,14 @@ impl Solver {
     pub(super) fn check_nonlinear_constraints(&self, manager: &TermManager) -> bool {
         // Run for explicit NL logics, and for open logics that actually contain
         // nonlinear products (same auto-detect policy as `dispatch_nl_solver`).
-        let logic = self.logic.as_deref().unwrap_or("ALL");
+        let logic = self.asserted.logic.as_deref().unwrap_or("ALL");
         let explicit_nl = crate::solver::logic_contract::lookup(logic)
             .ok()
             .flatten()
             .is_some_and(|spec| spec.arith && spec.nonlinear);
         let open_nl = is_open_logic(logic)
             && self
+                .asserted
                 .assertions
                 .iter()
                 .any(|&a| term_is_nonlinear(a, manager));
@@ -335,7 +342,7 @@ impl Solver {
 
         // Collect nonlinear atoms from all top-level assertions
         let mut atoms: Vec<NlAtom> = Vec::new();
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             self.collect_nl_atoms(assertion, manager, &mut atoms);
         }
 

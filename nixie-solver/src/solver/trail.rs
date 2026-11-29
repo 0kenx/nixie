@@ -197,59 +197,136 @@ impl super::Solver {
             registered_theories: _, // INVARIANT: registration at construction; reset() resets each.
             config: _,     // INVARIANT: user configuration
             sat: _,        // SCOPED: SatSolver::push/pop
-            branch_priority: _, // NOT trailed: empty queue is sound
-            euf: _,        // SCOPED: reset by `rebase_theory_state`
-            arith: _,      // SCOPED: reset by `rebase_theory_state`
-            bv: _,         // SCOPED: reset by `rebase_theory_state`
-            debug_tag: _,  // debug only: never read on a semantic path
+            atoms:
+                super::state::Atoms {
+                    branch_priority: _,        // NOT trailed: empty queue is sound
+                    term_to_var: _,            // TRAIL: VarCreated
+                    var_to_term: _,            // SNAPSHOT: num_vars
+                    var_to_constraint: _,      // TRAIL: ConstraintAdded
+                    var_to_parsed_arith: _,    // TRAIL: ConstraintAdded
+                    aprop_reason_to_var: _,    // CACHE: marked dirty by the retraction sites
+                    polarities: _,             // INVARIANT: monotone (see above)
+                    polarity_aware: _,         // INVARIANT: user option
+                    theory_aware_branching: _, // INVARIANT: user option
+                    tracked_compound_terms: _, // TRAIL: TrackedCompoundAdded
+                    encoded_terms: _, // TRAIL: EncodedTermAdded (carries the displaced entry, so a polarity widened inside the scope is restored rather than dropped)
+
+                    // (the 2026-11-24 BV landings)
+                    constraint_sweep_pending: _, // NOT trailed: append-only journal of
+                    // first constraint registrations, read only behind the sweep
+                    // cursor; `push`/`pop` end the unified-BV generation (cursor
+                    // reset), and the sweep re-derives each entry's linkage from the
+                    // live `var_to_term` and sort tables.
+                    constraint_sweep_cursor: _, // NOT trailed: a sweep position; reset
+                                                // to 0 when a unified-BV generation ends.
+                },
+            euf: _,                // SCOPED: reset by `rebase_theory_state`
+            arith: _,              // SCOPED: reset by `rebase_theory_state`
+            bv: _,                 // SCOPED: reset by `rebase_theory_state`
+            debug_tag: _,          // debug only: never read on a semantic path
             model_euf_snapshot: _, // RESULT: cleared by `invalidate_results`
             // at the top of `pop` (model-production snapshot).
-            check_deadline: _, // NOT trailed: recomputed by `begin_check_budget`
-            // at every `check` entry; a stale value never gates a new check.
-            check_theory_conflict_ceiling: _, // NOT trailed: ditto
-            certified_array_model: _,         // RESULT: cleared by `invalidate_results`
-            completion_work: _,               // RESULT: reset to a fresh Arc by
-            // `invalidate_results` (per-answer certificate budget).
-            replaced_candidate: _, // RESULT: cleared by `invalidate_results`
-            candidate_certified_as_printed: _, // RESULT: cleared by `invalidate_results`
-            last_iface_repair_vocab: _, // RESET BY PUSH/POP: the memo is
-            // invalidated there (usize::MAX), so a popped scope's smaller
-            // vocabulary always re-runs the idempotent repair.
-            has_bv_ring_ops: _, // NOT trailed: monotone routing input; a stale
-            // `true` after pop only keeps the lazy route.
-            has_set_or_bag_terms: _, // NOT trailed: monotonic survey gate; a
-            // stale `true` after pop only keeps the slow, exact path.
-            bv_preprocess_at_count: _, // NOT trailed: a stale value only
-            // re-runs an idempotent (implied-clause) pass.
-            bv_preprocess_cache: _, // NOT trailed: `push`/`pop` clear it, so
-            // a stale value cannot outlive its scope's assertions.
-            define_fun_equations: _, // NOT trailed: script-level (SMT-LIB
-            // definitions persist across push/pop); cleared on `reset`.
-            deferred_bv_asserts: _, // NOT trailed: `push`/`pop` mark the
-            // pending raw flush (the clauses must land at the base scope);
-            // `reset` clears.
-            deferred_flush_pending: _, // NOT trailed: same lifecycle.
-            deferred_eliminations: _,  // NOT trailed: replayed per-check from
-            // the current preprocessing outcome; cleared on reset/flush.
-            has_bv_wide_mul: _, // NOT trailed: monotone routing input; same
-            // conservative direction (keeps the dispatch).
-            bv_elim_var_occurrences: _, // NOT trailed: routing hint only;
-            // stale high counts keep the default eager blast.
-            bv_elim_deferred: _, // NOT trailed: routing bookkeeping; a stale
-            // entry is re-linked eagerly on the next dispatch decline.
-            has_bv_uf_interface: _, // NOT trailed: monotone routing input; same
-            // conservative direction as the flag above.
-            bv_unified: _, // NOT trailed: `push` ends the generation, and
-            // `pop` rebases (embedded reset) regardless.
-            all_assertions_bv_fragment: _, // NOT trailed: `push` clears it;
-            // a stale `false` only keeps the lazy route.
-            bv_order_specs: _, // NOT trailed: specs only record at base scope
-            // (the eligibility gate requires an empty context stack), so no
-            // scope ever retracts one.
-            bv_order_built: _, // NOT trailed: base-scope circuits, permanent
-            // like the specs that produced them.
-            bv_order_guarded: _, // NOT trailed: monotone dedup set; a stale
-            // entry only skips a duplicate (valid) clause.
+            budget:
+                super::state::CheckBudget {
+                    check_deadline: _, // NOT trailed: recomputed by `begin_check_budget`
+                    // at every `check` entry; a stale value never gates a new check.
+                    check_theory_conflict_ceiling: _, // NOT trailed: ditto
+                },
+            arrays:
+                super::state::ArrayState {
+                    certified_array_model: _, // RESULT: cleared by `invalidate_results`
+                    completion_work: _,       // RESULT: reset to a fresh Arc by
+                    // `invalidate_results` (per-answer certificate budget).
+                    replaced_candidate: _, // RESULT: cleared by `invalidate_results`
+                    candidate_certified_as_printed: _, // RESULT: cleared by `invalidate_results`
+                    has_array_ops: _,      // SNAPSHOT
+                    array_theory: _,       // SCOPED: snapshot/`pop` via `array_theory_scope`
+                    // in `ContextState` (entries are encoded at `assert` time, not as
+                    // individual `TrailOp`s).
+                    array_select_terms: _, // Stage-1 bookkeeping: accumulates across
+                    // `assert`s; no consumer yet (Stages 2–5 of ARRAY_THEORY_PLAN),
+                    // so a stale entry after `pop` is harmless; cleared by `reset`.
+                    array_store_terms: _,      // same as `array_select_terms`
+                    array_axiom_instances: _,  // TRAIL: ArrayAxiomInstanceAdded
+                    array_axioms_saturated: _, // recomputed by every check's loop
+                    array_witness_mints: _,    // recomputed (per-check counter)
+                    array_witness_budget_exhausted: _, // recomputed (per-check flag)
+                    array_ite_definitions: _,  // TRAIL: ArrayIteDefined
+                    array_free_memo: _,        // INVARIANT: ditto, terms proven free of
+                                               // array operations.
+                },
+            bv_route:
+                super::state::BvRouting {
+                    last_iface_repair_vocab: _, // RESET BY PUSH/POP: the memo is
+                    // invalidated there (usize::MAX), so a popped scope's smaller
+                    // vocabulary always re-runs the idempotent repair.
+                    has_bv_ring_ops: _, // NOT trailed: monotone routing input; a stale
+                    // `true` after pop only keeps the lazy route.
+                    bv_preprocess_at_count: _, // NOT trailed: a stale value only
+                    // re-runs an idempotent (implied-clause) pass.
+                    bv_preprocess_cache: _, // NOT trailed: `push`/`pop` clear it, so
+                    // a stale value cannot outlive its scope's assertions.
+                    deferred_bv_asserts: _, // NOT trailed: `push`/`pop` mark the
+                    // pending raw flush (the clauses must land at the base scope);
+                    // `reset` clears.
+                    deferred_flush_pending: _, // NOT trailed: same lifecycle.
+                    deferred_eliminations: _,  // NOT trailed: replayed per-check from
+                    // the current preprocessing outcome; cleared on reset/flush.
+                    has_bv_wide_mul: _, // NOT trailed: monotone routing input; same
+                    // conservative direction (keeps the dispatch).
+                    bv_elim_var_occurrences: _, // NOT trailed: routing hint only;
+                    // stale high counts keep the default eager blast.
+                    bv_elim_deferred: _, // NOT trailed: routing bookkeeping; a stale
+                    // entry is re-linked eagerly on the next dispatch decline.
+                    has_bv_uf_interface: _, // NOT trailed: monotone routing input; same
+                    // conservative direction as the flag above.
+                    bv_unified: _, // NOT trailed: `push` ends the generation, and
+                    // `pop` rebases (embedded reset) regardless.
+                    all_assertions_bv_fragment: _, // NOT trailed: `push` clears it;
+                    // a stale `false` only keeps the lazy route.
+                    bv_order_specs: _, // NOT trailed: specs only record at base scope
+                    // (the eligibility gate requires an empty context stack), so no
+                    // scope ever retracts one.
+                    bv_order_built: _, // NOT trailed: base-scope circuits, permanent
+                    // like the specs that produced them.
+                    bv_order_guarded: _, // NOT trailed: monotone dedup set; a stale
+                    // entry only skips a duplicate (valid) clause.
+                    bv_terms: _,         // TRAIL: BvTermAdded
+                    has_bv_arith_ops: _, // SNAPSHOT
+                    blastable_memo: _,   // INVARIANT: memo of terms PROVEN blastable (a
+                                         // property of the term's structure, never of the active scope).
+                },
+            sets:
+                super::state::SetBagState {
+                    has_set_or_bag_terms: _, // NOT trailed: monotonic survey gate; a
+                    // stale `true` after pop only keeps the slow, exact path.
+                    set_terms_unconstrained: _, // SNAPSHOT
+                    // PERSISTED: minted-atom suppression entries survive pops –
+                    // they only ever suppress witnesses, a re-asserted equality
+                    // is user-written and exempt, so a stale entry cannot change
+                    // a verdict (see the field's doc on `Solver`).
+                    bag_minted_eq_atoms: _,
+                    // PERSISTED: declined-fold ids survive pops – the model pass
+                    // skips ids no longer in the assertions, so a stale entry
+                    // cannot degrade a later `sat` (see the field's doc).
+                    bag_declined_folds: _,
+                    // PERSISTED: definitions are script-global (see the field doc).
+                    bag_fun_defs: _,
+                },
+            asserted:
+                super::state::Asserted {
+                    define_fun_equations: _, // NOT trailed: script-level (SMT-LIB
+                    // definitions persist across push/pop); cleared on `reset`.
+                    logic: _,                  // INVARIANT: set before any assertion
+                    assertions: _,             // SNAPSHOT: num_assertions
+                    certificate_assertions: _, // SNAPSHOT: num_assertions
+                    named_assertions: _,       // TRAIL: NamedAssertionAdded
+                    has_false_assertion: _,    // SNAPSHOT + TRAIL: FalseAssertionSet
+                    encode_depth_exceeded: _,  // SNAPSHOT
+                    last_features: _,          // SNAPSHOT: recomputed in `check_core`; dropped
+                                               // wholesale by `invalidate_results` on any stack move, so a value
+                                               // left by a popped scope is stale and overwritten before reuse.
+                },
             diff: _,            // SCOPED: reset by `rebase_theory_state`
             derived_reasons: _, // SCOPED: pruned with the theory scopes it explains, cleared by `rebase_theory_state` with the three solvers
             #[cfg(feature = "std")]
@@ -257,273 +334,253 @@ impl super::Solver {
                 nlsat: _, // SCOPED: NlsatTheory::push/pop
             mbqi: _,            // SNAPSHOT: num_mbqi_quantifiers
             ematch_engine: _,   // SNAPSHOT: num_ematch_quantifiers
-            has_quantifiers: _, // SNAPSHOT
-            unowned_quantifier_seen: _, // SNAPSHOT (ContextState)
-            arith_abstracted_big_const: _, // SNAPSHOT (ContextState)
-            arith_big_const_terms: _, // NOT trailed: monotone parse-structural
-            // set (same contract as `arith_parse_cache`); the watermark
-            // follows it, and a popped tautology unit only costs propagation.
-            arith_big_const_pair_watermark: _, // NOT trailed: ditto
-            term_to_var: _,                    // TRAIL: VarCreated
-            var_to_term: _,                    // SNAPSHOT: num_vars
-            var_to_constraint: _,              // TRAIL: ConstraintAdded
-            var_to_parsed_arith: _,            // TRAIL: ConstraintAdded
-            aprop_reason_to_var: _,            // CACHE: marked dirty by the retraction sites
-            logic: _,                          // INVARIANT: set before any assertion
-            assertions: _,                     // SNAPSHOT: num_assertions
-            certificate_assertions: _,         // SNAPSHOT: num_assertions
-            named_assertions: _,               // TRAIL: NamedAssertionAdded
-            model: _,                          // RESULT: cleared by `invalidate_results`
-            unsat_core: _,                     // RESULT: cleared by `invalidate_results`
-            context_stack: _,                  // the scope stack itself
-            trail: _,                          // the undo journal itself
-            theory_processed_up_to: _,         // INVARIANT: never read
-            produce_unsat_cores: _,            // INVARIANT: user option
-            has_false_assertion: _,            // SNAPSHOT + TRAIL: FalseAssertionSet
-            polarities: _,                     // INVARIANT: monotone (see above)
-            polarity_aware: _,                 // INVARIANT: user option
-            theory_aware_branching: _,         // INVARIANT: user option
+            quant:
+                super::state::QuantState {
+                    has_quantifiers: _,         // SNAPSHOT
+                    unowned_quantifier_seen: _, // SNAPSHOT (ContextState)
+                    quantifier_uf_funcs: _,     // SNAPSHOT: quantifier completion ownership
+                    numarg_proxies: _,          // accumulates arg->proxy entries; a stale entry
+                    // only makes `eval_in_model` try a proxy that is no longer asserted
+                    // (it falls back to the original term), so it is sound to leave.
+                    // (This comment sat on the pin map below, which it never
+                    // described; the pin map holds constant->value, not arg->proxy.)
+                    prepared_ground_instances: _, // TRAIL: GroundInstancePrepared
+                    ground_instance_roots: _,     // TRAIL: GroundInstanceRootAdded
+                    next_skolem_id: _,            // INVARIANT: monotone – a popped scope's Skolem
+                                                  // names must never be handed out again, so this counter deliberately
+                                                  // survives `pop` (re-using an id would alias two distinct witnesses).
+                },
+            arith_enc:
+                super::state::ArithEncoding {
+                    arith_abstracted_big_const: _, // SNAPSHOT (ContextState)
+                    arith_big_const_terms: _,      // NOT trailed: monotone parse-structural
+                    // set (same contract as `arith_parse_cache`); the watermark
+                    // follows it, and a popped tautology unit only costs propagation.
+                    arith_big_const_pair_watermark: _, // NOT trailed: ditto
+                    arith_terms: _,                    // TRAIL: ArithTermAdded
+                    interface_const_pins: _,           // accumulates constant->value pins; a stale
+                    // entry after `pop` only re-asserts a tautological `c = c` row,
+                    // which constrains nothing and can widen no model, so it is sound
+                    // to leave (cleared only by `reset`).
+                    arith_parse_cache: _, // INVARIANT: keyed by term structure
+                    arith_parse_overflow: _, // INVARIANT: keyed by term structure (same contract as arith_parse_cache)
+                    arith_purify: _,         // rebuilt from assertions each check
+                    arith_defined_terms: _,  // TRAIL: ArithDefinedTermAdded
+                    nl_dispatch_answered: _, // NOT trailed: per-check flag,
+                    trans_dispatch_answered: _, // NOT trailed: per-check flag,
+                    arith_const_axiom_pairs: _, // TRAIL: ArithConstAxiomAdded
+                    entailed_int_consts: _, // cleared wholesale by `pop` (see the field doc); empty = re-fold, never stale
+                    entailed_int_consts_upto: _, // reset to 0 with the map above
+                    case_split_terms: _,    // PER-SEARCH: cleared at `check_core` entry, so a
+                    // value left by a popped scope's `check` is overwritten before the
+                    // next search reads it (the case-split lemmas are SAT-scoped and
+                    // retracted by `pop`; the dedup set must not outlive them).
+                    case_split_rounds: _, // PER-SEARCH: same lifetime as `case_split_terms`
+                    lia_branch_atoms: _,  // PER-SEARCH: the minted atoms are SAT-database
+                    lia_branch_rounds: _, // PER-SEARCH: same lifetime as the memo
+                },
+            outcome:
+                super::state::Outcome {
+                    model: _,               // RESULT: cleared by `invalidate_results`
+                    unsat_core: _,          // RESULT: cleared by `invalidate_results`
+                    produce_unsat_cores: _, // INVARIANT: user option
+                    trans_delta_sat: _,     // NOT trailed: per-check flag
+                    // (cleared at every check entry, like its sibling above)
+                    // (same lifecycle as `nl_dispatch_answered` above)
+                    // cleared at every check_core entry; a pop mid-check cannot
+                    // leave a stale verdict attribution behind.
+                    #[cfg(test)]
+                        mbqi_round_clauses: _, // INVARIANT: test-only event log,
+                    // deliberately cumulative across `check`s and scopes (see the field
+                    // doc); restoring it would defeat what it measures.
+                    last_check: _, // RESULT: cleared by `invalidate_results` (the
+                    // cached verdict belongs to the assertion stack it was computed on,
+                    // exactly as `model` does)
+                    certification_failure: _, // RESULT: cleared with the cached verdict
+                    settings_epoch: _,        // INVARIANT: monotone – it counts *settings*
+                    // mutations, which are not scoped by push/pop; rolling it back would
+                    // let a cached verdict from before a `set-option` be matched again
+                    // after the pop.
+                    nl_algebraic_values: _, // RESULT: cleared with the cached verdict by
+                    // `invalidate_results` – the channel belongs to the check that
+                    // populated it, exactly as the model does.
+                    #[cfg(test)]
+                        repair_paths_saw_model: _, // INVARIANT: test-only event log,
+                    // deliberately cumulative across `check`s and scopes; restoring it
+                    // would defeat what it measures.
+                    model_blocking_active: _, // SNAPSHOT: restored from ContextState in
+                    // lockstep with `sat.pop()` retracting the blocking clauses (the
+                    // counter is a *lifetime* count for the scope, deliberately NOT
+                    // per-search: a second `check` must keep downgrading over the
+                    // first one's still-live restrictions).
+                    model_blocks_nongenuine: _, // SNAPSHOT: same lifetime as
+                                                // `model_blocking_active` – the clauses the count describes are
+                                                // retracted by the same `sat.pop()`.
+                },
+            scopes:
+                super::state::Scopes {
+                    context_stack: _,          // the scope stack itself
+                    trail: _,                  // the undo journal itself
+                    theory_processed_up_to: _, // INVARIANT: never read
+                },
             proof: _, // RESULT: emptied in place by `invalidate_results` (the
             // `Option` carries the `:produce-proofs` setting, so it is not taken)
-            simplifier: _,       // INVARIANT: term -> simplified term
-            statistics: _,       // INVARIANT: cumulative counters
-            bv_terms: _,         // TRAIL: BvTermAdded
-            has_bv_arith_ops: _, // SNAPSHOT
-            arith_terms: _,      // TRAIL: ArithTermAdded
-            ite_result_terms: _, // accumulates ite-result vars across `assert`s;
-            // a stale entry after `pop` only makes `axiomatize_arith_constant_
-            // equalities` re-emit a *valid* (redundant) triangle axiom, so it is
-            // sound to leave it (cleared wholesale only by `reset`).
-            ite_defs: _, // same accumulation discipline as `ite_result_terms`:
-            // entries are idempotent per hash-consed `ite` term, and a stale
-            // entry is only ever consulted for variables present in the live
-            // assertions (see the field doc in `solver/mod.rs`).
-            parity_generation: _,   // monotone counter; never needs restoring.
-            parity_last_derived: _, // monotone watermark on that counter.
-            parity_rows: _,         // TRAIL: ParityScanAdded
-            parity_watermark: _,    // TRAIL: ParityScanAdded
-            parity_lemmas: _,       // TRAIL: ParityLemmaAdded
-            quantifier_uf_funcs: _, // SNAPSHOT: quantifier completion ownership
-            numarg_proxies: _,      // accumulates arg->proxy entries; a stale entry
-            // only makes `eval_in_model` try a proxy that is no longer asserted
-            // (it falls back to the original term), so it is sound to leave.
-            // (This comment sat on the pin map below, which it never
-            // described; the pin map holds constant->value, not arg->proxy.)
-            interface_const_pins: _, // accumulates constant->value pins; a stale
-            // entry after `pop` only re-asserts a tautological `c = c` row,
-            // which constrains nothing and can widen no model, so it is sound
-            // to leave (cleared only by `reset`).
-            table_index_terms: _, // accumulates equality-ite table indices across
-            // `assert`s; a stale entry after `pop` only makes
-            // `eager_table_index_case_split` re-emit a *valid* (redundant)
-            // covering case-split, so it is sound to leave it (cleared only by
-            // `reset`).
-            table_index_domain_eqs: _, // accumulates domain case-split equalities;
-            // a stale entry only makes `link_table_index_comparisons` re-link a
-            // *valid* (redundant) implication, so it is sound to leave it
-            // (cleared only by `reset`).
-            zero_one_terms: _, // accumulates known 0/1-valued terms across `assert`s;
-            // a stale entry only makes later folds/splits re-apply *valid*
-            // (redundant) rewrites, so it is sound to leave it (cleared only by
-            // `reset`).
-            table_index_keys: _, // accumulates equality-ite keys per index across
-            // `assert`s; a stale entry only widens a *valid* domain split, so it
-            // is sound to leave it (cleared only by `reset`).
-            unit_eq_rep: _, // accumulates nullary define-fun `(= name body)` aliases;
-            // a stale entry only makes a domain split inherit a *valid* (possibly
-            // redundant) bound, so it is sound to leave it (cleared only by
-            // `reset`).
-            table_index_key_score: _, // accumulates per-key payload scores used only
-            // to order VSIDS bumps; a stale entry only re-orders a *valid*
-            // branching hint, so it is sound to leave it (cleared only by
-            // `reset`).
-            binary_table_results: _, // accumulates flattened 0/1-valued table results
-            // across `assert`s; a stale entry only re-emits *valid* (redundant)
-            // result splits / comparison links, so it is sound to leave it
-            // (cleared only by `reset`).
-            dt_var_constructors: _,    // TRAIL: DtVarConstructorAdded
-            arith_parse_cache: _,      // INVARIANT: keyed by term structure
-            arith_parse_overflow: _, // INVARIANT: keyed by term structure (same contract as arith_parse_cache)
-            tracked_compound_terms: _, // TRAIL: TrackedCompoundAdded
-            encoded_terms: _, // TRAIL: EncodedTermAdded (carries the displaced entry, so a polarity widened inside the scope is restored rather than dropped)
-            fp_constraint_cache: _, // INVARIANT: keyed by assertion term
-            encode_depth_exceeded: _, // SNAPSHOT
-            ff_certificate: _, // RESULT: cleared with the cached verdict by
-            // `invalidate_results` – the certificate belongs to the check
-            // that produced it, exactly as the model does.
-            set_terms_unconstrained: _, // SNAPSHOT
-            // PERSISTED: minted-atom suppression entries survive pops –
-            // they only ever suppress witnesses, a re-asserted equality
-            // is user-written and exempt, so a stale entry cannot change
-            // a verdict (see the field's doc on `Solver`).
-            bag_minted_eq_atoms: _,
-            // PERSISTED: declined-fold ids survive pops – the model pass
-            // skips ids no longer in the assertions, so a stale entry
-            // cannot degrade a later `sat` (see the field's doc).
-            bag_declined_folds: _,
-            // PERSISTED: definitions are script-global (see the field doc).
-            bag_fun_defs: _,
-            ff_terms_unconstrained: _, // SNAPSHOT
-            has_array_ops: _,          // SNAPSHOT
-            array_theory: _,           // SCOPED: snapshot/`pop` via `array_theory_scope`
-            // in `ContextState` (entries are encoded at `assert` time, not as
-            // individual `TrailOp`s).
-            array_select_terms: _, // Stage-1 bookkeeping: accumulates across
-            // `assert`s; no consumer yet (Stages 2–5 of ARRAY_THEORY_PLAN),
-            // so a stale entry after `pop` is harmless; cleared by `reset`.
-            array_store_terms: _,              // same as `array_select_terms`
-            array_axiom_instances: _,          // TRAIL: ArrayAxiomInstanceAdded
-            array_axioms_saturated: _,         // recomputed by every check's loop
-            array_witness_mints: _,            // recomputed (per-check counter)
-            array_witness_budget_exhausted: _, // recomputed (per-check flag)
-            arith_purify: _,                   // rebuilt from assertions each check
-            arith_defined_terms: _,            // TRAIL: ArithDefinedTermAdded
-            ff_dispatch_answered: _,           // NOT trailed: per-check ownership
-            nl_dispatch_answered: _,           // NOT trailed: per-check flag,
-            trans_dispatch_answered: _,        // NOT trailed: per-check flag,
-            trans_delta_sat: _,                // NOT trailed: per-check flag
-            // (cleared at every check entry, like its sibling above)
-            // (same lifecycle as `nl_dispatch_answered` above)
-            // cleared at every check_core entry; a pop mid-check cannot
-            // leave a stale verdict attribution behind.
-            arith_const_axiom_pairs: _, // TRAIL: ArithConstAxiomAdded
-            care_split_pairs: _,        // TRAIL: CareSplitAdded
-            numeric_eq_split_pairs: _,  // dedup across `check`s; SAT base
-            // clauses survive `pop`, so a stale entry only suppresses re-emitting
-            // a clause that is still present (sound).
-            array_ite_definitions: _,     // TRAIL: ArrayIteDefined
-            unpinned_uf_apps: _,          // TRAIL: UnpinnedUfAppAdded
-            prepared_ground_instances: _, // TRAIL: GroundInstancePrepared
-            ground_instance_roots: _,     // TRAIL: GroundInstanceRootAdded
-            dt_axiom_instances: _,        // TRAIL: DtAxiomInstanceAdded
-            dt_axioms_incomplete: _,      // SNAPSHOT
-            entailed_int_consts: _, // cleared wholesale by `pop` (see the field doc); empty = re-fold, never stale
-            entailed_int_consts_upto: _, // reset to 0 with the map above
-            #[cfg(test)]
-                mbqi_round_clauses: _, // INVARIANT: test-only event log,
-            // deliberately cumulative across `check`s and scopes (see the field
-            // doc); restoring it would defeat what it measures.
-            last_check: _, // RESULT: cleared by `invalidate_results` (the
-            // cached verdict belongs to the assertion stack it was computed on,
-            // exactly as `model` does)
-            certification_failure: _, // RESULT: cleared with the cached verdict
-            settings_epoch: _,        // INVARIANT: monotone – it counts *settings*
-            // mutations, which are not scoped by push/pop; rolling it back would
-            // let a cached verdict from before a `set-option` be matched again
-            // after the pop.
-            next_skolem_id: _, // INVARIANT: monotone – a popped scope's Skolem
-            // names must never be handed out again, so this counter deliberately
-            // survives `pop` (re-using an id would alias two distinct witnesses).
-            suppress_numeric_eq_trichotomy: _, // TRANSIENT: save/restored around a single
-            // `encode_depth` call in `encode_distinct_injective`; never observed
-            // set across an assertion boundary.
-            pending_numeric_eq_splits: _, // TRANSIENT: drained to empty by every
-            // `encode` before control returns to any caller, so no entry can
-            // outlive the encode that queued it, let alone a scope.
-            draining_numeric_eq_splits: _, // TRANSIENT: re-entrancy guard held
-            // only inside `drain_numeric_eq_splits`; false at every scope
-            // boundary.
+            simplifier: _, // INVARIANT: term -> simplified term
+            statistics: _, // INVARIANT: cumulative counters
+            ite:
+                super::state::IteTables {
+                    ite_result_terms: _, // accumulates ite-result vars across `assert`s;
+                    // a stale entry after `pop` only makes `axiomatize_arith_constant_
+                    // equalities` re-emit a *valid* (redundant) triangle axiom, so it is
+                    // sound to leave it (cleared wholesale only by `reset`).
+                    ite_defs: _, // same accumulation discipline as `ite_result_terms`:
+                    // entries are idempotent per hash-consed `ite` term, and a stale
+                    // entry is only ever consulted for variables present in the live
+                    // assertions (see the field doc in `solver/mod.rs`).
+                    table_index_terms: _, // accumulates equality-ite table indices across
+                    // `assert`s; a stale entry after `pop` only makes
+                    // `eager_table_index_case_split` re-emit a *valid* (redundant)
+                    // covering case-split, so it is sound to leave it (cleared only by
+                    // `reset`).
+                    table_index_domain_eqs: _, // accumulates domain case-split equalities;
+                    // a stale entry only makes `link_table_index_comparisons` re-link a
+                    // *valid* (redundant) implication, so it is sound to leave it
+                    // (cleared only by `reset`).
+                    zero_one_terms: _, // accumulates known 0/1-valued terms across `assert`s;
+                    // a stale entry only makes later folds/splits re-apply *valid*
+                    // (redundant) rewrites, so it is sound to leave it (cleared only by
+                    // `reset`).
+                    table_index_keys: _, // accumulates equality-ite keys per index across
+                    // `assert`s; a stale entry only widens a *valid* domain split, so it
+                    // is sound to leave it (cleared only by `reset`).
+                    unit_eq_rep: _, // accumulates nullary define-fun `(= name body)` aliases;
+                    // a stale entry only makes a domain split inherit a *valid* (possibly
+                    // redundant) bound, so it is sound to leave it (cleared only by
+                    // `reset`).
+                    table_index_key_score: _, // accumulates per-key payload scores used only
+                    // to order VSIDS bumps; a stale entry only re-orders a *valid*
+                    // branching hint, so it is sound to leave it (cleared only by
+                    // `reset`).
+                    binary_table_results: _, // accumulates flattened 0/1-valued table results
+                                             // across `assert`s; a stale entry only re-emits *valid* (redundant)
+                                             // result splits / comparison links, so it is sound to leave it
+                                             // (cleared only by `reset`).
+                },
+            parity:
+                super::state::ParityState {
+                    parity_generation: _,   // monotone counter; never needs restoring.
+                    parity_last_derived: _, // monotone watermark on that counter.
+                    parity_rows: _,         // TRAIL: ParityScanAdded
+                    parity_watermark: _,    // TRAIL: ParityScanAdded
+                    parity_lemmas: _,       // TRAIL: ParityLemmaAdded
+                },
+            dt:
+                super::state::DatatypeState {
+                    dt_var_constructors: _,  // TRAIL: DtVarConstructorAdded
+                    dt_axiom_instances: _,   // TRAIL: DtAxiomInstanceAdded
+                    dt_axioms_incomplete: _, // SNAPSHOT
+                    dt_derived_size_vars: _, // RESULT: cleared and repopulated per build
+                },
+            fp:
+                super::state::FpState {
+                    fp_constraint_cache: _, // INVARIANT: keyed by assertion term
+                    fp_fold_lemmas: _,      // TRAIL: FpFoldLemmaAdded
+                    fp_fold_pending: _,     // PER-CHECK: reset in `check_core`
+                    fp_fold_verify: _,      // PER-CHECK: set in the FP honesty gate
+                },
+            ff:
+                super::state::FfState {
+                    ff_certificate: _, // RESULT: cleared with the cached verdict by
+                    // `invalidate_results` – the certificate belongs to the check
+                    // that produced it, exactly as the model does.
+                    ff_terms_unconstrained: _, // SNAPSHOT
+                    ff_dispatch_answered: _,   // NOT trailed: per-check ownership
+                },
+            distinct:
+                super::state::DistinctState {
+                    care_split_pairs: _,       // TRAIL: CareSplitAdded
+                    numeric_eq_split_pairs: _, // dedup across `check`s; SAT base
+                    // clauses survive `pop`, so a stale entry only suppresses re-emitting
+                    // a clause that is still present (sound).
+                    suppress_numeric_eq_trichotomy: _, // TRANSIENT: save/restored around a single
+                    // `encode_depth` call in `encode_distinct_injective`; never observed
+                    // set across an assertion boundary.
+                    pending_numeric_eq_splits: _, // TRANSIENT: drained to empty by every
+                    // `encode` before control returns to any caller, so no entry can
+                    // outlive the encode that queued it, let alone a scope.
+                    draining_numeric_eq_splits: _, // TRANSIENT: re-entrancy guard held
+                    // only inside `drain_numeric_eq_splits`; false at every scope
+                    // boundary.
+                    has_injective_distinct: _, // INVARIANT: monotone latch – set once an
+                    // injective-map encoding exists; a popped scope's clauses vanish but
+                    // keeping the latch on only *over*-enables the (sound, deduplicated)
+                    // care-split proposals and the model honesty gate. Never re-cleared.
+                    colocated_split_done: _, // TRAIL: ColocatedSplitPairAdded – every
+                    distinct_guard_clauses: _, // TRAIL: DistinctGuardClauseAdded
+                    // insertion is journaled and retracted by exactly that op with the
+                    // clause it accompanied.
+                    colocated_rounds: _, // INVARIANT: monotone lifetime counter, mirroring
+                    // `arrangement_rounds`; the dedup set does the per-pair work.
+                    injective_distinct_specs: _, // INVARIANT: grows monotonically with each
+                    // encoding; a popped encoding's spec is checked against models it no
+                    // longer constrains. A stale spec can only demand pairwise-distinct
+                    // values of terms that were once `distinct` arguments: the gate then
+                    // compares model values and, at worst, downgrades a `Sat` it cannot
+                    // verify to `Unknown` – never the reverse. (Trimming on pop would
+                    // need its own trail entry for no soundness gain.)
+                    next_distinct_id: _, // INVARIANT: monotone – same rationale as
+                    // `next_skolem_id`: a popped large-`distinct` encoding's fresh sort,
+                    // functions and e-graph value ids must never be re-attached to a
+                    // different encoding, and re-encoding the same `Distinct` term after
+                    // a pop must mint a fresh family rather than collide with the popped
+                    // one's (still-interned) terms.
+                    arrangement_rounds: _, // PER-SEARCH: mirrors `case_split_rounds`;
+                                           // the internalized atoms are SAT-scoped (retracted by `pop`), so
+                                           // the round counter must not outlive them.
+                                           // FP fold state: the dedup set is SAT-scoped (each entry is
+                                           // journalled by `TrailOp::FpFoldLemmaAdded` and retracted with
+                                           // its clause); the two per-check flags are recomputed at every
+                                           // `check_core` entry before anything can read them.
+                },
+            certify:
+                super::state::CertifyState {
+                    unpinned_uf_apps: _,      // TRAIL: UnpinnedUfAppAdded
+                    eq_collision_verifies: _, // EVALUATION-LOCAL: saved/restored
+                    certify_live_read: _,     // EVALUATION-LOCAL: reset per conjunct
+                    certify_delta0: _,        // EVALUATION-LOCAL: same lifetime as the flag above
+                    // around each certificate evaluation, never read across checks.
+                    // clauses like case-split lemmas – retracted by `pop` – and the
+                    // memo is cleared at `check_core` entry with the rounds counter
+                    // (`check_core` owns both; see `MAX_LIA_BRANCH_ROUNDS`).
+                    congruence_gap_repair_rounds: _, // PER-CHECK: budget of the lazy congruence-gap repair
+                },
             solving: _, // TRANSIENT: set only for the extent of one
-            // `check_core` call, and `push`/`pop` cannot run inside one.
-            has_injective_distinct: _, // INVARIANT: monotone latch – set once an
-            // injective-map encoding exists; a popped scope's clauses vanish but
-            // keeping the latch on only *over*-enables the (sound, deduplicated)
-            // care-split proposals and the model honesty gate. Never re-cleared.
-            colocated_split_done: _, // TRAIL: ColocatedSplitPairAdded – every
-            distinct_guard_clauses: _, // TRAIL: DistinctGuardClauseAdded
-            // insertion is journaled and retracted by exactly that op with the
-            // clause it accompanied.
-            colocated_rounds: _, // INVARIANT: monotone lifetime counter, mirroring
-            // `arrangement_rounds`; the dedup set does the per-pair work.
-            injective_distinct_specs: _, // INVARIANT: grows monotonically with each
-            // encoding; a popped encoding's spec is checked against models it no
-            // longer constrains. A stale spec can only demand pairwise-distinct
-            // values of terms that were once `distinct` arguments: the gate then
-            // compares model values and, at worst, downgrades a `Sat` it cannot
-            // verify to `Unknown` – never the reverse. (Trimming on pop would
-            // need its own trail entry for no soundness gain.)
-            next_distinct_id: _, // INVARIANT: monotone – same rationale as
-            // `next_skolem_id`: a popped large-`distinct` encoding's fresh sort,
-            // functions and e-graph value ids must never be re-attached to a
-            // different encoding, and re-encoding the same `Distinct` term after
-            // a pop must mint a fresh family rather than collide with the popped
-            // one's (still-interned) terms.
-            case_split_terms: _, // PER-SEARCH: cleared at `check_core` entry, so a
-            // value left by a popped scope's `check` is overwritten before the
-            // next search reads it (the case-split lemmas are SAT-scoped and
-            // retracted by `pop`; the dedup set must not outlive them).
-            case_split_rounds: _, // PER-SEARCH: same lifetime as `case_split_terms`
-            lia_branch_atoms: _,  // PER-SEARCH: the minted atoms are SAT-database
-            eq_collision_verifies: _, // EVALUATION-LOCAL: saved/restored
-            certify_live_read: _, // EVALUATION-LOCAL: reset per conjunct
-            certify_delta0: _,    // EVALUATION-LOCAL: same lifetime as the flag above
-            // around each certificate evaluation, never read across checks.
-            // clauses like case-split lemmas – retracted by `pop` – and the
-            // memo is cleared at `check_core` entry with the rounds counter
-            // (`check_core` owns both; see `MAX_LIA_BRANCH_ROUNDS`).
-            lia_branch_rounds: _,   // PER-SEARCH: same lifetime as the memo
-            nl_algebraic_values: _, // RESULT: cleared with the cached verdict by
-            // `invalidate_results` – the channel belongs to the check that
-            // populated it, exactly as the model does.
-            #[cfg(test)]
-                repair_paths_saw_model: _, // INVARIANT: test-only event log,
-            // deliberately cumulative across `check`s and scopes; restoring it
-            // would defeat what it measures.
-            dt_derived_size_vars: _, // RESULT: cleared and repopulated per build
-            model_blocking_active: _, // SNAPSHOT: restored from ContextState in
-            // lockstep with `sat.pop()` retracting the blocking clauses (the
-            // counter is a *lifetime* count for the scope, deliberately NOT
-            // per-search: a second `check` must keep downgrading over the
-            // first one's still-live restrictions).
-            model_blocks_nongenuine: _, // SNAPSHOT: same lifetime as
-            // `model_blocking_active` – the clauses the count describes are
-            // retracted by the same `sat.pop()`.
-            congruence_gap_repair_rounds: _, // PER-CHECK: budget of the lazy congruence-gap repair
-            arrangement_rounds: _,           // PER-SEARCH: mirrors `case_split_rounds`;
-            // the internalized atoms are SAT-scoped (retracted by `pop`), so
-            // the round counter must not outlive them.
-            // FP fold state: the dedup set is SAT-scoped (each entry is
-            // journalled by `TrailOp::FpFoldLemmaAdded` and retracted with
-            // its clause); the two per-check flags are recomputed at every
-            // `check_core` entry before anything can read them.
-            fp_fold_lemmas: _,  // TRAIL: FpFoldLemmaAdded
-            fp_fold_pending: _, // PER-CHECK: reset in `check_core`
-            fp_fold_verify: _,  // PER-CHECK: set in the FP honesty gate
-            last_features: _,   // SNAPSHOT: recomputed in `check_core`; dropped
-            // wholesale by `invalidate_results` on any stack move, so a value
-            // left by a popped scope is stale and overwritten before reuse.
-
-            // (the 2026-11-24 BV landings)
-            constraint_sweep_pending: _, // NOT trailed: append-only journal of
-            // first constraint registrations, read only behind the sweep
-            // cursor; `push`/`pop` end the unified-BV generation (cursor
-            // reset), and the sweep re-derives each entry's linkage from the
-            // live `var_to_term` and sort tables.
-            constraint_sweep_cursor: _, // NOT trailed: a sweep position; reset
-            // to 0 when a unified-BV generation ends.
-            blastable_memo: _, // INVARIANT: memo of terms PROVEN blastable (a
-            // property of the term's structure, never of the active scope).
-            array_free_memo: _, // INVARIANT: ditto, terms proven free of
-                                // array operations.
+                        // `check_core` call, and `push`/`pop` cannot run inside one.
         } = self;
 
-        debug_assert_eq!(self.trail.len(), state.trail_position);
-        debug_assert_eq!(self.assertions.len(), state.num_assertions);
-        debug_assert_eq!(self.var_to_term.len(), state.num_vars);
-        debug_assert_eq!(self.has_false_assertion, state.has_false_assertion);
+        debug_assert_eq!(self.scopes.trail.len(), state.trail_position);
+        debug_assert_eq!(self.asserted.assertions.len(), state.num_assertions);
+        debug_assert_eq!(self.atoms.var_to_term.len(), state.num_vars);
+        debug_assert_eq!(self.asserted.has_false_assertion, state.has_false_assertion);
         debug_assert_eq!(self.mbqi.num_quantifiers(), state.num_mbqi_quantifiers);
         debug_assert_eq!(
             self.ematch_engine.num_quantifiers(),
             state.num_ematch_quantifiers
         );
-        debug_assert_eq!(self.has_quantifiers, state.has_quantifiers);
-        debug_assert_eq!(self.quantifier_uf_funcs, state.quantifier_uf_funcs);
-        debug_assert_eq!(self.has_bv_arith_ops, state.has_bv_arith_ops);
-        debug_assert_eq!(self.has_array_ops, state.has_array_ops);
-        debug_assert_eq!(self.encode_depth_exceeded, state.encode_depth_exceeded);
-        debug_assert_eq!(self.set_terms_unconstrained, state.set_terms_unconstrained);
-        debug_assert_eq!(self.ff_terms_unconstrained, state.ff_terms_unconstrained);
-        debug_assert_eq!(self.dt_axioms_incomplete, state.dt_axioms_incomplete);
+        debug_assert_eq!(self.quant.has_quantifiers, state.has_quantifiers);
+        debug_assert_eq!(self.quant.quantifier_uf_funcs, state.quantifier_uf_funcs);
+        debug_assert_eq!(self.bv_route.has_bv_arith_ops, state.has_bv_arith_ops);
+        debug_assert_eq!(self.arrays.has_array_ops, state.has_array_ops);
+        debug_assert_eq!(
+            self.asserted.encode_depth_exceeded,
+            state.encode_depth_exceeded
+        );
+        debug_assert_eq!(
+            self.sets.set_terms_unconstrained,
+            state.set_terms_unconstrained
+        );
+        debug_assert_eq!(self.ff.ff_terms_unconstrained, state.ff_terms_unconstrained);
+        debug_assert_eq!(self.dt.dt_axioms_incomplete, state.dt_axioms_incomplete);
     }
 }
 

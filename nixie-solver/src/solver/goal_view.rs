@@ -12,19 +12,19 @@ use super::Solver;
 impl Solver {
     /// The assertion roots, as a theory's ground passes read them.
     pub(crate) fn goal(&self) -> Goal<'_> {
-        Goal::new(&self.assertions)
+        Goal::new(&self.asserted.assertions)
     }
 
     /// The goal with the floating-point scan's per-assertion cache.
     pub(super) fn fp_goal(&mut self) -> FpGoal<'_> {
         FpGoal {
-            assertions: &self.assertions,
-            fp_constraint_cache: &mut self.fp_constraint_cache,
+            assertions: &self.asserted.assertions,
+            fp_constraint_cache: &mut self.fp.fp_constraint_cache,
         }
     }
 
     /// Drop the floating-point scan's cache (the assertion stack moved).
     pub(super) fn invalidate_fp_cache(&mut self) {
-        self.fp_constraint_cache.clear();
+        self.fp.fp_constraint_cache.clear();
     }
 }

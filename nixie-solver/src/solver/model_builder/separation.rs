@@ -55,9 +55,9 @@ impl Solver {
         if disequalities.is_empty() {
             return;
         }
-        let mut roots = self.assertions.clone();
-        roots.extend(self.certificate_assertions.iter().copied());
-        roots.extend(self.ground_instance_roots.iter().copied());
+        let mut roots = self.asserted.assertions.clone();
+        roots.extend(self.asserted.certificate_assertions.iter().copied());
+        roots.extend(self.quant.ground_instance_roots.iter().copied());
         let pinned = assertion_subterms(&roots, manager);
         let requirements = Requirements {
             disequalities: &disequalities,
@@ -275,7 +275,7 @@ impl Solver {
                 }
             }
         }
-        for (&var, constraint) in &self.var_to_constraint {
+        for (&var, constraint) in &self.atoms.var_to_constraint {
             spend(work)?;
             let Constraint::Eq(left, right) = *constraint else {
                 continue;

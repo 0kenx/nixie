@@ -66,8 +66,8 @@ fn on_worker_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static)
 /// model, ready for the gate.
 fn solver_with(assertions: Vec<TermId>) -> Solver {
     let mut solver = Solver::new();
-    solver.assertions = assertions;
-    solver.model = Some(Model::new());
+    solver.asserted.assertions = assertions;
+    solver.outcome.model = Some(Model::new());
     solver
 }
 
@@ -104,7 +104,7 @@ fn bv_certificate_reads_exact_wide_values_and_normalizes_raw_residues() {
     model.set(x, negative);
     let solver = solver_with(Vec::new());
     for certificate in [false, true] {
-        solver.eq_collision_verifies.set(certificate);
+        solver.certify.eq_collision_verifies.set(certificate);
         assert_eq!(
             solver.eval_in_model_outcome(equal, &model, &manager, 0),
             EvalOutcome::boolean(true)

@@ -74,7 +74,7 @@ impl Solver {
     /// was never turned on, since then the queue was never wired into the
     /// SAT engine at all and nothing ever reads it.
     pub(super) fn push_branch_priority(&self, vars: &[Var]) {
-        let Ok(mut queue) = self.branch_priority.lock() else {
+        let Ok(mut queue) = self.atoms.branch_priority.lock() else {
             return;
         };
         for &var in vars {

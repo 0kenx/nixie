@@ -758,7 +758,7 @@ impl Solver {
         {
             return None;
         }
-        let goal = Goal::parse(&self.assertions, m)?;
+        let goal = Goal::parse(&self.asserted.assertions, m)?;
         let (result, values, _stats) = solve(&goal, self.config.max_conflicts)?;
         match result {
             SolverResult::Sat => {
@@ -777,7 +777,7 @@ impl Solver {
                     };
                     model.set(node.original, term);
                 }
-                self.model = Some(model);
+                self.outcome.model = Some(model);
             }
             SolverResult::Unsat => self.build_unsat_core(),
             SolverResult::Unknown => {}

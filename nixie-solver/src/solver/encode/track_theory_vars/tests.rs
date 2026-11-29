@@ -351,11 +351,16 @@ fn render_effects(solver: &mut Solver, probe_terms: &[TermId]) -> String {
     use core::fmt::Write as _;
     let mut out = String::new();
 
-    let mut arith: Vec<TermId> = solver.arith_terms.iter().copied().collect();
+    let mut arith: Vec<TermId> = solver.arith_enc.arith_terms.iter().copied().collect();
     arith.sort_unstable();
-    let mut bv: Vec<TermId> = solver.bv_terms.iter().copied().collect();
+    let mut bv: Vec<TermId> = solver.bv_route.bv_terms.iter().copied().collect();
     bv.sort_unstable();
-    let mut memo: Vec<TermId> = solver.tracked_compound_terms.iter().copied().collect();
+    let mut memo: Vec<TermId> = solver
+        .atoms
+        .tracked_compound_terms
+        .iter()
+        .copied()
+        .collect();
     memo.sort_unstable();
 
     let _ = writeln!(out, "arith_terms={arith:?}");
@@ -364,10 +369,10 @@ fn render_effects(solver: &mut Solver, probe_terms: &[TermId]) -> String {
     let _ = writeln!(
         out,
         "flags: bv_arith={} array={}",
-        solver.has_bv_arith_ops, solver.has_array_ops
+        solver.bv_route.has_bv_arith_ops, solver.arrays.has_array_ops
     );
-    let _ = writeln!(out, "trail_len={}", solver.trail.len());
-    for op in &solver.trail {
+    let _ = writeln!(out, "trail_len={}", solver.scopes.trail.len());
+    for op in &solver.scopes.trail {
         let _ = writeln!(out, "  {op:?}");
     }
     for &t in probe_terms {
@@ -417,12 +422,15 @@ fn corpus_effects_match_the_recursive_implementation() {
         solver.track_theory_vars(t, &manager);
     }
 
-    assert_eq!(solver.arith_terms.len(), 69, "arith_terms");
-    assert_eq!(solver.bv_terms.len(), 6, "bv_terms");
-    assert_eq!(solver.tracked_compound_terms.len(), 528, "memo");
-    assert_eq!(solver.trail.len(), 603, "trail length");
-    assert!(solver.has_bv_arith_ops, "bvudiv/bvsdiv/... set this flag");
-    assert!(solver.has_array_ops, "select sets this flag");
+    assert_eq!(solver.arith_enc.arith_terms.len(), 69, "arith_terms");
+    assert_eq!(solver.bv_route.bv_terms.len(), 6, "bv_terms");
+    assert_eq!(solver.atoms.tracked_compound_terms.len(), 528, "memo");
+    assert_eq!(solver.scopes.trail.len(), 603, "trail length");
+    assert!(
+        solver.bv_route.has_bv_arith_ops,
+        "bvudiv/bvsdiv/... set this flag"
+    );
+    assert!(solver.arrays.has_array_ops, "select sets this flag");
 
     let digest = fnv1a(&render_effects(&mut solver, &terms));
     assert_eq!(
@@ -490,23 +498,23 @@ fn registers_arith_bv_and_opaque_atoms() {
     solver.track_theory_vars(udiv, &manager);
 
     // `i` (a numeric variable), `mod` and `f(i)` (opaque numeric atoms).
-    assert!(solver.arith_terms.contains(&i));
-    assert!(solver.arith_terms.contains(&modt));
-    assert!(solver.arith_terms.contains(&fi));
+    assert!(solver.arith_enc.arith_terms.contains(&i));
+    assert!(solver.arith_enc.arith_terms.contains(&modt));
+    assert!(solver.arith_enc.arith_terms.contains(&fi));
     // The integer literal is a value, not a variable.
-    assert!(!solver.arith_terms.contains(&seven));
+    assert!(!solver.arith_enc.arith_terms.contains(&seven));
     // Bitvector leaves get a BV variable of the right width, and are also
     // interned arithmetically (BV comparisons run as bounded integers).
-    assert!(solver.bv_terms.contains(&v));
-    assert!(solver.bv_terms.contains(&w));
+    assert!(solver.bv_route.bv_terms.contains(&v));
+    assert!(solver.bv_route.bv_terms.contains(&w));
     assert!(solver.bv.get_bv(v).is_some());
     // Compound nodes are memoised, leaves are not.
-    assert!(solver.tracked_compound_terms.contains(&modt));
-    assert!(solver.tracked_compound_terms.contains(&add));
-    assert!(solver.tracked_compound_terms.contains(&udiv));
-    assert!(!solver.tracked_compound_terms.contains(&i));
+    assert!(solver.atoms.tracked_compound_terms.contains(&modt));
+    assert!(solver.atoms.tracked_compound_terms.contains(&add));
+    assert!(solver.atoms.tracked_compound_terms.contains(&udiv));
+    assert!(!solver.atoms.tracked_compound_terms.contains(&i));
     // `bvudiv` is what makes the BV conflict detector look for arithmetic ops.
-    assert!(solver.has_bv_arith_ops);
+    assert!(solver.bv_route.has_bv_arith_ops);
 }
 
 /// A sub-expression reachable by two paths is claimed once, so its trail entry
@@ -530,12 +538,14 @@ fn shared_subterm_is_claimed_exactly_once() {
     solver.track_theory_vars(top, &manager);
 
     let claims = solver
+        .scopes
         .trail
         .iter()
         .filter(|op| matches!(op, TrailOp::TrackedCompoundAdded { term } if *term == shared))
         .count();
     assert_eq!(claims, 1, "a shared subterm must be claimed exactly once");
     let arith_adds = solver
+        .scopes
         .trail
         .iter()
         .filter(|op| matches!(op, TrailOp::ArithTermAdded { term } if *term == i0))
@@ -562,6 +572,7 @@ fn children_are_visited_left_to_right() {
     solver.track_theory_vars(top, &manager);
 
     let order: Vec<TermId> = solver
+        .scopes
         .trail
         .iter()
         .filter_map(|op| match op {
@@ -629,11 +640,15 @@ fn survives_a_deep_chain_on_a_small_stack() {
             // Every `bvnot` level is a claimed compound; the one leaf variable
             // is a BV term instead.
             assert_eq!(
-                solver.tracked_compound_terms.len(),
+                solver.atoms.tracked_compound_terms.len(),
                 DEPTH,
                 "the walk must reach every level of a {DEPTH}-deep chain, not stop partway"
             );
-            assert_eq!(solver.bv_terms.len(), 1, "the chain's single leaf variable");
+            assert_eq!(
+                solver.bv_route.bv_terms.len(),
+                1,
+                "the chain's single leaf variable"
+            );
         })
         .expect("spawning a 128 KiB-stack thread should succeed");
 
@@ -669,27 +684,27 @@ fn finite_field_shared_dag_tracking_is_memoized_and_scope_consistent() {
         let mut solver = Solver::new();
         for _ in 0..2 {
             solver.push();
-            let before = solver.trail.len();
+            let before = solver.scopes.trail.len();
             solver.track_theory_vars(root, &manager);
-            assert!(solver.ff_terms_unconstrained);
-            assert_eq!(solver.trail.len() - before, compounds.len());
+            assert!(solver.ff.ff_terms_unconstrained);
+            assert_eq!(solver.scopes.trail.len() - before, compounds.len());
             assert!(
                 compounds
                     .iter()
-                    .all(|t| solver.tracked_compound_terms.contains(t))
+                    .all(|t| solver.atoms.tracked_compound_terms.contains(t))
             );
-            let after = solver.trail.len();
+            let after = solver.scopes.trail.len();
             // Even an independently reset tripwire is re-armed on a memo hit.
-            solver.ff_terms_unconstrained = false;
+            solver.ff.ff_terms_unconstrained = false;
             solver.track_theory_vars(root, &manager);
-            assert!(solver.ff_terms_unconstrained);
-            assert_eq!(solver.trail.len(), after);
+            assert!(solver.ff.ff_terms_unconstrained);
+            assert_eq!(solver.scopes.trail.len(), after);
             solver.pop();
-            assert!(!solver.ff_terms_unconstrained);
+            assert!(!solver.ff.ff_terms_unconstrained);
             assert!(
                 compounds
                     .iter()
-                    .all(|t| !solver.tracked_compound_terms.contains(t))
+                    .all(|t| !solver.atoms.tracked_compound_terms.contains(t))
             );
         }
     }
@@ -706,8 +721,8 @@ fn field_tracking_checks_opaque_results_and_arguments_independently() {
         let mut solver = Solver::new();
         solver.push();
         solver.track_theory_vars(root, &manager);
-        assert!(solver.ff_terms_unconstrained);
+        assert!(solver.ff.ff_terms_unconstrained);
         solver.pop();
-        assert!(!solver.ff_terms_unconstrained);
+        assert!(!solver.ff.ff_terms_unconstrained);
     }
 }

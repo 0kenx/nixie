@@ -90,7 +90,7 @@ impl Solver {
     /// Get the model (if sat)
     #[must_use]
     pub fn model(&self) -> Option<&Model> {
-        self.model.as_ref()
+        self.outcome.model.as_ref()
     }
 
     /// Congruence-closed function-application entries from the EUF solver for

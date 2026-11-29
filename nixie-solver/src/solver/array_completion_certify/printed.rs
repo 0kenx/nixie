@@ -40,11 +40,12 @@ impl Solver {
     /// candidate decision (48) certified as printed.
     #[must_use]
     pub(crate) fn model_already_certified(&self) -> bool {
-        let Some(model) = self.model.as_ref() else {
+        let Some(model) = self.outcome.model.as_ref() else {
             return false;
         };
-        self.candidate_certified_as_printed
+        self.arrays.candidate_certified_as_printed
             || self
+                .arrays
                 .certified_array_model
                 .as_ref()
                 .is_some_and(|certified| certified == model.assignments())
@@ -66,6 +67,7 @@ impl Solver {
     ) -> Result<(), String> {
         let assertions = goal.to_vec();
         let assignments = self
+            .outcome
             .model
             .as_ref()
             .map(|model| model.assignments().clone())
@@ -77,7 +79,7 @@ impl Solver {
             .iter()
             .filter_map(|&array| printed.get(&array).map(|&value| (array, value)))
             .collect();
-        let logic = self.logic.clone();
+        let logic = self.asserted.logic.clone();
         let mut queries = super::QueryBudget::for_solver(self);
         if goal.certificate_passes(self, &completion, manager, logic.as_deref(), &mut queries) {
             return Ok(());
@@ -116,6 +118,7 @@ impl Solver {
     ) -> bool {
         let assertions = goal.to_vec();
         let assignments = self
+            .outcome
             .model
             .as_ref()
             .map(|model| model.assignments().clone())
@@ -125,7 +128,7 @@ impl Solver {
         else {
             return false;
         };
-        let logic = self.logic.clone();
+        let logic = self.asserted.logic.clone();
         let mut merged: FxHashMap<TermId, TermId> = FxHashMap::default();
         let mut queries = super::QueryBudget::for_solver(self);
         for group in super::groups::array_groups(&goal.arrays, &goal.assertions, manager) {
@@ -163,9 +166,9 @@ impl Solver {
         if !goal.certificate_passes(self, &merged, manager, logic.as_deref(), &mut queries) {
             return false;
         }
-        let original = self.model.clone();
+        let original = self.outcome.model.clone();
         self.install_completed_model(&goal, &merged, manager);
-        if let Some(model) = self.model.as_mut() {
+        if let Some(model) = self.outcome.model.as_mut() {
             let mut scalars: Vec<(TermId, TermId)> = printed
                 .iter()
                 .filter(|(term, _)| !merged.contains_key(*term))
@@ -175,11 +178,11 @@ impl Solver {
             for (term, value) in scalars {
                 model.set(term, value);
             }
-            self.certified_array_model = Some(model.assignments().clone());
+            self.arrays.certified_array_model = Some(model.assignments().clone());
         }
         if self.model_refutes_assertions(manager) {
-            self.model = original;
-            self.certified_array_model = None;
+            self.outcome.model = original;
+            self.arrays.certified_array_model = None;
             return false;
         }
         true

@@ -102,7 +102,7 @@ struct QueryBudget {
 impl QueryBudget {
     fn for_solver(solver: &Solver) -> Self {
         let conflicts = (solver.config.max_conflicts > 0).then(|| {
-            if solver.completion_work.cached {
+            if solver.arrays.completion_work.cached {
                 return solver.config.max_conflicts;
             }
             let sat = solver
@@ -111,6 +111,7 @@ impl QueryBudget {
                 .map(|limit| limit.saturating_sub(solver.sat.stats().conflicts))
                 .unwrap_or(solver.config.max_conflicts);
             let theory = solver
+                .budget
                 .check_theory_conflict_ceiling
                 .saturating_sub(solver.statistics.conflicts);
             let bv = solver
@@ -119,7 +120,7 @@ impl QueryBudget {
                 .saturating_sub(solver.bv.conflicts_spent());
             sat.min(theory).min(bv)
         });
-        let decisions = if solver.completion_work.cached {
+        let decisions = if solver.arrays.completion_work.cached {
             (solver.config.max_decisions > 0).then_some(solver.config.max_decisions)
         } else {
             solver
@@ -127,7 +128,7 @@ impl QueryBudget {
                 .max_decisions()
                 .map(|limit| limit.saturating_sub(solver.sat.stats().decisions))
         };
-        let shared = solver.completion_work.clone();
+        let shared = solver.arrays.completion_work.clone();
         let charged_conflicts = shared.conflicts.load(core::sync::atomic::Ordering::Relaxed);
         let charged_decisions = shared.decisions.load(core::sync::atomic::Ordering::Relaxed);
         Self {
@@ -135,7 +136,7 @@ impl QueryBudget {
             shared,
             charged_conflicts,
             charged_decisions,
-            deadline: solver.check_deadline,
+            deadline: solver.budget.check_deadline,
             conflicts: conflicts.map(|n| n.saturating_sub(charged_conflicts)),
             decisions: decisions.map(|n| n.saturating_sub(charged_decisions)),
         }
@@ -289,7 +290,7 @@ impl Solver {
     /// certificate verified rather than the partial candidate.  A `false`
     /// leaves the solver exactly as it was found.
     pub(super) fn certify_sat_by_array_completion(&mut self, manager: &mut TermManager) -> bool {
-        let original = self.model.clone();
+        let original = self.outcome.model.clone();
         // Already completed in this check (at the MBQI saturation point, see
         // `check_core`): the model carries the certified interpretation.
         if original
@@ -307,8 +308,8 @@ impl Solver {
         // implies it; a disagreement means the two readings differ, and then
         // the original model is what stays.
         if self.model_refutes_assertions(manager) {
-            self.model = original;
-            self.certified_array_model = None;
+            self.outcome.model = original;
+            self.arrays.certified_array_model = None;
             return false;
         }
         true
@@ -319,7 +320,8 @@ impl Solver {
     /// Equality of the whole assignment map, not a look at the arrays' values:
     /// a model that merely binds an array to a value term was not certified.
     fn completion_already_installed(&self, model: &Model) -> bool {
-        self.certified_array_model
+        self.arrays
+            .certified_array_model
             .as_ref()
             .is_some_and(|certified| certified == model.assignments())
     }
@@ -340,20 +342,21 @@ impl Solver {
         &mut self,
         manager: &mut TermManager,
     ) -> Option<(Goal, FxHashMap<TermId, TermId>)> {
-        if !self.has_quantifiers || self.certificate_assertions.is_empty() {
+        if !self.quant.has_quantifiers || self.asserted.certificate_assertions.is_empty() {
             return None;
         }
         let assignments = self
+            .outcome
             .model
             .as_ref()
             .map(|m| m.assignments().clone())
             .unwrap_or_default();
-        let assertions = self.certificate_assertions.clone();
+        let assertions = self.asserted.certificate_assertions.clone();
         if !is_small_enough_to_certify(&assertions, manager) {
             return None;
         }
         let goal = Goal::build(&assertions, &assignments, manager)?;
-        let logic = self.logic.clone();
+        let logic = self.asserted.logic.clone();
         let mut queries = QueryBudget::for_solver(self);
         // The joint search first, exactly as before whenever it is within its
         // bound, so a goal it certified keeps the interpretation it had.
@@ -480,7 +483,7 @@ impl Solver {
         completion: &FxHashMap<TermId, TermId>,
         manager: &TermManager,
     ) {
-        let model = self.model.get_or_insert_with(Model::new);
+        let model = self.outcome.model.get_or_insert_with(Model::new);
         let completed: FxHashSet<TermId> = goal.arrays.iter().copied().collect();
         let mut stale: Vec<TermId> = model
             .assignments()
@@ -497,7 +500,7 @@ impl Solver {
                 model.set(array, value);
             }
         }
-        self.certified_array_model = Some(model.assignments().clone());
+        self.arrays.certified_array_model = Some(model.assignments().clone());
     }
 }
 

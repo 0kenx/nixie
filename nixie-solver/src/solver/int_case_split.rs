@@ -169,7 +169,7 @@ impl Solver {
         // logically valid over the reachable values).
         let mut candidates: Vec<(TermId, i64, i64)> = Vec::new();
         for t in &uf_args {
-            if self.case_split_terms.contains(t) {
+            if self.arith_enc.case_split_terms.contains(t) {
                 continue;
             }
             let Some(&(Some(lo), Some(hi))) = bounds.get(t) else {
@@ -199,7 +199,7 @@ impl Solver {
                 lits.push(lit);
             }
             self.sat.add_clause(lits);
-            self.case_split_terms.insert(term);
+            self.arith_enc.case_split_terms.insert(term);
         }
     }
 
@@ -230,7 +230,7 @@ impl Solver {
         // reported `sat`).  Int-sorted UF arguments are selected by
         // `collect_int_uf_args` (int_sort only); Real arguments are never
         // enumerated, so dropping the global flag is sound.
-        if self.case_split_rounds >= MAX_CASE_SPLIT_ROUNDS {
+        if self.arith_enc.case_split_rounds >= MAX_CASE_SPLIT_ROUNDS {
             return false;
         }
 
@@ -277,7 +277,7 @@ impl Solver {
 
         let mut candidates: Vec<(TermId, i64, i64)> = Vec::new();
         for t in &uf_args {
-            if self.case_split_terms.contains(t) {
+            if self.arith_enc.case_split_terms.contains(t) {
                 continue;
             }
             let Some(&(Some(lo), Some(hi))) = bounds.get(t) else {
@@ -321,10 +321,10 @@ impl Solver {
                 lits.push(lit);
             }
             self.sat.add_clause(lits);
-            self.case_split_terms.insert(term);
+            self.arith_enc.case_split_terms.insert(term);
         }
 
-        self.case_split_rounds += 1;
+        self.arith_enc.case_split_rounds += 1;
         true
     }
 
@@ -340,8 +340,8 @@ impl Solver {
         let int_sort = manager.sorts.int_sort;
         let mut seen: FxHashSet<TermId> = FxHashSet::default();
         let mut out: Vec<TermId> = Vec::new();
-        let mut roots = self.assertions.clone();
-        let mut instances: Vec<_> = self.ground_instance_roots.iter().copied().collect();
+        let mut roots = self.asserted.assertions.clone();
+        let mut instances: Vec<_> = self.quant.ground_instance_roots.iter().copied().collect();
         instances.sort_unstable();
         roots.extend(instances);
         let mut visited = FxHashSet::default();
@@ -389,7 +389,7 @@ impl Solver {
     /// the module-level soundness note.
     fn compute_int_bounds(&self) -> FxHashMap<TermId, (Option<i64>, Option<i64>)> {
         let mut facts: Vec<Fact> = Vec::new();
-        for (&var, parsed) in &self.var_to_parsed_arith {
+        for (&var, parsed) in &self.atoms.var_to_parsed_arith {
             if !self.atom_is_level0_true(var) {
                 continue;
             }
@@ -408,7 +408,7 @@ impl Solver {
             if parsed.terms.iter().any(|(_, c)| c.denom() != &1) {
                 continue;
             }
-            let dir = match self.var_to_constraint.get(&var) {
+            let dir = match self.atoms.var_to_constraint.get(&var) {
                 Some(Constraint::Eq(_, _)) => Dir::Eq,
                 _ => match parsed.constraint_type {
                     ArithConstraintType::Lt => Dir::Le,
@@ -491,7 +491,7 @@ impl Solver {
     }
 
     pub(super) fn refine_lia_branch_requests(&mut self, manager: &mut TermManager) -> bool {
-        if self.lia_branch_rounds >= Self::MAX_LIA_BRANCH_ROUNDS {
+        if self.arith_enc.lia_branch_rounds >= Self::MAX_LIA_BRANCH_ROUNDS {
             return false;
         }
         let requests = self.arith.take_lia_branch_requests();
@@ -541,7 +541,7 @@ impl Solver {
             let atom = manager.mk_ge(poly, k_term);
             // Memo: the term is hash-consed, so a repeated (form, k)
             // request is the SAME term – mint each atom once.
-            if !self.lia_branch_atoms.insert(atom) {
+            if !self.arith_enc.lia_branch_atoms.insert(atom) {
                 continue;
             }
             let lit = self.encode(atom, manager);
@@ -553,7 +553,7 @@ impl Solver {
             }
         }
         if minted > 0 {
-            self.lia_branch_rounds += 1;
+            self.arith_enc.lia_branch_rounds += 1;
         }
         minted > 0
     }

@@ -16,7 +16,7 @@ fn falsified_candidate_model_fails_closed() {
     solver.assert(a, &mut manager);
     let mut wrong_model = Model::new();
     wrong_model.set(a, false_term);
-    solver.model = Some(wrong_model);
+    solver.outcome.model = Some(wrong_model);
 
     assert_eq!(
         solver.certify_result(SolverResult::Sat, &mut manager),
@@ -42,10 +42,10 @@ fn sat_certificate_uses_untouched_assertion_not_preprocessed_copy() {
     // Simulate an unsound preprocessing rewrite.  The independent ledger
     // must still contain `a`, so a model that only satisfies the corrupted
     // search assertion is rejected.
-    solver.assertions[0] = true_term;
+    solver.asserted.assertions[0] = true_term;
     let mut wrong_model = Model::new();
     wrong_model.set(a, false_term);
-    solver.model = Some(wrong_model);
+    solver.outcome.model = Some(wrong_model);
 
     assert_eq!(
         solver.certify_result(SolverResult::Sat, &mut manager),
@@ -87,7 +87,7 @@ fn unsat_certificate_uses_untouched_assertion_not_preprocessed_copy() {
 
     // A contradiction manufactured by a buggy preprocessing pass must not
     // become the LRAT checker's original formula.
-    solver.assertions[0] = corrupted;
+    solver.asserted.assertions[0] = corrupted;
 
     assert_eq!(
         solver.certify_result(SolverResult::Unsat, &mut manager),

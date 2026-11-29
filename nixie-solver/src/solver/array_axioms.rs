@@ -114,14 +114,14 @@ impl Solver {
     /// Use the same binder boundary as the axiom collector: bound reads only
     /// acquire ground semantics when their instances are encoded.
     pub(super) fn mark_array_ops(&mut self, root: TermId, manager: &TermManager) {
-        if self.has_array_ops {
+        if self.arrays.has_array_ops {
             return;
         }
         // Proven-free subtree skipping (see `array_free_memo`): a node
         // whose completed walk found no array op makes its whole subtree
         // skippable, so the first assertion over a shared meganode prefix
         // pays the walk and its siblings look it up.
-        let proven = self.array_free_memo.borrow();
+        let proven = self.arrays.array_free_memo.borrow();
         let mut stack = vec![root];
         let mut seen = FxHashSet::default();
         while let Some(term) = stack.pop() {
@@ -138,7 +138,7 @@ impl Solver {
                 || is_array_sorted(term, manager)
             {
                 // Restored from the push snapshot together with the roots.
-                self.has_array_ops = true;
+                self.arrays.has_array_ops = true;
                 return;
             }
             if !matches!(data.kind, TermKind::Forall { .. } | TermKind::Exists { .. }) {
@@ -150,7 +150,8 @@ impl Solver {
         // descend, so a cached node certifies only what the walk checked –
         // skipping it later is identical to re-walking it).
         drop(proven);
-        self.array_free_memo
+        self.arrays
+            .array_free_memo
             .borrow_mut()
             .extend(seen.iter().copied());
     }
@@ -162,11 +163,11 @@ impl Solver {
     /// axiom instance (so the reported `Sat` is trustworthy for the array
     /// atoms).
     pub(super) fn instantiate_array_axioms(&mut self, manager: &mut TermManager) -> bool {
-        if self.array_axiom_instances.len() >= MAX_ARRAY_AXIOM_INSTANCES {
+        if self.arrays.array_axiom_instances.len() >= MAX_ARRAY_AXIOM_INSTANCES {
             // Budget exhausted: NOT a fixpoint.  The caller must not mark the
             // refinement saturated (`array_axioms_saturated` stays `false` so
             // the Context honesty gate keeps guarding a `Sat` verdict).
-            self.array_witness_budget_exhausted = true;
+            self.arrays.array_witness_budget_exhausted = true;
             return false;
         }
 
@@ -176,17 +177,17 @@ impl Solver {
         // lemmas seed further instantiation (saturation).
         let mut collected = ArrayStructure::default();
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        for &root in &self.assertions {
+        for &root in &self.asserted.assertions {
             collect_array_structure(root, true, manager, &mut visited, &mut collected);
         }
-        for &root in self.array_axiom_instances.iter() {
+        for &root in self.arrays.array_axiom_instances.iter() {
             collect_array_structure(root, false, manager, &mut visited, &mut collected);
         }
 
         // Quantifier instances are conditional on their owning quantifier.
         // Discover their terms, but never promote a conditional equality or
         // disequality to an asserted fact. Sort roots for deterministic emission.
-        let mut instance_roots: Vec<_> = self.ground_instance_roots.iter().copied().collect();
+        let mut instance_roots: Vec<_> = self.quant.ground_instance_roots.iter().copied().collect();
         instance_roots.sort_unstable();
         for root in instance_roots {
             collect_array_structure_with_asserted(
@@ -265,7 +266,7 @@ impl Solver {
         let mut candidates: Vec<TermId> = Vec::new();
         build_cardinality_refutations(manager, &collected, &mut candidates);
         let mut budget = WitnessBudget {
-            used: self.array_witness_mints,
+            used: self.arrays.array_witness_mints,
             exhausted: false,
         };
         // Derived equality atoms need read consequences only when the
@@ -291,13 +292,13 @@ impl Solver {
                 pairs: &congruence_pairs,
                 euf: Some(&self.euf),
             },
-            &self.array_axiom_instances,
+            &self.arrays.array_axiom_instances,
             &mut candidates,
             &mut budget,
         );
-        self.array_witness_mints = budget.used;
+        self.arrays.array_witness_mints = budget.used;
         if budget.exhausted {
-            self.array_witness_budget_exhausted = true;
+            self.arrays.array_witness_budget_exhausted = true;
         }
         let mut ssc_premise_pairs: Vec<(TermId, TermId)> = Vec::new();
         build_store_congruence(manager, &collected, &mut candidates, &mut ssc_premise_pairs);
@@ -389,11 +390,11 @@ impl Solver {
                 continue;
             }
             let atom = manager.mk_eq(a, b);
-            if self.term_to_var.contains_key(&atom) {
+            if self.atoms.term_to_var.contains_key(&atom) {
                 continue;
             }
             let _ = self.encode(atom, manager);
-            debug_assert!(self.term_to_var.contains_key(&atom));
+            debug_assert!(self.atoms.term_to_var.contains_key(&atom));
             interface_atoms_encoded += 1;
         }
 
@@ -417,9 +418,9 @@ impl Solver {
         // that cost shape.
         let mut to_add: Vec<TermId> = Vec::new();
         {
-            let model = self.model.as_ref();
+            let model = self.outcome.model.as_ref();
             for &inst in &candidates {
-                if self.array_axiom_instances.contains(&inst) {
+                if self.arrays.array_axiom_instances.contains(&inst) {
                     continue;
                 }
                 // Upward-closure instances keep the model filter: they are
@@ -437,7 +438,7 @@ impl Solver {
                 to_add.push(inst);
             }
             for &inst in &upward_candidates {
-                if self.array_axiom_instances.contains(&inst) {
+                if self.arrays.array_axiom_instances.contains(&inst) {
                     continue;
                 }
                 // Upward-closure instances keep the model filter: they are
@@ -464,18 +465,19 @@ impl Solver {
 
         let mut added = interface_atoms_encoded > 0;
         for inst in to_add {
-            if self.array_axiom_instances.len() >= MAX_ARRAY_AXIOM_INSTANCES {
+            if self.arrays.array_axiom_instances.len() >= MAX_ARRAY_AXIOM_INSTANCES {
                 break;
             }
             // `insert` returns false if this exact instance is already tracked
             // (it may appear twice within one candidate batch).
-            if !self.array_axiom_instances.insert(inst) {
+            if !self.arrays.array_axiom_instances.insert(inst) {
                 continue;
             }
             // Journal the instance so a `pop` retracts the dedup entry together
             // with the lemma clause the SAT core drops: keeping the entry would
             // silently suppress an axiom a later scope still needs.
-            self.trail
+            self.scopes
+                .trail
                 .push(super::trail::TrailOp::ArrayAxiomInstanceAdded { term: inst });
             let lit = self.encode(inst, manager);
             let _ = self.sat.add_clause([lit]);
@@ -516,7 +518,7 @@ impl Solver {
             return PairSeparation::Euf;
         }
         let atom = manager.mk_eq(a, b);
-        if let Some(&var) = self.term_to_var.get(&atom)
+        if let Some(&var) = self.atoms.term_to_var.get(&atom)
             && self.sat.model_value(var).is_false()
         {
             // Only an *entailed* falsity (assigned at the root level: unit

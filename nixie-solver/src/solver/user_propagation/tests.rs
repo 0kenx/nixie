@@ -25,7 +25,7 @@ fn model_gate_checks_reasons_independently_of_search() {
             )
             .is_ok()
     );
-    solver.model = Some(Model::new());
+    solver.outcome.model = Some(Model::new());
     assert!(!solver.validate_user_model(&tm));
 }
 
@@ -69,7 +69,7 @@ fn model_replay_evaluates_formulas_and_drops_values_between_models() {
         if let Some(qv) = qv {
             model.set(q, tm.mk_bool(qv));
         }
-        solver.model = Some(model);
+        solver.outcome.model = Some(model);
         assert_eq!(solver.validate_user_model(&tm), expected);
     }
 }
@@ -99,7 +99,7 @@ fn model_replay_checks_unwatched_negations_and_rejects_foreign_vocabulary() {
             let mut model = Model::new();
             model.set(p, tm.mk_bool(pv));
             model.set(q, tm.mk_true());
-            solver.model = Some(model);
+            solver.outcome.model = Some(model);
             assert_eq!(solver.validate_user_model(&tm), !foreign && !pv);
         }
     }
@@ -122,7 +122,7 @@ fn model_gate_checks_certificates_independently_of_search() {
             .register_user_propagator(Box::new(UnregisteredCertificate(step)), &[], &mut tm)
             .is_ok()
     );
-    solver.model = Some(Model::new());
+    solver.outcome.model = Some(Model::new());
     assert!(!solver.validate_user_model(&tm));
 }
 #[test]
@@ -148,6 +148,6 @@ fn model_gate_checks_domain_certificates_independently_of_search() {
             .register_user_propagator(Box::new(UnregisteredCertificate(step)), &[], &mut tm)
             .is_ok()
     );
-    solver.model = Some(Model::new());
+    solver.outcome.model = Some(Model::new());
     assert!(!solver.validate_user_model(&tm));
 }

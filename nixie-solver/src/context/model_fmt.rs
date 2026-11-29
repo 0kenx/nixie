@@ -1646,7 +1646,7 @@ impl Context {
                 // leaves arithmetic/bit-vector applications of the substituted
                 // constants unreduced (`(+ x 1)` -> `(+ 0 1)`), so run the
                 // rewriter over the result to reach an actual value.
-                let proxies = self.solver.numarg_proxies.clone();
+                let proxies = self.solver.quant.numarg_proxies.clone();
                 let value = if !proxies.is_empty() {
                     let proxied = self.terms.substitute(completed, &proxies);
                     if proxied != completed {
@@ -1941,7 +1941,7 @@ impl Context {
             _ => return None,
         };
         let cells = self.value_bag_cells(bag, model)?;
-        let defs = self.solver.bag_fun_defs.clone();
+        let defs = self.solver.sets.bag_fun_defs.clone();
         let mut out_cells: Vec<(TermId, i64)> = Vec::new();
         for &(e, n) in &cells {
             let target = if is_map {

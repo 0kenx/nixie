@@ -16,8 +16,11 @@ impl Solver {
         term: TermId,
         manager: &mut TermManager,
     ) -> (TermId, Vec<TermId>) {
-        let guarded =
-            quant_guard::guard_conditional_quantifiers(term, manager, &mut self.next_skolem_id);
+        let guarded = quant_guard::guard_conditional_quantifiers(
+            term,
+            manager,
+            &mut self.quant.next_skolem_id,
+        );
         match guarded {
             Some(guarded) => (guarded.term, guarded.obligations),
             None => (term, Vec::new()),
@@ -38,12 +41,12 @@ impl Solver {
         while let Some((term, depth, expand_row)) = pending.pop() {
             processed += 1;
             if processed > 4096 {
-                self.encode_depth_exceeded = true;
+                self.asserted.encode_depth_exceeded = true;
                 break;
             }
             // A missing definition would leave the fresh guard unconstrained.
             if depth >= 64 || self.term_exceeds_encode_depth(term, manager) {
-                self.encode_depth_exceeded = true;
+                self.asserted.encode_depth_exceeded = true;
                 continue;
             }
             if expand_row && let Some(row) = self.binder_row_lemma(term, manager) {
@@ -84,7 +87,7 @@ impl Solver {
         manager: &mut TermManager,
     ) -> TermId {
         let key = (term, conditional);
-        if let Some(&prepared) = self.prepared_ground_instances.get(&key) {
+        if let Some(&prepared) = self.quant.prepared_ground_instances.get(&key) {
             return prepared;
         }
         let mut prepared = self.eliminate_nonbool_ite(term, manager);
@@ -98,7 +101,7 @@ impl Solver {
             let guarded = quant_guard::guard_quantifiers(
                 prepared,
                 manager,
-                &mut self.next_skolem_id,
+                &mut self.quant.next_skolem_id,
                 conditional,
             );
             if let Some(guarded) = guarded {
@@ -109,10 +112,11 @@ impl Solver {
                 self.register_asserted_quantifiers(prepared, manager);
             } else if finite_expand::contains_quantifier(prepared, manager) {
                 // A cap or an enclosing binder prevented a complete guard.
-                self.unowned_quantifier_seen = true;
+                self.quant.unowned_quantifier_seen = true;
             }
-            self.prepared_ground_instances.insert(key, prepared);
-            self.trail
+            self.quant.prepared_ground_instances.insert(key, prepared);
+            self.scopes
+                .trail
                 .push(TrailOp::GroundInstancePrepared { term, conditional });
         }
         self.register_ground_instance_root(prepared, manager);
@@ -120,10 +124,10 @@ impl Solver {
     }
 
     pub(in crate::solver) fn seed_quantifier_domains(&mut self, manager: &mut TermManager) {
-        if !self.has_quantifiers {
+        if !self.quant.has_quantifiers {
             return;
         }
-        let mut stack = self.assertions.clone();
+        let mut stack = self.asserted.assertions.clone();
         let mut seen = FxHashSet::default();
         while let Some(term) = stack.pop() {
             if !seen.insert(term) {
@@ -164,12 +168,12 @@ impl Solver {
             {
                 continue;
             }
-            let Some(next) = self.next_skolem_id.checked_add(1) else {
+            let Some(next) = self.quant.next_skolem_id.checked_add(1) else {
                 return;
             };
             let name =
-                nixie_core::reserved::reserved_name("qwit", &self.next_skolem_id.to_string());
-            self.next_skolem_id = next;
+                nixie_core::reserved::reserved_name("qwit", &self.quant.next_skolem_id.to_string());
+            self.quant.next_skolem_id = next;
             let witness = manager.mk_var(&name, sort);
             self.mbqi.add_candidate(witness, sort);
         }

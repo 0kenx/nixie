@@ -332,7 +332,7 @@ impl Reduction {
 
 impl Solver {
     pub(super) fn check_sequences(&mut self, tm: &mut TermManager) -> Option<SolverResult> {
-        if !contains(&self.certificate_assertions, tm) {
+        if !contains(&self.asserted.certificate_assertions, tm) {
             return None;
         }
         self.invalidate_results();
@@ -340,11 +340,16 @@ impl Solver {
         if self.config.proof
             || self.config.certification_mode == CertificationMode::Certified
             || self.user_state.active()
-            || self.logic.as_deref().is_some_and(|logic| logic != "ALL")
+            || self
+                .asserted
+                .logic
+                .as_deref()
+                .is_some_and(|logic| logic != "ALL")
         {
             return Some(SolverResult::Unknown);
         }
         let roots: Vec<_> = self
+            .asserted
             .certificate_assertions
             .clone()
             .into_iter()
@@ -407,8 +412,8 @@ impl Solver {
                 return Some(SolverResult::Unknown);
             }
         }
-        self.model = Some(model);
-        self.last_check = Some((self.goal_fingerprint(), SolverResult::Sat));
+        self.outcome.model = Some(model);
+        self.outcome.last_check = Some((self.goal_fingerprint(), SolverResult::Sat));
         Some(SolverResult::Sat)
     }
 }

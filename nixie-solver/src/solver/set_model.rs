@@ -694,16 +694,16 @@ impl Solver {
     }
 
     pub(super) fn extract_set_model(&mut self, model: &mut Model, manager: &mut TermManager) {
-        if self.set_terms_unconstrained {
+        if self.sets.set_terms_unconstrained {
             // The honesty gate will discard this model; nothing here can
             // make a cardinality resting on unreduced terms faithful.
             return;
         }
-        if self.assertions.is_empty() {
+        if self.asserted.assertions.is_empty() {
             return;
         }
-        let mut roots = self.assertions.clone();
-        roots.extend(self.certificate_assertions.iter().copied());
+        let mut roots = self.asserted.assertions.clone();
+        roots.extend(self.asserted.certificate_assertions.iter().copied());
         let survey = super::set_theory::survey_for_model(&roots, manager);
         if survey.sets.is_empty() {
             return;
@@ -1125,7 +1125,7 @@ impl Solver {
         // ======== cardinality targets (the arithmetic solver's word) ========
         let mut target: FxHashMap<TermId, i64> = FxHashMap::default();
         let mut original_cards = FxHashSet::default();
-        let mut pending = self.certificate_assertions.clone();
+        let mut pending = self.asserted.certificate_assertions.clone();
         let mut visited = FxHashSet::default();
         while let Some(term) = pending.pop() {
             if !visited.insert(term) {
@@ -1169,7 +1169,7 @@ impl Solver {
                 })
                 .or_else(|| model.get(card).and_then(int_entry));
             if v.is_none()
-                && let Some(proxy) = self.arith_purify.proxy_of(card)
+                && let Some(proxy) = self.arith_enc.arith_purify.proxy_of(card)
             {
                 v = self
                     .arith
@@ -1530,7 +1530,7 @@ impl Solver {
         // when it can be, and a fresh member is minted otherwise.
         let committed_partners = |term: TermId| -> Vec<TermId> {
             let mut out = Vec::new();
-            for (&var, constraint) in &self.var_to_constraint {
+            for (&var, constraint) in &self.atoms.var_to_constraint {
                 let super::types::Constraint::Eq(l, r) = constraint else {
                     continue;
                 };
@@ -1584,7 +1584,7 @@ impl Solver {
                 continue;
             }
             let mut view = SetView::new(model, manager);
-            let proxy = self.arith_purify.proxy_of(choose);
+            let proxy = self.arith_enc.arith_purify.proxy_of(choose);
             let mut second_hop: Vec<TermId> = Vec::new();
             for first in committed_partners(choose) {
                 if Some(first) == proxy {
@@ -1696,9 +1696,15 @@ impl Solver {
         // arithmetic constraints name the proxy, never the choose).
         let proxy_of: FxHashMap<TermId, TermId> = chooses_here
             .iter()
-            .filter_map(|&(choose, _)| self.arith_purify.proxy_of(choose).map(|p| (choose, p)))
+            .filter_map(|&(choose, _)| {
+                self.arith_enc
+                    .arith_purify
+                    .proxy_of(choose)
+                    .map(|p| (choose, p))
+            })
             .collect();
         let choose_constraints: Vec<super::types::Constraint> = self
+            .atoms
             .var_to_constraint
             .iter()
             .filter(|(var, _)| self.sat.model_value(**var) == nixie_sat::LBool::True)
@@ -1734,10 +1740,11 @@ impl Solver {
             // `ite_defs`, or a term a committed-true equality defines `t`
             // as – reads its committed branch; a numeral or any other term
             // reads the tableau's value.
-            let ite = if let Some(&(c, a, b)) = self.ite_defs.get(&t) {
+            let ite = if let Some(&(c, a, b)) = self.ite.ite_defs.get(&t) {
                 Some((c, a, b))
             } else {
-                self.arith_purify
+                self.arith_enc
+                    .arith_purify
                     .original_of(t)
                     .or_else(|| {
                         committed_partners(t)
@@ -2372,7 +2379,7 @@ impl Solver {
     /// The partner of a **committed-true** equality mentioning `e`, if
     /// one exists: the term whose value `e`'s value must equal.
     fn skolem_pinned_to(&self, e: TermId, manager: &TermManager) -> Option<TermId> {
-        for (&var, constraint) in &self.var_to_constraint {
+        for (&var, constraint) in &self.atoms.var_to_constraint {
             if let super::types::Constraint::Eq(l, r) = constraint
                 && self.sat.model_value(var) == nixie_sat::LBool::True
             {
@@ -2431,7 +2438,7 @@ impl Solver {
     /// * any **order/disequality constraint** mentioning it – those bound
     ///   arithmetic values and only exist for numeric elements.
     fn element_value_is_pinned(&self, e: TermId, manager: &TermManager) -> bool {
-        for (&var, constraint) in &self.var_to_constraint {
+        for (&var, constraint) in &self.atoms.var_to_constraint {
             match constraint {
                 super::types::Constraint::Eq(l, r) => {
                     if (*l == e || *r == e) && self.sat.model_value(var) == nixie_sat::LBool::True {
@@ -2475,7 +2482,7 @@ impl Solver {
                 _ => {}
             }
         }
-        let &var = self.term_to_var.get(&atom)?;
+        let &var = self.atoms.term_to_var.get(&atom)?;
         match self.sat.model_value(var) {
             nixie_sat::LBool::True => Some(true),
             nixie_sat::LBool::False => Some(false),

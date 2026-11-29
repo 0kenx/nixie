@@ -23,7 +23,7 @@ impl Solver {
     /// atoms never actually surfaced the hidden conflict -- CDCL still returned
     /// `sat` even with every pair encoded).
     pub(crate) fn pre_encode_care_graph_atoms(&mut self, manager: &mut TermManager) {
-        if self.has_quantifiers {
+        if self.quant.has_quantifiers {
             return;
         }
         const MAX_CARE_ATOMS: usize = 1024;
@@ -85,7 +85,7 @@ impl Solver {
                     continue;
                 }
                 let pair = if a < b { (a, b) } else { (b, a) };
-                if !self.care_split_pairs.insert(pair) {
+                if !self.distinct.care_split_pairs.insert(pair) {
                     continue;
                 }
                 // ensureLiteral: create the equality atom so CDCL can decide it.
@@ -93,7 +93,7 @@ impl Solver {
                 let eq_lit = self.encode(eq_term, manager);
                 // cvc5 prefers the positive phase (try `a = b` first).
                 self.sat.set_preferred_phase(eq_lit.var(), true);
-                self.trail.push(TrailOp::CareSplitAdded {
+                self.scopes.trail.push(TrailOp::CareSplitAdded {
                     a: pair.0,
                     b: pair.1,
                 });
@@ -108,7 +108,7 @@ impl Solver {
         use crate::prelude::FxHashSet;
         let mut atoms: Vec<nixie_sat::Var> = Vec::new();
         let mut seen_or: FxHashSet<TermId> = FxHashSet::default();
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             for st in collect_subterms(assertion, manager) {
                 let Some(t) = manager.get(st) else { continue };
                 if !matches!(t.kind, TermKind::Or(_)) {
@@ -165,7 +165,7 @@ impl Solver {
                     continue;
                 }
                 for &eq_term in &leaves {
-                    if let Some(&v) = self.term_to_var.get(&eq_term) {
+                    if let Some(&v) = self.atoms.term_to_var.get(&eq_term) {
                         atoms.push(v);
                         self.sat.set_preferred_phase(v, true);
                     }
@@ -205,10 +205,11 @@ impl Solver {
             return false;
         }
         let pair = if lhs < rhs { (lhs, rhs) } else { (rhs, lhs) };
-        if !self.numeric_eq_split_pairs.insert(pair) {
+        if !self.distinct.numeric_eq_split_pairs.insert(pair) {
             return false;
         }
-        self.trail
+        self.scopes
+            .trail
             .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
         self.add_arith_trichotomy_clause(lhs, rhs, manager);
         true
@@ -287,7 +288,7 @@ impl Solver {
         }
         // Cheap pre-filter: the formula registered no bit-vector terms at
         // encode time -> nothing to walk (keeps non-BV logics at zero cost).
-        if self.bv_terms.is_empty() {
+        if self.bv_route.bv_terms.is_empty() {
             return;
         }
         let mut encoded = FxHashSet::default();
@@ -469,8 +470,8 @@ impl Solver {
             return false;
         };
 
-        let id = self.next_distinct_id;
-        self.next_distinct_id = id
+        let id = self.distinct.next_distinct_id;
+        self.distinct.next_distinct_id = id
             .checked_add(1)
             .expect("distinct-encoding id space exhausted (2^64 encodings)");
 
@@ -497,7 +498,7 @@ impl Solver {
                 &nixie_core::reserved::reserved_name("dist-v", &format!("{id}!{i}")),
                 u_sort,
             );
-            if self.term_to_var.contains_key(&m) {
+            if self.atoms.term_to_var.contains_key(&m) {
                 debug_assert!(
                     false,
                     "fresh distinct-witness name collided with a user symbol"
@@ -537,10 +538,10 @@ impl Solver {
             // ~n·30-decision re-descent; 4.3M decisions at n = 40).
             let g_app = manager.mk_apply(&g_name, [f_app], s_sort);
             let eq_a = manager.mk_eq(g_app, t);
-            let saved_suppress = self.suppress_numeric_eq_trichotomy;
-            self.suppress_numeric_eq_trichotomy = true;
+            let saved_suppress = self.distinct.suppress_numeric_eq_trichotomy;
+            self.distinct.suppress_numeric_eq_trichotomy = true;
             let lit_a = self.encode_depth(eq_a, manager, depth + 1);
-            self.suppress_numeric_eq_trichotomy = saved_suppress;
+            self.distinct.suppress_numeric_eq_trichotomy = saved_suppress;
             self.sat.add_clause([lit_a]);
 
             // B: result → f(t_i) = m_i.  Phase guidance: the natural model
@@ -607,11 +608,13 @@ impl Solver {
         // Uninterpreted sorts need neither – the e-graph alone owns equality
         // there – but recording the spec unconditionally keeps the gate
         // cheap and uniform.
-        self.has_injective_distinct = true;
+        self.distinct.has_injective_distinct = true;
         // The spec carries the `Distinct` term itself so the honesty gate
         // applies only when a model makes it true.
-        self.injective_distinct_specs.push((term, args.to_vec()));
-        self.trail.push(TrailOp::DistinctSpecAdded);
+        self.distinct
+            .injective_distinct_specs
+            .push((term, args.to_vec()));
+        self.scopes.trail.push(TrailOp::DistinctSpecAdded);
         true
     }
 

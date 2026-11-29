@@ -106,14 +106,19 @@ impl Solver {
         &mut self,
         manager: &mut TermManager,
     ) -> Option<SolverResult> {
-        if !self.assertions.iter().any(|&a| term_has_trans(a, manager)) {
+        if !self
+            .asserted
+            .assertions
+            .iter()
+            .any(|&a| term_has_trans(a, manager))
+        {
             return None;
         }
         // Declared-logics gate: the open logics (`ALL`/unset) and the
         // dedicated `QF_NRT`; a closed logic (e.g. `QF_LRA`) keeps its
         // contract and the honesty gate answers `Unknown` for the trans
         // atoms.
-        let logic = self.logic.as_deref().unwrap_or("ALL");
+        let logic = self.asserted.logic.as_deref().unwrap_or("ALL");
         if logic != "ALL" && logic != "QF_NRT" {
             return None;
         }
@@ -129,7 +134,7 @@ impl Solver {
         // exactly.  Non-ground (quantifier-tainted) applications survive
         // and are declined downstream, as before.
         let mut ack_apps: FxHashMap<TermId, TermId> = FxHashMap::default();
-        let mut goal_assertions: Vec<TermId> = self.assertions.clone();
+        let mut goal_assertions: Vec<TermId> = self.asserted.assertions.clone();
         if goal_assertions.iter().any(|&a| term_has_apply(a, manager)) {
             let mut tactic = AckermannizeTactic::new(manager);
             if let Some((new_assertions, app_to_var)) =
@@ -148,7 +153,7 @@ impl Solver {
                 TseitinOut::Lit(l) => root_units.push(l),
                 TseitinOut::Const(true) => {}
                 TseitinOut::Const(false) => {
-                    self.trans_dispatch_answered = true;
+                    self.arith_enc.trans_dispatch_answered = true;
                     return Some(SolverResult::Unsat);
                 }
                 TseitinOut::Declined => return None,
@@ -198,7 +203,7 @@ impl Solver {
             }
         }
         if trivially_unsat {
-            self.trans_dispatch_answered = true;
+            self.arith_enc.trans_dispatch_answered = true;
             return Some(SolverResult::Unsat);
         }
 
@@ -219,7 +224,7 @@ impl Solver {
                 nixie_sat::SolverResult::Unsat => {
                     // Every atom assignment was refuted by valid theory
                     // lemmas: a sound unsat.
-                    self.trans_dispatch_answered = true;
+                    self.arith_enc.trans_dispatch_answered = true;
                     return Some(SolverResult::Unsat);
                 }
                 nixie_sat::SolverResult::Unknown => return Some(SolverResult::Unknown),
@@ -318,8 +323,8 @@ impl Solver {
             }
             match outcome {
                 TransOutcome::DeltaSat { values } => {
-                    self.trans_dispatch_answered = true;
-                    self.trans_delta_sat = true;
+                    self.arith_enc.trans_dispatch_answered = true;
+                    self.outcome.trans_delta_sat = true;
                     self.install_trans_model(
                         &prob,
                         &values,
@@ -363,7 +368,7 @@ impl Solver {
                         tracing::debug!("[trans] blocking clause {clause:?} added={added}");
                     }
                     if !added {
-                        self.trans_dispatch_answered = true;
+                        self.arith_enc.trans_dispatch_answered = true;
                         return Some(SolverResult::Unsat);
                     }
                 }
@@ -436,7 +441,7 @@ impl Solver {
             };
             model.set(t, value);
         }
-        self.model = Some(model);
+        self.outcome.model = Some(model);
     }
 }
 
@@ -450,7 +455,7 @@ impl Solver {
     /// the context layer's `delta-sat` reporting).
     #[must_use]
     pub fn last_answer_was_delta_sat(&self) -> bool {
-        self.trans_delta_sat
+        self.outcome.trans_delta_sat
     }
 }
 

@@ -119,7 +119,7 @@ fn publication_attempts_share_the_query_cap_and_cached_checks_get_a_new_budget()
     let mut second = QueryBudget::for_solver(&solver);
     assert!(second.start(truth, &manager, None).is_none());
     let mut solver = solver;
-    solver.completion_work = std::sync::Arc::new(CompletionWork::cached_query());
+    solver.arrays.completion_work = std::sync::Arc::new(CompletionWork::cached_query());
     assert!(
         QueryBudget::for_solver(&solver)
             .start(truth, &manager, None)

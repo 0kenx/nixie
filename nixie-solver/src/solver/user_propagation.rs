@@ -136,7 +136,7 @@ impl Solver {
         tm: &mut TermManager,
     ) -> Result<(), nixie_theories::cp::CpError> {
         use nixie_theories::cp::CpError;
-        if self.user_state.closed || !self.context_stack.is_empty() {
+        if self.user_state.closed || !self.scopes.context_stack.is_empty() {
             return Err(CpError(
                 "register propagators at base scope before the first check",
             ));
@@ -265,13 +265,13 @@ impl Solver {
         self.user_state.cp_originals.push(original);
         self.user_state.tables.extend(tables);
         self.user_state.domains.extend(domains);
-        let before = self.certificate_assertions.len();
+        let before = self.asserted.certificate_assertions.len();
         for assertion in assertions {
             self.assert(assertion, tm);
         }
         self.user_state
             .cp_assertion_indices
-            .extend(before..self.certificate_assertions.len());
+            .extend(before..self.asserted.certificate_assertions.len());
         Ok(())
     }
 
@@ -279,7 +279,8 @@ impl Solver {
     // imported from the main solver's assertion ledger. Registrations happen
     // at root, so these positions survive every legal assertion pop.
     pub(super) fn cp_user_assertions(&self) -> Vec<TermId> {
-        self.certificate_assertions
+        self.asserted
+            .certificate_assertions
             .iter()
             .enumerate()
             .filter(|(i, _)| !self.user_state.cp_assertion_indices.contains(i))
@@ -288,7 +289,7 @@ impl Solver {
     }
 
     pub(super) fn certification_roots(&self) -> Vec<TermId> {
-        let mut roots = self.certificate_assertions.clone();
+        let mut roots = self.asserted.certificate_assertions.clone();
         for original in &self.user_state.cp_originals {
             roots.extend_from_slice(original.assertions());
         }
@@ -301,7 +302,7 @@ impl Solver {
         if !self.user_state.active() {
             return true;
         }
-        let Some(model) = &self.model else {
+        let Some(model) = &self.outcome.model else {
             return false;
         };
         let mut values = Vec::new();

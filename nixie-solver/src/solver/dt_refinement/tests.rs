@@ -80,6 +80,7 @@ fn datatype_refinement_accepts_fields_decided_by_their_owning_theory() {
             .is_empty()
     );
     solver
+        .atoms
         .encoded_terms
         .insert(field_eq, (literal, super::super::types::Polarity::Negative));
     assert!(!solver.datatype_conclusion_holds(field_eq, &m));

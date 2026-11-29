@@ -26,7 +26,7 @@ const FF_BUDGET_STEPS: u64 = 1 << 24;
 impl Solver {
     /// Whether any assertion mentions finite-field structure.
     fn goal_uses_finite_fields(&self, manager: &TermManager) -> bool {
-        super::ff_presence::contains(&self.assertions, manager)
+        super::ff_presence::contains(&self.asserted.assertions, manager)
     }
 
     /// The set of distinct fields the assertions mention (a mixed-field
@@ -35,7 +35,7 @@ impl Solver {
     fn goal_fields(&self, manager: &TermManager) -> Vec<FieldId> {
         let mut fields: Vec<FieldId> = Vec::new();
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        let mut stack: Vec<TermId> = self.assertions.clone();
+        let mut stack: Vec<TermId> = self.asserted.assertions.clone();
         while let Some(t) = stack.pop() {
             if !visited.insert(t) {
                 continue;
@@ -94,7 +94,7 @@ impl Solver {
         if !self.goal_uses_finite_fields(manager) {
             return None;
         }
-        if self.has_quantifiers {
+        if self.quant.has_quantifiers {
             return None;
         }
         // `QF_UFFF` (Phase 6 remainder): an uninterpreted application
@@ -103,7 +103,7 @@ impl Solver {
         // owns both the congruence reasoning and the arrangement search
         // over the shared FF-sorted terms. The pure paths below are
         // untouched.
-        if goal_uses_ff_uf(&self.assertions, manager) {
+        if goal_uses_ff_uf(&self.asserted.assertions, manager) {
             if self.goal_fields(manager).iter().any(|&f| {
                 manager
                     .sorts
@@ -123,7 +123,7 @@ impl Solver {
         // pure conjunctions take the fast path below; anything with real
         // Boolean structure goes to the lazy DPLL(T).
         let mut has_structure = false;
-        for &a in &self.assertions {
+        for &a in &self.asserted.assertions {
             let term = manager.get(a)?;
             // A literal is exactly {true, false, `=`, `not =`} – anything
             // else (including `not (distinct ...)`, which is a
@@ -166,7 +166,7 @@ impl Solver {
         // Flatten the assertions into literals (and-conjunctions only;
         // `true` contributes nothing).
         let mut literals: Vec<TermId> = Vec::new();
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             let term = manager.get(assertion)?;
             match &term.kind {
                 TermKind::True => {}
@@ -290,7 +290,7 @@ impl Solver {
                     // with a nonempty core.
                     if !core.is_empty() {
                         self.install_ff_core(&literals, &core);
-                        self.ff_certificate = certificate;
+                        self.ff.ff_certificate = certificate;
                         return Some(SolverResult::Unsat);
                     }
                     return None;
@@ -304,7 +304,7 @@ impl Solver {
                     // certificate-less cases (enumeration paths, aborted
                     // tracking) still decline honestly.
                     self.install_ff_core(&literals, &[]);
-                    self.ff_certificate = certificate.map(|cert| (cert, literals.clone()));
+                    self.ff.ff_certificate = certificate.map(|cert| (cert, literals.clone()));
                     return Some(SolverResult::Unsat);
                 }
                 FfOutcome::OutOfBudget { where_ } => {
@@ -317,7 +317,7 @@ impl Solver {
                 }
             }
         }
-        self.model = Some(combined_model);
+        self.outcome.model = Some(combined_model);
         Some(SolverResult::Sat)
     }
 
@@ -477,18 +477,19 @@ impl Solver {
         // the theory loop, which enumeration decides soundly at the tiny
         // fields where k can exceed p at all.
         if let Some((distinct_term, field, k)) =
-            asserted_spine_distinct_exceeds_field(manager, &self.assertions)
+            asserted_spine_distinct_exceeds_field(manager, &self.asserted.assertions)
         {
             // Pigeonhole UNSAT with its checkable certificate: the
-            // literal index names the distinct inside `self.assertions`.
+            // literal index names the distinct inside `self.asserted.assertions`.
             let literal = self
+                .asserted
                 .assertions
                 .iter()
                 .position(|&a| a == distinct_term)
                 .unwrap_or(0);
-            self.ff_certificate = Some((
+            self.ff.ff_certificate = Some((
                 nixie_theories::ff_theory::FfCertificate::Cardinality { field, literal, k },
-                self.assertions.clone(),
+                self.asserted.assertions.clone(),
             ));
             return Some(SolverResult::Unsat);
         }
@@ -498,7 +499,7 @@ impl Solver {
         let mut atoms: Vec<TermId> = Vec::new();
         let mut atom_var: FxHashMap<TermId, Var> = FxHashMap::default();
         let mut sat = SatSolver::new();
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             collect_ff_atoms(assertion, manager, &mut atoms);
         }
         atoms.sort_unstable();
@@ -511,14 +512,14 @@ impl Solver {
         // 2. Tseitin-encode each assertion over the atom variables. The
         //    encoder borrows `sat`; the loop below uses the clauses it
         //    left behind, so the borrow ends here.
-        let mut unit_lits: Vec<Lit> = Vec::with_capacity(self.assertions.len());
+        let mut unit_lits: Vec<Lit> = Vec::with_capacity(self.asserted.assertions.len());
         {
             let mut encoder = FfTseitin {
                 sat: &mut sat,
                 atom_var: &mut atom_var,
                 encoded: FxHashMap::default(),
             };
-            for &assertion in &self.assertions {
+            for &assertion in &self.asserted.assertions {
                 match encoder.encode(assertion, manager) {
                     Some(l) => unit_lits.push(l),
                     None => {
@@ -649,7 +650,7 @@ impl Solver {
                         let truth = matches!(sat.model_value(var), nixie_sat::LBool::True);
                         model.set(atom, manager.mk_bool(truth));
                     }
-                    self.model = Some(model);
+                    self.outcome.model = Some(model);
                     return Some(SolverResult::Sat);
                 }
             }
@@ -1198,7 +1199,7 @@ impl Solver {
         // Shape gate: Boolean structure over FF-or-UF atoms only. A
         // foreign leaf anywhere declines (a mixed goal is the main
         // CDCL(T) path's to answer, and its honesty gate says unknown).
-        for &a in &self.assertions {
+        for &a in &self.asserted.assertions {
             if !dag_is_ufff_boolean(a, manager) {
                 return None;
             }
@@ -1208,16 +1209,17 @@ impl Solver {
         // makes the count invisible – same contract as `dpll_ff`'s, with
         // the certificate the certified gate re-verifies.
         if let Some((distinct_term, field, k)) =
-            asserted_spine_distinct_exceeds_field(manager, &self.assertions)
+            asserted_spine_distinct_exceeds_field(manager, &self.asserted.assertions)
         {
             let literal = self
+                .asserted
                 .assertions
                 .iter()
                 .position(|&a| a == distinct_term)
                 .unwrap_or(0);
-            self.ff_certificate = Some((
+            self.ff.ff_certificate = Some((
                 nixie_theories::ff_theory::FfCertificate::Cardinality { field, literal, k },
-                self.assertions.clone(),
+                self.asserted.assertions.clone(),
             ));
             return Some(SolverResult::Unsat);
         }
@@ -1225,13 +1227,13 @@ impl Solver {
         // 1. Atoms + distinct families (Tseitin expands the latter into
         //    pairwise equalities, registering them as atoms on demand).
         let mut atoms: Vec<TermId> = Vec::new();
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             collect_ff_atoms(assertion, manager, &mut atoms);
         }
         atoms.sort_unstable();
         atoms.dedup();
         let mut distincts: Vec<SmallVec<[TermId; 4]>> = Vec::new();
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             collect_ff_distincts(assertion, manager, &mut distincts);
         }
         let distinct_families = ufff_distinct_families(manager, &distincts);
@@ -1243,14 +1245,14 @@ impl Solver {
             let var = sat.new_var();
             atom_var.insert(atom, var);
         }
-        let mut unit_lits: Vec<Lit> = Vec::with_capacity(self.assertions.len());
+        let mut unit_lits: Vec<Lit> = Vec::with_capacity(self.asserted.assertions.len());
         {
             let mut encoder = FfTseitin {
                 sat: &mut sat,
                 atom_var: &mut atom_var,
                 encoded: FxHashMap::default(),
             };
-            for &assertion in &self.assertions {
+            for &assertion in &self.asserted.assertions {
                 {
                     let l = encoder.encode(assertion, manager)?;
                     unit_lits.push(l)
@@ -1276,7 +1278,7 @@ impl Solver {
                 nixie_sat::SolverResult::Unsat => {
                     // Every Boolean assignment refuted: UNSAT, with no
                     // certificate (see the section comment).
-                    self.ff_certificate = None;
+                    self.ff.ff_certificate = None;
                     return Some(SolverResult::Unsat);
                 }
                 nixie_sat::SolverResult::Unknown => return None,
@@ -1317,13 +1319,14 @@ impl Solver {
                             // Completion (unconstrained terms get
                             // function-hood-preserving defaults) – a
                             // completion failure is an honest Unknown.
-                            let completed = match ufff_complete(manager, &self.assertions, model) {
-                                Some(c) => c,
-                                None => {
-                                    tracing::warn!("ufff: model completion failed");
-                                    return None;
-                                }
-                            };
+                            let completed =
+                                match ufff_complete(manager, &self.asserted.assertions, model) {
+                                    Some(c) => c,
+                                    None => {
+                                        tracing::warn!("ufff: model completion failed");
+                                        return None;
+                                    }
+                                };
                             let mut model_out = Model::new();
                             for (field, map) in &completed.per_field {
                                 for (&term, value) in map {
@@ -1337,7 +1340,7 @@ impl Solver {
                                 let truth = matches!(sat.model_value(var), nixie_sat::LBool::True);
                                 model_out.set(atom, manager.mk_bool(truth));
                             }
-                            self.model = Some(model_out);
+                            self.outcome.model = Some(model_out);
                             return Some(SolverResult::Sat);
                         }
                         UfffSearch::Refuted(hint) => {

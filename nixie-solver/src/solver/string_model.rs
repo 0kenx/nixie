@@ -28,7 +28,7 @@ impl Solver {
     /// instead of `(error "No model available")`.  This path never runs the SAT
     /// core, so nothing else would populate the model.
     pub(super) fn ground_string_model_sat(&mut self, manager: &mut TermManager) -> bool {
-        let Some(assignment) = solve_ground_string_model(manager, &self.assertions) else {
+        let Some(assignment) = solve_ground_string_model(manager, &self.asserted.assertions) else {
             return false;
         };
         let mut model = Model::new();
@@ -36,7 +36,7 @@ impl Solver {
             let value_term = manager.mk_string_lit(&value);
             model.set(term, value_term);
         }
-        self.model = Some(model);
+        self.outcome.model = Some(model);
         true
     }
 
@@ -70,7 +70,7 @@ impl Solver {
         if !self.goal().has_string_sorted_var(manager) {
             return;
         }
-        if let Some(assignment) = solve_ground_string_model(manager, &self.assertions) {
+        if let Some(assignment) = solve_ground_string_model(manager, &self.asserted.assertions) {
             for (term, value) in assignment {
                 if model.get(term).is_none() {
                     let value_term = manager.mk_string_lit(&value);
@@ -115,7 +115,7 @@ impl Solver {
         let mut literals: FxHashSet<String> = FxHashSet::default();
         let mut open_vars: Vec<TermId> = Vec::new();
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        let mut stack: Vec<TermId> = self.assertions.clone();
+        let mut stack: Vec<TermId> = self.asserted.assertions.clone();
         while let Some(term) = stack.pop() {
             if !visited.insert(term) {
                 continue;

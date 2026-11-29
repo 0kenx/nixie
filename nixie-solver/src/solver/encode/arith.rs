@@ -21,11 +21,13 @@ impl Solver {
         if sort != manager.sorts.int_sort && sort != manager.sorts.real_sort {
             return;
         }
-        if self.arith_terms.contains(&term_id) {
+        if self.arith_enc.arith_terms.contains(&term_id) {
             return;
         }
-        self.arith_terms.insert(term_id);
-        self.trail.push(TrailOp::ArithTermAdded { term: term_id });
+        self.arith_enc.arith_terms.insert(term_id);
+        self.scopes
+            .trail
+            .push(TrailOp::ArithTermAdded { term: term_id });
         // Per-sort integrality: an `Int`-sorted atom is an integer variable
         // (mixed-integer mode marks exactly these), a `Real`-sorted one is
         // continuous.  Under pure LIA/LRA the mark agrees with the mode.
@@ -51,7 +53,7 @@ impl Solver {
         manager: &mut TermManager,
     ) -> Option<ParsedArithConstraint> {
         // Fast path: return cached result if available.
-        if let Some(cached) = self.arith_parse_cache.get(&reason) {
+        if let Some(cached) = self.arith_enc.arith_parse_cache.get(&reason) {
             return cached.clone();
         }
 
@@ -88,12 +90,14 @@ impl Solver {
                 if let Some(parsed) =
                     self.parse_arith_comparison_exact(lhs, rhs, constraint_type, reason, manager)
                 {
-                    self.arith_parse_cache.insert(reason, Some(parsed.clone()));
+                    self.arith_enc
+                        .arith_parse_cache
+                        .insert(reason, Some(parsed.clone()));
                     return Some(parsed);
                 }
-                self.arith_parse_overflow.insert(reason);
+                self.arith_enc.arith_parse_overflow.insert(reason);
             }
-            self.arith_parse_cache.insert(reason, None);
+            self.arith_enc.arith_parse_cache.insert(reason, None);
             return None;
         }
 
@@ -112,12 +116,14 @@ impl Solver {
                 if let Some(parsed) =
                     self.parse_arith_comparison_exact(lhs, rhs, constraint_type, reason, manager)
                 {
-                    self.arith_parse_cache.insert(reason, Some(parsed.clone()));
+                    self.arith_enc
+                        .arith_parse_cache
+                        .insert(reason, Some(parsed.clone()));
                     return Some(parsed);
                 }
-                self.arith_parse_overflow.insert(reason);
+                self.arith_enc.arith_parse_overflow.insert(reason);
             }
-            self.arith_parse_cache.insert(reason, None);
+            self.arith_enc.arith_parse_cache.insert(reason, None);
             return None;
         }
 
@@ -129,8 +135,8 @@ impl Solver {
             match entry.checked_add(&coef) {
                 Some(v) => *entry = v,
                 None => {
-                    self.arith_parse_overflow.insert(reason);
-                    self.arith_parse_cache.insert(reason, None);
+                    self.arith_enc.arith_parse_overflow.insert(reason);
+                    self.arith_enc.arith_parse_cache.insert(reason, None);
                     return None;
                 }
             }
@@ -245,8 +251,8 @@ impl Solver {
                 let numer_big = moved.numer();
                 let denom_narrow = denom_big.to_i64().filter(|d| *d > 0);
                 let Some(denom) = denom_narrow else {
-                    self.arith_parse_overflow.insert(reason);
-                    self.arith_parse_cache.insert(reason, None);
+                    self.arith_enc.arith_parse_overflow.insert(reason);
+                    self.arith_enc.arith_parse_cache.insert(reason, None);
                     return None;
                 };
                 let coef = Rational64::new(-1, denom);
@@ -288,13 +294,13 @@ impl Solver {
                 _ => false,
             }) {
                 saw_big_const = true;
-                if !self.arith_big_const_terms.contains(&t) {
-                    self.arith_big_const_terms.push(t);
+                if !self.arith_enc.arith_big_const_terms.contains(&t) {
+                    self.arith_enc.arith_big_const_terms.push(t);
                 }
             }
         }
         if saw_big_const {
-            self.arith_abstracted_big_const = true;
+            self.arith_enc.arith_abstracted_big_const = true;
         }
 
         let result = ParsedArithConstraint {
@@ -305,7 +311,9 @@ impl Solver {
             eq_placeholder: false,
         };
 
-        self.arith_parse_cache.insert(reason, Some(result.clone()));
+        self.arith_enc
+            .arith_parse_cache
+            .insert(reason, Some(result.clone()));
         Some(result)
     }
 
@@ -982,7 +990,7 @@ impl Solver {
         // so it is scoped out there – quantified combination falls back to the
         // existing model-based path.  This also keeps the axiomatization
         // idempotent across the repeated `check`s of an MBQI search.
-        if self.has_quantifiers {
+        if self.quant.has_quantifiers {
             return;
         }
 
@@ -990,6 +998,7 @@ impl Solver {
 
         // Integer-sorted `ite`-result constants to axiomatize against constants.
         let terms: Vec<TermId> = self
+            .ite
             .ite_result_terms
             .iter()
             .copied()
@@ -1007,7 +1016,7 @@ impl Solver {
         // goal.  Walking assertion subterms also reaches constants buried in
         // quantifier bodies, so they are axiomatized from the first `check`.
         let mut const_vals: FxHashSet<i64> = FxHashSet::default();
-        for &assertion in &self.assertions {
+        for &assertion in &self.asserted.assertions {
             for st in collect_subterms(assertion, manager) {
                 if let Some(tm) = manager.get(st) {
                     if let TermKind::IntConst(n) = &tm.kind {
@@ -1034,7 +1043,7 @@ impl Solver {
         for &t in &terms {
             for &c in &consts {
                 let pair = (t, c);
-                if !self.arith_const_axiom_pairs.insert(pair) {
+                if !self.arith_enc.arith_const_axiom_pairs.insert(pair) {
                     // Already axiomatized this (term, const) pair in a prior
                     // `check` whose clauses are still live.  Clauses emitted
                     // inside a `push` scope are NOT still live after the
@@ -1044,11 +1053,12 @@ impl Solver {
                     // `numeric_eq_split_pairs`).
                     continue;
                 }
-                self.trail
+                self.scopes
+                    .trail
                     .push(crate::solver::trail::TrailOp::ArithConstAxiomPairAdded { pair });
                 let c_term = manager.mk_int(c);
                 if c_term == t {
-                    self.arith_const_axiom_pairs.remove(&pair);
+                    self.arith_enc.arith_const_axiom_pairs.remove(&pair);
                     continue;
                 }
                 let eq_term = manager.mk_eq(t, c_term);
@@ -1067,7 +1077,7 @@ impl Solver {
                 // Record the pair so a later `check` does not re-emit these
                 // clauses, and a retracting `pop` drops the mark so they are
                 // re-axiomatized when needed again.
-                self.trail.push(TrailOp::ArithConstAxiomAdded {
+                self.scopes.trail.push(TrailOp::ArithConstAxiomAdded {
                     term: t,
                     const_val: c,
                 });
@@ -1085,9 +1095,9 @@ impl Solver {
     pub(crate) fn ensure_numeric_equality_splits(&mut self, manager: &mut TermManager) {
         let int_sort = manager.sorts.int_sort;
         let real_sort = manager.sorts.real_sort;
-        // Collect the assertion spine first (avoids holding &self.assertions
+        // Collect the assertion spine first (avoids holding &self.asserted.assertions
         // across the &mut self clause emission below).
-        let assertions: Vec<TermId> = self.assertions.clone();
+        let assertions: Vec<TermId> = self.asserted.assertions.clone();
         for &assertion in &assertions {
             for st in collect_subterms(assertion, manager) {
                 let Some(t) = manager.get(st) else { continue };
@@ -1119,13 +1129,14 @@ impl Solver {
                 // clauses), so re-emitting the same pair every `check`
                 // accumulated duplicates forever (scope_rebase). `insert`
                 // returns false for a pair seen this call OR a prior call.
-                if self.numeric_eq_split_pairs.insert(pair) {
+                if self.distinct.numeric_eq_split_pairs.insert(pair) {
                     // The clause is emitted into the CURRENT SAT scope, so a
                     // later `pop` retracts it; journal the memo entry so the
                     // same pop retracts the dedup key and the next `check`
                     // re-emits the clause (the memo's "persists forever"
                     // assumption only holds within one scope).
-                    self.trail
+                    self.scopes
+                        .trail
                         .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
                     self.add_arith_trichotomy_clause(a, b, manager);
                 }
@@ -1153,15 +1164,15 @@ impl Solver {
     /// for [`Solver::finite_expand_assertion`]; without it a symbolic bound
     /// would leave the quantifier unexpanded.
     pub(crate) fn refresh_entailed_int_constants(&mut self, manager: &TermManager) {
-        if self.entailed_int_consts_upto >= self.assertions.len() {
+        if self.arith_enc.entailed_int_consts_upto >= self.asserted.assertions.len() {
             return;
         }
-        let mut entailed = core::mem::take(&mut self.entailed_int_consts);
+        let mut entailed = core::mem::take(&mut self.arith_enc.entailed_int_consts);
         let int_sort = manager.sorts.int_sort;
         let mut stack: Vec<TermId> = Vec::new();
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
 
-        for &assertion in &self.assertions[self.entailed_int_consts_upto..] {
+        for &assertion in &self.asserted.assertions[self.arith_enc.entailed_int_consts_upto..] {
             stack.push(assertion);
             while let Some(current) = stack.pop() {
                 if !visited.insert(current) {
@@ -1191,21 +1202,21 @@ impl Solver {
                 }
             }
         }
-        self.entailed_int_consts = entailed;
-        self.entailed_int_consts_upto = self.assertions.len();
+        self.arith_enc.entailed_int_consts = entailed;
+        self.arith_enc.entailed_int_consts_upto = self.asserted.assertions.len();
     }
 
     /// Emit the trichotomy clause for every numeric equality atom encoded
     /// since the last drain.
     pub(crate) fn drain_numeric_eq_splits(&mut self, manager: &mut TermManager) {
-        if self.draining_numeric_eq_splits {
+        if self.distinct.draining_numeric_eq_splits {
             return;
         }
-        self.draining_numeric_eq_splits = true;
-        while let Some((a, b)) = self.pending_numeric_eq_splits.pop() {
+        self.distinct.draining_numeric_eq_splits = true;
+        while let Some((a, b)) = self.distinct.pending_numeric_eq_splits.pop() {
             self.emit_collision_trichotomy(a, b, manager);
         }
-        self.draining_numeric_eq_splits = false;
+        self.distinct.draining_numeric_eq_splits = false;
     }
 
     /// Purify numeric (Int/Real) arguments of uninterpreted-function
@@ -1300,7 +1311,7 @@ impl Solver {
                 // function that appears in a quantifier – its ground pins must
                 // reach MBQI/model-certification as clean `Eq`. An unrelated
                 // quantifier over another function does not suppress this one.
-                if self.quantifier_uf_funcs.contains(func) {
+                if self.quant.quantifier_uf_funcs.contains(func) {
                     // Root fix for this gate's blind spot (pr30#3 class): the
                     // function stays un-purified, so its CONSTANT numeric
                     // arguments never become arithmetic interface terms – no
@@ -1378,7 +1389,7 @@ impl Solver {
         let rewritten = substitute_keeping_bag_elements(term, &map, manager);
         // Record the arg->proxy map so `(get-value ((f 3)))` can resolve the
         // original application to its purified twin's model value (pr30).
-        self.numarg_proxies.extend(map);
+        self.quant.numarg_proxies.extend(map);
         let mut parts = side;
         parts.insert(0, rewritten);
         manager.mk_and(parts)
@@ -1407,10 +1418,10 @@ impl Solver {
     /// Constants that do not fit `Rational64` are skipped: the pre-fix gap
     /// remains for them (missed pairing only, never a wrong answer).
     pub(crate) fn pin_interface_const(&mut self, arg: TermId, manager: &TermManager) {
-        if !self.interface_const_pins.contains_key(&arg)
+        if !self.arith_enc.interface_const_pins.contains_key(&arg)
             && let Some(value) = self.interface_constant_value(arg, manager)
         {
-            self.interface_const_pins.insert(arg, value);
+            self.arith_enc.interface_const_pins.insert(arg, value);
         }
     }
 
@@ -1596,7 +1607,7 @@ impl Solver {
             && manager
                 .get(rhs)
                 .is_some_and(|t| matches!(t.kind, TermKind::Var(_)));
-        if self.has_array_ops && plain_vars {
+        if self.arrays.has_array_ops && plain_vars {
             let lhs_before_rhs = lhs.raw() < rhs.raw();
             self.sat
                 .set_deterministic_phase(lt_lit.var(), lhs_before_rhs);
@@ -1736,7 +1747,7 @@ impl Solver {
     pub(crate) fn add_arith_eq_trichotomy(&mut self, term: TermId, manager: &mut TermManager) {
         // Encoder-internal tautological units (the injective map's A-family)
         // skip the trichotomy – see `encode_distinct_injective`.
-        if self.suppress_numeric_eq_trichotomy {
+        if self.distinct.suppress_numeric_eq_trichotomy {
             return;
         }
         let mut visited: FxHashSet<TermId> = FxHashSet::default();

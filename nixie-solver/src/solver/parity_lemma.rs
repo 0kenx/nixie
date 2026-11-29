@@ -408,14 +408,14 @@ impl Solver {
     /// generation guard makes repeated entries free); see the module doc for
     /// the derivation and its soundness argument.
     pub(super) fn derive_parity_lemmas(&mut self, manager: &mut TermManager) {
-        if self.parity_generation == self.parity_last_derived {
+        if self.parity.parity_generation == self.parity.parity_last_derived {
             return;
         }
-        self.parity_last_derived = self.parity_generation;
+        self.parity.parity_last_derived = self.parity.parity_generation;
         // Mod-2 reasoning needs integer semantics; without an `ite` over
         // constant branches no column can be image-determined, so there is
         // no lemma to find.
-        if !self.arith.is_integer() || self.ite_defs.is_empty() {
+        if !self.arith.is_integer() || self.ite.ite_defs.is_empty() {
             return;
         }
 
@@ -425,9 +425,11 @@ impl Solver {
         // everything else (implications, negations, quantifiers, …) does
         // not: only an *asserted equality* is a row.
         let mut new_rows: Vec<ParityRow> = Vec::new();
-        if self.parity_rows.len() < MAX_PARITY_ROWS {
-            let mut stack: Vec<TermId> = self.assertions
-                [self.parity_watermark.min(self.assertions.len())..]
+        if self.parity.parity_rows.len() < MAX_PARITY_ROWS {
+            let mut stack: Vec<TermId> = self.asserted.assertions[self
+                .parity
+                .parity_watermark
+                .min(self.asserted.assertions.len())..]
                 .iter()
                 .rev()
                 .copied()
@@ -445,7 +447,7 @@ impl Solver {
                             .get(*a)
                             .is_some_and(|n| n.sort == manager.sorts.int_sort) =>
                     {
-                        if self.parity_rows.len() + new_rows.len() >= MAX_PARITY_ROWS {
+                        if self.parity.parity_rows.len() + new_rows.len() >= MAX_PARITY_ROWS {
                             break;
                         }
                         if let Some(row) = parity_row_of(self, *a, *b, manager) {
@@ -458,19 +460,20 @@ impl Solver {
         }
         if !new_rows.is_empty() {
             let op = super::trail::TrailOp::ParityScanAdded {
-                rows_len: self.parity_rows.len(),
-                watermark: self.parity_watermark,
+                rows_len: self.parity.parity_rows.len(),
+                watermark: self.parity.parity_watermark,
             };
-            self.trail.push(op);
-            self.parity_rows.append(&mut new_rows);
+            self.scopes.trail.push(op);
+            self.parity.parity_rows.append(&mut new_rows);
         }
-        self.parity_watermark = self.assertions.len();
-        if self.parity_rows.is_empty() {
+        self.parity.parity_watermark = self.asserted.assertions.len();
+        if self.parity.parity_rows.is_empty() {
             return;
         }
 
         // ======== 2. Build the GF(2) system (deterministic column order). ========
         let mut col_ids: Vec<TermId> = self
+            .parity
             .parity_rows
             .iter()
             .flat_map(|r| r.terms.iter().map(|&(t, _)| t))
@@ -486,7 +489,7 @@ impl Solver {
         let mut parity: Vec<Option<ColumnParity>> = vec![None; col_ids.len()];
         let mut good = 0usize;
         for (i, &term) in col_ids.iter().enumerate() {
-            let classified = classify_column(term, manager, &self.ite_defs);
+            let classified = classify_column(term, manager, &self.ite.ite_defs);
             if let Some(p) = classified {
                 parity[i] = Some(p);
                 good += 1;
@@ -497,8 +500,8 @@ impl Solver {
         if good == 0 {
             return; // no literal-linked column: nothing to translate into
         }
-        let mut rows: Vec<Gf2Row> = Vec::with_capacity(self.parity_rows.len());
-        for stored in &self.parity_rows {
+        let mut rows: Vec<Gf2Row> = Vec::with_capacity(self.parity.parity_rows.len());
+        for stored in &self.parity.parity_rows {
             let mut support: Vec<usize> = stored
                 .terms
                 .iter()
@@ -560,12 +563,13 @@ impl Solver {
                 continue;
             }
             let lemma = build_xor_lemma(&folded, c, manager);
-            if self.parity_lemmas.contains(&lemma) {
+            if self.parity.parity_lemmas.contains(&lemma) {
                 continue;
             }
-            self.trail
+            self.scopes
+                .trail
                 .push(super::trail::TrailOp::ParityLemmaAdded { term: lemma });
-            self.parity_lemmas.insert(lemma);
+            self.parity.parity_lemmas.insert(lemma);
             self.assert_ground_lemma(lemma, manager);
             emitted += 1;
         }

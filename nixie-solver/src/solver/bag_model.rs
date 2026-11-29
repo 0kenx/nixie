@@ -39,14 +39,14 @@ impl Solver {
     /// the same honesty flag (an incomplete bag reduction leaves every
     /// bag printing the `(as bag.empty …)` default).
     pub(super) fn extract_bag_model(&mut self, model: &mut Model, manager: &mut TermManager) {
-        if self.set_terms_unconstrained {
+        if self.sets.set_terms_unconstrained {
             // Same honesty gate as the set synthesis: the bag reduction
             // raised `incomplete`, so a `Sat` was already degraded and no
             // bag value here can claim faithfulness.
             return;
         }
-        let mut roots = self.assertions.clone();
-        roots.extend(self.certificate_assertions.iter().copied());
+        let mut roots = self.asserted.assertions.clone();
+        roots.extend(self.asserted.certificate_assertions.iter().copied());
         let survey = bag_model_survey(&roots, manager);
 
         if survey.bags.is_empty() {
@@ -118,13 +118,19 @@ impl Solver {
         // value has no tableau column, and the echo is the honest answer
         // there.
         for &(fold, _, _, _) in &survey.folds {
-            if model.get(fold).is_some() || self.bag_declined_folds.contains_key(&fold) {
+            if model.get(fold).is_some() || self.sets.bag_declined_folds.contains_key(&fold) {
                 continue;
             }
             if manager.get(fold).map(|d| d.sort) != Some(manager.sorts.int_sort) {
                 continue;
             }
-            if let Some(n) = count_value(fold, model, &self.arith, &self.arith_purify, manager) {
+            if let Some(n) = count_value(
+                fold,
+                model,
+                &self.arith,
+                &self.arith_enc.arith_purify,
+                manager,
+            ) {
                 let n_term = manager.mk_int(num_bigint::BigInt::from(n));
                 model.set(fold, n_term);
             }
@@ -166,7 +172,8 @@ impl Solver {
                     continue; // chooses resolved below, not here
                 }
                 let c = manager.mk_bag_count(e, b);
-                let Some(n) = count_value(c, model, &self.arith, &self.arith_purify, manager)
+                let Some(n) =
+                    count_value(c, model, &self.arith, &self.arith_enc.arith_purify, manager)
                 else {
                     trusted = false;
                     break;
@@ -192,7 +199,8 @@ impl Solver {
             }
             cells.sort_by_key(|&(v, _)| v.0);
             let c = manager.mk_bag_count(choose, b);
-            let Some(n) = count_value(c, model, &self.arith, &self.arith_purify, manager) else {
+            let Some(n) = count_value(c, model, &self.arith, &self.arith_enc.arith_purify, manager)
+            else {
                 continue;
             };
             // **Committed equalities come first.** The SAT layer may have
@@ -284,7 +292,8 @@ impl Solver {
             let mut resolved_all = true;
             for &e in elems {
                 let c = manager.mk_bag_count(e, b);
-                let Some(n) = count_value(c, model, &self.arith, &self.arith_purify, manager)
+                let Some(n) =
+                    count_value(c, model, &self.arith, &self.arith_enc.arith_purify, manager)
                 else {
                     resolved_all = false;
                     break;
@@ -342,11 +351,12 @@ impl Solver {
         // word. A mismatch rolls the *bag* entries of that sort back; the
         // count readbacks stay (they are the arithmetic solver's own
         // values, correct or not on their own terms).
-        let original_cards: FxHashSet<_> = bag_model_survey(&self.certificate_assertions, manager)
-            .cards
-            .into_iter()
-            .map(|(card, _)| card)
-            .collect();
+        let original_cards: FxHashSet<_> =
+            bag_model_survey(&self.asserted.certificate_assertions, manager)
+                .cards
+                .into_iter()
+                .map(|(card, _)| card)
+                .collect();
         for &(card, b) in &survey.cards {
             if !original_cards.contains(&card) {
                 continue;
@@ -354,8 +364,13 @@ impl Solver {
             if !installed_bags.contains(&b) {
                 continue;
             }
-            let Some(want) = count_value(card, model, &self.arith, &self.arith_purify, manager)
-            else {
+            let Some(want) = count_value(
+                card,
+                model,
+                &self.arith,
+                &self.arith_enc.arith_purify,
+                manager,
+            ) else {
                 continue;
             };
             // The verified size is the *installed value's* – the sum of
@@ -543,17 +558,17 @@ impl Solver {
             .folds
             .iter()
             .copied()
-            .filter(|&(t, _, _, _)| self.bag_declined_folds.contains_key(&t))
+            .filter(|&(t, _, _, _)| self.sets.bag_declined_folds.contains_key(&t))
             .collect();
         if !declined.is_empty() {
-            let fun_defs = self.bag_fun_defs.clone();
+            let fun_defs = self.sets.bag_fun_defs.clone();
             let mut unresolvable = false;
             for &(fold, func, init, bag) in &declined {
                 let ret = manager
                     .get(fold)
                     .map(|d| d.sort)
                     .unwrap_or(manager.sorts.int_sort);
-                match self.bag_declined_folds.get(&fold) {
+                match self.sets.bag_declined_folds.get(&fold) {
                     // An order-sensitive fold has no order-independent
                     // value; exhibiting one enumeration's chain would pin a
                     // side the reference implementation does not take, so
@@ -588,8 +603,8 @@ impl Solver {
             // satisfaction is the search's guarantee; this check exists
             // only for the fold terms that guarantee does not cover.
             let mut mentions: Vec<TermId> = Vec::new();
-            let mut roots: Vec<TermId> = self.assertions.clone();
-            roots.extend(self.certificate_assertions.iter().copied());
+            let mut roots: Vec<TermId> = self.asserted.assertions.clone();
+            roots.extend(self.asserted.certificate_assertions.iter().copied());
             let mut seen_assert: FxHashSet<TermId> = FxHashSet::default();
             for &root in &roots {
                 if !seen_assert.insert(root) {
@@ -601,7 +616,7 @@ impl Solver {
                     if !seen.insert(t) {
                         continue;
                     }
-                    if self.bag_declined_folds.contains_key(&t) {
+                    if self.sets.bag_declined_folds.contains_key(&t) {
                         mentions.push(root);
                         break;
                     }
@@ -634,7 +649,7 @@ impl Solver {
                 }
             }
             if unresolvable || contradicted {
-                self.set_terms_unconstrained = true;
+                self.sets.set_terms_unconstrained = true;
             }
         }
     }
@@ -768,7 +783,7 @@ impl Solver {
         model: &Model,
         manager: &mut TermManager,
     ) -> Option<TermId> {
-        match element_value_term_of(e, model, &self.arith, &self.arith_purify, manager)? {
+        match element_value_term_of(e, model, &self.arith, &self.arith_enc.arith_purify, manager)? {
             ElementValue::Term(t) => Some(t),
             ElementValue::Number(n) => {
                 if manager.get(e)?.sort == manager.sorts.int_sort {

@@ -14,8 +14,8 @@ fn rejected_scalar_repair_restores_values_and_default_markers() {
     let mut solver = Solver::new();
     let apart = solver.sat.new_var();
     let fixed = solver.sat.new_var();
-    solver.term_to_var.insert(distinct_pair, apart);
-    solver.term_to_var.insert(pinned, fixed);
+    solver.atoms.term_to_var.insert(distinct_pair, apart);
+    solver.atoms.term_to_var.insert(pinned, fixed);
     assert!(solver.sat.add_clause([nixie_sat::Lit::neg(apart)]));
     assert!(solver.sat.add_clause([nixie_sat::Lit::pos(fixed)]));
     assert_eq!(solver.sat.solve(), nixie_sat::SolverResult::Sat);
@@ -39,7 +39,7 @@ fn scalar_real_repair_does_not_overflow_the_narrow_numerator() {
     let pair = tm.mk_eq(x, y);
     let mut solver = Solver::new();
     let atom = solver.sat.new_var();
-    solver.term_to_var.insert(pair, atom);
+    solver.atoms.term_to_var.insert(pair, atom);
     assert!(solver.sat.add_clause([nixie_sat::Lit::neg(atom)]));
     assert_eq!(solver.sat.solve(), nixie_sat::SolverResult::Sat);
     let mut model = Model::new();

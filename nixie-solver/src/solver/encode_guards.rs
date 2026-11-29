@@ -41,10 +41,10 @@ impl Solver {
         // coefficient equality vanished). Reasons are recorded only for
         // encoded atoms, so gating on any record is conservative and
         // sound.
-        if !self.arith_parse_overflow.is_empty() {
+        if !self.arith_enc.arith_parse_overflow.is_empty() {
             return true;
         }
-        for (var, constraint) in &self.var_to_constraint {
+        for (var, constraint) in &self.atoms.var_to_constraint {
             let (lhs, rhs) = match constraint {
                 Constraint::Lt(l, r)
                 | Constraint::Le(l, r)
@@ -64,7 +64,7 @@ impl Solver {
             // may still rest on a `div`/`mod`/numeric-`ite` sub-term that the
             // parse accepted as an opaque atom, which only carries meaning once
             // its defining axioms have been asserted (see `arith_axioms`).
-            if self.var_to_parsed_arith.contains_key(var) {
+            if self.atoms.var_to_parsed_arith.contains_key(var) {
                 if self.term_has_undefined_arith_def(lhs, manager)
                     || self.term_has_undefined_arith_def(rhs, manager)
                 {
@@ -77,8 +77,8 @@ impl Solver {
             // all, and unlike the nonlinear case there is no structural
             // tell in the term (every leaf fits `i64`; only the folded sum
             // does not) – hence the explicit record.  Gate it.
-            if let Some(atom) = self.var_to_term.get(var.index()).copied()
-                && self.arith_parse_overflow.contains(&atom)
+            if let Some(atom) = self.atoms.var_to_term.get(var.index()).copied()
+                && self.arith_enc.arith_parse_overflow.contains(&atom)
             {
                 return true;
             }
@@ -99,7 +99,7 @@ impl Solver {
     /// a lemma produced during the search can internalise a fresh such term, and
     /// a `Sat` built over it would be a guess.
     pub(super) fn arith_defs_incomplete(&self, manager: &TermManager) -> bool {
-        for constraint in self.var_to_constraint.values() {
+        for constraint in self.atoms.var_to_constraint.values() {
             let (lhs, rhs) = match constraint {
                 Constraint::Lt(l, r)
                 | Constraint::Le(l, r)
@@ -141,7 +141,7 @@ impl Solver {
             };
             match &node.kind {
                 TermKind::Div(a, b) | TermKind::Mod(a, b) => {
-                    if !self.arith_defined_terms.contains(&t) {
+                    if !self.arith_enc.arith_defined_terms.contains(&t) {
                         return true;
                     }
                     stack.push(*a);
@@ -151,7 +151,7 @@ impl Solver {
                     let numeric =
                         node.sort == manager.sorts.int_sort || node.sort == manager.sorts.real_sort;
                     if numeric {
-                        if !self.arith_defined_terms.contains(&t) {
+                        if !self.arith_enc.arith_defined_terms.contains(&t) {
                             return true;
                         }
                         stack.push(*a);
@@ -191,7 +191,7 @@ impl Solver {
             };
             match &node.kind {
                 TermKind::Div(a, b) | TermKind::Mod(a, b) => {
-                    if !self.arith_defined_terms.contains(&t) {
+                    if !self.arith_enc.arith_defined_terms.contains(&t) {
                         return true;
                     }
                     stack.push(*a);
@@ -201,7 +201,7 @@ impl Solver {
                     let numeric =
                         node.sort == manager.sorts.int_sort || node.sort == manager.sorts.real_sort;
                     if numeric {
-                        if !self.arith_defined_terms.contains(&t) {
+                        if !self.arith_enc.arith_defined_terms.contains(&t) {
                             return true;
                         }
                         stack.push(*a);
@@ -255,7 +255,7 @@ impl Solver {
                 | TermKind::Cos(a)
                 | TermKind::Atan(a)
                 | TermKind::Sqrt(a) => {
-                    if !self.trans_dispatch_answered {
+                    if !self.arith_enc.trans_dispatch_answered {
                         return true;
                     }
                     stack.push(*a);

@@ -24,11 +24,11 @@ impl Solver {
     /// supply definitions, and only concretely evaluable right-hand sides are
     /// installed. Conditional equalities and cyclic aliases remain untouched.
     pub(super) fn recover_ground_model_definitions(&mut self, manager: &mut TermManager) {
-        let Some(mut model) = self.model.take() else {
+        let Some(mut model) = self.outcome.model.take() else {
             return;
         };
         let mut definitions = Vec::new();
-        let mut stack = self.certificate_assertions.clone();
+        let mut stack = self.asserted.certificate_assertions.clone();
         let mut seen = FxHashSet::default();
         while let Some(term) = stack.pop() {
             if !seen.insert(term) {
@@ -81,7 +81,7 @@ impl Solver {
                 break;
             }
         }
-        self.model = Some(model);
+        self.outcome.model = Some(model);
     }
 
     /// Distinct default for an unconstrained integer-sorted UF argument:
@@ -123,7 +123,7 @@ impl Solver {
         let sat_model = self.sat.model();
 
         // Get boolean values from SAT model
-        for (&term, &var) in &self.term_to_var {
+        for (&term, &var) in &self.atoms.term_to_var {
             let val = sat_model.get(var.index()).copied();
             if let Some(v) = val {
                 let bool_val = if v.is_true() {
@@ -145,7 +145,7 @@ impl Solver {
         // second pass below the loop; see the deferral note in the alias
         // arm.
         let mut array_alias_eqs: Vec<(TermId, TermId)> = Vec::new();
-        for (&var, constraint) in &self.var_to_constraint {
+        for (&var, constraint) in &self.atoms.var_to_constraint {
             // Check if the equality is assigned true in the SAT model
             let is_true = sat_model
                 .get(var.index())
@@ -238,13 +238,13 @@ impl Solver {
                 let rhs_is_apply = manager
                     .get(*rhs)
                     .is_some_and(|t| matches!(t.kind, TermKind::Apply { .. }));
-                let (var_term, const_term) = if self.arith_terms.contains(lhs)
-                    || self.bv_terms.contains(lhs)
+                let (var_term, const_term) = if self.arith_enc.arith_terms.contains(lhs)
+                    || self.bv_route.bv_terms.contains(lhs)
                     || lhs_is_apply
                 {
                     (*lhs, *rhs)
-                } else if self.arith_terms.contains(rhs)
-                    || self.bv_terms.contains(rhs)
+                } else if self.arith_enc.arith_terms.contains(rhs)
+                    || self.bv_route.bv_terms.contains(rhs)
                     || rhs_is_apply
                 {
                     (*rhs, *lhs)
@@ -341,7 +341,7 @@ impl Solver {
 
         // Get arithmetic values from theory solver
         // Iterate over tracked arithmetic terms
-        for &term in &self.arith_terms {
+        for &term in &self.arith_enc.arith_terms {
             // Don't overwrite if already set (e.g., from equality extraction above)
             if model.get(term).is_some() {
                 continue;
@@ -544,7 +544,7 @@ impl Solver {
         // binds the literal tuple, and the ground conflict lands.
         {
             let mut mentioned: FxHashSet<TermId> = FxHashSet::default();
-            for &assertion in &self.assertions {
+            for &assertion in &self.asserted.assertions {
                 for sub in nixie_core::ast::traversal::collect_subterms(assertion, manager) {
                     mentioned.insert(sub);
                 }
@@ -620,7 +620,7 @@ impl Solver {
         // model self-consistent instead of reading a stale value from the wrong
         // solver.
         let bv_authoritative = self.bv_solver_is_authoritative(manager);
-        for &term in &self.bv_terms {
+        for &term in &self.bv_route.bv_terms {
             // Don't overwrite if already set (shouldn't happen, but be safe)
             if model.get(term).is_some() {
                 continue;
@@ -730,7 +730,7 @@ impl Solver {
         // never converges).
         let mut dt_field_hints: FxHashMap<TermId, Vec<String>> = FxHashMap::default();
         let mut dt_injectivity_pairs: Vec<(TermId, TermId)> = Vec::new();
-        for (&_var, constraint) in &self.var_to_constraint {
+        for (&_var, constraint) in &self.atoms.var_to_constraint {
             let super::types::Constraint::Eq(l, r) = constraint else {
                 continue;
             };
@@ -765,7 +765,7 @@ impl Solver {
             // disequality of the ARGS themselves (distinct fields of one
             // constructor are distinct values).
             let ctor_of = |arg: TermId| -> Option<String> {
-                self.term_to_var.iter().find_map(|(&atom, &v)| {
+                self.atoms.term_to_var.iter().find_map(|(&atom, &v)| {
                     let n = manager.get(atom)?;
                     let TermKind::DtTester {
                         constructor,
@@ -820,7 +820,7 @@ impl Solver {
 
         self.publish_array_reads(&mut model, manager);
         dereference_array_aliases(&mut model, manager);
-        self.model = Some(model);
+        self.outcome.model = Some(model);
     }
 
     /// Read the value of every free `RoundingMode` constant out of the SAT
@@ -863,7 +863,7 @@ impl Solver {
         let mut targets: Vec<TermId> = Vec::new();
         let mut seen: FxHashSet<TermId> = FxHashSet::default();
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        let mut stack: Vec<TermId> = self.assertions.clone();
+        let mut stack: Vec<TermId> = self.asserted.assertions.clone();
         while let Some(term) = stack.pop() {
             if !visited.insert(term) {
                 continue;
@@ -887,7 +887,7 @@ impl Solver {
             // guessing.
             for (rm, mode_term) in &mode_terms {
                 let eq = manager.mk_eq(target, *mode_term);
-                if let Some(&var) = self.term_to_var.get(&eq)
+                if let Some(&var) = self.atoms.term_to_var.get(&eq)
                     && self.sat.model_value(var) == nixie_sat::LBool::True
                 {
                     let value = manager.mk_rounding_mode(*rm);
@@ -931,7 +931,7 @@ impl Solver {
     ) {
         // O(1) guard: datatype lemmas exist iff the assertion set mentions a
         // datatype term, so a datatype-free problem never pays for the walk.
-        if self.dt_axiom_instances.is_empty() {
+        if self.dt.dt_axiom_instances.is_empty() {
             return;
         }
         let Some(scan) = self.datatype_scan(manager) else {
@@ -1002,7 +1002,7 @@ impl Solver {
         }
 
         self.separate_disequal_dt_values(&decls, dt_field_hints, injectivity_pairs, model, manager);
-        debug_verify_dt_model(&self.assertions, model, manager);
+        debug_verify_dt_model(&self.asserted.assertions, model, manager);
     }
 
     /// Re-derive every `dt.size!<id>` measure variable's model entry from
@@ -1022,7 +1022,7 @@ impl Solver {
         const DT_SIZE_PREFIX: &str = super::dt_axioms::DT_SIZE_MEASURE;
         // (measured term, size var) for every encoded measure variable.
         let mut pairs: Vec<(TermId, TermId)> = Vec::new();
-        for &t in self.term_to_var.keys() {
+        for &t in self.atoms.term_to_var.keys() {
             let Some(TermKind::Var(name)) = manager.get(t).map(|n| &n.kind) else {
                 continue;
             };
@@ -1114,11 +1114,11 @@ impl Solver {
             memo.get(&term).copied().flatten()
         }
         let mut memo: FxHashMap<TermId, Option<i64>> = FxHashMap::default();
-        self.dt_derived_size_vars.clear();
+        self.dt.dt_derived_size_vars.clear();
         for (measured, svar) in pairs.iter() {
             if let Some(n) = size_of(*measured, model, &mut memo, manager) {
                 model.set(*svar, manager.mk_int(num_bigint::BigInt::from(n)));
-                self.dt_derived_size_vars.insert(*svar);
+                self.dt.dt_derived_size_vars.insert(*svar);
             }
         }
 
@@ -1140,12 +1140,12 @@ impl Solver {
         if crate::env::get("NIXIE_NO_SIZE_SPLIT").is_err() {
             let value_of = |t: TermId| model.get(t);
             let mut committed_false_size_pairs: Vec<(TermId, TermId)> = Vec::new();
-            for (&var, constraint) in self.var_to_constraint.iter() {
+            for (&var, constraint) in self.atoms.var_to_constraint.iter() {
                 let super::types::Constraint::Eq(l, r) = constraint else {
                     continue;
                 };
                 let is_size = |t: TermId| {
-                    self.dt_derived_size_vars.contains(&t)
+                    self.dt.dt_derived_size_vars.contains(&t)
                         && manager
                             .get(t)
                             .is_some_and(|n| matches!(n.kind, TermKind::Var(_)))
@@ -1232,6 +1232,7 @@ impl Solver {
         // Selector terms to consider: every DtSelector term the encoding
         // knows (term_to_var keys) plus any DtSelector already in the model.
         let mut selector_terms: Vec<TermId> = self
+            .atoms
             .term_to_var
             .keys()
             .copied()
@@ -1244,7 +1245,7 @@ impl Solver {
         // Selector terms that never got a variable of their own but appear as
         // the SIDES of encoded equality constraints (the recognisor/congruence
         // atoms name `(fst p)` etc. directly).
-        for constraint in self.var_to_constraint.values() {
+        for constraint in self.atoms.var_to_constraint.values() {
             if let super::types::Constraint::Eq(l, r) = constraint {
                 for side in [*l, *r] {
                     if manager
@@ -1357,7 +1358,7 @@ impl Solver {
         let mut true_sides: FxHashSet<TermId> = FxHashSet::default();
         // The committed-false pairs to check.
         let mut false_pairs: Vec<(TermId, TermId)> = Vec::new();
-        for (&atom, &var) in &self.term_to_var {
+        for (&atom, &var) in &self.atoms.term_to_var {
             let Some(TermKind::Eq(l, r)) = manager.get(atom).map(|t| &t.kind) else {
                 continue;
             };
@@ -1377,11 +1378,12 @@ impl Solver {
         if false_pairs.is_empty() {
             return;
         }
-        let pinned = assertion_subterms(&self.assertions, manager);
+        let pinned = assertion_subterms(&self.asserted.assertions, manager);
         // Committed-true atoms that MENTION any false pair's sides: after a
         // bump (+ rebuild propagation) each must still evaluate non-false
         // under the modified model, or the bump is reverted (below).
         let true_containers: Vec<TermId> = self
+            .atoms
             .term_to_var
             .iter()
             .filter(|(_, v)| self.sat.model_value(**v) == nixie_sat::LBool::True)
@@ -1607,7 +1609,7 @@ impl Solver {
     fn decided_dt_equalities(&self, model: &Model, manager: &TermManager) -> DecidedEqualities {
         let mut disequal: Vec<(TermId, TermId)> = Vec::new();
         let mut adjacency: FxHashMap<TermId, Vec<TermId>> = FxHashMap::default();
-        for &atom in self.term_to_var.keys() {
+        for &atom in self.atoms.term_to_var.keys() {
             let Some(TermKind::Eq(left, right)) = manager.get(atom).map(|node| &node.kind) else {
                 continue;
             };
@@ -1640,6 +1642,7 @@ impl Solver {
             //   congruence-closed equality the model is then required to
             //   render identically.
             let sat_decided = self
+                .atoms
                 .term_to_var
                 .get(&atom)
                 .and_then(|&var| match self.sat.model_value(var) {
@@ -2000,6 +2003,7 @@ impl Solver {
             // changing the commitment), while the committed assignment is
             // the fact the reconstruction is supposed to read.
             let decided = self
+                .atoms
                 .term_to_var
                 .get(&tester)
                 .and_then(|&var| match self.sat.model_value(var) {
@@ -2130,7 +2134,7 @@ impl Solver {
     /// `(bvsle x #b10000000)`).
     fn bv_solver_is_authoritative(&self, manager: &TermManager) -> bool {
         // Any structural BV operation implies real bit-blasting.
-        for &term in &self.bv_terms {
+        for &term in &self.bv_route.bv_terms {
             if let Some(t) = manager.get(term)
                 && Self::is_structural_bv_op(&t.kind)
             {
@@ -2148,7 +2152,7 @@ impl Solver {
                 .and_then(|t| manager.sorts.get(t.sort))
                 .is_some_and(|s| s.is_bitvec())
         };
-        for constraint in self.var_to_constraint.values() {
+        for constraint in self.atoms.var_to_constraint.values() {
             let operands = match constraint {
                 Constraint::Eq(lhs, rhs)
                 | Constraint::Lt(lhs, rhs)
@@ -2206,21 +2210,25 @@ impl Solver {
 
     /// Build unsat core for trivial conflicts (assertion of false)
     pub(super) fn build_unsat_core_trivial_false(&mut self) {
-        if !self.produce_unsat_cores {
-            self.unsat_core = None;
+        if !self.outcome.produce_unsat_cores {
+            self.outcome.unsat_core = None;
             return;
         }
 
         // Find all assertions that are trivially false
         let mut core = UnsatCore::new();
 
-        for (i, &term) in self.assertions.iter().enumerate() {
+        for (i, &term) in self.asserted.assertions.iter().enumerate() {
             if term == TermId::new(1) {
                 // This is a false assertion
                 core.indices.push(i as u32);
 
                 // Find the name if there is one
-                if let Some(named) = self.named_assertions.iter().find(|na| na.index == i as u32)
+                if let Some(named) = self
+                    .asserted
+                    .named_assertions
+                    .iter()
+                    .find(|na| na.index == i as u32)
                     && let Some(ref name) = named.name
                 {
                     core.names.push(name.clone());
@@ -2236,7 +2244,7 @@ impl Solver {
             self.build_unsat_core();
             return;
         }
-        self.unsat_core = Some(core);
+        self.outcome.unsat_core = Some(core);
     }
 
     /// Build the initial (conservative) unsat core after `check()` returned
@@ -2256,20 +2264,20 @@ impl Solver {
     /// without re-solving, but requires the encoder to gate each assertion
     /// behind a fresh selector variable – a larger change than this method.
     pub(super) fn build_unsat_core(&mut self) {
-        if !self.produce_unsat_cores {
-            self.unsat_core = None;
+        if !self.outcome.produce_unsat_cores {
+            self.outcome.unsat_core = None;
             return;
         }
 
         let mut core = UnsatCore::new();
-        for na in &self.named_assertions {
+        for na in &self.asserted.named_assertions {
             core.indices.push(na.index);
             if let Some(ref name) = na.name {
                 core.names.push(name.clone());
             }
         }
 
-        self.unsat_core = Some(core);
+        self.outcome.unsat_core = Some(core);
     }
 }
 

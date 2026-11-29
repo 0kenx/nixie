@@ -11,17 +11,17 @@ fn test_trail_based_undo_variables() {
 
     // Assert p creates variables
     solver.assert(p, &mut manager);
-    let initial_var_count = solver.term_to_var.len();
+    let initial_var_count = solver.atoms.term_to_var.len();
 
     // Push and assert q
     solver.push();
     solver.assert(q, &mut manager);
-    assert!(solver.term_to_var.len() >= initial_var_count);
+    assert!(solver.atoms.term_to_var.len() >= initial_var_count);
 
     // Pop should remove q's variable
     solver.pop();
     // Note: Some variables may remain due to encoding, but q should be removed
-    assert_eq!(solver.assertions.len(), 1);
+    assert_eq!(solver.asserted.assertions.len(), 1);
 }
 
 #[test]
@@ -35,18 +35,21 @@ fn test_trail_based_undo_constraints() {
     // Assert x >= 0 creates a constraint
     let c1 = manager.mk_ge(x, zero);
     solver.assert(c1, &mut manager);
-    let initial_constraint_count = solver.var_to_constraint.len();
+    let initial_constraint_count = solver.atoms.var_to_constraint.len();
 
     // Push and add another constraint
     solver.push();
     let ten = manager.mk_int(BigInt::from(10));
     let c2 = manager.mk_le(x, ten);
     solver.assert(c2, &mut manager);
-    assert!(solver.var_to_constraint.len() >= initial_constraint_count);
+    assert!(solver.atoms.var_to_constraint.len() >= initial_constraint_count);
 
     // Pop should remove the second constraint
     solver.pop();
-    assert_eq!(solver.var_to_constraint.len(), initial_constraint_count);
+    assert_eq!(
+        solver.atoms.var_to_constraint.len(),
+        initial_constraint_count
+    );
 }
 
 #[test]
@@ -54,14 +57,14 @@ fn test_trail_based_undo_false_assertion() {
     let mut solver = Solver::new();
     let mut manager = TermManager::new();
 
-    assert!(!solver.has_false_assertion);
+    assert!(!solver.asserted.has_false_assertion);
 
     solver.push();
     solver.assert(manager.mk_false(), &mut manager);
-    assert!(solver.has_false_assertion);
+    assert!(solver.asserted.has_false_assertion);
 
     solver.pop();
-    assert!(!solver.has_false_assertion);
+    assert!(!solver.asserted.has_false_assertion);
 }
 
 #[test]
@@ -73,17 +76,17 @@ fn test_trail_based_undo_named_assertions() {
     let p = manager.mk_var("p", manager.sorts.bool_sort);
 
     solver.assert_named(p, "assertion1", &mut manager);
-    assert_eq!(solver.named_assertions.len(), 1);
+    assert_eq!(solver.asserted.named_assertions.len(), 1);
 
     solver.push();
     let q = manager.mk_var("q", manager.sorts.bool_sort);
     solver.assert_named(q, "assertion2", &mut manager);
-    assert_eq!(solver.named_assertions.len(), 2);
+    assert_eq!(solver.asserted.named_assertions.len(), 2);
 
     solver.pop();
-    assert_eq!(solver.named_assertions.len(), 1);
+    assert_eq!(solver.asserted.named_assertions.len(), 1);
     assert_eq!(
-        solver.named_assertions[0].name,
+        solver.asserted.named_assertions[0].name,
         Some("assertion1".to_string())
     );
 }
@@ -100,22 +103,22 @@ fn test_trail_based_undo_nested_push_pop() {
     solver.push();
     let q = manager.mk_var("q", manager.sorts.bool_sort);
     solver.assert(q, &mut manager);
-    assert_eq!(solver.assertions.len(), 2);
+    assert_eq!(solver.asserted.assertions.len(), 2);
 
     // Second push
     solver.push();
     let r = manager.mk_var("r", manager.sorts.bool_sort);
     solver.assert(r, &mut manager);
-    assert_eq!(solver.assertions.len(), 3);
+    assert_eq!(solver.asserted.assertions.len(), 3);
 
     // Pop once
     solver.pop();
-    assert_eq!(solver.assertions.len(), 2);
+    assert_eq!(solver.asserted.assertions.len(), 2);
 
     // Pop again
     solver.pop();
-    assert_eq!(solver.assertions.len(), 1);
-    assert_eq!(solver.assertions[0], p);
+    assert_eq!(solver.asserted.assertions.len(), 1);
+    assert_eq!(solver.asserted.assertions[0], p);
 }
 
 #[test]
@@ -335,7 +338,7 @@ fn test_fp_constraint_cache_cleared_on_assert() {
     let mut manager = TermManager::new();
     let t = manager.mk_true();
     solver.assert(t, &mut manager);
-    assert!(solver.fp_constraint_cache.is_empty());
+    assert!(solver.fp.fp_constraint_cache.is_empty());
 }
 
 #[test]

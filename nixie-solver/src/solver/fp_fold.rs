@@ -107,7 +107,7 @@ impl Solver {
         let mut ops: Vec<TermId> = Vec::new();
         {
             let mut visited: FxHashSet<TermId> = FxHashSet::default();
-            let mut stack: Vec<TermId> = self.assertions.clone();
+            let mut stack: Vec<TermId> = self.asserted.assertions.clone();
             while let Some(term) = stack.pop() {
                 if !visited.insert(term) {
                     continue;
@@ -195,7 +195,7 @@ impl Solver {
         // Positive-polarity walk to equality leaves (iterative; `and`-spines
         // of an assertion are conjuncts, everything else – `or`, `ite`, `not`
         // – carries no definitional fact).
-        let mut stack: Vec<TermId> = self.assertions.clone();
+        let mut stack: Vec<TermId> = self.asserted.assertions.clone();
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
         while let Some(term) = stack.pop() {
             if !visited.insert(term) {
@@ -300,9 +300,10 @@ impl Solver {
             let guards = pin.guards.clone();
             let conclusion = manager.mk_eq(op, lit);
             let lemma = build_fold_lemma(&guards, conclusion, manager);
-            let added = self.fp_fold_lemmas.insert(lemma);
+            let added = self.fp.fp_fold_lemmas.insert(lemma);
             if added {
-                self.trail
+                self.scopes
+                    .trail
                     .push(super::trail::TrailOp::FpFoldLemmaAdded { term: lemma });
                 self.assert_ground_lemma(lemma, manager);
             }
@@ -336,9 +337,10 @@ impl Solver {
             self.euf.declare_fp_const(lit, fp_const_key(&value));
             let conclusion = manager.mk_eq(op, lit);
             let lemma = build_fold_lemma(&guards, conclusion, manager);
-            let added = self.fp_fold_lemmas.insert(lemma);
+            let added = self.fp.fp_fold_lemmas.insert(lemma);
             if added {
-                self.trail
+                self.scopes
+                    .trail
                     .push(super::trail::TrailOp::FpFoldLemmaAdded { term: lemma });
                 self.assert_ground_lemma(lemma, manager);
             }
@@ -389,9 +391,10 @@ impl Solver {
             self.euf.declare_fp_const(lit, fp_const_key(&value));
             let conclusion = manager.mk_eq(op, lit);
             let lemma = build_fold_lemma(&guards, conclusion, manager);
-            let added = self.fp_fold_lemmas.insert(lemma);
+            let added = self.fp.fp_fold_lemmas.insert(lemma);
             if added {
-                self.trail
+                self.scopes
+                    .trail
                     .push(super::trail::TrailOp::FpFoldLemmaAdded { term: lemma });
                 self.assert_ground_lemma(lemma, manager);
             }
@@ -445,12 +448,13 @@ impl Solver {
                 build_fold_lemma(&guard_atoms, conclusion, manager)
             }
         };
-        if self.fp_fold_lemmas.insert(lemma) {
+        if self.fp.fp_fold_lemmas.insert(lemma) {
             added_any = true;
             // Journal the dedup entry so `pop` retracts it in lockstep with
             // the clause the SAT scope drops – a later scope re-emits the
             // (still valid) lemma if the shape is still there.
-            self.trail
+            self.scopes
+                .trail
                 .push(super::trail::TrailOp::FpFoldLemmaAdded { term: lemma });
             self.assert_ground_lemma(lemma, manager);
         }
@@ -528,7 +532,7 @@ impl Solver {
                 .get(t)
                 .is_some_and(|d| matches!(d.kind, TermKind::BitVecConst { .. }))
         };
-        let mut stack: Vec<TermId> = self.assertions.clone();
+        let mut stack: Vec<TermId> = self.asserted.assertions.clone();
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
         while let Some(t) = stack.pop() {
             if !visited.insert(t) {

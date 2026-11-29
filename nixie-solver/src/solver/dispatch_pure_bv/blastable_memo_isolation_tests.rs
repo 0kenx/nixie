@@ -20,11 +20,11 @@ fn memo_is_per_solver_not_per_thread() {
     let a_const = mgr_a.mk_bitvec(1u32, 8);
     let a_term = mgr_a.mk_bv_add(a_const, a_const);
     assert!(
-        term_in_blastable_fragment(&a.blastable_memo, a_term, &mgr_a),
+        term_in_blastable_fragment(&a.bv_route.blastable_memo, a_term, &mgr_a),
         "a BV addition is in the fragment"
     );
     // A's memo now holds the ids A interned (the const and the add).
-    assert!(!a.blastable_memo.borrow().is_empty());
+    assert!(!a.bv_route.blastable_memo.borrow().is_empty());
 
     // Solver B, same thread, fresh manager: ids restart at zero, so
     // B's *first* interned terms land on the ids A just proved.  B's
@@ -39,9 +39,9 @@ fn memo_is_per_solver_not_per_thread() {
     // (empty) memo and the structural walk: the application is not
     // in the fragment, even though A proved "its" id blastable.
     assert!(
-        !term_in_blastable_fragment(&b.blastable_memo, b_app, &mgr_b),
+        !term_in_blastable_fragment(&b.bv_route.blastable_memo, b_app, &mgr_b),
         "solver B read solver A's memo: an uninterpreted application \
              was reported blastable (thread-local TermId collision)"
     );
-    assert!(b.blastable_memo.borrow().is_empty());
+    assert!(b.bv_route.blastable_memo.borrow().is_empty());
 }

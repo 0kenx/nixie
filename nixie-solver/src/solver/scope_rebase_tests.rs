@@ -138,7 +138,7 @@ fn mbqi_round_boundaries_are_crossed_once_and_then_saturate() {
 
     let mut boundaries = Vec::with_capacity(ROUNDS);
     let mut clauses = Vec::with_capacity(ROUNDS);
-    let mut crossed_before = ctx.solver().mbqi_round_clauses.len();
+    let mut crossed_before = ctx.solver().outcome.mbqi_round_clauses.len();
     for round in 0..ROUNDS {
         let out = ctx
             .execute_script("(check-sat)")
@@ -147,7 +147,7 @@ fn mbqi_round_boundaries_are_crossed_once_and_then_saturate() {
             out.iter().any(|line| line == "sat"),
             "round {round} must keep answering sat, got {out:?}"
         );
-        let crossed_after = ctx.solver().mbqi_round_clauses.len();
+        let crossed_after = ctx.solver().outcome.mbqi_round_clauses.len();
         boundaries.push(crossed_after - crossed_before);
         crossed_before = crossed_after;
         clauses.push(ctx.solver().sat.num_clauses());
@@ -787,7 +787,7 @@ fn each_mbqi_round_costs_no_more_clauses_than_the_first() {
         "the correctness-only baseline must withhold the incomplete function model, got {out:?}"
     );
 
-    let samples = ctx.solver().mbqi_round_clauses.clone();
+    let samples = ctx.solver().outcome.mbqi_round_clauses.clone();
     assert_eq!(
         samples.len(),
         EXPECTED_BOUNDARIES,

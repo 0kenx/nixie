@@ -350,7 +350,7 @@ impl Solver {
     /// Record only ground portions of source/instance terms. Axiom-generated
     /// recursive selectors are deliberately excluded to keep expansion finite.
     pub(super) fn register_ground_instance_root(&mut self, term: TermId, manager: &TermManager) {
-        if self.ground_instance_roots.contains(&term) {
+        if self.quant.ground_instance_roots.contains(&term) {
             return;
         }
         // Array-sortedness via the manager's memoized walk (same
@@ -363,8 +363,10 @@ impl Solver {
         if has_arrays
             || (manager.sorts.has_datatypes() && scan_datatype_terms(&[term], manager).is_some())
         {
-            self.ground_instance_roots.insert(term);
-            self.trail.push(TrailOp::GroundInstanceRootAdded { term });
+            self.quant.ground_instance_roots.insert(term);
+            self.scopes
+                .trail
+                .push(TrailOp::GroundInstanceRootAdded { term });
         }
     }
 
@@ -373,13 +375,13 @@ impl Solver {
         if !manager.sorts.has_datatypes() {
             return None;
         }
-        let mut roots = self.assertions.clone();
-        roots.extend(self.ground_instance_roots.iter().copied());
+        let mut roots = self.asserted.assertions.clone();
+        roots.extend(self.quant.ground_instance_roots.iter().copied());
         // Extensionality and read-over-write introduce fresh datatype-valued
         // reads. They need constructor semantics just like source terms.
         // Reuse the scoped array journal; do not feed datatype-generated
         // recursive selectors back into discovery.
-        roots.extend(self.array_axiom_instances.iter().copied());
+        roots.extend(self.arrays.array_axiom_instances.iter().copied());
         roots.sort_unstable();
         roots.dedup();
         scan_datatype_terms(&roots, manager)
@@ -409,16 +411,16 @@ impl Solver {
             let mut pool: Vec<Vec<TermId>> = vec![Vec::new(); decl.constructors.len()];
             for &term in terms {
                 self.assert_term_axioms(term, *sort, decl, &mut pool, manager);
-                if self.dt_axioms_incomplete {
+                if self.dt.dt_axioms_incomplete {
                     return;
                 }
             }
             self.assert_congruence_axioms(terms, decl, manager);
-            if self.dt_axioms_incomplete {
+            if self.dt.dt_axioms_incomplete {
                 return;
             }
             self.assert_constructor_congruence(&pool, manager);
-            if self.dt_axioms_incomplete {
+            if self.dt.dt_axioms_incomplete {
                 return;
             }
         }
@@ -603,7 +605,7 @@ impl Solver {
                 let premise = manager.mk_eq(left, right);
                 self.assert_congruence_consequents(premise, left, right, decl, manager);
 
-                if self.dt_axioms_incomplete {
+                if self.dt.dt_axioms_incomplete {
                     return;
                 }
             }
@@ -672,7 +674,7 @@ impl Solver {
                         continue;
                     }
                     self.assert_constructor_congruence_pair(left, right, manager);
-                    if self.dt_axioms_incomplete {
+                    if self.dt.dt_axioms_incomplete {
                         return;
                     }
                 }
@@ -745,17 +747,18 @@ impl Solver {
         {
             return;
         }
-        if self.dt_axiom_instances.contains(&lemma) {
+        if self.dt.dt_axiom_instances.contains(&lemma) {
             return;
         }
-        if self.dt_axiom_instances.len() >= MAX_DT_AXIOM_LEMMAS {
+        if self.dt.dt_axiom_instances.len() >= MAX_DT_AXIOM_LEMMAS {
             // Out of budget: the axiomatisation is now a strict subset of the
             // theory.  Record it so a later `Sat` is reported as `Unknown`.
-            self.dt_axioms_incomplete = true;
+            self.dt.dt_axioms_incomplete = true;
             return;
         }
-        self.dt_axiom_instances.insert(lemma);
-        self.trail
+        self.dt.dt_axiom_instances.insert(lemma);
+        self.scopes
+            .trail
             .push(TrailOp::DtAxiomInstanceAdded { term: lemma });
         let lit = self.encode(lemma, manager);
         let _ = self.sat.add_clause([lit]);

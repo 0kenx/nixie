@@ -19,11 +19,11 @@ struct MembershipPartition {
 impl Solver {
     /// `Err` means the deterministic scan budget was exhausted: no Sat claim.
     pub(super) fn refine_set_membership(&mut self, manager: &mut TermManager) -> Result<bool, ()> {
-        if !self.has_set_or_bag_terms {
+        if !self.sets.has_set_or_bag_terms {
             return Ok(false);
         }
         let mut by_set: BTreeMap<TermId, MembershipPartition> = BTreeMap::new();
-        for (&atom, &var) in &self.term_to_var {
+        for (&atom, &var) in &self.atoms.term_to_var {
             let Some(TermKind::SetMember(element, set)) = manager.get(atom).map(|n| &n.kind) else {
                 continue;
             };
@@ -68,6 +68,7 @@ impl Solver {
             let same = manager.mk_eq(x, y);
             if same == manager.false_id
                 || self
+                    .atoms
                     .term_to_var
                     .get(&same)
                     .is_some_and(|&var| self.sat.model_value(var) == LBool::False)
@@ -78,6 +79,7 @@ impl Solver {
             let lemma = manager.mk_implies(same, agrees);
             if lemma == manager.true_id
                 || self
+                    .atoms
                     .term_to_var
                     .get(&lemma)
                     .is_some_and(|&var| self.sat.model_value(var) == LBool::True)

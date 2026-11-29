@@ -104,7 +104,7 @@ fn alias_chains_and_cycles_use_the_heap_in_both_readings() {
                 previous = var;
             }
             let solver = Solver::new();
-            solver.eq_collision_verifies.set(true);
+            solver.certify.eq_collision_verifies.set(true);
             assert_eq!(
                 solver.eval_under_interpretation(previous, &model, &tm),
                 EvalOutcome::UNDETERMINED

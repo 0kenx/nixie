@@ -66,7 +66,7 @@ impl Solver {
         }
         let fresh: Vec<_> = lemmas
             .into_iter()
-            .filter(|lemma| !self.dt_axiom_instances.contains(lemma))
+            .filter(|lemma| !self.dt.dt_axiom_instances.contains(lemma))
             .collect();
         if fresh.is_empty() || fresh.len() > 100_000 {
             return Err(());
@@ -74,7 +74,7 @@ impl Solver {
         for lemma in fresh {
             self.assert_dt_lemma(lemma, manager);
         }
-        if self.dt_axioms_incomplete {
+        if self.dt.dt_axioms_incomplete {
             Err(())
         } else {
             Ok(true)
@@ -206,7 +206,7 @@ impl Solver {
         if term == manager.true_id {
             return true;
         }
-        let Some(&(literal, polarity)) = self.encoded_terms.get(&term) else {
+        let Some(&(literal, polarity)) = self.atoms.encoded_terms.get(&term) else {
             return false;
         };
         if polarity == super::types::Polarity::Negative {

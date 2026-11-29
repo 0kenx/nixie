@@ -231,14 +231,14 @@ impl Solver {
         // Only obligations created by omission of an encoder pin trigger
         // this certificate. EUF also contains interpreted arrays, transient
         // witnesses, and model-only terms that never had such an obligation.
-        for &term in &self.unpinned_uf_apps {
+        for &term in &self.certify.unpinned_uf_apps {
             spend(&mut work)?;
             let TermKind::Apply { func, args } = &manager.get(term)?.kind else {
                 return None;
             };
             for &arg in args.iter() {
                 spend(&mut work)?;
-                if !self.interface_const_pins.contains_key(&arg)
+                if !self.arith_enc.interface_const_pins.contains_key(&arg)
                     && self.interface_constant_value(arg, manager).is_some()
                 {
                     functions.insert(*func);
@@ -250,7 +250,7 @@ impl Solver {
         }
         // Include every point of each affected function, not just its
         // literal-argument point; otherwise f(4) and f(x), x = 4, can collide.
-        let mut apps: Vec<_> = self.unpinned_uf_apps.iter().copied().collect();
+        let mut apps: Vec<_> = self.certify.unpinned_uf_apps.iter().copied().collect();
         for node in euf.all_node_indices() {
             spend(&mut work)?;
             let term = euf.node_term(node)?;
@@ -260,7 +260,7 @@ impl Solver {
                 apps.push(term);
             }
         }
-        let model = self.model.as_ref()?;
+        let model = self.outcome.model.as_ref()?;
         let mut values = Values::new(self)?;
         values.work = values.work.min(work);
         type Point = (Spur, SortId, Vec<ValueKey>);
@@ -301,7 +301,7 @@ impl Solver {
         manager: &mut TermManager,
         non_numeric_only: bool,
     ) -> Vec<TermId> {
-        let Some(model) = self.model.as_ref() else {
+        let Some(model) = self.outcome.model.as_ref() else {
             return Vec::new();
         };
         let Some(mut values) = Values::new(self) else {
@@ -389,7 +389,7 @@ impl Solver {
             let premise = manager.mk_and(premises);
             let conclusion = manager.mk_eq(*first, term);
             let lemma = manager.mk_implies(premise, conclusion);
-            if !self.dt_axiom_instances.contains(&lemma) {
+            if !self.dt.dt_axiom_instances.contains(&lemma) {
                 lemmas.push(lemma);
             }
         }

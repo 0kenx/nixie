@@ -46,7 +46,7 @@ impl Solver {
     /// array-axiom instantiator uses and then sorted by term id, so the model
     /// does not depend on hash iteration order.
     pub(super) fn publish_array_reads(&mut self, model: &mut Model, manager: &mut TermManager) {
-        if !self.has_array_ops {
+        if !self.arrays.has_array_ops {
             return;
         }
         let mut reads = self.collect_ground_reads(manager);
@@ -177,10 +177,11 @@ impl Solver {
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
         let mut children: Vec<TermId> = Vec::new();
         let mut stack: Vec<TermId> = self
+            .asserted
             .assertions
             .iter()
             .copied()
-            .chain(self.array_axiom_instances.iter().copied())
+            .chain(self.arrays.array_axiom_instances.iter().copied())
             .collect();
         while let Some(current) = stack.pop() {
             if !visited.insert(current) {

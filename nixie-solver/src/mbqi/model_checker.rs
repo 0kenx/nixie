@@ -1040,7 +1040,7 @@ impl ModelChecker {
         // variables to the same domain is exactly the chain's semantics,
         // not an extra assumption.
         {
-            let ite_vars: Vec<TermId> = aux.ite_result_terms.iter().copied().collect();
+            let ite_vars: Vec<TermId> = aux.ite.ite_result_terms.iter().copied().collect();
             for v in ite_vars {
                 let Some(node) = manager.get(v) else { continue };
                 let uninterpreted = manager

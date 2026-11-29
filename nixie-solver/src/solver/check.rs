@@ -52,7 +52,7 @@ impl Solver {
             for (term, var) in self.bv.debug_bool_nodes() {
                 let _ = writeln!(out, "bool {term:?} var={}", var.index());
             }
-            for (term, var) in self.term_to_var.iter() {
+            for (term, var) in self.atoms.term_to_var.iter() {
                 let _ = writeln!(out, "t2v {term:?} var={}", var.index());
             }
             let _ = std::fs::write(&path, out);
@@ -100,9 +100,9 @@ impl Solver {
         if let Some(cached) = self.cached_verdict(&fingerprint) {
             // A cached solve spends no search work, but its publication is a
             // new query and must not inherit an expired certificate budget.
-            self.completion_work =
+            self.arrays.completion_work =
                 Arc::new(array_completion_certify::CompletionWork::cached_query());
-            self.check_deadline = (self.config.timeout_ms > 0)
+            self.budget.check_deadline = (self.config.timeout_ms > 0)
                 .then(|| {
                     nixie_time::Instant::now()
                         .checked_add(core::time::Duration::from_millis(self.config.timeout_ms))
@@ -113,12 +113,12 @@ impl Solver {
 
         self.model_euf_snapshot = None;
         self.mbqi.publication_candidate = None;
-        self.completion_work = Arc::default();
-        self.certified_array_model = None;
-        self.replaced_candidate = None;
-        self.candidate_certified_as_printed = false;
+        self.arrays.completion_work = Arc::default();
+        self.arrays.certified_array_model = None;
+        self.arrays.replaced_candidate = None;
+        self.arrays.candidate_certified_as_printed = false;
         self.begin_check_budget();
-        self.certification_failure = None;
+        self.outcome.certification_failure = None;
         #[cfg(feature = "std")]
         {
             self.user_state.cp_proof = None;
@@ -137,10 +137,10 @@ impl Solver {
         }
         if raw_result != SolverResult::Unsat {
             let original_candidate = (raw_result == SolverResult::Sat)
-                .then(|| self.model.clone())
+                .then(|| self.outcome.model.clone())
                 .flatten();
             if self.certify_sat_by_array_completion(manager) {
-                self.replaced_candidate = original_candidate
+                self.arrays.replaced_candidate = original_candidate
                     .map(|model| array_completion_certify::ReplacedCandidate { model });
                 raw_result = SolverResult::Sat;
             }
@@ -150,9 +150,9 @@ impl Solver {
                 || !self.unpinned_function_model_is_consistent(manager))
         {
             raw_result = SolverResult::Unknown;
-            self.model = None;
-            self.unsat_core = None;
-            self.certification_failure = Some("unverified function interpretation".into());
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
+            self.outcome.certification_failure = Some("unverified function interpretation".into());
         }
         if self.user_state.active() {
             if raw_result == SolverResult::Sat && !self.validate_user_model(manager) {
@@ -165,8 +165,8 @@ impl Solver {
             // object does not encode client declarations.
             self.proof = None;
             if raw_result == SolverResult::Unknown {
-                self.model = None;
-                self.unsat_core = None;
+                self.outcome.model = None;
+                self.outcome.unsat_core = None;
             }
         }
         self.mbqi.restore_search_state(&mbqi_checkpoint);
@@ -196,9 +196,9 @@ impl Solver {
             if result != SolverResult::Sat || !self.arith_defs_incomplete(manager) {
                 break;
             }
-            let defined_before = self.arith_defined_terms.len();
+            let defined_before = self.arith_enc.arith_defined_terms.len();
             self.instantiate_arith_axioms(manager);
-            if self.arith_defined_terms.len() == defined_before {
+            if self.arith_enc.arith_defined_terms.len() == defined_before {
                 // Nothing new could be defined: the offending term has no linear
                 // axiomatisation (a symbolic divisor).  Fall through to the gate.
                 break;
@@ -213,41 +213,43 @@ impl Solver {
         // truncated encoding only ever drops clauses, so an `Unsat` stays
         // sound, but a `Sat` may rest on constraints the truncation lost and
         // must degrade to `Unknown`.
-        if result == SolverResult::Sat && self.encode_depth_exceeded {
+        if result == SolverResult::Sat && self.asserted.encode_depth_exceeded {
             if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
                 tracing::debug!("[qround] Sat downgraded: encode depth exceeded");
             }
-            self.model = None;
-            self.unsat_core = None;
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
             return SolverResult::Unknown;
         }
         // All exit paths must account for any unguarded quantifier left by a
         // capped or declined rewrite, including early ground/model routes.
         if result == SolverResult::Sat
-            && self.unowned_quantifier_seen
+            && self.quant.unowned_quantifier_seen
             && !self.certify_quantified_sat(manager)
         {
-            self.model = None;
-            self.unsat_core = None;
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
             return SolverResult::Unknown;
         }
         // Honesty gate (soundness): see `set_terms_unconstrained`. Until the
         // set theory is wired into Nelson-Oppen, a `Sat` over set atoms is not
         // a model of anything.
-        if result == SolverResult::Sat && self.set_terms_unconstrained {
+        if result == SolverResult::Sat && self.sets.set_terms_unconstrained {
             if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
                 tracing::debug!("[qround] Sat downgraded: set terms unconstrained");
             }
-            self.model = None;
-            self.unsat_core = None;
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
             return SolverResult::Unknown;
         }
         // Honesty gate (soundness): see `ff_terms_unconstrained`. An FF term
         // that reached the CDCL(T) layer has no engine behind it.
-        if result == SolverResult::Sat && self.ff_terms_unconstrained && !self.ff_dispatch_answered
+        if result == SolverResult::Sat
+            && self.ff.ff_terms_unconstrained
+            && !self.ff.ff_dispatch_answered
         {
-            self.model = None;
-            self.unsat_core = None;
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
             return SolverResult::Unknown;
         }
         // `nl_dispatch_answered`: the nonlinear dispatcher encoded the
@@ -257,13 +259,13 @@ impl Solver {
         // Boolean" hazard does not apply to its verdicts.
         if result == SolverResult::Sat
             && self.arith_defs_incomplete(manager)
-            && !self.nl_dispatch_answered
+            && !self.arith_enc.nl_dispatch_answered
         {
             if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
                 tracing::debug!("[qround] Sat downgraded: arith defs incomplete");
             }
-            self.model = None;
-            self.unsat_core = None;
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
             return SolverResult::Unknown;
         }
         // Honesty gate (soundness): a linear constraint was parsed with a
@@ -279,7 +281,7 @@ impl Solver {
         // without the abstraction the whole goal used to be `unknown`, and
         // without this gate the abstraction would print unverified models).
         if result == SolverResult::Sat
-            && self.arith_abstracted_big_const
+            && self.arith_enc.arith_abstracted_big_const
             && !self.certify_quantified_sat(manager)
             // The MBQI certifier is FRAGMENT-LIMITED: a mixed Int/Real
             // goal is declined by both its engines without ever being
@@ -335,8 +337,8 @@ impl Solver {
                         "[qround] Sat downgraded: arith big-const abstraction uncertified"
                     );
                 }
-                self.model = None;
-                self.unsat_core = None;
+                self.outcome.model = None;
+                self.outcome.unsat_core = None;
                 return SolverResult::Unknown;
             }
         }
@@ -344,12 +346,12 @@ impl Solver {
         // formula was solved against a strict subset of the datatype theory.
         // `Unsat` from a subset of the axioms is still `Unsat`; a `Sat` is a
         // guess and is reported as `Unknown`.
-        if result == SolverResult::Sat && self.dt_axioms_incomplete {
+        if result == SolverResult::Sat && self.dt.dt_axioms_incomplete {
             if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
                 tracing::debug!("[qround] Sat downgraded: dt axioms incomplete");
             }
-            self.model = None;
-            self.unsat_core = None;
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
             return SolverResult::Unknown;
         }
         self.debug_check_invariants("check: exit");
@@ -390,11 +392,11 @@ impl Solver {
         manager: &TermManager,
     ) -> Vec<(TermId, TermId)> {
         let true_id = manager.mk_true();
-        let Some(model) = self.model.as_ref() else {
+        let Some(model) = self.outcome.model.as_ref() else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for (result_term, args) in &self.injective_distinct_specs {
+        for (result_term, args) in &self.distinct.injective_distinct_specs {
             // Only a model in which this `distinct` term is TRUE demands
             // pairwise-distinct arguments.  A false `distinct` colliding is
             // exactly its meaning – not a dishonesty.
@@ -437,9 +439,9 @@ impl Solver {
         if self.injective_distinct_collisions(manager).is_empty() {
             return false;
         }
-        self.model = None;
-        self.unsat_core = None;
-        self.certification_failure =
+        self.outcome.model = None;
+        self.outcome.unsat_core = None;
+        self.outcome.certification_failure =
             Some("injective-distinct model collision: separation rounds exhausted".into());
         true
     }
@@ -472,20 +474,21 @@ impl Solver {
         /// honesty gates, which answer `Unknown` rather than print a
         /// dishonest model.
         const MAX_COLOCATED_ROUNDS: u32 = 256;
-        if self.colocated_rounds >= MAX_COLOCATED_ROUNDS {
+        if self.distinct.colocated_rounds >= MAX_COLOCATED_ROUNDS {
             return false;
         }
         let mut added = false;
         for (a, b) in pairs {
             let pair = if a < b { (a, b) } else { (b, a) };
-            if !self.colocated_split_done.insert(pair) {
+            if !self.distinct.colocated_split_done.insert(pair) {
                 continue;
             }
             // The clause is emitted into the *current* SAT scope, so a later
             // `pop` retracts it; journal the dedup key so the same pop
             // re-arms the pair (same discipline as
             // `NumericEqSplitPairAdded`).
-            self.trail
+            self.scopes
+                .trail
                 .push(crate::solver::trail::TrailOp::ColocatedSplitPairAdded { pair });
             self.add_arith_trichotomy_clause(pair.0, pair.1, manager);
             // Orient the fresh clause's strict literals along the pair's
@@ -498,8 +501,8 @@ impl Solver {
             // in the valid clause, every branch reachable.
             let lt_term = manager.mk_lt(pair.0, pair.1);
             let gt_term = manager.mk_gt(pair.0, pair.1);
-            if let Some(&lt_var) = self.term_to_var.get(&lt_term)
-                && let Some(&gt_var) = self.term_to_var.get(&gt_term)
+            if let Some(&lt_var) = self.atoms.term_to_var.get(&lt_term)
+                && let Some(&gt_var) = self.atoms.term_to_var.get(&gt_term)
             {
                 self.sat.set_deterministic_phase(lt_var, true);
                 self.sat.set_deterministic_phase(gt_var, false);
@@ -507,7 +510,7 @@ impl Solver {
             added = true;
         }
         if added {
-            self.colocated_rounds += 1;
+            self.distinct.colocated_rounds += 1;
         }
         let _ = pairs_len;
         added
@@ -522,13 +525,13 @@ impl Solver {
         /// (deduplicated via `care_split_pairs`), so the loop is monotone;
         /// the cap bounds pathological churn.
         const MAX_ARRANGEMENT_ROUNDS: u32 = 64;
-        if self.arrangement_rounds >= MAX_ARRANGEMENT_ROUNDS {
+        if self.distinct.arrangement_rounds >= MAX_ARRANGEMENT_ROUNDS {
             return false;
         }
         let mut added = false;
         for (a, b) in pairs {
             let pair = if a < b { (a, b) } else { (b, a) };
-            if !self.care_split_pairs.insert(pair) {
+            if !self.distinct.care_split_pairs.insert(pair) {
                 continue;
             }
             let eq_term = manager.mk_eq(pair.0, pair.1);
@@ -537,14 +540,14 @@ impl Solver {
             // feeds the merge to EUF, where either congruence fires usefully
             // or the diseq side of the pair's context refutes it.
             self.sat.set_preferred_phase(eq_lit.var(), true);
-            self.trail.push(TrailOp::CareSplitAdded {
+            self.scopes.trail.push(TrailOp::CareSplitAdded {
                 a: pair.0,
                 b: pair.1,
             });
             added = true;
         }
         if added {
-            self.arrangement_rounds += 1;
+            self.distinct.arrangement_rounds += 1;
         }
         added
     }
@@ -695,7 +698,7 @@ impl Solver {
     /// generation takes the historical full reset (`assert_const` unit
     /// residue and per-probe learned clauses are real hazards there).
     pub(crate) fn reset_bv_theory_for_round(&mut self) {
-        if self.bv_unified {
+        if self.bv_route.bv_unified {
             self.bv.reset_embedded_state();
         } else {
             self.bv.reset();
@@ -712,11 +715,11 @@ impl Solver {
         // repair.  A forced re-check of an unchanged goal re-runs the whole
         // search with exactly the same terms; re-walking (and re-parsing
         // every compound argument) on each redo is pure overhead.
-        let vocab_size = self.var_to_term.len() + self.var_to_constraint.len();
-        if vocab_size == self.last_iface_repair_vocab {
+        let vocab_size = self.atoms.var_to_term.len() + self.atoms.var_to_constraint.len();
+        if vocab_size == self.bv_route.last_iface_repair_vocab {
             return;
         }
-        self.last_iface_repair_vocab = vocab_size;
+        self.bv_route.last_iface_repair_vocab = vocab_size;
 
         // Candidates come from the encoded vocabulary – the terms reachable
         // from the SAT-variable table and the encoded atom constraints – the
@@ -725,10 +728,10 @@ impl Solver {
         // `TheoryManager` constructor takes the theory borrows.
         let mut candidates: Vec<TermId> = Vec::new();
         let mut roots: Vec<TermId> = Vec::new();
-        for &term in &self.var_to_term {
+        for &term in &self.atoms.var_to_term {
             roots.push(term);
         }
-        for constraint in self.var_to_constraint.values() {
+        for constraint in self.atoms.var_to_constraint.values() {
             let (l, r) = match constraint {
                 Constraint::Eq(l, r)
                 | Constraint::Lt(l, r)
@@ -838,7 +841,7 @@ impl Solver {
         {
             return;
         }
-        for (var_idx, &term) in self.var_to_term.iter().enumerate() {
+        for (var_idx, &term) in self.atoms.var_to_term.iter().enumerate() {
             let tag = manager
                 .get(term)
                 .map(|t| Self::term_kind_tag(&t.kind))
@@ -888,8 +891,9 @@ impl Solver {
     /// non-Bool-sorted sub-term, any quantifier rejects. Evaluated fresh at
     /// every check, so later assertions re-route to the general path.
     pub(crate) fn goal_is_pure_boolean(&self, manager: &TermManager) -> bool {
-        !self.has_quantifiers
+        !self.quant.has_quantifiers
             && self
+                .asserted
                 .assertions
                 .iter()
                 .all(|&a| term_is_pure_boolean(a, manager))
@@ -903,19 +907,19 @@ impl Solver {
         self.solving = false;
         // Nothing may be left queued across the boundary: every `encode`
         // drains, and the encoder only queues while `solving` is set.
-        debug_assert!(self.pending_numeric_eq_splits.is_empty());
+        debug_assert!(self.distinct.pending_numeric_eq_splits.is_empty());
         verdict
     }
 
     pub(crate) fn check_core_solving(&mut self, manager: &mut TermManager) -> SolverResult {
         // Per-check: the flag describes THIS check's verdict only.
-        self.nl_dispatch_answered = false;
-        self.ff_dispatch_answered = false;
-        self.array_axioms_saturated = false;
-        self.array_witness_mints = 0;
-        self.array_witness_budget_exhausted = false;
-        self.fp_fold_pending = false;
-        self.fp_fold_verify = false;
+        self.arith_enc.nl_dispatch_answered = false;
+        self.ff.ff_dispatch_answered = false;
+        self.arrays.array_axioms_saturated = false;
+        self.arrays.array_witness_mints = 0;
+        self.arrays.array_witness_budget_exhausted = false;
+        self.fp.fp_fold_pending = false;
+        self.fp.fp_fold_verify = false;
         // Per-goal theory-lemma log (certified mode reads it after the
         // search; see `solver/certification.rs`).
         self.derived_reasons.clear_theory_lemmas();
@@ -926,21 +930,21 @@ impl Solver {
         // consistent with the live clauses across a `push`/`check`/`pop` and a
         // later `check`, so a term a popped scope already split is re-split if
         // the live formula still needs it.  See [`int_case_split`].
-        self.case_split_terms.clear();
-        self.case_split_rounds = 0;
+        self.arith_enc.case_split_terms.clear();
+        self.arith_enc.case_split_rounds = 0;
         // Check for trivial unsat (false assertion)
-        if self.has_false_assertion {
+        if self.asserted.has_false_assertion {
             self.build_unsat_core_trivial_false();
             return SolverResult::Unsat;
         }
 
-        if self.assertions.is_empty() && !self.user_state.active() {
-            self.model = Some(Model::new());
+        if self.asserted.assertions.is_empty() && !self.user_state.active() {
+            self.outcome.model = Some(Model::new());
             return SolverResult::Sat;
         }
 
         // Collect static formula features once for this goal (cached on
-        // `self.last_features`, dropped by `invalidate_results` whenever the
+        // `self.asserted.last_features`, dropped by `invalidate_results` whenever the
         // assertion stack moves).  This is the nixie port of Z3's
         // `ast/static_features` walk; the feature-driven knob decisions below
         // – the difference-logic bound-propagation family gate and the VSIDS
@@ -954,13 +958,14 @@ impl Solver {
         // logic (or is absent – the `setup_unknown(st)` path, classified purely
         // from features).  See `solver::static_features` for the mapping to
         // `smt_setup.cpp`.  The `Copy` predicates are read inside a block so
-        // the `&mut` borrow of `self.last_features` ends before
+        // the `&mut` borrow of `self.asserted.last_features` ends before
         // `apply_feature_routing` takes `&mut self`.
         // Reuse the feature walk so non-FP goals pay no additional DAG scan.
         // Supported FP goals are decided before legacy pattern checks.
         let has_fp = self
+            .asserted
             .last_features
-            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.assertions))
+            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
             .has_fp_terms();
         if has_fp && let Some(result) = self.dispatch_fp_hybrid(manager) {
             return result;
@@ -968,8 +973,9 @@ impl Solver {
 
         let ufidl_shape = {
             let features = self
+                .asserted
                 .last_features
-                .get_or_insert_with(|| StaticFeatures::collect(manager, &self.assertions));
+                .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions));
             // VSIDS is a pure branching heuristic – always sound – so it may
             // follow the features (Z3's `setup_QF_UFIDL(st)` shape: difference
             // logic + uninterpreted functions).  The declared logic still gates
@@ -992,7 +998,10 @@ impl Solver {
             // input loses the heuristic to a purification artifact.
             features.has_uf()
                 && (features.is_diff_logic()
-                    || matches!(self.logic.as_deref(), Some("QF_UFIDL") | Some("UFIDL")))
+                    || matches!(
+                        self.asserted.logic.as_deref(),
+                        Some("QF_UFIDL") | Some("UFIDL")
+                    ))
         };
         self.apply_feature_routing(ufidl_shape);
 
@@ -1019,7 +1028,7 @@ impl Solver {
         // than `ENCODE_DEPTH_LIMIT`, which the gate was already going to
         // answer `Unknown` for unless a collector happened to refute them
         // first, and "answers `Unknown`" beats "aborts the process".
-        if self.encode_depth_exceeded {
+        if self.asserted.encode_depth_exceeded {
             return SolverResult::Unknown;
         }
 
@@ -1034,7 +1043,7 @@ impl Solver {
         // terms axiom-less – the arith honesty gate and the
         // `arith_defs_incomplete` downgrade then turn every would-be verdict
         // into `Unknown`.
-        self.fp_fold_pending = self.instantiate_fp_folds(manager);
+        self.fp.fp_fold_pending = self.instantiate_fp_folds(manager);
 
         // Supply the defining axioms of every internalised `div` / `mod` /
         // numeric-`ite` term before any stage inspects the arithmetic atoms:
@@ -1063,8 +1072,9 @@ impl Solver {
         // every goal that isn't using the theory.
         let early_scan_features = {
             let features = self
+                .asserted
                 .last_features
-                .get_or_insert_with(|| StaticFeatures::collect(manager, &self.assertions));
+                .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions));
             (
                 features.has_string_terms(),
                 features.has_fp_terms(),
@@ -1126,10 +1136,10 @@ impl Solver {
         if let Some(ff_result) = self.dispatch_ff_solver(manager) {
             match ff_result {
                 SolverResult::Sat => {
-                    self.nl_dispatch_answered = true;
+                    self.arith_enc.nl_dispatch_answered = true;
                     // Ownership belongs to this check only. The persistent
                     // presence flag must survive later mixed-theory assertions.
-                    self.ff_dispatch_answered = true;
+                    self.ff.ff_dispatch_answered = true;
                     return SolverResult::Sat;
                 }
                 SolverResult::Unsat => return SolverResult::Unsat,
@@ -1140,11 +1150,11 @@ impl Solver {
         if let Some(nl_result) = self.dispatch_nl_solver(manager) {
             match nl_result {
                 SolverResult::Sat => {
-                    self.nl_dispatch_answered = true;
+                    self.arith_enc.nl_dispatch_answered = true;
                     return SolverResult::Sat;
                 }
                 SolverResult::Unsat => {
-                    self.nl_dispatch_answered = true;
+                    self.arith_enc.nl_dispatch_answered = true;
                     return SolverResult::Unsat;
                 }
                 SolverResult::Unknown => {}
@@ -1157,19 +1167,22 @@ impl Solver {
         // variables outright, so QF_NRA goals pass through untouched.
         #[cfg(feature = "std")]
         {
-            let is_nia =
-                crate::solver::logic_contract::lookup(self.logic.as_deref().unwrap_or("ALL"))
-                    .ok()
-                    .flatten()
-                    .is_some_and(|spec| spec.arith && spec.nonlinear && spec.integer)
-                    || (self
+            let is_nia = crate::solver::logic_contract::lookup(
+                self.asserted.logic.as_deref().unwrap_or("ALL"),
+            )
+            .ok()
+            .flatten()
+            .is_some_and(|spec| spec.arith && spec.nonlinear && spec.integer)
+                || (self
+                    .asserted
+                    .assertions
+                    .iter()
+                    .any(|&a| nla_relax::term_is_nonlinear_pub(a, manager))
+                    && self
+                        .asserted
                         .assertions
                         .iter()
-                        .any(|&a| nla_relax::term_is_nonlinear_pub(a, manager))
-                        && self
-                            .assertions
-                            .iter()
-                            .all(|&a| nla_relax::term_is_integer_sorted_pub(a, manager)));
+                        .all(|&a| nla_relax::term_is_integer_sorted_pub(a, manager)));
             if is_nia && let Some(nl_result) = self.dispatch_nla_relaxation(manager) {
                 match nl_result {
                     SolverResult::Sat => return SolverResult::Sat,
@@ -1236,12 +1249,12 @@ impl Solver {
             // must first survive `try_fp_model_sat` (see the
             // `SatResult::Sat` arm) – the free-Boolean fp atoms mean a raw
             // search `Sat` proves nothing.
-            if self.fp_fold_pending
+            if self.fp.fp_fold_pending
                 || self
                     .fp_goal()
                     .fp_predicates_have_congruence_candidates(manager)
             {
-                self.fp_fold_verify = true;
+                self.fp.fp_fold_verify = true;
             } else {
                 return SolverResult::Unknown;
             }
@@ -1284,26 +1297,28 @@ impl Solver {
         // both directions: implied units can only strengthen refutation,
         // and every model of the originals satisfies the rewrites.  E.g.
         // the wienand identity folds to `false` and refutes on the spot.
-        let defer_active = Self::bv_defer_blast_enabled() && !self.deferred_bv_asserts.is_empty();
+        let defer_active =
+            Self::bv_defer_blast_enabled() && !self.bv_route.deferred_bv_asserts.is_empty();
         if defer_active && !self.bv_dispatch_unified() {
             // The deferral's asserts were admitted under the unified routing;
             // if that routing is off at check (env flip), fall back to raw.
             self.flush_deferred_bv_asserts_raw(manager);
         }
         if self.bv_dispatch_unified()
-            && !self.has_bv_wide_mul
-            && !self.bv_terms.is_empty()
-            && self.all_assertions_bv_fragment
-            && (self.bv_preprocess_at_count != self.assertions.len() || defer_active)
+            && !self.bv_route.has_bv_wide_mul
+            && !self.bv_route.bv_terms.is_empty()
+            && self.bv_route.all_assertions_bv_fragment
+            && (self.bv_route.bv_preprocess_at_count != self.asserted.assertions.len()
+                || defer_active)
             && crate::env::get("NIXIE_BV_NO_PARITY").is_err()
         {
-            self.bv_preprocess_at_count = self.assertions.len();
+            self.bv_route.bv_preprocess_at_count = self.asserted.assertions.len();
             let pp = self.bv_preprocess_assertions(manager);
             if crate::env::get("NIXIE_PRE_TRACE").is_ok() {
                 tracing::debug!(
                     "[defer] stage4 runs, rewritten={} deferred={}",
                     pp.rewritten.len(),
-                    self.deferred_bv_asserts.len()
+                    self.bv_route.deferred_bv_asserts.len()
                 );
             }
             // Folded-identity delivery, take two: the rewrites are implied
@@ -1374,18 +1389,18 @@ impl Solver {
             // set (the raw asserts were never emitted); drop the deferral so
             // later checks do not re-flush.
             if defer_active {
-                self.deferred_bv_asserts.clear();
-                self.deferred_flush_pending = false;
-                self.deferred_eliminations = pp.eliminations.clone();
+                self.bv_route.deferred_bv_asserts.clear();
+                self.bv_route.deferred_flush_pending = false;
+                self.bv_route.deferred_eliminations = pp.eliminations.clone();
             }
             // Honesty gate, take two: the deferral's emission happens *after*
             // the gate read at the top of `check_core`, and an encoder that
             // refuses a pathologically deep sub-formula would otherwise
             // leave unconstrained atoms behind a `Sat` verdict.
-            if defer_active && self.encode_depth_exceeded {
+            if defer_active && self.asserted.encode_depth_exceeded {
                 return SolverResult::Unknown;
             }
-            if self.has_false_assertion {
+            if self.asserted.has_false_assertion {
                 self.build_unsat_core_trivial_false();
                 return SolverResult::Unsat;
             }
@@ -1462,7 +1477,7 @@ impl Solver {
 
         // One deadline for every refinement round in this public check.
         #[cfg(feature = "std")]
-        let deadline = self.check_deadline;
+        let deadline = self.budget.check_deadline;
 
         // Order-encoding fallback (Option A stage 2, `bv_unified`): any
         // `distinct` spec still pending gets its pairwise encoding here, at
@@ -1505,8 +1520,9 @@ impl Solver {
         // API-level inputs off the route as well.
         let pure_dl = {
             let features = self
+                .asserted
                 .last_features
-                .get_or_insert_with(|| StaticFeatures::collect(manager, &self.assertions));
+                .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions));
             // Z3's `setup_QF_IDL` gates the dense difference engine on
             // `st.is_dense()`; measured here, that split LOSES the qlock
             // family (751-constant graphs, well inside the dense node
@@ -1517,13 +1533,13 @@ impl Solver {
             // [`DenseDlCore`] node/weight budget degrades purity and
             // replays into the simplex (see `break_dl_purity`), which
             // covers the genuinely-too-large sparse graphs (gryzzles).
-            let route = self.logic.as_deref() == Some("QF_IDL")
+            let route = self.asserted.logic.as_deref() == Some("QF_IDL")
                 && features.is_diff_logic()
                 && features.has_int
                 && !features.has_real
                 && !features.has_uf()
                 && features.num_quantifiers == 0
-                && self.ite_result_terms.is_empty();
+                && self.ite.ite_result_terms.is_empty();
             if crate::env::get("NIXIE_DL_TRACE").is_ok() {
                 tracing::debug!(
                     "nixie-dl-route\troute={} is_diff_logic={} dense={} has_int={} has_real={} has_uf={} quant={} ite_results={} consts={}",
@@ -1534,7 +1550,7 @@ impl Solver {
                     features.has_real,
                     features.has_uf(),
                     features.num_quantifiers,
-                    self.ite_result_terms.len(),
+                    self.ite.ite_result_terms.len(),
                     features.num_uninterpreted_constants
                 );
             }
@@ -1554,6 +1570,7 @@ impl Solver {
         // without it); kept because it is Z3's shape for declared DL
         // logics and validated by the full suite + parity.
         let sparse_dl = self
+            .asserted
             .logic
             .as_deref()
             .is_some_and(|l| matches!(l, "QF_RDL" | "QF_UFIDL" | "UFIDL" | "QF_IDL"));
@@ -1602,9 +1619,9 @@ impl Solver {
                 SatResult::Unsat => {
                     self.statistics.propagations +=
                         self.sat.stats().propagations.saturating_sub(props_before);
-                    if self.blocking_clauses_present() && self.model_blocks_nongenuine > 0 {
-                        self.model = None;
-                        self.unsat_core = None;
+                    if self.blocking_clauses_present() && self.outcome.model_blocks_nongenuine > 0 {
+                        self.outcome.model = None;
+                        self.outcome.unsat_core = None;
                         {
                             return SolverResult::Unknown;
                         }
@@ -1647,8 +1664,9 @@ impl Solver {
         // vocabulary walk is provably empty – skip it (a full
         // var-table walk per check otherwise, on every UF-free goal).
         let goal_has_uf = self
+            .asserted
             .last_features
-            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.assertions))
+            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
             .has_uf();
         if goal_has_uf {
             self.intern_compound_uf_args_into_arith(manager);
@@ -1663,33 +1681,33 @@ impl Solver {
             &mut self.bv,
             &mut self.diff,
             &mut self.registered_theories,
-            &mut self.array_theory,
-            &self.bv_terms,
-            &self.var_to_constraint,
-            &self.var_to_parsed_arith,
-            &self.aprop_reason_to_var,
-            &self.term_to_var,
-            &self.var_to_term,
-            &self.numarg_proxies,
-            &self.interface_const_pins,
+            &mut self.arrays.array_theory,
+            &self.bv_route.bv_terms,
+            &self.atoms.var_to_constraint,
+            &self.atoms.var_to_parsed_arith,
+            &self.atoms.aprop_reason_to_var,
+            &self.atoms.term_to_var,
+            &self.atoms.var_to_term,
+            &self.quant.numarg_proxies,
+            &self.arith_enc.interface_const_pins,
             zero_term,
-            &self.ite_result_terms,
+            &self.ite.ite_result_terms,
             &mut self.derived_reasons,
             self.config.theory_mode,
             &mut self.statistics,
-            self.check_theory_conflict_ceiling,
+            self.budget.check_theory_conflict_ceiling,
             self.config.max_decisions,
             self.config.max_bv_embedded_checks,
-            self.has_bv_arith_ops,
-            self.has_array_ops,
-            Some(&self.encoded_terms),
-            self.check_deadline,
-            self.logic.as_deref(),
+            self.bv_route.has_bv_arith_ops,
+            self.arrays.has_array_ops,
+            Some(&self.atoms.encoded_terms),
+            self.budget.check_deadline,
+            self.asserted.logic.as_deref(),
             pure_dl,
             sparse_dl,
-            self.has_injective_distinct,
-            &self.injective_distinct_specs,
-            self.has_set_or_bag_terms,
+            self.distinct.has_injective_distinct,
+            &self.distinct.injective_distinct_specs,
+            self.sets.has_set_or_bag_terms,
         );
 
         // MBQI loop for quantified formulas
@@ -1703,9 +1721,10 @@ impl Solver {
         // checked just as explicitly before `Satisfied` may print `sat`
         // (the completed-vs-asserted divergence class the sixteenth
         // follow-up decoded).
-        self.mbqi.note_goal(&self.assertions);
+        self.mbqi.note_goal(&self.asserted.assertions);
         self.mbqi.set_ground_assertions(
-            self.assertions
+            self.asserted
+                .assertions
                 .iter()
                 .copied()
                 .filter(|&a| !nixie_core::tactic::contains_quantifier(a, manager))
@@ -1766,7 +1785,7 @@ impl Solver {
             // Boolean-structure vars.  Idempotent set insertion covers atoms
             // asserted since the previous check.
             if crate::solver::freeze_collapse_enabled() {
-                let vars: Vec<_> = self.var_to_constraint.keys().copied().collect();
+                let vars: Vec<_> = self.atoms.var_to_constraint.keys().copied().collect();
                 self.sat.freeze_theory_vars(vars);
             }
             let sat_result = if self.user_state.active() {
@@ -1820,8 +1839,8 @@ impl Solver {
                     // precision, not soundness, and the verdict lattice stays
                     // `Unknown -> {Sat, Unknown}`.
                     if self.blocking_clauses_present() {
-                        self.model = None;
-                        self.unsat_core = None;
+                        self.outcome.model = None;
+                        self.outcome.unsat_core = None;
                         {
                             return SolverResult::Unknown;
                         }
@@ -1873,39 +1892,39 @@ impl Solver {
                                 &mut self.bv,
                                 &mut self.diff,
                                 &mut self.registered_theories,
-                                &mut self.array_theory,
-                                &self.bv_terms,
-                                &self.var_to_constraint,
-                                &self.var_to_parsed_arith,
-                                &self.aprop_reason_to_var,
-                                &self.term_to_var,
-                                &self.var_to_term,
-                                &self.numarg_proxies,
-                                &self.interface_const_pins,
+                                &mut self.arrays.array_theory,
+                                &self.bv_route.bv_terms,
+                                &self.atoms.var_to_constraint,
+                                &self.atoms.var_to_parsed_arith,
+                                &self.atoms.aprop_reason_to_var,
+                                &self.atoms.term_to_var,
+                                &self.atoms.var_to_term,
+                                &self.quant.numarg_proxies,
+                                &self.arith_enc.interface_const_pins,
                                 zero_term,
-                                &self.ite_result_terms,
+                                &self.ite.ite_result_terms,
                                 &mut self.derived_reasons,
                                 self.config.theory_mode,
                                 &mut self.statistics,
-                                self.check_theory_conflict_ceiling,
+                                self.budget.check_theory_conflict_ceiling,
                                 self.config.max_decisions,
                                 self.config.max_bv_embedded_checks,
-                                self.has_bv_arith_ops,
-                                self.has_array_ops,
-                                Some(&self.encoded_terms),
-                                self.check_deadline,
-                                self.logic.as_deref(),
+                                self.bv_route.has_bv_arith_ops,
+                                self.arrays.has_array_ops,
+                                Some(&self.atoms.encoded_terms),
+                                self.budget.check_deadline,
+                                self.asserted.logic.as_deref(),
                                 pure_dl,
                                 sparse_dl,
-                                self.has_injective_distinct,
-                                &self.injective_distinct_specs,
-                                self.has_set_or_bag_terms,
+                                self.distinct.has_injective_distinct,
+                                &self.distinct.injective_distinct_specs,
+                                self.sets.has_set_or_bag_terms,
                             );
                             continue;
                         }
                         // A real theory conflict was dropped at the conflict
                         // limit; never fabricate Sat over a suppressed conflict.
-                        self.unsat_core = None;
+                        self.outcome.unsat_core = None;
                         {
                             return SolverResult::Unknown;
                         }
@@ -1917,12 +1936,12 @@ impl Solver {
                     // same bit-exact witness the early path uses – and keep
                     // the honest `Unknown` otherwise.  Runs before the
                     // refinement loops so every round's `Sat` is gated.
-                    if self.fp_fold_verify
+                    if self.fp.fp_fold_verify
                         && (!self.goal().try_fp_model_sat(manager)
                             || self.downgrade_if_injective_model_dishonest(manager))
                     {
-                        self.model = None;
-                        self.unsat_core = None;
+                        self.outcome.model = None;
+                        self.outcome.unsat_core = None;
                         {
                             return SolverResult::Unknown;
                         }
@@ -1938,8 +1957,8 @@ impl Solver {
                     let dt_refined = match self.refine_datatype_classes(manager) {
                         Ok(refined) => refined,
                         Err(()) => {
-                            self.model = None;
-                            self.unsat_core = None;
+                            self.outcome.model = None;
+                            self.outcome.unsat_core = None;
                             return SolverResult::Unknown;
                         }
                     };
@@ -1950,8 +1969,8 @@ impl Solver {
                     } {
                         Ok(refined) => refined,
                         Err(()) => {
-                            self.model = None;
-                            self.unsat_core = None;
+                            self.outcome.model = None;
+                            self.outcome.unsat_core = None;
                             return SolverResult::Unknown;
                         }
                     };
@@ -1959,7 +1978,7 @@ impl Solver {
                     // model facts only on a round where that did not happen.
                     let array_refined = !dt_refined
                         && !set_refined
-                        && self.has_array_ops
+                        && self.arrays.has_array_ops
                         && self.instantiate_array_axioms(manager);
                     if array_refined {
                         self.statistics.array_refinement_rounds =
@@ -1982,9 +2001,9 @@ impl Solver {
                     // the refinement's asserted instances), never C(n,2);
                     // both operand orders probed (hash-consing interns
                     // them distinctly).
-                    if self.has_injective_distinct {
-                        for &(result, ref args) in &self.injective_distinct_specs {
-                            let Some(&rv) = self.term_to_var.get(&result) else {
+                    if self.distinct.has_injective_distinct {
+                        for &(result, ref args) in &self.distinct.injective_distinct_specs {
+                            let Some(&rv) = self.atoms.term_to_var.get(&result) else {
                                 continue;
                             };
                             let not_result = Lit::neg(rv);
@@ -1997,13 +2016,13 @@ impl Solver {
                                         ) else {
                                             continue;
                                         };
-                                        let Some(&ev) = self.term_to_var.get(&eq) else {
+                                        let Some(&ev) = self.atoms.term_to_var.get(&eq) else {
                                             continue;
                                         };
-                                        if self.distinct_guard_clauses.insert(eq) {
-                                            self.trail.push(TrailOp::DistinctGuardClauseAdded {
-                                                term: eq,
-                                            });
+                                        if self.distinct.distinct_guard_clauses.insert(eq) {
+                                            self.scopes.trail.push(
+                                                TrailOp::DistinctGuardClauseAdded { term: eq },
+                                            );
                                             let _ = self.sat.add_clause([not_result, Lit::neg(ev)]);
                                         }
                                     }
@@ -2017,13 +2036,13 @@ impl Solver {
                     // Context-level array honesty gate asks for has been
                     // checked axiom by axiom.  Only the budget-exhausted
                     // exit keeps this `false` (see the field's doc).
-                    self.array_axioms_saturated = !dt_refined
+                    self.arrays.array_axioms_saturated = !dt_refined
                         && !array_refined
                         && !set_refined
-                        && !self.array_witness_budget_exhausted;
-                    if !array_refined && self.array_witness_budget_exhausted {
-                        self.model = None;
-                        self.unsat_core = None;
+                        && !self.arrays.array_witness_budget_exhausted;
+                    if !array_refined && self.arrays.array_witness_budget_exhausted {
+                        self.outcome.model = None;
+                        self.outcome.unsat_core = None;
                         return SolverResult::Unknown;
                     }
                     if dt_refined || array_refined || set_refined {
@@ -2038,8 +2057,8 @@ impl Solver {
                             // the gate would have rejected, and a rejected
                             // model must not stay readable behind an
                             // `Unknown`.
-                            self.model = None;
-                            self.unsat_core = None;
+                            self.outcome.model = None;
+                            self.outcome.unsat_core = None;
                             {
                                 return SolverResult::Unknown;
                             }
@@ -2075,33 +2094,33 @@ impl Solver {
                             &mut self.bv,
                             &mut self.diff,
                             &mut self.registered_theories,
-                            &mut self.array_theory,
-                            &self.bv_terms,
-                            &self.var_to_constraint,
-                            &self.var_to_parsed_arith,
-                            &self.aprop_reason_to_var,
-                            &self.term_to_var,
-                            &self.var_to_term,
-                            &self.numarg_proxies,
-                            &self.interface_const_pins,
+                            &mut self.arrays.array_theory,
+                            &self.bv_route.bv_terms,
+                            &self.atoms.var_to_constraint,
+                            &self.atoms.var_to_parsed_arith,
+                            &self.atoms.aprop_reason_to_var,
+                            &self.atoms.term_to_var,
+                            &self.atoms.var_to_term,
+                            &self.quant.numarg_proxies,
+                            &self.arith_enc.interface_const_pins,
                             zero_term,
-                            &self.ite_result_terms,
+                            &self.ite.ite_result_terms,
                             &mut self.derived_reasons,
                             self.config.theory_mode,
                             &mut self.statistics,
-                            self.check_theory_conflict_ceiling,
+                            self.budget.check_theory_conflict_ceiling,
                             self.config.max_decisions,
                             self.config.max_bv_embedded_checks,
-                            self.has_bv_arith_ops,
-                            self.has_array_ops,
-                            Some(&self.encoded_terms),
-                            self.check_deadline,
-                            self.logic.as_deref(),
+                            self.bv_route.has_bv_arith_ops,
+                            self.arrays.has_array_ops,
+                            Some(&self.atoms.encoded_terms),
+                            self.budget.check_deadline,
+                            self.asserted.logic.as_deref(),
                             pure_dl,
                             sparse_dl,
-                            self.has_injective_distinct,
-                            &self.injective_distinct_specs,
-                            self.has_set_or_bag_terms,
+                            self.distinct.has_injective_distinct,
+                            &self.distinct.injective_distinct_specs,
+                            self.sets.has_set_or_bag_terms,
                         );
                         continue;
                     }
@@ -2116,8 +2135,8 @@ impl Solver {
                     // also contains quantifiers. Exhaustion is Unknown.
                     if !arrangement_pairs.is_empty() {
                         if !self.refine_arrangement_splits(manager, arrangement_pairs) {
-                            self.model = None;
-                            self.unsat_core = None;
+                            self.outcome.model = None;
+                            self.outcome.unsat_core = None;
                             return SolverResult::Unknown;
                         }
                         self.rebase_theory_state();
@@ -2129,39 +2148,39 @@ impl Solver {
                             &mut self.bv,
                             &mut self.diff,
                             &mut self.registered_theories,
-                            &mut self.array_theory,
-                            &self.bv_terms,
-                            &self.var_to_constraint,
-                            &self.var_to_parsed_arith,
-                            &self.aprop_reason_to_var,
-                            &self.term_to_var,
-                            &self.var_to_term,
-                            &self.numarg_proxies,
-                            &self.interface_const_pins,
+                            &mut self.arrays.array_theory,
+                            &self.bv_route.bv_terms,
+                            &self.atoms.var_to_constraint,
+                            &self.atoms.var_to_parsed_arith,
+                            &self.atoms.aprop_reason_to_var,
+                            &self.atoms.term_to_var,
+                            &self.atoms.var_to_term,
+                            &self.quant.numarg_proxies,
+                            &self.arith_enc.interface_const_pins,
                             zero_term,
-                            &self.ite_result_terms,
+                            &self.ite.ite_result_terms,
                             &mut self.derived_reasons,
                             self.config.theory_mode,
                             &mut self.statistics,
-                            self.check_theory_conflict_ceiling,
+                            self.budget.check_theory_conflict_ceiling,
                             self.config.max_decisions,
                             self.config.max_bv_embedded_checks,
-                            self.has_bv_arith_ops,
-                            self.has_array_ops,
-                            Some(&self.encoded_terms),
-                            self.check_deadline,
-                            self.logic.as_deref(),
+                            self.bv_route.has_bv_arith_ops,
+                            self.arrays.has_array_ops,
+                            Some(&self.atoms.encoded_terms),
+                            self.budget.check_deadline,
+                            self.asserted.logic.as_deref(),
                             pure_dl,
                             sparse_dl,
-                            self.has_injective_distinct,
-                            &self.injective_distinct_specs,
-                            self.has_set_or_bag_terms,
+                            self.distinct.has_injective_distinct,
+                            &self.distinct.injective_distinct_specs,
+                            self.sets.has_set_or_bag_terms,
                         );
                         continue;
                     }
 
                     // If no quantifiers, we're done
-                    if !self.has_quantifiers {
+                    if !self.quant.has_quantifiers {
                         // Unified BV generation (Option A stage 1, `bv_unified`):
                         // adopt the main core's model for BV value reads, then
                         // refuse a `Sat` while late-minted BV atoms still lack
@@ -2171,12 +2190,12 @@ impl Solver {
                         // enforces them; a bounded round budget keeps a
                         // pathological minting source from looping forever
                         // (budget out ⇒ honest `Unknown`).
-                        if self.bv_unified {
+                        if self.bv_route.bv_unified {
                             self.bv.adopt_model_snapshot(self.sat.model());
                             if self.bv.has_pending_unlinked() {
                                 if bv_pending_rounds >= 8 {
-                                    self.model = None;
-                                    self.unsat_core = None;
+                                    self.outcome.model = None;
+                                    self.outcome.unsat_core = None;
                                     {
                                         return SolverResult::Unknown;
                                     }
@@ -2197,33 +2216,33 @@ impl Solver {
                                         &mut self.bv,
                                         &mut self.diff,
                                         &mut self.registered_theories,
-                                        &mut self.array_theory,
-                                        &self.bv_terms,
-                                        &self.var_to_constraint,
-                                        &self.var_to_parsed_arith,
-                                        &self.aprop_reason_to_var,
-                                        &self.term_to_var,
-                                        &self.var_to_term,
-                                        &self.numarg_proxies,
-                                        &self.interface_const_pins,
+                                        &mut self.arrays.array_theory,
+                                        &self.bv_route.bv_terms,
+                                        &self.atoms.var_to_constraint,
+                                        &self.atoms.var_to_parsed_arith,
+                                        &self.atoms.aprop_reason_to_var,
+                                        &self.atoms.term_to_var,
+                                        &self.atoms.var_to_term,
+                                        &self.quant.numarg_proxies,
+                                        &self.arith_enc.interface_const_pins,
                                         zero_term,
-                                        &self.ite_result_terms,
+                                        &self.ite.ite_result_terms,
                                         &mut self.derived_reasons,
                                         self.config.theory_mode,
                                         &mut self.statistics,
-                                        self.check_theory_conflict_ceiling,
+                                        self.budget.check_theory_conflict_ceiling,
                                         self.config.max_decisions,
                                         self.config.max_bv_embedded_checks,
-                                        self.has_bv_arith_ops,
-                                        self.has_array_ops,
-                                        Some(&self.encoded_terms),
-                                        self.check_deadline,
-                                        self.logic.as_deref(),
+                                        self.bv_route.has_bv_arith_ops,
+                                        self.arrays.has_array_ops,
+                                        Some(&self.atoms.encoded_terms),
+                                        self.budget.check_deadline,
+                                        self.asserted.logic.as_deref(),
                                         pure_dl,
                                         sparse_dl,
-                                        self.has_injective_distinct,
-                                        &self.injective_distinct_specs,
-                                        self.has_set_or_bag_terms,
+                                        self.distinct.has_injective_distinct,
+                                        &self.distinct.injective_distinct_specs,
+                                        self.sets.has_set_or_bag_terms,
                                     );
                                     continue;
                                 }
@@ -2237,8 +2256,8 @@ impl Solver {
                             self.debug_verify_unified_circuits(manager);
                         }
                         self.build_model(manager);
-                        if !self.deferred_eliminations.is_empty()
-                            && let Some(model) = self.model.as_mut()
+                        if !self.bv_route.deferred_eliminations.is_empty()
+                            && let Some(model) = self.outcome.model.as_mut()
                         {
                             // Rewritten-only search: eliminated variables
                             // hold defaults until replayed from their
@@ -2246,7 +2265,7 @@ impl Solver {
                             // below compares an unreconstructed model
                             // against the original assertions and blocks
                             // into `Unknown` – the first deferred `sat`).
-                            let elims = core::mem::take(&mut self.deferred_eliminations);
+                            let elims = core::mem::take(&mut self.bv_route.deferred_eliminations);
                             // `build_model` completed the eliminated
                             // variables with sort defaults (they carry no
                             // circuits in the rewritten-only core); clear
@@ -2256,10 +2275,12 @@ impl Solver {
                                 model.remove(*var);
                             }
                             Self::bv_reconstruct_eliminations(model, &elims, manager);
-                            self.deferred_eliminations = elims;
+                            self.bv_route.deferred_eliminations = elims;
                         }
                         #[cfg(test)]
-                        self.repair_paths_saw_model.push(self.model.is_some());
+                        self.outcome
+                            .repair_paths_saw_model
+                            .push(self.outcome.model.is_some());
                         // ORDER (upstream #40): the repair paths below run
                         // *before* the `model_refutes_assertions` gate, which
                         // used to sit right here and bail out.
@@ -2273,7 +2294,7 @@ impl Solver {
                         // they were written for.  Every gate they sit behind
                         // is unchanged; only the order is.
                         //
-                        // `self.model` therefore stays *set* through both:
+                        // `self.outcome.model` therefore stays *set* through both:
                         // `instantiate_array_axioms` reads it to decide which
                         // axiom instances the candidate already satisfies, and
                         // a `None` there is read as "nothing is satisfied",
@@ -2331,33 +2352,33 @@ impl Solver {
                                 &mut self.bv,
                                 &mut self.diff,
                                 &mut self.registered_theories,
-                                &mut self.array_theory,
-                                &self.bv_terms,
-                                &self.var_to_constraint,
-                                &self.var_to_parsed_arith,
-                                &self.aprop_reason_to_var,
-                                &self.term_to_var,
-                                &self.var_to_term,
-                                &self.numarg_proxies,
-                                &self.interface_const_pins,
+                                &mut self.arrays.array_theory,
+                                &self.bv_route.bv_terms,
+                                &self.atoms.var_to_constraint,
+                                &self.atoms.var_to_parsed_arith,
+                                &self.atoms.aprop_reason_to_var,
+                                &self.atoms.term_to_var,
+                                &self.atoms.var_to_term,
+                                &self.quant.numarg_proxies,
+                                &self.arith_enc.interface_const_pins,
                                 zero_term,
-                                &self.ite_result_terms,
+                                &self.ite.ite_result_terms,
                                 &mut self.derived_reasons,
                                 self.config.theory_mode,
                                 &mut self.statistics,
-                                self.check_theory_conflict_ceiling,
+                                self.budget.check_theory_conflict_ceiling,
                                 self.config.max_decisions,
                                 self.config.max_bv_embedded_checks,
-                                self.has_bv_arith_ops,
-                                self.has_array_ops,
-                                Some(&self.encoded_terms),
-                                self.check_deadline,
-                                self.logic.as_deref(),
+                                self.bv_route.has_bv_arith_ops,
+                                self.arrays.has_array_ops,
+                                Some(&self.atoms.encoded_terms),
+                                self.budget.check_deadline,
+                                self.asserted.logic.as_deref(),
                                 pure_dl,
                                 sparse_dl,
-                                self.has_injective_distinct,
-                                &self.injective_distinct_specs,
-                                self.has_set_or_bag_terms,
+                                self.distinct.has_injective_distinct,
+                                &self.distinct.injective_distinct_specs,
+                                self.sets.has_set_or_bag_terms,
                             );
                             continue;
                         }
@@ -2384,33 +2405,33 @@ impl Solver {
                                 &mut self.bv,
                                 &mut self.diff,
                                 &mut self.registered_theories,
-                                &mut self.array_theory,
-                                &self.bv_terms,
-                                &self.var_to_constraint,
-                                &self.var_to_parsed_arith,
-                                &self.aprop_reason_to_var,
-                                &self.term_to_var,
-                                &self.var_to_term,
-                                &self.numarg_proxies,
-                                &self.interface_const_pins,
+                                &mut self.arrays.array_theory,
+                                &self.bv_route.bv_terms,
+                                &self.atoms.var_to_constraint,
+                                &self.atoms.var_to_parsed_arith,
+                                &self.atoms.aprop_reason_to_var,
+                                &self.atoms.term_to_var,
+                                &self.atoms.var_to_term,
+                                &self.quant.numarg_proxies,
+                                &self.arith_enc.interface_const_pins,
                                 zero_term,
-                                &self.ite_result_terms,
+                                &self.ite.ite_result_terms,
                                 &mut self.derived_reasons,
                                 self.config.theory_mode,
                                 &mut self.statistics,
-                                self.check_theory_conflict_ceiling,
+                                self.budget.check_theory_conflict_ceiling,
                                 self.config.max_decisions,
                                 self.config.max_bv_embedded_checks,
-                                self.has_bv_arith_ops,
-                                self.has_array_ops,
-                                Some(&self.encoded_terms),
-                                self.check_deadline,
-                                self.logic.as_deref(),
+                                self.bv_route.has_bv_arith_ops,
+                                self.arrays.has_array_ops,
+                                Some(&self.atoms.encoded_terms),
+                                self.budget.check_deadline,
+                                self.asserted.logic.as_deref(),
                                 pure_dl,
                                 sparse_dl,
-                                self.has_injective_distinct,
-                                &self.injective_distinct_specs,
-                                self.has_set_or_bag_terms,
+                                self.distinct.has_injective_distinct,
+                                &self.distinct.injective_distinct_specs,
+                                self.sets.has_set_or_bag_terms,
                             );
                             continue;
                         }
@@ -2446,7 +2467,7 @@ impl Solver {
                         //
                         // Recomputed here, at the point of use, rather than
                         // hoisted above the repairs: neither repair mutates
-                        // `self.model`, but computing it where it is consumed
+                        // `self.outcome.model`, but computing it where it is consumed
                         // is what makes "recompute after every re-solve" fall
                         // out of the loop structure instead of being a rule
                         // to remember.
@@ -2463,8 +2484,8 @@ impl Solver {
                             // refinement ceiling on principle, so the round
                             // budget is the only bound.)
                             if refutation == model_eval::ModelRefutation::Unrepresentable {
-                                self.model_blocks_nongenuine =
-                                    self.model_blocks_nongenuine.saturating_add(1);
+                                self.outcome.model_blocks_nongenuine =
+                                    self.outcome.model_blocks_nongenuine.saturating_add(1);
                             }
                             if self.block_refuted_model_and_rebase() {
                                 let zero_term = manager.mk_int(0);
@@ -2475,33 +2496,33 @@ impl Solver {
                                     &mut self.bv,
                                     &mut self.diff,
                                     &mut self.registered_theories,
-                                    &mut self.array_theory,
-                                    &self.bv_terms,
-                                    &self.var_to_constraint,
-                                    &self.var_to_parsed_arith,
-                                    &self.aprop_reason_to_var,
-                                    &self.term_to_var,
-                                    &self.var_to_term,
-                                    &self.numarg_proxies,
-                                    &self.interface_const_pins,
+                                    &mut self.arrays.array_theory,
+                                    &self.bv_route.bv_terms,
+                                    &self.atoms.var_to_constraint,
+                                    &self.atoms.var_to_parsed_arith,
+                                    &self.atoms.aprop_reason_to_var,
+                                    &self.atoms.term_to_var,
+                                    &self.atoms.var_to_term,
+                                    &self.quant.numarg_proxies,
+                                    &self.arith_enc.interface_const_pins,
                                     zero_term,
-                                    &self.ite_result_terms,
+                                    &self.ite.ite_result_terms,
                                     &mut self.derived_reasons,
                                     self.config.theory_mode,
                                     &mut self.statistics,
-                                    self.check_theory_conflict_ceiling,
+                                    self.budget.check_theory_conflict_ceiling,
                                     self.config.max_decisions,
                                     self.config.max_bv_embedded_checks,
-                                    self.has_bv_arith_ops,
-                                    self.has_array_ops,
-                                    Some(&self.encoded_terms),
-                                    self.check_deadline,
-                                    self.logic.as_deref(),
+                                    self.bv_route.has_bv_arith_ops,
+                                    self.arrays.has_array_ops,
+                                    Some(&self.atoms.encoded_terms),
+                                    self.budget.check_deadline,
+                                    self.asserted.logic.as_deref(),
                                     pure_dl,
                                     sparse_dl,
-                                    self.has_injective_distinct,
-                                    &self.injective_distinct_specs,
-                                    self.has_set_or_bag_terms,
+                                    self.distinct.has_injective_distinct,
+                                    &self.distinct.injective_distinct_specs,
+                                    self.sets.has_set_or_bag_terms,
                                 );
                                 continue;
                             }
@@ -2509,8 +2530,8 @@ impl Solver {
                             // feature is off, or the assignment projects onto
                             // no mapped variable.  This is the exit that owns
                             // clearing the model (see the ORDER note above).
-                            self.model = None;
-                            self.unsat_core = None;
+                            self.outcome.model = None;
+                            self.outcome.unsat_core = None;
                             {
                                 return SolverResult::Unknown;
                             }
@@ -2541,33 +2562,33 @@ impl Solver {
                                 &mut self.bv,
                                 &mut self.diff,
                                 &mut self.registered_theories,
-                                &mut self.array_theory,
-                                &self.bv_terms,
-                                &self.var_to_constraint,
-                                &self.var_to_parsed_arith,
-                                &self.aprop_reason_to_var,
-                                &self.term_to_var,
-                                &self.var_to_term,
-                                &self.numarg_proxies,
-                                &self.interface_const_pins,
+                                &mut self.arrays.array_theory,
+                                &self.bv_route.bv_terms,
+                                &self.atoms.var_to_constraint,
+                                &self.atoms.var_to_parsed_arith,
+                                &self.atoms.aprop_reason_to_var,
+                                &self.atoms.term_to_var,
+                                &self.atoms.var_to_term,
+                                &self.quant.numarg_proxies,
+                                &self.arith_enc.interface_const_pins,
                                 zero_term,
-                                &self.ite_result_terms,
+                                &self.ite.ite_result_terms,
                                 &mut self.derived_reasons,
                                 self.config.theory_mode,
                                 &mut self.statistics,
-                                self.check_theory_conflict_ceiling,
+                                self.budget.check_theory_conflict_ceiling,
                                 self.config.max_decisions,
                                 self.config.max_bv_embedded_checks,
-                                self.has_bv_arith_ops,
-                                self.has_array_ops,
-                                Some(&self.encoded_terms),
-                                self.check_deadline,
-                                self.logic.as_deref(),
+                                self.bv_route.has_bv_arith_ops,
+                                self.arrays.has_array_ops,
+                                Some(&self.atoms.encoded_terms),
+                                self.budget.check_deadline,
+                                self.asserted.logic.as_deref(),
                                 pure_dl,
                                 sparse_dl,
-                                self.has_injective_distinct,
-                                &self.injective_distinct_specs,
-                                self.has_set_or_bag_terms,
+                                self.distinct.has_injective_distinct,
+                                &self.distinct.injective_distinct_specs,
+                                self.sets.has_set_or_bag_terms,
                             );
                             continue;
                         }
@@ -2587,7 +2608,7 @@ impl Solver {
                         {
                             let collisions = self.injective_distinct_collisions(manager);
                             if !collisions.is_empty() {
-                                self.model = None;
+                                self.outcome.model = None;
                                 if self.refine_colocated_splits(manager, collisions) {
                                     self.sat.backtrack_to_root();
                                     self.euf.reset();
@@ -2602,37 +2623,37 @@ impl Solver {
                                         &mut self.bv,
                                         &mut self.diff,
                                         &mut self.registered_theories,
-                                        &mut self.array_theory,
-                                        &self.bv_terms,
-                                        &self.var_to_constraint,
-                                        &self.var_to_parsed_arith,
-                                        &self.aprop_reason_to_var,
-                                        &self.term_to_var,
-                                        &self.var_to_term,
-                                        &self.numarg_proxies,
-                                        &self.interface_const_pins,
+                                        &mut self.arrays.array_theory,
+                                        &self.bv_route.bv_terms,
+                                        &self.atoms.var_to_constraint,
+                                        &self.atoms.var_to_parsed_arith,
+                                        &self.atoms.aprop_reason_to_var,
+                                        &self.atoms.term_to_var,
+                                        &self.atoms.var_to_term,
+                                        &self.quant.numarg_proxies,
+                                        &self.arith_enc.interface_const_pins,
                                         zero_term,
-                                        &self.ite_result_terms,
+                                        &self.ite.ite_result_terms,
                                         &mut self.derived_reasons,
                                         self.config.theory_mode,
                                         &mut self.statistics,
-                                        self.check_theory_conflict_ceiling,
+                                        self.budget.check_theory_conflict_ceiling,
                                         self.config.max_decisions,
                                         self.config.max_bv_embedded_checks,
-                                        self.has_bv_arith_ops,
-                                        self.has_array_ops,
-                                        Some(&self.encoded_terms),
-                                        self.check_deadline,
-                                        self.logic.as_deref(),
+                                        self.bv_route.has_bv_arith_ops,
+                                        self.arrays.has_array_ops,
+                                        Some(&self.atoms.encoded_terms),
+                                        self.budget.check_deadline,
+                                        self.asserted.logic.as_deref(),
                                         pure_dl,
                                         sparse_dl,
-                                        self.has_injective_distinct,
-                                        &self.injective_distinct_specs,
-                                        self.has_set_or_bag_terms,
+                                        self.distinct.has_injective_distinct,
+                                        &self.distinct.injective_distinct_specs,
+                                        self.sets.has_set_or_bag_terms,
                                     );
                                     continue;
                                 }
-                                self.certification_failure = Some(
+                                self.outcome.certification_failure = Some(
                                 "injective-distinct model collision: separation rounds exhausted"
                                     .into(),
                             );
@@ -2641,7 +2662,7 @@ impl Solver {
                                 }
                             }
                         }
-                        self.unsat_core = None;
+                        self.outcome.unsat_core = None;
                         self.debug_check_invariants("check_core: before returning sat");
                         return SolverResult::Sat;
                     }
@@ -2667,7 +2688,7 @@ impl Solver {
                     if self.certify_quantified_sat(manager)
                         && !self.downgrade_if_injective_model_dishonest(manager)
                     {
-                        self.unsat_core = None;
+                        self.outcome.unsat_core = None;
                         self.debug_check_invariants(
                             "check_core: before returning sat (certified model)",
                         );
@@ -2676,6 +2697,7 @@ impl Solver {
 
                     // Run MBQI to check quantified formulas
                     let model_assignments = self
+                        .outcome
                         .model
                         .as_ref()
                         .map(|m| m.assignments().clone())
@@ -2762,7 +2784,7 @@ impl Solver {
                         let mut lits: Vec<Lit> = Vec::with_capacity(commitments.len());
                         let mut complete = true;
                         for (atom, value) in commitments {
-                            let Some(&var) = self.term_to_var.get(&atom) else {
+                            let Some(&var) = self.atoms.term_to_var.get(&atom) else {
                                 complete = false;
                                 break;
                             };
@@ -2825,7 +2847,7 @@ impl Solver {
                                     return SolverResult::Unknown;
                                 }
                             }
-                            self.unsat_core = None;
+                            self.outcome.unsat_core = None;
                             self.debug_check_invariants(
                                 "check_core: before returning sat (no quantifiers)",
                             );
@@ -2837,7 +2859,8 @@ impl Solver {
                             // false-`sat` shape), so an unowned quantifier
                             // with an empty registry must be independently
                             // certified before `sat` may be printed.
-                            if self.unowned_quantifier_seen && !self.certify_quantified_sat(manager)
+                            if self.quant.unowned_quantifier_seen
+                                && !self.certify_quantified_sat(manager)
                             {
                                 {
                                     return SolverResult::Unknown;
@@ -2857,7 +2880,7 @@ impl Solver {
                                     return SolverResult::Unknown;
                                 }
                             }
-                            self.unsat_core = None;
+                            self.outcome.unsat_core = None;
                             self.debug_check_invariants(
                                 "check_core: before returning sat (mbqi fixpoint)",
                             );
@@ -2869,7 +2892,8 @@ impl Solver {
                             // before `sat` may be printed (funcprobs/U48
                             // false-`sat`: `f(x)=0` satisfied, `not (forall
                             // ...)` forgotten).
-                            if self.unowned_quantifier_seen && !self.certify_quantified_sat(manager)
+                            if self.quant.unowned_quantifier_seen
+                                && !self.certify_quantified_sat(manager)
                             {
                                 if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
                                     tracing::debug!(
@@ -2903,7 +2927,7 @@ impl Solver {
                             // correctness.
                             let lits: Option<Vec<Lit>> = reason
                                 .iter()
-                                .map(|&t| self.term_to_var.get(&t).map(|&v| Lit::neg(v)))
+                                .map(|&t| self.atoms.term_to_var.get(&t).map(|&v| Lit::neg(v)))
                                 .collect();
                             if let Some(lits) = lits
                                 && !lits.is_empty()
@@ -3131,7 +3155,7 @@ impl Solver {
                                 // whole formula.  Otherwise the honest answer is
                                 // Unknown – never fabricate Sat for an unverified
                                 // quantifier.
-                                self.unsat_core = None;
+                                self.outcome.unsat_core = None;
                                 if self.quantifiers_trivially_valid(manager) {
                                     self.build_model(manager);
                                     self.debug_check_invariants(
@@ -3161,7 +3185,7 @@ impl Solver {
                     mbqi_iteration += 1;
                     #[cfg(test)]
                     {
-                        self.mbqi_round_clauses.push(self.sat.num_clauses());
+                        self.outcome.mbqi_round_clauses.push(self.sat.num_clauses());
                     }
                     if mbqi_iteration >= max_mbqi_iterations {
                         {
@@ -3216,8 +3240,11 @@ impl Solver {
                     // empty.  Quantified goals mint UF-shaped lemmas only
                     // when the goal itself carries uninterpreted functions.)
                     let round_goal_has_uf = self
+                        .asserted
                         .last_features
-                        .get_or_insert_with(|| StaticFeatures::collect(manager, &self.assertions))
+                        .get_or_insert_with(|| {
+                            StaticFeatures::collect(manager, &self.asserted.assertions)
+                        })
                         .has_uf();
                     if round_goal_has_uf {
                         self.intern_compound_uf_args_into_arith(manager);
@@ -3230,33 +3257,33 @@ impl Solver {
                         &mut self.bv,
                         &mut self.diff,
                         &mut self.registered_theories,
-                        &mut self.array_theory,
-                        &self.bv_terms,
-                        &self.var_to_constraint,
-                        &self.var_to_parsed_arith,
-                        &self.aprop_reason_to_var,
-                        &self.term_to_var,
-                        &self.var_to_term,
-                        &self.numarg_proxies,
-                        &self.interface_const_pins,
+                        &mut self.arrays.array_theory,
+                        &self.bv_route.bv_terms,
+                        &self.atoms.var_to_constraint,
+                        &self.atoms.var_to_parsed_arith,
+                        &self.atoms.aprop_reason_to_var,
+                        &self.atoms.term_to_var,
+                        &self.atoms.var_to_term,
+                        &self.quant.numarg_proxies,
+                        &self.arith_enc.interface_const_pins,
                         zero_term,
-                        &self.ite_result_terms,
+                        &self.ite.ite_result_terms,
                         &mut self.derived_reasons,
                         self.config.theory_mode,
                         &mut self.statistics,
-                        self.check_theory_conflict_ceiling,
+                        self.budget.check_theory_conflict_ceiling,
                         self.config.max_decisions,
                         self.config.max_bv_embedded_checks,
-                        self.has_bv_arith_ops,
-                        self.has_array_ops,
-                        Some(&self.encoded_terms),
-                        self.check_deadline,
-                        self.logic.as_deref(),
+                        self.bv_route.has_bv_arith_ops,
+                        self.arrays.has_array_ops,
+                        Some(&self.atoms.encoded_terms),
+                        self.budget.check_deadline,
+                        self.asserted.logic.as_deref(),
                         pure_dl,
                         sparse_dl,
-                        self.has_injective_distinct,
-                        &self.injective_distinct_specs,
-                        self.has_set_or_bag_terms,
+                        self.distinct.has_injective_distinct,
+                        &self.distinct.injective_distinct_specs,
+                        self.sets.has_set_or_bag_terms,
                     );
                 }
             }
@@ -3315,17 +3342,17 @@ impl Solver {
 
         // Take the verdict out before the `pop` drops it, then restore it (see
         // the doc comment for why each half is or is not allowed to survive).
-        let model = self.model.take();
-        let unsat_core = self.unsat_core.take();
-        let certification_failure = self.certification_failure.take();
+        let model = self.outcome.model.take();
+        let unsat_core = self.outcome.unsat_core.take();
+        let certification_failure = self.outcome.certification_failure.take();
 
         // Restore state
         self.pop();
 
-        self.model = model;
-        self.certification_failure = certification_failure;
-        let num_assertions = self.assertions.len() as u32;
-        self.unsat_core =
+        self.outcome.model = model;
+        self.outcome.certification_failure = certification_failure;
+        let num_assertions = self.asserted.assertions.len() as u32;
+        self.outcome.unsat_core =
             unsat_core.filter(|core| core.indices.iter().all(|&i| i < num_assertions));
         self.debug_check_invariants("after check_with_assumptions");
 
@@ -3348,11 +3375,11 @@ impl Solver {
     }
 
     pub(crate) fn certify_quantified_sat(&mut self, manager: &TermManager) -> bool {
-        let Some(model) = self.model.as_ref() else {
+        let Some(model) = self.outcome.model.as_ref() else {
             return false;
         };
         let assignments = model.assignments().clone();
-        crate::mbqi::model_certify::certify(&self.assertions, &assignments, manager)
+        crate::mbqi::model_certify::certify(&self.asserted.assertions, &assignments, manager)
     }
 
     /// Sound sufficient check used only at the MBQI incompleteness fallback.
@@ -3365,7 +3392,7 @@ impl Solver {
     /// makes this return `false`, so the solver conservatively answers
     /// `Unknown` instead of fabricating an unverified `Sat`.
     pub(crate) fn quantifiers_trivially_valid(&mut self, manager: &mut TermManager) -> bool {
-        let assertions = self.assertions.clone();
+        let assertions = self.asserted.assertions.clone();
         for assertion in assertions {
             // Quantifier-free assertions are already satisfied by the model the
             // SAT/theory search produced (that is why we reached the Sat
@@ -3398,7 +3425,7 @@ impl Solver {
     /// Check satisfiability (pure SAT, no theory integration)
     /// Useful for benchmarking or when theories are not needed
     pub fn check_sat_only(&mut self, manager: &mut TermManager) -> SolverResult {
-        if sequence::contains(&self.certificate_assertions, manager) {
+        if sequence::contains(&self.asserted.certificate_assertions, manager) {
             return self.check(manager);
         }
         if self.user_state.active() {
@@ -3410,11 +3437,11 @@ impl Solver {
         // never reaches the SAT core as a clause (`assert` records the flag
         // and returns), so solving the clause set alone would miss it and
         // report a wrong `Sat` for e.g. `{false}`.
-        if self.has_false_assertion {
+        if self.asserted.has_false_assertion {
             return self.certify_result(SolverResult::Unsat, manager);
         }
-        if self.assertions.is_empty() && !self.user_state.active() {
-            self.model = Some(Model::new());
+        if self.asserted.assertions.is_empty() && !self.user_state.active() {
+            self.outcome.model = Some(Model::new());
             return self.certify_result(SolverResult::Sat, manager);
         }
         // Honesty gate (soundness): an assertion the encoder refused because
@@ -3422,7 +3449,7 @@ impl Solver {
         // all*, so even the pure-SAT view of the problem is incomplete – a
         // verdict over the remaining clauses would be a guess about a formula
         // this solver never saw.  Same rule as `check_core`'s top gate.
-        if self.encode_depth_exceeded {
+        if self.asserted.encode_depth_exceeded {
             {
                 return SolverResult::Unknown;
             }
@@ -3438,8 +3465,8 @@ impl Solver {
                 // lemmas: an Unsat over a restricted database is not `unsat`
                 // (see `model_blocking`; upstream #40).
                 if self.blocking_clauses_present() {
-                    self.model = None;
-                    self.unsat_core = None;
+                    self.outcome.model = None;
+                    self.outcome.unsat_core = None;
                     return SolverResult::Unknown;
                 }
                 SolverResult::Unsat
@@ -3451,7 +3478,7 @@ impl Solver {
 
     /// Build the model after SAT solving, which can be used to efficiently extract minimal unsat cores
     pub fn enable_assumption_based_cores(&mut self) {
-        self.produce_unsat_cores = true;
+        self.outcome.produce_unsat_cores = true;
         // Assumption variables would be created during assertion
         // to enable fine-grained core extraction
     }
@@ -3459,12 +3486,12 @@ impl Solver {
     /// Minimize an unsat core using greedy deletion
     /// This creates a minimal (but not necessarily minimum) unsatisfiable subset
     pub fn minimize_unsat_core(&mut self, manager: &mut TermManager) -> Option<UnsatCore> {
-        if !self.produce_unsat_cores {
+        if !self.outcome.produce_unsat_cores {
             return None;
         }
 
         // Get the current unsat core
-        let core = self.unsat_core.clone()?;
+        let core = self.outcome.unsat_core.clone()?;
         if core.is_empty() {
             return Some(core);
         }
@@ -3474,8 +3501,9 @@ impl Solver {
             .indices
             .iter()
             .map(|&idx| {
-                let assertion = *self.assertions.get(idx as usize)?;
+                let assertion = *self.asserted.assertions.get(idx as usize)?;
                 let name = self
+                    .asserted
                     .named_assertions
                     .iter()
                     .find(|na| na.index == idx)
@@ -3487,7 +3515,7 @@ impl Solver {
         let Some(mut core_assertions) = core_assertions else {
             // Refuse a stale or malformed artifact; never index past the
             // current scope or expose it via the caller's raw-core fallback.
-            self.unsat_core = None;
+            self.outcome.unsat_core = None;
             return None;
         };
 
@@ -3496,7 +3524,7 @@ impl Solver {
         while i < core_assertions.len() {
             // Create a temporary solver with all assertions except the i-th one
             let mut temp_solver = Solver::new();
-            temp_solver.set_logic(self.logic.as_deref().unwrap_or("ALL"));
+            temp_solver.set_logic(self.asserted.logic.as_deref().unwrap_or("ALL"));
 
             // Add all assertions except the i-th one
             for (j, &(_, assertion, _)) in core_assertions.iter().enumerate() {
@@ -3534,7 +3562,7 @@ impl Solver {
     pub fn nl_algebraic_values(
         &self,
     ) -> &FxHashMap<TermId, nixie_theories::nl_witness::NlWitnessValue> {
-        &self.nl_algebraic_values
+        &self.outcome.nl_algebraic_values
     }
 
     /// One constant's exact algebraic value, if the side-channel pins it.
@@ -3543,7 +3571,7 @@ impl Solver {
         &self,
         term: TermId,
     ) -> Option<&nixie_theories::nl_witness::NlWitnessValue> {
-        self.nl_algebraic_values.get(&term)
+        self.outcome.nl_algebraic_values.get(&term)
     }
 
     /// Check satisfiability with resource limits.

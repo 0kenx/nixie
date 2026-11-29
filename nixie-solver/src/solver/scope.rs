@@ -18,13 +18,13 @@ impl Solver {
     pub fn note_define_fun_alias(&mut self, name: TermId, body: TermId, manager: &mut TermManager) {
         let eq = manager.mk_eq(name, body);
         self.note_unit_eq_alias(eq, manager);
-        self.define_fun_equations.push(eq);
+        self.asserted.define_fun_equations.push(eq);
     }
 
     /// Check if theory-aware branching is enabled
     #[must_use]
     pub fn theory_aware_branching(&self) -> bool {
-        self.theory_aware_branching
+        self.atoms.theory_aware_branching
     }
 
     /// Register a declared constant as an MBQI ground instantiation candidate.
@@ -47,25 +47,25 @@ impl Solver {
     /// Get the number of assertions in the solver
     #[must_use]
     pub fn num_assertions(&self) -> usize {
-        self.assertions.len()
+        self.asserted.assertions.len()
     }
 
     /// Get the number of variables in the SAT solver
     #[must_use]
     pub fn num_variables(&self) -> usize {
-        self.term_to_var.len()
+        self.atoms.term_to_var.len()
     }
 
     /// Check if the solver has any assertions
     #[must_use]
     pub fn has_assertions(&self) -> bool {
-        !self.assertions.is_empty()
+        !self.asserted.assertions.is_empty()
     }
 
     /// Get the current context level (push/pop depth)
     #[must_use]
     pub fn context_level(&self) -> usize {
-        self.context_stack.len()
+        self.scopes.context_stack.len()
     }
 
     /// Whether unified-path assertions defer their blast to the next check
@@ -89,10 +89,10 @@ impl Solver {
     /// clear the deferral.  Window breakers and any check that cannot use
     /// the rewritten forms take this path.
     pub(crate) fn flush_deferred_bv_asserts_raw(&mut self, manager: &mut TermManager) {
-        if self.deferred_bv_asserts.is_empty() {
+        if self.bv_route.deferred_bv_asserts.is_empty() {
             return;
         }
-        let deferred = core::mem::take(&mut self.deferred_bv_asserts);
+        let deferred = core::mem::take(&mut self.bv_route.deferred_bv_asserts);
         for d in deferred {
             self.emit_assertion_clauses(d, manager);
             self.link_or_blast_bv_circuits(d, manager);
@@ -105,18 +105,18 @@ impl Solver {
     /// or `check` (which flushes before anything else) does it.  A pop that
     /// returns to the base scope also re-arms it via the same flag.
     pub(crate) fn defer_flush_raw(&mut self) {
-        self.deferred_flush_pending = !self.deferred_bv_asserts.is_empty();
+        self.bv_route.deferred_flush_pending = !self.bv_route.deferred_bv_asserts.is_empty();
     }
 
     /// Push a context level
     pub fn push(&mut self) {
-        self.certified_array_model = None;
+        self.arrays.certified_array_model = None;
         self.defer_flush_raw();
-        self.bv_preprocess_cache = None;
+        self.bv_route.bv_preprocess_cache = None;
         // The interface-repair memo compares vocabulary *sizes*; a pop can
         // shrink the vocabulary back to a size a later assert re-reaches with
         // different content, so invalidate here (usize::MAX never matches).
-        self.last_iface_repair_vocab = usize::MAX;
+        self.bv_route.last_iface_repair_vocab = usize::MAX;
         // A `push` opens a scope the previous verdict knew nothing about.  It
         // adds no assertion by itself, so the old model would still satisfy the
         // stack *at this instant* – but the only way to observe it is to ask
@@ -132,27 +132,27 @@ impl Solver {
         // Scope-journalled memo retraction is stage-2 work; until then,
         // scoped sessions keep the lazy embedded path from the first push.
         self.end_bv_unified_generation();
-        self.all_assertions_bv_fragment = false;
-        self.context_stack.push(ContextState {
-            set_terms_unconstrained: self.set_terms_unconstrained,
-            ff_terms_unconstrained: self.ff_terms_unconstrained,
-            num_assertions: self.assertions.len(),
-            num_vars: self.var_to_term.len(),
-            has_false_assertion: self.has_false_assertion,
-            trail_position: self.trail.len(),
+        self.bv_route.all_assertions_bv_fragment = false;
+        self.scopes.context_stack.push(ContextState {
+            set_terms_unconstrained: self.sets.set_terms_unconstrained,
+            ff_terms_unconstrained: self.ff.ff_terms_unconstrained,
+            num_assertions: self.asserted.assertions.len(),
+            num_vars: self.atoms.var_to_term.len(),
+            has_false_assertion: self.asserted.has_false_assertion,
+            trail_position: self.scopes.trail.len(),
             num_mbqi_quantifiers: self.mbqi.num_quantifiers(),
-            unowned_quantifier_seen: self.unowned_quantifier_seen,
-            arith_abstracted_big_const: self.arith_abstracted_big_const,
+            unowned_quantifier_seen: self.quant.unowned_quantifier_seen,
+            arith_abstracted_big_const: self.arith_enc.arith_abstracted_big_const,
             num_ematch_quantifiers: self.ematch_engine.num_quantifiers(),
-            has_quantifiers: self.has_quantifiers,
-            quantifier_uf_funcs: self.quantifier_uf_funcs.clone(),
-            has_bv_arith_ops: self.has_bv_arith_ops,
-            has_array_ops: self.has_array_ops,
-            encode_depth_exceeded: self.encode_depth_exceeded,
-            dt_axioms_incomplete: self.dt_axioms_incomplete,
-            array_theory_scope: self.array_theory.snapshot(),
-            model_blocking_active: self.model_blocking_active,
-            model_blocks_nongenuine: self.model_blocks_nongenuine,
+            has_quantifiers: self.quant.has_quantifiers,
+            quantifier_uf_funcs: self.quant.quantifier_uf_funcs.clone(),
+            has_bv_arith_ops: self.bv_route.has_bv_arith_ops,
+            has_array_ops: self.arrays.has_array_ops,
+            encode_depth_exceeded: self.asserted.encode_depth_exceeded,
+            dt_axioms_incomplete: self.dt.dt_axioms_incomplete,
+            array_theory_scope: self.arrays.array_theory.snapshot(),
+            model_blocking_active: self.outcome.model_blocking_active,
+            model_blocks_nongenuine: self.outcome.model_blocks_nongenuine,
         });
         self.sat.push();
         // No EUF / arithmetic scope is opened here on purpose.
@@ -179,16 +179,16 @@ impl Solver {
 
     /// Pop a context level using trail-based undo
     pub fn pop(&mut self) {
-        self.certified_array_model = None;
+        self.arrays.certified_array_model = None;
         self.defer_flush_raw();
-        self.bv_preprocess_cache = None;
+        self.bv_route.bv_preprocess_cache = None;
         // Same reasoning as `push`: the size-based memo must not survive a
         // scope retraction.
-        self.last_iface_repair_vocab = usize::MAX;
+        self.bv_route.last_iface_repair_vocab = usize::MAX;
         // Retracting a scope changes the parity-lemma basis (assertions of
         // the scope disappear; their rows and lemmas go with the trail ops).
-        self.parity_generation = self.parity_generation.wrapping_add(1);
-        if let Some(state) = self.context_stack.pop() {
+        self.parity.parity_generation = self.parity.parity_generation.wrapping_add(1);
+        if let Some(state) = self.scopes.context_stack.pop() {
             // The verdict on the table was computed against the scope being
             // retracted.  Its unsat core indexes an `assertions` vector this
             // call is about to truncate, so keeping it hands
@@ -199,15 +199,15 @@ impl Solver {
             self.invalidate_results();
 
             // Undo all operations in the trail since the push
-            while self.trail.len() > state.trail_position {
-                if let Some(op) = self.trail.pop() {
+            while self.scopes.trail.len() > state.trail_position {
+                if let Some(op) = self.scopes.trail.pop() {
                     match op {
                         TrailOp::AssertionAdded { index } => {
-                            if self.assertions.len() > index {
-                                self.assertions.truncate(index);
+                            if self.asserted.assertions.len() > index {
+                                self.asserted.assertions.truncate(index);
                             }
-                            if self.certificate_assertions.len() > index {
-                                self.certificate_assertions.truncate(index);
+                            if self.asserted.certificate_assertions.len() > index {
+                                self.asserted.certificate_assertions.truncate(index);
                             }
                         }
                         TrailOp::NumericEqSplitPairAdded { pair } => {
@@ -216,16 +216,16 @@ impl Solver {
                             // with it; drop the key so a later check re-emits
                             // it (the memo's "persists forever" assumption
                             // only holds within one scope).
-                            self.numeric_eq_split_pairs.remove(&pair);
+                            self.distinct.numeric_eq_split_pairs.remove(&pair);
                         }
                         TrailOp::ArithConstAxiomPairAdded { pair } => {
                             // Same contract for the triangle axioms of
                             // `axiomatize_arith_constant_equalities`.
-                            self.arith_const_axiom_pairs.remove(&pair);
+                            self.arith_enc.arith_const_axiom_pairs.remove(&pair);
                         }
                         TrailOp::VarCreated { term } => {
                             // Remove the term-to-var mapping
-                            self.term_to_var.remove(&term);
+                            self.atoms.term_to_var.remove(&term);
                         }
                         TrailOp::ConstraintAdded { var } => {
                             // Remove the constraint.  Every site that records a
@@ -234,47 +234,47 @@ impl Solver {
                             // maps are retracted together – a surviving
                             // `var_to_parsed_arith` entry would keep feeding a
                             // retracted inequality to the arithmetic solver.
-                            self.var_to_constraint.remove(&var);
-                            self.var_to_parsed_arith.remove(&var);
+                            self.atoms.var_to_constraint.remove(&var);
+                            self.atoms.var_to_parsed_arith.remove(&var);
                         }
                         TrailOp::FalseAssertionSet => {
                             // Reset the flag
-                            self.has_false_assertion = false;
+                            self.asserted.has_false_assertion = false;
                         }
                         TrailOp::NamedAssertionAdded { index } => {
                             // Remove the named assertion
-                            if self.named_assertions.len() > index {
-                                self.named_assertions.truncate(index);
+                            if self.asserted.named_assertions.len() > index {
+                                self.asserted.named_assertions.truncate(index);
                             }
                         }
                         TrailOp::BvTermAdded { term } => {
                             // Remove the bitvector term
-                            self.bv_terms.remove(&term);
+                            self.bv_route.bv_terms.remove(&term);
                         }
                         TrailOp::ArithTermAdded { term } => {
                             // Remove the arithmetic term
-                            self.arith_terms.remove(&term);
+                            self.arith_enc.arith_terms.remove(&term);
                         }
                         TrailOp::DtVarConstructorAdded { term } => {
                             // Forget the constructor this variable was pinned
                             // to; keeping it would make a later, unrelated
                             // constructor equality look mutually exclusive with
                             // a retracted one and force a wrong `unsat`.
-                            self.dt_var_constructors.remove(&term);
+                            self.dt.dt_var_constructors.remove(&term);
                         }
                         TrailOp::TrackedCompoundAdded { term } => {
                             // Re-open this compound term for traversal: the
                             // theory-variable registrations the walk performed
                             // are themselves undone above, so the memo must go
                             // too or the sub-terms would never be re-registered.
-                            self.tracked_compound_terms.remove(&term);
+                            self.atoms.tracked_compound_terms.remove(&term);
                         }
                         TrailOp::ArrayAxiomInstanceAdded { term } => {
                             // The lemma clause for this instance is retracted
                             // with the scope's clauses, so its dedup entry must
                             // go as well – otherwise a later scope would never
                             // re-assert an axiom it still needs.
-                            self.array_axiom_instances.remove(&term);
+                            self.arrays.array_axiom_instances.remove(&term);
                         }
                         TrailOp::ArithDefinedTermAdded { term } => {
                             // The defining lemmas for this `div`/`mod`/`ite`
@@ -282,7 +282,7 @@ impl Solver {
                             // the mark must go too: keeping it would let the
                             // honesty gate trust an atom whose meaning has just
                             // been dropped from the SAT core.
-                            self.arith_defined_terms.remove(&term);
+                            self.arith_enc.arith_defined_terms.remove(&term);
                         }
                         TrailOp::ParityScanAdded {
                             rows_len,
@@ -292,41 +292,43 @@ impl Solver {
                             // scope and restore the assertion watermark so
                             // only assertions of the popped scope are
                             // re-scanned later.
-                            self.parity_rows.truncate(rows_len);
-                            self.parity_watermark = watermark;
+                            self.parity.parity_rows.truncate(rows_len);
+                            self.parity.parity_watermark = watermark;
                         }
                         TrailOp::ParityLemmaAdded { term } => {
                             // The unit clause is retracted with the popped
                             // SAT scope; forget the dedup entry so a later
                             // scope re-emits the lemma if it still holds.
-                            self.parity_lemmas.remove(&term);
+                            self.parity.parity_lemmas.remove(&term);
                         }
                         TrailOp::FpFoldLemmaAdded { term } => {
                             // Same contract as the parity lemmas: the fold
                             // clause is retracted with the popped SAT scope;
                             // forget the dedup entry so a later scope can
                             // re-emit the (still valid) lemma.
-                            self.fp_fold_lemmas.remove(&term);
+                            self.fp.fp_fold_lemmas.remove(&term);
                         }
                         TrailOp::ArithConstAxiomAdded { term, const_val } => {
                             // The triangle clauses for this `(term, const)` pair
                             // are retracted with the scope's clauses; drop the
                             // dedup mark so a later `check` re-axiomatizes it.
-                            self.arith_const_axiom_pairs.remove(&(term, const_val));
+                            self.arith_enc
+                                .arith_const_axiom_pairs
+                                .remove(&(term, const_val));
                         }
                         TrailOp::CareSplitAdded { a, b } => {
-                            self.care_split_pairs.remove(&(a, b));
+                            self.distinct.care_split_pairs.remove(&(a, b));
                         }
                         TrailOp::DistinctSpecAdded => {
-                            self.injective_distinct_specs.pop();
+                            self.distinct.injective_distinct_specs.pop();
                         }
                         TrailOp::ColocatedSplitPairAdded { pair } => {
-                            self.colocated_split_done.remove(&pair);
+                            self.distinct.colocated_split_done.remove(&pair);
                         }
                         TrailOp::DistinctGuardClauseAdded { term } => {
                             // The clause is retracted with the popped SAT scope; the dedup
                             // key goes with it.
-                            self.distinct_guard_clauses.remove(&term);
+                            self.distinct.distinct_guard_clauses.remove(&term);
                         }
                         TrailOp::EncodedTermAdded { term, previous } => {
                             // Take back exactly this one memo write.  `None`
@@ -338,38 +340,40 @@ impl Solver {
                             // push and survive `sat.pop()`).
                             match previous {
                                 Some(entry) => {
-                                    self.encoded_terms.insert(term, entry);
+                                    self.atoms.encoded_terms.insert(term, entry);
                                 }
                                 None => {
-                                    self.encoded_terms.remove(&term);
+                                    self.atoms.encoded_terms.remove(&term);
                                 }
                             }
                         }
                         TrailOp::UnpinnedUfAppAdded { term } => {
-                            self.unpinned_uf_apps.remove(&term);
+                            self.certify.unpinned_uf_apps.remove(&term);
                         }
                         TrailOp::ArrayIteDefined { term } => {
-                            self.array_ite_definitions.remove(&term);
+                            self.arrays.array_ite_definitions.remove(&term);
                         }
                         TrailOp::GroundInstancePrepared { term, conditional } => {
-                            self.prepared_ground_instances.remove(&(term, conditional));
+                            self.quant
+                                .prepared_ground_instances
+                                .remove(&(term, conditional));
                         }
                         TrailOp::GroundInstanceRootAdded { term } => {
-                            self.ground_instance_roots.remove(&term);
+                            self.quant.ground_instance_roots.remove(&term);
                         }
                         TrailOp::DtAxiomInstanceAdded { term } => {
                             // Same reasoning as the array axioms: the lemma
                             // clause is retracted with the scope's clauses, so
                             // its dedup entry must go too or a later scope would
                             // never re-assert a datatype axiom it still needs.
-                            self.dt_axiom_instances.remove(&term);
+                            self.dt.dt_axiom_instances.remove(&term);
                         }
                     }
                 }
             }
 
             // Use state to restore other fields
-            self.assertions.truncate(state.num_assertions);
+            self.asserted.assertions.truncate(state.num_assertions);
 
             // Every entailed-constant entry was justified by *some* assertion,
             // and the truncation above may have retracted it.  Dropping the map
@@ -378,24 +382,24 @@ impl Solver {
             // look like the concrete bound `i <= 4` – an unsound expansion.
             // The next quantified assertion re-folds the surviving assertions,
             // so the only cost is one linear re-scan per `pop`.
-            self.entailed_int_consts.clear();
-            self.entailed_int_consts_upto = 0;
-            self.var_to_term.truncate(state.num_vars);
-            self.has_false_assertion = state.has_false_assertion;
+            self.arith_enc.entailed_int_consts.clear();
+            self.arith_enc.entailed_int_consts_upto = 0;
+            self.atoms.var_to_term.truncate(state.num_vars);
+            self.asserted.has_false_assertion = state.has_false_assertion;
             // Undo the `select`/`store` index entries encoded in this scope
             // (Stage 5 array theory).  Encode runs at `assert` time, so these
             // are not individual `TrailOp`s; the scope snapshot retracts them.
-            self.array_theory.pop(state.array_theory_scope);
+            self.arrays.array_theory.pop(state.array_theory_scope);
             // The blocking clauses are retracted by `self.sat.pop()` above;
             // roll the counter back in lockstep (see the field doc).
-            self.model_blocking_active = state.model_blocking_active;
-            self.model_blocks_nongenuine = state.model_blocks_nongenuine;
+            self.outcome.model_blocking_active = state.model_blocking_active;
+            self.outcome.model_blocks_nongenuine = state.model_blocks_nongenuine;
             // The FF tripwire is restored, not invariant: the dispatch
             // legitimately clears it when it answers a validated `Sat`,
             // and a `pop` must not inherit that cleared state into the
             // outer scope where the terms are unowned again (the next
             // `check` re-runs assert encoding from the trail anyway).
-            self.ff_terms_unconstrained = state.ff_terms_unconstrained;
+            self.ff.ff_terms_unconstrained = state.ff_terms_unconstrained;
 
             // Quantifier reasoning state: MBQI and the e-matching engine turn a
             // registered quantifier into hard ground lemmas, so a quantifier
@@ -406,17 +410,18 @@ impl Solver {
             self.mbqi.truncate_quantifiers(state.num_mbqi_quantifiers);
             self.ematch_engine
                 .truncate_quantifiers(state.num_ematch_quantifiers);
-            self.has_quantifiers = state.has_quantifiers;
-            self.quantifier_uf_funcs
+            self.quant.has_quantifiers = state.has_quantifiers;
+            self.quant
+                .quantifier_uf_funcs
                 .clone_from(&state.quantifier_uf_funcs);
-            self.unowned_quantifier_seen = state.unowned_quantifier_seen;
-            self.arith_abstracted_big_const = state.arith_abstracted_big_const;
+            self.quant.unowned_quantifier_seen = state.unowned_quantifier_seen;
+            self.arith_enc.arith_abstracted_big_const = state.arith_abstracted_big_const;
 
             // Sticky encoder flags derived from the retracted assertions.
-            self.has_bv_arith_ops = state.has_bv_arith_ops;
-            self.has_array_ops = state.has_array_ops;
-            self.encode_depth_exceeded = state.encode_depth_exceeded;
-            self.dt_axioms_incomplete = state.dt_axioms_incomplete;
+            self.bv_route.has_bv_arith_ops = state.has_bv_arith_ops;
+            self.arrays.has_array_ops = state.has_array_ops;
+            self.asserted.encode_depth_exceeded = state.encode_depth_exceeded;
+            self.dt.dt_axioms_incomplete = state.dt_axioms_incomplete;
             // The set gate is raised by an assertion whose set constraints
             // this reduction does not cover. Retract the assertion and the
             // gap goes with it, so the flag has to come back down – it was
@@ -424,7 +429,7 @@ impl Solver {
             // left every later `Sat` in the outer scope reading `Unknown`.
             // Conservative rather than wrong, but it made a `push`/`pop` pair
             // permanently poison the session.
-            self.set_terms_unconstrained = state.set_terms_unconstrained;
+            self.sets.set_terms_unconstrained = state.set_terms_unconstrained;
 
             // The Tseitin memo is retracted per entry, by the
             // `TrailOp::EncodedTermAdded` arm of the undo loop above – not
@@ -489,32 +494,18 @@ impl Solver {
 
     /// Reset the solver
     pub fn reset(&mut self) {
-        self.certified_array_model = None;
+        self.arrays.reset();
         self.user_state = user_propagation::UserState::default();
         self.sat.reset();
-        // The database (and every blocking clause in it) is gone with the
-        // `sat.reset()` above.
-        self.model_blocking_active = 0;
+        self.outcome.reset();
         self.euf.reset();
         self.arith.reset();
         // `Theory::reset` on the BV solver ends any unified generation from
         // the theory side; the solver-side flag follows here.
         self.bv.reset();
-        self.bv_unified = false;
-        self.bv_preprocess_at_count = usize::MAX;
-        self.bv_preprocess_cache = None;
-        self.deferred_bv_asserts.clear();
-        self.deferred_flush_pending = false;
-        self.deferred_eliminations.clear();
-        self.bv_order_specs.clear();
-        self.distinct_guard_clauses.clear();
-        self.bv_order_built.clear();
-        self.bv_order_guarded.clear();
-        self.all_assertions_bv_fragment = true;
-        self.arith_abstracted_big_const = false;
-        self.arith_big_const_terms.clear();
-        self.arith_big_const_pair_watermark = 0;
-        self.has_bv_uf_interface = false;
+        self.bv_route.reset();
+        self.distinct.reset();
+        self.arith_enc.reset();
         self.diff.reset();
         self.derived_reasons.clear();
         // Quantifier reasoning state must be cleared too: leaving the previous
@@ -524,77 +515,24 @@ impl Solver {
         // a correctness defect.  Rebuild the engines from scratch.
         self.mbqi = MBQIIntegration::new();
         self.ematch_engine = EmatchingEngine::new(EmatchingConfig::default());
-        self.has_quantifiers = false;
-        self.quantifier_uf_funcs.clear();
-        self.numarg_proxies.clear();
-        self.interface_const_pins.clear();
-        self.unowned_quantifier_seen = false;
+        self.quant.reset();
         #[cfg(feature = "nlsat")]
         {
             self.nlsat = None;
         }
-        self.term_to_var.clear();
-        self.var_to_term.clear();
-        self.var_to_constraint.clear();
-        self.var_to_parsed_arith.clear();
-        self.assertions.clear();
-        self.define_fun_equations.clear();
-        self.certificate_assertions.clear();
-        self.bag_minted_eq_atoms.clear();
-        self.named_assertions.clear();
+        self.atoms.reset();
+        self.asserted.reset();
+        self.sets.reset();
         self.invalidate_results();
-        self.context_stack.clear();
-        self.trail.clear();
-        self.logic = None;
+        self.scopes.reset();
         // `reset` clears the logic without going through `set_logic`, so it owes
         // the same announcement every setter in `solver::config` makes.
         self.settings_changed();
-        self.theory_processed_up_to = 0;
-        self.has_false_assertion = false;
-        self.has_bv_arith_ops = false;
-        self.polarities.clear();
-        self.bv_terms.clear();
-        self.arith_terms.clear();
-        self.ite_result_terms.clear();
-        self.ite_defs.clear();
-        self.parity_generation = self.parity_generation.wrapping_add(1);
-        self.parity_last_derived = self.parity_generation;
-        self.parity_rows.clear();
-        self.parity_watermark = 0;
-        self.parity_lemmas.clear();
-        self.care_split_pairs.clear();
-        self.table_index_terms.clear();
-        self.table_index_domain_eqs.clear();
-        self.zero_one_terms.clear();
-        self.table_index_keys.clear();
-        self.unit_eq_rep.clear();
-        self.table_index_key_score.clear();
-        self.binary_table_results.clear();
-        self.dt_var_constructors.clear();
-        self.arith_parse_cache.clear();
-        self.tracked_compound_terms.clear();
-        self.encoded_terms.clear();
-        self.fp_constraint_cache.clear();
-        self.encode_depth_exceeded = false;
-        self.has_array_ops = false;
-        self.array_select_terms.clear();
-        self.array_store_terms.clear();
-        self.array_theory.reset();
-        self.array_axiom_instances.clear();
-        self.arith_defined_terms.clear();
-        self.arith_const_axiom_pairs.clear();
-        self.dt_axiom_instances.clear();
-        self.ground_instance_roots.clear();
-        self.array_ite_definitions.clear();
-        self.unpinned_uf_apps.clear();
-        self.prepared_ground_instances.clear();
-        self.dt_axioms_incomplete = false;
-        // The assertions that entailed these constants are gone; a survivor
-        // would license a finite-range expansion the new formula never asserts.
-        self.entailed_int_consts.clear();
-        self.entailed_int_consts_upto = 0;
-        self.case_split_terms.clear();
-        self.case_split_rounds = 0;
+        self.ite.reset();
+        self.parity.reset();
+        self.dt.reset();
+        self.fp.reset();
+        self.certify.reset();
         self.debug_check_invariants("after reset");
         // Registered theories follow the same discipline as the built-ins.
         for theory in self.registered_theories.iter_mut() {

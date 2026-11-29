@@ -35,5 +35,5 @@ fn fractional_integer_witnesses_are_rejected_before_installation() {
         ..NlSatModel::default()
     };
     assert!(!solver.install_nl_model(witness, &mut manager));
-    assert!(solver.model.is_none());
+    assert!(solver.outcome.model.is_none());
 }

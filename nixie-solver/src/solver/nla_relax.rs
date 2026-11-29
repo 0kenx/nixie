@@ -32,12 +32,12 @@ impl Solver {
         if !self.config.nonlinear_relaxation_engine {
             return None;
         }
-        match nla::check_assertions(&self.assertions, manager, &NlaConfig::default()) {
+        match nla::check_assertions(&self.asserted.assertions, manager, &NlaConfig::default()) {
             NlaVerdict::Unsat => Some(SolverResult::Unsat),
             NlaVerdict::Sat(witness) => {
                 // Re-verify before installing: `Sat` is advisory upstream of
                 // here, and this crate's own gate is the stricter one.
-                if !holds_under(&self.assertions, manager, &witness) {
+                if !holds_under(&self.asserted.assertions, manager, &witness) {
                     return None;
                 }
                 self.adopt_interpretation(witness, manager)
@@ -88,7 +88,7 @@ impl Solver {
             };
             model.set(term, value_term);
         }
-        self.model = Some(model);
+        self.outcome.model = Some(model);
         true
     }
 }

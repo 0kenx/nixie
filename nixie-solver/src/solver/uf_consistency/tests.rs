@@ -22,15 +22,15 @@ fn exact_real_arguments_share_a_function_point() {
     model.set(y, b);
     model.set(fx, tm.true_id);
     model.set(fy, tm.false_id);
-    solver.model = Some(model.clone());
+    solver.outcome.model = Some(model.clone());
     assert_eq!(solver.functional_collision_lemmas(&mut tm, true).len(), 1);
     solver.push();
-    solver.model = Some(model.clone());
+    solver.outcome.model = Some(model.clone());
     assert!(solver.assert_functional_consistency(&mut tm, true));
-    solver.model = Some(model);
+    solver.outcome.model = Some(model);
     assert!(!solver.assert_functional_consistency(&mut tm, true));
     solver.pop();
-    assert!(solver.dt_axiom_instances.is_empty());
+    assert!(solver.dt.dt_axiom_instances.is_empty());
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn defaults_do_not_supply_function_collision_evidence() {
     model.set_default(y, zero);
     model.set(fx, tm.true_id);
     model.set(fy, tm.false_id);
-    solver.model = Some(model);
+    solver.outcome.model = Some(model);
     assert!(solver.functional_collision_lemmas(&mut tm, true).is_empty());
 }
 
@@ -117,7 +117,7 @@ fn datatype_and_uninterpreted_results_emit_only_guarded_congruence() {
             model.set(fx, red);
             model.set(fy, blue);
         }
-        solver.model = Some(model);
+        solver.outcome.model = Some(model);
         let lemmas = solver.functional_collision_lemmas(&mut tm, true);
         assert_eq!(lemmas.len(), 1);
         let argument_eq = tm.mk_eq(x, y);
@@ -147,9 +147,9 @@ fn unpinned_literal_function_collision_is_not_a_certificate() {
     model.set(fx, tm.mk_int(1));
     // A stale assignment to the literal cannot make 4 denote 7.
     model.set(four, tm.mk_int(7));
-    solver.model = Some(model);
+    solver.outcome.model = Some(model);
     assert!(!solver.unpinned_function_model_is_consistent(&mut tm));
-    solver.model.as_mut().unwrap().set(fx, tm.mk_int(0));
+    solver.outcome.model.as_mut().unwrap().set(fx, tm.mk_int(0));
     assert!(solver.unpinned_function_model_is_consistent(&mut tm));
 }
 
@@ -170,11 +170,11 @@ fn function_certificate_declines_missing_and_defaulted_values() {
     let mut model = Model::new();
     model.set(f4, tm.mk_int(0));
     model.set(fx, tm.mk_int(0));
-    solver.model = Some(model);
+    solver.outcome.model = Some(model);
     assert!(!solver.unpinned_function_model_is_consistent(&mut tm));
-    solver.model.as_mut().unwrap().set_default(x, four);
+    solver.outcome.model.as_mut().unwrap().set_default(x, four);
     assert!(!solver.unpinned_function_model_is_consistent(&mut tm));
-    solver.model.as_mut().unwrap().set(x, four);
+    solver.outcome.model.as_mut().unwrap().set(x, four);
     assert!(solver.unpinned_function_model_is_consistent(&mut tm));
 }
 
@@ -218,12 +218,12 @@ fn popped_numeric_function_obligations_do_not_poison_the_outer_scope() {
     let zero = tm.mk_int(0);
     let root = tm.mk_eq(app, zero);
     solver.encode(root, &mut tm);
-    assert!(solver.unpinned_uf_apps.contains(&app));
-    solver.model = Some(Model::new());
+    assert!(solver.certify.unpinned_uf_apps.contains(&app));
+    solver.outcome.model = Some(Model::new());
     assert!(!solver.unpinned_function_model_is_consistent(&mut tm));
     solver.pop();
-    assert!(solver.unpinned_uf_apps.is_empty());
-    solver.model = Some(Model::new());
+    assert!(solver.certify.unpinned_uf_apps.is_empty());
+    solver.outcome.model = Some(Model::new());
     assert!(solver.unpinned_function_model_is_consistent(&mut tm));
 }
 
@@ -237,7 +237,12 @@ fn coefficient_argument_is_checked_without_an_eager_uf_pin() {
     )
     .unwrap();
     let four = ctx.terms.mk_int(4);
-    assert!(!ctx.solver().interface_const_pins.contains_key(&four));
+    assert!(
+        !ctx.solver()
+            .arith_enc
+            .interface_const_pins
+            .contains_key(&four)
+    );
     let result = ctx
         .execute_script(
             "(check-sat)(check-sat)

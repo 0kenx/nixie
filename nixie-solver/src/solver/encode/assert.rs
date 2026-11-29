@@ -6,18 +6,18 @@ use super::*;
 
 impl Solver {
     pub(crate) fn get_or_create_var(&mut self, term: TermId) -> Var {
-        if let Some(&var) = self.term_to_var.get(&term) {
+        if let Some(&var) = self.atoms.term_to_var.get(&term) {
             return var;
         }
 
         let var = self.sat.new_var();
-        self.term_to_var.insert(term, var);
-        self.trail.push(TrailOp::VarCreated { term });
+        self.atoms.term_to_var.insert(term, var);
+        self.scopes.trail.push(TrailOp::VarCreated { term });
 
-        while self.var_to_term.len() <= var.index() {
-            self.var_to_term.push(TermId::new(0));
+        while self.atoms.var_to_term.len() <= var.index() {
+            self.atoms.var_to_term.push(TermId::new(0));
         }
-        self.var_to_term[var.index()] = term;
+        self.atoms.var_to_term[var.index()] = term;
         var
     }
 
@@ -50,12 +50,13 @@ impl Solver {
         name: Option<String>,
         index: usize,
     ) {
-        let na_index = self.named_assertions.len();
-        self.named_assertions.push(NamedAssertion {
+        let na_index = self.asserted.named_assertions.len();
+        self.asserted.named_assertions.push(NamedAssertion {
             name,
             index: index as u32,
         });
-        self.trail
+        self.scopes
+            .trail
             .push(TrailOp::NamedAssertionAdded { index: na_index });
     }
 
@@ -73,11 +74,12 @@ impl Solver {
     /// the coverage it already has emits duplicate clauses but no new memo
     /// state, and a trail entry for it would only make `pop` do redundant work.
     pub(crate) fn memoize_encoding(&mut self, term: TermId, lit: Lit, polarity: Polarity) {
-        let previous = self.encoded_terms.insert(term, (lit, polarity));
+        let previous = self.atoms.encoded_terms.insert(term, (lit, polarity));
         if previous == Some((lit, polarity)) {
             return;
         }
-        self.trail
+        self.scopes
+            .trail
             .push(TrailOp::EncodedTermAdded { term, previous });
     }
 
@@ -95,15 +97,16 @@ impl Solver {
     /// write keeps the trail entry paired with the scope that owns the fact.
     pub(crate) fn record_constraint(&mut self, var: Var, constraint: Constraint) {
         if self
+            .atoms
             .var_to_constraint
             .insert(var, constraint.clone())
             .is_none()
         {
-            self.trail.push(TrailOp::ConstraintAdded { var });
+            self.scopes.trail.push(TrailOp::ConstraintAdded { var });
             // Journal for the unified sweep cursor (see
             // `collect_unified_constraint_atoms`): first registration only –
             // a repeat write keeps the original entry and needs no re-sweep.
-            self.constraint_sweep_pending.push((var, constraint));
+            self.atoms.constraint_sweep_pending.push((var, constraint));
         }
     }
 
@@ -117,21 +120,22 @@ impl Solver {
     pub fn assert(&mut self, term: TermId, manager: &mut TermManager) {
         // Detect field-valued applications and fields inside container sorts
         // before any early dispatch or preprocessing can hide their presence.
-        if !self.ff_terms_unconstrained && super::super::ff_presence::contains(&[term], manager) {
-            self.ff_terms_unconstrained = true;
+        if !self.ff.ff_terms_unconstrained && super::super::ff_presence::contains(&[term], manager)
+        {
+            self.ff.ff_terms_unconstrained = true;
         }
         // A new assertion changes the parity-lemma basis; the derivation
         // re-runs at the next check (see `derive_parity_lemmas`).
-        self.parity_generation = self.parity_generation.wrapping_add(1);
+        self.parity.parity_generation = self.parity.parity_generation.wrapping_add(1);
         // Keep the caller's exact assertion outside the preprocessing path.
         // Certified mode must not trust rewrites, purification, or auxiliary
         // definitions when checking a candidate result.
         let certificate_term = term;
         if super::super::sequence::contains(&[term], manager) {
-            let index = self.assertions.len();
-            self.assertions.push(term);
-            self.certificate_assertions.push(term);
-            self.trail.push(TrailOp::AssertionAdded { index });
+            let index = self.asserted.assertions.len();
+            self.asserted.assertions.push(term);
+            self.asserted.certificate_assertions.push(term);
+            self.scopes.trail.push(TrailOp::AssertionAdded { index });
             self.invalidate_fp_cache();
             self.invalidate_results();
             self.record_assertion_identity(term, None, index);
@@ -200,23 +204,23 @@ impl Solver {
         // Boolean workloads like graph models paid it on every clause).
         // The current assertion is scanned first because its terms are
         // encoded (and the flag set) only later, below.
-        if !self.has_set_or_bag_terms && self.subtree_has_set_or_bag_sort(term, manager) {
-            self.has_set_or_bag_terms = true;
+        if !self.sets.has_set_or_bag_terms && self.subtree_has_set_or_bag_sort(term, manager) {
+            self.sets.has_set_or_bag_terms = true;
         }
-        if self.has_set_or_bag_terms {
+        if self.sets.has_set_or_bag_terms {
             // Surveyed over **every** assertion, not just this one: an element
             // introduced here must meet an equality asserted earlier, and vice
             // versa. Doing it per-assertion answers `Sat` to `a = b /\ x \in a
             // /\ x \notin b`, because nothing ever relates `x` to the equality.
             // The axioms are conjoined onto *this* assertion, so a `pop` that
             // removes it removes them too and the state stays scope-consistent.
-            let mut roots = self.assertions.clone();
+            let mut roots = self.asserted.assertions.clone();
             roots.push(term);
             let reduction = super::super::set_theory::reduce(&roots, manager);
             if reduction.incomplete {
                 // `set.card` is not reduced here; keep the honesty gate up so
                 // a `Sat` resting on it degrades to `Unknown`.
-                self.set_terms_unconstrained = true;
+                self.sets.set_terms_unconstrained = true;
             }
             let mut parts = Vec::with_capacity(reduction.axioms.len() + 1);
             parts.push(term);
@@ -234,11 +238,11 @@ impl Solver {
             // a witness per minted atom ballooned the element list until
             // three-assert fuzz shapes went from instant to unfinishable.
             let bag_user_eq_atoms = self.bag_user_eq_atoms(term, manager);
-            let bag_fun_defs = self.bag_fun_defs.clone();
+            let bag_fun_defs = self.sets.bag_fun_defs.clone();
             let bag_reduction = nixie_theories::bag::reduce(
                 &roots,
                 &bag_user_eq_atoms,
-                &mut self.bag_minted_eq_atoms,
+                &mut self.sets.bag_minted_eq_atoms,
                 &bag_fun_defs,
                 nixie_theories::bag::BagCaps {
                     elements: super::super::caps::cap("bag_elements", 24),
@@ -247,10 +251,10 @@ impl Solver {
                 manager,
             );
             if bag_reduction.incomplete {
-                self.set_terms_unconstrained = true;
+                self.sets.set_terms_unconstrained = true;
             }
             for (fold, reason) in bag_reduction.declined_folds {
-                self.bag_declined_folds.insert(fold, reason);
+                self.sets.bag_declined_folds.insert(fold, reason);
             }
             parts.extend(bag_reduction.axioms);
             if parts.len() > 1 {
@@ -282,11 +286,11 @@ impl Solver {
             if let Some(rescued) = self.deep_fold_rescue(term, manager) {
                 term = rescued;
             } else {
-                self.encode_depth_exceeded = true;
-                let index = self.assertions.len();
-                self.assertions.push(term);
-                self.certificate_assertions.push(certificate_term);
-                self.trail.push(TrailOp::AssertionAdded { index });
+                self.asserted.encode_depth_exceeded = true;
+                let index = self.asserted.assertions.len();
+                self.asserted.assertions.push(term);
+                self.asserted.certificate_assertions.push(certificate_term);
+                self.scopes.trail.push(TrailOp::AssertionAdded { index });
                 self.invalidate_fp_cache();
                 self.invalidate_results();
                 self.record_assertion_identity(term, None, index);
@@ -350,6 +354,7 @@ impl Solver {
         // purification globally; `ALL`/missing have no spec and keep the
         // purify path (shape detection decides at check time).
         let skip_uf_purify = self
+            .asserted
             .logic
             .as_deref()
             .and_then(|l| crate::solver::logic_contract::lookup(l).ok().flatten())
@@ -365,7 +370,7 @@ impl Solver {
         // pure polynomials.  Gated to NIA/NRA/NIRA/`ALL` – it rewrites foreign
         // numeric subterms (notably `str.len`/`str.indexof` in QF_S) into fresh
         // vars the string theory cannot consume.
-        let purify = match self.logic.as_deref() {
+        let purify = match self.asserted.logic.as_deref() {
             None | Some("ALL") => true,
             Some(l) => crate::solver::logic_contract::lookup(l)
                 .ok()
@@ -373,16 +378,20 @@ impl Solver {
                 .is_some_and(|spec| spec.arith && spec.nonlinear),
         };
         let purified = if purify {
-            super::super::purify_arith::purify_assertion(term, manager, &mut self.arith_purify)
+            super::super::purify_arith::purify_assertion(
+                term,
+                manager,
+                &mut self.arith_enc.arith_purify,
+            )
         } else {
             super::super::purify_arith::PurifyResult { term }
         };
         let term = purified.term;
 
-        let index = self.assertions.len();
-        self.assertions.push(term);
-        self.certificate_assertions.push(certificate_term);
-        self.trail.push(TrailOp::AssertionAdded { index });
+        let index = self.asserted.assertions.len();
+        self.asserted.assertions.push(term);
+        self.asserted.certificate_assertions.push(certificate_term);
+        self.scopes.trail.push(TrailOp::AssertionAdded { index });
         self.invalidate_fp_cache();
         self.invalidate_results();
 
@@ -391,9 +400,9 @@ impl Solver {
             match t.kind {
                 TermKind::False => {
                     // Mark that we have a false assertion
-                    if !self.has_false_assertion {
-                        self.has_false_assertion = true;
-                        self.trail.push(TrailOp::FalseAssertionSet);
+                    if !self.asserted.has_false_assertion {
+                        self.asserted.has_false_assertion = true;
+                        self.scopes.trail.push(TrailOp::FalseAssertionSet);
                     }
                     self.record_assertion_identity(term, None, index);
                     return;
@@ -415,7 +424,7 @@ impl Solver {
         // and flag the incomplete encoding so `check` answers `Unknown` rather
         // than crashing the process.
         if self.term_exceeds_encode_depth(term, manager) {
-            self.encode_depth_exceeded = true;
+            self.asserted.encode_depth_exceeded = true;
             self.record_assertion_identity(term, None, index);
             return;
         }
@@ -447,9 +456,9 @@ impl Solver {
         if let Some(t) = manager.get(term_to_encode) {
             match t.kind {
                 TermKind::False => {
-                    if !self.has_false_assertion {
-                        self.has_false_assertion = true;
-                        self.trail.push(TrailOp::FalseAssertionSet);
+                    if !self.asserted.has_false_assertion {
+                        self.asserted.has_false_assertion = true;
+                        self.scopes.trail.push(TrailOp::FalseAssertionSet);
                     }
                     return;
                 }
@@ -468,18 +477,19 @@ impl Solver {
                 if let Some((var_term, constructor)) =
                     self.extract_dt_var_constructor(*lhs, *rhs, manager)
                 {
-                    if let Some(&existing_con) = self.dt_var_constructors.get(&var_term) {
+                    if let Some(&existing_con) = self.dt.dt_var_constructors.get(&var_term) {
                         if existing_con != constructor {
                             // Variable constrained to two different constructors - UNSAT
-                            if !self.has_false_assertion {
-                                self.has_false_assertion = true;
-                                self.trail.push(TrailOp::FalseAssertionSet);
+                            if !self.asserted.has_false_assertion {
+                                self.asserted.has_false_assertion = true;
+                                self.scopes.trail.push(TrailOp::FalseAssertionSet);
                             }
                             return;
                         }
                     } else {
-                        self.dt_var_constructors.insert(var_term, constructor);
-                        self.trail
+                        self.dt.dt_var_constructors.insert(var_term, constructor);
+                        self.scopes
+                            .trail
                             .push(TrailOp::DtVarConstructorAdded { term: var_term });
                     }
                 }
@@ -487,7 +497,7 @@ impl Solver {
         }
 
         // Collect polarity information if polarity-aware encoding is enabled
-        if self.polarity_aware {
+        if self.atoms.polarity_aware {
             self.collect_polarities(term_to_encode, Polarity::Positive, manager);
         }
 
@@ -500,7 +510,7 @@ impl Solver {
         // monotone in the flag, so an early check is exact).
         if !super::super::dispatch_pure_bv::assertion_in_bv_fragment(self, term_to_encode, manager)
         {
-            self.all_assertions_bv_fragment = false;
+            self.bv_route.all_assertions_bv_fragment = false;
         }
         // Unified-path blast deferral (`NIXIE_BV_DEFER_BLAST=1`): pure-BV
         // fragment assertions on the unified route postpone BOTH the clause
@@ -511,23 +521,23 @@ impl Solver {
         // *plus* the rewrites alongside.  Any window breaker (non-fragment
         // assert, push, generation end) flushes the deferral with the raw
         // emission, restoring exactly the assert-time behavior.
-        if self.deferred_flush_pending {
-            self.deferred_flush_pending = false;
+        if self.bv_route.deferred_flush_pending {
+            self.bv_route.deferred_flush_pending = false;
             self.flush_deferred_bv_asserts_raw(manager);
         }
         if Self::bv_defer_blast_enabled()
-            && self.all_assertions_bv_fragment
+            && self.bv_route.all_assertions_bv_fragment
             && self.bv_dispatch_unified()
-            && !self.has_bv_wide_mul
+            && !self.bv_route.has_bv_wide_mul
             && Self::bv_unify_enabled()
-            && self.context_stack.is_empty()
-            && !self.has_quantifiers
-            && !self.has_array_ops
-            && self.array_select_terms.is_empty()
-            && self.array_store_terms.is_empty()
+            && self.scopes.context_stack.is_empty()
+            && !self.quant.has_quantifiers
+            && !self.arrays.has_array_ops
+            && self.arrays.array_select_terms.is_empty()
+            && self.arrays.array_store_terms.is_empty()
             && self.proof.is_none()
             && self.config.certification_mode == crate::solver::CertificationMode::Uncertified
-            && !self.has_bv_uf_interface
+            && !self.bv_route.has_bv_uf_interface
         {
             // Bookkeeping that must not defer: the theory-variable interning
             // (routing gates and model extraction read `bv_terms`), the
@@ -537,16 +547,16 @@ impl Solver {
             self.track_theory_vars(term_to_encode, manager);
             self.note_unit_eq_alias(term_to_encode, manager);
             self.emit_big_const_distinctness(manager);
-            self.deferred_bv_asserts.push(term_to_encode);
+            self.bv_route.deferred_bv_asserts.push(term_to_encode);
             self.record_assertion_identity(term, None, index);
             return;
         }
-        if !self.deferred_bv_asserts.is_empty() {
+        if !self.bv_route.deferred_bv_asserts.is_empty() {
             // The window just broke (this assert is outside the fragment or
             // the routing changed): emit every deferred assertion raw, in
             // order, before this one – the assert-time semantics they would
             // have had.
-            let deferred = core::mem::take(&mut self.deferred_bv_asserts);
+            let deferred = core::mem::take(&mut self.bv_route.deferred_bv_asserts);
             for d in deferred {
                 self.emit_assertion_clauses(d, manager);
                 self.link_or_blast_bv_circuits(d, manager);
@@ -673,11 +683,11 @@ impl Solver {
     /// Assert a term and associate it with an SMT-LIB assertion name.
     pub fn assert_named(&mut self, term: TermId, name: &str, manager: &mut TermManager) {
         // See `assert`: the parity-lemma basis changed.
-        self.parity_generation = self.parity_generation.wrapping_add(1);
-        let index = self.assertions.len();
-        self.assertions.push(term);
-        self.certificate_assertions.push(term);
-        self.trail.push(TrailOp::AssertionAdded { index });
+        self.parity.parity_generation = self.parity.parity_generation.wrapping_add(1);
+        let index = self.asserted.assertions.len();
+        self.asserted.assertions.push(term);
+        self.asserted.certificate_assertions.push(term);
+        self.scopes.trail.push(TrailOp::AssertionAdded { index });
         self.invalidate_fp_cache();
         self.invalidate_results();
 
@@ -691,9 +701,9 @@ impl Solver {
             match t.kind {
                 TermKind::False => {
                     // Mark that we have a false assertion
-                    if !self.has_false_assertion {
-                        self.has_false_assertion = true;
-                        self.trail.push(TrailOp::FalseAssertionSet);
+                    if !self.asserted.has_false_assertion {
+                        self.asserted.has_false_assertion = true;
+                        self.scopes.trail.push(TrailOp::FalseAssertionSet);
                     }
                     self.record_assertion_identity(term, Some(name.to_string()), index);
                     return;
@@ -756,7 +766,7 @@ impl Solver {
             if let Some(rescued) = self.deep_fold_rescue(term, manager) {
                 term = rescued;
             } else {
-                self.encode_depth_exceeded = true;
+                self.asserted.encode_depth_exceeded = true;
                 self.record_assertion_identity(term, Some(name.to_string()), index);
                 return;
             }
@@ -776,7 +786,7 @@ impl Solver {
         self.assert_quantifier_obligations(obligations, manager);
 
         // Collect polarity information if polarity-aware encoding is enabled
-        if self.polarity_aware {
+        if self.atoms.polarity_aware {
             self.collect_polarities(term_to_encode, Polarity::Positive, manager);
         }
 
@@ -798,7 +808,7 @@ impl Solver {
     /// Get the unsat core (after check() returned Unsat)
     #[must_use]
     pub fn get_unsat_core(&self) -> Option<&UnsatCore> {
-        self.unsat_core.as_ref()
+        self.outcome.unsat_core.as_ref()
     }
 
     /// Rewrite every bounded-integer quantifier of `term` into its exactly
@@ -829,9 +839,9 @@ impl Solver {
         term: TermId,
         manager: &mut TermManager,
     ) -> TermId {
-        let mut next_id = self.next_skolem_id;
+        let mut next_id = self.quant.next_skolem_id;
         let rewritten = exists_skolem::skolemize_asserted_existentials(term, manager, &mut next_id);
-        self.next_skolem_id = next_id;
+        self.quant.next_skolem_id = next_id;
         rewritten.unwrap_or(term)
     }
 
@@ -845,9 +855,9 @@ impl Solver {
             return None;
         }
         self.refresh_entailed_int_constants(manager);
-        let entailed = core::mem::take(&mut self.entailed_int_consts);
+        let entailed = core::mem::take(&mut self.arith_enc.entailed_int_consts);
         let expanded = finite_expand::expand_finite_quantifiers(term, manager, budget, &entailed);
-        self.entailed_int_consts = entailed;
+        self.arith_enc.entailed_int_consts = entailed;
         expanded
     }
 
@@ -900,7 +910,7 @@ impl Solver {
         // `\nixie.` prefix).  Without these gates a quantifier-free
         // workload paid two full DAG walks per assertion (the minigzip
         // profile showed ~3% of the run here finding nothing).
-        let may_have_skolems = self.next_skolem_id > 0;
+        let may_have_skolems = self.quant.next_skolem_id > 0;
         if !manager.contains_quantifier(term) {
             if may_have_skolems {
                 self.collect_skolem_candidates(term, manager);
@@ -1049,7 +1059,7 @@ impl Solver {
             .iter()
             .any(|t| !visited.contains(&(*t, true)))
         {
-            self.unowned_quantifier_seen = true;
+            self.quant.unowned_quantifier_seen = true;
         }
     }
 
@@ -1062,7 +1072,7 @@ impl Solver {
         for st in nixie_core::ast::collect_subterms(body, manager) {
             if let Some(t) = manager.get(st) {
                 if let TermKind::Apply { func, .. } = &t.kind {
-                    self.quantifier_uf_funcs.insert(*func);
+                    self.quant.quantifier_uf_funcs.insert(*func);
                 }
             }
         }
@@ -1089,10 +1099,11 @@ impl Solver {
                 // starts at `sk!0` / `skf!0`, so two Skolemized quantifiers
                 // would otherwise share one witness symbol – a strengthening
                 // that can turn `sat` into `unsat`.
-                let mut sk_ctx =
-                    crate::skolemization::SkolemizationContext::with_first_id(self.next_skolem_id);
+                let mut sk_ctx = crate::skolemization::SkolemizationContext::with_first_id(
+                    self.quant.next_skolem_id,
+                );
                 let skolem_result = sk_ctx.skolemize(manager, term);
-                self.next_skolem_id = sk_ctx.skolem_count();
+                self.quant.next_skolem_id = sk_ctx.skolem_count();
                 if let Ok(skolemized) = skolem_result {
                     self.mbqi.add_quantifier(skolemized, manager);
                     let _ = self.ematch_engine.register_quantifier(skolemized, manager);
@@ -1130,9 +1141,9 @@ impl Solver {
         /// Mark the assertion set inconsistent (mirrors the pre-encode
         /// `False` handling at the top of `assert`).
         fn note_false(solver: &mut Solver) {
-            if !solver.has_false_assertion {
-                solver.has_false_assertion = true;
-                solver.trail.push(TrailOp::FalseAssertionSet);
+            if !solver.asserted.has_false_assertion {
+                solver.asserted.has_false_assertion = true;
+                solver.scopes.trail.push(TrailOp::FalseAssertionSet);
             }
         }
 

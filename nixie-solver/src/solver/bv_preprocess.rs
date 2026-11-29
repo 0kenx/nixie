@@ -2450,9 +2450,9 @@ impl Solver {
         // script may add definitions between checks without asserting);
         // `push`/`pop`/`reset` clear the cache below, so a count can never
         // alias a *different* input set.
-        if let Some((assert_count, def_count, cached)) = &self.bv_preprocess_cache
-            && *assert_count == self.assertions.len()
-            && *def_count == self.define_fun_equations.len()
+        if let Some((assert_count, def_count, cached)) = &self.bv_route.bv_preprocess_cache
+            && *assert_count == self.asserted.assertions.len()
+            && *def_count == self.asserted.define_fun_equations.len()
         {
             return cached.clone();
         }
@@ -2470,10 +2470,11 @@ impl Solver {
         // the full per-assert encode/blast pipeline over every chained
         // body – quadratic on macro-heavy inputs.
         let mut pairs: Vec<(TermId, TermId)> = self
+            .asserted
             .define_fun_equations
             .iter()
             .map(|&eq| (eq, eq))
-            .chain(self.assertions.iter().map(|&a| (a, a)))
+            .chain(self.asserted.assertions.iter().map(|&a| (a, a)))
             .collect();
         let tr = crate::env::get("NIXIE_PRE_TRACE").is_ok();
         let t0 = nixie_time::Instant::now();
@@ -2484,7 +2485,11 @@ impl Solver {
         if tr {
             tracing::debug!("[pre] stage1 normalize {:?}", t0.elapsed());
         }
-        let plain = solve_equations(&mut pairs, self.define_fun_equations.len(), manager);
+        let plain = solve_equations(
+            &mut pairs,
+            self.asserted.define_fun_equations.len(),
+            manager,
+        );
         if tr {
             tracing::debug!(
                 "[pre] stage2 solve_eqs {:?} plain={} budget_breaks={} meganode_skips={}",
@@ -2574,9 +2579,9 @@ impl Solver {
             origins,
             used_ring_elimination,
         };
-        self.bv_preprocess_cache = Some((
-            self.assertions.len(),
-            self.define_fun_equations.len(),
+        self.bv_route.bv_preprocess_cache = Some((
+            self.asserted.assertions.len(),
+            self.asserted.define_fun_equations.len(),
             outcome.clone(),
         ));
         outcome

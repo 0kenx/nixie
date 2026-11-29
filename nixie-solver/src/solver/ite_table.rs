@@ -83,10 +83,10 @@ impl Solver {
                 &nixie_core::reserved::reserved_name("ite-table", &format!("{}!{i}", m.root.0)),
                 sort,
             );
-            self.ite_result_terms.insert(r);
-            self.table_index_terms.insert(m.index);
+            self.ite.ite_result_terms.insert(r);
+            self.ite.table_index_terms.insert(m.index);
             {
-                let keys = self.table_index_keys.entry(m.index).or_default();
+                let keys = self.ite.table_index_keys.entry(m.index).or_default();
                 for &(k, _) in &m.cases {
                     if !keys.contains(&k) {
                         keys.push(k);
@@ -109,8 +109,14 @@ impl Solver {
                     Some(v) => {
                         const_vals.push(v);
                         // Accumulate |payload| for domain branching heuristic.
-                        let rep = self.unit_eq_rep.get(&m.index).copied().unwrap_or(m.index);
+                        let rep = self
+                            .ite
+                            .unit_eq_rep
+                            .get(&m.index)
+                            .copied()
+                            .unwrap_or(m.index);
                         let e = self
+                            .ite
                             .table_index_key_score
                             .entry(rep)
                             .or_default()
@@ -118,6 +124,7 @@ impl Solver {
                             .or_insert(0);
                         *e = e.saturating_add(v.unsigned_abs() as i64);
                         let e2 = self
+                            .ite
                             .table_index_key_score
                             .entry(m.index)
                             .or_default()
@@ -143,8 +150,8 @@ impl Solver {
                 const_vals.dedup();
                 // Track 0/1 images for nest folding + result domain split.
                 if !const_vals.is_empty() && const_vals.iter().all(|&v| v == 0 || v == 1) {
-                    self.zero_one_terms.insert(r);
-                    self.binary_table_results.insert(r);
+                    self.ite.zero_one_terms.insert(r);
+                    self.ite.binary_table_results.insert(r);
                 }
             }
         }
@@ -169,15 +176,15 @@ impl Solver {
         manager: &mut TermManager,
         map: &FxHashMap<TermId, TermId>,
     ) {
-        if map.is_empty() || self.unit_eq_rep.is_empty() {
+        if map.is_empty() || self.ite.unit_eq_rep.is_empty() {
             return;
         }
         let snapshot: Vec<(TermId, TermId)> =
-            self.unit_eq_rep.iter().map(|(&k, &v)| (k, v)).collect();
+            self.ite.unit_eq_rep.iter().map(|(&k, &v)| (k, v)).collect();
         for (body, rep) in snapshot {
             let body2 = manager.substitute(body, map);
             if body2 != body {
-                self.unit_eq_rep.insert(body2, rep);
+                self.ite.unit_eq_rep.insert(body2, rep);
             }
         }
     }
@@ -187,10 +194,11 @@ impl Solver {
         manager: &mut TermManager,
         map: &FxHashMap<TermId, TermId>,
     ) {
-        if map.is_empty() || self.table_index_keys.is_empty() {
+        if map.is_empty() || self.ite.table_index_keys.is_empty() {
             return;
         }
         let snapshot: Vec<(TermId, Vec<i64>)> = self
+            .ite
             .table_index_keys
             .iter()
             .map(|(&k, v)| (k, v.clone()))
@@ -198,8 +206,8 @@ impl Solver {
         for (idx, keys) in snapshot {
             let idx2 = manager.substitute(idx, map);
             if idx2 != idx {
-                self.table_index_terms.insert(idx2);
-                let e = self.table_index_keys.entry(idx2).or_default();
+                self.ite.table_index_terms.insert(idx2);
+                let e = self.ite.table_index_keys.entry(idx2).or_default();
                 for k in keys {
                     if !e.contains(&k) {
                         e.push(k);
@@ -224,7 +232,7 @@ impl Solver {
         term: TermId,
         manager: &mut TermManager,
     ) -> TermId {
-        if self.zero_one_terms.is_empty() {
+        if self.ite.zero_one_terms.is_empty() {
             return term;
         }
         let bool_sort = manager.sorts.bool_sort;
@@ -232,7 +240,7 @@ impl Solver {
         for _ in 0..8 {
             let subterms = collect_subterms(cur, manager);
             let mut map: FxHashMap<TermId, TermId> = FxHashMap::default();
-            let mut zo = self.zero_one_terms.clone();
+            let mut zo = self.ite.zero_one_terms.clone();
 
             for st in subterms {
                 let Some(t) = manager.get(st) else { continue };
@@ -272,7 +280,7 @@ impl Solver {
                     map.insert(st, out);
                 }
             }
-            self.zero_one_terms = zo;
+            self.ite.zero_one_terms = zo;
             if map.is_empty() {
                 break;
             }
@@ -295,11 +303,11 @@ impl Solver {
         // constraint equalities (tens of thousands on ite-heavy QF_UF), so gate
         // it on table presence.  `note_unit_eq_alias` (the builder) stays
         // ungated so aliases noted before a table appears are still available.
-        if self.unit_eq_rep.is_empty() || self.table_index_terms.is_empty() {
+        if self.ite.unit_eq_rep.is_empty() || self.ite.table_index_terms.is_empty() {
             return term;
         }
         let mut map: FxHashMap<TermId, TermId> = FxHashMap::default();
-        for (&body, &rep) in &self.unit_eq_rep {
+        for (&body, &rep) in &self.ite.unit_eq_rep {
             if body != rep {
                 map.insert(body, rep);
             }
@@ -327,18 +335,18 @@ impl Solver {
                     let b_var = matches!(manager.get(b).map(|x| &x.kind), Some(TermKind::Var(_)));
                     match (a_var, b_var) {
                         (true, false) => {
-                            self.unit_eq_rep.entry(a).or_insert(a);
-                            self.unit_eq_rep.insert(b, a);
+                            self.ite.unit_eq_rep.entry(a).or_insert(a);
+                            self.ite.unit_eq_rep.insert(b, a);
                         }
                         (false, true) => {
-                            self.unit_eq_rep.entry(b).or_insert(b);
-                            self.unit_eq_rep.insert(a, b);
+                            self.ite.unit_eq_rep.entry(b).or_insert(b);
+                            self.ite.unit_eq_rep.insert(a, b);
                         }
                         (true, true) => {
                             // Prefer lower id as rep
                             let (rep, oth) = if a.0 <= b.0 { (a, b) } else { (b, a) };
-                            self.unit_eq_rep.entry(rep).or_insert(rep);
-                            self.unit_eq_rep.insert(oth, rep);
+                            self.ite.unit_eq_rep.entry(rep).or_insert(rep);
+                            self.ite.unit_eq_rep.insert(oth, rep);
                         }
                         _ => {}
                     }
@@ -350,19 +358,19 @@ impl Solver {
 
     /// Eager finite-domain case-split on table indices with small asserted bounds.
     pub(super) fn eager_table_index_case_split(&mut self, manager: &mut TermManager) {
-        if self.table_index_terms.is_empty() {
+        if self.ite.table_index_terms.is_empty() {
             return;
         }
         let dbg = crate::env::get("NIXIE_DBG_ITE").is_ok();
         let mut bounds: FxHashMap<TermId, (Option<i64>, Option<i64>)> = FxHashMap::default();
-        for &assertion in &self.assertions {
-            collect_conjunctive_int_bounds(assertion, manager, &mut bounds, &self.unit_eq_rep);
+        for &assertion in &self.asserted.assertions {
+            collect_conjunctive_int_bounds(assertion, manager, &mut bounds, &self.ite.unit_eq_rep);
         }
 
         // Group indices by representative so we case-split each domain once.
         let mut by_rep: FxHashMap<TermId, Vec<TermId>> = FxHashMap::default();
-        for &idx in &self.table_index_terms {
-            let rep = self.unit_eq_rep.get(&idx).copied().unwrap_or(idx);
+        for &idx in &self.ite.table_index_terms {
+            let rep = self.ite.unit_eq_rep.get(&idx).copied().unwrap_or(idx);
             by_rep.entry(rep).or_default().push(idx);
         }
 
@@ -370,11 +378,11 @@ impl Solver {
         let mut domain_priority_scored: Vec<(i64, i64, nixie_sat::Var)> = Vec::new();
 
         for (rep, idxs) in by_rep {
-            if self.case_split_terms.contains(&rep) {
+            if self.arith_enc.case_split_terms.contains(&rep) {
                 // Still bridge any new idx aliases.
-                if let Some(pairs) = self.table_index_domain_eqs.get(&rep).cloned() {
+                if let Some(pairs) = self.ite.table_index_domain_eqs.get(&rep).cloned() {
                     for idx in idxs {
-                        if idx != rep && !self.case_split_terms.contains(&idx) {
+                        if idx != rep && !self.arith_enc.case_split_terms.contains(&idx) {
                             self.bridge_index_to_rep(idx, &pairs, manager, dbg);
                         }
                     }
@@ -385,7 +393,7 @@ impl Solver {
             // Merge keys across all aliases of this rep.
             let mut keys: Vec<i64> = Vec::new();
             for &idx in &idxs {
-                if let Some(k) = self.table_index_keys.get(&idx) {
+                if let Some(k) = self.ite.table_index_keys.get(&idx) {
                     for &v in k {
                         if !keys.contains(&v) {
                             keys.push(v);
@@ -398,7 +406,7 @@ impl Solver {
             let mut b_lo: Option<i64> = None;
             let mut b_hi: Option<i64> = None;
             for (t, (lo, hi)) in &bounds {
-                let t_rep = self.unit_eq_rep.get(t).copied().unwrap_or(*t);
+                let t_rep = self.ite.unit_eq_rep.get(t).copied().unwrap_or(*t);
                 if *t == rep || t_rep == rep || idxs.contains(t) {
                     if let Some(l) = lo {
                         b_lo = Some(b_lo.map_or(*l, |x| x.max(*l)));
@@ -474,6 +482,7 @@ impl Solver {
             // Decide domain equalities early; weight by table payload so
             // high-value keys (e.g. R9 scores) are tried first.
             let scores = self
+                .ite
                 .table_index_key_score
                 .get(&rep)
                 .cloned()
@@ -502,8 +511,8 @@ impl Solver {
                     domain_priority_scored.push((rep_total, sc, lit.var()));
                 }
             }
-            self.table_index_domain_eqs.insert(rep, pairs.clone());
-            self.case_split_terms.insert(rep);
+            self.ite.table_index_domain_eqs.insert(rep, pairs.clone());
+            self.arith_enc.case_split_terms.insert(rep);
 
             for idx in idxs {
                 if idx != rep {
@@ -532,14 +541,14 @@ impl Solver {
 
     /// Case-split 0/1 table results so `(> r 0)` links to `(= r 1)`.
     pub(super) fn eager_binary_result_case_split(&mut self, manager: &mut TermManager) {
-        if self.binary_table_results.is_empty() {
+        if self.ite.binary_table_results.is_empty() {
             return;
         }
-        let results: Vec<TermId> = self.binary_table_results.iter().copied().collect();
+        let results: Vec<TermId> = self.ite.binary_table_results.iter().copied().collect();
         let zero = manager.mk_int(0);
         let one = manager.mk_int(1);
         for r in results {
-            if self.case_split_terms.contains(&r) {
+            if self.arith_enc.case_split_terms.contains(&r) {
                 continue;
             }
             let eq0 = manager.mk_eq(r, zero);
@@ -549,9 +558,10 @@ impl Solver {
             // Exactly one of r=0, r=1.
             self.sat.add_clause([lit0, lit1]);
             self.sat.add_clause([lit0.negate(), lit1.negate()]);
-            self.table_index_domain_eqs
+            self.ite
+                .table_index_domain_eqs
                 .insert(r, vec![(0, lit0), (1, lit1)]);
-            self.case_split_terms.insert(r);
+            self.arith_enc.case_split_terms.insert(r);
             // Don't put these on domain_priority – index vars first; result
             // eqs should unit-prop from table implications once index is set.
         }
@@ -564,7 +574,7 @@ impl Solver {
         manager: &mut TermManager,
         dbg: bool,
     ) {
-        if self.case_split_terms.contains(&idx) {
+        if self.arith_enc.case_split_terms.contains(&idx) {
             return;
         }
         let _ = dbg;
@@ -577,18 +587,18 @@ impl Solver {
             self.sat.add_clause([lit_idx.negate(), lit_rep]);
             idx_pairs.push((k, lit_idx));
         }
-        self.table_index_domain_eqs.insert(idx, idx_pairs);
-        self.case_split_terms.insert(idx);
+        self.ite.table_index_domain_eqs.insert(idx, idx_pairs);
+        self.arith_enc.case_split_terms.insert(idx);
     }
 
     /// Boolean-link comparison atoms on table indices/results to domain eqs.
     pub(super) fn link_table_index_comparisons(&mut self, manager: &mut TermManager) {
-        if self.table_index_domain_eqs.is_empty() {
+        if self.ite.table_index_domain_eqs.is_empty() {
             return;
         }
 
         let mut jobs: Vec<(Lit, TermId, i64, CompKind)> = Vec::new();
-        for (&var, constraint) in &self.var_to_constraint {
+        for (&var, constraint) in &self.atoms.var_to_constraint {
             let (a, b, kind) = match constraint {
                 Constraint::Lt(a, b) => (*a, *b, CompKind::Lt),
                 Constraint::Le(a, b) => (*a, *b, CompKind::Le),
@@ -597,11 +607,11 @@ impl Solver {
                 _ => continue,
             };
             let cmp_lit = Lit::pos(var);
-            if self.table_index_domain_eqs.contains_key(&a) {
+            if self.ite.table_index_domain_eqs.contains_key(&a) {
                 if let Some(c) = int_const_val(b, manager) {
                     jobs.push((cmp_lit, a, c, kind));
                 }
-            } else if self.table_index_domain_eqs.contains_key(&b) {
+            } else if self.ite.table_index_domain_eqs.contains_key(&b) {
                 if let Some(c) = int_const_val(a, manager) {
                     let flipped = match kind {
                         CompKind::Lt => CompKind::Gt,
@@ -615,7 +625,7 @@ impl Solver {
         }
 
         for (cmp_lit, idx, c, kind) in jobs {
-            let Some(pairs) = self.table_index_domain_eqs.get(&idx).cloned() else {
+            let Some(pairs) = self.ite.table_index_domain_eqs.get(&idx).cloned() else {
                 continue;
             };
             let true_set: FxHashSet<i64> = pairs

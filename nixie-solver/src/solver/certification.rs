@@ -34,7 +34,7 @@ impl Solver {
         if raw_result == SolverResult::Unknown && self.user_state.active() {
             return raw_result;
         }
-        self.certification_failure = None;
+        self.outcome.certification_failure = None;
         if self.config.certification_mode != CertificationMode::Certified {
             return raw_result;
         }
@@ -52,9 +52,9 @@ impl Solver {
                 {
                     self.user_state.cp_proof = None;
                 }
-                self.certification_failure = Some(reason);
-                self.model = None;
-                self.unsat_core = None;
+                self.outcome.certification_failure = Some(reason);
+                self.outcome.model = None;
+                self.outcome.unsat_core = None;
                 SolverResult::Unknown
             }
         }
@@ -63,6 +63,7 @@ impl Solver {
     /// Check a concrete witness against the original active assertion DAG.
     pub(super) fn certify_sat(&self, manager: &mut TermManager) -> Result<(), String> {
         let model = self
+            .outcome
             .model
             .as_ref()
             .ok_or_else(|| "candidate Sat verdict did not include a model".to_string())?;
@@ -414,18 +415,17 @@ impl Solver {
         // independent of the Gröbner machinery that produced them. The
         // literals must each be conjuncts of the active assertions
         // (entailment); refuting them refutes the goal.
-        if let Some((certificate, literals)) = &self.ff_certificate {
-            if literals
-                .iter()
-                .all(|l| assertion_spine_contains(manager, &self.certificate_assertions, *l))
-                && certificate.verify(manager, literals)
+        if let Some((certificate, literals)) = &self.ff.ff_certificate {
+            if literals.iter().all(|l| {
+                assertion_spine_contains(manager, &self.asserted.certificate_assertions, *l)
+            }) && certificate.verify(manager, literals)
             {
                 return Ok(());
             }
             return Err("finite-field UNSAT certificate failed verification".to_string());
         }
         let mut checker = BooleanLratChecker::new();
-        checker.assert_all(&self.certificate_assertions, manager)?;
+        checker.assert_all(&self.asserted.certificate_assertions, manager)?;
         // Independently verified EUF theory lemmas recorded during the
         // search (proof-carrying: nothing is trusted until each lemma
         // passes the congruence-closure check inside `assert_euf_lemmas`).
@@ -442,7 +442,7 @@ impl Solver {
                 );
             }
         }
-        checker.verify_unsat(&self.certificate_assertions, manager)
+        checker.verify_unsat(&self.asserted.certificate_assertions, manager)
     }
 
     #[cfg(not(feature = "std"))]

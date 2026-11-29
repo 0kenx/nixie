@@ -623,7 +623,7 @@ impl Context {
         // rather than a possibly-spurious `Sat` (never a silent wrong result).
         if result == SolverResult::Sat
             && self.solver.goal().array_atoms_need_theory(&self.terms)
-            && !self.solver.array_axioms_saturated
+            && !self.solver.arrays.array_axioms_saturated
             && !self.solver.model_already_certified()
         {
             if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
@@ -1004,7 +1004,7 @@ impl Context {
         // through the arg->proxy map first; if that yields a concrete value use
         // it, otherwise evaluate the original (a non-proxied term) (pr30:
         // purification_preserves_get_value_on_original_application).
-        let proxies = self.solver.numarg_proxies.clone();
+        let proxies = self.solver.quant.numarg_proxies.clone();
         let model = self.solver.model()?;
         if !proxies.is_empty() {
             let proxied = self.terms.substitute(term, &proxies);
@@ -1616,7 +1616,7 @@ impl Context {
         let mut result = self.check_with_assumptions_raw(assumptions);
         if result == SolverResult::Sat
             && self.solver.goal().array_atoms_need_theory(&self.terms)
-            && !self.solver.array_axioms_saturated
+            && !self.solver.arrays.array_axioms_saturated
             && !self.solver.model_already_certified()
         {
             result = SolverResult::Unknown;
@@ -2051,7 +2051,7 @@ impl Context {
                     // Same array soundness honesty gate as `check_sat`.
                     if result == SolverResult::Sat
                         && self.solver.goal().array_atoms_need_theory(&self.terms)
-                        && !self.solver.array_axioms_saturated
+                        && !self.solver.arrays.array_axioms_saturated
                         && !self.solver.model_already_certified()
                     {
                         result = SolverResult::Unknown;
@@ -2264,7 +2264,7 @@ impl Context {
                                 param_vars.push(self.terms.mk_var(pname, param_sort));
                             }
                             let spur = self.terms.intern_str(&name);
-                            self.solver.bag_fun_defs.insert(
+                            self.solver.sets.bag_fun_defs.insert(
                                 spur,
                                 nixie_theories::bag::BagFunDef {
                                     params: param_vars,

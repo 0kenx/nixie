@@ -86,10 +86,10 @@ impl crate::solver::Solver {
         if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
             tracing::debug!(
                 "[elim-uncnstr] dispatch entered: quant={} wide_mul={} bv_terms={} arith={}",
-                self.has_quantifiers,
-                self.has_bv_wide_mul,
-                self.bv_terms.len(),
-                self.arith_terms.len()
+                self.quant.has_quantifiers,
+                self.bv_route.has_bv_wide_mul,
+                self.bv_route.bv_terms.len(),
+                self.arith_enc.arith_terms.len()
             );
         }
         if !self.goal_is_pure_bv(manager) {
@@ -115,7 +115,7 @@ impl crate::solver::Solver {
             allow_elim && crate::env::get("NIXIE_BV_ELIM_UNCNSTR").as_deref() != Ok("0");
         let mut elim_uncnstr: Option<super::bv_elim_uncnstr::ElimUncnstrOutcome> = None;
         let mut preprocess_run: Option<super::bv_preprocess::PreprocessOutcome> = None;
-        if self.bv_dispatch_unified() && !self.has_bv_wide_mul {
+        if self.bv_dispatch_unified() && !self.bv_route.has_bv_wide_mul {
             let pre = self.bv_preprocess_assertions(manager);
             if elim_enabled {
                 let outcome =
@@ -227,7 +227,7 @@ impl crate::solver::Solver {
             && outcome
                 .assertions
                 .iter()
-                .all(|&a| term_in_blastable_fragment(&self.blastable_memo, a, manager))
+                .all(|&a| term_in_blastable_fragment(&self.bv_route.blastable_memo, a, manager))
         {
             // Definition replay order: the uncnstr defs (dependency
             // order, newest round first) then the solve-eqs definitions –
@@ -243,7 +243,7 @@ impl crate::solver::Solver {
         } else {
             let blastable = preprocessed
                 .iter()
-                .all(|&a| term_in_blastable_fragment(&self.blastable_memo, a, manager));
+                .all(|&a| term_in_blastable_fragment(&self.bv_route.blastable_memo, a, manager));
             if blastable {
                 WorkSet {
                     assertions: preprocessed,
@@ -253,8 +253,8 @@ impl crate::solver::Solver {
                 }
             } else {
                 WorkSet {
-                    assertions: self.assertions.clone(),
-                    origins: self.assertions.clone(),
+                    assertions: self.asserted.assertions.clone(),
+                    origins: self.asserted.assertions.clone(),
                     eliminations: Vec::new(),
                     complete_free_vars: false,
                 }
@@ -476,7 +476,7 @@ impl crate::solver::Solver {
             if work_set.complete_free_vars {
                 Self::bv_complete_free_vars(
                     &mut model,
-                    &self.assertions,
+                    &self.asserted.assertions,
                     &work_set.eliminations,
                     manager,
                 );
@@ -489,7 +489,7 @@ impl crate::solver::Solver {
             // definitions eliminated paid the eager attempt *and* the
             // general path's full re-solve.
             Self::bv_reconstruct_eliminations(&mut model, &work_set.eliminations, manager);
-            self.model = Some(model);
+            self.outcome.model = Some(model);
             // Certificate gate (see `model_certifies_assertions`): the
             // dispatch is the *sole* decider of this `Sat`, so an assertion
             // it cannot evaluate concretely must decline the verdict – the
@@ -503,7 +503,7 @@ impl crate::solver::Solver {
                 // under every assertion: do not trust it. Hand the goal
                 // to the general path rather than answer `Unknown`
                 // outright, because the fallback may still decide it.
-                self.model = None;
+                self.outcome.model = None;
                 return None;
             }
             Some(SolverResult::Sat)
@@ -514,7 +514,7 @@ impl crate::solver::Solver {
     /// goal is worth an eager blast (it has BV content and no other theory
     /// can own any atom).
     fn goal_is_pure_bv(&self, manager: &TermManager) -> bool {
-        if self.has_quantifiers {
+        if self.quant.has_quantifiers {
             return false;
         }
         // Stage-4 routing (`bv_dispatch_unified`): pure goals without wide
@@ -529,7 +529,7 @@ impl crate::solver::Solver {
         // which needs a mutable manager for the elimination trial.)
         // No BV content: nothing to blast eagerly; the plain Boolean path in
         // `check_core` handles it.
-        if self.bv_terms.is_empty() {
+        if self.bv_route.bv_terms.is_empty() {
             return false;
         }
         // Word-level arith routing (Z3-`qfbv`-vs-CDCL(T) port): the general
@@ -546,12 +546,14 @@ impl crate::solver::Solver {
         // of the BV operation nodes) goes to the general path; everything
         // else stays eager.  (Int/Real-sorted terms are rejected by the
         // fragment walk below regardless.)
-        if !self.arith_terms.is_empty() && assertions_ring_dominated(&self.assertions, manager) {
+        if !self.arith_enc.arith_terms.is_empty()
+            && assertions_ring_dominated(&self.asserted.assertions, manager)
+        {
             return false;
         }
-        if self.has_array_ops
-            || !self.array_select_terms.is_empty()
-            || !self.array_store_terms.is_empty()
+        if self.arrays.has_array_ops
+            || !self.arrays.array_select_terms.is_empty()
+            || !self.arrays.array_store_terms.is_empty()
         {
             return false;
         }
@@ -563,9 +565,9 @@ impl crate::solver::Solver {
         if self.proof.is_some() {
             return false;
         }
-        self.assertions
-            .iter()
-            .all(|&assertion| term_in_blastable_fragment(&self.blastable_memo, assertion, manager))
+        self.asserted.assertions.iter().all(|&assertion| {
+            term_in_blastable_fragment(&self.bv_route.blastable_memo, assertion, manager)
+        })
     }
 
     /// Build a concrete [`Model`] from the embedded solver's satisfying
@@ -734,7 +736,7 @@ pub(super) fn assertion_in_bv_fragment(
     term: TermId,
     manager: &TermManager,
 ) -> bool {
-    term_in_blastable_fragment(&solver.blastable_memo, term, manager)
+    term_in_blastable_fragment(&solver.bv_route.blastable_memo, term, manager)
 }
 
 fn term_in_blastable_fragment(
