@@ -106,7 +106,6 @@ rather than slipping through a catch-all.
    (exit `12`), verified like any other. Anything the proof cannot establish
    – a state space past the budget, a value that cannot be pinned, a
    disagreement, an undecided query – is `Unknown`, never a proof.
-
 ## 5. The encoding
 
 1. Sets, functions, sequences, tuples, records, the standard operators and
@@ -120,3 +119,15 @@ rather than slipping through a catch-all.
 3. Native `Seq T` values and the front end's own datatype representation
    of sequences are distinct representations with no implicit cast; an
    adapter between them is explicit ([`theories.md`](theories.md) §10).
+4. **Frames** (`frames`): a set-valued state variable's candidate
+   universe shall include every member of every value the variable may
+   take at any step. `Init`'s assignments and the transition's are read
+   together, to a fixpoint; a variable read through another's assignment
+   contributes that variable's universe; a variable assigned by
+   `v \in S` whose members are sets takes the members of `S`'s members,
+   and one assigned by `v \in SUBSET T` the members of `T`. An
+   assignment or a member the analysis cannot read leaves the variable
+   unframed – it declines as before, never with a partial universe. A
+   candidate is offered to a quantifier guarded by membership in the
+   variable's own term, so an over-approximate universe adds candidates
+   and never removes a behaviour.

@@ -78,3 +78,12 @@ diagnosis above.
   this time).
 * `NIXIE_TLA_DEBUG_DROPS=1` on the three modules: the two variant-keyed
   ones state their obligations; `dealer` names its element and sorts.
+
+## 2026-11-29: the third universe is stated
+
+`dealer`'s diagnosis above was wrong: the candidate was not a model value
+at the wrong sort but a *set of ingredients* offered for a set-of-ingredients'
+**member** universe – the frame analysis read `v \in S` through `S`'s
+members. The reading, the `Init` fixpoint it led to, and the corpus A/B:
+[`2026-11-29-tla-20-dealer-set-of-sets.md`](2026-11-29-tla-20-dealer-set-of-sets.md).
+

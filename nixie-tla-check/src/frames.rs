@@ -116,12 +116,9 @@ pub fn analyze(input: &Input<'_>) -> Frames {
             VarKind::Set
         }
     };
-    // The initial assignment's elements seed every universe – into the same
-    // map the element walk reads, so a transition's `v' = v \cup {..}`
-    // inherits them. An `Init` that never mentions a set variable leaves it
-    // at the empty universe, which the transition's assignments may grow;
-    // an `Init` that assigns it something the walk cannot read poisons it
-    // (below).
+    // An `Init` that never mentions a set variable leaves it at the empty
+    // universe, which the transition's assignments may grow; one that
+    // assigns it something the walk cannot read poisons it.
     // An assignment the walk cannot read poisons its variable, here and
     // at every later round: `S \in SUBSET (1..10)` says nothing about
     // which members `S` has, and no universe the transitions grow can be a
@@ -130,29 +127,31 @@ pub fn analyze(input: &Input<'_>) -> Frames {
     // `S' = (S \ {c}) \cup {c + c}` – `c` a skolem witness – grew it to
     // one term, and `S@0 \subseteq {c + c}` was falsified.)
     let mut unreadable: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut seeded = HashMap::new();
-    collect_assignments(
-        input.init,
-        false,
-        &state,
-        &kinds,
-        &mut seeded,
-        input.max_candidates,
-        &mut unreadable,
-    );
-    merge_into(&mut state, seeded, input.max_candidates);
-    poison(&mut state, &mut unreadable);
-    // Iterate the transition's assignments to a fixpoint. Termination: each
-    // round only adds candidates, and a universe past the budget poisons its
-    // variable for good.
+    // Iterate `Init`'s and the transition's assignments to a fixpoint –
+    // `Init` in every round, not once as a seed: its assignments read each
+    // other's variables too (`t = {4, 5} /\ s = t \cup {1}` gives `s` the
+    // members of `t`, which `t`'s own assignment names in the same formula),
+    // and a seed read against the empty state took `s` at `{1}` alone – the
+    // universe missing exactly the members a quantifier would skip.
+    // Termination: each round only adds candidates, and a universe past the
+    // budget poisons its variable for good.
     let rounds = input
         .set_vars
         .len()
         .saturating_mul(2)
         .saturating_add(input.fun_vars.len().saturating_mul(2))
-        .saturating_add(2);
+        .saturating_add(3);
     for _ in 0..rounds {
         let mut grown = HashMap::new();
+        collect_assignments(
+            input.init,
+            false,
+            &state,
+            &kinds,
+            &mut grown,
+            input.max_candidates,
+            &mut unreadable,
+        );
         collect_assignments(
             input.next,
             true,
@@ -327,16 +326,19 @@ fn collect_assignments(
             }
             Kera::In(member, set) => {
                 // The nondeterministic assignment shape `v' \in S` (in an
-                // action) or `v \in S` (in `Init`): the candidates are the
-                // domain's elements – for a function variable over
-                // `[S -> T]`, the keys are `S`'s elements (the `\in`
-                // `[S -> T]` encoding pins the domain to exactly `S`).
+                // action) or `v \in S` (in `Init`). A function variable
+                // over `[S -> T]` takes `S`'s elements for its keys (the
+                // `\in [S -> T]` encoding pins the domain to exactly `S`).
                 if let Some(v) = primed_or_plain_var(member, next_state) {
                     let rhs = match (kinds(&v), set.as_ref()) {
                         (VarKind::Fun, Kera::FunSet { set: inner, .. }) => inner,
                         _ => set,
                     };
-                    offer(&v, rhs, state, kinds, out, max_candidates, unreadable);
+                    if kinds(&v) == VarKind::Set {
+                        offer_in_set_of_sets(&v, rhs, state, out, max_candidates, unreadable);
+                    } else {
+                        offer(&v, rhs, state, kinds, out, max_candidates, unreadable);
+                    }
                 }
             }
             _ => {}
@@ -454,6 +456,145 @@ fn offer(
             if !cur.iter().any(|c| Rc::ptr_eq(c, &e)) {
                 cur.push(e);
             }
+        }
+    }
+}
+
+/// A set-valued variable's members under `v \in S`: `v`'s value is one
+/// member of `S`, and every member of `S` is itself a set, so the members
+/// `v` may have are the members of `S`'s members – not `S`'s members. The
+/// first reading gave `CigaretteSmokers.tla`'s `dealer` – `dealer \in
+/// Offers`, `Offers` a set of sets of ingredients – a universe of *sets of
+/// ingredients*, which is not a member list of `dealer` at any sort (the
+/// containment obligation could not be stated).
+///
+/// A member that is not a set term but is only *known to be a subset* of a
+/// base – `v \in SUBSET T` – is read through its base: a cover. The
+/// candidate budget bounds each list.
+#[derive(Debug, Default)]
+struct Members {
+    /// The members of `S`, each a set-valued term.
+    sets: Vec<KeraRef>,
+    /// Bases every member of `S` is a subset of.
+    covers: Vec<KeraRef>,
+}
+
+/// The members of `S` in `v \in S`, for a set-valued `v`: each is itself a
+/// set ([`Members`]), or `None` when the shape has no reading that is
+/// certain to include every member – the same one-directional contract as
+/// [`elements`], in one more nesting.
+fn members_of_sets(
+    t: &KeraRef,
+    state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    max_candidates: usize,
+) -> Option<Members> {
+    let mut out = Members::default();
+    let mut work: Vec<&KeraRef> = vec![t];
+    while let Some(cur) = work.pop() {
+        match cur.as_ref() {
+            Kera::SetEnum(xs) => out.sets.extend(xs.iter().map(Rc::clone)),
+            Kera::SetBin(op, a, b) => {
+                use nixie_tla::kera::SetOp;
+                match op {
+                    SetOp::Union => {
+                        work.push(a);
+                        work.push(b);
+                    }
+                    // `a \cap b \subseteq a` and `a \ b \subseteq a`: the
+                    // left side's members cover the result's.
+                    SetOp::Intersect | SetOp::Difference => work.push(a),
+                }
+            }
+            // A set-valued variable read: its own universe, which for a
+            // set-of-sets variable is a list of set terms.
+            Kera::Var(n) => match state.get(n.as_str()) {
+                Some(Ok(u)) => out.sets.extend(u.iter().map(Rc::clone)),
+                _ => return None,
+            },
+            // The keys of a function whose keys are sets.
+            Kera::Domain(f) => out.sets.extend(dom_keys(f, state, max_candidates)?),
+            Kera::Filter { set, .. } => work.push(set),
+            Kera::Ite(_, a, b) => {
+                work.push(a);
+                work.push(b);
+            }
+            // Every member of `SUBSET T` is a subset of `T`.
+            Kera::Powerset(base) => out.covers.push(Rc::clone(base)),
+            // The members of `UNION S` are the members of `S`'s members; a
+            // cover on `S`'s members says nothing certain about the shape of
+            // *their* members, so it is refused.
+            Kera::BigUnion(s) => {
+                let inner = members_of_sets(s, state, max_candidates)?;
+                if !inner.covers.is_empty() {
+                    return None;
+                }
+                if inner.sets.len() > max_candidates {
+                    return None;
+                }
+                for m in &inner.sets {
+                    out.sets.extend(elements(m, state, max_candidates)?);
+                }
+            }
+            // The image of a map: the mapped body per candidate of the
+            // domain, instantiated.
+            Kera::Map { var, set, expr } => {
+                let dom = elements(set, state, max_candidates)?;
+                if dom.len() > max_candidates {
+                    return None;
+                }
+                for d in dom {
+                    out.sets.push(subst_term(expr, var, &d));
+                }
+            }
+            // Integers are not sets; anything else has no reading here that
+            // is certain to include every member.
+            _ => return None,
+        }
+        if out.sets.len() > max_candidates || out.covers.len() > max_candidates {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// Add to set-valued variable `v`'s candidates the members its members may
+/// have under `v \in S` ([`members_of_sets`]): every member of each of
+/// `S`'s member sets, and every member of each cover. `None` from the
+/// reading poisons the variable, as [`offer`] does.
+fn offer_in_set_of_sets(
+    v: &str,
+    rhs: &KeraRef,
+    state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    out: &mut HashMap<String, Vec<KeraRef>>,
+    max_candidates: usize,
+    unreadable: &mut std::collections::HashSet<String>,
+) {
+    // Only framed state variables have universes.
+    if !state.contains_key(v) {
+        return;
+    }
+    let Some(members) = members_of_sets(rhs, state, max_candidates) else {
+        unreadable.insert(v.to_string());
+        return;
+    };
+    let mut elems = Vec::new();
+    for s in members.sets.iter().chain(members.covers.iter()) {
+        match elements(s, state, max_candidates) {
+            Some(es) => elems.extend(es),
+            None => {
+                unreadable.insert(v.to_string());
+                return;
+            }
+        }
+        if elems.len() > max_candidates {
+            unreadable.insert(v.to_string());
+            return;
+        }
+    }
+    let cur = out.entry(v.to_string()).or_default();
+    for e in elems {
+        if !cur.iter().any(|c| Rc::ptr_eq(c, &e)) {
+            cur.push(e);
         }
     }
 }

@@ -709,3 +709,227 @@ Inv == \A y \in s : y > 0
     });
     assert!(!frames.universe.contains_key("s"), "{:?}", frames.universe);
 }
+
+// ======== a set-valued variable under `v \in S`, `S` a set of sets ========
+
+/// `s \in {{1}, {2, 3}}` says `s` is one of the two sets, so the members it
+/// may have are `1`, `2` and `3` – never the two sets themselves. The
+/// first reading took `S`'s members for `s`'s, and a universe of sets at
+/// the element sort of integers could state no containment obligation
+/// (`CigaretteSmokers.tla`'s `dealer \in Offers`, `Offers` a set of sets
+/// of ingredients: one of the three universes the `--paranoid` probe
+/// could not state).
+#[test]
+fn a_set_chosen_from_a_set_of_sets_takes_its_members_members() {
+    let src = module(
+        "Init == s \\in {{1}, {2, 3}}\n         Next == \\/ s' \\in {{}, {2}}\n               \\/ s' = s",
+    );
+    let init = lower(&src, "Init");
+    let next = lower(&src, "Next");
+    let frames = frames::analyze(&Input {
+        fun_vars: Vec::new(),
+        init: &init,
+        next: &next,
+        set_vars: vec!["s".into()],
+        max_candidates: 64,
+    });
+    let u = frames.universe.get("s").expect("framed");
+    let ints: Vec<&str> = u
+        .iter()
+        .filter_map(|e| match e.as_ref() {
+            nixie_tla::Kera::Int(i) => Some(i.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ints, ["1", "2", "3"], "the members of the members: {u:?}");
+    assert_eq!(u.len(), 3, "{u:?}");
+}
+
+/// The same through the other shapes that read as sets: a union of set
+/// literals, a set-valued variable's universe and a filter's base.
+#[test]
+fn a_set_chosen_through_unions_variables_and_filters_takes_its_members_members() {
+    let src = module(
+        "Init2 == /\\ t = {{4}, {5}}\n               /\\ s \\in ({{1}} \\union t) \\union {x \\in {{2}, {3}} : x # {}}\n         Next == s' = s",
+    );
+    let init = lower(&src, "Init2");
+    let next = lower(&src, "Next");
+    let frames = frames::analyze(&Input {
+        fun_vars: Vec::new(),
+        init: &init,
+        next: &next,
+        set_vars: vec!["s".into(), "t".into()],
+        max_candidates: 64,
+    });
+    let u = frames.universe.get("s").expect("`s` is framed");
+    let mut ints: Vec<&str> = u
+        .iter()
+        .filter_map(|e| match e.as_ref() {
+            nixie_tla::Kera::Int(i) => Some(i.as_str()),
+            _ => None,
+        })
+        .collect();
+    ints.sort();
+    assert_eq!(ints, ["1", "2", "3", "4", "5"], "{u:?}");
+    assert_eq!(u.len(), 5, "{u:?}");
+}
+
+/// A member nobody can read as a set – here an unpinned `CONSTANT` among
+/// the choices – poisons the variable: the members `s` may take from it
+/// are unknown, so no universe is a superset of them.
+#[test]
+fn a_set_chosen_from_an_unreadable_member_is_unframed() {
+    let src = r#"
+---- MODULE U ----
+CONSTANT T
+VARIABLE s, t
+Init == s \in {{1}, T}
+Next == s' = s
+====
+"#;
+    let init = lower(src, "Init");
+    let next = lower(src, "Next");
+    let frames = frames::analyze(&Input {
+        fun_vars: Vec::new(),
+        init: &init,
+        next: &next,
+        set_vars: vec!["s".into()],
+        max_candidates: 64,
+    });
+    assert!(!frames.universe.contains_key("s"), "{:?}", frames.universe);
+}
+
+/// `v \in UNION S` is read one nesting further: the value is one of `S`'s
+/// members' members, each of which is a set here.
+#[test]
+fn a_set_chosen_from_a_union_of_sets_takes_its_members_members() {
+    let src = module("Init == s \\in UNION {{{1}, {2}}, {{3}}}\n         Next == s' = s");
+    let init = lower(&src, "Init");
+    let next = lower(&src, "Next");
+    let frames = frames::analyze(&Input {
+        fun_vars: Vec::new(),
+        init: &init,
+        next: &next,
+        set_vars: vec!["s".into()],
+        max_candidates: 64,
+    });
+    let u = frames.universe.get("s").expect("framed");
+    let mut ints: Vec<&str> = u
+        .iter()
+        .filter_map(|e| match e.as_ref() {
+            nixie_tla::Kera::Int(i) => Some(i.as_str()),
+            _ => None,
+        })
+        .collect();
+    ints.sort();
+    assert_eq!(ints, ["1", "2", "3"], "{u:?}");
+}
+
+/// Through the checker: a quantifier over a variable chosen from a set of
+/// sets instantiates over the members' members, so a violating one is
+/// found – where the set-shaped candidates stated a membership at no sort.
+#[test]
+fn a_violating_member_of_a_set_chosen_from_a_set_of_sets_is_found() {
+    let src = r#"
+---- MODULE De ----
+EXTENDS Naturals
+VARIABLE dealer
+Init == dealer \in {{1}, {-1}}
+Next == \/ dealer' \in {{}, {2}}
+        \/ dealer' = dealer
+Inv == \A x \in dealer : x > 0
+====
+"#;
+    assert_eq!(claim(src, "Inv"), Outcome::Violation { step: 0 });
+}
+
+/// And under `--paranoid` the containment obligation of such a variable is
+/// stated – at the element sort, as one native set of integers – and
+/// discharged, where it was refused as unstatable.
+#[test]
+fn the_paranoid_probe_states_and_discharges_a_set_chosen_from_a_set_of_sets() {
+    let src = r#"
+---- MODULE De ----
+EXTENDS Naturals
+VARIABLE dealer
+Init == dealer \in {{1, 2}, {3}}
+Next == \/ dealer' \in {{}, {2}}
+        \/ dealer' = dealer
+Inv == \A x \in dealer : x > 0
+====
+"#;
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("root");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    bmc.set_paranoid(true);
+    assert_eq!(
+        bmc.check(2, &mut tm).expect("checks"),
+        Outcome::NoViolationWithin(2)
+    );
+}
+
+/// `Init`'s assignments read each other's variables: `s = t \cup {1}`
+/// takes the members `t`'s own assignment in the same formula names. Seeded
+/// once against the empty state, `s` took `{1}` alone – the universe missing
+/// exactly the members a quantifier over `s@0` would skip, the direction
+/// `--paranoid` exists for. `Init` is now walked in every round of the
+/// fixpoint.
+#[test]
+fn init_assignments_read_each_others_variables() {
+    let src = module(
+        "Init == /\\ t = {4, 5}\n               /\\ s = t \\cup {1}\n         Next == /\\ s' = s\n               /\\ t' = t",
+    );
+    let init = lower(&src, "Init");
+    let next = lower(&src, "Next");
+    let frames = frames::analyze(&Input {
+        fun_vars: Vec::new(),
+        init: &init,
+        next: &next,
+        set_vars: vec!["s".into(), "t".into()],
+        max_candidates: 64,
+    });
+    let mut ints: Vec<&str> = frames
+        .universe
+        .get("s")
+        .expect("`s` is framed")
+        .iter()
+        .filter_map(|e| match e.as_ref() {
+            nixie_tla::Kera::Int(i) => Some(i.as_str()),
+            _ => None,
+        })
+        .collect();
+    ints.sort();
+    assert_eq!(ints, ["1", "4", "5"], "{:?}", frames.universe);
+}
+
+/// Through the checker, under `--paranoid`: the obligation `s@0 \subseteq
+/// U_s` is stated and discharged where the seeded universe had it
+/// falsified.
+#[test]
+fn the_paranoid_probe_discharges_an_init_that_reads_another_variable() {
+    let src = r#"
+---- MODULE Seed ----
+EXTENDS Naturals
+VARIABLE s, t
+Init == /\ t = {4, 5}
+        /\ s = t \cup {1}
+Next == /\ s' = s
+        /\ t' = t
+Inv == \A x \in s : x > 0
+====
+"#;
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("root");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    bmc.set_paranoid(true);
+    assert_eq!(
+        bmc.check(1, &mut tm).expect("checks"),
+        Outcome::NoViolationWithin(1)
+    );
+}

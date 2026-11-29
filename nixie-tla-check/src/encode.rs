@@ -383,6 +383,18 @@ impl Encoder {
         self.state.iter().map(String::as_str)
     }
 
+    /// The sort a declared name was given, when it has one.
+    #[must_use]
+    pub fn declared_sort(&self, name: &str) -> Option<nixie_core::SortId> {
+        self.sorts.get(name).copied()
+    }
+
+    /// Whether `name` is a `VARIABLE`: one SMT variable per step.
+    #[must_use]
+    pub fn is_state(&self, name: &str) -> bool {
+        self.state.contains(name)
+    }
+
     /// Every free name the caller gave a sort: the `VARIABLE`s and the
     /// `CONSTANT`s together.
     ///
@@ -932,8 +944,12 @@ impl Encoder {
                 if debug {
                     eprintln!(
                         "[frame] `{name}` at step {step}: the candidate {e:?} (read at step {at}) \
-                         encodes at sort {sort:?}, not the element sort {elem:?}; the \
-                         obligation cannot be stated"
+                         encodes at sort {} ({}), not the element sort {} ({elem:?}); the \
+                         obligation cannot be stated",
+                        sort.map(|s| crate::sorts::render_sort(s, tm))
+                            .unwrap_or_default(),
+                        sort.map(|_| "").unwrap_or("none"),
+                        crate::sorts::render_sort(elem, tm),
                     );
                 }
                 ok = false;
