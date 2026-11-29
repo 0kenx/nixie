@@ -169,6 +169,20 @@ contract, certified mode's gate and optimization over SMT formulas.
    in SMT-LIB syntax; a `RoundingMode` prints by its canonical name; a
    value of a sort the printer cannot render prints as an error, never as
    a placeholder.
+7. **The pipeline is named once.** A model passes through five stages, each
+   owned by one module: the **candidate** (`model_builder`: the values the
+   theories provide), **completion** (`mbqi::model_completion`: the
+   unassigned constants), **evaluation** (`model_eval`: a term under a
+   candidate), **certification** (`certification`,
+   `array_completion_certify`, `mbqi::model_certify`,
+   `mbqi::model_checker`, with the theory plug-ins of
+   `nixie_theories::checking`: the proof that the candidate satisfies every
+   active assertion) and **publication** (`context::model_fmt`). A stage's
+   name belongs to one module: a second builder or completion under that
+   name is deleted, not kept, and the certification layers are the
+   strategies of one checker under one contract – published only when every
+   active assertion is decided true (ADR
+   [0027](../ADRs/0027-the-model-pipeline-is-named-once.md)).
 
 ## 7. Quantifiers
 

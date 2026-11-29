@@ -152,7 +152,6 @@ pub use nixie_theories::arithmetic::{S6_SCAN_TRACE, S6ScanKind};
 
 // Phase 2 enhancements
 pub mod conflict;
-pub mod model;
 
 // MBQI module (Model-Based Quantifier Instantiation)
 pub mod mbqi;
