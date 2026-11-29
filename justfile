@@ -68,6 +68,7 @@ lint:
     just env-gate
     just doc-gate
     just manifest-gate
+    just unsafe-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -159,6 +160,7 @@ verify:
     just env-gate
     just doc-gate
     just manifest-gate
+    just unsafe-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -239,6 +241,19 @@ env-gate:
 # root manifest gives the evidence for is enforced where it matters, on every
 # crate. A version or an edition written by hand in a member is the same
 # drift one bump later.
+# The `unsafe` policy is "deny at the root, opt out with a reason" (ADR
+# 0024): a library crate carries `#![deny(unsafe_code)]` or
+# `#![forbid(unsafe_code)]`, and a file that needs an `unsafe` block opts
+# out with `#[allow(unsafe_code, reason = "…")]` and a safety comment on
+# each block. The audit is `scripts/unsafe_optouts.py`: it fails on an
+# opt-out that carries no reason and on an opt-out in a file outside the
+# audited list it keeps, so the list only changes by a commit that changes
+# it there (spec/system/engineering.md §3.6).
+unsafe-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/unsafe_optouts.py
+
 manifest-gate:
     #!/usr/bin/env bash
     set -uo pipefail

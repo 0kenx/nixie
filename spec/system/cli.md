@@ -116,10 +116,24 @@ Rules for every mode:
    stops the search and answers `unknown`.
 3. The server is a library consumer like any other: the verdict contract
    holds, and nothing it prints reaches the response stream.
+4. **A panic in a request is that request's error, not the server's
+   end.** Every route is served through a panic boundary that answers a
+   panicking handler with status 500 and `{"error": "internal: …"}`
+   carrying the panic's message, logs it at `error`, and serves the next
+   request; the language server's boundary answers a JSON-RPC internal
+   error and keeps the connection. Each boundary is tested with a request
+   that panics under `cfg(test)`. The boundary runs in the `server`
+   profile, which unwinds; a `release` build aborts on the panic instead,
+   which is the shipped solver's policy (ADR
+   [0024](../ADRs/0024-panic-policy-and-unsafe-policy.md)).
 
 ## 6. Builds
 
 `cargo build -p nixie-cli` builds the solve-only binary;
 `cargo build -p nixie-cli --features all-fronts` builds every front door;
 `cargo install --path nixie-cli` installs the default. `just build` and
-`just verify` select `--all-features`.
+`just verify` select `--all-features`. The servers are built and shipped
+with `cargo build --profile server -p nixie-cli --features server` (and
+`--features lsp` for the language server): the `server` profile is
+`release` with `panic = "unwind"`, without which §5.4's boundary never
+runs ([`engineering.md`](engineering.md) §1.4).

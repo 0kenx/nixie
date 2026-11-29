@@ -48,6 +48,9 @@ sysinfo = { workspace = true }
 pprof = { version = "0.15", features = ["flamegraph"], optional = true }
 rayon = { workspace = true }
 dirs = { workspace = true }
+# `futures_util::FutureExt::catch_unwind` is the request boundary of the
+# two servers (ADR 0024): a panic in one request is answered, not fatal.
+futures-util = { workspace = true, optional = true }
 tower-lsp = { workspace = true, optional = true }
 # `tokio` is a plain dependency (ADR 0013: the main is async whatever the
 # features), but with the two features the solve-only binary's own code
@@ -80,9 +83,9 @@ default = []
 pprof-signal = ["dep:pprof"]
 # `nixie --lsp`: the language-server front end.
 # `io-std`: `tokio::io::{stdin, stdout}` are the transport of the language server.
-lsp = ["dep:tower-lsp", "tokio/io-std"]
+lsp = ["dep:tower-lsp", "tokio/io-std", "dep:tower", "dep:futures-util"]
 # `nixie --server --port N`: the REST/WebSocket API.
-server = ["dep:axum", "dep:tower", "dep:tower-http"]
+server = ["dep:axum", "dep:tower", "dep:tower-http", "dep:futures-util"]
 # `nixie dashboard render`: the SMT-COMP performance report.
 bench = ["dep:nixie-smtcomp"]
 # `nixie --dashboard --dashboard-port N`: the live dashboard (an HTTP server).

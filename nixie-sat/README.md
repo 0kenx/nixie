@@ -39,8 +39,9 @@ commands go through them.
 ## Build
 
 `cargo build -p nixie-sat`; without the `std` feature the crate builds as
-`no_std` + `alloc`. The crate `#![deny(unsafe_code)]`, with the clause
-arena as the documented exception.
+`no_std` + `alloc`. The crate `#![deny(unsafe_code)]`; six audited files
+opt out with a reason each (`scripts/unsafe_optouts.py`, `just unsafe-gate`),
+the clause arena and the kernels that index it.
 
 ## License
 

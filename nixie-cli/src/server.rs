@@ -22,16 +22,21 @@
 //! `session_id` themselves.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::{
     Json, Router,
+    extract::Request,
     extract::State,
     http::StatusCode,
+    middleware::{Next, from_fn},
     response::IntoResponse,
+    response::Response,
     routing::{get, post},
 };
+use futures_util::FutureExt;
 use nixie_solver::Context;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -250,15 +255,62 @@ pub fn create_router() -> Router {
         .allow_methods(Any)
         .allow_headers(Any);
 
-    Router::new()
+    let router = Router::new()
         .route("/solve", post(handle_solve))
         .route("/check-sat", post(handle_check_sat))
         .route("/health", get(handle_health))
         .route("/version", get(handle_version))
         .route("/model", post(handle_model))
-        .route("/optimize", post(handle_optimize))
+        .route("/optimize", post(handle_optimize));
+    // The boundary is the innermost layer: every route is served through
+    // it, CORS included.
+    #[cfg(test)]
+    let router = router.route("/test-panic", post(handle_test_panic));
+    router
+        .layer(from_fn(panic_boundary))
         .layer(cors)
         .with_state(state)
+}
+
+/// The request boundary (ADR 0024): a panic inside one request's handling
+/// is answered as an error for that request and logged, and the server
+/// serves the next one. It runs in a build that unwinds (`--profile
+/// server`); under `release`'s `panic = "abort"` a panic ends the process
+/// before this runs, which is the shipped solver's policy.
+async fn panic_boundary(request: Request, next: Next) -> Response {
+    match AssertUnwindSafe(next.run(request)).catch_unwind().await {
+        Ok(response) => response,
+        Err(payload) => {
+            let message = panic_message(payload.as_ref());
+            tracing::error!(target: "nixie::server", "a request panicked: {message}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("internal: {message}") })),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// The text of a panic payload, for the error response and the log line.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "a panic without a message".to_string()
+    }
+}
+
+/// The boundary's test request: it panics on purpose.
+#[cfg(test)]
+#[expect(
+    clippy::panic,
+    reason = "the panic boundary's test request panics on purpose"
+)]
+async fn handle_test_panic() -> Response {
+    panic!("the test request's deliberate panic");
 }
 
 /// Run the REST API server

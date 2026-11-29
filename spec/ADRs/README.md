@@ -36,6 +36,7 @@ commit hashes, no counts of what a change deleted or added.
 | [0021](0021-default-members-and-inheritance.md) | A default member is the library stack and its two front doors; every member inherits the workspace's `rust-version` (amends 0009) | 2026-11-29 |
 | [0022](0022-dependencies-have-references.md) | A dependency has a reference, and a feature selects something (extends 0015) | 2026-11-29 |
 | [0023](0023-dead-modules-are-deleted.md) | A module no product reaches is deleted, with its tests; the specification lists no surface the binding does not export (amends 0006, 0014) | 2026-11-29 |
+| [0024](0024-panic-policy-and-unsafe-policy.md) | The shipped solver aborts on a panic; the servers unwind behind a request boundary; the `unsafe` policy is the tree's (amends 0013) | 2026-11-29 |
 
 ## Writing a record
 

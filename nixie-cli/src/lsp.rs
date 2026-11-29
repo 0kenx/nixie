@@ -1,9 +1,16 @@
 //! LSP Server implementation for Nixie SMT Solver
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use tokio::sync::RwLock;
-use tower_lsp::jsonrpc::Result;
+
+use futures_util::FutureExt;
+use tower::Service;
+use tower_lsp::jsonrpc::{Error, Request, Response, Result};
 use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer, LspService, Server};
 
@@ -500,6 +507,12 @@ impl LanguageServer for NixieBackend {
 
         let documents = self.document_map.read().await;
         if let Some(text) = documents.get(&uri) {
+            // The boundary's test request (ADR 0024): a document carrying
+            // the sentinel makes this handler panic, under `cfg(test)` only.
+            #[cfg(test)]
+            if text.contains(PANIC_TEST_SENTINEL) {
+                test_panic();
+            }
             // Extract word at position
             let lines: Vec<&str> = text.lines().collect();
             if let Some(line) = lines.get(position.line as usize) {
@@ -587,7 +600,72 @@ pub async fn run_lsp_server() -> anyhow::Result<()> {
     let stdout = tokio::io::stdout();
 
     let (service, socket) = LspService::new(NixieBackend::new);
-    Server::new(stdin, stdout, socket).serve(service).await;
+    Server::new(stdin, stdout, socket)
+        .serve(PanicBoundary(service))
+        .await;
 
     Ok(())
 }
+
+/// The text that makes `hover` panic under `cfg(test)`: the boundary's test.
+#[cfg(test)]
+const PANIC_TEST_SENTINEL: &str = "nixie-panic-boundary-test";
+
+/// The boundary's test request panics on purpose.
+#[cfg(test)]
+#[expect(
+    clippy::panic,
+    reason = "the boundary's test request panics on purpose"
+)]
+fn test_panic() -> ! {
+    panic!("the test request's deliberate panic");
+}
+
+/// The request boundary of the language server (ADR 0024): the service is
+/// wrapped so that a panic in one request's handling is answered as a
+/// JSON-RPC internal error and the connection stays up. It runs in a build
+/// that unwinds (`--profile server`); under `release`'s `panic = "abort"`
+/// a panic ends the process before this runs.
+struct PanicBoundary<S>(S);
+
+impl<S> Service<Request> for PanicBoundary<S>
+where
+    S: Service<Request, Response = Option<Response>> + Send + 'static,
+    S::Future: Send,
+    S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    type Response = Option<Response>;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+    type Future =
+        Pin<Box<dyn Future<Output = std::result::Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<std::result::Result<(), Self::Error>> {
+        self.0.poll_ready(cx).map_err(Into::into)
+    }
+
+    fn call(&mut self, request: Request) -> Self::Future {
+        // The response echoes the request's id; a notification has none and
+        // is answered by nothing, panicked or not.
+        let id = request.id().cloned();
+        let future = self.0.call(request);
+        Box::pin(async move {
+            match AssertUnwindSafe(future).catch_unwind().await {
+                Ok(result) => result.map_err(Into::into),
+                Err(payload) => {
+                    let message = if let Some(message) = payload.downcast_ref::<&str>() {
+                        (*message).to_string()
+                    } else if let Some(message) = payload.downcast_ref::<String>() {
+                        message.clone()
+                    } else {
+                        "a panic without a message".to_string()
+                    };
+                    tracing::error!(target: "nixie::lsp", "a request panicked: {message}");
+                    Ok(id.map(|id| Response::from_error(id, Error::internal_error())))
+                }
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

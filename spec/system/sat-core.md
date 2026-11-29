@@ -31,9 +31,10 @@ carry.
    thread sets it, the current `solve*` returns `Unknown` and the instance
    stays usable. Clearing the flag between solves is the caller's duty.
 6. **Streams and `unsafe`.** The crate writes to no stream (diagnostics are
-   `tracing` events), `#![deny(unsafe_code)]` at its root, and the clause
-   arena (`memory`) is the one module that allows it, with its invariants
-   documented at the module.
+   `tracing` events) and carries `#![deny(unsafe_code)]` at its root; the
+   clause arena (`memory`) and the cursor, trail and session kernels that
+   index it are the audited opt-outs, each block stating its invariant
+   ([`engineering.md`](engineering.md) §3.6).
 
 ## 2. Configuration
 

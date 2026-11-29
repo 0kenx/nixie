@@ -201,6 +201,15 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+# The servers' release profile (ADR 0024): `release` with unwinding. `nixie
+# --server` and `nixie --lsp` answer a panicking request with an error and
+# keep serving, which needs `panic = "unwind"`; the solve-only and
+# competition binaries keep `release`'s abort. Built with
+# `cargo build --profile server -p nixie-cli --features server` (or `lsp`).
+[profile.server]
+inherits = "release"
+panic = "unwind"
+
 [profile.bench]
 inherits = "release"
 debug = true

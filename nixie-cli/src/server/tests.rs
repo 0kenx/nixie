@@ -152,3 +152,36 @@ async fn test_model_is_isolated_per_session() {
     let parsed: ModelResponse = body_json(response).await;
     assert!(parsed.available);
 }
+
+#[tokio::test]
+async fn test_a_panicking_request_is_answered_and_the_server_serves_the_next_one() {
+    // The boundary (ADR 0024): a handler that panics is one failed request,
+    // not a dead server. `create_router` carries the test route only under
+    // `cfg(test)`.
+    let app = create_router();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/test-panic")
+        .body(Body::empty())
+        .expect("build request");
+    let response = app
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("the boundary answers");
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let parsed: serde_json::Value = body_json(response).await;
+    let error = parsed["error"].as_str().expect("an error text");
+    assert!(
+        error.starts_with("internal: ") && error.contains("deliberate panic"),
+        "the panic's message is carried: {error}"
+    );
+    // The same router serves the next request.
+    let request = Request::builder()
+        .method("GET")
+        .uri("/health")
+        .body(Body::empty())
+        .expect("build request");
+    let response = app.oneshot(request).await.expect("request ok");
+    assert_eq!(response.status(), StatusCode::OK);
+}

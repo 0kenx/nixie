@@ -22,9 +22,13 @@ documented. Each rule names the decision behind it.
    feature selection; `just t <pkg>` is the single-crate exception for a
    quick run.
 4. **Profiles**: `release` is `lto`, one codegen unit, `panic = "abort"`,
-   stripped; `perf` keeps symbols; `dev` keeps line tables only, with
-   debug info left in the object files; third-party crates carry no debug
-   info in debug builds.
+   stripped; `server` is `release` with `panic = "unwind"`, the profile the
+   two servers are built and shipped with, because their request boundary
+   turns a panic into an error response only when the panic unwinds (ADR
+   [0024](../ADRs/0024-panic-policy-and-unsafe-policy.md),
+   [`cli.md`](cli.md) §5); `perf` keeps symbols; `dev` keeps line tables
+   only, with debug info left in the object files; third-party crates
+   carry no debug info in debug builds.
 5. **Toolchain**: the MSRV is stated in `Cargo.toml` with the evidence for
    the floor (the language features the tree uses) and is lowered only when
    those uses are removed. Every member inherits it, with `version` and
@@ -91,13 +95,19 @@ documented. Each rule names the decision behind it.
    a ratchet, not a target – the report is what a reader uses.
 5. **Documentation**: a public item of a crate with `#![warn(missing_docs)]`
    carries a doc comment; a module allowed to lack them says why.
-6. **Unsafe**: a library crate denies or forbids `unsafe_code` at its root.
-   The named exceptions are the SAT core's clause arena (`memory.rs`),
-   whose invariants its module documents, the proof recorder's arena
-   pointer, and the CLI's AVX2 DIMACS fast path (`FlatCnf`), which is why
-   that path is not in `nixie-sat` (ADR
-   [0013](../ADRs/0013-cli-features.md)). A new `unsafe` block carries a
-   safety comment and is a decision.
+6. **Unsafe**: a library crate denies or forbids `unsafe_code` at its
+   root, and a file that needs an `unsafe` block opts out with
+   `#[allow(unsafe_code, reason = "…")]` and a safety comment on every
+   block. The opt-outs are an audited list, kept in
+   `scripts/unsafe_optouts.py` and checked by `just unsafe-gate`: an
+   opt-out without a reason, or in a file outside the list, fails. The
+   list is the SAT core's clause arena and the cursor, trail and session
+   kernels that index it; the CLI's AVX2 DIMACS fast path (`FlatCnf`) is
+   `unsafe` outside any library crate, which is why that path is not in
+   `nixie-sat` (ADR [0013](../ADRs/0013-cli-features.md)). A new `unsafe`
+   block joins the list in the same commit. No page and no README says
+   "guaranteed": the policy is what the tree has (ADR
+   [0024](../ADRs/0024-panic-policy-and-unsafe-policy.md)).
 
 ## 4. Dependencies
 
