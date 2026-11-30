@@ -1371,15 +1371,52 @@ impl Solver {
         }
     }
 
+    /// Whether both sides of an equality are linear arithmetic terms
+    /// (`extract_linear_terms` classifies; an application, a read or a
+    /// variable is an atom).  The two strict clauses of an asserted equality
+    /// are emitted for these only; see [`Self::ensure_numeric_equality_splits`].
+    fn linear_sides(&self, a: TermId, b: TermId, manager: &TermManager) -> bool {
+        let mut of = false;
+        [a, b].iter().all(|&t| {
+            self.extract_linear_terms(
+                t,
+                Rational64::one(),
+                &mut smallvec::SmallVec::new(),
+                &mut num_rational::BigRational::zero(),
+                manager,
+                &mut of,
+            )
+            .is_some()
+        })
+    }
+
     pub(crate) fn ensure_numeric_equality_splits(&mut self, manager: &mut TermManager) {
         let int_sort = manager.sorts.int_sort;
         let real_sort = manager.sorts.real_sort;
         // Collect the assertion spine first (avoids holding &self.asserted.assertions
         // across the &mut self clause emission below).
         let assertions: Vec<TermId> = self.asserted.assertions.clone();
+        // The equalities the goal asserts on its own – an assertion that is
+        // the equality, nothing above it – take the two strict clauses (see
+        // `add_arith_trichotomy_clause`): the unit facts a front end writes
+        // for a frame condition, a function point or an array read pinned to
+        // its index.  An equality elsewhere in a formula keeps the
+        // trichotomy alone.
+        let lone_equalities: FxHashSet<TermId> = assertions
+            .iter()
+            .copied()
+            .filter(|&a| {
+                manager
+                    .get(a)
+                    .is_some_and(|t| matches!(t.kind, TermKind::Eq(..)))
+            })
+            .collect();
         for &assertion in &assertions {
             for st in collect_subterms(assertion, manager) {
                 let Some(t) = manager.get(st) else { continue };
+                // A negation needs the trichotomy alone: the equality is
+                // false there and the strict atoms are the search's to decide.
+                let strict = lone_equalities.contains(&st);
                 let (a, b) = match &t.kind {
                     TermKind::Not(inner) => {
                         let Some(it) = manager.get(*inner) else {
@@ -1417,7 +1454,8 @@ impl Solver {
                     self.scopes
                         .trail
                         .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
-                    self.add_arith_trichotomy_clause(a, b, manager);
+                    let strict = strict && self.linear_sides(a, b, manager);
+                    self.add_arith_trichotomy_clause(a, b, manager, strict);
                 }
             }
         }
@@ -1843,6 +1881,7 @@ impl Solver {
         lhs: TermId,
         rhs: TermId,
         manager: &mut TermManager,
+        strict: bool,
     ) {
         let is_numeric = manager
             .get(lhs)
@@ -1865,6 +1904,36 @@ impl Solver {
         let lt_lit = self.encode(lt_term, manager);
         let gt_lit = self.encode(gt_term, manager);
         self.sat.add_clause([eq_lit, lt_lit, gt_lit]);
+        // The other two tautologies of a total order: an equality excludes
+        // both strict comparisons.  With the trichotomy clause alone, an
+        // equality the assertions fix leaves `a < b` and `a > b` as free
+        // atoms the SAT core decides and the arithmetic solver refutes one
+        // conflict at a time – 320 unit facts `(= x_i i)` cost 154,399
+        // decisions against 0 for the same facts written `<=`/`>=` (issue
+        // #71); a function point `(= (f 3) 4)` and an array read pinned to
+        // its index are the shapes a front end writes most.  Both clauses are
+        // valid for every totally ordered sort, so a true equality fixes the
+        // two strict atoms by unit propagation, at whatever level it is fixed.
+        //
+        // Emitted for an equality the goal asserts on its own, between
+        // linear terms, only (`ensure_numeric_equality_splits` decides; the
+        // pairwise enumerations of `distinct`, the care graph, the
+        // instantiation-time disequality splits and every equality nested in
+        // a larger formula pass `false`).  For a pair the solver minted
+        // itself the clauses are equally valid and were measured to move the
+        // search onto trajectories that cost more: `distinct` over 250 LIA
+        // variables 1.3 G → 2.0 G (the chain arrangement reached with 718
+        // decisions instead of 4 147, each on a tableau the early equalities
+        // had filled in) and a 320-constructor enumeration with a shared
+        // variable 18.7 G → 39.7 G through the three `dtsize` pairs.  Over
+        // the equalities nested in the assertions too they measured both
+        // ways: three `unknown` goals became `sat`, against a relation join
+        // and a QF_ANIA goal going `sat` → `unknown` and seven corpus cells
+        // at 1.25–1.46×; the record is in the study of the pass.
+        if strict {
+            self.sat.add_clause([eq_lit.negate(), lt_lit.negate()]);
+            self.sat.add_clause([eq_lit.negate(), gt_lit.negate()]);
+        }
 
         // A clique of asserted disequalities between otherwise-free integer
         // variables (the `*_ai_*` SMT-LIB array families) leaves CDCL with one
@@ -1937,7 +2006,7 @@ impl Solver {
                     if let Some(inner_t) = manager.get(inner_id).cloned()
                         && let TermKind::Eq(lhs, rhs) = &inner_t.kind
                     {
-                        self.add_arith_trichotomy_clause(*lhs, *rhs, manager);
+                        self.add_arith_trichotomy_clause(*lhs, *rhs, manager, false);
                     }
                     // Also descend into the inner term.
                     stack.push(inner_id);
@@ -1973,6 +2042,7 @@ impl Solver {
                                     args_clone[i],
                                     args_clone[j],
                                     manager,
+                                    false,
                                 );
                             }
                         }

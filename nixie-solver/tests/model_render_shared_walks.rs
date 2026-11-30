@@ -284,8 +284,17 @@ fn a_false_definition_and_a_chain_over_model_values_complete_from_the_map() {
     let rows = bool_rows(&output[1]);
     assert_eq!(rows["c"], "false", "{}", output[1]);
     assert_eq!(rows["d"], "false", "{}", output[1]);
-    // `y` is unconstrained, so `(= y 3)` does not evaluate: `e` is defaulted.
-    assert_eq!(rows["e"], "false", "{}", output[1]);
+    // `y` is unconstrained, so the search is free to fix `(= y 3)` either
+    // way; whichever model it picks, `e` reads as its definition says under
+    // that model's `y` (the strict clauses of a fixed equality moved the
+    // search from `y ≠ 3` to `y = 3`: both models are valid).
+    let y: i64 = output[1]
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("(define-fun y () Int "))
+        .and_then(|rest| rest.trim_end_matches(')').parse().ok())
+        .unwrap_or_else(|| panic!("no row for y: {}", output[1]));
+    let expected_e = if y == 3 { "true" } else { "false" };
+    assert_eq!(rows["e"], expected_e, "{}", output[1]);
     let entries = get_value_entries(&output[2]);
     let answer = |key: &str| {
         entries
@@ -297,7 +306,7 @@ fn a_false_definition_and_a_chain_over_model_values_complete_from_the_map() {
     assert_eq!(entries.len(), 5);
     assert_eq!(answer("c"), "false");
     assert_eq!(answer("d"), "false");
-    assert_eq!(answer("e"), "false");
+    assert_eq!(answer("e"), expected_e);
     assert_eq!(answer("x"), "3");
     // `y` is unconstrained: the query answers it with some numeral.
     assert!(answer("y").parse::<i64>().is_ok(), "{}", output[2]);

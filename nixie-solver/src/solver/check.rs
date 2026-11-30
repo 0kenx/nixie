@@ -490,7 +490,7 @@ impl Solver {
             self.scopes
                 .trail
                 .push(crate::solver::trail::TrailOp::ColocatedSplitPairAdded { pair });
-            self.add_arith_trichotomy_clause(pair.0, pair.1, manager);
+            self.add_arith_trichotomy_clause(pair.0, pair.1, manager, false);
             // Orient the fresh clause's strict literals along the pair's
             // canonical order, so the chain of proposals is born acyclic.
             // `add_arith_trichotomy_clause`'s own orientation hint is gated

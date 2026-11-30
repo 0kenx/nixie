@@ -211,7 +211,7 @@ impl Solver {
         self.scopes
             .trail
             .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
-        self.add_arith_trichotomy_clause(lhs, rhs, manager);
+        self.add_arith_trichotomy_clause(lhs, rhs, manager, false);
         true
     }
 
@@ -630,7 +630,7 @@ impl Solver {
     ) {
         for i in 0..args.len() {
             for j in (i + 1)..args.len() {
-                self.add_arith_trichotomy_clause(args[i], args[j], manager);
+                self.add_arith_trichotomy_clause(args[i], args[j], manager, false);
             }
         }
     }

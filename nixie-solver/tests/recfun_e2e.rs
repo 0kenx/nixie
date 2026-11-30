@@ -125,11 +125,14 @@ fn symbolic_argument_requires_withdrawn_function_refinement() {
          (check-sat)(get-value (k))"
     );
     let out = run(&script);
-    // The old k = 3 witness is valid (independently replayed with Z3).
-    // With the additional function-collision retries withdrawn, the current
-    // candidate search exhausts its existing bound. Record this real coverage
-    // loss; it is not evidence that the old answer or witness was wrong.
-    assert_eq!(out[0], "unknown");
+    // The k = 3 witness is valid (independently replayed with Z3).  With the
+    // function-collision retries withdrawn, the candidate search exhausts its
+    // bound here (a recorded coverage loss); the release-profile binary now
+    // answers `sat` with `k = 3` once the numerals of the instances are
+    // pinned into the combination, but this debug-profile run reaches the
+    // refinement's wall-clock budget first, so the pin stays on `unknown` –
+    // not evidence that the witness is wrong.
+    assert_eq!(out[0], "unknown", "{out:?}");
     assert!(
         out[1].starts_with("(error "),
         "no unverified value: {out:?}"

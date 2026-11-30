@@ -51,6 +51,12 @@ fn mixed_model_rows_and_the_batch_that_reads_them() {
     assert_eq!(out.len(), 3, "sat, the model, the values: {out:?}");
     assert_eq!(out[0].trim(), "sat");
     let model = &out[1];
+    // `u` and `w` are free uninterpreted constants, so the search may identify
+    // them (`b1` true, one class) or keep them apart (`b1` false, two
+    // classes): both models are valid, and the rows must agree with `b1`.
+    let same = model.contains("(define-fun b1 () Bool true)");
+    let b1 = if same { "true" } else { "false" };
+    let w_class = if same { "@uc_U_0" } else { "@uc_U_1" };
     for row in [
         "(define-fun i1 () Int 0)",
         "(define-fun i2 () Int 7)",
@@ -61,7 +67,10 @@ fn mixed_model_rows_and_the_batch_that_reads_them() {
         "(define-fun w () U @uc_U_1)",
         "(define-fun a () (Array Int Int) (store ((as const (Array Int Int)) 0) 1 5))",
     ] {
-        assert!(model.contains(row), "no row {row} in:\n{model}");
+        let row = row
+            .replace("b1 () Bool false", &format!("b1 () Bool {b1}"))
+            .replace("w () U @uc_U_1", &format!("w () U {w_class}"));
+        assert!(model.contains(row.as_str()), "no row {row} in:\n{model}");
     }
     assert_eq!(
         model.matches("(define-fun ").count(),
@@ -82,7 +91,11 @@ fn mixed_model_rows_and_the_batch_that_reads_them() {
         "((select a 2) 0)",
         "((+ i1 1) 1)",
     ] {
-        assert!(values.contains(answer), "no answer {answer} in:\n{values}");
+        let answer = answer.replace("(b1 false)", &format!("(b1 {b1})"));
+        assert!(
+            values.contains(answer.as_str()),
+            "no answer {answer} in:\n{values}"
+        );
     }
 }
 
