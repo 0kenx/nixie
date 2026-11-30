@@ -36,9 +36,7 @@ fn check(script: &str) -> String {
 /// instances fed the downstream pigeonhole / integer-domain heuristics a bogus
 /// "bounded variable" shape.
 #[test]
-// Correctness-only baseline: withhold the unverified model. The former
-// Sat contract and exact input are retained in bench/migration034/candidates.
-fn uflia_injective_bounded_box_without_completion() {
+fn uflia_injective_bounded_box_is_sat() {
     let r = check(
         r#"
         (set-logic UFLIA)
@@ -53,8 +51,8 @@ fn uflia_injective_bounded_box_without_completion() {
     "#,
     );
     assert_eq!(
-        r, "unknown",
-        "bounded-box injectivity requires separately gated model completion"
+        r, "sat",
+        "an injective f on [0, 10] with f(1) = 10, f(2) = 20, f(3) = 30 exists"
     );
 }
 

@@ -370,6 +370,75 @@ impl Solver {
         }
     }
 
+    /// Pin every closed numeric constant that a function application takes as
+    /// an argument in a term that reached the encoder *after* the assert-time
+    /// purification walk: a quantifier instance, an e-matching lemma, a
+    /// finite-range expansion.
+    ///
+    /// [`Self::purify_numeric_uf_args`] pins (or purifies) such constants when
+    /// an *assertion* is encoded; `(f 4)` minted by MBQI and `(f 0)`, `(f 1)`
+    /// of an expanded `forall i ∈ [0, 2]` arrive after that walk and carry
+    /// their numerals unpinned and un-purified: the numeral never becomes an
+    /// arithmetic interface term, `nelson_oppen_combine`'s model-equal probe
+    /// never pairs it with an equal-valued shared `y` even when arithmetic
+    /// entails `y = 4`, the congruence `f(y) = f(4)` never fires, and the
+    /// candidate model assigns the two applications apart – the
+    /// function-consistency gate then answers `unknown` for a satisfiable
+    /// goal (`(> (f y) (f 3))` with `y = x + 2`, `x = 2`: `unknown` before,
+    /// `sat` after).  An expanded application is also recorded as an
+    /// *unpinned* certificate obligation, and the certificate declines a
+    /// defaulted free value (`(f 0) = 0` beside `(f 3) = 7`: `unknown`).
+    /// The pin is the same tautological row (`c = c`) the assert-time walk
+    /// asserts; see [`super::Solver::interface_const_pins`].  Closed forms
+    /// only: a variable-bearing argument has no value to pin and is skipped.
+    ///
+    /// Never an asserted term as a whole: the purifier leaves a numeral in
+    /// argument position deliberately where it is also a product coefficient
+    /// elsewhere, and pinning those made every equal-valued UF argument pair
+    /// with them in the combination's probe, at two simplex feasibility
+    /// checks a pair (QF_UFLIA/wisa `xs_8_13`: 13.6 G → 52.3 G instructions,
+    /// measured).  The expansion call site passes the assertion's own
+    /// subterms as `except` for that reason.
+    pub(super) fn pin_instance_constants(&mut self, term: TermId, manager: &TermManager) {
+        self.pin_constants_except(term, &FxHashSet::default(), manager);
+    }
+
+    /// [`Self::pin_instance_constants`] over the applications of `term` that
+    /// are not in `except`.
+    pub(super) fn pin_constants_except(
+        &mut self,
+        term: TermId,
+        except: &FxHashSet<TermId>,
+        manager: &TermManager,
+    ) {
+        let int_sort = manager.sorts.int_sort;
+        let real_sort = manager.sorts.real_sort;
+        let mut stack = vec![term];
+        let mut visited = FxHashSet::default();
+        while let Some(t) = stack.pop() {
+            if !visited.insert(t) {
+                continue;
+            }
+            let Some(node) = manager.get(t) else { continue };
+            match &node.kind {
+                TermKind::Forall { .. } | TermKind::Exists { .. } => continue,
+                TermKind::Apply { args, .. } if !except.contains(&t) => {
+                    for &arg in args {
+                        let Some(a) = manager.get(arg) else { continue };
+                        if (a.sort == int_sort || a.sort == real_sort)
+                            && !matches!(a.kind, TermKind::Var(_))
+                            && !self.arith_enc.interface_const_pins.contains_key(&arg)
+                        {
+                            self.pin_interface_const(arg, manager);
+                        }
+                        stack.push(arg);
+                    }
+                }
+                _ => stack.extend(nixie_core::ast::get_children(&node.kind)),
+            }
+        }
+    }
+
     /// Include ground encodings and instances that the stored binder hides.
     pub(super) fn datatype_scan(&self, manager: &TermManager) -> Option<DtScan> {
         if !manager.sorts.has_datatypes() {

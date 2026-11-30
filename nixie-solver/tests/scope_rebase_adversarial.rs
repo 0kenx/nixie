@@ -312,8 +312,8 @@ fn interposed_check_must_not_lose_a_kept_instantiation() {
     "#;
     assert_eq!(
         verdicts(script),
-        vec!["unknown", "unsat"],
-        "the universal forces f(1) = 0, contradicting f(1) = 9"
+        vec!["sat", "unsat"],
+        "k = 2 is a model; then the universal forces f(1) = 0, contradicting f(1) = 9"
     );
 }
 

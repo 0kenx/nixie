@@ -858,6 +858,12 @@ impl Solver {
         let entailed = core::mem::take(&mut self.arith_enc.entailed_int_consts);
         let expanded = finite_expand::expand_finite_quantifiers(term, manager, budget, &entailed);
         self.arith_enc.entailed_int_consts = entailed;
+        if let Some(expanded) = expanded {
+            // The applications the expansion minted are the assert-time
+            // walk's blind spot; see `pin_instance_constants`.
+            let asserted: FxHashSet<TermId> = collect_subterms(term, manager).into_iter().collect();
+            self.pin_constants_except(expanded, &asserted, manager);
+        }
         expanded
     }
 

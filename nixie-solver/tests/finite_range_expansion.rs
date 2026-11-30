@@ -219,11 +219,11 @@ fn negated_bounded_exists_unsat() {
 }
 
 /// The same negated existential stays satisfiable when the witness sits outside
-/// the interval.
+/// the interval.  The `sat` was withheld as an "incomplete function model"
+/// while the function-collision retries were out; the instances' numerals are
+/// pinned into the combination now, and the candidate is a function.
 #[test]
-// Correctness-only baseline: withhold the unverified model. The former
-// Sat contract and exact input are retained in bench/migration034/candidates.
-fn negated_bounded_exists_outside_range_without_completion() {
+fn negated_bounded_exists_outside_range_is_sat() {
     let r = check(
         r#"
         (set-logic UFLIA)
@@ -233,7 +233,7 @@ fn negated_bounded_exists_outside_range_without_completion() {
         (check-sat)
     "#,
     );
-    assert_eq!(r, "unknown");
+    assert_eq!(r, "sat", "f(3) = 7 with f(0..2) != 7 is a model");
 }
 
 // ========  ========

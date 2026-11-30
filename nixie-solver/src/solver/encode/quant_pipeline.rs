@@ -120,6 +120,7 @@ impl Solver {
                 .push(TrailOp::GroundInstancePrepared { term, conditional });
         }
         self.register_ground_instance_root(prepared, manager);
+        self.pin_instance_constants(prepared, manager);
         prepared
     }
 
