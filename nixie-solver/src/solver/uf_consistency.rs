@@ -282,24 +282,7 @@ impl Solver {
         let mut points: FxHashMap<Point, ValueKey> = FxHashMap::default();
         apps.sort_unstable();
         apps.dedup();
-        // The variables the goal's quantifiers bind.  An application that
-        // takes one for an argument is the instantiation engine's pattern
-        // (`(f z)` of `forall z. f z >= 0`), not a point of the ground
-        // problem: no model gives `z` a value, and no instance of the
-        // quantifier is this term.  Read as a point it has no key, and the
-        // check declined the whole candidate as unverified once the pattern
-        // term was in the congruence closure (issue #71's investigation: a
-        // model repaired after model-based instantiation).
-        let bound_variables: Option<FxHashSet<(Spur, SortId)>> = (self.mbqi.num_quantifiers() > 0)
-            .then(|| {
-                let mut bound = FxHashSet::default();
-                for index in 0..self.mbqi.num_quantifiers() {
-                    if let Some(quantifier) = self.mbqi.quantifier_at(index) {
-                        bound.extend(quantifier.bound_vars.iter().copied());
-                    }
-                }
-                bound
-            });
+        let bound_variables = self.quantifier_bound_variables();
         for term in apps {
             spend(&mut values.work)?;
             let node = manager.get(term)?;
@@ -361,6 +344,7 @@ impl Solver {
         type Point = (Spur, SortId, Vec<ValueKey>);
         let mut points: FxHashMap<Point, (TermId, ValueKey, Vec<TermId>)> = FxHashMap::default();
         let mut lemmas = Vec::new();
+        let bound_variables = self.quantifier_bound_variables();
         for term in apps {
             if values.work == 0 || lemmas.len() >= MAX_LEMMAS {
                 break;
@@ -389,6 +373,18 @@ impl Solver {
                 continue;
             }
             if args.is_empty() {
+                continue;
+            }
+            // A pattern term (`(g x)` under `forall x. … g x …`) is no point
+            // of the ground problem: the candidate carries whatever value the
+            // nested check last read at the bound variable, and pairing that
+            // with the numeral a ground application takes reported a
+            // collision no instance of the quantifier is (the UFLRA control
+            // of issue #71's investigation: `unknown` for a `sat` goal).
+            if bound_variables
+                .as_ref()
+                .is_some_and(|bound| takes_a_bound_variable(&args, bound, manager))
+            {
                 continue;
             }
             let keys: Option<Vec<_>> = args
@@ -437,6 +433,26 @@ impl Solver {
 }
 
 impl Solver {
+    /// The variables the goal's quantifiers bind, when it has any.  An
+    /// application that takes one for an argument is the instantiation
+    /// engine's pattern (`(f z)` of `forall z. f z >= 0`), not a point of
+    /// the ground problem: no model gives `z` a value, and no instance of
+    /// the quantifier is this term.  Read as a point it has no key, and
+    /// the checks declined the whole candidate as unverified once the
+    /// pattern term was in the congruence closure (issue #71's
+    /// investigation: a model repaired after model-based instantiation).
+    fn quantifier_bound_variables(&self) -> Option<FxHashSet<(Spur, SortId)>> {
+        (self.mbqi.num_quantifiers() > 0).then(|| {
+            let mut bound = FxHashSet::default();
+            for index in 0..self.mbqi.num_quantifiers() {
+                if let Some(quantifier) = self.mbqi.quantifier_at(index) {
+                    bound.extend(quantifier.bound_vars.iter().copied());
+                }
+            }
+            bound
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn assert_functional_consistency(
         &mut self,

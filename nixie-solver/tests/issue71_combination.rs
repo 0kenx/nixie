@@ -1,13 +1,18 @@
-//! Regression tests for theory-combination gaps found while preparing the
-//! strict clauses of issue #71 (the shorter search they take reaches these
-//! candidates more often; each reproduces on its own):
-
+//! Regression tests for the theory-combination gaps the strict clauses of
+//! issue #71 exposed.  The clauses let unit propagation fix the strict atoms
+//! of an equality, so the search reaches a candidate with fewer decisions –
+//! and three things that the longer search had been papering over showed:
+//!
 //! * a function application minted by a quantifier instantiation takes its
 //!   numeral arguments unpinned, so the combination never paired `(y, 4)`
 //!   and the congruence `f(y) = f(4)` never fired (a non-functional
 //!   candidate, `unknown` for a `sat` goal);
 //! * the pattern term of a quantifier (`(g x)` under `forall x. …`) was read
 //!   as a point of the ground problem by the function-consistency check;
+//! * the set-model synthesis re-minted a witness whose default value already
+//!   agreed with every element it collided with, and the members spelled
+//!   through its selectors read as fresh elements that exceeded a
+//!   cardinality target.
 //!
 //! Each test drives the whole solver as an SMT-LIB2 client would.
 
@@ -75,3 +80,26 @@ fn a_quantifier_pattern_term_is_no_collision_point() {
     assert_eq!(output, vec!["sat"]);
 }
 
+/// A join whose middle the cardinality of its operand fixes: `(1, 3) ∈
+/// r ⋈ s` with `|s| = 1` and `(5, 3) ∈ s` forces the witness `5`, so the
+/// model is `r ∋ (1, 2), (1, 5)` and `s = {(5, 3)}`.  The synthesis used to
+/// re-mint the extensionality witness of `r ≠ s` to a fresh tuple whose
+/// second component turned the selector-spelled member `(5, sel₂ k) ∈ s`
+/// into a second element of `s`, and declined the whole sort (`unknown`).
+#[test]
+fn a_join_over_a_singleton_operand_keeps_its_witness() {
+    let output = run(r#"
+        (set-logic ALL)
+        (declare-const r (Relation Int Int))
+        (declare-const s (Relation Int Int))
+        (assert (set.member (tuple 1 2) r))
+        (assert (set.member (tuple 5 3) s))
+        (assert (= (set.card s) 1))
+        (assert (set.member (tuple 1 3) (rel.join r s)))
+        (check-sat)
+        (get-value ((set.member (tuple 1 5) r) (set.card s)))
+    "#);
+    assert_eq!(output[0], "sat", "a satisfiable relation-join goal must not be refused");
+    let values = output[1].replace(' ', "");
+    assert!(values.contains("true") && values.contains("1"), "the join's middle is 5 and s is a singleton: {values}");
+}
