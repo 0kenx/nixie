@@ -34,10 +34,14 @@ impl Solver {
         if raw_result == SolverResult::Unknown && self.user_state.active() {
             return raw_result;
         }
-        self.outcome.certification_failure = None;
         if self.config.certification_mode != CertificationMode::Certified {
+            // The reason a gate of `check` recorded stands: clearing it here
+            // reported every such `unknown` as `incomplete`.
             return raw_result;
         }
+        // Certified mode decides the verdict again from scratch, so a reason
+        // recorded on the way is not its verdict's.
+        self.outcome.certification_failure = None;
 
         let checked = match raw_result {
             SolverResult::Sat => self.certify_sat(manager),

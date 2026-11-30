@@ -190,6 +190,21 @@ impl Values {
     }
 }
 
+/// Whether some argument of `args` is a variable of `bound` (the variables
+/// the goal's quantifiers bind): the application is then an instantiation
+/// pattern, not a point of the ground problem.
+fn takes_a_bound_variable(
+    args: &[TermId],
+    bound: &FxHashSet<(Spur, SortId)>,
+    manager: &TermManager,
+) -> bool {
+    args.iter().any(|&arg| {
+        manager.get(arg).is_some_and(
+            |node| matches!(node.kind, TermKind::Var(name) if bound.contains(&(name, node.sort))),
+        )
+    })
+}
+
 fn contains_value_sort(sort: SortId, manager: &TermManager, work: &mut usize) -> bool {
     let mut stack = vec![sort];
     let mut seen = FxHashSet::default();
@@ -267,6 +282,24 @@ impl Solver {
         let mut points: FxHashMap<Point, ValueKey> = FxHashMap::default();
         apps.sort_unstable();
         apps.dedup();
+        // The variables the goal's quantifiers bind.  An application that
+        // takes one for an argument is the instantiation engine's pattern
+        // (`(f z)` of `forall z. f z >= 0`), not a point of the ground
+        // problem: no model gives `z` a value, and no instance of the
+        // quantifier is this term.  Read as a point it has no key, and the
+        // check declined the whole candidate as unverified once the pattern
+        // term was in the congruence closure (issue #71's investigation: a
+        // model repaired after model-based instantiation).
+        let bound_variables: Option<FxHashSet<(Spur, SortId)>> = (self.mbqi.num_quantifiers() > 0)
+            .then(|| {
+                let mut bound = FxHashSet::default();
+                for index in 0..self.mbqi.num_quantifiers() {
+                    if let Some(quantifier) = self.mbqi.quantifier_at(index) {
+                        bound.extend(quantifier.bound_vars.iter().copied());
+                    }
+                }
+                bound
+            });
         for term in apps {
             spend(&mut values.work)?;
             let node = manager.get(term)?;
@@ -274,6 +307,12 @@ impl Solver {
             let TermKind::Apply { func, args } = node.kind.clone() else {
                 return None;
             };
+            if bound_variables
+                .as_ref()
+                .is_some_and(|bound| takes_a_bound_variable(&args, bound, manager))
+            {
+                continue;
+            }
             if !functions.contains(&func) {
                 continue;
             }

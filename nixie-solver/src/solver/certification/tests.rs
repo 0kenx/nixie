@@ -185,3 +185,26 @@ fn boolean_certificate_encoder_matches_truth_tables() {
         }
     }
 }
+
+/// A reason a gate of `check` recorded stands outside certified mode:
+/// `certify_result` used to clear `certification_failure` before it looked at
+/// the mode, so the default configuration reported every such `unknown` as
+/// `(:reason-unknown incomplete)`.
+#[test]
+fn a_recorded_reason_stands_outside_certified_mode() {
+    let mut manager = TermManager::new();
+    let mut solver = Solver::new();
+    assert_ne!(
+        solver.config.certification_mode,
+        CertificationMode::Certified
+    );
+    solver.outcome.certification_failure = Some("unverified function interpretation".into());
+    assert_eq!(
+        solver.certify_result(SolverResult::Unknown, &mut manager),
+        SolverResult::Unknown
+    );
+    assert_eq!(
+        solver.certification_failure(),
+        Some("unverified function interpretation")
+    );
+}

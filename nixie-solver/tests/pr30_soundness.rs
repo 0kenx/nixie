@@ -665,3 +665,49 @@ fn test_bv_exhaustive_domain_certifies_both_directions() {
     "#);
     assert_eq!(sat_case, vec!["sat"], "every BV2 value is <= 3; z3: sat");
 }
+
+// ========  ========
+// The function-collision gate and its repair (issue #71's investigation).
+// ========  ========
+
+/// A candidate that is not a function is never published: two applications
+/// the model gives equal arguments must have equal results.  Where the
+/// arithmetic entailed the equality of the arguments directly, the
+/// combination merges them during the search and the contradiction is found
+/// without a repair.
+#[test]
+fn function_collision_through_a_chain_entailed_argument_is_refuted() {
+    let output = run(r#"
+        (set-logic UFLIA)
+        (declare-fun f (Int) Int)
+        (declare-const a Int)
+        (declare-const b Int)
+        (assert (= a 4))
+        (assert (= b (+ a 0)))
+        (assert (= (f b) 1))
+        (assert (= (f 4) 2))
+        (check-sat)
+        (get-info :reason-unknown)
+    "#);
+    assert_eq!(
+        output,
+        vec!["unsat", "(:reason-unknown \"not applicable\")"]
+    );
+}
+
+/// The satisfiable side: `a` moves away from the colliding point, and the
+/// model that is printed is a function at every point it names.
+#[test]
+fn function_collision_moves_the_argument_and_keeps_the_model_a_function() {
+    let output = run(r#"
+        (set-logic UFLIA)
+        (declare-fun f (Int) Int)
+        (declare-const a Int)
+        (assert (= (f a) 1))
+        (assert (= (f 0) 2))
+        (check-sat)
+        (get-value (a))
+    "#);
+    assert_eq!(output[0], "sat");
+    assert_eq!(output[1], "((a 3))", "{}", output[1]);
+}
