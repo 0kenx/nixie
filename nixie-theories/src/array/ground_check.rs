@@ -4,8 +4,8 @@
 //! submodules, because both walk *input-shaped* term structure and both are
 //! written as explicit heap frame stacks rather than as native recursion:
 //!
-//! * [`eval_bv`] – bit-vector expressions, for the cross-theory select check.
-//! * [`eval_int`] – integer expressions modulo read-over-write, for the
+//! * `eval_bv` – bit-vector expressions, for the cross-theory select check.
+//! * `eval_int` – integer expressions modulo read-over-write, for the
 //!   ordering check.
 
 use crate::prelude::*;
@@ -1725,7 +1725,7 @@ impl Goal<'_> {
     /// Array soundness honesty gate (SAT side).
     ///
     /// Returns `true` when the assertion set contains a positive equality between
-    /// two store terms that the [`store_extensionality_conflict`] check did not
+    /// two store terms that the `store_extensionality_conflict` check did not
     /// refute. Such an equality is *not* decided by the syntactic array checks or
     /// the EUF congruence core (which can satisfy `store_a = store_b` by merging
     /// the two terms into one class without enforcing that their bases agree at
@@ -1734,7 +1734,7 @@ impl Goal<'_> {
     /// `Unknown` when this returns `true` – never reporting `Sat` while an
     /// unchecked array atom remains.
     ///
-    /// [`store_extensionality_conflict`]: Solver::store_extensionality_conflict
+    /// `Self::store_extensionality_conflict`
     pub fn array_atoms_need_theory(&self, manager: &TermManager) -> bool {
         for &(x, y) in &self.collect_positive_array_term_equalities(manager) {
             if !self.store_extensionality_conflict(x, y, manager) {

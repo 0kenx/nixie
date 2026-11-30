@@ -1,8 +1,8 @@
 //! Concrete floating-point model construction and verification.
 //!
-//! The FP conflict checks in [`super::check_fp`] recognise a fixed catalogue of
-//! *unsatisfiable* patterns; everything else falls through to the honesty gate
-//! ([`Solver::fp_atoms_need_theory`]) and is reported `Unknown`, because the
+//! The FP conflict checks in the theory's ground check (`ground_check`)
+//! recognise a fixed catalogue of *unsatisfiable* patterns; everything else falls through to the honesty gate
+//! (`Solver::fp_atoms_need_theory`) and is reported `Unknown`, because the
 //! CDCL(T) core has no complete FP theory wired in.
 //!
 //! This module closes that gap on the *satisfiable* side without ever
@@ -32,7 +32,7 @@
 //! `catch_unwind`-proof process abort – and a shared sub-DAG of the
 //! hash-consed term graph was re-expanded once per path (`2^n` work for an
 //! `n`-level doubling DAG).  Each evaluator is now an explicit-worklist walk
-//! ([`Task`]) over a per-call `TermId`-keyed memo table.  A depth cap was
+//! (`Task`) over a per-call `TermId`-keyed memo table.  A depth cap was
 //! never an option: these functions return `Option` where `None` means "give
 //! up on `Sat`", so a cap would be survivable – but the explicit stack makes
 //! the walk total on every input, which is strictly better than refusing
@@ -41,7 +41,7 @@
 //! Memoizing on bare `TermId` is exact here because every evaluation is
 //! context-free: no binder is ever entered (quantified formulas fall out of
 //! the concrete fragment as `None` leaves), `values` is never mutated during
-//! a single evaluation (only [`FpModelFinder::try_define`] writes it, after
+//! a single evaluation (only `FpModelFinder::try_define` writes it, after
 //! the evaluator returned), and the engine's rounding mode cannot leak
 //! between sub-evaluations – every rounding-sensitive operation
 //! (`add`/`sub`/`mul`/`div`/`sqrt`/`fma`/`convert_format`) sets its mode from
