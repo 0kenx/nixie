@@ -6,6 +6,8 @@
 //!   numeral arguments unpinned, so the combination never paired `(y, 4)`
 //!   and the congruence `f(y) = f(4)` never fired (a non-functional
 //!   candidate, `unknown` for a `sat` goal);
+//! * the pattern term of a quantifier (`(g x)` under `forall x. …`) was read
+//!   as a point of the ground problem by the function-consistency check;
 //!
 //! Each test drives the whole solver as an SMT-LIB2 client would.
 
@@ -44,5 +46,32 @@ fn an_instance_constant_argument_is_pinned_into_the_combination() {
         values.contains("((f4)1)") && values.contains("((fy)1)") && values.contains("(y4)"),
         "f must be a function at the point the instance created: {values}"
     );
+}
+
+/// The pattern term `(g x)` of a quantifier is no point of the ground
+/// problem: the candidate carries the value the nested check last read at
+/// the bound variable, and pairing it with `(g 0.0)` reported a collision
+/// no instance of the quantifier is (`unknown` for a `sat` goal).
+#[test]
+fn a_quantifier_pattern_term_is_no_collision_point() {
+    let output = run(r#"
+        (set-logic UFLRA)
+        (declare-fun f (Real) Real)
+        (declare-fun g (Real) Real)
+        (assert (forall ((x Real))
+          (=> (>= x 0.0) (>= (f x) 0.0))))
+        (assert (forall ((x Real))
+          (=> (and (>= x 0.0) (<= x 10.0))
+              (<= (f x) (g x)))))
+        (assert (forall ((x Real))
+          (=> (and (>= x 0.0) (<= x 10.0))
+              (= (g x) (+ (* 2.0 x) 1.0)))))
+        (assert (= (f 0.0) 0.5))
+        (assert (= (f 5.0) 8.0))
+        (assert (= (g 0.0) 1.0))
+        (assert (= (g 5.0) 11.0))
+        (check-sat)
+    "#);
+    assert_eq!(output, vec!["sat"]);
 }
 

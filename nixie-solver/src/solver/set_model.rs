@@ -791,10 +791,31 @@ impl Solver {
             // witness. Two witnesses of the two directions of one
             // disequality defaulted equal is exactly the collision that
             // used to decline the whole sort.
-            if elem_values.get(&e).is_some_and(Option::is_some)
-                && !(is_our_set_skolem(e, manager) && self.skolem_pinned_to(e, manager).is_none())
-            {
-                continue;
+            if let Some(Some(current)) = elem_values.get(&e).copied() {
+                let unpinned_skolem =
+                    is_our_set_skolem(e, manager) && self.skolem_pinned_to(e, manager).is_none();
+                // The default is overridden only when it collides with an
+                // element whose committed memberships differ (the repair's
+                // own criterion): a witness whose value already agrees with
+                // everyone it collides with is left alone.  Re-minting it
+                // regardless resolved the selector terms spelled inside its
+                // committed members to fresh components – `(5, sel₂ k) ∈ s`
+                // read `(5, 1)` beside `(5, 3)`, exceeded `|s| = 1` and
+                // declined the whole sort (the relation-join cell, found
+                // through the #71 clauses).
+                if !unpinned_skolem
+                    || !self.value_disagrees(
+                        e,
+                        current,
+                        elements,
+                        sets,
+                        &elem_values,
+                        model,
+                        manager,
+                    )
+                {
+                    continue;
+                }
             }
             // The overridden default stops being anyone's value; free it
             // so the mint takes the natural smallest witness instead of
@@ -1081,7 +1102,6 @@ impl Solver {
                 // dissenters (it excluded) re-mint.
                 group.sort_by_key(|&e| !self.element_value_is_pinned(e, manager));
                 let anchor = group[0];
-
                 let reference = membership
                     .get(&anchor)
                     .cloned()
@@ -2392,6 +2412,47 @@ impl Solver {
             }
         }
         None
+    }
+
+    /// Whether some *other* element currently carries the same value as
+    /// `e` with a committed membership that differs on a set both have
+    /// decided – the value-collision repair's criterion, asked before a
+    /// default is overridden.
+    fn value_disagrees(
+        &self,
+        e: TermId,
+        value: TermId,
+        elements: &[TermId],
+        sets: &[TermId],
+        elem_values: &FxHashMap<TermId, Option<TermId>>,
+        model: &Model,
+        manager: &mut TermManager,
+    ) -> bool {
+        let reference = self.membership_vector(e, sets, model, manager);
+        elements
+            .iter()
+            .filter(|&o| *o != e && elem_values.get(o) == Some(&Some(value)))
+            .map(|o| self.membership_vector(*o, sets, model, manager))
+            .any(|other| {
+                reference
+                    .iter()
+                    .zip(other.iter())
+                    .any(|(a, b)| matches!((a, b), (Some(x), Some(y)) if x != y))
+            })
+    }
+
+    /// An element's committed membership in every set of its sort, in
+    /// `sets` order (`None` where the encoder gave the atom no variable).
+    fn membership_vector(
+        &self,
+        t: TermId,
+        sets: &[TermId],
+        model: &Model,
+        manager: &mut TermManager,
+    ) -> Vec<Option<bool>> {
+        sets.iter()
+            .map(|&set| self.committed_bool_model(manager.mk_set_member(t, set), model, manager))
+            .collect()
     }
 
     /// The partner of a committed-true equality, when it actually pins
