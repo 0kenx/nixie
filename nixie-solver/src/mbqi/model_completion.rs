@@ -137,6 +137,30 @@ pub struct CompletedModel {
     pub generation: u32,
 }
 
+/// The names of every tracked quantifier's bound variables.
+fn quantifier_bound_names(quantifiers: &[QuantifiedFormula]) -> FxHashSet<Spur> {
+    quantifiers
+        .iter()
+        .flat_map(|q| q.bound_vars.iter().map(|(n, _)| *n))
+        .collect()
+}
+
+/// Whether `term` has a free variable named like one of `names`: the encoder
+/// internalizes a quantified body with its binders as constants, and such a
+/// `Var` is an *artifact* of the encoding – never an element of a universe
+/// and never a point of a function (the universe filter, the entry harvest
+/// and the entry filter are this one rule).
+fn mentions_bound_name(term: TermId, names: &FxHashSet<Spur>, manager: &TermManager) -> bool {
+    nixie_core::ast::traversal::collect_free_vars_including_patterns(term, manager)
+        .iter()
+        .any(|&v| {
+            manager.get(v).is_some_and(|n| match n.kind {
+                TermKind::Var(name) => names.contains(&name),
+                _ => false,
+            })
+        })
+}
+
 impl CompletedModel {
     /// Create a new empty completed model
     pub fn new() -> Self {
@@ -376,21 +400,8 @@ impl CompletedModel {
         quantifiers: &[QuantifiedFormula],
         manager: &TermManager,
     ) {
-        self.bound_var_names = quantifiers
-            .iter()
-            .flat_map(|q| q.bound_vars.iter().map(|(n, _)| *n))
-            .collect();
+        self.bound_var_names = quantifier_bound_names(quantifiers);
         let names = self.bound_var_names.clone();
-        let is_artifact = |element: TermId| {
-            nixie_core::ast::traversal::collect_free_vars_including_patterns(element, manager)
-                .iter()
-                .any(|&v| {
-                    manager.get(v).is_some_and(|n| match n.kind {
-                        TermKind::Var(name) => names.contains(&name),
-                        _ => false,
-                    })
-                })
-        };
         let sorts: Vec<SortId> = self.universes.keys().copied().collect();
         for sort in sorts {
             let Some(universe) = self.universes.get(&sort) else {
@@ -399,7 +410,7 @@ impl CompletedModel {
             let ground: Vec<TermId> = universe
                 .iter()
                 .copied()
-                .filter(|&element| !is_artifact(element))
+                .filter(|&element| !mentions_bound_name(element, &names, manager))
                 .collect();
             self.ground_universes.insert(sort, ground);
         }
@@ -407,28 +418,23 @@ impl CompletedModel {
 
     /// Drop every entry whose arguments mention a tracked bound-variable
     /// name: such an entry is an encoding artifact (the encoder
-    /// internalizes quantified bodies with their binders as constants,
-    /// and the ground model's assignment rows for those applications are
+    /// internalizes quantified bodies with their binders as constants, and
+    /// the ground model's assignment rows for those applications would be
     /// harvested as *wildcard* entries – `[x, y] -> v` matches every
-    /// application and poisons the completion: it survived the falsifier
+    /// application and poisons the completion: one survived the falsifier
     /// substitution in the 2026-09-14 false-`sat` and fabricated chain
-    /// conditions).  Call after `freeze_ground_universes` sets the names.
+    /// conditions).  The harvest contributes none since
+    /// `ModelCompleter::extract_function_interpretations` began leaving the
+    /// trigger terms out; this stays as the filter on whatever else does.
+    /// Call after `freeze_ground_universes` sets the names.
     pub fn drop_artifact_entries(&mut self, manager: &TermManager) {
         let names = self.bound_var_names.clone();
-        let is_artifact_args = |args: &[TermId]| {
-            args.iter().any(|&a| {
-                nixie_core::ast::traversal::collect_free_vars_including_patterns(a, manager)
-                    .iter()
-                    .any(|&v| {
-                        manager.get(v).is_some_and(|n| match n.kind {
-                            TermKind::Var(name) => names.contains(&name),
-                            _ => false,
-                        })
-                    })
-            })
-        };
         for interp in self.function_interps.values_mut() {
-            interp.entries.retain(|e| !is_artifact_args(&e.args));
+            interp.entries.retain(|e| {
+                !e.args
+                    .iter()
+                    .any(|&a| mentions_bound_name(a, &names, manager))
+            });
         }
     }
 
@@ -962,9 +968,10 @@ impl ModelCompleter {
         // Start with the partial model
         let mut harvested = CompletedModel::new();
         harvested.assignments = partial_model.clone();
+        let bound_names = quantifier_bound_names(quantifiers);
 
         // Step 1: Extract function interpretations from Apply terms in the model
-        self.extract_function_interpretations(&mut harvested, manager);
+        self.extract_function_interpretations(&mut harvested, &bound_names, manager);
 
         // Step 2: Try to solve some quantifiers as macros.
         // Important: do NOT overwrite an existing interpretation extracted in step 1.
@@ -1046,8 +1053,8 @@ impl ModelCompleter {
         // immutable from here on; the model only ever crosses rounds by
         // value).  The artifact filter is by bound-variable NAME: a free
         // constant is a legitimate element, a quantifier's stray encoding
-        // constant is not.  The same name set drives the entry harvest
-        // filter (step 9b).
+        // constant is not.  The same name set drove the entry harvest
+        // (step 1) and drives the entry filter (step 9b).
         harvested.freeze_ground_universes(quantifiers, manager);
         // Step 9b: drop artifact-keyed (wildcard) entries - the
         // encoder's binder-constant application rows poison the
@@ -1851,9 +1858,29 @@ impl ModelCompleter {
     /// Arguments are normalized to canonical constant forms (e.g., `Neg(RealConst(r))`
     /// becomes `RealConst(-r)`) so that lookups with different representations of
     /// the same value find the correct entry.
+    ///
+    /// An application that takes a quantifier's bound variable is not
+    /// harvested when the model read the stray binder as a numeral: the
+    /// encoder internalizes a quantified body with its binder as a constant,
+    /// so the trigger term `(f i)` of `forall i. …` is an `Apply` of the term
+    /// arena, and the candidate model assigns it a row.  With no value for
+    /// `i` the row is the wildcard entry `[i] -> v`, which the entry filter
+    /// of step 9b catches; with `i -> 0` (the arithmetic solver's value for an
+    /// unconstrained variable) it is the entry `[0] -> v`, a point no
+    /// assertion mentions – a relevant term the complete instantiation
+    /// instantiated at (a spurious `(=> (= x 0) …)` on the suite's
+    /// `x ∈ {1, 2, 3}` goal, and the `(f 0)` it minted), a shadow over the
+    /// real `f(0)` when the artifact came first in the table's iteration, and
+    /// the value `eval_apply` answered for the body's evaluation at `0`.
+    /// A binder read as an element of an uninterpreted sort is kept: that
+    /// element is a member of the universe the completion enumerates, and
+    /// the set family's tables read such rows as the ground model's
+    /// membership choices (measured: dropped as well, `set16`'s convergence
+    /// goes from 8 s to 105 s against its 120 s budget).
     fn extract_function_interpretations(
         &self,
         model: &mut CompletedModel,
+        bound_names: &FxHashSet<Spur>,
         manager: &mut TermManager,
     ) {
         // Collect all Apply terms and their values
@@ -1880,6 +1907,21 @@ impl ModelCompleter {
                 continue;
             };
             if let TermKind::Apply { func, args } = &t.kind {
+                let mut stray_numeral = false;
+                for &arg in args {
+                    if mentions_bound_name(arg, bound_names, manager) {
+                        let value = Self::eval_arg(arg, model, manager);
+                        if manager.get(value).is_some_and(|v| {
+                            v.sort == manager.sorts.int_sort || v.sort == manager.sorts.real_sort
+                        }) {
+                            stray_numeral = true;
+                            break;
+                        }
+                    }
+                }
+                if stray_numeral {
+                    continue;
+                }
                 // Evaluate each argument to a canonical form:
                 // - Direct model lookup (preferred)
                 // - Arithmetic constant folding (handles Neg(r), Sub(a,b), etc.)

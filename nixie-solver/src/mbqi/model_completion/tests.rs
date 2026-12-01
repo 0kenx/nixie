@@ -460,3 +460,72 @@ fn occurs_check_reaches_every_kind_of_position() {
     let clean = m.mk_distinct([g_x, zero]);
     assert!(!solver.contains_function(clean, f, &m));
 }
+
+/// A quantifier's trigger term is no point of a function.  The encoder
+/// internalizes `forall i. (>= (f i) 0)` with its binder as a constant, so
+/// `(f i)` is an application of the term arena and the candidate model gives
+/// it a row – and gives the stray `i` a value of its own (the arithmetic
+/// solver's `0` for an unconstrained variable; `7` here, so the point does
+/// not hide behind a real one).  Harvested, that row was the entry `[7] -> 2`:
+/// a point no assertion mentions (the complete instantiation instantiated at
+/// it, minting an `(f 0)` of its own on the suite's `x ∈ {1, 2, 3}` goal), a
+/// shadow over the real `f(0)` when the artifact's value met a real point
+/// and the artifact came first in the table's iteration, and the value
+/// `eval_apply` answered for the body's evaluation at that point.
+#[test]
+fn a_pattern_term_is_not_harvested_as_a_function_point() {
+    let mut m = TermManager::new();
+    let int = m.sorts.int_sort;
+    let zero = m.mk_int(0);
+    let one = m.mk_int(1);
+    let two = m.mk_int(2);
+    let seven = m.mk_int(7);
+    let i = m.mk_var("i", int);
+    let f_i = m.mk_apply("f", [i], int);
+    let f_zero = m.mk_apply("f", [zero], int);
+    let body = m.mk_ge(f_i, zero);
+    let term = m.mk_forall([("i", int)], body);
+    let quantifier = QuantifiedFormula::new(
+        term,
+        smallvec::smallvec![(var_name(&m, i), int)],
+        body,
+        true,
+    );
+    let func = match &m.get(f_zero).map(|t| t.kind.clone()) {
+        Some(TermKind::Apply { func, .. }) => *func,
+        other => panic!("expected an application, got {other:?}"),
+    };
+
+    let mut partial: FxHashMap<TermId, TermId> = FxHashMap::default();
+    partial.insert(f_zero, one);
+    partial.insert(i, seven); // the candidate model's reading of the stray binder
+    partial.insert(f_i, two);
+    let model = ModelCompleter::new()
+        .complete(&partial, &[quantifier], &mut m)
+        .expect("a ground partial model completes");
+
+    let interp = &model.function_interps[&func];
+    assert_eq!(
+        interp.lookup(&[zero]),
+        Some(one),
+        "the real point keeps its own value, whatever the table's iteration order"
+    );
+    assert!(
+        !interp.entries.iter().any(|e| e.result == two),
+        "the trigger term's row is not an entry: {:?}",
+        interp.entries
+    );
+    assert_ne!(
+        model.eval_apply(func, &[seven]),
+        Some(two),
+        "`f(7)` is the completion's choice, not the stray binder's row"
+    );
+}
+
+/// The interned name of a `Var` term.
+fn var_name(m: &TermManager, v: TermId) -> Spur {
+    match m.get(v).map(|t| &t.kind) {
+        Some(TermKind::Var(n)) => *n,
+        other => panic!("expected a variable, got {other:?}"),
+    }
+}

@@ -782,9 +782,15 @@ fn each_mbqi_round_costs_no_more_clauses_than_the_first() {
     let out = ctx
         .execute_script("(check-sat)")
         .expect("check-sat should run");
+    // Decided in the same check – `x = 3`, `f(3) > 10` – after its two
+    // rounds.  It used to answer `unknown` here: the trigger term's row,
+    // harvested at the stray binder's numeral, instantiated the goal at `0`
+    // as well (`(=> (= x 0) …)` and the `(f 0)` it minted), and the search
+    // then met `(f 2)` against `(f (- x 1))` – two spellings of one value
+    // the combination does not merge.
     assert!(
-        out.iter().any(|line| line == "unknown"),
-        "the correctness-only baseline must withhold the incomplete function model, got {out:?}"
+        out.iter().any(|line| line == "sat"),
+        "the goal is satisfiable and its two rounds decide it, got {out:?}"
     );
 
     let samples = ctx.solver().outcome.mbqi_round_clauses.clone();
