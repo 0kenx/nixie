@@ -31,6 +31,15 @@ fn run(script: &str) -> Vec<String> {
 /// combination's model-equal probe pairs it with `y`, the entailed equality
 /// merges the two in the congruence closure, and the model is a function.
 /// Before the pin: `unknown` ("unverified function interpretation").
+///
+/// The relevant set has since stopped minting that `(f 4)` on a goal like
+/// this one – a constant argument of an application contributes the constant,
+/// so the instance is `(>= (f y) 0)` – and the paths that still arrive with
+/// a numeral (a finite-range expansion's `(f 0)`, `(f 1)`, a bounded box's
+/// points) are what the pin carries: `finite_range_expansion`, the
+/// bounded-box injectivity of `mbqi_sat_certification` and the kept
+/// instantiation of `scope_rebase_adversarial`.  This goal keeps its verdict
+/// and its function at the point.
 #[test]
 fn an_instance_constant_argument_is_pinned_into_the_combination() {
     let output = run(r#"

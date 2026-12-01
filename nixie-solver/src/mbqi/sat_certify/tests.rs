@@ -256,3 +256,124 @@ fn negated_variable_relations_are_not_projection_preserving() {
         assert!(!premise_safe(both, &vars, &m));
     }
 }
+
+// ======== collect_relevant_terms (the goal's terms, not the values they read
+// back as) ========
+
+use super::super::model_completion::FunctionInterpretation;
+use nixie_core::sort::SortKind;
+
+/// The `Spur` a `mk_apply` interned for its function.
+fn func_spur(m: &TermManager, app: TermId) -> Spur {
+    match m.get(app).map(|t| &t.kind) {
+        Some(TermKind::Apply { func, .. }) => *func,
+        other => panic!("expected an application, got {other:?}"),
+    }
+}
+
+/// Build `f`'s interpretation the way `extract_function_interpretations` does:
+/// one entry per application in `assignments`, keyed by the *values* of the
+/// arguments.
+fn graph_of(m: &TermManager, model: &CompletedModel, apps: &[TermId]) -> FunctionInterpretation {
+    let first = apps[0];
+    let mut interp = FunctionInterpretation::new(
+        func_spur(m, first),
+        smallvec::smallvec![m.sorts.int_sort],
+        m.sorts.int_sort,
+    );
+    for &app in apps {
+        let args: Vec<TermId> = match &m.get(app).map(|t| t.kind.clone()) {
+            Some(TermKind::Apply { args, .. }) => {
+                args.iter().map(|a| model.eval(*a).unwrap_or(*a)).collect()
+            }
+            other => panic!("expected an application, got {other:?}"),
+        };
+        interp.add_entry(args, model.eval(app).expect("application has a value"));
+    }
+    interp
+}
+
+/// `f(y) = 1` under `y = 4`, `f(3) = 0`.  The interpretation graph keys the
+/// first entry by `4`, the value of `y` in *this* model; the relevant set
+/// names `y`, the term the goal spells – a numeral no assertion spells is not
+/// a point of the goal (the `f(4)` a value-keyed instance minted beside the
+/// `f(y)` the goal already had).
+#[test]
+fn relevant_terms_name_the_goal_terms_not_their_values() {
+    let mut m = TermManager::new();
+    let int = m.sorts.int_sort;
+    let y = m.mk_var("y", int);
+    let three = m.mk_int(3);
+    let four = m.mk_int(4);
+    let f_y = m.mk_apply("f", [y], int);
+    let f_3 = m.mk_apply("f", [three], int);
+
+    let mut model = CompletedModel::new();
+    model.set(y, four);
+    model.set(f_y, m.mk_int(1));
+    model.set(f_3, m.mk_int(0));
+    let interp = graph_of(&m, &model, &[f_y, f_3]);
+    assert_eq!(
+        interp.entries[0].args,
+        vec![four],
+        "the graph is value-keyed"
+    );
+    model.function_interps.insert(interp.name, interp);
+
+    let relevant = collect_relevant_terms(&model, &m, &FxHashSet::default(), &FxHashSet::default());
+    assert_eq!(relevant.get(&int), Some(&vec![y, three]));
+}
+
+/// What keeps its value: a compound argument (`(g 5)`, whose value is this
+/// model's) and a numeral – its instance at the term would be an application
+/// with a compound argument, beside any application the goal spells at the
+/// numeral; and an element of an uninterpreted sort, a constant term either
+/// way.  What is dropped: an application that takes a quantifier's bound
+/// variable – the trigger term `(f z)` of `forall z. …` – is no point of the
+/// ground problem.
+#[test]
+fn relevant_terms_keep_values_for_compound_arguments_and_other_sorts() {
+    let mut m = TermManager::new();
+    let int = m.sorts.int_sort;
+    let u = m.intern_str("U");
+    let elem = m.sorts.intern(SortKind::Uninterpreted(u));
+    let six = m.mk_int(6);
+    let five = m.mk_int(5);
+    let seven = m.mk_int(7);
+    let g_five = m.mk_apply("g", [five], int);
+    let f_six = m.mk_apply("f", [six], int);
+    let f_nested = m.mk_apply("f", [g_five], int);
+    let a = m.mk_var("a", elem);
+    let b = m.mk_var("b", elem);
+    let h_a = m.mk_apply("h", [a], int);
+    let z = m.mk_var("z", int);
+    let f_z = m.mk_apply("f", [z], int);
+
+    let mut model = CompletedModel::new();
+    model.set(f_six, m.mk_int(0));
+    model.set(g_five, seven);
+    model.set(f_nested, m.mk_int(1));
+    model.set(a, b);
+    model.set(h_a, m.mk_int(2));
+    model.set(f_z, m.mk_int(3));
+    let interp = graph_of(&m, &model, &[f_six, f_nested, f_z]);
+    let mut h = FunctionInterpretation::new(func_spur(&m, h_a), smallvec::smallvec![elem], int);
+    h.add_entry(vec![b], m.mk_int(2));
+    model.function_interps.insert(interp.name, interp);
+    model.function_interps.insert(h.name, h);
+
+    let bound: FxHashSet<Spur> = [var_spur(&m, z)].into_iter().collect();
+    let relevant = collect_relevant_terms(&model, &m, &bound, &FxHashSet::default());
+    let ints = relevant.get(&int).expect("Int has relevant terms");
+    assert_eq!(
+        ints,
+        &vec![six, seven],
+        "each compound argument is its value"
+    );
+    assert!(!ints.contains(&g_five), "not the term");
+    assert!(
+        !ints.contains(&z),
+        "a trigger term is no point of the ground problem"
+    );
+    assert_eq!(relevant.get(&elem), Some(&vec![b]));
+}

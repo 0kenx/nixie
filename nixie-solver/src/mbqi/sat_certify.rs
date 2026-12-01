@@ -121,7 +121,12 @@ pub(crate) fn collect_fragment_instances(
         .iter()
         .flat_map(|q| q.bound_vars.iter().map(|(n, _)| *n))
         .collect();
-    let mut relevant = collect_relevant_terms(model, manager, &bound_names);
+    let guard_grounds: FxHashSet<TermId> = quantifiers
+        .iter()
+        .filter(|q| q.is_universal && q.can_instantiate())
+        .flat_map(|q| guard_ground_terms(q, manager))
+        .collect();
+    let mut relevant = collect_relevant_terms(model, manager, &bound_names, &guard_grounds);
 
     // Augment the relevant set with the ground terms that a bound variable is
     // compared against in a guard (`x ≤ c`, `i < n`, `i ≠ k`, ...).  This is the
@@ -231,13 +236,51 @@ fn universal_tuples(
 ///
 /// These are exactly the "relevant terms" of Ge & de Moura: instantiating a
 /// bound variable over them is sufficient for the essentially-uninterpreted
-/// fragment.  Function-argument terms are read from the model's finite
-/// interpretation graph (each entry's `args`, sorted by the function's declared
-/// domain), and array indices from `select` keys in the assignment table.
+/// fragment.  Array indices are the `select` keys' own index terms.  A
+/// function argument that is a declared constant contributes that constant;
+/// every other argument contributes the value the interpretation graph read
+/// at it.
+///
+/// # Why the constant and not the value
+///
+/// The completed model's interpretation graph keys each entry by the
+/// *values* of the application's arguments (the lookup convention of Z3's
+/// `mk_func_interps`; see `ModelCompleter::extract_function_interpretations`),
+/// and this harvest used to read those values.  For `f(y)` under `y = x + 2`,
+/// `x = 2` the entry's argument is `4`: a numeral no assertion spells, and
+/// the instance named a point the goal never mentions – a fresh `f(4)` beside
+/// the `f(y)` the goal has, which the combination pairs with it only through
+/// the instance root's numeral pin, and which the model read as a second
+/// point free to take its own value.  The constant is the relevant term (Ge
+/// & de Moura's set is the ground terms of the goal): its instance says the
+/// same thing in every model, so the set does not grow when a candidate
+/// moves a constant, where the value's numeral is a new point every time.
+///
+/// Three arguments keep the value the graph read at them.  A compound one
+/// (`(- x 1)`, `(g 5)`): its instance at the term is an application with a
+/// compound argument the goal may not have, beside an application the goal
+/// spells at the numeral (`(f 2)` under `x = 3`) – a collision point for a
+/// candidate that values the two apart.  A constant a quantifier's guard
+/// compares a bound variable with (`x` of `=> (= x i) …`): that is a boundary
+/// of the fragment's regions, and the model's reading of a boundary is where
+/// the body stops being vacuous in it – the region logic below reads guard
+/// grounds exactly so ([`unnamed_region`]).  A numeral or
+/// a closed arithmetic expression: its own value, in the graph's canonical
+/// spelling.  An element of an uninterpreted sort is a constant term either
+/// way.
+///
+/// Measured on the suite's `x ∈ {1, 2, 3}` goal (`=> (= x i) (> (f i) 10)`
+/// under `(< (f 1) 5)`, `(< (f 2) 5)`): with `x` a term instead of its value
+/// the search meets that collision (`(f 2)` against `(f (- x 1))`, two
+/// spellings of one value the combination does not merge) on nearly every
+/// forced re-run, where the value's instance leaves it a function on half of
+/// them – hence the exception, which keeps that goal's instances as they
+/// were.
 fn collect_relevant_terms(
     model: &CompletedModel,
     manager: &TermManager,
     bound_names: &FxHashSet<Spur>,
+    guard_grounds: &FxHashSet<TermId>,
 ) -> FxHashMap<SortId, Vec<TermId>> {
     let mut per_sort: FxHashMap<SortId, Vec<TermId>> = FxHashMap::default();
     let mut seen: FxHashSet<(SortId, TermId)> = FxHashSet::default();
@@ -263,11 +306,68 @@ fn collect_relevant_terms(
         }
     };
 
-    // Uninterpreted-function argument terms (grouped by the domain sort at each
-    // argument position).
+    // The declared constants that are arguments of applications (see the
+    // module doc): each is the relevant term, and the value the graph read at
+    // it is left out of the entry harvest below.  A constant array is an
+    // interpreted value, not a function whose argument positions the goal
+    // names: its entries stay value-keyed.
+    let mut constants: Vec<TermId> = Vec::new();
+    let mut read_back: FxHashSet<TermId> = FxHashSet::default();
+    let mut applications: Vec<TermId> = model
+        .assignments
+        .keys()
+        .copied()
+        .filter(|&term| {
+            manager
+                .get(term)
+                .is_some_and(|t| matches!(t.kind, TermKind::Apply { .. }))
+        })
+        .collect();
+    applications.sort_unstable();
+    for term in applications {
+        let Some(node) = manager.get(term) else {
+            continue;
+        };
+        let TermKind::Apply { func, args } = &node.kind else {
+            continue;
+        };
+        if manager.resolve_str(*func) == nixie_core::reserved::CONST_ARRAY_FUNC {
+            continue;
+        }
+        for &arg in args {
+            let Some(node) = manager.get(arg) else {
+                continue;
+            };
+            if !matches!(node.kind, TermKind::Var(_)) {
+                continue;
+            }
+            if node.sort != manager.sorts.int_sort && node.sort != manager.sorts.real_sort {
+                continue;
+            }
+            if mentions_bound(arg) || guard_grounds.contains(&arg) {
+                continue;
+            }
+            if let Some(&value) = model.assignments.get(&arg) {
+                read_back.insert(value);
+            }
+            constants.push(arg);
+        }
+    }
+    constants.sort_unstable();
+    constants.dedup();
+    for term in constants {
+        let sort = manager.get(term).map_or(manager.sorts.int_sort, |t| t.sort);
+        push(sort, term, &mut per_sort);
+    }
+
+    // Uninterpreted-function argument values (grouped by the domain sort at
+    // each argument position), minus the ones the constants above stand for.
     for interp in model.function_interps.values() {
         for entry in &interp.entries {
             for (i, &arg) in entry.args.iter().enumerate() {
+                if read_back.contains(&arg) {
+                    continue;
+                }
                 let sort = interp
                     .domain
                     .get(i)
@@ -322,20 +422,7 @@ fn augment_guard_grounds(
     relevant: &mut FxHashMap<SortId, Vec<TermId>>,
     manager: &mut TermManager,
 ) {
-    let var_names: FxHashSet<Spur> = quantifier.bound_vars.iter().map(|(n, _)| *n).collect();
-    if var_names.is_empty() {
-        return;
-    }
-
-    let body = peel_ground_premises(quantifier.body, &var_names, manager);
-    let guard = match manager.get(body).map(|t| t.kind.clone()) {
-        Some(TermKind::Implies(g, _)) => g,
-        Some(_) => body,
-        None => return,
-    };
-
-    let mut ground_terms: Vec<TermId> = Vec::new();
-    collect_guard_ground_terms(guard, &var_names, manager, &mut ground_terms);
+    let mut ground_terms = guard_ground_terms(quantifier, manager);
     // Both sides of every boundary (`#P2b-75`): `x > t`, `x < t` and
     // `¬(x = t)` are false at `t` itself, so with `t` alone every instance was
     // vacuous and `(forall ((q Int)) (=> (> q 7) false))` saturated `sat`.
@@ -356,6 +443,26 @@ fn augment_guard_grounds(
             }
         }
     }
+}
+
+/// The ground terms a universal's guard compares a bound variable with (see
+/// [`augment_guard_grounds`]): the boundaries of the fragment's regions.
+fn guard_ground_terms(quantifier: &QuantifiedFormula, manager: &mut TermManager) -> Vec<TermId> {
+    let var_names: FxHashSet<Spur> = quantifier.bound_vars.iter().map(|(n, _)| *n).collect();
+    if var_names.is_empty() {
+        return Vec::new();
+    }
+
+    let body = peel_ground_premises(quantifier.body, &var_names, manager);
+    let guard = match manager.get(body).map(|t| t.kind.clone()) {
+        Some(TermKind::Implies(g, _)) => g,
+        Some(_) => body,
+        None => return Vec::new(),
+    };
+
+    let mut ground_terms: Vec<TermId> = Vec::new();
+    collect_guard_ground_terms(guard, &var_names, manager, &mut ground_terms);
+    ground_terms
 }
 
 /// `t - 1` and `t + 1` for a guard ground `t` of an ordered sort (`Int`,

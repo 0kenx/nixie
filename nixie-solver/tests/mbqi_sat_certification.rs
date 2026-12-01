@@ -423,3 +423,88 @@ fn test_mbqi_asserted_quantifier_still_instantiated() {
         );
     }
 }
+
+// ========  ========
+// The relevant set is the goal's terms: an argument the goal spells through
+// a variable contributes that variable, not the numeral the completed model
+// reads at it.
+// ========  ========
+
+/// Run a script and return its lines with the MBQI rounds the check consumed.
+fn check_rounds(script: &str) -> (Vec<String>, usize) {
+    let mut ctx = Context::new();
+    let out = ctx
+        .execute_script(script)
+        .expect("script should parse and run");
+    let rounds = ctx.mbqi_rounds();
+    (out, rounds)
+}
+
+/// `f(y)` under `y = x + 2`, `x = 2` contributes `y` to the relevant set.
+/// The instances are `(<= 3 (f y))` and `(<= 3 (f 3))`: no `(f 4)` is minted
+/// beside the `(f y)` the goal already has, the next candidate is a function
+/// with no pairing to be told about, and one round covers the goal.  With the
+/// instance at the model's `4` the set took two rounds to saturate (one per
+/// reading of `y`) and the two applications met only through the instance
+/// root's numeral pin.
+#[test]
+fn uflia_relevant_term_is_the_goal_term_not_its_value() {
+    let (out, rounds) = check_rounds(
+        r#"
+        (set-logic UFLIA)
+        (declare-fun f (Int) Int)
+        (declare-const x Int)
+        (declare-const y Int)
+        (assert (forall ((z Int)) (>= (f z) 3)))
+        (assert (= x 2))
+        (assert (= y (+ x 2)))
+        (assert (> (f y) (f 3)))
+        (check-sat)
+        (get-value ((f y) (f 3) (f 4)))
+    "#,
+    );
+    assert_eq!(
+        out[0], "sat",
+        "a satisfiable UFLIA goal must not be refused"
+    );
+    assert_eq!(rounds, 1, "the goal's own terms are covered in one round");
+    let values = out[1].replace(' ', "");
+    assert!(
+        values.contains("((f4)4)") && values.contains("((fy)4)") && values.contains("((f3)3)"),
+        "f is a function: {values}"
+    );
+}
+
+/// The same harvest where the numeral pin cannot help.  Arithmetic entails
+/// `y = 2^70 + 2`, outside the `Rational64` an interface constant is pinned
+/// in, so an instance at the model's numeral would mint `(f 2^70+2)` beside
+/// the goal's `(f y)` with nothing to pair the two, and the function gate
+/// refused the candidate: `unknown` before.  The instance at `y` names no
+/// numeral, and the candidate is a function: `sat`.
+#[test]
+fn uflia_constant_beyond_the_numeral_pin_is_its_own_relevant_term() {
+    let (out, rounds) = check_rounds(
+        r#"
+        (set-logic UFLIA)
+        (declare-fun f (Int) Int)
+        (declare-const x Int)
+        (declare-const y Int)
+        (assert (forall ((z Int)) (>= (f z) 3)))
+        (assert (= x 1180591620717411303424))
+        (assert (= y (+ x 2)))
+        (assert (> (f y) (f 3)))
+        (check-sat)
+        (get-value ((>= (f y) 3) (>= (f 3) 3) (> (f y) (f 3))))
+    "#,
+    );
+    assert_eq!(
+        out[0], "sat",
+        "a satisfiable UFLIA goal must not be refused"
+    );
+    assert_eq!(rounds, 1, "the goal's own terms are covered in one round");
+    let values = out[1].replace(' ', "");
+    assert!(
+        values.matches("true").count() == 3 && !values.contains("false"),
+        "the universal holds at both and f(y) > f(3): {values}"
+    );
+}
