@@ -323,11 +323,23 @@ impl Solver {
         manager: &mut TermManager,
         non_numeric_only: bool,
     ) -> Vec<TermId> {
+        self.functional_collisions(manager, non_numeric_only).0
+    }
+
+    /// [`Self::functional_collision_lemmas`] with the functions the
+    /// collisions are in: the repair Ackermannizes those outright
+    /// ([`Self::ackermannize_functions`]).
+    pub(super) fn functional_collisions(
+        &self,
+        manager: &mut TermManager,
+        non_numeric_only: bool,
+    ) -> (Vec<TermId>, FxHashSet<Spur>) {
+        let mut functions: FxHashSet<Spur> = FxHashSet::default();
         let Some(model) = self.outcome.model.as_ref() else {
-            return Vec::new();
+            return (Vec::new(), functions);
         };
         let Some(mut values) = Values::new(self) else {
-            return Vec::new();
+            return (Vec::new(), functions);
         };
         let mut apps: Vec<_> = self
             .model_euf()
@@ -426,6 +438,80 @@ impl Solver {
             let lemma = manager.mk_implies(premise, conclusion);
             if !self.dt.dt_axiom_instances.contains(&lemma) {
                 lemmas.push(lemma);
+            }
+            functions.insert(func);
+        }
+        (lemmas, functions)
+    }
+
+    /// Every congruence lemma between two applications of each function in
+    /// `functions` the candidate model holds: `(= a₁ b₁) ∧ … → (= (f a₁ …)
+    /// (= (f b₁ …)))`.  A collision names one pair, and a re-solve on that
+    /// pair alone finds a model that collides on the next (measured: one
+    /// +5-clause step per re-run for 600 re-runs of a two-quantifier goal);
+    /// the function's whole vocabulary is finite, so Ackermannizing it ends
+    /// the repair in one round per function, and a later collision in it can
+    /// only come from an application the vocabulary did not have.  A pair
+    /// with equal argument tuples is the same point and is skipped; the
+    /// reserved injective-distinct helpers are not functions of the goal.
+    pub(super) fn ackermannize_functions(
+        &self,
+        functions: &FxHashSet<Spur>,
+        manager: &mut TermManager,
+    ) -> Vec<TermId> {
+        let mut lemmas = Vec::new();
+        if functions.is_empty() {
+            return lemmas;
+        }
+        let bound_variables = self.quantifier_bound_variables();
+        let mut apps: Vec<(Spur, Vec<TermId>, TermId)> = Vec::new();
+        for node in self.model_euf().all_node_indices() {
+            let Some(term) = self.model_euf().node_term(node) else {
+                continue;
+            };
+            let Some(node) = manager.get(term) else {
+                continue;
+            };
+            let TermKind::Apply { func, args } = &node.kind else {
+                continue;
+            };
+            if !functions.contains(func) || args.is_empty() {
+                continue;
+            }
+            if bound_variables
+                .as_ref()
+                .is_some_and(|bound| takes_a_bound_variable(args, bound, manager))
+            {
+                continue;
+            }
+            apps.push((*func, args.to_vec(), term));
+        }
+        apps.sort_by_key(|(func, args, _)| (*func, args.clone(), 0));
+        for i in 0..apps.len() {
+            if lemmas.len() >= MAX_LEMMAS {
+                break;
+            }
+            for j in (i + 1)..apps.len() {
+                let (func_i, args_i, term_i) = &apps[i];
+                let (func_j, args_j, term_j) = &apps[j];
+                if func_i != func_j || args_i == args_j {
+                    continue;
+                }
+                let premises: Vec<_> = args_i
+                    .iter()
+                    .zip(args_j.iter())
+                    .filter(|(a, b)| a != b)
+                    .map(|(&a, &b)| manager.mk_eq(a, b))
+                    .collect();
+                let premise = manager.mk_and(premises);
+                let conclusion = manager.mk_eq(*term_i, *term_j);
+                let lemma = manager.mk_implies(premise, conclusion);
+                if !self.dt.dt_axiom_instances.contains(&lemma) {
+                    lemmas.push(lemma);
+                }
+                if lemmas.len() >= MAX_LEMMAS {
+                    break;
+                }
             }
         }
         lemmas

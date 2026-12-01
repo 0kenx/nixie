@@ -5,6 +5,11 @@
 use super::*;
 
 impl Solver {
+    /// How many times a `sat` candidate the function-collision gate rejects
+    /// is re-solved with the collision lemmas before the gate's `unknown`
+    /// stands ([`Self::check`]).
+    pub(super) const FUNCTION_COLLISION_REPAIR_ROUNDS: usize = 4;
+
     /// Check satisfiability of the asserted goal set.
     pub fn check(&mut self, manager: &mut TermManager) -> SolverResult {
         self.user_state.closed = true;
@@ -143,6 +148,50 @@ impl Solver {
                 self.arrays.replaced_candidate = original_candidate
                     .map(|model| array_completion_certify::ReplacedCandidate { model });
                 raw_result = SolverResult::Sat;
+            }
+        }
+        // A candidate that is not a function is re-solved with the
+        // congruence lemmas it exposed.  `functional_collisions` reads the
+        // candidate's applications of the uninterpreted functions: two that
+        // the model gives equal arguments and different results name a
+        // congruence the search never saw – `(f (x + 1))` against `(f 4)`
+        // under a decided `x = 3`, where `x + 1 = 4` holds in no arithmetic
+        // atom the combination's probe could pair.  The gate below answered
+        // `unknown` with that lemma in hand, although the lemma is a
+        // consequence of the assertions that a second search can only
+        // benefit from: a model is made a function by learning it.  The
+        // function's whole vocabulary is Ackermannized at once (a per-pair
+        // lemma re-solved into a model colliding on the next pair, one
+        // +5-clause step per re-run for 600 re-runs of a two-quantifier
+        // goal); the lemmas are asserted as the datatype lemmas are (units,
+        // journaled on the trail, capped), the check is repeated a bounded
+        // number of times, and the gate still decides on the last candidate.
+        for _ in 0..Self::FUNCTION_COLLISION_REPAIR_ROUNDS {
+            if raw_result != SolverResult::Sat {
+                break;
+            }
+            let (collisions, functions) = self.functional_collisions(manager, false);
+            if collisions.is_empty() {
+                break;
+            }
+            let lemmas = self.ackermannize_functions(&functions, manager);
+            // Emitted as the lemmas of the search are: a numeric equality the
+            // lemma mints (`(= y 4)`) queues its trichotomy only while the
+            // solver is `solving`, and `encode` drains it at depth 0.  Outside
+            // that regime the atom reached the SAT core with no strict atoms,
+            // the candidate then satisfied the lemma by deciding `(= y 4)`
+            // false while the arithmetic solver still held `y = 4`, and the
+            // collision came back with the lemma spent.
+            let was_solving = core::mem::replace(&mut self.solving, true);
+            for lemma in lemmas {
+                self.assert_dt_lemma(lemma, manager);
+            }
+            self.solving = was_solving;
+            self.outcome.model = None;
+            self.arrays.replaced_candidate = None;
+            raw_result = self.check_with_arith_refinement(manager);
+            if raw_result == SolverResult::Sat {
+                self.recover_ground_model_definitions(manager);
             }
         }
         if raw_result == SolverResult::Sat
