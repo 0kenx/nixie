@@ -648,6 +648,10 @@ impl Solver {
                 trans_delta_sat: false,
                 #[cfg(test)]
                 mbqi_round_clauses: Vec::new(),
+                #[cfg(test)]
+                collision_repair_clauses: 0,
+                #[cfg(test)]
+                search_end_clauses: Vec::new(),
                 last_check: None,
                 settings_epoch: 0,
                 model_blocking_active: 0,

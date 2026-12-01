@@ -393,6 +393,10 @@ impl super::Solver {
                         mbqi_round_clauses: _, // INVARIANT: test-only event log,
                     // deliberately cumulative across `check`s and scopes (see the field
                     // doc); restoring it would defeat what it measures.
+                    #[cfg(test)]
+                        collision_repair_clauses: _, // same lifecycle as the log above
+                    #[cfg(test)]
+                        search_end_clauses: _, // same lifecycle as the log above
                     last_check: _, // RESULT: cleared by `invalidate_results` (the
                     // cached verdict belongs to the assertion stack it was computed on,
                     // exactly as `model` does)

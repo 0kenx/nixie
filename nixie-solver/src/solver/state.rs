@@ -193,6 +193,17 @@ pub(crate) struct Outcome {
     /// what each crossing cost.  See `solver::scope_rebase_tests`.
     #[cfg(test)]
     pub(super) mbqi_round_clauses: Vec<usize>,
+    /// Clauses the function-collision repair of [`Self::check`] asserted,
+    /// cumulative over `check`s like the log above: a test that reads the
+    /// cost of MBQI rounds alone subtracts them (`solver::scope_rebase_tests`).
+    #[cfg(test)]
+    pub(super) collision_repair_clauses: usize,
+    /// The SAT clause count at the end of every search [`Self::check`] ran,
+    /// cumulative over `check`s like the log above: a check that re-solved a
+    /// non-functional candidate ran two, and a test that reads what the MBQI
+    /// rounds of *a* search cost reads the first (`solver::scope_rebase_tests`).
+    #[cfg(test)]
+    pub(super) search_end_clauses: Vec<usize>,
     /// The most recent [`Self::check`]'s verdict, with the goal fingerprint it
     /// was computed from; see [`verdict_cache`].  Dropped by
     /// [`Self::invalidate_results`], the same hook that drops `model`.

@@ -320,19 +320,18 @@ fn relevant_terms_name_the_goal_terms_not_their_values() {
     );
     model.function_interps.insert(interp.name, interp);
 
-    let relevant = collect_relevant_terms(&model, &m, &FxHashSet::default(), &FxHashSet::default());
+    let relevant = collect_relevant_terms(&model, &m, &FxHashSet::default());
     assert_eq!(relevant.get(&int), Some(&vec![y, three]));
 }
 
-/// What keeps its value: a compound argument (`(g 5)`, whose value is this
-/// model's) and a numeral – its instance at the term would be an application
-/// with a compound argument, beside any application the goal spells at the
-/// numeral; and an element of an uninterpreted sort, a constant term either
-/// way.  What is dropped: an application that takes a quantifier's bound
-/// variable – the trigger term `(f z)` of `forall z. …` – is no point of the
-/// ground problem.
+/// Every Int-sorted argument is named as the term the goal spells – a
+/// numeral, a compound one (`(g 5)`, whose value is this model's) – and the
+/// value the graph read at it is left out; an element of an uninterpreted
+/// sort is a constant term either way.  What is dropped: an application that
+/// takes a quantifier's bound variable – the trigger term `(f z)` of
+/// `forall z. …` – is no point of the ground problem.
 #[test]
-fn relevant_terms_keep_values_for_compound_arguments_and_other_sorts() {
+fn relevant_terms_name_every_argument_and_no_value() {
     let mut m = TermManager::new();
     let int = m.sorts.int_sort;
     let u = m.intern_str("U");
@@ -363,14 +362,17 @@ fn relevant_terms_keep_values_for_compound_arguments_and_other_sorts() {
     model.function_interps.insert(h.name, h);
 
     let bound: FxHashSet<Spur> = [var_spur(&m, z)].into_iter().collect();
-    let relevant = collect_relevant_terms(&model, &m, &bound, &FxHashSet::default());
+    let relevant = collect_relevant_terms(&model, &m, &bound);
     let ints = relevant.get(&int).expect("Int has relevant terms");
     assert_eq!(
         ints,
-        &vec![six, seven],
-        "each compound argument is its value"
+        &vec![six, five, g_five],
+        "each argument is the term: the numeral, `g`'s own argument, the nested application"
     );
-    assert!(!ints.contains(&g_five), "not the term");
+    assert!(
+        !ints.contains(&seven),
+        "the value the graph read at `(g 5)` is not a point"
+    );
     assert!(
         !ints.contains(&z),
         "a trigger term is no point of the ground problem"

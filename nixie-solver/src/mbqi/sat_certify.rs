@@ -121,12 +121,7 @@ pub(crate) fn collect_fragment_instances(
         .iter()
         .flat_map(|q| q.bound_vars.iter().map(|(n, _)| *n))
         .collect();
-    let guard_grounds: FxHashSet<TermId> = quantifiers
-        .iter()
-        .filter(|q| q.is_universal && q.can_instantiate())
-        .flat_map(|q| guard_ground_terms(q, manager))
-        .collect();
-    let mut relevant = collect_relevant_terms(model, manager, &bound_names, &guard_grounds);
+    let mut relevant = collect_relevant_terms(model, manager, &bound_names);
 
     // Augment the relevant set with the ground terms that a bound variable is
     // compared against in a guard (`x ≤ c`, `i < n`, `i ≠ k`, ...).  This is the
@@ -241,7 +236,7 @@ fn universal_tuples(
 /// every other argument contributes the value the interpretation graph read
 /// at it.
 ///
-/// # Why the constant and not the value
+/// # Why the term and not the value
 ///
 /// The completed model's interpretation graph keys each entry by the
 /// *values* of the application's arguments (the lookup convention of Z3's
@@ -251,36 +246,31 @@ fn universal_tuples(
 /// the instance named a point the goal never mentions – a fresh `f(4)` beside
 /// the `f(y)` the goal has, which the combination pairs with it only through
 /// the instance root's numeral pin, and which the model read as a second
-/// point free to take its own value.  The constant is the relevant term (Ge
+/// point free to take its own value.  The argument is the relevant term (Ge
 /// & de Moura's set is the ground terms of the goal): its instance says the
 /// same thing in every model, so the set does not grow when a candidate
 /// moves a constant, where the value's numeral is a new point every time.
+/// That holds for every Int- or Real-sorted argument alike – a declared
+/// constant, a compound term (`(- x 1)`), a function's result (`(g 5)`) – and
+/// the value the graph read at each is left out of the harvest below.  A
+/// numeral is its own value, in the graph's canonical spelling either way;
+/// an element of an uninterpreted sort is a constant term either way.
 ///
-/// Three arguments keep the value the graph read at them.  A compound one
-/// (`(- x 1)`, `(g 5)`): its instance at the term is an application with a
-/// compound argument the goal may not have, beside an application the goal
-/// spells at the numeral (`(f 2)` under `x = 3`) – a collision point for a
-/// candidate that values the two apart.  A constant a quantifier's guard
-/// compares a bound variable with (`x` of `=> (= x i) …`): that is a boundary
-/// of the fragment's regions, and the model's reading of a boundary is where
-/// the body stops being vacuous in it – the region logic below reads guard
-/// grounds exactly so ([`unnamed_region`]).  A numeral or
-/// a closed arithmetic expression: its own value, in the graph's canonical
-/// spelling.  An element of an uninterpreted sort is a constant term either
-/// way.
-///
-/// Measured on the suite's `x ∈ {1, 2, 3}` goal (`=> (= x i) (> (f i) 10)`
-/// under `(< (f 1) 5)`, `(< (f 2) 5)`): with `x` a term instead of its value
-/// the search meets that collision (`(f 2)` against `(f (- x 1))`, two
-/// spellings of one value the combination does not merge) on nearly every
-/// forced re-run, where the value's instance leaves it a function on half of
-/// them – hence the exception, which keeps that goal's instances as they
-/// were.
+/// Two arguments kept their value while a candidate's collision at a new
+/// point had no repair: a compound one, whose instance at the term is an
+/// application beside one the goal spells at the numeral (`(f 2)` under
+/// `x = 3`), and a constant a quantifier's guard compares a bound variable
+/// with (`x` of `=> (= x i) …`).  Measured on the suite's `x ∈ {1, 2, 3}`
+/// goal, with `x` a term the search met that collision (`(f 2)` against
+/// `(f (- x 1))`, two spellings of one value the combination does not merge)
+/// on nearly every forced re-run, where the value's instance left it a
+/// function on half of them.  A candidate that is not a function is now
+/// re-solved with the congruence lemmas of the functions it collided in
+/// (`Solver::check`), so the set names the terms.
 fn collect_relevant_terms(
     model: &CompletedModel,
     manager: &TermManager,
     bound_names: &FxHashSet<Spur>,
-    guard_grounds: &FxHashSet<TermId>,
 ) -> FxHashMap<SortId, Vec<TermId>> {
     let mut per_sort: FxHashMap<SortId, Vec<TermId>> = FxHashMap::default();
     let mut seen: FxHashSet<(SortId, TermId)> = FxHashSet::default();
@@ -306,12 +296,12 @@ fn collect_relevant_terms(
         }
     };
 
-    // The declared constants that are arguments of applications (see the
-    // module doc): each is the relevant term, and the value the graph read at
-    // it is left out of the entry harvest below.  A constant array is an
+    // The Int- and Real-sorted arguments of applications (see the module
+    // doc): each is the relevant term, and the value the graph read at it is
+    // left out of the entry harvest below.  A constant array is an
     // interpreted value, not a function whose argument positions the goal
     // names: its entries stay value-keyed.
-    let mut constants: Vec<TermId> = Vec::new();
+    let mut arguments: Vec<TermId> = Vec::new();
     let mut read_back: FxHashSet<TermId> = FxHashSet::default();
     let mut applications: Vec<TermId> = model
         .assignments
@@ -338,24 +328,21 @@ fn collect_relevant_terms(
             let Some(node) = manager.get(arg) else {
                 continue;
             };
-            if !matches!(node.kind, TermKind::Var(_)) {
-                continue;
-            }
             if node.sort != manager.sorts.int_sort && node.sort != manager.sorts.real_sort {
                 continue;
             }
-            if mentions_bound(arg) || guard_grounds.contains(&arg) {
+            if mentions_bound(arg) {
                 continue;
             }
             if let Some(&value) = model.assignments.get(&arg) {
                 read_back.insert(value);
             }
-            constants.push(arg);
+            arguments.push(arg);
         }
     }
-    constants.sort_unstable();
-    constants.dedup();
-    for term in constants {
+    arguments.sort_unstable();
+    arguments.dedup();
+    for term in arguments {
         let sort = manager.get(term).map_or(manager.sorts.int_sort, |t| t.sort);
         push(sort, term, &mut per_sort);
     }

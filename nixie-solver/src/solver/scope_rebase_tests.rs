@@ -646,6 +646,14 @@ fn a_check_leaves_the_mbqi_search_state_where_it_found_it() {
 /// * `two-quant-arith` – a single `+24` step at call ~9: `[7×9, 31×…]`.
 /// * `mixed-arith` – three bounded steps settling around call ~223 to 51:
 ///   `[33×83, 39×26, 45×125, 51×…]`.
+/// * `multi-round` – two bounded steps at calls 2 and 11 to 142: `[75, 89×9,
+///   142×…]`, and `two-quant-diseq` – one at call 2 to 228: `[79, 228×…]`.
+///   The first check finds a function in one instantiation round; a re-run
+///   hands the search a candidate that is not one, the function-collision
+///   repair Ackermannizes the function's vocabulary (a batch per distinct
+///   vocabulary a later model adds), and from then on every re-run
+///   reproduces the same model.  `re_running_the_search_on_an_unchanged_goal_
+///   converges` sees the same steps and the flat tail.
 ///
 /// Nothing about these goals goes unpinned as a result – the exemption is from
 /// *this* test's strict-equality assertion, not from the property:
@@ -663,7 +671,13 @@ fn a_check_leaves_the_mbqi_search_state_where_it_found_it() {
 ///   see [`FORCED_RERUNS`]);
 /// * [`a_check_leaves_the_mbqi_search_state_where_it_found_it`] covers them
 ///   exactly, at the root cause, with no clause counting involved at all.
-const RE_ENCODE_PIN_EXEMPT: &[&str] = &["arith-heavy", "two-quant-arith", "mixed-arith"];
+const RE_ENCODE_PIN_EXEMPT: &[&str] = &[
+    "arith-heavy",
+    "two-quant-arith",
+    "mixed-arith",
+    "multi-round",
+    "two-quant-diseq",
+];
 
 /// A `(push 1)(pop 1)` pair between two `(check-sat)` calls changes nothing, and
 /// must therefore cost nothing.
@@ -774,7 +788,7 @@ fn learned_clauses_are_all_registered_in_the_learned_clause_ledger() {
 #[test]
 fn each_mbqi_round_costs_no_more_clauses_than_the_first() {
     // Measured on this benchmark: two boundaries in the first check.
-    const EXPECTED_BOUNDARIES: usize = 2;
+    const EXPECTED_BOUNDARIES: usize = 1;
 
     let mut ctx = Context::new();
     ctx.execute_script(MULTI_ROUND_BENCHMARK)
@@ -797,14 +811,25 @@ fn each_mbqi_round_costs_no_more_clauses_than_the_first() {
     assert_eq!(
         samples.len(),
         EXPECTED_BOUNDARIES,
-        "this benchmark's whole purpose is to cross more than one round \
-         boundary; sampled clause counts were {samples:?}"
+        "the goal takes one instantiation round in the search that decides \
+         it (two before the relevant set named the goal's terms and a \
+         non-functional candidate was re-solved with its congruence lemmas); \
+         sampled clause counts were {samples:?}"
     );
 
     // Clause counts at: round 1's boundary, round 2's boundary, and the end of
-    // the search.  The increments between them are what each round cost.
-    let mut marks = samples.clone();
-    marks.push(ctx.solver().sat.num_clauses());
+    // the search.  The increments between them are what each round cost.  The
+    // end is the first search's: a function-collision repair re-solves after
+    // asserting its batch (the congruence lemmas of a function the candidate
+    // collided in), and the re-solve's own clauses are neither that batch nor
+    // an MBQI round of the search whose rounds are measured here.
+    let first_search_end = ctx.solver().outcome.search_end_clauses[0];
+    let mut marks: Vec<usize> = samples
+        .iter()
+        .copied()
+        .take_while(|&c| c <= first_search_end)
+        .collect();
+    marks.push(first_search_end);
     let increments: Vec<usize> = core::iter::once(marks[0])
         .chain(marks.windows(2).map(|w| w[1] - w[0]))
         .collect();

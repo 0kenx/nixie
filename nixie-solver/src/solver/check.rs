@@ -137,6 +137,8 @@ impl Solver {
         self.seed_quantifier_domains(manager);
         let mbqi_checkpoint = self.mbqi.search_checkpoint();
         let mut raw_result = self.check_with_arith_refinement(manager);
+        #[cfg(test)]
+        self.outcome.search_end_clauses.push(self.sat.num_clauses());
         if raw_result == SolverResult::Sat {
             self.recover_ground_model_definitions(manager);
         }
@@ -183,13 +185,21 @@ impl Solver {
             // false while the arithmetic solver still held `y = 4`, and the
             // collision came back with the lemma spent.
             let was_solving = core::mem::replace(&mut self.solving, true);
+            #[cfg(test)]
+            let clauses_before = self.sat.num_clauses();
             for lemma in lemmas {
                 self.assert_dt_lemma(lemma, manager);
             }
             self.solving = was_solving;
+            #[cfg(test)]
+            {
+                self.outcome.collision_repair_clauses += self.sat.num_clauses() - clauses_before;
+            }
             self.outcome.model = None;
             self.arrays.replaced_candidate = None;
             raw_result = self.check_with_arith_refinement(manager);
+            #[cfg(test)]
+            self.outcome.search_end_clauses.push(self.sat.num_clauses());
             if raw_result == SolverResult::Sat {
                 self.recover_ground_model_definitions(manager);
             }
