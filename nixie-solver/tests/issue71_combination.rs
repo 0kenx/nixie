@@ -45,7 +45,10 @@ fn an_instance_constant_argument_is_pinned_into_the_combination() {
         (check-sat)
         (get-value ((f 4) (f y) y))
     "#);
-    assert_eq!(output[0], "sat", "a satisfiable UFLIA goal must not be refused");
+    assert_eq!(
+        output[0], "sat",
+        "a satisfiable UFLIA goal must not be refused"
+    );
     let values = output[1].replace(' ', "");
     assert!(
         values.contains("((f4)1)") && values.contains("((fy)1)") && values.contains("(y4)"),
@@ -99,7 +102,13 @@ fn a_join_over_a_singleton_operand_keeps_its_witness() {
         (check-sat)
         (get-value ((set.member (tuple 1 5) r) (set.card s)))
     "#);
-    assert_eq!(output[0], "sat", "a satisfiable relation-join goal must not be refused");
+    assert_eq!(
+        output[0], "sat",
+        "a satisfiable relation-join goal must not be refused"
+    );
     let values = output[1].replace(' ', "");
-    assert!(values.contains("true") && values.contains("1"), "the join's middle is 5 and s is a singleton: {values}");
+    assert!(
+        values.contains("true") && values.contains("1"),
+        "the join's middle is 5 and s is a singleton: {values}"
+    );
 }
