@@ -643,17 +643,22 @@ fn a_check_leaves_the_mbqi_search_state_where_it_found_it() {
 ///   reason and is pinned only at the root cause.  This is upstream's original
 ///   exemption (`v0.3.2` measured `[474×4, 531×…]`, one step at call 5);
 ///   VSIDS / static-features routing / bound propagation shifted the onset.
-/// * `two-quant-arith` – a single `+24` step at call ~9: `[7×9, 31×…]`.
-/// * `mixed-arith` – three bounded steps settling around call ~223 to 51:
-///   `[33×83, 39×26, 45×125, 51×…]`.
-/// * `multi-round` – two bounded steps at calls 2 and 11 to 142: `[75, 89×9,
-///   142×…]`, and `two-quant-diseq` – one at call 2 to 228: `[79, 228×…]`.
-///   The first check finds a function in one instantiation round; a re-run
-///   hands the search a candidate that is not one, the function-collision
-///   repair Ackermannizes the function's vocabulary (a batch per distinct
-///   vocabulary a later model adds), and from then on every re-run
-///   reproduces the same model.  `re_running_the_search_on_an_unchanged_goal_
-///   converges` sees the same steps and the flat tail.
+/// * `two-quant-arith` – one bounded step landing late: `[40×106, 124×…]`
+///   (the SAT solver keeps what it learned, so *when* a step lands is
+///   heuristic; the count is flat in the second half of the window).
+/// * `mixed-arith` – three bounded steps, settled by call 17: `[44, 58×16,
+///   128×…]`.
+/// * `multi-round` – two bounded steps at calls 0 and 1 to 144: `[36,
+///   144×…]`, and `two-quant-diseq` – two, at calls 0 and 11 to 232: `[83,
+///   105×10, 232×…]`.  The first check decides `multi-round` with no collision
+///   repair (its instance's compound argument is purified into a proxy the
+///   probe can pair; see `solver::tests::an_instance_compound_argument_is_
+///   purified_for_the_probe`); a re-run hands the search a candidate that is
+///   not a function – two spellings of one value the model publication minted
+///   – which the function-collision repair Ackermannizes (a batch per distinct
+///   vocabulary a later model adds), and from then on every re-run reproduces
+///   the same model.  `re_running_the_search_on_an_unchanged_goal_converges`
+///   sees the same steps and the flat tail.
 ///
 /// Nothing about these goals goes unpinned as a result – the exemption is from
 /// *this* test's strict-equality assertion, not from the property:
@@ -787,8 +792,12 @@ fn learned_clauses_are_all_registered_in_the_learned_clause_ledger() {
 /// benchmark's size.
 #[test]
 fn each_mbqi_round_costs_no_more_clauses_than_the_first() {
-    // Measured on this benchmark: two boundaries in the first check.
-    const EXPECTED_BOUNDARIES: usize = 1;
+    // Measured on this benchmark: two boundaries in the first check.  Round
+    // 0 instantiates at the goal's terms (their compound arguments purified
+    // into proxies, `solver::encode::quant_pipeline::purify_instance_uf_args`),
+    // round 1 at the value the model then reads at `x` – the instance that
+    // decides the goal, `(=> (= x 3) (> (f 3) 10))`.
+    const EXPECTED_BOUNDARIES: usize = 2;
 
     let mut ctx = Context::new();
     ctx.execute_script(MULTI_ROUND_BENCHMARK)
