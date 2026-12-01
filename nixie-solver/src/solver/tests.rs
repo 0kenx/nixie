@@ -433,56 +433,59 @@ fn two_solvers_in_one_process_can_route_bv_differently() {
 
 // ======== Instance-term purification ========
 
-/// A compound argument of a quantified function in an instance is purified.
-/// The suite's `x ∈ {1, 2, 3}` goal instantiates at `(- x 1)`, a region
-/// neighbour of its guard ground `x`; the instance's `(f (- x 1))` reached the
-/// encoder with an argument that was neither pinned (not closed) nor purified,
-/// was no arithmetic interface term, and the combination's model-equal probe
-/// could not pair it with the `2` it denotes under the decided `x = 3` – so the
-/// candidate gave the goal's `(f 2)` and the instance's `(f (- x 1))`
-/// different values (0 and 11), and the function-collision repair paid an
-/// Ackermann batch (41 clauses) and a re-solve.  The proxy `w` with its
-/// defining equality `(= w (- x 1))` asserted as a unit of its own is an
-/// interface term; the probe merges the two under `x = 3`, and the first check
-/// decides the goal with no repair.
+/// The pin is not a substitution: Rodin's parity problem keeps the search
+/// path it had without it.  Its instances' compound arguments
+/// (`(- (skf!1 0) 1)`) were rewritten to the proxy by the first form of the
+/// pin, every instance read as a new point beside the goal's own spelling
+/// of it, and the search took 20 instantiation rounds and answered `unknown`
+/// where the base answers `unsat` in 430 conflicts.
 #[test]
-fn an_instance_compound_argument_is_purified_for_the_probe() {
+fn a_pinned_instance_argument_is_not_substituted() {
     let mut ctx = crate::context::Context::new();
     ctx.execute_script(
         r#"
-        (set-logic UFLIA)
-        (declare-fun f (Int) Int)
-        (declare-const x Int)
-        (assert (or (= x 1) (= x 2) (= x 3)))
-        (assert (forall ((i Int)) (=> (= x i) (> (f i) 10))))
-        (assert (< (f 1) 5))
-        (assert (< (f 2) 5))
+        (set-logic AUFLIA)
+        (declare-fun parity (Int Int) Bool)
+        (assert (forall ((x0 Int) (x1 Int))
+          (=> (parity x0 x1) (and (<= 0 x0) (or (= x1 0) (= x1 1))))))
+        (assert (forall ((x2 Int) (x3 Int) (x4 Int))
+          (=> (and (parity x2 x3) (parity x2 x4)) (= x3 x4))))
+        (assert (forall ((x5 Int)) (=> (<= 0 x5) (exists ((x6 Int)) (parity x5 x6)))))
+        (assert (exists ((x7 Int) (x8 Int)) (and (= x7 0) (= x8 0) (parity x7 x8))))
+        (assert (forall ((x9 Int))
+          (=> (<= 0 x9)
+              (exists ((x10 Int) (x11 Int))
+                (and (= x10 (+ x9 1))
+                     (forall ((x12 Int))
+                       (=> (<= 0 x12)
+                           (not (and (parity x9 x12) (parity x10 x12))))))))))
+        (assert (not (exists ((x13 Int) (x14 Int))
+                    (and (= x13 1) (parity x13 x14)))))
     "#,
     )
     .expect("script should parse");
     let out = ctx
         .execute_script("(check-sat)")
         .expect("check-sat should run");
-    assert_eq!(out, vec!["sat"], "x = 3 with f(3) > 10 is a model");
     assert_eq!(
-        ctx.solver().outcome.collision_repair_clauses,
-        0,
-        "the proxy lets the probe pair (- x 1) with 2 under x = 3; no Ackermann batch"
+        out,
+        vec!["unsat"],
+        "the parity chain's second element exists"
     );
 }
 
-/// What `purify_instance_uf_args` does to an instance, term by term: a
-/// compound numeric argument of a quantified function becomes the assert-time
+/// What `pin_instance_compound_args` does to an instance, term by term: a
+/// compound numeric argument of a quantified function gets the assert-time
 /// purifier's proxy (`numarg!<term>`, one name for one argument) with its
 /// defining equality asserted as a unit – journaled like a datatype lemma, so
-/// a second instance over the same argument adds nothing – while a numeral is
-/// left for the pin, a variable is left alone, a `Mul` coefficient is never
-/// proxied, an argument is proxied only where a quantified function takes it
-/// (though the substitution is global, as the purifier's, so the same compound
-/// term under another function is rewritten too), and a term under a binder is
-/// returned unchanged (a proxy is a free constant).
+/// a second instance over the same argument adds nothing – and the instance
+/// itself is returned as it was spelled (the application keeps its argument);
+/// a numeral is left for the pin, a variable is left alone, a `Mul`
+/// coefficient is never proxied, an argument is pinned only where a
+/// quantified function takes it, and a term under a binder is returned
+/// unchanged (a proxy is a free constant).
 #[test]
-fn instance_purification_term_by_term() {
+fn instance_pinning_term_by_term() {
     let mut solver = Solver::new();
     let mut m = TermManager::new();
     let int = m.sorts.int_sort;
@@ -510,71 +513,60 @@ fn instance_purification_term_by_term() {
         other => panic!("expected an application, got {other:?}"),
     };
     solver.quant.quantifier_uf_funcs.insert(f);
-
-    let purified = solver.purify_instance_uf_args(instance, &mut m);
-    assert_ne!(purified, instance);
-    let proxy_of = |arg: TermId| -> TermId {
-        let proxy = solver.quant.numarg_proxies[&arg];
-        let name = match &m.get(proxy).map(|t| t.kind.clone()) {
-            Some(TermKind::Var(n)) => m.resolve_str(*n).to_string(),
-            other => panic!("expected a variable, got {other:?}"),
+    let pinned = solver.pin_instance_compound_args(instance, &mut m);
+    assert_eq!(pinned, instance, "the application keeps its argument");
+    let w1 = m.mk_var(
+        &nixie_core::reserved::reserved_name("numarg", &x_minus_1.0.to_string()),
+        int,
+    );
+    let w2 = m.mk_var(
+        &nixie_core::reserved::reserved_name("numarg", &three_x.0.to_string()),
+        int,
+    );
+    for w in [w1, w2] {
+        let Some(TermKind::Var(n)) = m.get(w).map(|t| t.kind.clone()) else {
+            panic!("expected a variable");
         };
+        let name = m.resolve_str(n).to_string();
         assert!(
             name.starts_with("\\nixie.numarg!"),
             "the purifier's naming: {name}"
         );
-        proxy
-    };
-    let w1 = proxy_of(x_minus_1);
-    let w2 = proxy_of(three_x);
+    }
+    let definitions: Vec<TermId> = solver.dt.dt_axiom_instances.iter().copied().collect();
     assert_eq!(
-        solver.quant.numarg_proxies.len(),
+        definitions.len(),
         2,
-        "k, 2 and h's argument are not proxied"
+        "{definitions:?}: k, 2 and h's argument add nothing"
     );
-    let f_w1 = m.mk_apply("f", [w1], int);
-    let f_w2 = m.mk_apply("f", [w2], int);
-    let coef_purified = m.mk_mul([three, f_w1]);
-    let subterms: FxHashSet<TermId> = nixie_core::ast::collect_subterms(purified, &m)
-        .into_iter()
-        .collect();
-    assert!(subterms.contains(&f_w1));
-    assert!(subterms.contains(&f_w2));
-    assert!(
-        subterms.contains(&coef_purified),
-        "the substitution is global, as the purifier's"
-    );
-    let h_w1 = m.mk_apply("h", [w1], int);
-    assert!(
-        subterms.contains(&h_w1),
-        "the substitution is global: an argument proxied elsewhere is rewritten under h too"
-    );
-    assert!(subterms.contains(&f_k) && subterms.contains(&f_2));
-    assert!(!subterms.contains(&f_x_minus_1) && !subterms.contains(&h_x_minus_1));
     for definition in [m.mk_eq(w1, x_minus_1), m.mk_eq(w2, three_x)] {
         assert!(
             solver.dt.dt_axiom_instances.contains(&definition),
             "asserted as a unit: {definition:?}"
         );
+        assert!(
+            solver.atoms.term_to_var.contains_key(&definition),
+            "the definition was encoded into the SAT core"
+        );
     }
     assert!(
-        solver
-            .atoms
-            .term_to_var
-            .contains_key(&m.mk_eq(w1, x_minus_1)),
-        "the definitions were encoded into the SAT core"
+        solver.quant.numarg_proxies.is_empty(),
+        "nothing was substituted, so there is no proxy to resolve a value through"
     );
-
     // A second instance over the same arguments asserts nothing new.
     let encoded = solver.atoms.term_to_var.len();
-    assert_eq!(solver.purify_instance_uf_args(instance, &mut m), purified);
+    assert_eq!(
+        solver.pin_instance_compound_args(instance, &mut m),
+        instance
+    );
     assert_eq!(
         solver.atoms.term_to_var.len(),
         encoded,
         "the definitions are deduplicated"
     );
-
-    // Under a binder: unchanged.
+    // Under a binder: unchanged, and nothing asserted.
     let nested = m.mk_forall([("z", int)], f_x_minus_1);
-    assert_eq!(solver.purify_instance_uf_args(nested, &mut m), nested);
+    let encoded = solver.atoms.term_to_var.len();
+    assert_eq!(solver.pin_instance_compound_args(nested, &mut m), nested);
+    assert_eq!(solver.atoms.term_to_var.len(), encoded);
 }

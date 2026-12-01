@@ -643,22 +643,22 @@ fn a_check_leaves_the_mbqi_search_state_where_it_found_it() {
 ///   reason and is pinned only at the root cause.  This is upstream's original
 ///   exemption (`v0.3.2` measured `[474×4, 531×…]`, one step at call 5);
 ///   VSIDS / static-features routing / bound propagation shifted the onset.
-/// * `two-quant-arith` – one bounded step landing late: `[40×106, 124×…]`
-///   (the SAT solver keeps what it learned, so *when* a step lands is
-///   heuristic; the count is flat in the second half of the window).
-/// * `mixed-arith` – three bounded steps, settled by call 17: `[44, 58×16,
+/// * `two-quant-arith` – three bounded steps landing late: `[40×8, 67×103,
+///   81×10, 124×…]` (the SAT solver keeps what it learned, so *when* a step
+///   lands is heuristic; the count is flat in the second half of the window).
+/// * `mixed-arith` – three bounded steps, settled by call 3: `[44, 58×2,
 ///   128×…]`.
-/// * `multi-round` – two bounded steps at calls 0 and 1 to 144: `[36,
-///   144×…]`, and `two-quant-diseq` – two, at calls 0 and 11 to 232: `[83,
-///   105×10, 232×…]`.  The first check decides `multi-round` with no collision
-///   repair (its instance's compound argument is purified into a proxy the
-///   probe can pair; see `solver::tests::an_instance_compound_argument_is_
-///   purified_for_the_probe`); a re-run hands the search a candidate that is
-///   not a function – two spellings of one value the model publication minted
-///   – which the function-collision repair Ackermannizes (a batch per distinct
-///   vocabulary a later model adds), and from then on every re-run reproduces
-///   the same model.  `re_running_the_search_on_an_unchanged_goal_converges`
-///   sees the same steps and the flat tail.
+/// * `multi-round` – two bounded steps at calls 0 and 10 to 144: `[77,
+///   91×9, 144×…]`, and `two-quant-diseq` – one, at call 1 to 232: `[149,
+///   232×…]`.  The first check finds a candidate that is not a function
+///   (`(f 2)` against `(f (- x 1))` under `x = 3` – two spellings of one
+///   value the combination's probe does not pair, the compound argument
+///   being no application argument even where it is pinned into arithmetic;
+///   see `solver::encode::quant_pipeline::pin_instance_compound_args`), the
+///   function-collision repair Ackermannizes `f`'s vocabulary (a batch per
+///   distinct vocabulary a later model adds), and from then on every re-run
+///   reproduces the same model.  `re_running_the_search_on_an_unchanged_goal_
+///   converges` sees the same steps and the flat tail.
 ///
 /// Nothing about these goals goes unpinned as a result – the exemption is from
 /// *this* test's strict-equality assertion, not from the property:
@@ -792,12 +792,12 @@ fn learned_clauses_are_all_registered_in_the_learned_clause_ledger() {
 /// benchmark's size.
 #[test]
 fn each_mbqi_round_costs_no_more_clauses_than_the_first() {
-    // Measured on this benchmark: two boundaries in the first check.  Round
-    // 0 instantiates at the goal's terms (their compound arguments purified
-    // into proxies, `solver::encode::quant_pipeline::purify_instance_uf_args`),
-    // round 1 at the value the model then reads at `x` – the instance that
-    // decides the goal, `(=> (= x 3) (> (f 3) 10))`.
-    const EXPECTED_BOUNDARIES: usize = 2;
+    // Measured on this benchmark: one boundary in the search that decides
+    // it (two before the relevant set named the goal's terms and a
+    // non-functional candidate was re-solved with its congruence lemmas; the
+    // instance's compound argument is pinned into arithmetic meanwhile,
+    // `solver::encode::quant_pipeline::pin_instance_compound_args`).
+    const EXPECTED_BOUNDARIES: usize = 1;
 
     let mut ctx = Context::new();
     ctx.execute_script(MULTI_ROUND_BENCHMARK)
@@ -813,7 +813,7 @@ fn each_mbqi_round_costs_no_more_clauses_than_the_first() {
     // the combination does not merge.
     assert!(
         out.iter().any(|line| line == "sat"),
-        "the goal is satisfiable and its two rounds decide it, got {out:?}"
+        "the goal is satisfiable and its rounds decide it, got {out:?}"
     );
 
     let samples = ctx.solver().outcome.mbqi_round_clauses.clone();

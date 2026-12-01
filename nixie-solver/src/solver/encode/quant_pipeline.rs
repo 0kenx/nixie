@@ -121,7 +121,7 @@ impl Solver {
         // and deduplicated), so the cache holds the purified form: a
         // quantifier-free product of the expansion above is purified here
         // too, and a later round must not get the unpurified spelling back.
-        let prepared = self.purify_instance_uf_args(prepared, manager);
+        let prepared = self.pin_instance_compound_args(prepared, manager);
         if expanded {
             self.quant.prepared_ground_instances.insert(key, prepared);
             self.scopes
@@ -133,30 +133,57 @@ impl Solver {
         prepared
     }
 
-    /// Purify the compound numeric arguments of a quantified function's
-    /// applications in an instance into proxy variables, each with its
-    /// defining equality asserted as its own unguarded unit.
+    /// Pin the compound numeric arguments of a quantified function's
+    /// applications in an instance into arithmetic, each through a proxy
+    /// variable whose defining equality is asserted as its own unguarded
+    /// unit; the application keeps the argument it was spelled with.
     ///
-    /// [`Self::purify_numeric_uf_args`] runs when an *assertion* is encoded and,
-    /// for a function a quantifier mentions, pins its constant arguments and
-    /// leaves the compound ones alone.  An instance reaches the encoder later
-    /// and takes nothing with it: `(f (- x 1))`, minted by instantiating at a
-    /// region neighbour of the guard ground `x`, has an argument that is
+    /// [`Self::purify_numeric_uf_args`] runs when an *assertion* is encoded
+    /// and, for a function a quantifier mentions, pins its constant arguments
+    /// and leaves the compound ones alone.  An instance reaches the encoder
+    /// later and takes nothing with it: `(f (- x 1))`, minted by instantiating
+    /// at a region neighbour of the guard ground `x`, has an argument that is
     /// neither pinned (not closed) nor purified, is no arithmetic interface
     /// term, and the combination's model-equal probe cannot pair it with the
     /// `2` it denotes under a decided `x = 3` – so the candidate gave the
-    /// goal's `(f 2)` and the instance's `(f (- x 1))` different values, and the
-    /// function-collision repair paid an Ackermann batch and a re-solve for a
-    /// congruence one proxy would have let the probe merge.  The proxy is the
-    /// assert-time purifier's (`numarg!<term>`, so an argument purified at
-    /// both times has one name); numerals are left to the pin.
+    /// goal's `(f 2)` and the instance's `(f (- x 1))` different values, and
+    /// the function-collision repair paid an Ackermann batch and a re-solve
+    /// for a congruence one interface term would have let the probe merge.
     ///
-    /// The defining equality `(= w (- x 1))` is asserted as a unit of its own,
-    /// never inside the instance: a boundary quantifier's instance is emitted
-    /// as the clause `¬guard ∨ instance`, and a definition conjoined into that
-    /// clause would be free to float whenever the guard is false.  As a unit
-    /// it is a tautology, journaled and deduplicated like the datatype lemmas.
-    pub(in crate::solver) fn purify_instance_uf_args(
+    /// The proxy is the assert-time purifier's own (`numarg!<term>`, so an
+    /// argument purified at both times has one name), its unit is journaled
+    /// and deduplicated like a datatype lemma, and the walk is idempotent.
+    /// Numerals are left to the pin ([`Self::pin_instance_constants`]); a
+    /// `Mul` coefficient is never proxied (a coefficient is not an argument
+    /// position); a term under a binder is left alone (a proxy is a free
+    /// constant, and a definition conjoined into a boundary quantifier's
+    /// clause `¬guard ∨ instance` would float under a false guard – hence
+    /// units, never a conjunction).
+    ///
+    /// What the pin buys, and what it does not.  The compound argument
+    /// becomes an arithmetic term with a value the tableau assigns through a
+    /// variable (`w`), and the unit merges the two in EUF, so an equality the
+    /// arithmetic solver derives about the compound is stated about a
+    /// variable the encoder can name.  It does not make the combination's
+    /// model-equal probe pair the compound with a pinned numeral (the probe
+    /// reads application arguments, and `w` is not one): a candidate that
+    /// values `(f (- x 1))` and `(f 2)` apart under `x = 3` is still repaired
+    /// by the collision repair's Ackermann batch, as before.  It is not a
+    /// substitution: the application is not rewritten to `(f w)`, and nothing
+    /// is recorded in the arg → proxy map.
+    ///
+    /// Rewritten, every other reader of the instance
+    /// saw a new point – the skolem applications spelled inside the compound,
+    /// the congruence between an instance's application and the goal's own
+    /// spelling of it, the model's function table – and on AUFLIA/Rodin
+    /// `smt5907527023290641156` the search read the instance's `(parity w k)`
+    /// and the goal's `(parity e k)` as two points (the unit's equality atom
+    /// is an EUF merge only for a theory manager built after it), took 20
+    /// instantiation rounds for the one the base takes, and answered
+    /// `unknown` (136 G instructions) where the base and z3 answer `unsat`
+    /// (1.4 G); the UFLRA cells the rewriting sped up 7–19× are sped up
+    /// further without it (`smtlib.620535` 266 M → 8.7 M).
+    pub(in crate::solver) fn pin_instance_compound_args(
         &mut self,
         term: TermId,
         manager: &mut TermManager,
@@ -184,7 +211,8 @@ impl Solver {
                 }
             }
         }
-        let mut to_abstract: Vec<(TermId, nixie_core::sort::SortId)> = Vec::new();
+        let mut pinned: Vec<(TermId, nixie_core::sort::SortId)> = Vec::new();
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
         for st in collect_subterms(term, manager) {
             let Some(t) = manager.get(st) else { continue };
             let TermKind::Apply { func, args } = &t.kind else {
@@ -208,38 +236,31 @@ impl Solver {
                 );
                 let literal = matches!(at.kind, TermKind::IntConst(_) | TermKind::RealConst(_));
                 // Numerals stay for the pin (`pin_instance_constants`, as for
-                // an expanded range); a `Mul` coefficient is never proxied
-                // (the global substitution would rewrite the coefficient too).
-                if numeric && !already_shared && !literal && !coefficient_consts.contains(&arg) {
-                    to_abstract.push((arg, at.sort));
+                // an expanded range); a `Mul` coefficient is never proxied.
+                if numeric
+                    && !already_shared
+                    && !literal
+                    && !coefficient_consts.contains(&arg)
+                    && seen.insert(arg)
+                {
+                    pinned.push((arg, at.sort));
                 }
             }
         }
-        if to_abstract.is_empty() {
+        if pinned.is_empty() {
             return term;
         }
-        let mut map: FxHashMap<TermId, TermId> = FxHashMap::default();
-        let mut sides: Vec<TermId> = Vec::new();
-        for (arg, sort) in to_abstract {
-            if map.contains_key(&arg) {
-                continue;
-            }
+        for (arg, sort) in pinned {
             let v = manager.mk_var(
                 &nixie_core::reserved::reserved_name("numarg", &arg.0.to_string()),
                 sort,
             );
-            map.insert(arg, v);
-            sides.push(manager.mk_eq(v, arg));
-        }
-        let rewritten = super::substitute_keeping_bag_elements(term, &map, manager);
-        self.quant.numarg_proxies.extend(map);
-        for eq in sides {
+            let eq = manager.mk_eq(v, arg);
             if !self.dt.dt_axiom_instances.contains(&eq) {
                 self.assert_dt_lemma(eq, manager);
-                self.add_arith_eq_trichotomy(eq, manager);
             }
         }
-        rewritten
+        term
     }
 
     pub(in crate::solver) fn seed_quantifier_domains(&mut self, manager: &mut TermManager) {
