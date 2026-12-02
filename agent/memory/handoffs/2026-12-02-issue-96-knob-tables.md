@@ -13,7 +13,8 @@ next session should read first. The decision is ADR 0031
 | commit | what |
 |---|---|
 | `f0045ac7` | the seven switches whose `no_std` branch answered differently from an unset variable under `std` (gate subsumption, the SSR cascade, the pre-search ELS round, the effort-relative in-processing schedule, the vivify threshold skip, the dirty-set subsumption schedule, the assertion fold) take the measured default in every configuration; `nixie-nostd-smoke` asserts `SatKnobs::from_env() == SatKnobs::default()` under `no_std` |
-| (this pass) | `nixie_base::knob_table!` and its named rules (`nixie-base/src/knobs.rs`); `SatKnobs` (86 rows), `SatDiagnostics` (26) and `SatEnvOverrides` (5) in nixie-sat; `nixie_theories::Knobs` (19) carried by each theory solver; `SolverKnobs` (26) and `SolverDiagnostics` (9) in nixie-solver, with `SolverConfig::{knobs, sat_knobs, theory_knobs, core_knobs}`; `CoreKnobs` (1) on the term manager; 43 former trace variables are `tracing` targets, and the binary takes `RUST_LOG` for one target |
+| `203596d0` | `nixie_base::knob_table!` and its named rules (`nixie-base/src/knobs.rs`); `SatKnobs` (86 rows), `SatDiagnostics` (26) and `SatEnvOverrides` (5) in nixie-sat; `nixie_theories::Knobs` (19) carried by each theory solver; `SolverKnobs` (26) and `SolverDiagnostics` (9) in nixie-solver, with `SolverConfig::{knobs, sat_knobs, theory_knobs, core_knobs}`; `CoreKnobs` (1) on the term manager; 43 former trace variables are `tracing` targets; ADR 0031 and the configuration page |
+| `e1a7a463` | the binary takes `RUST_LOG=<target>=debug` for one diagnostic target; `bench/cap_survey.py` tallies through the `nixie_solver::caps` target |
 
 ## Where each acceptance bullet stands
 
@@ -66,8 +67,19 @@ moved: a non-Unicode value reads as unset (the tables read text; three
   `odd_width_identity_pairs_hold`, `memory_alias_shape_converges`,
   `memory_alias_shape_with_guard_clauses_both_polarities`), none in a
   path this pass touched.
-* `bench/perf_gate/run_gate.sh` against `28e82c65`: see the commit message
-  of the knob-table commit for the counters.
+* `just test-doc`: 116 pass, 30 ignored (the table macro's doc example is
+  the new one).
+* `bench/perf_gate/run_gate.sh`, candidate `203596d0` against a release
+  binary of `f0045ac7` built in a worktree (the pinned `28e82c65` is 635
+  commits behind `main` and its deltas are not this pass's): conflicts
+  1.000, decisions 1.000 on all 9 cells, wall 0.85, PASS. The first draft
+  was not identical (`NIXIE_PROBE_BOTH`'s `0` arms the second polarity;
+  the draft had it unset): a knob differential caught it – every nixie-sat
+  variable at `0` and `1` on a 300-variable 3-SAT goal (231 cells) and
+  every nixie-solver, nixie-theories and nixie-core variable on a QF_BV, a
+  QF_LIA and a QF_UF cell (315 cells), both binaries, 0 cells differ.
+* The perf gate's `BASELINE` pin wants re-pinning at a deliberate act
+  (`spec/system/measurement.md` §2.1): it names a September commit.
 
 ## The next seams
 
@@ -86,5 +98,6 @@ moved: a non-Unicode value reads as unset (the tables read text; three
 
 ## Artifacts
 
-* None kept: the release binary under `target/release/nixie` is the gate's
-  candidate; `precompile/` is as the session found it.
+* None kept: the baseline worktree `/tmp/nixie-base-f0045ac7` is removed;
+  `precompile/` is as the session found it (the gate's candidate was
+  `target/release/nixie`).
