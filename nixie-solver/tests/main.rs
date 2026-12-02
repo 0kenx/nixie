@@ -148,6 +148,8 @@ mod int_case_split_determinism_regressions;
 mod issue40_model_blocking;
 #[path = "issue71_combination.rs"]
 mod issue71_combination;
+#[path = "ite_table_bounds.rs"]
+mod ite_table_bounds;
 #[path = "lia_integration.rs"]
 mod lia_integration;
 #[path = "lia_quantifier_witnesses.rs"]

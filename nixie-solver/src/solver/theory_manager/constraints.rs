@@ -188,15 +188,15 @@ impl TheoryManager<'_> {
                         // Other equalities (EUF-mediated, or whose linear parse
                         // dropped an operand) are skipped – their bound's
                         // reason would be incomplete.
-                        // Issue #50: a pin of an extensionality witness
-                        // decides the witness's other atoms (and refutes a
-                        // bound it crosses) here, not one complete
-                        // assignment later.
+                        // A pin decides the term's other `(= x c)` atoms
+                        // here, and a witness's order atoms (and refutes a
+                        // bound it crosses) – not one complete assignment
+                        // later (`pin_propagation.rs`).
                         if let Some(fv) = genuine_fixed_var(lhs, rhs, manager) {
                             self.theories
                                 .arith()
                                 .note_fixed_var(lhs, fv, parsed.reason_term);
-                            if let Some(result) = self.derive_witness_bound_propagations(lhs, var) {
+                            if let Some(result) = self.derive_bound_propagations(lhs, var) {
                                 return result;
                             }
                         }
@@ -204,7 +204,7 @@ impl TheoryManager<'_> {
                             self.theories
                                 .arith()
                                 .note_fixed_var(rhs, fv, parsed.reason_term);
-                            if let Some(result) = self.derive_witness_bound_propagations(rhs, var) {
+                            if let Some(result) = self.derive_bound_propagations(rhs, var) {
                                 return result;
                             }
                         }
@@ -578,19 +578,18 @@ impl TheoryManager<'_> {
                         DlPrimaryResult::Consistent => true,
                         DlPrimaryResult::NotApplicable => false,
                     };
-                    // Issue #50: a one-variable atom on an extensionality
-                    // witness just bounded it; the witness's other atoms are
-                    // decided (and a crossed bound refuted) here.
-                    if self.armed_for_element_witnesses() {
-                        let mut nonzero = parsed
-                            .terms
-                            .iter()
-                            .filter(|(_, c)| !num_traits::Zero::is_zero(c));
-                        if let (Some((term, _)), None) = (nonzero.next(), nonzero.next())
-                            && let Some(result) = self.derive_witness_bound_propagations(*term, var)
-                        {
-                            return result;
-                        }
+                    // A one-variable atom just bounded its term: the
+                    // term's `(= x c)` atoms are decided here, and a
+                    // witness's order atoms (a crossed bound on a witness
+                    // refuted) – `pin_propagation.rs`.
+                    let mut nonzero = parsed
+                        .terms
+                        .iter()
+                        .filter(|(_, c)| !num_traits::Zero::is_zero(c));
+                    if let (Some((term, _)), None) = (nonzero.next(), nonzero.next())
+                        && let Some(result) = self.derive_bound_propagations(*term, var)
+                    {
+                        return result;
                     }
                     if !dl_exact {
                         // See the equality branch above: cheap crossed-bound

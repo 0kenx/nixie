@@ -498,9 +498,12 @@ pub(crate) struct TheoryManager<'a> {
     /// "final-check storm" shape); the fixed-variable propagations are
     /// armed for them, as they are for QF_UFIDL's finite-domain variables.
     set_element_propagation: bool,
-    /// The atoms a pin of `x` decides, by `x` – every `(= x c)` and every
-    /// one-variable order atom `coef·x ◦ k` – built on first use, for the
-    /// pin propagation of issue #50 ([`PinAtom`]).
+    /// The atoms a bound on `x` decides, by `x` – every `(= x c)` of a flattened
+    /// equality-`ite` table's result, and for an extensionality witness every
+    /// `(= x c)` and one-variable order atom `coef·x ◦ k` and arrangement atom
+    /// over witnesses – built on first use, for the pin propagation of issue
+    /// #50 and the table propagation of issue #120
+    /// (`theory_manager/pin_propagation.rs`, [`PinAtom`]).
     pin_index: Option<FxHashMap<TermId, SmallVec<[PinAtom; 4]>>>,
     /// A large-`distinct` injective-map encoding is live (borrowed from the
     /// `Solver`).  Gates the co-located care-split proposals in

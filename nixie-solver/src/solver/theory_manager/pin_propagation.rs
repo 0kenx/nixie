@@ -1,4 +1,39 @@
-//! Issue #50: what **bounds** on extensionality witnesses decide, eagerly.
+//! What **bounds** on a term decide, eagerly: a flattened equality-`ite`
+//! table's result decides its rows (issue #120), and the extensionality
+//! witnesses decide their order atoms (issue #50).
+//!
+//! # The table's result
+//!
+//! An equality-`ite` lookup table read at a constant was refuted one row at
+//! a time, each row after a full re-descent of the vocabulary.  The table
+//! `(ite (= q k₁) v₁ (ite (= q k₂) v₂ … d))` is flattened
+//! (`Solver::flatten_eq_ite_tables`) to one result `r` with the rows
+//! `(= q kᵢ) ⇒ (= r vᵢ)` and the default `(∧ᵢ (≠ q kᵢ)) ⇒ (= r d)`, and the
+//! read `(not (>= r 0))` bounds `r`: a bound on `r` that excludes a row's
+//! value refutes that row's equality – `r < 0` with every `vᵢ ≥ 0` refutes
+//! all of them, and the default's – and nothing propagated it.  The
+//! arithmetic solver had the bound the moment its atom was asserted (a
+//! one-variable atom `x ◖ c` bounds `x` at once); the equality atoms over
+//! `r` were never read against it, so the SAT core decided the rows one by
+//! one, the final check refuted each, and a unit was learned per row: 50 k
+//! decisions at 40 rows, 158 k at 80, 818 k at 160, where z3 decides
+//! nothing – and the publication certificate's 100 000-decision budget
+//! turned that into `unknown` for the quantified points of #82 at n ≥ 80.
+//!
+//! So the `(= r v)` atoms of a table's result are indexed under `r`, and a
+//! bound on `r` – a pin, a one-variable order atom, either polarity –
+//! decides them: `v` outside `[lower, upper]` is a propagated `¬(= r v)`
+//! with the bounding atoms as its reason, and `r` pinned at `v` is a
+//! propagated `(= r v)`. Two-sided by construction (an equality is the
+//! conjunction of its two one-sided readings, so it is refuted when either
+//! is), exact over the rationals as well as the integers (a strict bound
+//! keeps its infinitesimal), and a tautology over the cited atoms: the
+//! clause `¬B₁ ∨ … ∨ ¬Bₘ ∨ A` for a propagated `A` under bounds `B`.  The
+//! table above is refuted at the root: `r < 0` gives `¬(= r vᵢ)` for every
+//! row, the rows' clauses give `¬(= q kᵢ)`, and the default's clause is
+//! false – no decision.
+//!
+//! # The witnesses' order atoms
 //!
 //! A set pair's extensionality witness `k` (`~(= a b)` ⇒ `(k ∈ a) ⊕ (k ∈
 //! b)`, a fresh integer element) carries the arithmetic layer's atoms on it:
@@ -11,15 +46,8 @@
 //! at once – `(= k 1)` is false under `k ≥ 2`; `(> 1 k)` is true under
 //! `k = 2`; with `k` and `k'` both pinned, `(< k k')` is decided – and this
 //! module propagates it, with the bounding atoms as its reasons. An atom
-//! already assigned the other way is a conflict by those atoms alone.
-//!
-//! Both are tautologies of arithmetic over the atoms cited: the clause
-//! `¬B₁ ∨ … ∨ ¬Bₘ ∨ A` for a propagated `A` under bounds `B`, and the empty
-//! clause over a crossed pair. Exact over the rationals as well as the
-//! integers: a strict bound keeps its infinitesimal, and an atom is forced
-//! only when the whole box decides it.
-//!
-//! # The shape this is for
+//! already assigned the other way is a conflict by those atoms alone, and
+//! so is a crossed pair of bounds on a witness.
 //!
 //! Without this the SAT core committed the witnesses' atoms inconsistently
 //! (`(= k 2)` with `(> 2 k)`, two pins, `k ≤ 1` with `k ≥ 2`), and each
@@ -29,14 +57,22 @@
 //! and 16 k conflicts to answer `sat`, and the checker's 2 000-conflict
 //! budget made it `Unknown`.
 //!
-//! # Scope: the extensionality witnesses only
+//! # Scope: every other term's atoms are the search's
 //!
-//! The channel is written for the `set-ext` witnesses and armed for them
-//! alone ([`TheoryManager::is_set_extensionality_witness`]). Pins of other
-//! terms (the `rel.join` witnesses, the cardinality slacks, the `choose`
-//! proxies) are left to the search: propagating their atoms made the honesty
-//! net read the candidate model false on the join and `choose` regressions,
-//! which is the axiom encodings' business, not a bound's.
+//! The equality propagation was measured over every numeric term and is
+//! confined to the table's result for two recorded reasons.  On QF_UFIDL
+//! each propagated `¬(= x c)` activates the atom's trichotomy clause, the
+//! strict atoms decided from it enter the tableau, and every entry re-runs
+//! the Dutertre channel below: `vlsat3_f30` at a fixed 3 000-conflict
+//! budget cost 4.6× the instructions.  And the set reductions admit
+//! candidates their model synthesis declines (the cardinality is blind to a
+//! join's splits), so the search's reach of a publishable model is fragile
+//! – with the propagation over the join middles' and the tuples' selectors'
+//! atoms, `a_join_over_a_singleton_operand_keeps_its_witness` answered
+//! `unknown` where the unprompted search had not.  Those are the axiom
+//! encodings' business, not a bound's.  The order-atom channel is written
+//! for the `set-ext` witnesses and armed for them alone
+//! ([`TheoryManager::is_set_extensionality_witness`]).
 //!
 //! # Why not the bound-propagation channel
 //!
@@ -62,13 +98,14 @@ use smallvec::SmallVec;
 use super::TheoryCheckResult;
 use super::TheoryManager;
 
-/// One atom over extensionality witnesses alone: `Σ coefᵢ·xᵢ ◖ constant` (an
-/// equality is the two one-variable atoms `= c`, kept as one entry).
-/// Indexed under each of its terms, so a bound on any of them re-evaluates
-/// it.
+/// One atom a bound on one of its terms decides: `(= x c)` for a flattened
+/// table's result (and an extensionality witness), kept as one entry; and,
+/// for an extensionality witness, an order atom `Σ coefᵢ·xᵢ ◖ constant`
+/// over witnesses alone.  Indexed under each of its terms, so a bound on
+/// any of them re-evaluates it.
 #[derive(Clone)]
 pub(super) enum PinAtom {
-    /// `(= x c')`.
+    /// `(= x c)`.
     Eq(Var, Rational64),
     /// `Σ coefᵢ·xᵢ ◖ constant`.
     Order(
@@ -96,8 +133,8 @@ impl TheoryManager<'_> {
     /// Whether `t` is a set pair's **extensionality witness** – the integer
     /// element the set reduction mints for `~(= a b)`
     /// ([`nixie_core::reserved::is_reserved_tag`] with the `set-ext` tag),
-    /// the variable the issue-#50 propagations are written for (see the
-    /// module docs for why it alone).
+    /// the variable the issue-#50 order-atom propagations are written for
+    /// (see the module docs for why it alone).
     pub(crate) fn is_set_extensionality_witness(&self, t: TermId) -> bool {
         self.manager.get(t).is_some_and(|d| {
             matches!(d.kind, TermKind::Var(name)
@@ -105,38 +142,44 @@ impl TheoryManager<'_> {
         })
     }
 
-    /// The eager step after `x` (an extensionality witness) was bounded – by
-    /// a pin or by an order atom over witnesses, `asserted` positive or
-    /// negative: the tracker's bounds on the witnesses decide every other
-    /// atom over them, and crossed bounds are a conflict.
+    /// The eager step after `x` was bounded – by a pin or by a one-variable
+    /// order atom over `x`, `asserted` positive or negative: the tracker's
+    /// bounds on `x` decide `x`'s `(= x c)` atoms (a table's result; a
+    /// witness), a witness's order atoms over `x`, and crossed bounds on a
+    /// witness.
     ///
     /// `None` when nothing is decided. A bound whose reason names no live
     /// Boolean atom is left alone: the clause builder cannot justify it (it
     /// would answer `None`, and the solver `Unknown`), and the final check
     /// explains such a crossing through the tableau instead.
-    pub(crate) fn derive_witness_bound_propagations(
+    pub(crate) fn derive_bound_propagations(
         &mut self,
         x: TermId,
         asserted: Var,
     ) -> Option<TheoryCheckResult> {
-        if !self.armed_for_element_witnesses() || !self.is_set_extensionality_witness(x) {
-            return None;
-        }
         let (lower, upper) = self.theories.arith().prop_bounds_of(x);
         if lower.is_none() && upper.is_none() {
             return None;
         }
-        self.build_witness_index();
+        self.build_pin_index();
         let atoms = self.pin_index.as_ref()?.get(&x)?.clone();
+        // A pin records both bounds under its own atom: cite it once.
         let mut reason: SmallVec<[Lit; 8]> = SmallVec::new();
         for bound in [&lower, &upper].into_iter().flatten() {
             if !self.reason_is_live_atom(bound.1) {
                 return None;
             }
-            reason.push(self.true_literal_of(bound.1)?);
+            let lit = self.true_literal_of(bound.1)?;
+            if !reason.contains(&lit) {
+                reason.push(lit);
+            }
         }
-        // Crossed bounds: the bounding atoms alone refute the assignment.
-        if let (Some((lo, a)), Some((hi, b))) = (&lower, &upper)
+        // The order atoms are a witness's alone, and so is the crossed-pair
+        // conflict (elsewhere the simplex's own crossed-bound probe runs
+        // right after the assertion).
+        let witness = self.armed_for_element_witnesses() && self.is_set_extensionality_witness(x);
+        if witness
+            && let (Some((lo, a)), Some((hi, b))) = (&lower, &upper)
             && lo > hi
         {
             return Some(self.conflict_from_terms(&[*a, *b]));
@@ -150,6 +193,7 @@ impl TheoryManager<'_> {
                     };
                     (*v, forced, reason.clone())
                 }
+                PinAtom::Order(..) if !witness => continue,
                 PinAtom::Order(v, terms, constant, kind) => {
                     // Every term's bounds: `x`'s (the trigger) and, for an
                     // arrangement atom between two witnesses, the other's –
@@ -227,6 +271,29 @@ impl TheoryManager<'_> {
         (!props.is_empty()).then_some(TheoryCheckResult::Propagated(props))
     }
 
+    /// Whether `t` is the result of a flattened equality-`ite` table – the
+    /// fresh variable `Solver::flatten_eq_ite_tables` (`solver/ite_table.rs`)
+    /// reads a lookup spine through, named with the `ite-table` tag
+    /// ([`nixie_core::reserved::is_reserved_tag`]) – the term whose `(= r v)`
+    /// atoms the equality propagation decides (see the module docs).
+    fn is_ite_table_result(&self, t: TermId) -> bool {
+        self.manager.get(t).is_some_and(|d| {
+            matches!(d.kind, TermKind::Var(name)
+                if nixie_core::reserved::is_reserved_tag(self.manager.resolve_str(name), "ite-table"))
+        })
+    }
+
+    /// Whether the `(= x c)` atoms over `x` are the equality propagation's:
+    /// a flattened table's result, always; an extensionality witness's where
+    /// its order atoms are armed ([`Self::armed_for_element_witnesses`]);
+    /// every other term's are the search's alone (see the module docs).
+    fn propagates_equality_atoms_of(&self, x: TermId) -> bool {
+        if self.is_ite_table_result(x) {
+            return true;
+        }
+        self.is_set_extensionality_witness(x) && self.armed_for_element_witnesses()
+    }
+
     /// Whether `term` is a live Boolean atom the clause builder can blame.
     fn reason_is_live_atom(&self, term: TermId) -> bool {
         self.term_to_var.contains_key(&term) && self.reason_literal_is_live(term)
@@ -243,10 +310,11 @@ impl TheoryManager<'_> {
         }
     }
 
-    /// Build the index of atoms over witnesses, by term, once per manager
-    /// (the atom maps it borrows do not change under it; atoms minted
-    /// mid-search rebuild the manager).
-    fn build_witness_index(&mut self) {
+    /// Build the index of atoms by term, once per manager (the atom maps it
+    /// borrows do not change under it; atoms minted mid-search rebuild the
+    /// manager): the `(= x c)` atoms the equality propagation decides under
+    /// their `x`, and a witness's order atoms under each of their terms.
+    fn build_pin_index(&mut self) {
         if self.pin_index.is_some() {
             return;
         }
@@ -257,9 +325,9 @@ impl TheoryManager<'_> {
             };
             match (
                 super::genuine_fixed_var(*a, *b, self.manager)
-                    .filter(|_| self.is_set_extensionality_witness(*a)),
+                    .filter(|_| self.propagates_equality_atoms_of(*a)),
                 super::genuine_fixed_var(*b, *a, self.manager)
-                    .filter(|_| self.is_set_extensionality_witness(*b)),
+                    .filter(|_| self.propagates_equality_atoms_of(*b)),
             ) {
                 (Some(value), _) => index.entry(*a).or_default().push(PinAtom::Eq(v, value)),
                 (None, Some(value)) => index.entry(*b).or_default().push(PinAtom::Eq(v, value)),
@@ -475,6 +543,53 @@ mod tests {
         assert_eq!(
             interval_decides_order(&[pin1, (None, None)], &two, k(0), ArithConstraintType::Lt),
             None
+        );
+    }
+
+    /// The two-sided reading of an equality atom: a bound on either side that
+    /// excludes the numeral refutes it, on the strict side too (`r < 0`
+    /// refutes `(= r 0)`, and every `(= r i)` with `i > 0`), and an interval
+    /// that contains the numeral without pinning it decides nothing.
+    #[test]
+    fn an_equality_to_a_numeral_is_decided_two_sided() {
+        let k = Rational64::from_integer;
+        // `r < 0`: upper `0 − δ`, no lower.
+        let negative: Box = (None, Some(b(0, -1)));
+        assert_eq!(
+            interval_decides_equality(&negative.0, &negative.1, k(0)),
+            Some(false)
+        );
+        assert_eq!(
+            interval_decides_equality(&negative.0, &negative.1, k(79)),
+            Some(false)
+        );
+        assert_eq!(
+            interval_decides_equality(&negative.0, &negative.1, k(-1)),
+            None
+        );
+        // `r > 5`: lower `5 + δ`.
+        let above: Box = (Some(b(5, 1)), None);
+        assert_eq!(
+            interval_decides_equality(&above.0, &above.1, k(5)),
+            Some(false)
+        );
+        assert_eq!(
+            interval_decides_equality(&above.0, &above.1, k(4)),
+            Some(false)
+        );
+        assert_eq!(interval_decides_equality(&above.0, &above.1, k(6)), None);
+        // `3 ≤ r ≤ 7`: `(= r 5)` and `(= r 7)` undecided, `(= r 2)` and
+        // `(= r 8)` refuted.
+        let span: Box = (Some(b(3, 0)), Some(b(7, 0)));
+        assert_eq!(interval_decides_equality(&span.0, &span.1, k(5)), None);
+        assert_eq!(interval_decides_equality(&span.0, &span.1, k(7)), None);
+        assert_eq!(
+            interval_decides_equality(&span.0, &span.1, k(2)),
+            Some(false)
+        );
+        assert_eq!(
+            interval_decides_equality(&span.0, &span.1, k(8)),
+            Some(false)
         );
     }
 }
