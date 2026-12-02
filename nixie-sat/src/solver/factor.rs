@@ -129,6 +129,7 @@
 //! (`SolverConfig::enable_factoring` or `NIXIE_FACTOR=1`).
 
 use crate::clause::ClauseId;
+use crate::knobs::FreshSchedule;
 use crate::literal::{Lit, Var};
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -153,102 +154,6 @@ const FACTOR_COMPACT_THRESHOLD: usize = 1_000_000;
 const MARK_FACTOR: u8 = 1;
 const MARK_QUOTIENT: u8 = 2;
 const MARK_NOUNTED: u8 = 4;
-
-/// Env override for the tick budget (diagnostics; applies to every pass).
-fn factor_budget_override() -> Option<u64> {
-    #[cfg(feature = "std")]
-    {
-        crate::env::get("NIXIE_FACTOR_BUDGET")
-            .ok()
-            .and_then(|v| v.parse().ok())
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        None
-    }
-}
-
-/// Whether the chain factor is enabled (config flag or `NIXIE_FACTOR=1`).
-/// Mid-search factoring rounds: default OFF.  The 2026-09-18 corpus A/B
-/// (10 seeds x 30 instances) measured the factoring value entirely at
-/// pre-search (oddball 125x, Break_t 15x, x9 1.5x conflicts; the
-/// introductions land in the pre-search one-shot) while the mid-search
-/// rounds pay 60x wall at zero introductions on b21/b22 (allocation churn
-/// per round and a trajectory shift with no yield).  Opt back in with
-/// `NIXIE_FACTOR_MID=1` (the full kissat shape) for future study.
-#[cfg(feature = "std")]
-pub(super) fn factor_mid_rounds_enabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_FACTOR_MID")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-    })
-}
-#[cfg(not(feature = "std"))]
-pub(super) fn factor_mid_rounds_enabled() -> bool {
-    false
-}
-
-pub(super) fn factor_enabled_cfg(config: &super::SolverConfig) -> bool {
-    if config.enable_factoring {
-        return true;
-    }
-    #[cfg(feature = "std")]
-    {
-        crate::env::get("NIXIE_FACTOR").as_deref() == Ok("1")
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
-
-/// Fresh-variable schedule arm (see [`Solver::factor_adjust_fresh`]).
-enum FactorSched {
-    /// kissat default: oldest end of VMTF (decided last); VSIDS score 0.
-    Back,
-    /// The handover doc's reading: bump to the tail (next decisions).
-    Front,
-    /// No adjustment (our `new_var` already enqueues at the tail).
-    Leave,
-}
-
-fn factor_sched_mode() -> FactorSched {
-    #[cfg(feature = "std")]
-    {
-        match crate::env::get("NIXIE_FACTOR_SCHED").as_deref() {
-            Ok("back") => FactorSched::Back,
-            Ok("leave") => FactorSched::Leave,
-            // Default `front` (decide hubs first): the MEASURED best arm
-            // for our search – worker_550 complete-pass conflicts
-            // front 10-24k / leave 31k / back 473k (back, kissat's actual
-            // source semantics, is catastrophic under our VMTF/phase
-            // dynamics; kissat's own search is tuned around it).  The
-            // handover doc's "front" reading is thus right for us in
-            // effect, even though it misreads kissat.
-            _ => FactorSched::Front,
-        }
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        FactorSched::Front
-    }
-}
-
-/// Whether per-chain shape tracing is on (`NIXIE_FACTOR_TRACE=2`, first 20
-/// chains).
-fn chain_trace_enabled(applies: usize) -> bool {
-    #[cfg(feature = "std")]
-    {
-        crate::env::get("NIXIE_FACTOR_TRACE").as_deref() == Ok("2") && applies < 20
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        let _ = applies;
-        false
-    }
-}
 
 /// One chain link's clause: binary `(factor ∨ q)` or large `(factor ∨ A)`.
 ///
@@ -424,9 +329,11 @@ impl FactorState {
 }
 
 impl Solver {
-    /// Whether the chain factor is enabled (see [`factor_enabled_cfg`]).
+    /// Whether the chain factor is enabled: the typed
+    /// `SolverConfig::enable_factoring`, or the `NIXIE_FACTOR` switch
+    /// ([`crate::knobs::SatKnobs::factor`]).
     pub(super) fn factor_enabled(&self) -> bool {
-        factor_enabled_cfg(&self.config)
+        self.config.enable_factoring || self.config.knobs.factor
     }
 
     /// One full factorization pass (kissat `kissat_factor` +
@@ -471,7 +378,7 @@ impl Solver {
         // Cumulative budget (kissat: the first factorization gets
         // `factoriniticks`; later ones `factor_ticks + factoreffort‰ ×
         // max(window, mineffort)`).
-        let delta = match factor_budget_override() {
+        let delta = match self.config.knobs.factor_budget {
             Some(t) => t,
             None if self.stats.factor_passes == 1 => FACTOR_INIT_TICKS,
             None => {
@@ -485,8 +392,7 @@ impl Solver {
 
         let initial = (2 * self.num_vars) as u32;
         let occ_tmp = self.build_factor_occurrence_index();
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_FACTOR_TRACE").is_ok() {
+        if tracing::enabled!(target: "nixie_sat::factor", tracing::Level::DEBUG) {
             let live_bins = self
                 .clauses
                 .iter_ids()
@@ -511,6 +417,7 @@ impl Solver {
                 })
                 .count();
             tracing::debug!(
+                target: "nixie_sat::factor",
                 "factor_entry: live_binaries={live_bins} big_edges={big_edges} \
                  vars={} marks={} assigned={} dirty_bits={} sched_able={}",
                 self.num_vars,
@@ -620,10 +527,12 @@ impl Solver {
             }
 
             let first = Lit::from_code(code);
-            let chain_trace = chain_trace_enabled(state.applies);
+            // The first twenty chains' shape trace: a `nixie_sat::factor::chain` event.
+            let chain_trace = state.applies < 20
+                && tracing::enabled!(target: "nixie_sat::factor::chain", tracing::Level::DEBUG);
             let q0 = self.factor_first(&mut state, &occ, first);
             if chain_trace {
-                tracing::debug!("chain: first={} q0={q0}", first.code());
+                tracing::debug!(target: "nixie_sat::factor::chain","chain: first={} q0={q0}", first.code());
             }
             if q0 > 1 {
                 let mut ext = 0usize;
@@ -631,12 +540,12 @@ impl Solver {
                     let Some(next) = next else { break };
                     if next_count < 2 {
                         if chain_trace {
-                            tracing::debug!("  stopped: next_count={next_count} ext={ext}");
+                            tracing::debug!(target: "nixie_sat::factor::chain", "  stopped: next_count={next_count} ext={ext}");
                         }
                         break;
                     }
                     if chain_trace && ext < 8 {
-                        tracing::debug!("  ext={ext} next={} count={next_count}", next.code());
+                        tracing::debug!(target: "nixie_sat::factor::chain", "  ext={ext} next={} count={next_count}", next.code());
                     }
                     ext += 1;
                     state.links += 1;
@@ -644,7 +553,7 @@ impl Solver {
                 }
                 if let Some((idx, reduction)) = factor_best_quotient(&state) {
                     if chain_trace {
-                        tracing::debug!("  best_quotient idx={idx} reduction={reduction}");
+                        tracing::debug!(target: "nixie_sat::factor::chain", "  best_quotient idx={idx} reduction={reduction}");
                     }
                     if reduction > state.bound {
                         state.applies += 1;
@@ -652,6 +561,7 @@ impl Solver {
                         state.sum_n += state.quotients[idx].clauses.len();
                         if chain_trace {
                             tracing::debug!(
+                                target: "nixie_sat::factor::chain",
                                 "  APPLY m={} n={}",
                                 idx + 1,
                                 state.quotients[idx].clauses.len()
@@ -671,9 +581,9 @@ impl Solver {
         self.factor_adjust_fresh(&mut state);
         self.stats.factor_ticks += state.ticks;
         self.stats.factor_introduced += state.introduced as u64;
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_FACTOR_TRACE").is_ok() {
+        if tracing::enabled!(target: "nixie_sat::factor", tracing::Level::DEBUG) {
             tracing::debug!(
+                target: "nixie_sat::factor",
                 "factor_pass: round={round} introduced={} ticks={} completed={completed} \
                  pops={} processed={} links={} applies={} avg_m={:.1} avg_n={:.1} \
                  mism_repush={} mism_drop={} inactive={} undirty={} \
@@ -1451,14 +1361,14 @@ impl Solver {
         if state.fresh.is_empty() {
             return;
         }
-        match factor_sched_mode() {
-            FactorSched::Back => self.vmtf.enqueue_oldest_and_restamp(&state.fresh),
-            FactorSched::Front => {
+        match self.config.knobs.factor_sched {
+            FreshSchedule::Back => self.vmtf.enqueue_oldest_and_restamp(&state.fresh),
+            FreshSchedule::Front => {
                 for &v in &state.fresh {
                     self.vmtf.bump(v, |v| self.trail.is_assigned(v));
                 }
             }
-            FactorSched::Leave => {}
+            FreshSchedule::Leave => {}
         }
     }
 }

@@ -362,12 +362,12 @@ impl ArithSolver {
         rhs: Rational64,
         reason: TermId,
     ) -> Option<(VarId, Option<(VarId, Rational64)>)> {
-        if !matches!(atom_slack_memo_mode(), MemoMode::All)
+        if !matches!(self.knobs.atom_slack_memo, AtomSlackMemo::All)
             && !matches!(
-                (atom_slack_memo_mode(), kind),
-                (MemoMode::NonStrict, AssertKind::Le | AssertKind::Ge)
+                (self.knobs.atom_slack_memo, kind),
+                (AtomSlackMemo::NonStrict, AssertKind::Le | AssertKind::Ge)
                     | (
-                        MemoMode::Strict,
+                        AtomSlackMemo::Strict,
                         AssertKind::StrictUpper | AssertKind::StrictLower
                     )
             )

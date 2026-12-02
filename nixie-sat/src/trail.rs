@@ -438,15 +438,14 @@ impl Trail {
         }
         self.assignments.truncate(write);
         #[cfg(feature = "std")]
-        if tracing::enabled!(tracing::Level::DEBUG) {
+        if tracing::enabled!(target: "nixie_sat::trail", tracing::Level::DEBUG) {
             use std::sync::atomic::{AtomicU64, Ordering};
             static BTN: AtomicU64 = AtomicU64::new(0);
             let n = BTN.fetch_add(1, Ordering::Relaxed);
-            tracing::debug!("[bt] level={} new_len={}", level, write);
-            if let Ok(want) = crate::env::get("NIXIE_BT_WHERE")
-                && want.parse::<u64>() == Ok(n)
-            {
+            tracing::debug!(target: "nixie_sat::trail", "[bt] level={} new_len={}", level, write);
+            if crate::diagnostics::diag().bt_where == Some(n) {
                 tracing::debug!(
+                    target: "nixie_sat::trail",
                     "[bt-where] n={}\n{}",
                     n,
                     std::backtrace::Backtrace::force_capture()

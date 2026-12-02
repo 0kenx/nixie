@@ -93,8 +93,52 @@ const _: () = assert!(core::mem::size_of::<Watcher>() == 12);
 /// be *counted* exactly as the old scheme counted them (including lingering
 /// after a retire, until the next rebuild). See
 /// `studies/2026-09-big-authoritative-bcp.md`.
+/// Which CSR watch-list arms are on for one solver
+/// (`SatKnobs::{csr_b, csr_scan, csr_read}` and the `NIXIE_CSR_SHADOW`
+/// diagnostic): the representation a [`WatchLists`] builds is chosen at
+/// its construction and read from here, never from the environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct CsrMode {
+    /// The CSR is the only live representation (`NIXIE_CSR_B=1`).
+    pub b: bool,
+    /// The swapped-dual scan (`NIXIE_CSR_SCAN=1`).
+    pub scan: bool,
+    /// Production readers iterate the CSR (`NIXIE_CSR_READ=1`).
+    pub read: bool,
+    /// The drift shadow is maintained (`NIXIE_CSR_SHADOW=1`, a diagnostic).
+    pub shadow: bool,
+}
+
+impl CsrMode {
+    /// The arms off: the `Vec` watch lists alone.
+    pub const OFF: Self = Self {
+        b: false,
+        scan: false,
+        read: false,
+        shadow: false,
+    };
+
+    /// The arms a configuration selects, with the shadow the process's
+    /// diagnostics ask for.
+    pub(crate) fn from_knobs(knobs: &crate::knobs::SatKnobs) -> Self {
+        Self {
+            b: knobs.csr_b,
+            scan: knobs.csr_scan,
+            read: knobs.csr_read,
+            shadow: crate::diagnostics::diag().csr_shadow,
+        }
+    }
+
+    /// Whether the CSR mirror is attached at all.
+    pub(crate) fn any(self) -> bool {
+        self.b || self.scan || self.read || self.shadow
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct WatchLists {
+    /// The CSR arms this solver runs.
+    pub(crate) csr_mode: CsrMode,
     /// Watch list for each literal (length ≥ 3 clauses only).
     watches: Vec<Vec<Watcher>>,
     /// Per-literal count of binary clauses keyed here in the old scheme
@@ -104,7 +148,8 @@ pub struct WatchLists {
     /// next propagate of that literal, matching lazy ghost removal ticks.
     ghost_debt: Vec<u32>,
     /// Maintained CSR shadow (`NIXIE_CSR_SHADOW=1`, slices 1.5-3 of the
-    /// CSR-watches migration – `agent/memory/studies/2026-09-13-csr-watches-kickoff.md`).
+    /// CSR-watches migration – `agent/memory/studies/2026-09-13-csr-watches-kickoff.md`),
+    /// attached when [`Self::csr_mode`] names any arm.
     /// `None` on default paths: every mirror below is a single None-check,
     /// and nothing on a default path constructs one.
     csr: Option<CsrWatchLists>,
@@ -1118,14 +1163,23 @@ impl WatchLists {
         0
     }
 
-    /// Create new watch lists for n variables
+    /// Create new watch lists for n variables: the `Vec` lists alone, every
+    /// CSR arm off (the configuration's arms come through
+    /// [`Self::with_csr_mode`]).
     #[must_use]
     pub fn new(num_vars: usize) -> Self {
+        Self::with_csr_mode(num_vars, CsrMode::OFF)
+    }
+
+    /// Create new watch lists for n variables under the given CSR arms.
+    #[must_use]
+    pub(crate) fn with_csr_mode(num_vars: usize, csr_mode: CsrMode) -> Self {
         Self {
+            csr_mode,
             // The flip: the Vec side is dead in CSR-primary mode – its
             // 2·num_vars headers (~450 MB on the 9.4M-var class) are not
             // allocated at all.
-            watches: if csr_b_enabled() {
+            watches: if csr_mode.b {
                 Vec::new()
             } else {
                 vec![Vec::new(); num_vars * 2]
@@ -1141,11 +1195,7 @@ impl WatchLists {
             // bit-identical conflict counts – a 3-6x wall inflation on
             // watch-dense instances with zero semantic effect.  Attach only
             // when one of the CSR knobs actually asks for it.
-            csr: if csr_shadow_enabled()
-                || csr_scan_enabled()
-                || csr_read_enabled()
-                || csr_b_enabled()
-            {
+            csr: if csr_mode.any() {
                 Some(CsrWatchLists::default())
             } else {
                 None
@@ -1334,7 +1384,7 @@ impl WatchLists {
         // Commit-B mode: the CSR overflow is the only representation – the
         // Vec side is dead weight (its lists must stay empty so any read
         // surfaces as a bug, not a silent divergence).
-        if !csr_b_enabled() {
+        if !self.csr_mode.b {
             self.push_only(lit, watcher);
         }
         if let Some(csr) = &mut self.csr {
@@ -1525,8 +1575,7 @@ impl WatchLists {
     /// `NIXIE_CSR_READ=1`, the `Vec` list otherwise (identical content by
     /// the drift invariant).
     pub fn iter_combined(&self, lit: Lit) -> Box<dyn Iterator<Item = &Watcher> + '_> {
-        #[cfg(feature = "std")]
-        if (crate::watched::csr_read_enabled() || crate::watched::csr_b_enabled())
+        if (self.csr_mode.read || self.csr_mode.b)
             && let Some(c) = self.csr.as_ref()
         {
             let (p, x) = c.spans(lit);
@@ -1624,7 +1673,7 @@ impl WatchLists {
     pub fn resize(&mut self, num_vars: usize) {
         const WATCH_GROW_SLACK: usize = 64;
         let new_size = num_vars * 2;
-        if !csr_b_enabled() && new_size > self.watches.len() {
+        if !self.csr_mode.b && new_size > self.watches.len() {
             self.watches.resize(new_size + WATCH_GROW_SLACK, Vec::new());
         }
         if new_size > self.bin_phantom.len() {
@@ -1783,7 +1832,7 @@ impl WatchLists {
                 self.ghost_debt[idx] = self.ghost_debt[idx].saturating_add(dropped);
             }
         }
-        if csr_b_enabled() {
+        if self.csr_mode.b {
             // Commit-B: the Vec side is dead – the CSR charges the debt.
             let WatchLists {
                 csr, ghost_debt, ..
@@ -1850,100 +1899,6 @@ pub mod simd_utils {}
 
 #[cfg(test)]
 mod tests;
-
-/// `NIXIE_CSR_SCAN=1` (slice 4's swapped-dual gate; requires the shadow):
-/// the propagation session scans the CSR's span+overflow as the PRIMARY
-/// and mirrors the outcomes into the taken `Vec` list – the roles of the
-/// slice-2 dual-write swapped.  The drift comparison stays the oracle:
-/// it compares the (now primary-scanned) CSR against the (now mirrored)
-/// `Vec`.  Default off; the flag-off path is byte-identical.
-// retained as a bisection knob (SHADOW alone now arms the swapped scan)
-pub fn csr_scan_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| {
-            crate::env::get("NIXIE_CSR_SCAN")
-                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        })
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
-
-/// `NIXIE_CSR_READ=1` (slice 4's reader gate; requires the shadow):
-/// production readers iterate the CSR's combined view instead of the
-/// `Vec` lists.  Content-identical by the drift invariant – the gate
-/// proves the reader-side API, the last pre-flip surface.
-pub fn csr_read_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| {
-            crate::env::get("NIXIE_CSR_READ")
-                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        })
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
-
-/// `NIXIE_CSR_SHADOW=1`: run the CSR shadow validation at every watch
-/// rebuild (slice 1 of the CSR-watches migration – see
-/// `agent/memory/studies/2026-09-13-csr-watches-kickoff.md`).  Diagnostic only:
-/// the flag adds two validation sweeps per rebuild and never feeds any
-/// solver decision.
-pub fn csr_shadow_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| {
-            crate::env::get("NIXIE_CSR_SHADOW")
-                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        })
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
-
-/// Whether commit-B mode is active (`NIXIE_CSR_B=1`): the CSR is the
-/// ONLY live watch representation – the session kernel scans it as
-/// primary (span-copy + overflow-take roundtrip), pushes and dedups go
-/// straight to the CSR, and the `Vec<Vec<Watcher>>` side is dead (its
-/// lists stay empty; any read of them in this mode is a bug to flush
-/// out).  The divergence-hunt vehicle for the CSR-watches flip: A and B
-/// are the same binary, differing only in this env.
-pub fn csr_b_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        // The flip REVERTED (2026-09-20, the corpus ledger): the slack-CSR
-        // as the DEFAULT measured geomean +16% instructions over the
-        // standing corpus (search-heavy cells +15-32%; the load-heavy
-        // spot instances that motivated it were its best case at +3-6%)
-        // with a wash on memory and the surgery payback measured
-        // negative – a net cost with no compensating win.  The machinery
-        // stays landed at zero default cost; `NIXIE_CSR_B=1` opts into
-        // the CSR-primary world (all its driver optimizations intact).
-        *FLAG.get_or_init(|| {
-            crate::env::get("NIXIE_CSR_B").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        })
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
 
 #[cfg(test)]
 mod csr_tests;

@@ -254,12 +254,12 @@ impl Round<'_> {
         }
         let v = self.mk_fresh(sort, manager);
         self.fresh_for_app.insert(app, v);
-        if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
+        if tracing::enabled!(target: "nixie_solver::bv::elim_uncnstr", tracing::Level::DEBUG) {
             let kind = manager
                 .get(app)
                 .map(|td| format!("{:?}", td.kind))
                 .unwrap_or_else(|| "?".into());
-            tracing::debug!("[elim-uncnstr]   rule fired on {app:?}: {kind}");
+            tracing::debug!(target: "nixie_solver::bv::elim_uncnstr", "[elim-uncnstr]   rule fired on {app:?}: {kind}");
         }
         (v, true)
     }

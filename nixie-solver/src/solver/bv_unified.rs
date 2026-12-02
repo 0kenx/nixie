@@ -103,41 +103,11 @@ pub(crate) struct BvOrderSpec {
 }
 
 impl Solver {
-    /// Whether unified bit-blasting is enabled (`NIXIE_BV_UNIFIED=0` disables;
-    /// default on for eligible generations).
-    pub(super) fn bv_unify_enabled() -> bool {
-        // Memoized: this gate is consulted on every assertion (and every
-        // watch registration), and `std::env::var` is a linear scan over the
-        // environment – it measured at ~11 % of a graph-corpus solve.
-        // Environment variables cannot meaningfully change mid-process.
-        static FLAG: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-        *FLAG.get_or_init(|| match crate::env::get("NIXIE_BV_UNIFIED") {
-            Ok(v) => !(v == "0" || v.is_empty()),
-            Err(_) => true,
-        })
-    }
-
-    /// Whether pure QF_BV goals route through the unified main core instead
-    /// of the eager embedded dispatch (`NIXIE_BV_DISPATCH_UNIFIED=0` restores
-    /// the dispatch; default on – stage 4 of the campaign, flipped by the
-    /// pre-registered corpus measurement: geomean 1.36× over the committed
-    /// 300-file sample, zero verdict mismatches, +10/−5 timeouts at 30 s;
-    /// see `agent/memory/studies/2026-09-07-bv-dispatch-unification.md`).
-    ///
-    /// Routing declines the dispatch for goals the unified window can own
-    /// (see [`Self::bv_unified_window_open`]); ring-dominated goals keep
-    /// their existing general-path routing, and wide-`bvmul` goals keep the
-    /// dispatch (its CEGAR machinery has no unified-path equivalent).
-    /// The process default for [`crate::solver::Solver::bv_dispatch_unified`]
-    /// (the knob; a solver's own setting is
-    /// [`crate::solver::SolverConfig::bv_dispatch_unified`]).
-    pub(crate) fn bv_dispatch_default() -> bool {
-        // Memoized for the same reason as `bv_unify_enabled`.
-        static FLAG: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-        *FLAG.get_or_init(|| match crate::env::get("NIXIE_BV_DISPATCH_UNIFIED") {
-            Ok(v) => !(v == "0" || v.is_empty()),
-            Err(_) => true,
-        })
+    /// Whether unified bit-blasting is enabled (`NIXIE_BV_UNIFIED`): on for
+    /// eligible generations, the solver's own knob
+    /// ([`crate::knobs::SolverKnobs::bv_unified`]).
+    pub(super) fn bv_unify_enabled(&self) -> bool {
+        self.config.knobs.bv_unified
     }
 
     /// Whether a unified build window may open **right now** (assertion
@@ -145,7 +115,7 @@ impl Solver {
     /// flips false later; see the module docs for why failure *ends* the
     /// generation rather than falling back per-atom.
     fn bv_unified_window_open(&self) -> bool {
-        Self::bv_unify_enabled()
+        self.bv_unify_enabled()
             && self.scopes.context_stack.is_empty()
             && !self.quant.has_quantifiers
             && !self.arrays.has_array_ops
@@ -231,7 +201,8 @@ impl Solver {
         let mut linked_atoms = 0usize;
         // Atom-level blast attribution (`NIXIE_BV_BLAST_STATS=trace`):
         // same flush pattern as the word-op instrument.
-        let atom_trace = crate::env::get("NIXIE_BV_BLAST_STATS").is_ok_and(|v| v == "trace");
+        let atom_trace =
+            tracing::enabled!(target: "nixie_solver::bv::blast", tracing::Level::DEBUG);
         let mut atom_pending: Option<(&'static str, usize)> = None;
         self.bv.build_with(&mut self.sat, |bv| {
             let mut encoded: FxHashSet<TermId> = FxHashSet::default();
@@ -245,7 +216,7 @@ impl Solver {
             for atom in &bv_atoms {
                 let atom_label = if atom_trace {
                     if let Some((l, v0)) = atom_pending.take() {
-                        tracing::debug!(
+                        tracing::debug!(target: "nixie_solver::bv::blast", 
                             "[blast] op={l} dv={}",
                             bv.embedded_variable_count().saturating_sub(v0)
                         );
@@ -288,9 +259,8 @@ impl Solver {
                 if let Some(&main_var) = term_to_var.get(&leaf)
                     && let Some(circuit_var) = bv.bool_node_var(leaf)
                 {
-                    #[cfg(feature = "std")]
-                    if crate::env::get("NIXIE_BV_UNIFIED_TRACE").is_ok() {
-                        tracing::debug!("[bv-unified] bool leaf {leaf:?}: main={main_var:?} circuit={circuit_var:?}");
+                                        if tracing::enabled!(target: "nixie_solver::bv::unified", tracing::Level::DEBUG){
+                        tracing::debug!(target: "nixie_solver::bv::unified", "[bv-unified] bool leaf {leaf:?}: main={main_var:?} circuit={circuit_var:?}");
                     }
                     bv.link_bool_vars(main_var, circuit_var);
                 }
@@ -305,9 +275,8 @@ impl Solver {
             }
         });
         self.build_order_specs_in_window(manager);
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_BV_UNIFIED_TRACE").is_ok() {
-            tracing::debug!(
+        if tracing::enabled!(target: "nixie_solver::bv::unified", tracing::Level::DEBUG) {
+            tracing::debug!(target: "nixie_solver::bv::unified",
                 "[bv-unified] link pass: {} atoms linked, main sat vars = {}",
                 linked_atoms,
                 self.sat.num_vars()
@@ -356,9 +325,8 @@ impl Solver {
             if !self.bv_route.bv_unified {
                 self.bv.enter_unified();
                 self.bv_route.bv_unified = true;
-                #[cfg(feature = "std")]
-                if crate::env::get("NIXIE_BV_UNIFIED_TRACE").is_ok() {
-                    tracing::debug!("[bv-unified] generation entered");
+                if tracing::enabled!(target: "nixie_solver::bv::unified", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::bv::unified", "[bv-unified] generation entered");
                 }
             }
             self.link_bv_circuits_unified(term, manager);
@@ -835,11 +803,8 @@ impl Solver {
     /// Whether the order encoding may replace pairwise for spine-asserted
     /// large `distinct` over BitVec (`NIXIE_BV_DISTINCT_ORDER=0` disables;
     /// default on).
-    pub(super) fn bv_distinct_order_enabled() -> bool {
-        match crate::env::get("NIXIE_BV_DISTINCT_ORDER") {
-            Ok(v) => !(v == "0" || v.is_empty()),
-            Err(_) => true,
-        }
+    pub(super) fn bv_distinct_order_enabled(&self) -> bool {
+        self.config.theory_knobs.bv_distinct_order()
     }
 
     /// Eligibility of a `distinct` term for the order-encoding handoff:
@@ -852,8 +817,8 @@ impl Solver {
             return false;
         };
         if args.len() <= Self::DISTINCT_PAIRWISE_MAX_ARGS
-            || !Self::bv_distinct_order_enabled()
-            || !Self::bv_unify_enabled()
+            || !self.bv_distinct_order_enabled()
+            || !self.bv_unify_enabled()
         {
             return false;
         }
@@ -1133,7 +1098,7 @@ impl Solver {
         if !net_failed.is_empty() {
             // Dump first, fail second (see the net's comment).
             for (t, why) in &net_failed {
-                if crate::env::get("NIXIE_NET_DUMP_CLAUSES").is_ok()
+                if crate::diagnostics::diag().net_dump_clauses
                     && let Some(bits) = self.bv.debug_bits(*t).map(<[nixie_sat::Var]>::to_vec)
                 {
                     for v in bits {

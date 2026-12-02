@@ -704,7 +704,7 @@ impl Solver {
         }
         let mut roots = self.asserted.assertions.clone();
         roots.extend(self.asserted.certificate_assertions.iter().copied());
-        let survey = super::set_theory::survey_for_model(&roots, manager);
+        let survey = super::set_theory::survey_for_model(&roots, manager, &self.config.knobs);
         if survey.sets.is_empty() {
             return;
         }

@@ -119,7 +119,7 @@ fn solve(cnf: &str) -> (SolverResult, Vec<u8>) {
         inprocessing_interval: 5,
         enable_equiv_substitution: true,
         enable_gate_congruence: true,
-        ..SolverConfig::default()
+        ..SolverConfig::default().with_env_overrides()
     });
     let mut p = DimacsParser::new();
     p.parse_reader(Cursor::new(cnf.as_bytes()), &mut s)

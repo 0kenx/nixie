@@ -194,7 +194,7 @@ impl BvSolver {
         if args.len() <= PAIRWISE_MAX_ARGS {
             return false;
         }
-        if Self::order_env_disabled() {
+        if !self.config.knobs.bv_distinct_order {
             return false;
         }
         let Some(first) = self.slb(args[0]) else {
@@ -216,14 +216,6 @@ impl BvSolver {
                 .is_some_and(|t| !matches!(t.kind, TermKind::BitVecConst { .. }))
                 && self.slb(a).is_some_and(|v| v.width == width)
         })
-    }
-
-    /// Whether `NIXIE_BV_DISTINCT_ORDER=0` disables the order encoding.
-    pub(crate) fn order_env_disabled() -> bool {
-        match crate::env::get("NIXIE_BV_DISTINCT_ORDER") {
-            Ok(v) => v == "0" || v.is_empty(),
-            Err(_) => false,
-        }
     }
 
     /// Build the bitonic network for an eligible dispatch-side `distinct`

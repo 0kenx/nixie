@@ -67,6 +67,9 @@ pub struct GCStatistics {
 /// Manager for term allocation and interning
 #[derive(Debug)]
 pub struct TermManager {
+    /// The term language's experiment switches (ADR 0028), the typed
+    /// default unless [`Self::with_knobs`] says otherwise.
+    pub(super) knobs: crate::knobs::CoreKnobs,
     /// Arena for term storage
     pub(super) terms: Vec<Term>,
     /// Next term ID
@@ -234,6 +237,14 @@ impl TermManager {
         Self::with_capacity(1024)
     }
 
+    /// This term manager with the given experiment switches (ADR 0028):
+    /// the typed default is [`Self::new`]'s.
+    #[must_use]
+    pub fn with_knobs(mut self, knobs: crate::knobs::CoreKnobs) -> Self {
+        self.knobs = knobs;
+        self
+    }
+
     /// Create a new term manager presized for `expected_terms` interned
     /// terms. Purely an allocation hint: the tables grow identically from
     /// any starting capacity, so answers and TermIds are the same as from
@@ -250,6 +261,7 @@ impl TermManager {
         let bool_sort = sorts.bool_sort;
 
         let mut manager = Self {
+            knobs: crate::knobs::CoreKnobs::default(),
             terms: Vec::with_capacity(expected_terms.max(1024)),
             next_id: AtomicU32::new(0),
             // The `no_std` interner has no capacity hint or hasher to take.

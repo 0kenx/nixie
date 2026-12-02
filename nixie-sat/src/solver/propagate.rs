@@ -614,8 +614,8 @@ impl Solver {
                         // Diagnostic (`NIXIE_REASON_STATS`): classify each BCP
                         // propagation by whether its reason clause was learned.
                         // Cold: one extra clause-header read per assignment, only
-                        // when the env gate is set (search-shape studies).
-                        if Self::reason_stats_enabled() && !reason.is_null() {
+                        // when the diagnostic is set (search-shape studies).
+                        if crate::diagnostics::diag().reason_stats && !reason.is_null() {
                             self.count_reason_origin(reason);
                         }
                         // LRAT: flush level-0 propagations to explicit derived units.
@@ -696,7 +696,9 @@ impl Solver {
     /// or change the borrowed arena/domain. Evaluate once per propagation call.
     #[inline]
     fn use_propagation_session(&self) -> bool {
-        !self.lrat && !self.config.enable_lazy_hyper_binary && !Self::reason_stats_enabled()
+        !self.lrat
+            && !self.config.enable_lazy_hyper_binary
+            && !crate::diagnostics::diag().reason_stats
     }
 
     /// Each scanner call borrows a fixed trail. The borrow ends before any
@@ -725,7 +727,7 @@ impl Solver {
                     {
                         self.stats.propagation_work.long_assignments += 1;
                     }
-                    if Self::reason_stats_enabled() && !reason.is_null() {
+                    if crate::diagnostics::diag().reason_stats && !reason.is_null() {
                         self.count_reason_origin(reason);
                     }
                     if self.lrat && self.trail.decision_level() == 0 {
@@ -903,20 +905,6 @@ impl Solver {
             .get(from_lit)
             .iter()
             .any(|(lit, _)| *lit == to_lit)
-    }
-
-    /// `NIXIE_REASON_STATS` gate (search-shape diagnostics only).
-    #[cfg(feature = "std")]
-    pub(super) fn reason_stats_enabled() -> bool {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| {
-            crate::env::get("NIXIE_REASON_STATS").is_ok_and(|v| !v.is_empty() && v != "0")
-        })
-    }
-    #[cfg(not(feature = "std"))]
-    pub(super) fn reason_stats_enabled() -> bool {
-        false
     }
 
     /// Classify one BCP propagation by the origin of its reason clause

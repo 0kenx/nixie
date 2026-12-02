@@ -953,6 +953,7 @@ pub fn reduce(
     fun_defs: &FxHashMap<Spur, BagFunDef>,
     caps: BagCaps,
     manager: &mut TermManager,
+    knobs: &crate::knobs::Knobs,
 ) -> Reduction {
     let mut out = Reduction::default();
     let s = survey(roots, manager);
@@ -1606,7 +1607,7 @@ pub fn reduce(
     //   other four operators and `|setof b| ≤ |b|` (squashing removes
     //   copies, never adds) – every bound is `Σ min(count,1)-shaped`,
     //   i.e. pointwise ≤ the operand sums.
-    if crate::env::get_os("NIXIE_NO_BAG_EQCARD").is_none() {
+    if !knobs.no_bag_eqcard {
         for &(atom, a, b) in &s.bag_equalities {
             if !user_eq_atoms.contains(&atom) && minted_eq_atoms.contains(&atom) {
                 continue;
@@ -1618,7 +1619,7 @@ pub fn reduce(
         }
     }
     for &(b, _) in &s.bags {
-        if crate::env::get_os("NIXIE_NO_BAG_BOUNDS").is_none() {
+        if !knobs.no_bag_bounds {
             let Some(kind) = manager.get(b).map(|d| d.kind.clone()) else {
                 continue;
             };
@@ -1699,10 +1700,10 @@ pub fn reduce(
 
     let mut seen: FxHashSet<TermId> = FxHashSet::default();
     out.axioms.retain(|a| seen.insert(*a));
-    if crate::env::get_os("NIXIE_DEBUG_BAGS").is_some() {
+    if tracing::enabled!(target: "nixie_theories::bags", tracing::Level::DEBUG) {
         let printer = nixie_core::smtlib::Printer::new(manager);
         for a in &out.axioms {
-            tracing::debug!("BAGAXIOM {}", printer.print_term(*a));
+            tracing::debug!(target: "nixie_theories::bags", "BAGAXIOM {}", printer.print_term(*a));
         }
     }
     Reduction {

@@ -142,7 +142,7 @@ impl Solver {
     /// across ALL its shared tails (dividers `(t∨x_1)`,`(t∨x_2)` + one
     /// quotient `(¬t∨q)` per shared tail – `2|Q|` clauses become `|Q|+2`).
     fn andgate_pair_mode(&self) -> bool {
-        crate::env::get("NIXIE_ANDGATE").as_deref() == Ok("2")
+        self.config.knobs.andgate_pair
     }
 
     /// The pair-mode core of [`Self::and_gate_factoring_mid`]: for pivot
@@ -166,14 +166,8 @@ impl Solver {
         // implication targets of a literal ARE its binary co-occurrences.
         // This eliminates the O(N) DB scan + HashMap inserts per round
         // – the wall bottleneck at worker-class scale (10M+ binaries).
-        let top: usize = crate::env::get("NIXIE_ANDGATE_TOP")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(256);
-        let max_intros = crate::env::get("NIXIE_ANDGATE_MAXI")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(max_intros);
+        let top: usize = self.config.knobs.andgate_top;
+        let max_intros = self.config.knobs.andgate_max_intros.unwrap_or(max_intros);
         // Hub ranking: literals by BIG out-degree (implication count =
         // binary co-occurrence count).  Deterministic: degree desc, then
         // literal code asc.
@@ -248,11 +242,7 @@ impl Solver {
                 // quotient one tail at a time; we approximate by keeping
                 // the K tails with the FEWEST other commitments (lowest
                 // global occurrence count = most specific structure).
-                let max_tails: usize = crate::env::get("NIXIE_ANDGATE_MAXT")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .filter(|k| *k >= 3)
-                    .unwrap_or(0); // 0 = use all (legacy behavior)
+                let max_tails: usize = self.config.knobs.andgate_max_tails.unwrap_or(0); // 0 = use all
                 let (tails_eff, ids_eff): (Vec<u32>, Vec<u32>) =
                     if max_tails > 0 && tails.len() > max_tails {
                         // Rank tails by their BIG in-degree (how many literals
@@ -542,7 +532,7 @@ impl Solver {
     /// Pre-search one-shot (see the module doc).  Returns
     /// `(vars_introduced, literals_saved)`.
     pub(super) fn structured_bva(&mut self) -> (usize, i64) {
-        let null_arm = crate::env::get("NIXIE_SBVA_NULL").is_ok();
+        let null_arm = self.config.knobs.sbva_null;
         let mut opts = BvaOpts::presearch();
         opts.null_arm = null_arm;
         self.structured_bva_with(opts)

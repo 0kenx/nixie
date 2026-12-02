@@ -428,7 +428,10 @@ fn two_solvers_in_one_process_can_route_bv_differently() {
     let knob = Solver::new();
     assert!(unified.bv_dispatch_unified());
     assert!(!embedded.bv_dispatch_unified());
-    assert_eq!(knob.bv_dispatch_unified(), Solver::bv_dispatch_default());
+    assert_eq!(
+        knob.bv_dispatch_unified(),
+        crate::knobs::SolverKnobs::default().bv_dispatch_unified
+    );
 }
 
 // ======== Instance-term purification ========

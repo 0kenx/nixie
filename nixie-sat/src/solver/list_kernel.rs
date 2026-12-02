@@ -37,26 +37,6 @@ mod block_filter {
             .take_while(|w| values[w.blocker.index()] > 0)
             .count()
     }
-
-    /// Runtime gate, cached once; `NIXIE_NO_SIMD=1` opts out.
-    #[cfg(all(target_arch = "x86_64", feature = "std"))]
-    #[inline]
-    pub(super) fn enabled() -> bool {
-        use crate::prelude::OnceLock;
-        static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| {
-            std::arch::is_x86_feature_detected!("avx2")
-                && !crate::env::get("NIXIE_NO_SIMD").is_ok_and(|v| v == "1")
-        })
-    }
-
-    /// No AVX2 to probe for off x86_64, and no environment to opt out from
-    /// without an OS: the scalar loop is the whole scan.
-    #[cfg(not(all(target_arch = "x86_64", feature = "std")))]
-    #[inline]
-    pub(super) fn enabled() -> bool {
-        false
-    }
 }
 
 /// The scan's push/notification funnel, monomorphized per driver mode:
@@ -322,13 +302,6 @@ pub(super) fn scan_list<D: ScanDest>(
     }
 }
 
-/// Whether the leading-run prefilter runs (AVX2 present, 8-byte
-/// watchers, `NIXIE_NO_SIMD` unset).
-#[inline]
-fn use_simd_prefilter() -> bool {
-    block_filter::enabled() && core::mem::size_of::<Watcher>() == 8
-}
-
 /// Per-solver snapshot of the process-wide scan gates (the `NIXIE_CWRITE`
 /// clause-write trace target and the AVX2 block-prefilter switch).  Both
 /// used to be read through `OnceLock`s once per watch-list scan; on
@@ -346,23 +319,31 @@ pub(crate) struct ScanProbes {
     pub simd_prefilter: bool,
 }
 
-impl Default for ScanProbes {
-    fn default() -> Self {
-        #[cfg(feature = "std")]
-        {
-            Self {
-                cwrite: crate::mut_trace::cwrite_target(),
-                simd_prefilter: use_simd_prefilter(),
-            }
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            Self {
-                cwrite: None,
-                simd_prefilter: false,
-            }
+impl ScanProbes {
+    /// The snapshot a solver takes at its construction: the diagnostics the
+    /// process set, and the prefilter where the CPU has AVX2 and the
+    /// configuration keeps it on.
+    pub(crate) fn new(knobs: &crate::knobs::SatKnobs) -> Self {
+        Self {
+            cwrite: crate::diagnostics::diag().cwrite,
+            simd_prefilter: avx2_present()
+                && knobs.simd_prefilter
+                && core::mem::size_of::<Watcher>() == 8,
         }
     }
+}
+
+/// Whether the AVX2 vector extension is present.
+#[cfg(all(target_arch = "x86_64", feature = "std"))]
+fn avx2_present() -> bool {
+    static PRESENT: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
+    *PRESENT.get_or_init(|| std::arch::is_x86_feature_detected!("avx2"))
+}
+
+/// No AVX2 to probe for off x86_64, or without an operating system.
+#[cfg(not(all(target_arch = "x86_64", feature = "std")))]
+fn avx2_present() -> bool {
+    false
 }
 
 struct ScanEnd {

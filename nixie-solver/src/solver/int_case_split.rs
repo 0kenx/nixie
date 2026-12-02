@@ -484,10 +484,8 @@ impl Solver {
     /// reset-and-re-solve round shape as [`Self::refine_int_case_split`]).
     /// The theory records requests unless `NIXIE_LIA_BRANCH_LEMMA=0`
     /// disarms the channel (armed by default since rung 3).
-    fn lia_branch_null() -> bool {
-        use crate::prelude::OnceLock;
-        static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| crate::env::get_os("NIXIE_LIA_BRANCH_NULL").is_some())
+    fn lia_branch_null(&self) -> bool {
+        self.config.knobs.lia_branch_null
     }
 
     pub(super) fn refine_lia_branch_requests(&mut self, manager: &mut TermManager) -> bool {
@@ -511,7 +509,7 @@ impl Solver {
             // information.  If the null recovers as much as the treatment,
             // the recovery is the minting perturbation, not the branch
             // semantics (agent/memory/guides/benchmarking.md §2).
-            let k_total = if Self::lia_branch_null() {
+            let k_total = if self.lia_branch_null() {
                 num_bigint::BigInt::from(rhs_big)
             } else {
                 num_bigint::BigInt::from(rhs_big) + req.k
@@ -547,9 +545,8 @@ impl Solver {
             let lit = self.encode(atom, manager);
             self.sat.set_preferred_phase(lit.var(), true);
             minted += 1;
-            #[cfg(feature = "std")]
-            if crate::env::get_os("NIXIE_LIA_BRANCH_TRACE").is_some() {
-                tracing::debug!("[lia-branch] minted atom {atom:?} k={k_term:?}");
+            if tracing::enabled!(target: "nixie_solver::lia_branch", tracing::Level::DEBUG) {
+                tracing::debug!(target: "nixie_solver::lia_branch", "[lia-branch] minted atom {atom:?} k={k_term:?}");
             }
         }
         if minted > 0 {

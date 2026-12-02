@@ -1194,7 +1194,7 @@ mod soi_pivot_bench {
     /// go/no-go metrics require).
     #[test]
     fn soi_pivot_counts() {
-        if crate::env::get("NIXIE_SOI_BENCH").is_err() {
+        if nixie_core::env::get("NIXIE_SOI_BENCH").is_err() {
             return;
         }
         for &(n, rows) in &[(8usize, 10usize), (16, 20), (32, 40)] {

@@ -47,7 +47,7 @@ fn solve(cnf: &str) -> (SolverResult, Vec<u8>) {
     let mut s = Solver::with_config(SolverConfig {
         enable_inprocessing: true,
         inprocessing_interval: 5,
-        ..SolverConfig::default()
+        ..SolverConfig::default().with_env_overrides()
     });
     let mut p = DimacsParser::new();
     p.parse_reader(Cursor::new(cnf.as_bytes()), &mut s)

@@ -80,6 +80,7 @@ impl Fixture {
             &self.ite_result_terms,
             &mut self.derived_reasons,
             TheoryMode::Eager,
+            crate::knobs::SolverKnobs::default(),
             &mut self.statistics,
             0,
             0,

@@ -633,8 +633,8 @@ impl Solver {
                     contradicted = true;
                 }
             }
-            if crate::env::get_os("NIXIE_DEBUG_BAGFOLD").is_some() {
-                tracing::debug!(
+            if tracing::enabled!(target: "nixie_solver::bags", tracing::Level::DEBUG) {
+                tracing::debug!(target: "nixie_solver::bags",
                     "[bagfold] declined={} unresolvable={unresolvable} contradicted={contradicted} mentions={}",
                     declined.len(),
                     mentions.len()

@@ -19,8 +19,7 @@ impl ArithSolver {
         // crossing first, then tighten, then consume only what THIS
         // tighten planted (reason ids recycle across pops; no pop runs
         // between the tighten and the consume here).
-        static ROWPROP: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-        if *ROWPROP.get_or_init(|| crate::env::get("NIXIE_ROWPROP").as_deref() == Ok("1")) {
+        if self.knobs.rowprop {
             let _ = self.simplex.bound_crossing_conflict();
             self.tighten_tableau_bounds();
         }
@@ -137,13 +136,9 @@ impl ArithSolver {
     /// `agent/memory/studies/2026-09-20-lia-branch-lemma-channel.md`).  Set
     /// `NIXIE_LIA_BRANCH_LEMMA=0` to restore the unarmed search (the
     /// pre-flip default).
-    pub(crate) fn lia_branch_channel_on() -> bool {
-        use crate::prelude::OnceLock;
-        static ON: OnceLock<bool> = OnceLock::new();
-        if TEST_FORCE_BRANCH_CHANNEL.load(core::sync::atomic::Ordering::Relaxed) {
-            return true;
-        }
-        *ON.get_or_init(|| crate::env::get("NIXIE_LIA_BRANCH_LEMMA").as_deref() != Ok("0"))
+    pub(crate) fn lia_branch_channel_on(&self) -> bool {
+        TEST_FORCE_BRANCH_CHANNEL.load(core::sync::atomic::Ordering::Relaxed)
+            || self.knobs.lia_branch_lemma
     }
 
     /// Record a CDCL-visible branch request at the internal search's
@@ -154,7 +149,7 @@ impl ArithSolver {
     /// full.  This is a REQUEST, never a constraint: nothing changes about
     /// this check's verdict.
     pub(crate) fn note_lia_branch_request(&mut self, int_vars: &[VarId]) {
-        if !Self::lia_branch_channel_on()
+        if !self.lia_branch_channel_on()
             || self.lia_branch_requests.len() >= Self::MAX_LIA_BRANCH_REQUESTS
         {
             return;
@@ -345,7 +340,7 @@ impl ArithSolver {
         // check() entry, present at the leaf – the corruption window is
         // the dive's branch-bound pushes and their re-feasibility pivots;
         // the victims include wide slacks).
-        if crate::env::get("NIXIE_LEAF_TRIPWIRE").is_ok() {
+        if tracing::enabled!(target: "nixie_theories::arith::lia", tracing::Level::DEBUG) {
             use core::fmt::Write as _;
             use num_rational::BigRational as BR;
             let mut broken = String::new();
@@ -419,8 +414,9 @@ impl ArithSolver {
             }
             if !broken.is_empty() {
                 tracing::debug!(
+                target: "nixie_theories::arith::lia",
                     "[leaf-tripwire] atom rows detached at the leaf:
-{broken}"
+                {broken}"
                 );
             }
         }
@@ -428,11 +424,11 @@ impl ArithSolver {
 
     pub(crate) fn snapshot_lia_model(&mut self, int_vars: &[VarId]) {
         #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_INV_TRACE").is_ok()
+        if tracing::enabled!(target: "nixie_theories::arith::lia", tracing::Level::DEBUG)
             && let Some(v) = self.simplex.debug_verify_invariant()
         {
             let bt = std::backtrace::Backtrace::force_capture();
-            tracing::debug!("[inv-viol] at snapshot: {v}\n{bt}");
+            tracing::debug!(target: "nixie_theories::arith::lia", "[inv-viol] at snapshot: {v}\n{bt}");
         }
         self.leaf_tripwire_check("snapshot");
 
@@ -1299,7 +1295,7 @@ impl ArithSolver {
             // `NIXIE_LIA_BRANCH_LEMMA=0` opt-out) the request does
             // nothing, so the budget stays at the full walk – the opt-out
             // must keep the unarmed search's strength.
-            let node_budget = if Self::lia_branch_channel_on() {
+            let node_budget = if self.lia_branch_channel_on() {
                 Self::LIA_REQUEST_NODES
             } else {
                 Self::LIA_MAX_NODES

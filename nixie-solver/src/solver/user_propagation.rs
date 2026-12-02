@@ -96,8 +96,11 @@ impl UserState {
                                 .check(original, consequence.term, &consequence.justification)
                                 .is_ok()
                     });
-                    if !ok && crate::env::get("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
+                    if !ok
+                        && tracing::enabled!(target: "nixie_solver::user_propagation", tracing::Level::DEBUG)
+                    {
                         tracing::debug!(
+                            target: "nixie_solver::user_propagation",
                             "CERT FAIL rule={:?} term={:?} premises={:?}",
                             certificate.rule(),
                             consequence.term,

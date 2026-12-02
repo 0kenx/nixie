@@ -28,7 +28,7 @@ fn gate_aliasing_never_claims_unsat_on_sat_goal() {
     let outer_or = m.mk_or([ge, inner_and]);
     let not_eq = m.mk_not(eq);
     let goal = m.mk_and([not_eq, outer_or]);
-    let r = cdcl_nia_search(&[goal], &[goal], &mut m);
+    let r = cdcl_nia_search(&[goal], &[goal], &mut m, &crate::Knobs::default());
     assert_ne!(
         r,
         Some(NlDispatchResult::Unsat),
@@ -52,7 +52,12 @@ fn theory_frame_leak_cycle_stays_sound() {
     let l = m.mk_le(x, one);
     let unsat_goal = m.mk_and([g, l]);
     assert_eq!(
-        cdcl_nia_search(&[unsat_goal], &[unsat_goal], &mut m),
+        cdcl_nia_search(
+            &[unsat_goal],
+            &[unsat_goal],
+            &mut m,
+            &crate::Knobs::default()
+        ),
         Some(NlDispatchResult::Unsat)
     );
     // A fresh satisfiable goal over the same variable must not inherit
@@ -62,7 +67,7 @@ fn theory_frame_leak_cycle_stays_sound() {
     let g2 = m.mk_ge(x, two);
     let l2 = m.mk_le(x, three);
     let sat_goal = m.mk_and([g2, l2]);
-    let r = cdcl_nia_search(&[sat_goal], &[sat_goal], &mut m);
+    let r = cdcl_nia_search(&[sat_goal], &[sat_goal], &mut m, &crate::Knobs::default());
     assert_ne!(r, Some(NlDispatchResult::Unsat));
 }
 

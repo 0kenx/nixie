@@ -97,6 +97,9 @@ pub struct BvConfig {
     pub enable_lazy_blasting: bool,
     /// Bit-width threshold for switching strategies
     pub large_bitvector_threshold: u32,
+    /// The theory's experiment switches (ADR 0028): the typed default; the
+    /// orchestrator hands the configuration's table to the solver it builds.
+    pub knobs: crate::knobs::Knobs,
 }
 
 impl Default for BvConfig {
@@ -105,6 +108,7 @@ impl Default for BvConfig {
             enable_word_level_propagation: true,
             enable_lazy_blasting: true,
             large_bitvector_threshold: 64,
+            knobs: crate::knobs::Knobs::default(),
         }
     }
 }
@@ -194,6 +198,7 @@ impl TheoryConfig {
                 enable_word_level_propagation: true,
                 enable_lazy_blasting: true,
                 large_bitvector_threshold: 128,
+                knobs: crate::knobs::Knobs::default(),
             },
             combination: CombinationConfig {
                 max_lemma_cache_size: 50_000,
@@ -231,6 +236,7 @@ impl TheoryConfig {
                 enable_word_level_propagation: false,
                 enable_lazy_blasting: false,
                 large_bitvector_threshold: 32,
+                knobs: crate::knobs::Knobs::default(),
             },
             combination: CombinationConfig {
                 max_lemma_cache_size: 100,

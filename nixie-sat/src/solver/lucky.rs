@@ -137,15 +137,13 @@ impl Solver {
         // FORCE_SNAPSHOT keeps the original computation available to tests.
         let needs_snapshot = FORCE_SNAPSHOT || self.trail.size() != self.num_vars;
         let snap_watches = needs_snapshot.then(|| self.watches.packed_snapshot());
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_LUCKY_TRACE").is_ok() {
-            tracing::debug!(
-                "[lucky] enter conflicts={} ts={} tf={}",
-                self.stats.conflicts,
-                self.restarts.ticks_stable,
-                self.restarts.ticks_focused
-            );
-        }
+        tracing::debug!(
+            target: "nixie_sat::lucky",
+            "[lucky] enter conflicts={} ts={} tf={}",
+            self.stats.conflicts,
+            self.restarts.ticks_stable,
+            self.restarts.ticks_focused
+        );
         let mut snap_ids: Vec<ClauseId> = Vec::new();
         let mut snap_ends: Vec<u32> = Vec::new();
         let mut snap_buf: Vec<Lit> = Vec::new();
@@ -192,16 +190,14 @@ impl Solver {
             res = self.lucky_horn(true);
         }
 
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_LUCKY_TRACE").is_ok() {
-            tracing::debug!(
-                "[lucky] exit sat={} conflicts={} ts={} tf={}",
-                matches!(res, LuckyOutcome::Sat),
-                self.stats.conflicts,
-                self.restarts.ticks_stable,
-                self.restarts.ticks_focused
-            );
-        }
+        tracing::debug!(
+            target: "nixie_sat::lucky",
+            "[lucky] exit sat={} conflicts={} ts={} tf={}",
+            matches!(res, LuckyOutcome::Sat),
+            self.stats.conflicts,
+            self.restarts.ticks_stable,
+            self.restarts.ticks_focused
+        );
         match res {
             LuckyOutcome::Sat => {
                 self.stats.lucky_succeeded += 1;

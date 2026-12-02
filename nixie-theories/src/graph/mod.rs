@@ -1237,6 +1237,8 @@ fn next_model_uid() -> u64 {
 /// one present exactly when the term is true – so a shared guard keeps one
 /// meaning everywhere it appears.
 pub struct GraphModel {
+    /// The experiment switches the owner handed at construction (ADR 0028).
+    knobs: crate::knobs::Knobs,
     uid: u64,
     graphs: Vec<GraphSpec>,
     /// Lazily built immutable statements (identity anchors for graph
@@ -1281,7 +1283,16 @@ impl core::fmt::Debug for GraphModel {
 impl GraphModel {
     /// Start a graph model using the same term manager as the SMT solver.
     pub fn new(tm: &TermManager) -> Self {
+        Self::with_knobs(tm, crate::knobs::Knobs::default())
+    }
+
+    /// Start a graph model carrying the experiment switches its owner
+    /// configured (ADR 0028): `NIXIE_GRAPH_DECIDE`'s proposal arm is the
+    /// model's own, so two models in one process propose differently.
+    #[must_use]
+    pub fn with_knobs(tm: &TermManager, knobs: crate::knobs::Knobs) -> Self {
         Self {
+            knobs,
             uid: next_model_uid(),
             graphs: Vec::new(),
             proof_statements: Vec::new(),
@@ -1630,8 +1641,9 @@ impl GraphModel {
                     // conflict's witness was stashed by the returning site;
                     // a missing one is a broken invariant – fail closed.
                     let Some(rule) = self.conflict_rules.get(g).cloned().flatten() else {
-                        if crate::env::get("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
-                            tracing::debug!("RUN FALLBACK graph {g}");
+                        if tracing::enabled!(target: "nixie_theories::graph", tracing::Level::DEBUG)
+                        {
+                            tracing::debug!(target: "nixie_theories::graph", "RUN FALLBACK graph {g}");
                         }
                         return PropagatorResult::Unknown;
                     };
@@ -1873,8 +1885,9 @@ impl GraphModel {
                     };
                     if search_reaches {
                         let (Some(mut conflict), Some(edges)) = (path, witness) else {
-                            if crate::env::get("NIXIE_GRAPH_CERT_DEBUG").is_ok() {
-                                tracing::debug!("PATH CONFLICT FALLBACK");
+                            if tracing::enabled!(target: "nixie_theories::graph", tracing::Level::DEBUG)
+                            {
+                                tracing::debug!(target: "nixie_theories::graph", "PATH CONFLICT FALLBACK");
                             }
                             return PropagatorResult::Unknown;
                         };
@@ -2134,17 +2147,14 @@ impl UserPropagator for GraphModel {
     /// only: the search layer skips assigned literals and any proposed
     /// literal is a legal decision.
     fn decide(&mut self) -> Option<(TermId, bool)> {
-        static ARM: crate::prelude::OnceLock<u8> = crate::prelude::OnceLock::new();
-        let arm = *ARM.get_or_init(|| match crate::env::get("NIXIE_GRAPH_DECIDE").as_deref() {
-            Ok("1") => 1,
-            Ok("2") => 2,
-            Ok("3") => 3,
-            Ok("4") => 4,
-            _ => 0,
-        });
-        if arm == 0 {
-            return None;
-        }
+        use crate::knobs::GraphDecide;
+        let arm = match self.knobs.graph_decide {
+            GraphDecide::None => return None,
+            GraphDecide::FirstTrue => 1,
+            GraphDecide::LastTrue => 2,
+            GraphDecide::FirstFalse => 3,
+            GraphDecide::LastFalse => 4,
+        };
         // Arms 3/4 mirror 1/2 with the reverse (false) proposal polarity
         // (MonoSAT's `-decide-theories-reverse` counterpart).
         let phase = arm < 3;

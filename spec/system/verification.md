@@ -60,7 +60,7 @@ A gate is a recipe that fails on a rule violation. Each names its rule.
 | formatting | `just fmt-check` | a file `rustfmt` would change | [`engineering.md`](engineering.md) §6 |
 | dependencies | `cargo deny check` (in `just lint` and `just audit`) | a banned crate, a licence outside the allow-list, a wildcard path, a non-registry source | [`engineering.md`](engineering.md) §4.1 |
 | `Solver` fields | `just fields-gate` | a `Solver` struct's field count or `pub(super)` count rises above the recorded ceiling, or a component in `solver::state` exceeds 40 fields | [`engineering.md`](engineering.md) §2.5 |
-| configuration | `just config-gate` | a library crate's environment reads below the typed configuration rise above the recorded per-crate ceiling | [`configuration.md`](configuration.md) §4.7 |
+| configuration | `just config-gate` | a library crate's environment reads outside a knob table's `from_env` rise above the recorded per-crate ceiling (zero today) | [`configuration.md`](configuration.md) §4.7 |
 | citations | `just cite-gate` | the number of distinct studies and handoffs production code cites rises above the recorded ceiling | [`engineering.md`](engineering.md) §8.4 |
 | thread state | `just state-gate` | a `thread_local!` or interior-mutable `static` in a library crate without a `// stateless:` reason | [`engineering.md`](engineering.md) §3.7, [`solver.md`](solver.md) §4.5 |
 | `unsafe` opt-outs | `just unsafe-gate` | an `unsafe_code` opt-out without a `reason`, or in a file outside the audited list of `scripts/unsafe_optouts.py` | [`engineering.md`](engineering.md) §3.6 |

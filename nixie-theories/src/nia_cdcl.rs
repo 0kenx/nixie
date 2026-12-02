@@ -52,12 +52,13 @@ pub fn cdcl_nia_search(
     encode: &[TermId],
     verify: &[TermId],
     manager: &mut TermManager,
+    knobs: &crate::knobs::Knobs,
 ) -> Option<NlDispatchResult> {
     let deadline = nixie_time::Instant::now()
         + nixie_time::Duration::from_millis(
-            env_u64("NIXIE_NIA_CDCL_MS", DEFAULT_DEADLINE_MS).max(100),
+            knobs.nia_cdcl_ms.unwrap_or(DEFAULT_DEADLINE_MS).max(100),
         );
-    let max_conflicts = env_u64("NIXIE_NIA_CDCL_CONFLICTS", DEFAULT_MAX_CONFLICTS);
+    let max_conflicts = knobs.nia_cdcl_conflicts.unwrap_or(DEFAULT_MAX_CONFLICTS);
 
     // A single shared `0` term for degenerate/auxiliary atoms (avoids needing
     // `&mut` access to the manager inside the immutable encoder).
@@ -91,13 +92,6 @@ pub fn cdcl_nia_search(
 
     let mut solver = CdclSolver::build(enc, clauses, manager)?;
     solver.solve(verify, manager, deadline, max_conflicts)
-}
-
-fn env_u64(name: &str, default: u64) -> u64 {
-    crate::env::get(name)
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(default)
 }
 
 // ========  ========

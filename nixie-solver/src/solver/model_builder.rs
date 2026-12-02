@@ -1137,7 +1137,7 @@ impl Solver {
         // value – a shared value means some committed-true term equality
         // may hold between the two sides' terms, and congruence would then
         // require the sizes to stay equal.
-        if crate::env::get("NIXIE_NO_SIZE_SPLIT").is_err() {
+        if !self.config.knobs.no_size_split {
             let value_of = |t: TermId| model.get(t);
             let mut committed_false_size_pairs: Vec<(TermId, TermId)> = Vec::new();
             for (&var, constraint) in self.atoms.var_to_constraint.iter() {

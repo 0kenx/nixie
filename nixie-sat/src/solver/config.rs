@@ -22,28 +22,24 @@ impl Solver {
         self.control.max_conflicts = max_conflicts;
     }
 
-    /// Test/differential override for the analyze-time OTFS arm
-    /// (`NIXIE_OTFS`): the env flag is cached in a process-global
-    /// `OnceLock`, so paired on/off runs inside one test process need a
-    /// per-solver switch. `Some(false)` also lets a caller force the arm
-    /// off in a process that set the env for other solvers.
+    /// The analyze-time OTFS arm (`NIXIE_OTFS`), set on this solver: the
+    /// switch is a field of the configuration ([`SatKnobs::otfs`]), so
+    /// paired on/off runs inside one process are two solvers.
     #[doc(hidden)]
     pub fn set_otfs(&mut self, on: bool) {
-        self.control.otfs_override = Some(on);
+        self.config.knobs.otfs = on;
     }
 
-    /// Test/differential override for the AND-gate elimination arm
-    /// (`NIXIE_AND_GATES`) – same rationale as [`Self::set_otfs`].
+    /// The AND-gate elimination arm (`NIXIE_AND_GATES`), set on this solver.
     #[doc(hidden)]
     pub fn set_and_gates(&mut self, on: bool) {
-        self.control.and_gates_override = Some(on);
+        self.config.knobs.and_gates = on;
     }
 
-    /// Test/differential override for the eager-subsumption arm
-    /// (`NIXIE_EAGER_SUB`) – same rationale as [`Self::set_otfs`].
+    /// The eager-subsumption arm (`NIXIE_EAGER_SUB`), set on this solver.
     #[doc(hidden)]
     pub fn set_eager_sub(&mut self, on: bool) {
-        self.control.eager_sub_override = Some(on);
+        self.config.knobs.eager_sub = on;
     }
 
     /// Set the decision budget (`None` clears it). When set, the CDCL search

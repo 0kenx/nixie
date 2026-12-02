@@ -2,27 +2,6 @@
 
 use super::*;
 
-/// Whether decision/conflict tracing is enabled (env var `NIXIE_TRACE_DECISIONS`).
-///
-/// Read once and cached in a `OnceLock` so the per-decision cost when *off*
-/// is a single load. Truthy unless the value is empty, `"0"`, or `"false"`
-/// (case-insensitive). Only meaningful under the `std` feature (env access +
-/// stderr both need it); without `std` tracing is always disabled.
-#[cfg(feature = "std")]
-fn trace_decisions_enabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_TRACE_DECISIONS")
-            .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
-    })
-}
-
-#[cfg(not(feature = "std"))]
-fn trace_decisions_enabled() -> bool {
-    false
-}
-
 /// Which snapshot array [`Solver::copy_phases`] writes (`phases.target` /
 /// `phases.best` in cadical).
 #[derive(Clone, Copy)]
@@ -93,7 +72,7 @@ impl Solver {
             // every family member improving (e.g. quasigroup icl785 1.49s →
             // 0.76s).
             let use_vmtf_now = if self.config.enable_stabilize {
-                let tiered = crate::tiered_enabled() || crate::tiered_null_enabled();
+                let tiered = self.config.knobs.tiered || self.config.knobs.tiered_null;
                 let policy_focused = if tiered {
                     !self.policy_stable()
                 } else {
@@ -120,12 +99,14 @@ impl Solver {
                         && !rementioned.contains(&v)
                 };
                 #[cfg(feature = "std")]
-                let skip_log = crate::env_flags::pick_trace();
+                let skip_log =
+                    tracing::enabled!(target: "nixie_sat::decide", tracing::Level::DEBUG);
                 if let Some(var) = self.vmtf.next_decision(|v| {
                     let assigned = trail.is_assigned(v);
                     #[cfg(feature = "std")]
                     if skip_log && !assigned && unbranchable(v) {
                         tracing::debug!(
+                            target: "nixie_sat::decide",
                             "[skip] var={} subst={} bve={}",
                             v.index(),
                             subst.get(v.index()).is_some(),
@@ -141,6 +122,7 @@ impl Solver {
             while let Some(var) = self.vsids.pop_max() {
                 #[cfg(feature = "std")]
                 tracing::debug!(
+                    target: "nixie_sat::decide",
                     "[vsids-pick] var={} act={:x}",
                     var.index(),
                     self.vsids.activity(var).to_bits()
@@ -199,14 +181,12 @@ impl Solver {
     /// negative. Correlate `<var>` with the `nixie-varlegend` lines the SMT
     /// solver emits (see `nixie-solver`) to classify each decision's atom.
     ///
-    /// When the env var is unset this is a single cached-`bool` check and an
-    /// early return – safe to call on every decision in a release build.
+    /// The `nixie_sat::decide` target: off unless the subscriber enables it,
+    /// so the call costs a cached interest check on every decision.
     #[cfg(feature = "std")]
     pub(super) fn trace_decision(&self, var: Var, level: u32, polarity: bool) {
-        if !trace_decisions_enabled() {
-            return;
-        }
         tracing::debug!(
+            target: "nixie_sat::decide",
             "nixie-dec\t{}\t{}\t{}\t{:?}\t{}",
             self.stats.decisions,
             level,
@@ -240,10 +220,8 @@ impl Solver {
     /// power metric `propagations/conflict` = last `<props>` / #conflicts).
     #[cfg(feature = "std")]
     pub(super) fn trace_conflict(&self, path: &str, level: u32, learnt_len: usize, backjump: u32) {
-        if !trace_decisions_enabled() {
-            return;
-        }
         tracing::debug!(
+            target: "nixie_sat::decide",
             "nixie-conflict\t{path}\t{level}\t{learnt_len}\t{}\t{backjump}\t{}",
             self.stats.propagations,
             self.trail.assignments().len()
@@ -437,7 +415,7 @@ impl Solver {
         // That mismatch measured as a 4.5x decisions-per-conflict gap
         // against cadical on dense instances (stable-300: 5.7 vs 1.27).
         let use_vmtf_now = if self.config.enable_stabilize {
-            let tiered_rt = crate::tiered_enabled() || crate::tiered_null_enabled();
+            let tiered_rt = self.config.knobs.tiered || self.config.knobs.tiered_null;
             let policy_focused = if tiered_rt {
                 !self.policy_stable()
             } else {
@@ -496,7 +474,7 @@ impl Solver {
     /// (phase timing) stays treatment-identical while the mode↔policy
     /// coupling is severed (pre-registration in the tiered-port study).
     pub(super) fn policy_stable(&self) -> bool {
-        if crate::tiered_null_enabled() {
+        if self.config.knobs.tiered_null {
             self.restarts.tiered_policy_stable
         } else {
             self.restarts.stable
@@ -566,7 +544,7 @@ impl Solver {
         }
         self.restarts.tiered_phase_entry_ticks = total_ticks;
         // Null arm: re-draw the policy coin at every phase boundary.
-        if crate::tiered_null_enabled() {
+        if self.config.knobs.tiered_null {
             self.restarts.tiered_policy_stable = self.rand_u64() & 1 == 1;
         }
         // Switch hooks (kissat `switch_to_{stable,focused}_mode`).
@@ -598,7 +576,7 @@ impl Solver {
         if !self.config.enable_stabilize {
             return;
         }
-        if crate::tiered_enabled() {
+        if self.config.knobs.tiered {
             self.check_stabilize_tiered();
             return;
         }
@@ -607,7 +585,7 @@ impl Solver {
         } else {
             self.restarts.ticks_focused
         };
-        let faithful = crate::stab_faithful_enabled() || crate::stab_null_enabled();
+        let faithful = self.config.knobs.stab_faithful || self.config.knobs.stab_null;
         // First switch: the faithful port uses cadical `stabilizing ()`'s
         // conflict-based trigger (`stats.conflicts <= lim.stabilize` with
         // `stabilizeinit` = 1000); the historical schedule used a fixed tick
@@ -654,7 +632,7 @@ impl Solver {
                 self.restarts.stab_inc = delta_ticks.max(1);
             }
             let stabphases = self.restarts.stabphases;
-            let next_delta = if crate::stab_null_enabled() && stabphases > 1 {
+            let next_delta = if self.config.knobs.stab_null && stabphases > 1 {
                 // NULL ARM: same multiset of quadratic lengths
                 // {inc*k^2 : k <= stabphases}, drawn without replacement in a
                 // pseudo-random order – growth semantics removed.
@@ -723,7 +701,7 @@ impl Solver {
             // same magnitudes and window, no current-stall alignment. The
             // PRNG is only drawn when armed, so the default path stays
             // trajectory-identical.
-            if crate::restart_stall_null_enabled() {
+            if self.config.knobs.restart_stall_null {
                 let slot = (self.stats.restarts % 8) as usize;
                 self.restarts.restart_gap_ring[slot] = gap as f64;
                 let pick = (self.rand_u64() % 8) as usize;
@@ -860,7 +838,7 @@ impl Solver {
         // so do not spend the copies there.  The tiered arm has the same
         // stable-only shape (kissat consults target only in stable policy
         // mode).
-        let tiered = crate::tiered_enabled() || crate::tiered_null_enabled();
+        let tiered = self.config.knobs.tiered || self.config.knobs.tiered_null;
         let policy_stable = if tiered {
             self.policy_stable()
         } else {
@@ -936,7 +914,7 @@ impl Solver {
         }
         // Tiered arm (kissat `rephasing`): stable-only, on TOTAL conflicts
         // (not per-mode counters) - focused phases never rephase or walk.
-        if crate::tiered_enabled() || crate::tiered_null_enabled() {
+        if self.config.knobs.tiered || self.config.knobs.tiered_null {
             return self.policy_stable() && self.stats.conflicts > self.phases.lim_rephase;
         }
         if self.config.rephase == 2 {
@@ -1062,7 +1040,7 @@ impl Solver {
         // Tiered arm: the schedule counter and the cycle follow the POLICY
         // mode (the null's coin), and the cycle is kissat's
         // `(best, walk, inverted, best, walk, original)^ω` (`rephase.c`).
-        let tiered = crate::tiered_enabled() || crate::tiered_null_enabled();
+        let tiered = self.config.knobs.tiered || self.config.knobs.tiered_null;
         let stable = if tiered {
             self.policy_stable()
         } else {

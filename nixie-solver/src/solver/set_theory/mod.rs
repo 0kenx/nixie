@@ -160,10 +160,10 @@ fn shape_of(set: TermId, manager: &TermManager) -> Shape {
 /// regardless). User-surveyed elements are never counted against it –
 /// the input's own size is not feedback. Aligned with the counting cap
 /// ([`cardinality`]'s `MAX_COUNT_ELEMENTS`): the same population drives
-/// both passes' pair products. Env-overridable and reported on firing –
-/// see [`crate::solver::caps`].
-fn max_derived_elements() -> usize {
-    crate::solver::caps::cap("set_derived_elements", 24)
+/// both passes' pair products. A row of the solver's knobs
+/// (`NIXIE_CAPS`), reported on firing.
+fn max_derived_elements(knobs: &crate::knobs::SolverKnobs) -> usize {
+    knobs.set_derived_elements
 }
 
 /// The member lists the assertion stack **pins** opaque sets to, by set
@@ -725,14 +725,18 @@ pub(crate) struct Reduction {
 /// unrollings of the corpus multiprocess specs with the same headroom
 /// `MAX_ARRAY_WITNESS_PAIRS` gives the array theory; the cap itself stays
 /// (each pair costs a witness, `sets x pairs` axioms), overflow still
-/// degrades to `Unknown` rather than silently weakening the encoding.
-/// Env-overridable for the adversarial closure. Both `reduce` and
+/// degrades to `Unknown` rather than silently weakening the encoding. A row
+/// of the solver's knobs (`NIXIE_CAPS`). Both `reduce` and
 /// `survey_for_model` must agree, which is why this is one function.
-fn max_set_pairs() -> usize {
-    crate::solver::caps::cap("set_pair_budget", 256)
+fn max_set_pairs(knobs: &crate::knobs::SolverKnobs) -> usize {
+    knobs.set_pair_budget
 }
 
-pub(crate) fn reduce(roots: &[TermId], manager: &mut TermManager) -> Reduction {
+pub(crate) fn reduce(
+    roots: &[TermId],
+    manager: &mut TermManager,
+    knobs: &crate::knobs::SolverKnobs,
+) -> Reduction {
     let mut s = survey(roots, manager);
     let mut axioms = Vec::new();
 
@@ -852,7 +856,7 @@ pub(crate) fn reduce(roots: &[TermId], manager: &mut TermManager) -> Reduction {
     }
     // The implicit opaque/constructor pairs, shared verbatim with the
     // model synthesizer ([`survey_for_model`]) so the two never diverge.
-    let (implicit, more) = implicit_pairs(&s, relations.len(), max_set_pairs(), manager);
+    let (implicit, more) = implicit_pairs(&s, relations.len(), max_set_pairs(knobs), manager);
     pair_budget_exceeded |= more;
     relations.extend(implicit.iter().copied());
     eq_pairs.extend(implicit);
@@ -968,7 +972,7 @@ pub(crate) fn reduce(roots: &[TermId], manager: &mut TermManager) -> Reduction {
         .flatten()
         .collect();
         for e in user_elems {
-            let cap = max_derived_elements();
+            let cap = max_derived_elements(knobs);
             if target_sorts
                 .iter()
                 .any(|sort| elements.get(sort).is_some_and(|l| l.len() + 2 > cap))
@@ -1015,7 +1019,15 @@ pub(crate) fn reduce(roots: &[TermId], manager: &mut TermManager) -> Reduction {
     }
 
     let pre_card_len = axioms.len();
-    let card = cardinality::reduce(&s, &elements, &relations, &eq_pairs, manager, &mut axioms);
+    let card = cardinality::reduce(
+        &s,
+        &elements,
+        &relations,
+        &eq_pairs,
+        manager,
+        &mut axioms,
+        knobs,
+    );
     // The counting equations mint de-duplication guards – equality atoms
     // BETWEEN ELEMENTS (`e = earlier`) – that did not exist when this pass's
     // survey ran. The congruence block below reads `s.element_equalities`,
@@ -1322,7 +1334,7 @@ pub(crate) fn reduce(roots: &[TermId], manager: &mut TermManager) -> Reduction {
                         sort.is_some_and(|sort| {
                             elements
                                 .get(&sort)
-                                .is_some_and(|l| l.len() + 2 > max_derived_elements())
+                                .is_some_and(|l| l.len() + 2 > max_derived_elements(knobs))
                         })
                     }) {
                         rel_incomplete = true;
@@ -2008,8 +2020,8 @@ pub(crate) fn reduce(roots: &[TermId], manager: &mut TermManager) -> Reduction {
     // integer, and a model that picks one arbitrarily is not a model.
     let incomplete =
         pair_budget_exceeded || rel_incomplete || congruence_budget_exceeded || card.incomplete;
-    if crate::env::get_os("NIXIE_SET_DEBUG").is_some() && incomplete {
-        tracing::debug!(
+    if tracing::enabled!(target: "nixie_solver::sets", tracing::Level::DEBUG) && incomplete {
+        tracing::debug!(target: "nixie_solver::sets",
             "[set] incomplete: pair_budget={pair_budget_exceeded} rel={rel_incomplete} congruence={congruence_budget_exceeded} card={} sets={} eqs={}",
             card.incomplete,
             s.sets.len(),
@@ -2122,12 +2134,16 @@ pub(crate) struct ModelSurvey {
 /// are conjoined onto the user's assertions, so surveying the stack sees
 /// every term the reduction created (twins, witnesses, counting sums) as
 /// well as the user's own.
-pub(crate) fn survey_for_model(roots: &[TermId], manager: &TermManager) -> ModelSurvey {
+pub(crate) fn survey_for_model(
+    roots: &[TermId],
+    manager: &TermManager,
+    knobs: &crate::knobs::SolverKnobs,
+) -> ModelSurvey {
     let s = survey(roots, manager);
     let (implicit, _overflowed) = implicit_pairs(
         &s,
         s.set_equalities.len() + s.subsets.len(),
-        max_set_pairs(),
+        max_set_pairs(knobs),
         manager,
     );
     let mut eq_pairs: Vec<(TermId, TermId)> =

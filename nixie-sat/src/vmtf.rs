@@ -149,10 +149,7 @@ impl VMTF {
         if self.head == NULL {
             return None;
         }
-        #[cfg(feature = "std")]
-        let diag = crate::vmtf_scan_enabled();
-        #[cfg(not(feature = "std"))]
-        let diag = false;
+        let diag = crate::diagnostics::diag().vmtf_scan;
         let mut steps: u64 = 1;
         let mut res = self.search;
         #[cfg(feature = "std")]

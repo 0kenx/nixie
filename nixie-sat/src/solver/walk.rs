@@ -116,7 +116,7 @@ impl Solver {
         // full phase-array rewrite before the walk round) is unchanged and
         // consumes no RNG draws; only the propagation-derived information is
         // destroyed.
-        let null_scramble = crate::warmup_null_enabled();
+        let null_scramble = self.config.knobs.warmup_null;
         for &lit in self.trail.assignments() {
             let vi = lit.var().index();
             if vi < self.phases.phase.len() {
@@ -178,7 +178,7 @@ impl Solver {
         // regressions at the others (Timetable seed-0 32.8 k conflicts →
         // timeout) – the same single-policy-port failure mode the four
         // 2026-08 cadical ports hit. The knob keeps the study reproducible.
-        let strip_fixed = crate::walk_strip_fixed_enabled();
+        let strip_fixed = self.config.knobs.walk_strip_fixed;
         // Packed objective (CSR): slot literals and occurrence lists live in
         // two flat buffers with cumulative end offsets. The previous
         // `Vec<Vec<_>>` shapes paid one heap `Vec` per clause (~40 B of
@@ -794,12 +794,11 @@ impl Solver {
         if minimum < stats.walk.minimum {
             stats.walk.minimum = minimum;
         }
-        // NIXIE_PREWALK diagnostics: the pre-search phase-initialisation
-        // knob needs its transfer signal visible (broken-count of the best
-        // assignment; 0 = the walk found a model).
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_PREWALK").is_ok() {
-            tracing::debug!("prewalk: best_broken={minimum} vars={num_vars}");
+        // The pre-search phase-initialisation knob's transfer signal
+        // (broken-count of the best assignment; 0 = the walk found a
+        // model): a `nixie_sat::walk` event, emitted while the knob is set.
+        if self.config.knobs.prewalk.is_some() {
+            tracing::debug!(target: "nixie_sat::walk", "prewalk: best_broken={minimum} vars={num_vars}");
         }
         stats.walk.ticks += ticks;
 

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Generate `agent/memory/guides/environment.md`: every environment variable
-the library crates read, where, and how (issue #55).
+the library crates read, where, and how (issue #55, ADR 0028).
 
 The page is a registry of the tree's current state, which is why it lives
 under `agent/memory`; the normative rule it instantiates – one snapshot,
 read before the first solve, unset without an operating system – is in
 `spec/system/configuration.md`.
 
-The library crates read the process environment in one place only – the
-snapshot in `nixie-base/src/lib.rs`'s `env` module, through `env::get`,
-`env::get_os` and `env::is_set` – so this list is the set of call sites of
-those three functions. A read whose value is only tested for presence is a
-switch ("set / unset"); one whose value is used is a knob with a value.
+The library crates declare every variable they read as a row of a knob
+table (`nixie_base::knob_table!` in a `knobs.rs` or `diagnostics.rs`), and
+the only other reads are the typed overrides a `from_env` makes by hand.
+The table's rows name the variable, the field it fills, its type, its
+default and its rule; a read whose value is only tested for presence is a
+switch ("set / unset"), one whose value is used is a value. A trace that
+is only a `tracing` target reads nothing: the page lists the targets so a
+former `NIXIE_*_TRACE` user finds the subscriber's form.
 
     python3 scripts/gen_environment_doc.py           # rewrite the page
     python3 scripts/gen_environment_doc.py --check   # fail if the page is stale
@@ -25,33 +28,81 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRATES = ["nixie-core", "nixie-math", "nixie-sat", "nixie-theories", "nixie-solver"]
 OUT = ROOT / "agent" / "memory" / "guides" / "environment.md"
-READ = re.compile(r'\benv::(get|get_os|is_set)\(\s*"([A-Za-z_][A-Za-z0-9_]*)"')
-# a macro-generated read in nixie-sat's env_flags.rs: `env::get($env)`
-MACRO_READ = re.compile(r'\benv::(get|get_os|is_set)\(\s*\$env')
-MACRO_ENTRY = re.compile(r'env_flag_fn!\(\n(?:\s+///[^\n]*\n)*\s+(\w+),\n\s+"([A-Z0-9_]+)"\n\)')
+READ = re.compile(r'\benv::(get|get_os|is_set|get_str)\(\s*"([A-Za-z_][A-Za-z0-9_]*)"')
+TABLE = re.compile(r"knob_table!\s*\{(.*?)\n\}\n", re.S)
+STRUCT = re.compile(r"pub struct (\w+) \{")
+ROW = re.compile(
+    r'pub\s+(\w+):\s*([^=]+?)\s*=\s*"([A-Z][A-Z0-9_]+)"\s*,\s*(.*?)\s*,\s*(.*?)\s*;'
+    r"\s*(?=\n\s*(?:///|\}\s*$|\n))",
+    re.S,
+)
+TARGET = re.compile(r'target:\s*"(nixie_[a-z_]+(?:::[a-z_]+)*)"')
+DIAGNOSTIC_NAME = re.compile(r"Diagnostics$")
+# The typed overrides read by hand in a `from_env`: a typed field's variable.
+TYPED = {"NIXIE_SMT_NO_INPROC", "NIXIE_SMT_INPROC_INT", "NIXIE_SAT_VMTF_FOCUS"}
+DIAGNOSTIC = re.compile(r"(_TRACE|_STATS|_DEBUG|_DUMP|_VERBOSE|_PROBE|_PRINT|_LOG|_DIAG)")
 
 
-def reads_in(path: pathlib.Path) -> list[tuple[str, str, int, str]]:
+def is_test_file(path: pathlib.Path) -> bool:
+    return path.name.endswith("tests.rs") or "/tests/" in path.as_posix() or "_tests.rs" in path.name
+
+
+def table_rows(text: str) -> list[tuple[str, str, str, str, str, str, str]]:
+    """Every row of every table in `text`: (struct, field, type, variable, default, rule, extra reads)."""
+    rows = []
+    for table in TABLE.finditer(text):
+        body = table.group(1)
+        name = STRUCT.search(body)
+        struct = name.group(1) if name else "?"
+        for m in ROW.finditer(body):
+            field, ty, var, default, rule = (g.strip() for g in m.groups())
+            extra = sorted({v for v in re.findall(r'"(NIXIE_[A-Z0-9_]+)"', rule) if v != var})
+            rows.append((struct, field, ty, var, default, rule, extra))
+    return rows
+
+
+def reads_in(path: pathlib.Path) -> list[tuple[str, str, str]]:
+    """The hand-written reads of a production file: (function, name, how)."""
     text = path.read_text(encoding="utf-8", errors="replace")
-    found: list[tuple[str, str, int, str]] = []
+    found = []
     for m in READ.finditer(text):
-        line = text.count("\n", 0, m.start()) + 1
+        before = text[: m.start()]
+        fns = re.findall(r"\n\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?fn\s+(\w+)", before)
+        enclose = fns[-1] if fns else "?"
         rest = text[m.end(): m.end() + 40]
         kind = "switch" if re.match(r'\s*\)\s*\.(is_ok|is_some)\(\)', rest) or m.group(1) == "is_set" else "value"
-        found.append((m.group(2), m.group(1), line, kind))
-    if path.name == "env_flags.rs":
-        for m in MACRO_ENTRY.finditer(text):
-            line = text.count("\n", 0, m.start()) + 1
-            found.append((m.group(2), "get (macro)", line, "switch"))
+        found.append((enclose, m.group(2), kind))
     return found
 
 
 def main() -> int:
-    rows: dict[str, list[tuple[str, str, int, str]]] = {}
+    # variable -> {where: set of (crate, file, how)}, with the list decided per variable
+    sites: dict[str, dict[str, str]] = {}
+    lists: dict[str, str] = {}
+    rules: dict[str, str] = {}
+    targets: set[str] = set()
     for crate in CRATES:
         for path in sorted((ROOT / crate / "src").rglob("*.rs")):
-            for name, fn, line, kind in reads_in(path):
-                rows.setdefault(name, []).append((crate, str(path.relative_to(ROOT / crate / "src")), line, kind))
+            if is_test_file(path):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            rel = f"`{crate}/src/{path.relative_to(ROOT / crate / 'src')}`"
+            targets.update(TARGET.findall(text))
+            for struct, field, ty, var, default, rule, extra in table_rows(text):
+                group = "typed" if struct.endswith("EnvOverrides") else ("diagnostic" if DIAGNOSTIC_NAME.search(struct) else "experiment switch")
+                where = f"{rel} `{struct}.{field}` ({ty}, default `{default}`)"
+                sites.setdefault(var, {})[where] = group
+                lists[var] = group
+                rules[var] = rule
+                for other in extra:
+                    sites.setdefault(other, {})[where] = lists.get(other, "experiment switch")
+                    lists.setdefault(other, "experiment switch")
+            for enclose, name, kind in reads_in(path):
+                where = f"{rel} `{enclose}` ({kind})"
+                group = "typed" if name in TYPED else ("diagnostic" if DIAGNOSTIC.search(name) else "experiment switch")
+                sites.setdefault(name, {})[where] = group
+                lists.setdefault(name, group)
+    n_tables = sum(1 for c in CRATES for p in (ROOT / c / "src").rglob("*.rs") if not is_test_file(p) and TABLE.search(p.read_text(encoding="utf-8", errors="replace")))
     lines = [
         "# Environment variables",
         "",
@@ -59,9 +110,10 @@ def main() -> int:
         "> specification. The rule it instantiates is in",
         "> [`spec/system/configuration.md`](../../../spec/system/configuration.md).",
         "",
-        "Generated by `scripts/gen_environment_doc.py` from the call sites of",
-        "`nixie_core::env::{get, get_os, is_set}` – do not edit by hand; `just",
-        "verify` fails when this page is stale.",
+        "Generated by `scripts/gen_environment_doc.py` from the knob tables",
+        "(`knob_table!` in a crate's `knobs.rs` or `diagnostics.rs`) and the",
+        "remaining hand-written reads – do not edit by hand; `just verify` fails",
+        "when this page is stale.",
         "",
         "The library crates read the environment in **one place**: the snapshot",
         "in `nixie-base`'s `env` module, captured the first time anything asks",
@@ -71,57 +123,49 @@ def main() -> int:
         "",
         "* Set a variable **before the first solve** of the process; one set",
         "  later is not seen. Every test that sets one does so first.",
-        "* The typed configuration (`nixie_sat::Config` and presets,",
-        "  `nixie_solver::SolverConfig`) is the library's interface; these",
-        "  variables are the user's – experiment switches and diagnostics,",
-        "  read by the binaries' users and by the studies under",
-        "  `agent/memory/studies/`.",
+        "* A variable is a **row of a knob table**: the row names the field it",
+        "  fills, its type, its default and its rule. An experiment switch is",
+        "  a field of the solver's own configuration (`nixie_sat::SatKnobs`,",
+        "  carried by `nixie_sat::SolverConfig::knobs`; `nixie_solver::Knobs`",
+        "  by `nixie_solver::SolverConfig`), read where it is used; the front",
+        "  end that builds the user's run fills the table from the environment",
+        "  (`SolverConfig::from_env`, `with_env_overrides`), so two solvers in",
+        "  one process differ in any switch with no environment change. A",
+        "  diagnostic (a dump, a counter a study arms, a content trace) is a",
+        "  row of a crate's diagnostics table, read once per process.",
+        "* A **trace** reads no variable: it is a `tracing` target the",
+        "  subscriber enables (the list is below; the binary's `--verbosity`",
+        "  or `RUST_LOG` picks the level and the target).",
         "* Without an operating system (`no_std`, `wasm32-unknown-unknown`) every",
-        "  lookup answers *unset* and each gated path takes its off branch.",
+        "  lookup answers *unset* and the table is its typed default.",
         "* A **switch** is read only for presence: unset is its default (off).",
-        "  A **value** knob's default is the fallback at its read site.",
+        "  A **value** knob's default is the row's.",
         "",
-        f"{len(rows)} variables, {sum(len(v) for v in rows.values())} read sites.",
+        f"{len(sites)} variables, {sum(len(v) for v in sites.values())} read sites, {n_tables} knob tables, {len(targets)} tracing targets.",
         "",
         "## The three lists",
         "",
-        "Every variable is in one of three lists (the classification is by",
-        "its name and read sites; `spec/system/configuration.md` §4 states the rule):",
+        "Every variable is in one of three lists (`spec/system/configuration.md` §4 states the rule):",
         "",
-        "* **Typed** – a heuristic with a typed field, whose variable form is",
-        "  the override `nixie_solver::SolverConfig::from_env` reads at a",
-        "  solver's construction.",
-        "* **Diagnostic** – a trace, a statistics dump, a debug or verbose",
-        "  switch, a probe: a variable by right, read where it is used.",
-        "* **Experiment switch** – the remainder: a study's arm, a knob whose",
-        "  measured effect is not yet a typed field; the backlog of the typed",
-        "  configuration, counted per crate by `just config-gate` and only",
-        "  allowed to shrink.",
+        "* **Typed** – a typed field's override, a row of an `*EnvOverrides`",
+        "  table or a hand-written read in a `from_env`.",
+        "* **Diagnostic** – a row of a diagnostics table: a dump, a counter a",
+        "  study arms, a content trace.",
+        "* **Experiment switch** – a row of a crate's knob table: a study's",
+        "  arm, a knob whose measured effect is not yet a typed field. A",
+        "  hand-written read outside a table is the plumbing that remains,",
+        "  counted per crate by `just config-gate` and only allowed to shrink.",
         "",
         "| Variable | List | Read at |",
         "|---|---|---|",
     ]
-    typed = {"NIXIE_SMT_NO_INPROC", "NIXIE_SMT_INPROC_INT", "NIXIE_SAT_VMTF_FOCUS"}
-    diagnostic = re.compile(r"(_TRACE|_STATS|_DEBUG|_DUMP|_VERBOSE|_PROBE|_PRINT|_LOG|_DIAG)")
-    for name in sorted(rows, key=lambda n: (not n.startswith('NIXIE_'), n)):
-        sites = rows[name]
-        kinds = sorted({k for _, _, _, k in sites})
-        kind = "/".join(kinds)
-        files: list[str] = []
-        for c, f, _, _ in sites:
-            where_ = f"`{c}/src/{f}`"
-            if where_ not in files:
-                files.append(where_)
-        where = "; ".join(files[:6])
-        if len(files) > 6:
-            where += f"; +{len(files) - 6} more"
-        if name in typed:
-            group = "typed"
-        elif diagnostic.search(name):
-            group = "diagnostic"
-        else:
-            group = "experiment switch"
-        lines.append(f"| `{name}` | {group} ({kind}) | {where} |")
+    for name in sorted(sites, key=lambda n: (not n.startswith("NIXIE_"), n)):
+        group = lists.get(name, "experiment switch")
+        where = "; ".join(sites[name].keys())
+        lines.append(f"| `{name}` | {group} | {where} |")
+    lines += ["", "## The tracing targets", "", "A trace is a `tracing` event at a target; the binary picks the", "subscriber and the level (`--verbosity debug`, or `RUST_LOG=<target>=debug`", "for one target), so a target that is off evaluates nothing. The former", "`NIXIE_*_TRACE` variables are these:", ""]
+    for t in sorted(targets):
+        lines.append(f"* `{t}`")
     lines.append("")
     page = "\n".join(lines)
     if "--check" in sys.argv:
@@ -129,10 +173,10 @@ def main() -> int:
         if current != page:
             print(f"error: {OUT.relative_to(ROOT)} is stale – run `python3 scripts/gen_environment_doc.py`", file=sys.stderr)
             return 1
-        print(f"agent/memory/guides/environment.md is up to date ({len(rows)} variables)")
+        print(f"agent/memory/guides/environment.md is up to date ({len(sites)} variables)")
         return 0
     OUT.write_text(page, encoding="utf-8")
-    print(f"wrote {OUT.relative_to(ROOT)}: {len(rows)} variables, {sum(len(v) for v in rows.values())} read sites")
+    print(f"wrote {OUT.relative_to(ROOT)}: {len(sites)} variables, {sum(len(v) for v in sites.values())} read sites")
     return 0
 
 

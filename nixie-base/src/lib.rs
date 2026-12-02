@@ -31,13 +31,15 @@ extern crate alloc;
 ))]
 const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded");
 
+pub mod knobs;
 mod prelude;
 
 /// The process environment, read once per process and served from a snapshot.
 ///
 /// This module is the library crates' one environment-parsing entry point
-/// (issue #55). The `NIXIE_*` knobs the solver reads where they are used are
-/// looked up with [`env::get`] / [`env::get_os`], and both answer from a
+/// (issue #55). The `NIXIE_*` knobs are rows of the crates' knob tables
+/// ([`crate::knobs`]), read by each table's `from_env` through
+/// [`env::get_str`], which answers from a
 /// [`env::snapshot`] captured the first time anything asks – a single pass over
 /// the process environment, after which no call site performs a `getenv`:
 /// a probe consulted per propagation costs a hash lookup, not a walk (the
@@ -48,10 +50,11 @@ mod prelude;
 ///
 /// Without an operating system the snapshot is empty and every lookup
 /// answers [`env::VarError::NotPresent`] / `None`, so a `no_std` build compiles
-/// the same call sites and every gated path takes its "off" branch – exactly
+/// the same call sites and every knob table is its typed default – exactly
 /// as on `wasm32-unknown-unknown`, where there is no environment either.
-/// The typed `Config` structs remain the public interface; the knobs are
-/// diagnostics and experiment switches, listed in `agent/memory/guides/environment.md`.
+/// The typed `Config` structs are the public interface and carry the tables;
+/// the knobs are diagnostics and experiment switches, listed in
+/// `agent/memory/guides/environment.md`.
 pub mod env {
     /// Why a [`get`] lookup failed.
     #[cfg(feature = "std")]
@@ -145,6 +148,26 @@ pub mod env {
     #[cfg(not(feature = "std"))]
     #[inline]
     pub fn get_os<K: AsRef<str>>(_key: K) -> Option<OsString> {
+        None
+    }
+
+    /// The environment variable `key` as UTF-8, borrowed from the snapshot:
+    /// `None` when unset or not Unicode. The knob tables' read
+    /// ([`crate::knobs`]): no allocation, so a table of a hundred rows
+    /// costs a hundred hash probes once.
+    #[cfg(feature = "std")]
+    #[inline]
+    pub fn get_str<K: AsRef<OsStr>>(key: K) -> Option<&'static str> {
+        snapshot()
+            .vars
+            .get(key.as_ref())
+            .and_then(|value| value.to_str())
+    }
+
+    /// The environment variable `key`: none, without an operating system.
+    #[cfg(not(feature = "std"))]
+    #[inline]
+    pub fn get_str<K: AsRef<str>>(_key: K) -> Option<&'static str> {
         None
     }
 

@@ -27,7 +27,7 @@ mod nlz_audit {
 
     #[test]
     fn audit_nlzbs128_circuits() {
-        if crate::env::get("NIXIE_AUDIT_NLZBS").is_err() {
+        if !crate::diagnostics::diag().audit_nlzbs {
             tracing::debug!("skipping (set NIXIE_AUDIT_NLZBS=1 with the corpus present)");
             return;
         }

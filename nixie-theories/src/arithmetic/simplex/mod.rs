@@ -1,28 +1,6 @@
 // Copyright 2026 COOLJAPAN OU (Team KitaSan)
 // SPDX-License-Identifier: Apache-2.0
 
-/// Diagnostic-only flag, fixed for the process like the SAT tracing flags.
-/// Bound writes are a hot path: do not scan the process environment per write.
-fn bound_tripwire_enabled() -> bool {
-    static ENABLED: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::env::get("NIXIE_BOUND_TRIPWIRE").is_ok())
-}
-
-/// `NIXIE_S6_NDIR2=1` – the general narrow direction-2 derivation in
-/// [`Simplex::propagate_bounds_in`] (read once per process like
-/// `bound_tripwire_enabled`; that pass runs per final-check fixpoint round).
-fn slice6_ndir2_enabled() -> bool {
-    static ENABLED: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::env::get("NIXIE_S6_NDIR2").as_deref() == Ok("1"))
-}
-
-/// `NIXIE_S6_PINNED=0` – opts OUT of the pinned-basic direction-2
-/// derivation (default on; read once per process).
-fn slice6_pinned_enabled() -> bool {
-    static ENABLED: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::env::get("NIXIE_S6_PINNED").map_or(true, |v| v != "0"))
-}
-
 /// Diagnosis counters of the slice-6 candidate scan
 /// ([`Simplex::propagate_bounds_in`]), printed by the CLI's `--stats`
 /// (`; stats s6: ...`): how often a pass ran, how often it had to walk the
@@ -1663,6 +1641,8 @@ pub(crate) struct Slice6Out {
 /// Simplex tableau state
 #[derive(Debug)]
 pub struct Simplex {
+    /// The experiment switches the owner handed at construction (ADR 0028).
+    pub(crate) knobs: crate::knobs::Knobs,
     /// A bound-crossing conflict (lower > upper on one variable) recorded by
     /// the most recent bound assertion that completed the crossing pair, not
     /// yet consumed by a probe (see [`Self::bound_crossing_conflict`]).
@@ -1887,7 +1867,15 @@ impl Simplex {
     /// Create a new Simplex instance with custom configuration
     #[must_use]
     pub fn with_config(config: SimplexConfig) -> Self {
+        Self::with_knobs(config, crate::knobs::Knobs::default())
+    }
+
+    /// Create a new Simplex instance with custom configuration and the
+    /// experiment switches its owner carries (ADR 0028).
+    #[must_use]
+    pub fn with_knobs(config: SimplexConfig, knobs: crate::knobs::Knobs) -> Self {
         Self {
+            knobs,
             num_vars: 0,
             num_slack: 0,
             pending_crossing: None,
@@ -1923,20 +1911,12 @@ impl Simplex {
             trail: Vec::new(),
             trail_limits: vec![0],
             max_pivots: config.max_pivots,
-            // Experiment knob (NIXIE_ARITH_SOI=1) mirroring the
-            // NIXIE_SAT_VMTF_FOCUS precedent: lets the A/B measurement run
-            // without CLI plumbing while the flag default stays off.
-            #[cfg(feature = "std")]
-            soi_enabled: config.enable_soi
-                || crate::env::get("NIXIE_ARITH_SOI").as_deref() == Ok("1"),
-            #[cfg(not(feature = "std"))]
-            soi_enabled: config.enable_soi,
+            // The typed `enable_soi`, or the `NIXIE_ARITH_SOI` switch the
+            // configuration carries.
+            soi_enabled: config.enable_soi || knobs.arith_soi,
             resource_limit: false,
             assignment_current: true,
-            #[cfg(feature = "std")]
-            delta_verify: crate::env::get("NIXIE_DELTA_VERIFY").as_deref() == Ok("1"),
-            #[cfg(not(feature = "std"))]
-            delta_verify: false,
+            delta_verify: knobs.delta_verify,
         }
     }
 

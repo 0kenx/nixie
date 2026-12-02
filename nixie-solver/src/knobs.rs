@@ -1,0 +1,143 @@
+//! The orchestrator's experiment switches, declared once (ADR 0028).
+//!
+//! Every `NIXIE_*` variable the orchestrator reads to change what it does
+//! is a row of [`SolverKnobs`], carried by
+//! [`crate::solver::SolverConfig::knobs`] beside the SAT core's
+//! (`nixie_sat::SatKnobs`) and the theories' (`nixie_theories::Knobs`):
+//! `nixie_solver::SolverConfig::from_env` fills all three at a solver's
+//! construction, and a `Solver` reads them where they are used, so two
+//! solvers in one process differ in any switch with no environment change.
+//! The diagnostics (a dump, a counter a study arms) are
+//! the crate's `diagnostics` table; a trace is a `tracing` target.
+
+use nixie_core::knob_table;
+use nixie_core::knobs::{self, Value};
+
+/// How the theory manager propagates arithmetic bounds at assertion time
+/// (`NIXIE_BOUND_PROP`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoundPropMode {
+    /// No assertion-time bound propagation.
+    Off,
+    /// Propagate the direct bound only.
+    Direct,
+    /// Tighten the implied bounds (the default).
+    #[default]
+    Tighten,
+}
+
+/// One named value of the `NIXIE_CAPS` list (`name=value,…`), the row's
+/// default when the variable or the name is unset.
+fn cap_of(v: Value<'_>, name: &str) -> Option<usize> {
+    v.and_then(|raw| {
+        raw.split(',').find_map(|pair| {
+            let (n, value) = pair.split_once('=')?;
+            (n.trim() == name)
+                .then(|| value.trim().parse().ok())
+                .flatten()
+        })
+    })
+}
+
+knob_table! {
+    /// The orchestrator's experiment switches: one row per variable, the
+    /// typed default, and the rule an unset variable leaves it at.
+    pub struct SolverKnobs {
+        // ======== preprocessing and dispatch ========
+        /// The assertion fold (every assertion through the core rewriter
+        /// before the search sees it): on; `NIXIE_ASSERT_FOLD=0` is the
+        /// kill-switch.
+        pub assert_fold: bool = "NIXIE_ASSERT_FOLD", true, knobs::on_unless_zero;
+        /// The embedded core's BVE and ELS over the frozen set: on since
+        /// the freeze-set study; `NIXIE_FREEZE_COLLAPSE=0` disables.
+        pub freeze_collapse: bool = "NIXIE_FREEZE_COLLAPSE", true, knobs::on_unless_zero;
+        /// Defer the blast of deferred bit-vector eliminations
+        /// (`NIXIE_BV_DEFER_BLAST=1`).
+        pub bv_defer_blast: bool = "NIXIE_BV_DEFER_BLAST", false, knobs::on_if_nonzero;
+        /// Eliminate unconstrained bit-vector terms in the pure-BV dispatch:
+        /// on; `NIXIE_BV_ELIM_UNCNSTR=0` restores them.
+        pub bv_elim_uncnstr: bool = "NIXIE_BV_ELIM_UNCNSTR", true, knobs::on_unless_zero;
+        /// The CEGAR abstraction's minimum multiply width: 32;
+        /// `NIXIE_BV_CEGAR=0` disables the abstraction.
+        pub bv_cegar_min_width: u32 = "NIXIE_BV_CEGAR", 32, |v: Value<'_>| Some(match v {
+            Some("0") => 0,
+            _ => 32,
+        });
+        /// The CEGAR abstraction's division width: off (a measured
+        /// negative); `NIXIE_BV_CEGAR_DIV=<width>` enables.
+        pub bv_cegar_div_width: u32 = "NIXIE_BV_CEGAR_DIV", 0,
+            |v: Value<'_>| Some(v.and_then(|s| s.parse().ok()).unwrap_or(0));
+        /// Skip the parity-lemma derivation on the pure-BV path
+        /// (`NIXIE_BV_NO_PARITY`).
+        pub bv_no_parity: bool = "NIXIE_BV_NO_PARITY", false, knobs::on_if_set;
+        /// The bit-vector preprocessor's simplification cascade: on;
+        /// `NIXIE_BV_SIMCASCADE=0` or empty disables.
+        pub bv_simcascade: bool = "NIXIE_BV_SIMCASCADE", true, knobs::on_unless_zero_or_empty;
+        /// Force the preprocessor's shift wiring (`NIXIE_BV_WIRING_FORCE`).
+        pub bv_wiring_force: bool = "NIXIE_BV_WIRING_FORCE", false, knobs::on_if_set;
+        /// Unified bit-blasting for eligible generations: on;
+        /// `NIXIE_BV_UNIFIED=0` or empty disables.
+        pub bv_unified: bool = "NIXIE_BV_UNIFIED", true, knobs::on_unless_zero_or_empty;
+        /// Pure QF_BV goals route through the unified core: on; the typed
+        /// `SolverConfig::bv_dispatch_unified` overrides it, and
+        /// `NIXIE_BV_DISPATCH_UNIFIED=0` or empty is the opt-out.
+        pub bv_dispatch_unified: bool = "NIXIE_BV_DISPATCH_UNIFIED", true, knobs::on_unless_zero_or_empty;
+
+        // ======== the theory combination ========
+        /// The LIA branch channel's matched null (`NIXIE_LIA_BRANCH_NULL`).
+        pub lia_branch_null: bool = "NIXIE_LIA_BRANCH_NULL", false, knobs::on_if_set;
+        /// Keep the theories' state across a restart (`NIXIE_NO_RESTART_RESYNC`).
+        pub no_restart_resync: bool = "NIXIE_NO_RESTART_RESYNC", false, knobs::on_if_set;
+        /// Skip the size-split of a bag model's measured values
+        /// (`NIXIE_NO_SIZE_SPLIT`).
+        pub no_size_split: bool = "NIXIE_NO_SIZE_SPLIT", false, knobs::on_if_set;
+        /// The MBQI constructor enumeration's matched nulls (`NIXIE_MINT_NULL`;
+        /// `NIXIE_CT_NULL`): a seed each.
+        pub mint_null: Option<u64> = "NIXIE_MINT_NULL", None, knobs::opt_parse;
+        /// See [`Self::mint_null`].
+        pub ct_null: Option<u64> = "NIXIE_CT_NULL", None, knobs::opt_parse;
+        /// Derive arithmetic bound propagations as rows (`NIXIE_APROP_ROW=1`);
+        /// and the level the derived propagation is re-verified at
+        /// (`NIXIE_APROP_ROW_VERIFY`: `1` on, `2` with a clause dump, `3`).
+        pub aprop_row: bool = "NIXIE_APROP_ROW", false, knobs::on_if_one;
+        /// See [`Self::aprop_row`].
+        pub aprop_row_verify: u8 = "NIXIE_APROP_ROW_VERIFY", 0,
+            |v: Value<'_>| Some(match v {
+                Some("3") => 3,
+                Some("2") => 2,
+                Some("1") | Some("on") | Some("true") => 1,
+                _ => 0,
+            });
+        /// Re-verify each arithmetic propagation by an LP probe: `0` off;
+        /// `NIXIE_APROP_VERIFY=1` the probe, `2` the probe and a dump of the
+        /// first propagation clauses.
+        pub aprop_verify: u8 = "NIXIE_APROP_VERIFY", 0,
+            |v: Value<'_>| Some(match v {
+                Some("2") => 2,
+                Some(_) => 1,
+                None => 0,
+            });
+        /// How bounds propagate at assertion time.
+        pub bound_prop: BoundPropMode = "NIXIE_BOUND_PROP", BoundPropMode::Tighten,
+            |v: Value<'_>| Some(match v {
+                Some(v) if v.eq_ignore_ascii_case("off") || v == "0" || v.eq_ignore_ascii_case("false") => BoundPropMode::Off,
+                Some(v) if v.eq_ignore_ascii_case("tight") => BoundPropMode::Tighten,
+                Some(v) if !v.is_empty() => BoundPropMode::Direct,
+                _ => BoundPropMode::Tighten,
+            });
+
+        // ======== the capability caps (`NIXIE_CAPS=name=value,…`) ========
+        /// Set elements derived per reduction.
+        pub set_derived_elements: usize = "NIXIE_CAPS", 24, |v: Value<'_>| cap_of(v, "set_derived_elements");
+        /// Set pairs examined per reduction.
+        pub set_pair_budget: usize = "NIXIE_CAPS", 256, |v: Value<'_>| cap_of(v, "set_pair_budget");
+        /// Sets per cone in the cardinality reduction.
+        pub set_cone_sets: usize = "NIXIE_CAPS", 40, |v: Value<'_>| cap_of(v, "set_cone_sets");
+        /// Elements per count in the cardinality reduction.
+        pub set_count_elements: usize = "NIXIE_CAPS", 24, |v: Value<'_>| cap_of(v, "set_count_elements");
+        /// Bag elements per reduction.
+        pub bag_elements: usize = "NIXIE_CAPS", 24, |v: Value<'_>| cap_of(v, "bag_elements");
+        /// Bag pairs examined per reduction.
+        pub bag_pairs: usize = "NIXIE_CAPS", 128, |v: Value<'_>| cap_of(v, "bag_pairs");
+    }
+}

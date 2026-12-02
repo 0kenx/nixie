@@ -296,7 +296,13 @@ fn test_dispatch_nia_x_squared_eq_4_sat() {
     let square = manager.mk_mul(vec![x, x]);
     let four = manager.mk_int(4);
     let eq = manager.mk_eq(square, four);
-    let result = dispatch_nia_constraints(&[eq], &mut manager, true, true);
+    let result = dispatch_nia_constraints(
+        &[eq],
+        &mut manager,
+        true,
+        true,
+        &crate::knobs::Knobs::default(),
+    );
     // SAT or Unknown (unknown means solver fell through)
     assert!(
         matches!(result, Some(NlDispatchResult::Sat(_)) | None),
@@ -314,7 +320,13 @@ fn test_dispatch_nia_x_squared_neg_unsat() {
     let square = manager.mk_mul(vec![x, x]);
     let neg_one = manager.mk_int(-1);
     let eq = manager.mk_eq(square, neg_one);
-    let result = dispatch_nia_constraints(&[eq], &mut manager, true, true);
+    let result = dispatch_nia_constraints(
+        &[eq],
+        &mut manager,
+        true,
+        true,
+        &crate::knobs::Knobs::default(),
+    );
     assert!(
         matches!(result, Some(NlDispatchResult::Unsat) | None),
         "x*x=-1 should be UNSAT or unknown, got {:?}",
@@ -358,7 +370,13 @@ fn cnf_dispatch_disjunction_sat() {
     let lt1 = manager.mk_lt(xy, one);
     let disj = manager.mk_or(vec![not_x1, not_y1, lt1]);
     let assertions = vec![ge_x1, ge_y1, disj];
-    let result = dispatch_nia_constraints(&assertions, &mut manager, true, true);
+    let result = dispatch_nia_constraints(
+        &assertions,
+        &mut manager,
+        true,
+        true,
+        &crate::knobs::Knobs::default(),
+    );
     assert_eq!(
         result,
         Some(NlDispatchResult::Unsat),
@@ -382,7 +400,13 @@ fn cnf_dispatch_disjunction_witness_side_sat() {
     let ge_y1 = manager.mk_ge(y, one);
     let disj = manager.mk_or(vec![ge_x1, ge_y1]);
     let assertions = vec![ge4, disj];
-    let result = dispatch_nia_constraints(&assertions, &mut manager, true, true);
+    let result = dispatch_nia_constraints(
+        &assertions,
+        &mut manager,
+        true,
+        true,
+        &crate::knobs::Knobs::default(),
+    );
     assert!(
         matches!(result, Some(NlDispatchResult::Sat(_))),
         "x*y>=4 with x>=1 or y>=1 is SAT, got {result:?}"
@@ -404,7 +428,13 @@ fn cnf_dispatch_negation_polarity_regression() {
     let not_le = manager.mk_not(le0);
     let eq5 = manager.mk_eq(x, five);
     let assertions = vec![not_le, eq5];
-    let result = dispatch_nia_constraints(&assertions, &mut manager, true, true);
+    let result = dispatch_nia_constraints(
+        &assertions,
+        &mut manager,
+        true,
+        true,
+        &crate::knobs::Knobs::default(),
+    );
     assert!(
         matches!(result, Some(NlDispatchResult::Sat(_))),
         "x*x>0 with x=5 is SAT, got {result:?}"
@@ -424,7 +454,13 @@ fn cnf_dispatch_negation_polarity_unsat_side() {
     let le = manager.mk_le(xy, zero);
     let not_le = manager.mk_not(le);
     let assertions = vec![not_le, le];
-    let result = dispatch_nia_constraints(&assertions, &mut manager, true, true);
+    let result = dispatch_nia_constraints(
+        &assertions,
+        &mut manager,
+        true,
+        true,
+        &crate::knobs::Knobs::default(),
+    );
     assert_eq!(
         result,
         Some(NlDispatchResult::Unsat),
@@ -447,7 +483,13 @@ fn cnf_dispatch_free_bool_sat_and_unsat() {
     let iff = manager.mk_eq(b, ge);
     let lt = manager.mk_lt(sq, four);
     let assertions = vec![iff, lt, b];
-    let result = dispatch_nia_constraints(&assertions, &mut manager, true, true);
+    let result = dispatch_nia_constraints(
+        &assertions,
+        &mut manager,
+        true,
+        true,
+        &crate::knobs::Knobs::default(),
+    );
     assert_eq!(
         result,
         Some(NlDispatchResult::Unsat),
@@ -472,7 +514,13 @@ fn cnf_dispatch_distinct_pair() {
         manager.mk_eq(y, three),
         manager.mk_eq(xy, nine),
     ];
-    let result = dispatch_nia_constraints(&assertions, &mut manager, true, true);
+    let result = dispatch_nia_constraints(
+        &assertions,
+        &mut manager,
+        true,
+        true,
+        &crate::knobs::Knobs::default(),
+    );
     assert_eq!(
         result,
         Some(NlDispatchResult::Unsat),

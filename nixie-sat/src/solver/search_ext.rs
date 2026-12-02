@@ -37,13 +37,11 @@ impl Solver {
         // Debug-only CNF snapshot (worktree instrumentation): see the twin
         // hook in `Solver::solve` for the contract.
         #[cfg(feature = "std")]
-        {
-            use std::sync::atomic::{AtomicBool, Ordering};
+        if let Some(path) = crate::diagnostics::diag().dump_cnf {
+            use core::sync::atomic::{AtomicBool, Ordering};
             static DUMPED: AtomicBool = AtomicBool::new(false);
-            if let Ok(path) = crate::env::get("NIXIE_DUMP_CNF")
-                && !DUMPED.swap(true, Ordering::Relaxed)
-            {
-                self.debug_dump_cnf(&path);
+            if !DUMPED.swap(true, Ordering::Relaxed) {
+                self.debug_dump_cnf(path);
             }
         }
         #[cfg(feature = "clause-traffic")]
@@ -135,7 +133,7 @@ impl Solver {
             if let Some(conflict) = self.propagate().or_else(|| self.xor_search_step()) {
                 self.stats.conflicts += 1;
                 #[cfg(feature = "std")]
-                if let Some(step) = crate::env_flags::db_digest_step()
+                if let Some(step) = crate::diagnostics::diag().db_digest_step
                     && self.stats.conflicts.is_multiple_of(step)
                 {
                     let mut h = 1469598103934665603u64;
@@ -147,8 +145,7 @@ impl Solver {
                                 h ^= (l.code() as u64).wrapping_mul(31 + (i as u64) * 100);
                                 h = h.rotate_left(3);
                             }
-                            if let Ok(want) = crate::env::get("NIXIE_CLAUSE_AT")
-                                && want.parse::<u64>() == Ok(cid.index() as u64)
+                            if crate::diagnostics::diag().clause_at == Some(cid.index() as u64)
                                 && let Some(r) = self.clauses.ref_of(cid)
                             {
                                 use std::fmt::Write as _;
@@ -195,7 +192,7 @@ impl Solver {
                         self.restarts.ticks_stable,
                         self.restarts.ticks_focused
                     );
-                    if let Ok(rng) = crate::env::get("NIXIE_WDUMP_RANGE")
+                    if let Some(rng) = crate::diagnostics::diag().wdump_range
                         && let Some((lo, hi)) = rng.split_once('-')
                         && let (Ok(lo), Ok(hi)) = (lo.parse::<u64>(), hi.parse::<u64>())
                         && self.stats.conflicts >= lo
@@ -208,8 +205,8 @@ impl Solver {
                             std::process::id()
                         ));
                     }
-                    if let Ok(want) = crate::env::get("NIXIE_DB_DUMP_AT")
-                        && want.parse::<u64>() == Ok(self.stats.conflicts)
+                    if let Some(want) = crate::diagnostics::diag().db_dump_at
+                        && want == self.stats.conflicts
                     {
                         use std::fmt::Write as _;
                         let mut out = String::new();
@@ -509,10 +506,10 @@ impl Solver {
             // debug-build-only sweep that catches a hanging unit at the
             // decision point (a clause with exactly one unassigned literal
             // that propagation should already have fired on).  Costs one
-            // env check when unset; was the first tool reached for when
+            // load when unset; was the first tool reached for when
             // auditing the shallow-cascade anomaly (it came back clean).
             #[cfg(all(feature = "std", debug_assertions))]
-            if crate::env_flags::check_fixpoint()
+            if crate::diagnostics::diag().check_fixpoint
                 && self.stats.decisions.is_multiple_of(100)
                 && let Err(msg) = crate::invariants::check_unit_propagation_complete(self)
             {
@@ -570,12 +567,12 @@ impl Solver {
                         self.save_model();
                         self.debug_verify_model_input();
                         #[cfg(feature = "std")]
-                        if let Ok(path) = crate::env::get("NIXIE_DUMP_CNF_AT_SAT") {
+                        if let Some(path) = crate::diagnostics::diag().dump_cnf_at_sat {
                             // Blast-vs-core split, take two: the formula AS
                             // THE SOLVER SEES IT at the sat return (search-
                             // added clauses included). kissat-unsat here =
                             // a search-side false sat.
-                            self.debug_dump_cnf(&path);
+                            self.debug_dump_cnf(path);
                         }
                         return SolverResult::Sat;
                     }

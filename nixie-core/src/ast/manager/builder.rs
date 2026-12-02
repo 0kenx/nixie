@@ -3597,40 +3597,18 @@ impl TermManager {
     ///
     /// Folds two literals; a shift distance of at least the width discards
     /// every bit, so `t << k` is `0` for any `t` once `k >= width`.
-    /// Whether constant-distance shifts rewire to concat/extract at term
-    /// construction (`NIXIE_BV_SHIFT_WIRING=1` enables; default off).
     ///
-    /// The wiring is Z3 `mk_bv_shl`/`mk_bv_lshr`'s numeral case and is the
-    /// piece that makes shift-heavy identities (`maxandminor*`, `bitrev*`)
-    /// converge *syntactically* under the simplify cascade: the concat
-    /// splices align piecewise instead of hiding inside a shift node.
-    /// Gated because the concat-spine term shapes change the blast for
-    /// every const-shift in the corpus (the reverted structural-rewriting
-    /// study's rules belonged to this family and measured zero cells then –
-    /// re-measured now that the NOT-descent cascade composes with them).
-    fn shift_wiring_enabled() -> bool {
-        #[cfg(feature = "std")]
-        {
-            use std::sync::OnceLock;
-            static FLAG: OnceLock<bool> = OnceLock::new();
-            // Default **on** (2026-09-12): the 509-file matched-null A/B
-            // measured 287 vs 286 with zero verdict flips, and the serial
-            // gains are deterministic – `mcm/54` 6.1× (43.5 → 7.1 s,
-            // crossing the cap), bitrev 1.5–2× at every width – with RWS
-            // verdicts identical across the family and the boundary movers
-            // measured as load noise (vlsat3_g00 21.0 vs 21.5 s,
-            // VS3-A7 15.8 vs 15.8 s serially).
-            *FLAG.get_or_init(|| {
-                !matches!(crate::env::get("NIXIE_BV_SHIFT_WIRING"), Ok(v) if v == "0" || v.is_empty())
-            })
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            true
-        }
-    }
-
-    /// Create a bit vector shift left.
+    /// Constant-distance shifts rewire to concat/extract at term
+    /// construction ([`crate::knobs::CoreKnobs::bv_shift_wiring`], on by
+    /// default). The wiring is Z3 `mk_bv_shl`/`mk_bv_lshr`'s numeral case
+    /// and is the piece that makes shift-heavy identities (`maxandminor*`,
+    /// `bitrev*`) converge *syntactically* under the simplify cascade: the
+    /// concat splices align piecewise instead of hiding inside a shift
+    /// node. Gated because the concat-spine term shapes change the blast
+    /// for every const-shift in the corpus (the reverted
+    /// structural-rewriting study's rules belonged to this family and
+    /// measured zero cells then – re-measured now that the NOT-descent
+    /// cascade composes with them).
     ///
     /// Folds two literals; a zero distance is the identity; and, under
     /// (the `NIXIE_BV_SHIFT_WIRING` gate), a constant distance `0 < k < w`
@@ -3646,10 +3624,10 @@ impl TermManager {
             // Constant-distance shift → concat/extract wiring (Z3
             // `mk_bv_shl`'s numeral case): `x << k =
             // concat(x[w-1-k:0], 0^k)` for `0 < k < w`, gated by
-            // `NIXIE_BV_SHIFT_WIRING=1` (default off – the wiring is what
+            // `NIXIE_BV_SHIFT_WIRING` (on by default – the wiring is what
             // makes shift-heavy identities converge *syntactically* under
             // the simplify cascade, at the price of concat-spine terms).
-            if Self::shift_wiring_enabled()
+            if self.knobs.bv_shift_wiring
                 && let Some(k) = self.bv_const_unsigned(rhs, width)
                 && k > BigInt::ZERO
                 && k < BigInt::from(u64::from(width))
@@ -3681,7 +3659,7 @@ impl TermManager {
             // `mk_bv_lshr`'s numeral case): `x >>u k =
             // concat(0^k, x[w-1:k])` for `0 < k < w`, gated with the
             // `mk_bv_shl` wiring (`NIXIE_BV_SHIFT_WIRING`).
-            if Self::shift_wiring_enabled()
+            if self.knobs.bv_shift_wiring
                 && let Some(k) = self.bv_const_unsigned(rhs, width)
                 && k > BigInt::ZERO
                 && k < BigInt::from(u64::from(width))

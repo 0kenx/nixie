@@ -49,7 +49,13 @@ fn test_pr27_nia_divmod_positive_divisor_is_sat() {
 
     assert!(
         matches!(
-            dispatch_nia_constraints(&[assertion], &mut tm, true, true),
+            dispatch_nia_constraints(
+                &[assertion],
+                &mut tm,
+                true,
+                true,
+                &nixie_theories::Knobs::default()
+            ),
             Some(NlDispatchResult::Sat(_))
         ),
         "x*y=12 ∧ x mod 5=2 is satisfiable (x=2, y=6)"
@@ -82,7 +88,13 @@ fn test_pr27_nia_divmod_alongside_bound_conflict_is_unsat() {
     let assertion = tm.mk_and([ge_bound, x_ge, x_le, eq_mod]);
 
     assert_eq!(
-        dispatch_nia_constraints(&[assertion], &mut tm, true, true),
+        dispatch_nia_constraints(
+            &[assertion],
+            &mut tm,
+            true,
+            true,
+            &nixie_theories::Knobs::default()
+        ),
         Some(NlDispatchResult::Unsat),
         "x^2>=100 has no solution with -5<=x<=5"
     );
@@ -109,7 +121,13 @@ fn test_pr27_nia_divmod_negative_divisor_is_sat() {
 
     assert!(
         matches!(
-            dispatch_nia_constraints(&[assertion], &mut tm, true, true),
+            dispatch_nia_constraints(
+                &[assertion],
+                &mut tm,
+                true,
+                true,
+                &nixie_theories::Knobs::default()
+            ),
             Some(NlDispatchResult::Sat(_))
         ),
         "x^2=9 ∧ x mod (-4)=3 is satisfiable (x=3)"
@@ -135,7 +153,13 @@ fn test_pr27_nia_divmod_negative_divisor_unreachable_remainder_is_unsat() {
     let eq_mod = tm.mk_eq(mod_x, two);
     let assertion = tm.mk_and([eq_square, eq_mod]);
 
-    let result = dispatch_nia_constraints(&[assertion], &mut tm, true, true);
+    let result = dispatch_nia_constraints(
+        &[assertion],
+        &mut tm,
+        true,
+        true,
+        &nixie_theories::Knobs::default(),
+    );
     // Whether this specific shape reaches a *trustworthy* certified `Unsat`
     // depends on the underlying CAD/branch-and-bound search's own power
     // (root isolation interacting with an extra linear identity is not
@@ -169,7 +193,13 @@ fn test_pr27_nia_divmod_zero_divisor_is_not_encoded() {
 
     // Must not panic (checked implicitly by reaching this point) and must
     // not fabricate a verdict either way.
-    let result = dispatch_nia_constraints(&[assertion], &mut tm, true, true);
+    let result = dispatch_nia_constraints(
+        &[assertion],
+        &mut tm,
+        true,
+        true,
+        &nixie_theories::Knobs::default(),
+    );
     assert_eq!(
         result, None,
         "a zero divisor has no polynomial encoding; the dispatcher must fall \
@@ -201,7 +231,13 @@ fn test_pr27_nia_divmod_symbolic_divisor_is_not_encoded() {
     // concretely verified against the original assertions.  What must never
     // happen is an `Unsat`: a symbolic divisor has no polynomial encoding,
     // so nothing may refute the goal either.
-    let result = dispatch_nia_constraints(&[assertion], &mut tm, true, true);
+    let result = dispatch_nia_constraints(
+        &[assertion],
+        &mut tm,
+        true,
+        true,
+        &nixie_theories::Knobs::default(),
+    );
     assert_ne!(
         result,
         Some(NlDispatchResult::Unsat),
@@ -237,7 +273,13 @@ fn test_pr27_nia_divmod_folded_divisor_expression_is_sat() {
 
     assert!(
         matches!(
-            dispatch_nia_constraints(&[assertion], &mut tm, true, true),
+            dispatch_nia_constraints(
+                &[assertion],
+                &mut tm,
+                true,
+                true,
+                &nixie_theories::Knobs::default()
+            ),
             Some(NlDispatchResult::Sat(_))
         ),
         "x*y=12 ∧ x mod ((2*3)-1)=2 is satisfiable (x=2, y=6), same divisor as the bare-literal case"
@@ -276,7 +318,13 @@ fn test_pr27_nia_real_division_is_not_euclidean_encoded() {
     let eq_half = tm.mk_eq(half_v, target_half);
     let assertion = tm.mk_and([eq_square, eq_half]);
 
-    let result = dispatch_nia_constraints(&[assertion], &mut tm, true, true);
+    let result = dispatch_nia_constraints(
+        &[assertion],
+        &mut tm,
+        true,
+        true,
+        &nixie_theories::Knobs::default(),
+    );
     assert_ne!(
         result,
         Some(NlDispatchResult::Unsat),

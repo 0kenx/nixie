@@ -132,7 +132,13 @@ fn flip_shape_with_bool_guard_is_sat() {
     let assertion = tm.mk_and(parts);
     assert!(
         matches!(
-            dispatch_nia_constraints(&[assertion], &mut tm, true, true),
+            dispatch_nia_constraints(
+                &[assertion],
+                &mut tm,
+                true,
+                true,
+                &nixie_theories::Knobs::default()
+            ),
             Some(NlDispatchResult::Sat(_))
         ),
         "x=0, y=6, z=0, b=false satisfies the flip shape"
@@ -154,7 +160,13 @@ fn flip_shape_rank_disjunction_is_sat() {
     let assertion = tm.mk_and(parts);
     assert!(
         matches!(
-            dispatch_nia_constraints(&[assertion], &mut tm, true, true),
+            dispatch_nia_constraints(
+                &[assertion],
+                &mut tm,
+                true,
+                true,
+                &nixie_theories::Knobs::default()
+            ),
             Some(NlDispatchResult::Sat(_))
         ),
         "x=0, y=6, z=0 satisfies the arithmetic flip shape"
@@ -176,7 +188,13 @@ fn flip_shape_long_rank_chain_is_sat() {
     ];
     let assertion = tm.mk_and(parts);
     assert!(matches!(
-        dispatch_nia_constraints(&[assertion], &mut tm, true, true),
+        dispatch_nia_constraints(
+            &[assertion],
+            &mut tm,
+            true,
+            true,
+            &nixie_theories::Knobs::default()
+        ),
         Some(NlDispatchResult::Sat(_))
     ));
 }
@@ -199,7 +217,13 @@ fn flip_shape_unsat_twin_never_sat() {
         linear_coupling(&mut tm, &s),
     ];
     let assertion = tm.mk_and(parts);
-    let res = dispatch_nia_constraints(&[assertion], &mut tm, true, true);
+    let res = dispatch_nia_constraints(
+        &[assertion],
+        &mut tm,
+        true,
+        true,
+        &nixie_theories::Knobs::default(),
+    );
     assert!(
         !matches!(res, Some(NlDispatchResult::Sat(_))),
         "y ≥ 9 ∧ 2y + 3x = 12 ∧ |x| ≤ 1 is unsatisfiable"
@@ -224,7 +248,13 @@ fn flip_shape_guard_true_branch_is_not_sat() {
         linear_coupling(&mut tm, &s),
     ];
     let assertion = tm.mk_and(parts);
-    let res = dispatch_nia_constraints(&[assertion], &mut tm, true, true);
+    let res = dispatch_nia_constraints(
+        &[assertion],
+        &mut tm,
+        true,
+        true,
+        &nixie_theories::Knobs::default(),
+    );
     assert!(
         !matches!(res, Some(NlDispatchResult::Sat(_))),
         "b = true forces z ≠ 0, contradicting z*z = 4*z within [0,3]"

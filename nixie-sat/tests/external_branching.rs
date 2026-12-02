@@ -263,14 +263,8 @@ fn test_external_branching_receives_conflict_calls() {
     // Assert that on_conflict_var was invoked at least once.
     // Restore the pre-2026-09-21 default trajectory: the composed stack
     // (now default-on) answers PHP(3,2) in the pre-search fold, so no
-    // conflict analysis runs (the opt-out envs; process-per-test).
-    // SAFETY: nextest runs each test in its own process; no other thread
-    // reads these envs concurrently.
-    unsafe {
-        std::env::set_var("NIXIE_SSR_BIN", "0");
-        std::env::set_var("NIXIE_ELS_PRESEARCH", "0");
-        std::env::set_var("NIXIE_GATE_SUBSUME", "0");
-    }
+    // conflict analysis runs. The three switches are this solver's, set
+    // in its configuration (ADR 0028) – no environment, no process.
     let conflict_hook_count = Arc::new(Mutex::new(0usize));
 
     let heuristic = Arc::new(Mutex::new(ConflictCountingHeuristic {
@@ -279,6 +273,12 @@ fn test_external_branching_receives_conflict_calls() {
 
     let config = SolverConfig {
         external_branching: Some(heuristic),
+        knobs: nixie_sat::SatKnobs {
+            ssr_binaries: false,
+            els_presearch: false,
+            gate_subsume: false,
+            ..nixie_sat::SatKnobs::default()
+        },
         ..SolverConfig::default()
     };
     let mut solver = Solver::with_config(config);

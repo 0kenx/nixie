@@ -484,6 +484,7 @@ pub(crate) fn compute_constructor_tables(
     minted: &mut FxHashSet<TermId>,
     fresh_mints: &mut usize,
     manager: &mut TermManager,
+    knobs: &crate::knobs::SolverKnobs,
 ) {
     let qms = extract_quasi_macros(quantifiers, manager);
     let macro_funcs: FxHashSet<Spur> = model.macros.keys().copied().collect();
@@ -491,10 +492,10 @@ pub(crate) fn compute_constructor_tables(
     if qms.is_empty() && hints.is_empty() {
         return;
     }
-    if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
+    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG) {
         let printer = nixie_core::smtlib::Printer::new(manager);
         for qm in &qms {
-            tracing::debug!(
+            tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
                 "[ct d{}] extracted ctor {} (range {:?}) via observer {} from {}",
                 crate::mbqi::model_checker::nested_depth(),
                 qm.func.into_inner().get(),
@@ -577,7 +578,16 @@ pub(crate) fn compute_constructor_tables(
     // interpretation).
     for _ in 0..2 {
         for qm in &qms {
-            compute_one(model, qm, frozen, quantifiers, minted, fresh_mints, manager);
+            compute_one(
+                model,
+                qm,
+                frozen,
+                quantifiers,
+                minted,
+                fresh_mints,
+                manager,
+                knobs,
+            );
         }
         for hm in &hints {
             compute_hint_one(model, hm, frozen, quantifiers, minted, manager);
@@ -790,8 +800,9 @@ pub(crate) fn compute_constructor_tables(
             continue;
         };
         if !row_determined.contains(&qm.func) {
-            if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
-                tracing::debug!(
+            if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG)
+            {
+                tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
                     "[ct d{}] semantic domains skipped: axes not row-determined",
                     crate::mbqi::model_checker::nested_depth()
                 );
@@ -811,8 +822,9 @@ pub(crate) fn compute_constructor_tables(
                 .map(|e| model.semantic_value_of(e, manager))
                 .filter(|e| seen.insert(*e))
                 .collect();
-            if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
-                tracing::debug!(
+            if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG)
+            {
+                tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
                     "[ct d{}] semantic domain (q={:?}, var {}): {} points",
                     crate::mbqi::model_checker::nested_depth(),
                     qm.quantifier,
@@ -836,6 +848,7 @@ fn compute_one(
     minted: &mut FxHashSet<TermId>,
     fresh_mints: &mut usize,
     manager: &mut TermManager,
+    knobs: &crate::knobs::SolverKnobs,
 ) {
     let Some(q) = quantifiers.iter().find(|q| q.term == qm.quantifier) else {
         return;
@@ -926,10 +939,10 @@ fn compute_one(
         points
     };
 
-    if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
+    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG) {
         let printer = nixie_core::smtlib::Printer::new(manager);
         let elems: Vec<String> = universe.iter().map(|&u| printer.print_term(u)).collect();
-        tracing::debug!(
+        tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
             "[ct] fn {} universe ({}): {}",
             qm.func.into_inner().get(),
             universe.len(),
@@ -937,27 +950,27 @@ fn compute_one(
         );
     }
     let else_table = crate::mbqi::model_checker::choose_else_table(model, manager);
-    if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
-        tracing::debug!(
+    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG) {
+        tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
             "[ct] observer {} in interps: {}, in else_table: {}",
             qm.observer.into_inner().get(),
             model.function_interps.contains_key(&qm.observer),
             else_table.contains_key(&qm.observer)
         );
     }
-    if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
+    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG) {
         let keys: Vec<String> = model
             .function_interps
             .keys()
             .map(|k| k.into_inner().get().to_string())
             .collect();
-        tracing::debug!("[ct] interps: {:?}", keys);
+        tracing::debug!(target: "nixie_solver::mbqi::constructor_tables", "[ct] interps: {:?}", keys);
     }
 
     // The row of every range element, under the completed model.
     let mut rows: Vec<Vec<bool>> = Vec::with_capacity(universe.len());
-    if crate::env::get_os("NIXIE_DEBUG_CT_ROWS").is_some() {
-        tracing::debug!(
+    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG) {
+        tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
             "[rows d{}] fn {} row_points {}",
             crate::mbqi::model_checker::nested_depth(),
             qm.func.into_inner().get(),
@@ -976,9 +989,10 @@ fn compute_one(
                 Some(b) => row.push(b),
                 None => {
                     // cannot evaluate: decline the table
-                    if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
+                    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG)
+                    {
                         let printer = nixie_core::smtlib::Printer::new(manager);
-                        tracing::debug!(
+                        tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
                             "[ct] fn {} DECLINED: row eval failed at z={} point={:?}",
                             qm.func.into_inner().get(),
                             printer.print_term(z),
@@ -994,11 +1008,11 @@ fn compute_one(
         }
         rows.push(row);
     }
-    if crate::env::get_os("NIXIE_DEBUG_CT_ROWS").is_some() {
+    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG) {
         let printer = nixie_core::smtlib::Printer::new(manager);
         for (&z, row) in universe.iter().zip(rows.iter()) {
             let bits: String = row.iter().map(|&b| if b { '1' } else { '0' }).collect();
-            tracing::debug!(
+            tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
                 "[rows d{}]   z={} row={bits}",
                 crate::mbqi::model_checker::nested_depth(),
                 printer.print_term(z)
@@ -1024,14 +1038,10 @@ fn compute_one(
     let mut missed_this_round: Vec<(Vec<TermId>, Vec<bool>)> = Vec::new();
     // Matched null (NIXIE_MINT_NULL=<seed>): mint the same ONE tuple,
     // chosen by a seeded pick instead of the odometer prefix.
-    let null_seed: Option<u64> = crate::env::get("NIXIE_MINT_NULL")
-        .ok()
-        .and_then(|s| s.parse().ok());
+    let null_seed = knobs.mint_null;
     // The constructor-tables unit's matched null (see the choice site
     // below): read once per table, never per tuple.
-    let null_seed_ct: Option<u64> = crate::env::get("NIXIE_CT_NULL")
-        .ok()
-        .and_then(|s| s.parse().ok());
+    let null_seed_ct = knobs.ct_null;
     'tuples: loop {
         if walked >= MAX_TABLE_TUPLES {
             break;
@@ -1060,9 +1070,10 @@ fn compute_one(
                 match eval_ground_bool(body, model, &else_table, manager) {
                     Some(b) => target.push(b),
                     None => {
-                        if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
+                        if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG)
+                        {
                             let printer = nixie_core::smtlib::Printer::new(manager);
-                            tracing::debug!(
+                            tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
                                 "[ct] fn {} DECLINED: psi eval failed at point={:?} tuple={:?}",
                                 qm.func.into_inner().get(),
                                 point
@@ -1221,8 +1232,8 @@ fn compute_one(
         .entry(qm.quantifier)
         .or_default()
         .push(qm.func);
-    if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
-        tracing::debug!(
+    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG) {
+        tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
             "[ct] fn {}: {} computed entries over universe {}",
             qm.func.into_inner().get(),
             model.computed_entries.get(&qm.func).map_or(0, |v| v.len()),
@@ -1525,8 +1536,8 @@ fn compute_hint_one(
             }
         }
     }
-    if crate::env::get_os("NIXIE_DEBUG_CT").is_some() {
-        tracing::debug!(
+    if tracing::enabled!(target: "nixie_solver::mbqi::constructor_tables", tracing::Level::DEBUG) {
+        tracing::debug!(target: "nixie_solver::mbqi::constructor_tables",
             "[ct d{}] hint fn {}: {} computed entries",
             crate::mbqi::model_checker::nested_depth(),
             hm.func.into_inner().get(),

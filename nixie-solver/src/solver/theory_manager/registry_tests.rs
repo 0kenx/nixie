@@ -52,6 +52,7 @@ impl Scratch {
             &self.ite_result_terms,
             &mut self.derived_reasons,
             TheoryMode::Lazy,
+            crate::knobs::SolverKnobs::default(),
             &mut self.statistics,
             0,
             0,

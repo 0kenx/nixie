@@ -27,6 +27,7 @@ impl Solver {
         let values = session.values;
         let mut queue = session.queue;
         let mut arena = self.clauses.propagation();
+        let csr_mode = self.watches.csr_mode;
         let (destinations, phantom, ghost_debt, csr) = self.watches.propagation_parts();
         let stable_mode = self.restarts.stable;
         let graph = &self.binary_graph;
@@ -135,10 +136,7 @@ impl Solver {
             // The swapped-dual validation mode and the Vec-primary arm run
             // only under the `NIXIE_CSR_B=0` legacy opt-out, so the hot
             // path carries none of their branches.
-            #[cfg(feature = "std")]
-            let csr_arm = crate::watched::csr_b_enabled() && csr.is_some();
-            #[cfg(not(feature = "std"))]
-            let csr_arm = false;
+            let csr_arm = csr_mode.b && csr.is_some();
             // Unified CSR-primary in-place scan (commit-B and swapped-dual
             // share it): the entries buffer splits around the scanned
             // literal's live span – the cursor scans the span in place
@@ -206,7 +204,7 @@ impl Solver {
                     ghosts,
                     code
                 );
-                if let Ok(t) = crate::env::get("NIXIE_CSR_CONTENT_TRACE")
+                if let Some(t) = crate::diagnostics::diag().csr_content_trace
                     && t == code.to_string()
                 {
                     let refs: Vec<String> = if csr_arm {
@@ -237,7 +235,7 @@ impl Solver {
                 // Primary mode: no Vec mirror, no Vec destinations – the
                 // dest struct carries CSR only (the swapped-dual shape
                 // survives behind the legacy opt-out for A/B validation).
-                let swapped_dual = crate::watched::csr_scan_enabled();
+                let swapped_dual = csr_mode.scan;
                 let mut vm = if swapped_dual {
                     Some(crate::watched::VecScanMirror::new(&mut watches))
                 } else {
@@ -329,7 +327,7 @@ impl Solver {
                 if MIRROR && let Some(c) = csr.as_mut() {
                     c.end_scan();
                 }
-            } else if crate::watched::csr_scan_enabled() {
+            } else if csr_mode.scan {
                 // Swapped-dual validation: the mirror's reconstruction.
                 watches.truncate(result.write);
                 destinations[code] = watches;

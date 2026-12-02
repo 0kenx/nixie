@@ -73,7 +73,7 @@ pub(crate) fn try_dpll_nia_case_split(
     manager: &mut TermManager,
     integer_mode: bool,
 ) -> Option<NlDispatchResult> {
-    let trace = cfg!(feature = "std") && crate::env::get("NIXIE_NIA_TRACE").is_ok();
+    let trace = tracing::enabled!(target: "nixie_theories::nlsat", tracing::Level::DEBUG);
     let mut budget = DPLL_CASE_BUDGET;
     let mut undecided_leaves = 0;
     let mut explored = 0u32;
@@ -90,6 +90,7 @@ pub(crate) fn try_dpll_nia_case_split(
             // returned above. Concede honestly.
             if trace {
                 tracing::debug!(
+                    target: "nixie_theories::nlsat",
                     "[nia] dpll: budget exhausted after {explored} frames (undecided_leaves={undecided_leaves})"
                 );
             }
@@ -144,7 +145,7 @@ pub(crate) fn try_dpll_nia_case_split(
             // An un-splittable connective keeps the enumeration honest only
             // if we stop claiming full coverage: concede (fall through).
             if trace {
-                tracing::debug!("[nia] dpll: split bail (unhandled connective)");
+                tracing::debug!(target: "nixie_theories::nlsat", "[nia] dpll: split bail (unhandled connective)");
             }
             return None;
         };
@@ -169,6 +170,7 @@ pub(crate) fn try_dpll_nia_case_split(
 
     if trace {
         tracing::debug!(
+            target: "nixie_theories::nlsat",
             "[nia] dpll: done after {explored} frames: all_refuted={all_cases_refuted} undecided_leaves={undecided_leaves}"
         );
     }

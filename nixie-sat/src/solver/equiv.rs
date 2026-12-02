@@ -97,11 +97,13 @@ impl Solver {
         // same round – on the bv_ILA class these few binaries unlock the
         // whole congruence cascade (study 2026-09-18-ssr-binaries).
         let mut big_augmented = false;
-        if super::congruence::ssr_binaries_enabled() && self.destructive_preprocessing_safe() {
+        if self.config.knobs.ssr_binaries && self.destructive_preprocessing_safe() {
             let added = self.extract_binary_resolvents();
-            #[cfg(feature = "std")]
-            if added > 0 && super::learn::inproc_round_trace_enabled() {
-                tracing::debug!("ssr_binaries: extracted {added} resolvent binaries");
+            if added > 0 {
+                tracing::debug!(
+                    target: "nixie_sat::inproc",
+                    "ssr_binaries: extracted {added} resolvent binaries"
+                );
             }
         }
         if self.config.enable_gate_congruence {
@@ -316,12 +318,14 @@ impl Solver {
         // through `retire_clause`, so they decrement `num_original` and
         // count toward the fold-collapse accounting that arms
         // `NIXIE_FOLD_BVE_SKIP`.
-        if crate::gate_subsume_enabled() && self.destructive_preprocessing_safe() {
+        if self.config.knobs.gate_subsume && self.destructive_preprocessing_safe() {
             let subsumed = self.forward_subsume_matching(sub);
             self.stats.gate_subsumed += subsumed as u64;
-            #[cfg(feature = "std")]
-            if subsumed > 0 && super::learn::inproc_round_trace_enabled() {
-                tracing::debug!("gate_subsume: retired {subsumed} clauses");
+            if subsumed > 0 {
+                tracing::debug!(
+                    target: "nixie_sat::inproc",
+                    "gate_subsume: retired {subsumed} clauses"
+                );
             }
             if self.trivially_unsat {
                 return SubstOutcome::Unsat;
@@ -676,7 +680,7 @@ impl Solver {
         // included.  This is the empirical order-isomorphism proof the
         // dual-write scan exists to produce.
         #[cfg(feature = "std")]
-        if let Ok(prefix) = crate::env::get("NIXIE_DUMP_BIG") {
+        if let Some(prefix) = crate::diagnostics::diag().dump_big {
             use std::fmt::Write as _;
             let mut out = String::new();
             let mut total = 0usize;
@@ -699,12 +703,12 @@ impl Solver {
             tracing::debug!("[big-dump] {path}: {total} edges");
         }
         #[cfg(feature = "std")]
-        if let Ok(prefix) = crate::env::get("NIXIE_DUMP_WATCHES") {
+        if let Some(prefix) = crate::diagnostics::diag().dump_watches {
             let path = format!("{prefix}-{}.txt", self.stats.conflicts);
             self.watches.dump_watches(num_vars, &path);
         }
         #[cfg(feature = "std")]
-        if crate::watched::csr_shadow_enabled() && self.watches.csr_active() {
+        if self.watches.csr_mode.shadow && self.watches.csr_active() {
             let (lits, entries, bad) = self.watches.csr_drifted_compare(num_vars);
             tracing::debug!(
                 "[csr-shadow] drift@{}: lits={lits} entries={entries} mismatched={bad}",
@@ -716,8 +720,7 @@ impl Solver {
         // at the end replaces the shadow's baseline (mirroring the fill's
         // `add`s would double-maintain into a state that is discarded).
         let drifted_shadow = self.watches.csr_take();
-        #[cfg(feature = "std")]
-        if crate::watched::csr_shadow_enabled()
+        if self.watches.csr_mode.shadow
             && let Some(dsh) = drifted_shadow.as_ref()
         {
             let vec_entries: usize = (0..num_vars * 2)
@@ -737,7 +740,7 @@ impl Solver {
         // identical contents anyway. Clearing in place keeps every list's
         // capacity - same sequential clause-major pattern, zero allocation
         // churn, bit-identical contents (capacity is not semantic).
-        if !crate::watched::csr_b_enabled() {
+        if !self.watches.csr_mode.b {
             self.watches.reset_lists_in_place(num_vars);
         }
         // Two-phase CSR build (count → layout → fill): the count pass must
@@ -784,6 +787,7 @@ impl Solver {
             }
         }
         self.binary_graph.build_layout();
+        let csr_mode = self.watches.csr_mode;
         {
             let Solver {
                 clauses,
@@ -826,7 +830,7 @@ impl Solver {
                 // baseline is adopted wholesale from the fresh layout at
                 // the end of this function.  Commit-B: the Vec side is
                 // dead – only the CSR layout below is filled.
-                if !crate::watched::csr_b_enabled() {
+                if !csr_mode.b {
                     watches.push_only(a.negate(), Watcher::new(cid, r, b));
                     watches.push_only(b.negate(), Watcher::new(cid, r, a));
                 }
@@ -846,7 +850,7 @@ impl Solver {
         // becomes the new dual-write baseline the next drift interval
         // maintains from.  Zero cost and zero reads when the flag is off.
         #[cfg(feature = "std")]
-        if crate::watched::csr_shadow_enabled() || crate::watched::csr_b_enabled() {
+        if self.watches.csr_mode.shadow || self.watches.csr_mode.b {
             use crate::watched::CsrWatchBuild;
             let t0 = nixie_time::Instant::now();
             let num_lits = num_vars * 2;
@@ -881,7 +885,7 @@ impl Solver {
                     csr.fill(c.lits[1].negate(), Watcher::new(cid, r, c.lits[0]));
                 }
             }
-            if crate::watched::csr_shadow_enabled() {
+            if self.watches.csr_mode.shadow {
                 let (lits, entries, bad) = self.watches.csr_shadow_compare(num_vars, &csr);
                 tracing::debug!(
                     "[csr-shadow] rebuild@{}: lits={lits} entries={entries} mismatched={bad} build={}us",
@@ -894,10 +898,10 @@ impl Solver {
             self.watches.csr_set(adopted);
         }
         #[cfg(feature = "std")]
-        if let Ok(prefix) = crate::env::get("NIXIE_DUMP_WATCHES_POST") {
+        if let Some(prefix) = crate::diagnostics::diag().dump_watches_post {
             let path = format!("{prefix}-{}.txt", self.stats.conflicts);
             self.watches.dump_watches_post(num_vars, &path);
-            if let Ok(bp) = crate::env::get("NIXIE_DUMP_BIG_POST") {
+            if let Some(bp) = crate::diagnostics::diag().dump_big_post {
                 use std::fmt::Write as _;
                 let mut out = String::new();
                 let mut total = 0usize;

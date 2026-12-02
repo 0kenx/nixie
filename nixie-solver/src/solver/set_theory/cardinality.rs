@@ -91,16 +91,17 @@ use num_bigint::BigInt;
 
 use super::{Shape, Survey, element_sort, shape_of, support};
 
-/// Cap on the number of set terms in one element sort's counting cone.
-fn max_cone_sets() -> usize {
-    crate::solver::caps::cap("set_cone_sets", 40)
+/// Cap on the number of set terms in one element sort's counting cone: a
+/// row of the solver's knobs (`NIXIE_CAPS`), reported on firing.
+fn max_cone_sets(knobs: &crate::knobs::SolverKnobs) -> usize {
+    knobs.set_cone_sets
 }
 
 /// Cap on the number of ground elements the counting sums run over; the
-/// de-duplication guards are quadratic in this. Env-overridable and
-/// reported on firing – see [`crate::solver::caps`].
-fn max_count_elements() -> usize {
-    crate::solver::caps::cap("set_count_elements", 24)
+/// de-duplication guards are quadratic in this. A row of the solver's
+/// knobs (`NIXIE_CAPS`), reported on firing.
+fn max_count_elements(knobs: &crate::knobs::SolverKnobs) -> usize {
+    knobs.set_count_elements
 }
 
 /// The outcome of the cardinality reduction.
@@ -250,6 +251,7 @@ pub(super) fn reduce(
     eq_pairs: &[(TermId, TermId)],
     manager: &mut TermManager,
     axioms: &mut Vec<TermId>,
+    knobs: &crate::knobs::SolverKnobs,
 ) -> CardOutcome {
     let mut incomplete = false;
     let mut extra_sets: Vec<TermId> = Vec::new();
@@ -283,7 +285,7 @@ pub(super) fn reduce(
                 continue;
             }
             cone.sets.push(t);
-            let cap = max_cone_sets();
+            let cap = max_cone_sets(knobs);
             if cone.sets.len() > cap {
                 crate::solver::caps::report_fired("set_cone_sets", cone.sets.len(), cap);
                 capped = true;
@@ -398,7 +400,7 @@ pub(super) fn reduce(
         // ======== the ground elements the sums run over ========
         let empty_list: Vec<TermId> = Vec::new();
         let ground_elements: &[TermId] = elements.get(&elem_sort).unwrap_or(&empty_list);
-        let cap = max_count_elements();
+        let cap = max_count_elements(knobs);
         if ground_elements.len() > cap {
             // The de-duplication guards are quadratic; decline honestly
             // rather than emit a quadratic blowup or (worse) an

@@ -361,7 +361,7 @@ impl Solver {
         if self.ite.table_index_terms.is_empty() {
             return;
         }
-        let dbg = crate::env::get("NIXIE_DBG_ITE").is_ok();
+        let dbg = tracing::enabled!(target: "nixie_solver::ite_table", tracing::Level::DEBUG);
         let mut bounds: FxHashMap<TermId, (Option<i64>, Option<i64>)> = FxHashMap::default();
         for &assertion in &self.asserted.assertions {
             collect_conjunctive_int_bounds(assertion, manager, &mut bounds, &self.ite.unit_eq_rep);

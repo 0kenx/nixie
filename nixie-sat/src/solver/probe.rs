@@ -39,8 +39,6 @@ enum ProbeOutcome {
     Conflict,
 }
 
-/// cadical `probeeffort` (per-mille of search ticks as the probe budget).
-const PROBE_EFFORT_PERMILLE: u64 = 80;
 /// cadical `probmineff`: floor on the propagation budget of a round.
 const PROBE_MIN_EFFORT: u64 = 1_000_000;
 /// cadical `probemaxeff`: ceiling on the budget.
@@ -67,10 +65,7 @@ impl Solver {
     /// the budget, force failed literals, derive hyper-binaries. Returns
     /// `(probed, failed, hyper)`; `failed > 0` re-arms dependent passes.
     pub(super) fn probe_round(&mut self) -> (usize, usize, usize) {
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_BT_TRACE").is_ok() {
-            tracing::debug!("[probe-round] start");
-        }
+        tracing::debug!(target: "nixie_sat::probe", "[probe-round] start");
         if self.trail.decision_level() != 0 {
             self.backtrack_with_phase_saving(0);
         }
@@ -85,24 +80,21 @@ impl Solver {
         // Study knob: probe effort per-mille of accumulated search ticks
         // (kissat spends up to ~26% of its ticks on probing on the
         // 6s167 class; our default is 80 permille = 8%).
-        let permille: u64 = crate::env::get("NIXIE_PROBE_PERMILLE")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(PROBE_EFFORT_PERMILLE);
+        let permille = self.config.knobs.probe_permille;
         let budget =
             (ticks.saturating_mul(permille) / 1000).clamp(PROBE_MIN_EFFORT, PROBE_MAX_EFFORT);
         let start_props = self.stats.propagations;
 
         // Schedule binary roots, ranked by negated-occurrence count.
         let queue = self.generate_probes();
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_PROBE_QUEUE_TRACE").is_ok() {
-            use std::fmt::Write as _;
+        if tracing::enabled!(target: "nixie_sat::probe::queue", tracing::Level::DEBUG) {
+            use core::fmt::Write as _;
             let mut qs = String::new();
             for l in queue.iter().take(24) {
                 let _ = write!(qs, "{} ", l.code());
             }
             tracing::debug!(
+                target: "nixie_sat::probe::queue",
                 "[pqueue] conflicts={} len={} first24={} tstable={} tfocused={}",
                 self.stats.conflicts,
                 queue.len(),
@@ -131,9 +123,9 @@ impl Solver {
             }
 
             probed += 1;
-            #[cfg(feature = "std")]
-            if crate::env::get("NIXIE_PROBE_QUEUE_TRACE").is_ok() {
+            if tracing::enabled!(target: "nixie_sat::probe::queue", tracing::Level::DEBUG) {
                 tracing::debug!(
+                    target: "nixie_sat::probe::queue",
                     "[pdo] lit={} pf={} tsize={}",
                     probe.code(),
                     self.inproc.probe_propfixed[probe.code() as usize],
@@ -190,12 +182,6 @@ impl Solver {
     /// `NIXIE_PRESUB_Z3PROBE=1`. Default stays `probe_round` (this pass
     /// raised circuit_48in64out 66k → 117k).
     pub(super) fn probe_both_polarities(&mut self) -> usize {
-        #[cfg(feature = "std")]
-        if let Ok(v) = crate::env::get("NIXIE_PRESUB_Z3PROBE")
-            && (v == "0" || v.eq_ignore_ascii_case("false"))
-        {
-            return 0;
-        }
         if self.trail.decision_level() != 0 {
             self.backtrack_with_phase_saving(0);
         }
@@ -267,9 +253,8 @@ impl Solver {
     }
 
     fn probe_collect(&mut self, lit: Lit, mark: &mut [u8]) -> ProbeOutcome {
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_BT_TRACE").is_ok() {
-            tracing::debug!("[probe-collect] lit={}", lit.code());
+        if tracing::enabled!(target: "nixie_sat::probe", tracing::Level::DEBUG) {
+            tracing::debug!(target: "nixie_sat::probe", "[probe-collect] lit={}", lit.code());
         }
         mark.fill(0);
         self.trail.new_decision_level();
@@ -319,7 +304,7 @@ impl Solver {
         // ranked by total occurrence count descending.
         // A/B knob: `NIXIE_PROBE_WIDE=0` restores the legacy
         // single-polarity binary-roots-only schedule.
-        let wide = !crate::env::get("NIXIE_PROBE_WIDE").is_ok_and(|v| v == "0");
+        let wide = self.config.knobs.probe_wide;
         let mut probes: Vec<(u32, Lit)> = Vec::new();
         for idx in 0..num_vars {
             let v = Var::new(idx as u32);
@@ -346,12 +331,13 @@ impl Solver {
             } else {
                 (neg, pos)
             };
-            // Both-polarity probing (2026-09-07): probe the richer
-            // polarity first (budget preference), then the other – the
-            // two propagation cones expose different equivalences and
-            // hyper-binary resolvents that single-polarity probing
-            // misses.  Gated on `NIXIE_PROBE_BOTH` (default on).
-            let both = crate::env::get("NIXIE_PROBE_BOTH").is_ok_and(|v| v == "0");
+            // Both-polarity probing: probe the richer polarity first
+            // (budget preference), then the other – the two propagation
+            // cones expose different equivalences and hyper-binary
+            // resolvents that single-polarity probing misses.  The switch
+            // is [`crate::knobs::SatKnobs::probe_both`]: `NIXIE_PROBE_BOTH=0`
+            // arms it, unset probes the richer polarity only.
+            let both = self.config.knobs.probe_both;
             let total = n_pos + n_neg;
             if self.inproc.probe_propfixed[first.code() as usize] >= self.trail.size() as i64 {
                 continue;
@@ -378,7 +364,7 @@ impl Solver {
         // same root literals, differing ONLY in the semantic content under
         // test (which root is probed first). Selected via NIXIE_PROBE_NULL=1
         // for the A/B harness; inert otherwise.
-        if crate::probe_null_enabled() {
+        if self.config.knobs.probe_null {
             probes.reverse();
         }
         probes

@@ -83,8 +83,8 @@ impl crate::solver::Solver {
         manager: &mut TermManager,
         allow_elim: bool,
     ) -> Option<SolverResult> {
-        if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-            tracing::debug!(
+        if tracing::enabled!(target: "nixie_solver::bv::dispatch", tracing::Level::DEBUG) {
+            tracing::debug!(target: "nixie_solver::bv::dispatch",
                 "[elim-uncnstr] dispatch entered: quant={} wide_mul={} bv_terms={} arith={}",
                 self.quant.has_quantifiers,
                 self.bv_route.has_bv_wide_mul,
@@ -93,8 +93,8 @@ impl crate::solver::Solver {
             );
         }
         if !self.goal_is_pure_bv(manager) {
-            if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-                tracing::debug!("[elim-uncnstr] dispatch declined at fragment gate");
+            if tracing::enabled!(target: "nixie_solver::bv::dispatch", tracing::Level::DEBUG) {
+                tracing::debug!(target: "nixie_solver::bv::dispatch", "[elim-uncnstr] dispatch declined at fragment gate");
             }
             return None;
         }
@@ -111,8 +111,7 @@ impl crate::solver::Solver {
         //
         // `NIXIE_BV_ELIM_UNCNSTR=0` disables the pass (A/B null arm): the
         // dispatch then keeps its pre-existing behavior for both routes.
-        let elim_enabled =
-            allow_elim && crate::env::get("NIXIE_BV_ELIM_UNCNSTR").as_deref() != Ok("0");
+        let elim_enabled = allow_elim && self.config.knobs.bv_elim_uncnstr;
         let mut elim_uncnstr: Option<super::bv_elim_uncnstr::ElimUncnstrOutcome> = None;
         let mut preprocess_run: Option<super::bv_preprocess::PreprocessOutcome> = None;
         if self.bv_dispatch_unified() && !self.bv_route.has_bv_wide_mul {
@@ -120,8 +119,8 @@ impl crate::solver::Solver {
             if elim_enabled {
                 let outcome =
                     super::bv_elim_uncnstr::elim_uncnstr_assertions(&pre.rewritten, manager);
-                if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-                    tracing::debug!(
+                if tracing::enabled!(target: "nixie_solver::bv::dispatch", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::bv::dispatch",
                         "[elim-uncnstr] fresh_vars={} defs={} assertions={}",
                         outcome.fresh_vars,
                         outcome.defs.len(),
@@ -191,8 +190,8 @@ impl crate::solver::Solver {
         if elim_enabled && elim_uncnstr.is_none() {
             let pre_nodes = super::bv_elim_uncnstr::dag_nodes(&preprocessed, manager);
             let outcome = super::bv_elim_uncnstr::elim_uncnstr_assertions(&preprocessed, manager);
-            if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-                tracing::debug!(
+            if tracing::enabled!(target: "nixie_solver::bv::dispatch", tracing::Level::DEBUG) {
+                tracing::debug!(target: "nixie_solver::bv::dispatch",
                     "[elim-uncnstr] fresh_vars={} defs={} assertions={}",
                     outcome.fresh_vars,
                     outcome.defs.len(),
@@ -278,10 +277,7 @@ impl crate::solver::Solver {
         // BigUint product and refined (value lemma, then the exact circuit
         // as the guaranteed terminal) below.  Default width 32; disable
         // with NIXIE_BV_CEGAR=0.
-        let cegar_min_width = match crate::env::get("NIXIE_BV_CEGAR").as_deref() {
-            Ok("0") => 0,
-            _ => 32,
-        };
+        let cegar_min_width = self.config.knobs.bv_cegar_min_width;
         // Division threshold: OFF by default – a measured negative.  Both
         // 32 and 64 thresholds A/B'd neutral-to-negative on the only
         // wide-division corpus available (`spear`: geomean 1.079×/1.057×
@@ -290,10 +286,7 @@ impl crate::solver::Solver {
         // lemmas rarely converge there and the round tax is real.  The
         // capability ships sound + regression-tested; enable with
         // `NIXIE_BV_CEGAR_DIV=<width>` (64 = abstract width-64 divisions).
-        let cegar_div_width = match crate::env::get("NIXIE_BV_CEGAR_DIV").ok() {
-            Some(v) => v.parse().unwrap_or(0),
-            None => 0,
-        };
+        let cegar_div_width = self.config.knobs.bv_cegar_div_width;
         self.bv.set_mul_abstraction_width(cegar_min_width);
         self.bv.set_div_abstraction_width(cegar_div_width);
         for &assertion in &work_set.assertions {
@@ -302,8 +295,10 @@ impl crate::solver::Solver {
         let abstracted = self.bv.take_mul_abstractions();
         self.bv.set_mul_abstraction_width(0);
         self.bv.set_div_abstraction_width(0);
-        if crate::env::get("NIXIE_BV_CEGAR_TRACE").is_ok() && !abstracted.is_empty() {
-            tracing::debug!("[cegar] abstracted {} wide muls", abstracted.len());
+        if tracing::enabled!(target: "nixie_solver::bv::dispatch", tracing::Level::DEBUG)
+            && !abstracted.is_empty()
+        {
+            tracing::debug!(target: "nixie_solver::bv::dispatch", "[cegar] abstracted {} wide muls", abstracted.len());
         }
 
         // Assert each assertion true, using the direct literal encodings
@@ -339,10 +334,10 @@ impl crate::solver::Solver {
         // solver on it to attribute a gap to the blast or to the search.
         #[cfg(feature = "std")]
         if round == 0
-            && let Ok(path) = crate::env::get("NIXIE_DUMP_CNF")
+            && let Some(path) = crate::diagnostics::diag().dump_cnf
             && !path.is_empty()
         {
-            self.bv.debug_dump_cnf(&path);
+            self.bv.debug_dump_cnf(path);
         }
         loop {
             match self.bv.check() {
@@ -393,8 +388,9 @@ impl crate::solver::Solver {
                         break;
                     }
                     round += 1;
-                    if crate::env::get("NIXIE_BV_CEGAR_TRACE").is_ok() {
-                        tracing::debug!(
+                    if tracing::enabled!(target: "nixie_solver::bv::dispatch", tracing::Level::DEBUG)
+                    {
+                        tracing::debug!(target: "nixie_solver::bv::dispatch",
                             "[cegar] round {round}: {} spurious ({} terminal so far)",
                             spurious.len(),
                             terminal.len()
@@ -488,7 +484,12 @@ impl crate::solver::Solver {
             // assertions.  Without this, every `sat` instance that had
             // definitions eliminated paid the eager attempt *and* the
             // general path's full re-solve.
-            Self::bv_reconstruct_eliminations(&mut model, &work_set.eliminations, manager);
+            Self::bv_reconstruct_eliminations(
+                &mut model,
+                &work_set.eliminations,
+                manager,
+                self.config.knobs,
+            );
             self.outcome.model = Some(model);
             // Certificate gate (see `model_certifies_assertions`): the
             // dispatch is the *sole* decider of this `Sat`, so an assertion
@@ -496,8 +497,8 @@ impl crate::solver::Solver {
             // refutation gate's fail-open on `Undetermined` is what let the
             // ring-elimination bug reach users as a false `sat`.
             if !self.model_certifies_assertions(manager) {
-                if crate::env::get("NIXIE_ELIM_UNCNSTR_TRACE").is_ok() {
-                    tracing::debug!("[elim-uncnstr] model failed certification; declining");
+                if tracing::enabled!(target: "nixie_solver::bv::dispatch", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::bv::dispatch", "[elim-uncnstr] model failed certification; declining");
                 }
                 // The satisfying assignment does not evaluate to `true`
                 // under every assertion: do not trust it. Hand the goal

@@ -9,15 +9,14 @@ impl Solver {
     pub fn solve(&mut self) -> SolverResult {
         // Env-gated CNF snapshot (blast-vs-search split tool): the first
         // solve entry writes the current formula – live clauses plus
-        // level-0 trail units – to NIXIE_DUMP_CNF. One-shot per process.
+        // level-0 trail units – to `NIXIE_DUMP_CNF`'s path. One-shot per
+        // process.
         #[cfg(feature = "std")]
-        {
-            use std::sync::atomic::{AtomicBool, Ordering};
+        if let Some(path) = crate::diagnostics::diag().dump_cnf {
+            use core::sync::atomic::{AtomicBool, Ordering};
             static DUMPED: AtomicBool = AtomicBool::new(false);
-            if let Ok(path) = crate::env::get("NIXIE_DUMP_CNF")
-                && !DUMPED.swap(true, Ordering::Relaxed)
-            {
-                self.debug_dump_cnf(&path);
+            if !DUMPED.swap(true, Ordering::Relaxed) {
+                self.debug_dump_cnf(path);
             }
         }
         #[cfg(feature = "clause-traffic")]
@@ -194,7 +193,7 @@ impl Solver {
         // `solver/bva.rs`), so no reconstruction record is needed.  Slice
         // gates inside the pass: level 0, base scope, no theory, no proof
         // tracer, bounded budgets.  Default off.
-        if self.config.enable_sbva || crate::env::get("NIXIE_SBVA").as_deref() == Ok("1") {
+        if self.config.enable_sbva || self.config.knobs.sbva {
             let (added, saved) = self.structured_bva();
             if added > 0 {
                 #[cfg(feature = "std")]
@@ -213,7 +212,7 @@ impl Solver {
         // answered, pending a proof story).  Telemetry: 22 standing-corpus
         // files carry strict groups, incl. mdp-28-14 (one of the four
         // unsolved).  Default off pending the corpus A/B.
-        if self.config.enable_xor_reasoning || crate::env::get("NIXIE_XOR").as_deref() == Ok("1") {
+        if self.config.enable_xor_reasoning || self.config.knobs.xor {
             let (constraints, seeded, inconsistent) = self.xor_phase_seed();
             if constraints > 0 {
                 #[cfg(feature = "std")]
@@ -228,7 +227,7 @@ impl Solver {
         // Sound by construction (probe pattern: only conflict-derived
         // units survive at level 0); no verdicts beyond the level-0 unit
         // path every probing pass already uses.  Default off.
-        if crate::env::get("NIXIE_XORPROBE").is_ok() {
+        if self.config.knobs.xorprobe {
             let (constraints, forced, inconsistent) = self.xor_probe();
             if constraints > 0 {
                 #[cfg(feature = "std")]
@@ -248,7 +247,7 @@ impl Solver {
         // full CDCL participation), and surfaces falsified rows as
         // conflicts.  Proof-gated (parity reasoning is not RUP; the
         // reason clauses are entailed but not UP-derivable in general).
-        if crate::env::get("NIXIE_XORSEARCH").is_ok() {
+        if self.config.knobs.xorsearch {
             let forced = self.xor_search_init();
             if forced > 0 {
                 #[cfg(feature = "std")]
@@ -272,9 +271,7 @@ impl Solver {
         // 5-20x better under their own models' phases, with x9-09054
         // collapsing to 0 conflicts.  Default off; `NIXIE_PREWALK=<flips>`
         // is the A/B knob.
-        if let Ok(v) = crate::env::get("NIXIE_PREWALK")
-            && let Ok(flips) = v.parse::<u64>()
-            && flips > 0
+        if let Some(flips) = self.config.knobs.prewalk
             && self.trail.decision_level() == 0
             && !self.trivially_unsat
         {
@@ -386,7 +383,7 @@ impl Solver {
         // Inert unless `NIXIE_SWEEP=1` (one cached bool load).
         if !self.simp.sweep_presearch_done {
             self.simp.sweep_presearch_done = true;
-            if crate::kitten_sweep_enabled() && self.sweep_round(0) == sweep::SweepOutcome::Unsat {
+            if self.config.knobs.kitten_sweep && self.sweep_round(0) == sweep::SweepOutcome::Unsat {
                 self.drat_emit_empty(None);
                 return SolverResult::Unsat;
             }
@@ -403,10 +400,10 @@ impl Solver {
         // default schedule runs elimination first, and on gate-dense
         // formulas the 36M-resolution BVE pass destroys the gate structure
         // the congruence cascade feeds on (129K gates before elim, 4K
-        // after on the bv_ILA anatomy).  Env-gated for the A/B; all the
-        // round's own soundness gates apply.
+        // after on the bv_ILA anatomy).  [`SatKnobs::els_presearch`] selects
+        // the arm; all the round's own soundness gates apply.
         if !self.recon.did_equiv_subst
-            && congruence::els_presearch_arm_enabled()
+            && self.config.knobs.els_presearch
             && self.destructive_preprocessing_safe()
         {
             self.recon.did_equiv_subst = true;

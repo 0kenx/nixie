@@ -69,20 +69,9 @@ impl Solver {
     }
 
     /// Whether unified-path assertions defer their blast to the next check
-    /// (`NIXIE_BV_DEFER_BLAST=1`; default off – experimental).
-    pub(crate) fn bv_defer_blast_enabled() -> bool {
-        // Memoized: consulted per assertion; env reads are linear scans.
-        #[cfg(feature = "std")]
-        {
-            static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            *FLAG.get_or_init(|| {
-                matches!(crate::env::get("NIXIE_BV_DEFER_BLAST"), Ok(v) if !v.is_empty() && v != "0")
-            })
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            false
-        }
+    /// (`NIXIE_BV_DEFER_BLAST`).
+    pub(crate) fn bv_defer_blast_enabled(&self) -> bool {
+        self.config.knobs.bv_defer_blast
     }
 
     /// Emit every deferred assertion raw (the assert-time semantics) and
@@ -638,14 +627,14 @@ impl Solver {
     ///
     /// [`SolverConfig::bv_dispatch_unified`] decides: `Some(b)` is this
     /// solver's own setting, `None` the `NIXIE_BV_DISPATCH_UNIFIED` knob's
-    /// value (default on – see `bv_unified::bv_dispatch_default`). Per
+    /// value (default on – see `knobs::SolverKnobs::bv_dispatch_unified`). Per
     /// solver, so two solvers in one process can route differently
     /// (issue #55).
     #[must_use]
     pub fn bv_dispatch_unified(&self) -> bool {
         self.config
             .bv_dispatch_unified
-            .unwrap_or_else(Self::bv_dispatch_default)
+            .unwrap_or(self.config.knobs.bv_dispatch_unified)
     }
 
     /// The theories registered through [`Solver::register_theory`], by name.

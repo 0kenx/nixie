@@ -1455,7 +1455,11 @@ impl Context {
             false
         });
         if mentions_rel {
-            let survey = crate::solver::set_theory::survey_for_model(terms, &self.terms);
+            let survey = crate::solver::set_theory::survey_for_model(
+                terms,
+                &self.terms,
+                &self.solver.config().knobs,
+            );
             self.solver
                 .complete_rel_values(&survey, &mut model, &mut self.terms);
         }

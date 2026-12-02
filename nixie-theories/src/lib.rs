@@ -74,7 +74,7 @@ const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded"
 #[cfg(not(feature = "std"))]
 extern crate alloc;
 
-mod env;
+pub mod knobs;
 
 mod prelude;
 
@@ -148,6 +148,7 @@ pub use datatype::{Constructor, DatatypeDecl, DatatypeSolver, DatatypeSort, Fiel
 pub use error::{ConflictInfo, ResourceLimit, SolverStats, TheoryError, TheoryResult};
 pub use fp::{FpFormat, FpRoundingMode, FpSolver, FpValue};
 pub use hashcons::{HashConsTable, HcTerm};
+pub use knobs::{AtomSlackMemo, GraphDecide, Knobs, NiaCdcl};
 pub use propagation::{Propagation, PropagationPriority, PropagationQueue, PropagationStats};
 pub use string::{Regex, RegexOp, StringSolver};
 pub use theory::{

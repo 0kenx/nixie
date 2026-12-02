@@ -136,7 +136,8 @@ mod prelude;
 pub mod ast;
 #[cfg(feature = "profiling")]
 pub use nixie_base::profiling;
-pub use nixie_base::{env, error};
+pub use nixie_base::{env, error, knob_table};
+pub mod knobs;
 pub mod reserved;
 pub mod rewrite;
 pub mod simplification;

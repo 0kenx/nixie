@@ -27,145 +27,7 @@
 
 use super::*;
 use crate::clause::{ClauseId, ClauseTier};
-
-/// The subsume round's scheduling mode.
-///
-/// * `0` – full scan every round (the legacy schedule): every live clause
-///   scheduled, every literal scanned, every checked clause connected.
-/// * `1` – cadical's dirty-literal schedule: clauses with >= 2 literals
-///   flagged dirty (touched by additions/strengthenings since the last
-///   round) are candidates; checks scan only dirty literals; only
-///   all-dirty clauses connect.
-/// * `2` – **randomized partial subsumption (the default since
-///   2026-09-07)**: identical machinery, but the flagged set is a fresh
-///   random slice of the literal space each round (same size as the
-///   natural marking rate).  Measured on the 54-file corpus x 5 seeds
-///   (`agent/memory/studies/2026-09-07-inproc-effort-schedule.md`): conflicts
-///   geomean **0.908x vs full** and wall **0.910x** (the recency arm
-///   measured 1.08x – T/N 1.153, the recency semantic is negative at our
-///   round cadence), P(solve) 179 vs 176, 0 verdict mismatches over 1060
-///   cells.  Mechanism: rotating partial hygiene – coverage cycles
-///   through the whole database without re-checking known-clean pairs
-///   (full scan's waste) and without recency's systematic blind spots.
-///
-/// `NIXIE_SUBSUME2=0|1|2` selects (record-compatibility: the historical
-/// `NIXIE_SUBSUME2_NULL=1` maps to mode 2).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum SubsumeScheduleMode {
-    Full,
-    Recency,
-    RandomSlice,
-}
-
-#[cfg(feature = "std")]
-pub(super) fn subsume2_mode() -> SubsumeScheduleMode {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<SubsumeScheduleMode> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        if let Ok(v) = crate::env::get("NIXIE_SUBSUME2") {
-            match v.as_str() {
-                "0" => return SubsumeScheduleMode::Full,
-                "1" => return SubsumeScheduleMode::Recency,
-                "2" => return SubsumeScheduleMode::RandomSlice,
-                _ => {}
-            }
-        }
-        if subsume2_null() || subsume2_fullk() > 0 || subsume2_hotp() > 0 {
-            return SubsumeScheduleMode::Recency;
-        }
-        SubsumeScheduleMode::RandomSlice
-    })
-}
-
-/// The unset default without an operating system is the measured one (the
-/// random-slice schedule): an unset lookup answers *unset* there too
-/// (spec/system/configuration.md §4.3).
-#[cfg(not(feature = "std"))]
-pub(super) fn subsume2_mode() -> SubsumeScheduleMode {
-    SubsumeScheduleMode::RandomSlice
-}
-
-/// Matched null for the dirty schedule (env `NIXIE_SUBSUME2_NULL=1`,
-/// implies the schedule): at each round end the dirty set is REPLACED by
-/// the same number of codes drawn uniformly over the literal space
-/// (deterministic xorshift) instead of cleared – identical schedule
-/// magnitudes and timing, the correlation with "touched since the last
-/// round" severed.  If the treatment's recency signal carries the value,
-/// treatment < null; under chaos they are indistinguishable.
-/// Periodic full-scan rounds (env `NIXIE_SUBSUME2_FULLK=K`, implies the
-/// schedule): every K-th subsume round schedules and connects EVERYTHING
-/// (the legacy full scan), restoring old-vs-old DB hygiene on an
-/// amortized clock.  cadical relies on round rarity for this; our rounds
-/// are frequent, so continuous hygiene needs the explicit full pass.
-#[cfg(feature = "std")]
-pub(super) fn subsume2_fullk() -> u64 {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<u64> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_SUBSUME2_FULLK")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|k| *k >= 1)
-            .unwrap_or(0)
-    })
-}
-
-#[cfg(not(feature = "std"))]
-pub(super) fn subsume2_fullk() -> u64 {
-    0
-}
-
-/// Hot-literal probabilistic connect (env `NIXIE_SUBSUME2_HOTP=permille`,
-/// implies the schedule): a clause that is NOT all-dirty connects with
-/// probability p – on the least-occurring AMONG ITS DIRTY literals, so it
-/// is discoverable exactly by the candidates plausibly containing it
-/// (candidates scan only dirty literals; a clean-literal watch would be
-/// invisible).  Bounded occs growth: p x (clauses with hot literals).
-#[cfg(feature = "std")]
-pub(super) fn subsume2_hotp() -> u64 {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<u64> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_SUBSUME2_HOTP")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|p| *p > 0 && *p <= 1000)
-            .unwrap_or(0)
-    })
-}
-
-#[cfg(not(feature = "std"))]
-pub(super) fn subsume2_hotp() -> u64 {
-    0
-}
-
-#[cfg(feature = "std")]
-pub(super) fn subsume2_null() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_SUBSUME2_NULL")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-    })
-}
-
-#[cfg(not(feature = "std"))]
-pub(super) fn subsume2_null() -> bool {
-    false
-}
-
-/// Trace flag for the dirty-schedule diagnostics (`NIXIE_SUB2_TRACE`).
-#[cfg(feature = "std")]
-pub(super) fn subsume_round_trace_enabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::get("NIXIE_SUB2_TRACE").is_ok())
-}
-
-#[cfg(not(feature = "std"))]
-pub(super) fn subsume_round_trace_enabled() -> bool {
-    false
-}
+use crate::knobs::SubsumeSchedule;
 
 /// Solver-level scratch for `subsume_round` (reused across rounds; see
 /// `Solver::subsume_scratch`).  Plain data – taken/replaced wholesale via
@@ -312,58 +174,31 @@ impl Solver {
         if self.trail.decision_level() != 0 || self.trivially_unsat {
             return false;
         }
-        let forced = {
-            #[cfg(feature = "std")]
-            {
-                crate::env::get("NIXIE_PRESUB")
-                    .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            }
-            #[cfg(not(feature = "std"))]
-            {
-                false
-            }
-        };
+        let forced = self.config.knobs.presub == Some(true);
         if !self.presearch_backward_simplify_wanted() {
             return false;
         }
         if !forced {
             let projected = self.presearch_backward_ssr_projection();
             if projected > PRESEARCH_SSR_CHECK_CAP {
-                #[cfg(feature = "std")]
-                if crate::env::get("NIXIE_PRESUB_TRACE").is_ok() {
-                    tracing::debug!(
-                        "c [presub] skip: projected_checks={projected} > cap={PRESEARCH_SSR_CHECK_CAP}"
-                    );
-                }
+                tracing::debug!(
+                    target: "nixie_sat::presub",
+                    "c [presub] skip: projected_checks={projected} > cap={PRESEARCH_SSR_CHECK_CAP}"
+                );
                 return false;
             }
         }
-        let max_rounds = {
-            #[cfg(feature = "std")]
-            {
-                crate::env::get("NIXIE_PRESUB_ROUNDS")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .filter(|n: &u32| *n >= 1)
-                    .unwrap_or(1)
-            }
-            #[cfg(not(feature = "std"))]
-            {
-                1u32
-            }
-        };
+        let max_rounds = self.config.knobs.presub_rounds;
         for round in 0..max_rounds {
             let (sub, stren) = self.backward_subsume_round();
-            #[cfg(feature = "std")]
-            if crate::env::get("NIXIE_PRESUB_TRACE").is_ok() {
-                tracing::debug!(
-                    "c [presub] round={} subsumed={} strengthened={} orig={}",
-                    round,
-                    sub,
-                    stren,
-                    self.clauses.num_original()
-                );
-            }
+            tracing::debug!(
+                target: "nixie_sat::presub",
+                "c [presub] round={} subsumed={} strengthened={} orig={}",
+                round,
+                sub,
+                stren,
+                self.clauses.num_original()
+            );
             if sub == 0 && stren == 0 {
                 break;
             }
@@ -376,25 +211,18 @@ impl Solver {
         }
         if self.config.enable_failed_literal_probing {
             let failed = {
-                #[cfg(feature = "std")]
-                let z3probe = crate::env::get("NIXIE_PRESUB_Z3PROBE")
-                    .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-                #[cfg(not(feature = "std"))]
-                let z3probe = false;
-                if z3probe {
+                if self.config.knobs.presub_z3probe {
                     self.probe_both_polarities()
                 } else {
                     let (_probed, failed, _hyper) = self.probe_round();
                     failed
                 }
             };
-            #[cfg(feature = "std")]
-            if crate::env::get("NIXIE_PRESUB_TRACE").is_ok() {
-                tracing::debug!(
-                    "c [presub] probe_failed={failed} trail={}",
-                    self.trail.size()
-                );
-            }
+            tracing::debug!(
+                target: "nixie_sat::presub",
+                "c [presub] probe_failed={failed} trail={}",
+                self.trail.size()
+            );
             if self.trivially_unsat {
                 return true;
             }
@@ -408,25 +236,17 @@ impl Solver {
             }
         }
         #[cfg(feature = "std")]
-        if let Ok(path) = crate::env::get("NIXIE_DUMP_POSTSSR") {
-            self.debug_dump_cnf(&path);
+        if let Some(path) = crate::diagnostics::diag().dump_postssr {
+            self.debug_dump_cnf(path);
         }
         false
     }
 
     fn presearch_backward_simplify_wanted(&self) -> bool {
-        #[cfg(feature = "std")]
-        {
-            if let Ok(v) = crate::env::get("NIXIE_PRESUB") {
-                if v == "0" || v.eq_ignore_ascii_case("false") {
-                    return false;
-                }
-                if v == "1" || v.eq_ignore_ascii_case("true") {
-                    return true;
-                }
-            }
+        match self.config.knobs.presub {
+            Some(forced) => forced,
+            None => self.formula_is_wide_uniform_cnf(),
         }
-        self.formula_is_wide_uniform_cnf()
     }
 
     fn formula_is_wide_uniform_cnf(&self) -> bool {
@@ -711,9 +531,9 @@ impl Solver {
         payloads.words.clear();
         sched.clear();
         self.simp.subsume_rounds_done = self.simp.subsume_rounds_done.wrapping_add(1);
-        let mode = subsume2_mode();
-        let mut dirty = mode != SubsumeScheduleMode::Full;
-        let fullk = subsume2_fullk();
+        let mode = self.config.knobs.subsume_schedule();
+        let mut dirty = mode != SubsumeSchedule::Full;
+        let fullk = self.config.knobs.subsume2_fullk;
         if fullk > 0 && self.simp.subsume_rounds_done.is_multiple_of(fullk) {
             dirty = false; // periodic full-scan hygiene round
         }
@@ -782,10 +602,11 @@ impl Solver {
             self.simp.subsume_scratch.payloads = payloads;
             return (0, 0);
         }
-        if dirty && subsume_round_trace_enabled() {
+        if dirty && tracing::enabled!(target: "nixie_sat::subsume", tracing::Level::DEBUG) {
             let marked: usize = self.simp.subsume_dirty_list.len();
             let space = self.simp.subsume_dirty.len().max(1);
             tracing::debug!(
+                target: "nixie_sat::subsume",
                 "sub2: scheduled={} marked={}/{} ({:.1}%)",
                 sched.len(),
                 marked,
@@ -951,7 +772,7 @@ impl Solver {
                     // `crn_11_99_u`, where learned (57∨1101) subsumed
                     // (37∨57∨1101) and reduction later removed it).
                     let subsumed_learned = self.clauses.get(cid).is_some_and(|c| c.learned)
-                        && !crate::nopromote_enabled();
+                        && !self.config.knobs.nopromote;
                     if !subsumed_learned && self.clauses.get(subsumer).is_some_and(|s| s.learned) {
                         self.clauses.clear_learned(subsumer);
                     }
@@ -1036,7 +857,7 @@ impl Solver {
             // (they scan only dirty literals); a dirty-literal watch is
             // discoverable by exactly the candidates plausibly containing
             // this clause.  Deterministic draw (clause-id hash).
-            let hotp = subsume2_hotp();
+            let hotp = self.config.knobs.subsume2_hotp;
             let all_dirty = !dirty
                 || cur
                     .iter()
@@ -1083,7 +904,8 @@ impl Solver {
             // Round end (cadical): clear the dirty set.  The randomized
             // mode (default) instead re-places the same count of codes
             // uniformly (deterministic xorshift) – the measured winner.
-            let null_arm = subsume2_null() || subsume2_mode() == SubsumeScheduleMode::RandomSlice;
+            let null_arm = self.config.knobs.subsume2_null
+                || self.config.knobs.subsume_schedule() == SubsumeSchedule::RandomSlice;
             for &code in &self.simp.subsume_dirty_list {
                 let c = code as usize;
                 if c < self.simp.subsume_dirty.len() {

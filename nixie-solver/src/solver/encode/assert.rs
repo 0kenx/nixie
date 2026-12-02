@@ -165,7 +165,7 @@ impl Solver {
         // fold to a constant here, before the depth guard below measures
         // them.  Equivalence-only rules; the exact user term is already
         // captured as `certificate_term` above.
-        if super::super::assert_fold::enabled()
+        if self.config.knobs.assert_fold
             && self.subtree_has_ite(term, manager)
             // Deep spines are the depth-guard ladder's territory below
             // (`ctx_walk` recurses natively – see `assert_fold::fold`'s
@@ -216,7 +216,7 @@ impl Solver {
             // removes it removes them too and the state stays scope-consistent.
             let mut roots = self.asserted.assertions.clone();
             roots.push(term);
-            let reduction = super::super::set_theory::reduce(&roots, manager);
+            let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
             if reduction.incomplete {
                 // `set.card` is not reduced here; keep the honesty gate up so
                 // a `Sat` resting on it degrades to `Unknown`.
@@ -245,10 +245,11 @@ impl Solver {
                 &mut self.sets.bag_minted_eq_atoms,
                 &bag_fun_defs,
                 nixie_theories::bag::BagCaps {
-                    elements: super::super::caps::cap("bag_elements", 24),
-                    pairs: super::super::caps::cap("bag_pairs", 128),
+                    elements: self.config.knobs.bag_elements,
+                    pairs: self.config.knobs.bag_pairs,
                 },
                 manager,
+                &self.config.theory_knobs,
             );
             if bag_reduction.incomplete {
                 self.sets.set_terms_unconstrained = true;
@@ -525,11 +526,11 @@ impl Solver {
             self.bv_route.deferred_flush_pending = false;
             self.flush_deferred_bv_asserts_raw(manager);
         }
-        if Self::bv_defer_blast_enabled()
+        if self.bv_defer_blast_enabled()
             && self.bv_route.all_assertions_bv_fragment
             && self.bv_dispatch_unified()
             && !self.bv_route.has_bv_wide_mul
-            && Self::bv_unify_enabled()
+            && self.bv_unify_enabled()
             && self.scopes.context_stack.is_empty()
             && !self.quant.has_quantifiers
             && !self.arrays.has_array_ops
@@ -732,7 +733,7 @@ impl Solver {
         // is already recorded in `assertions`/`certificate_assertions`
         // above, so the name-to-index core mapping and certified mode are
         // untouched by the fold.
-        if super::super::assert_fold::enabled()
+        if self.config.knobs.assert_fold
             && self.subtree_has_ite(term, manager)
             // Deep spines are the depth-guard ladder's territory below
             // (`ctx_walk` recurses natively – see `assert_fold::fold`'s

@@ -199,13 +199,11 @@ impl Solver {
             && self.destructive_preprocessing_safe()
     }
 
-    /// Per-instance override of the kitten sweep (`NIXIE_SWEEP`'s
-    /// process-wide default flipped by this call). For tests and A/B
-    /// harnesses that construct `Solver` directly in separate crates;
-    /// the env knob is a `OnceLock` resolved once per process, which
-    /// parallel test binaries cannot arm selectively.
+    /// The kitten sweep (`NIXIE_SWEEP`), set on this solver: the switch is
+    /// a field of the configuration ([`SatKnobs::kitten_sweep`]), so a
+    /// caller turns it off for one solver of a process.
     pub fn set_sweep_enabled(&mut self, on: bool) {
-        self.simp.sweep_disabled = !on;
+        self.config.knobs.kitten_sweep = on;
     }
 
     /// Whether `var` is sweepable: in range, unassigned at level 0, not
@@ -237,7 +235,7 @@ impl Solver {
     }
 
     pub(super) fn sweep_round(&mut self, window: u64) -> SweepOutcome {
-        if !crate::kitten_sweep_enabled() || self.simp.sweep_disabled || !self.sweep_allowed() {
+        if !self.config.knobs.kitten_sweep || !self.sweep_allowed() {
             return SweepOutcome::Ok;
         }
         // Cooperative cancellation (kissat `TERMINATED
@@ -1225,7 +1223,7 @@ impl Solver {
             // kissat draws from the main solver's generator; the sweeper
             // keeps a per-round LCG seeded 0 (deterministic, default-off –
             // identical to the reference's default behavior).
-            if crate::kitten_sweep_rand_enabled() {
+            if self.config.knobs.kitten_sweep_rand {
                 let choices = (next - expand) as u32;
                 if choices > 1 {
                     let swap = crate::kitten::pick_random(&mut sweeper.frontier_rng, 0, choices);
@@ -1448,7 +1446,7 @@ impl Sweeper {
         // reference; ours is the inprocessing round's propagation
         // window, floored at kissat's `mineffort`).
         let reference = window.max(SWEEP_MIN_EFFORT);
-        let effort_permille = crate::kitten_sweep_effort_permille();
+        let effort_permille = solver.config.knobs.kitten_sweep_effort;
         let budget = ((reference / 1000) * effort_permille).max(1);
 
         let mut kitten = Kitten::new();
@@ -1581,7 +1579,7 @@ impl Sweeper {
         // Rank ascending (kissat RADIX_STACK). The matched null
         // scrambles the ranking key deterministically: same candidate
         // set, same filters, different order.
-        if crate::kitten_sweep_null_enabled() {
+        if solver.config.knobs.kitten_sweep_null {
             fresh.sort_by_key(|&(_, idx)| {
                 (idx.wrapping_mul(0x9E37_79B1).rotate_left(13)) ^ (idx >> 3)
             });

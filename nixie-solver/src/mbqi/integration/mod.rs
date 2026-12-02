@@ -186,6 +186,12 @@ pub struct MBQIIntegration {
 }
 
 impl MBQIIntegration {
+    /// Carry the orchestrator's experiment switches (ADR 0028) into the
+    /// model completion.
+    pub(crate) fn set_knobs(&mut self, knobs: crate::knobs::SolverKnobs) {
+        self.model_completer.set_knobs(knobs);
+    }
+
     /// Create a new MBQI integration
     pub fn new() -> Self {
         Self {
@@ -378,9 +384,9 @@ impl MBQIIntegration {
                 manager,
             ) {
                 Ok(value) => {
-                    if crate::env::get_os("NIXIE_DEBUG_GATE").is_some() {
+                    if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
                         let printer = nixie_core::smtlib::Printer::new(manager);
-                        tracing::debug!(
+                        tracing::debug!(target: "nixie_solver::mbqi",
                             "[gate] {} -> {}",
                             printer.print_term(assertion),
                             printer.print_term(value)
@@ -436,10 +442,10 @@ impl MBQIIntegration {
                 self.gate_materialized = true;
             }
         }
-        if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
+        if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
             let printer = nixie_core::smtlib::Printer::new(manager);
             for v in &violations {
-                tracing::debug!("[mc] assertion gate violation: {}", printer.print_term(*v));
+                tracing::debug!(target: "nixie_solver::mbqi", "[mc] assertion gate violation: {}", printer.print_term(*v));
             }
         }
         // Repair: queue every Bool subterm of a violated assertion whose
@@ -987,8 +993,8 @@ impl MBQIIntegration {
             // 0 s -> 35 s, no verdict.  See the study.)
             self.barren_streak += 1;
             if self.barren_streak >= 2 && self.model_completer.thaw_axes_only() {
-                if crate::env::get_os("NIXIE_DEBUG_MC").is_some() {
-                    tracing::debug!("[mc] barren x{}: thawing axis domains", self.barren_streak);
+                if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::mbqi", "[mc] barren x{}: thawing axis domains", self.barren_streak);
                 }
                 self.barren_streak = 0;
             }
@@ -998,8 +1004,8 @@ impl MBQIIntegration {
         let quantifier_ids: Vec<QuantifierId> = self.quantifiers.iter().map(|q| q.term).collect();
         self.budget
             .carve_per_quantifier(&quantifier_ids, Some(&self.conflict_scores));
-        if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
-            tracing::debug!(
+        if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
+            tracing::debug!(target: "nixie_solver::mbqi",
                 "[qround-stats] cumulative aux conflicts {}",
                 self.model_checker.cumulative_aux_conflicts()
             );

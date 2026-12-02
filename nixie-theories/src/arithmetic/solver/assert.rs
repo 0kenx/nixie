@@ -159,9 +159,8 @@ impl ArithSolver {
             })
             .collect();
         let n = stranded.len();
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_REHOME_TRACE").is_ok() && n > 0 {
-            tracing::debug!("[rehome] {n} stranded");
+        if n > 0 {
+            tracing::debug!(target: "nixie_theories::arith", "[rehome] {n} stranded");
         }
         let mut rehomed = 0usize;
         for old in stranded {

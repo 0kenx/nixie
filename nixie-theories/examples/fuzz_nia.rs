@@ -46,7 +46,12 @@ fn main() {
         }
         let goal = m.mk_and(conjuncts);
         let expected = brute_force(&mut m, &vars, goal);
-        let got = nixie_theories::nia_cdcl::cdcl_nia_search(&[goal], &[goal], &mut m);
+        let got = nixie_theories::nia_cdcl::cdcl_nia_search(
+            &[goal],
+            &[goal],
+            &mut m,
+            &nixie_theories::Knobs::default(),
+        );
         let got_v = match got {
             Some(nixie_theories::nlsat::NlDispatchResult::Sat(_)) => Some(true),
             Some(nixie_theories::nlsat::NlDispatchResult::Unsat) => Some(false),

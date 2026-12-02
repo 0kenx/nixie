@@ -282,12 +282,14 @@ impl Context {
     /// Create a new context
     #[must_use]
     pub fn new() -> Self {
+        // The user's configuration: the typed default with the environment's
+        // overrides (`SolverConfig::from_env`), so a user's `NIXIE_*` knobs
+        // reach the SMT-LIB solver they run – the term language's among
+        // them, applied to this context's term manager.
+        let config = crate::solver::SolverConfig::from_env();
         Self {
-            terms: TermManager::new(),
-            // The user's configuration: the typed default with the environment's
-            // overrides (`SolverConfig::from_env`), so a user's `NIXIE_*` knobs
-            // reach the SMT-LIB solver they run.
-            solver: Box::new(Solver::with_config(crate::solver::SolverConfig::from_env())),
+            terms: TermManager::new().with_knobs(config.core_knobs),
+            solver: Box::new(Solver::with_config(config)),
             logic: None,
             logic_was_set: false,
             pending_contract_error: None,
@@ -704,8 +706,8 @@ impl Context {
             && !self.solver.arrays.array_axioms_saturated
             && !self.solver.model_already_certified()
         {
-            if crate::env::get_os("NIXIE_DEBUG_QROUNDS").is_some() {
-                tracing::debug!("[qround] Sat downgraded: array atoms need theory");
+            if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
+                tracing::debug!(target: "nixie_solver::mbqi", "[qround] Sat downgraded: array atoms need theory");
             }
             result = SolverResult::Unknown;
         }

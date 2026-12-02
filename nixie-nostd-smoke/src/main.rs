@@ -51,13 +51,12 @@ fn main() {
 
     // A knob's unset default is the same without an operating system as
     // under it (spec/system/configuration.md §4.3): the lookup answers
-    // *unset* here, and an unset knob takes the branch the configuration's
-    // default selects. The gate subsumption pass is on by default; its
-    // `no_std` build once answered off.
-    assert!(
-        nixie_sat::gate_subsume_enabled(),
-        "gate subsumption defaults on under std and must under no_std"
-    );
+    // *unset* here, so `from_env` is the typed default, and the knobs the
+    // `no_std` build once answered differently (gate subsumption, the SSR
+    // cascade and the pre-search ELS round, all on) are the measured ones.
+    let knobs = nixie_sat::SatKnobs::from_env();
+    assert_eq!(knobs, nixie_sat::SatKnobs::default());
+    assert!(knobs.gate_subsume && knobs.ssr_binaries && knobs.els_presearch);
 
     println!("no_std solver: LIA push/pop and EUF congruence answer as under std");
 }

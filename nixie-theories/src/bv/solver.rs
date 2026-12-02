@@ -385,6 +385,9 @@ impl BvSolver {
     /// Create a new BitVector solver with custom configuration
     #[must_use]
     pub fn with_config(config: BvConfig) -> Self {
+        // The construction-time arms follow the configuration's knobs
+        // (ADR 0028); `config` itself is stored below.
+        let knobs = config.knobs;
         let mut sat = SatSolver::with_config(Self::embedded_sat_config());
         // Embedded incremental protocol: this solver is driven by
         // `BvSolver::check` with hundreds of `solve()` calls over a
@@ -435,19 +438,19 @@ impl BvSolver {
             pending_unlinked: Vec::new(),
             adopted_model: Vec::new(),
             const_pinned: FxHashMap::default(),
-            ir: if Self::ir_mode_default() {
+            ir: if knobs.bv_ir {
                 Some(crate::bv::bool_ir::BoolIr::new())
             } else {
                 None
             },
             ir_defs: FxHashMap::default(),
             ir_defs_journal: Vec::new(),
-            mul_array: Self::mul_array_default(),
-            gate_sh_probe: Self::gate_sh_default(),
+            mul_array: knobs.bv_mul_array,
+            gate_sh_probe: knobs.bv_gate_sh,
             and_sh: FxHashMap::default(),
             xor_sh: FxHashMap::default(),
             or_sh: FxHashMap::default(),
-            const_flow_enabled: Self::const_flow_default(),
+            const_flow_enabled: knobs.bv_const_flow,
             const_true,
             const_false,
         }
@@ -2431,66 +2434,10 @@ impl BvSolver {
     // ordinary signal variables and never emit a clause that unit propagation
     // would immediately subsume.
 
-    /// Whether IR mode is on (`NIXIE_BV_IR=1`; default off – experiment).
-    /// Whether `bvmul` encodes as z3's row-array multiplier
-    /// (`NIXIE_BV_MUL_ARRAY=1`; default off – the carry-save tree is the
-    /// landed default pending the corpus A/B).
-    fn mul_array_default() -> bool {
-        #[cfg(feature = "std")]
-        {
-            matches!(crate::env::get("NIXIE_BV_MUL_ARRAY"), Ok(v) if !v.is_empty() && v != "0")
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            false
-        }
-    }
-
-    /// Whether blast-time gate structural hashing is on (default **on**;
-    /// `NIXIE_BV_GATE_SH=0` opts out).
-    ///
-    /// Identical gate nodes (`and`/`or`/`xor` over the same operand vars,
-    /// order-insensitive) share one SAT variable instead of allocating a
-    /// fresh one and re-emitting the Tseitin clauses – the eager analog of
-    /// Z3 building its blast circuits over the hash-consed expression DAG.
-    /// Measured default-flip evidence (2026-11-15, see
-    /// `agent/memory/studies/2026-11-15-bv-andfold-soundness-and-termrules.md`):
-    /// stratified QF_BV sample 145→149 (Sage2 timeouts crossing at
-    /// deterministic 1.7–6× speedups) and a 150-instance miter/hardware
-    /// screen 88→91 (the historically `GATE_SH`-closed `smulov2bw*` cells),
-    /// zero losses and zero wrong verdicts on both; median +3.7% on
-    /// already-decided cells (the hash-map probe).  Sharing is
-    /// scope-safe: gate clauses are root clauses and variables are never
-    /// re-indexed, so a hit from an earlier base scope stays valid, and
-    /// inserts are gated on [`Self::at_base_scope`].
-    fn gate_sh_default() -> bool {
-        #[cfg(feature = "std")]
-        {
-            !matches!(crate::env::get("NIXIE_BV_GATE_SH"), Ok(v) if v == "0")
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            true
-        }
-    }
-
     /// Test-only override of the `mul_array_default` memo (the env memo is
     /// process-wide, so in-process tests set the field directly).
     pub fn enable_mul_array_for_test(&mut self) {
         self.mul_array = true;
-    }
-
-    fn ir_mode_default() -> bool {
-        #[cfg(feature = "std")]
-        {
-            use std::sync::OnceLock;
-            static FLAG: OnceLock<bool> = OnceLock::new();
-            *FLAG.get_or_init(|| matches!(crate::env::get("NIXIE_BV_IR"), Ok(v) if v == "1"))
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            false
-        }
     }
 
     /// The IR literal of a bit variable: its recorded definition's node
@@ -2589,13 +2536,13 @@ impl BvSolver {
         // Activity diagnostics for the gate study: sharing = gate requests
         // minus allocated nodes over requests; pins = constants seeded
         // from level-0 units (the fold fixpoint's input).
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_BV_IR_STATS").is_ok() {
+        if tracing::enabled!(target: "nixie_theories::bv", tracing::Level::DEBUG) {
             let (req, nodes) = match self.ir.as_ref() {
                 Some(ir) => (ir.requests, ir.len()),
                 None => (0, 0),
             };
             tracing::debug!(
+                target: "nixie_theories::bv",
                 "[ir-stats] defs={defs_len} nodes={nodes} req={req} sharing={:.1}% pins={}",
                 100.0 * (req.saturating_sub(nodes as u64)) as f64 / req.max(1) as f64,
                 seeded_pins.len()
@@ -2729,20 +2676,6 @@ impl BvSolver {
             }
         }
         self.const_pinned.clear();
-    }
-
-    /// Default for constant-flow canonicalization (`NIXIE_BV_CONST_FLOW=1`
-    /// enables; default off – see the field doc for the measurement).  Read
-    /// once per `BvSolver` construction so tests can construct either mode.
-    fn const_flow_default() -> bool {
-        #[cfg(feature = "std")]
-        {
-            matches!(crate::env::get("NIXIE_BV_CONST_FLOW"), Ok(v) if v == "1")
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            false
-        }
     }
 
     /// Test-only override of the constant-flow layer (the env default is

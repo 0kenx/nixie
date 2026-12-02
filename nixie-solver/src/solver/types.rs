@@ -336,6 +336,19 @@ pub struct SolverConfig {
     /// this solver builds. Empty in every typed constructor; filled by
     /// [`Self::from_env`].
     pub sat_overrides: nixie_sat::SatEnvOverrides,
+    /// The SAT core's experiment switches, carried into the SAT
+    /// configuration this solver builds (ADR 0028): the typed default in
+    /// every typed constructor, the process's values after
+    /// [`Self::from_env`].
+    pub sat_knobs: nixie_sat::SatKnobs,
+    /// The orchestrator's own experiment switches, read where they are used.
+    pub knobs: crate::knobs::SolverKnobs,
+    /// The theories' experiment switches, handed to every theory solver
+    /// this solver builds.
+    pub theory_knobs: nixie_theories::Knobs,
+    /// The term language's experiment switches, applied by the front end
+    /// that owns the term manager (`Context::new`).
+    pub core_knobs: nixie_core::knobs::CoreKnobs,
     /// Cap on the number of ground instances a single bounded-integer
     /// quantifier may be expanded into at assert time (`0` disables the
     /// expansion entirely).
@@ -394,19 +407,22 @@ impl SolverConfig {
     #[must_use]
     pub fn from_env() -> Self {
         let mut config = Self::default();
-        if crate::env::get_os("NIXIE_SMT_NO_INPROC").is_some() {
+        if nixie_core::env::is_set("NIXIE_SMT_NO_INPROC") {
             config.enable_inprocessing = false;
         }
-        if let Some(interval) = crate::env::get("NIXIE_SMT_INPROC_INT")
-            .ok()
-            .and_then(|v| v.parse().ok())
+        if let Some(interval) =
+            nixie_core::env::get_str("NIXIE_SMT_INPROC_INT").and_then(|v| v.parse().ok())
         {
             config.inprocessing_interval = interval;
         }
-        if crate::env::get("NIXIE_SAT_VMTF_FOCUS").is_ok_and(|v| v == "1") {
+        if nixie_core::env::get_str("NIXIE_SAT_VMTF_FOCUS") == Some("1") {
             config.focused_vmtf = true;
         }
         config.sat_overrides = nixie_sat::SatEnvOverrides::from_env();
+        config.sat_knobs = nixie_sat::SatKnobs::from_env();
+        config.knobs = crate::knobs::SolverKnobs::from_env();
+        config.theory_knobs = nixie_theories::Knobs::from_env();
+        config.core_knobs = nixie_core::knobs::CoreKnobs::from_env();
         config
     }
 }
@@ -444,6 +460,10 @@ impl SolverConfig {
             inprocessing_interval: 0,
             focused_vmtf: false,
             sat_overrides: nixie_sat::SatEnvOverrides::default(),
+            sat_knobs: nixie_sat::SatKnobs::default(),
+            knobs: crate::knobs::SolverKnobs::default(),
+            theory_knobs: nixie_theories::Knobs::default(),
+            core_knobs: nixie_core::knobs::CoreKnobs::default(),
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -501,6 +521,10 @@ impl SolverConfig {
             inprocessing_interval: 2000,
             focused_vmtf: false,
             sat_overrides: nixie_sat::SatEnvOverrides::default(),
+            sat_knobs: nixie_sat::SatKnobs::default(),
+            knobs: crate::knobs::SolverKnobs::default(),
+            theory_knobs: nixie_theories::Knobs::default(),
+            core_knobs: nixie_core::knobs::CoreKnobs::default(),
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -543,6 +567,10 @@ impl SolverConfig {
             inprocessing_interval: 5000, // More frequent inprocessing
             focused_vmtf: false,
             sat_overrides: nixie_sat::SatEnvOverrides::default(),
+            sat_knobs: nixie_sat::SatKnobs::default(),
+            knobs: crate::knobs::SolverKnobs::default(),
+            theory_knobs: nixie_theories::Knobs::default(),
+            core_knobs: nixie_core::knobs::CoreKnobs::default(),
             finite_expansion_budget:
                 crate::solver::encode::finite_expand::DEFAULT_FINITE_EXPANSION_BUDGET,
             nonlinear_model_search: true,
@@ -586,6 +614,10 @@ impl SolverConfig {
             inprocessing_interval: 0,
             focused_vmtf: false,
             sat_overrides: nixie_sat::SatEnvOverrides::default(),
+            sat_knobs: nixie_sat::SatKnobs::default(),
+            knobs: crate::knobs::SolverKnobs::default(),
+            theory_knobs: nixie_theories::Knobs::default(),
+            core_knobs: nixie_core::knobs::CoreKnobs::default(),
             // `minimal()` disables every optional rewrite; the caller asked for
             // full control, so quantifiers keep their plain MBQI path.
             finite_expansion_budget: 0,

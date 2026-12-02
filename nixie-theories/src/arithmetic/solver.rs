@@ -6,6 +6,8 @@ use super::simplex::{
     Bound, LinExpr, RowInternMode, Simplex, SimplexOptStatus, VarId, checked_add_r64,
     checked_div_r64, checked_mul_r64, checked_sub_r64,
 };
+use crate::SimplexConfig;
+use crate::knobs::AtomSlackMemo;
 use crate::prelude::*;
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 use nixie_core::ast::TermId;
@@ -138,6 +140,8 @@ pub struct LiaBranchRequest {
 /// Arithmetic Theory Solver (LRA/LIA)
 #[derive(Debug)]
 pub struct ArithSolver {
+    /// The experiment switches the owner handed at construction (ADR 0028).
+    pub(crate) knobs: crate::knobs::Knobs,
     /// Simplex instance
     simplex: Simplex,
     /// CDCL-visible LIA branch requests (Z3's `branch_infeasible_int_var` /
@@ -428,30 +432,6 @@ impl Default for ArithSolver {
     }
 }
 
-/// Debug/A-B probe for the `assert_*` fast path (`NIXIE_ATOM_SLACK_MEMO`):
-/// unset/`1`/`all` – every kind replays (the default); `nonstrict` – only
-/// `Le`/`Ge`; `strict` – only the δ rows; `0`/`off` – never (the historical
-/// slow path on every assertion). Read once per process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MemoMode {
-    Off,
-    NonStrict,
-    Strict,
-    All,
-}
-
-fn atom_slack_memo_mode() -> MemoMode {
-    static FLAG: crate::prelude::OnceLock<MemoMode> = crate::prelude::OnceLock::new();
-    *FLAG.get_or_init(
-        || match crate::env::get("NIXIE_ATOM_SLACK_MEMO").as_deref() {
-            Ok("0") | Ok("off") | Ok("false") => MemoMode::Off,
-            Ok("nonstrict") => MemoMode::NonStrict,
-            Ok("strict") => MemoMode::Strict,
-            _ => MemoMode::All,
-        },
-    )
-}
-
 /// Which zero-bound an inequality atom puts on its row slack – the kind
 /// half of the [`ArithSolver::atom_slack`] memo key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -610,8 +590,13 @@ impl ArithSolver {
 
     #[must_use]
     fn with_mode(mode: ArithMode) -> Self {
+        Self::with_mode_and_knobs(mode, crate::knobs::Knobs::default())
+    }
+
+    fn with_mode_and_knobs(mode: ArithMode, knobs: crate::knobs::Knobs) -> Self {
         Self {
-            simplex: Simplex::new(),
+            simplex: Simplex::with_knobs(SimplexConfig::default(), knobs),
+            knobs,
             term_to_var: FxHashMap::default(),
             var_to_term: Vec::new(),
             reason_counter: 0,
@@ -639,11 +624,37 @@ impl ArithSolver {
         }
     }
 
+    /// Create a new arithmetic solver carrying the experiment switches its
+    /// owner configured (ADR 0028): the typed default when built alone.
+    #[must_use]
+    pub fn with_knobs(is_integer: bool, knobs: crate::knobs::Knobs) -> Self {
+        Self::with_mode_and_knobs(
+            if is_integer {
+                ArithMode::Lia
+            } else {
+                ArithMode::Lra
+            },
+            knobs,
+        )
+    }
+
     /// Create a new mixed-integer solver (`Int` and `Real` variables side by
     /// side, per-variable integrality – Z3's `theory_mi_arith`).
     #[must_use]
     pub fn mixed() -> Self {
         Self::with_mode(ArithMode::Mixed)
+    }
+
+    /// [`Self::mixed`] carrying the owner's experiment switches (ADR 0028).
+    #[must_use]
+    pub fn mixed_with_knobs(knobs: crate::knobs::Knobs) -> Self {
+        Self::with_mode_and_knobs(ArithMode::Mixed, knobs)
+    }
+
+    /// [`Self::lia`] carrying the owner's experiment switches (ADR 0028).
+    #[must_use]
+    pub fn lia_with_knobs(knobs: crate::knobs::Knobs) -> Self {
+        Self::with_mode_and_knobs(ArithMode::Lia, knobs)
     }
 
     /// Create a new LRA solver

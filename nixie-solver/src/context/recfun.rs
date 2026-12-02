@@ -343,13 +343,13 @@ impl Context {
             self.solver.push();
             self.recfun.pending_pop = true;
             for &inst in &unfolding.instances {
-                if crate::env::get("NIXIE_RECFUN_TRACE").is_ok() {
+                if tracing::enabled!(target: "nixie_solver::recfun", tracing::Level::DEBUG) {
                     let pr = nixie_core::smtlib::Printer::new(&self.terms);
-                    tracing::debug!("[recfun-inst] {}", pr.print_term(inst));
+                    tracing::debug!(target: "nixie_solver::recfun", "[recfun-inst] {}", pr.print_term(inst));
                 }
                 self.solver.assert(inst, &mut self.terms);
             }
-            let dbg = crate::env::get("NIXIE_RECFUN_TRACE").is_ok();
+            let dbg = tracing::enabled!(target: "nixie_solver::recfun", tracing::Level::DEBUG);
             let round_result = self.check_round(&assumptions);
             if dbg {
                 tracing::debug!(

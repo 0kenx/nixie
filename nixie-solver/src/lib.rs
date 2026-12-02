@@ -112,8 +112,8 @@ const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded"
 #[cfg(not(feature = "std"))]
 extern crate alloc;
 
-mod env;
-
+pub(crate) mod diagnostics;
+pub mod knobs;
 mod prelude;
 
 mod context;
@@ -124,6 +124,7 @@ pub mod skolemization;
 mod solver;
 
 pub use context::Context;
+pub use knobs::{BoundPropMode, SolverKnobs};
 #[cfg(feature = "std")]
 pub use nixie_proof::replay::VerificationResult;
 pub use optimization::{Objective, ObjectiveKind, OptimizationResult, Optimizer, ParetoPoint};

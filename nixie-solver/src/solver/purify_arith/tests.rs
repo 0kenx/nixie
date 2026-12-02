@@ -31,7 +31,13 @@ fn purified_select_box_unsat_via_nia() {
         .into_iter()
         .map(|t| purify_assertion(t, &mut tm, &mut state).term)
         .collect();
-    let r = dispatch_nia_constraints(&purified, &mut tm, true, true);
+    let r = dispatch_nia_constraints(
+        &purified,
+        &mut tm,
+        true,
+        true,
+        &nixie_theories::Knobs::default(),
+    );
     assert_eq!(
         r,
         Some(NlDispatchResult::Unsat),

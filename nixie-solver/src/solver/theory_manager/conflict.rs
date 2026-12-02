@@ -66,7 +66,7 @@ impl TheoryManager<'_> {
         // unsatisfiable. A `sat` is an invalid theory conflict – the
         // false-`unsat` class. Diagnostic only (see `aprop_row_dump_clause`).
         #[cfg(feature = "std")]
-        if theory_conflict_dump_enabled() {
+        if self.theory_conflict_dump_enabled() {
             self.dump_theory_conflict(terms);
         }
         match self.terms_to_conflict_clause(terms) {
@@ -85,7 +85,7 @@ impl TheoryManager<'_> {
     #[cfg(feature = "std")]
     pub(crate) fn dump_theory_conflict(&self, terms: &[TermId]) {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let Some(limit) = theory_conflict_dump_limit() else {
+        let Some(limit) = self.theory_conflict_dump_limit() else {
             return;
         };
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -985,8 +985,8 @@ impl ClauseArena {
     /// Rewrite a live clause with a shorter or equal literal array.
     pub fn shrink(&mut self, r: ClauseRef, new_lits: &[Lit]) -> bool {
         #[cfg(feature = "std")]
-        if let Some(want) = crate::env_flags::cwrite_target()
-            && self.live_identity(r).index() == want as usize
+        if let Some(want) = crate::diagnostics::diag().cwrite
+            && self.live_identity(r).index() == want
         {
             use std::fmt::Write as _;
             let mut ls = String::new();
@@ -1044,8 +1044,8 @@ impl ClauseArena {
     /// Swap literals `i` and `j` of the clause at `r`.
     pub fn swap_lits(&mut self, r: ClauseRef, i: usize, j: usize) {
         #[cfg(feature = "std")]
-        if let Some(want) = crate::env_flags::cwrite_target()
-            && self.live_identity(r).index() == want as usize
+        if let Some(want) = crate::diagnostics::diag().cwrite
+            && self.live_identity(r).index() == want
         {
             tracing::debug!(
                 "[cwrite op={}] swap_lits id={} i={} j={}",

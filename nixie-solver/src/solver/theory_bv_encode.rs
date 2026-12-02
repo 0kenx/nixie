@@ -176,7 +176,7 @@ pub(super) fn encode_bv_term_recursive(
     // line per encoded operator term – the SAT-var delta and the term's
     // width – so the encoding budget can be attributed per operator
     // class (the BBB-32 encoding-gap work item's instrument).
-    let trace_blast = crate::env::get("NIXIE_BV_BLAST_STATS").is_ok_and(|v| v == "trace");
+    let trace_blast = tracing::enabled!(target: "nixie_solver::bv::blast", tracing::Level::DEBUG);
     // Work-stack entry: (term_id, children_pushed)
     // We push a term twice: first time to push children, second time to
     // encode the term itself (post-order).
@@ -190,7 +190,7 @@ pub(super) fn encode_bv_term_recursive(
     let flush = |pending: &mut Option<(&'static str, u32, usize)>, bv: &BvSolver| {
         if let Some((label, width, v0)) = pending.take() {
             let dv = bv.embedded_variable_count().saturating_sub(v0);
-            tracing::debug!("[blast] op={label} w={width} dv={dv}");
+            tracing::debug!(target: "nixie_solver::bv::blast", "[blast] op={label} w={width} dv={dv}");
         }
     };
 

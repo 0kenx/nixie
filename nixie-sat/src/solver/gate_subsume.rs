@@ -102,7 +102,7 @@ impl Solver {
         // returns without touching anything – the rewrite's own
         // satisfied/tautology/dedup paths then handle the round exactly
         // as the fold-only arm would (bit-identical trajectory).
-        let min_candidates = crate::gate_subsume_min_candidates();
+        let min_candidates = self.config.knobs.gate_subsume_min;
         let mut ncandidates = 0usize;
         // Single-pass live scan (the `iter_ids`+`get` form built two view
         // constructions per clause).
@@ -117,7 +117,7 @@ impl Solver {
                 }
             }
         }
-        let min_candidates = crate::gate_subsume_min_candidates();
+        let min_candidates = self.config.knobs.gate_subsume_min;
         #[cfg(feature = "std")]
         if tracing::enabled!(tracing::Level::DEBUG) {
             // The pre-count stops at the floor, so a displayed count equal

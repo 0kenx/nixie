@@ -770,6 +770,9 @@ impl ProjectionFunctionDef {
 /// Model completer that takes partial models and makes them complete
 #[derive(Debug)]
 pub struct ModelCompleter {
+    /// The orchestrator's experiment switches (ADR 0028), set by the solver
+    /// that owns the integration; the typed default when built alone.
+    knobs: crate::knobs::SolverKnobs,
     /// Macro solver
     macro_solver: MacroSolver,
     /// Model fixer for function interpretations
@@ -864,9 +867,15 @@ pub struct ModelCompleter {
 const MAX_TABLE_THAWS: u32 = 4;
 
 impl ModelCompleter {
+    /// Carry the orchestrator's experiment switches (ADR 0028).
+    pub(crate) fn set_knobs(&mut self, knobs: crate::knobs::SolverKnobs) {
+        self.knobs = knobs;
+    }
+
     /// Create a new model completer
     pub fn new() -> Self {
         Self {
+            knobs: crate::knobs::SolverKnobs::default(),
             macro_solver: MacroSolver::new(),
             model_fixer: ModelFixer::new(),
             uninterp_handler: UninterpretedSortHandler::new(),
@@ -1088,6 +1097,7 @@ impl ModelCompleter {
                 &mut self.minted_points,
                 &mut fresh_mints,
                 manager,
+                &self.knobs,
             );
             self.frozen_range_sorts = range_sorts;
             self.last_round_fresh_mints = fresh_mints;
@@ -1110,9 +1120,9 @@ impl ModelCompleter {
             }
             let returned = structure.clone();
             self.structure = Some(structure);
-            if crate::env::get_os("NIXIE_DEBUG_MERGE").is_some() {
+            if tracing::enabled!(target: "nixie_solver::mbqi::merge", tracing::Level::DEBUG) {
                 let printer = nixie_core::smtlib::Printer::new(manager);
-                tracing::debug!(
+                tracing::debug!(target: "nixie_solver::mbqi::merge",
                     "[merge] --- final structure (version {}) ---",
                     returned.version
                 );
@@ -1159,6 +1169,7 @@ impl ModelCompleter {
                 &mut self.minted_points,
                 &mut fresh_mints,
                 manager,
+                &self.knobs,
             );
             self.frozen_range_sorts = range_sorts;
             self.last_round_fresh_mints = fresh_mints;
@@ -1280,8 +1291,8 @@ impl ModelCompleter {
                 }
                 assignments.insert(term, value);
             }
-            if crate::env::get_os("NIXIE_DEBUG_MERGE").is_some() {
-                tracing::debug!(
+            if tracing::enabled!(target: "nixie_solver::mbqi::merge", tracing::Level::DEBUG) {
+                tracing::debug!(target: "nixie_solver::mbqi::merge",
                     "[merge] kept {} harvest {} dropped-elem-assigns {} elements {}",
                     structure.assignments.len(),
                     harvest.assignments.len(),

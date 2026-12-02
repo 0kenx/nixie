@@ -1,4 +1,5 @@
-//! The assertion fold pass (flag-gated, `NIXIE_ASSERT_FOLD=1`).
+//! The assertion fold pass (on by default; `NIXIE_ASSERT_FOLD=0` is the
+//! kill-switch, [`crate::knobs::SolverKnobs::assert_fold`]).
 //!
 //! z3's default preprocessing shape: every assertion runs through the
 //! core rewriter before the search sees it.  Nixie's encoder pipeline
@@ -30,27 +31,6 @@
 
 use nixie_core::ast::{TermId, TermManager};
 
-/// Whether the fold pass is armed.  DEFAULT ON (the measurement
-/// campaign's verdict – see `2026-09-21-assert-fold-default.md`): the
-/// nec-smt corpus flips 69+ `unknown`→`unsat` cells with zero verdict
-/// disagreements against z3 4.16.0, the standing table's non-fold cells
-/// hold their verdicts, and the ite structural gate keeps non-ite goals
-/// at zero cost.  `NIXIE_ASSERT_FOLD=0` is the kill-switch (diagnostics,
-/// bisection).
-pub(super) fn enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| !matches!(crate::env::get("NIXIE_ASSERT_FOLD"), Ok(v) if v == "0"))
-    }
-    // The unset default (on) without an operating system: an unset lookup
-    // answers *unset* there too, and takes the branch the default selects
-    // (spec/system/configuration.md §4.3).
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
 /// Fold one let-expanded assertion: bottom-up simplify, then the
 /// context walk.  Pure function of the term (no solver state).
 ///

@@ -39,6 +39,7 @@
 //! trajectories).  What is open is a *gating policy* for the mid-search
 //! rounds, not an unconditional flip.
 
+use crate::knobs::SatKnobs;
 use crate::solver::{RestartStrategy, SolverConfig};
 
 /// Preset categories for different problem types
@@ -190,6 +191,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 
@@ -263,6 +265,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 
@@ -336,6 +339,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 
@@ -409,6 +413,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 
@@ -482,6 +487,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 
@@ -555,6 +561,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 
@@ -624,6 +631,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 
@@ -693,6 +701,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 
@@ -810,6 +819,7 @@ impl ConfigPreset {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 

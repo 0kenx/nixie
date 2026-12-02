@@ -138,6 +138,7 @@ impl Solver {
                     manager,
                     true,
                     self.config.nonlinear_model_search,
+                    &self.config.theory_knobs,
                 );
                 if result.is_none() && original_stores {
                     dispatch_nia_constraints(
@@ -145,6 +146,7 @@ impl Solver {
                         manager,
                         true,
                         self.config.nonlinear_model_search,
+                        &self.config.theory_knobs,
                     )
                 } else {
                     result

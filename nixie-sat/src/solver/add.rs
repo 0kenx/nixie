@@ -136,7 +136,7 @@ impl Solver {
         // doubling blocks, so the push-growth path's churn reuses pages
         // while 15.8M fresh exact allocations touch new slabs).  Do not
         // retry a third time without a different allocator.
-        if crate::watched::csr_b_enabled() {
+        if self.watches.csr_mode.b {
             self.incr.deferred_watch_attach = true;
         }
     }

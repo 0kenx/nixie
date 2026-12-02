@@ -71,6 +71,7 @@ use nixie_sat::RestartStrategy;
 use nixie_sat::{
     Lit, Solver as SatSolver, SolverConfig as SatConfig, SolverResult as SatResult, Var,
 };
+use nixie_theories::BvConfig;
 use nixie_theories::Theory;
 use nixie_theories::arithmetic::ArithSolver;
 use nixie_theories::bv::BvSolver;
@@ -482,7 +483,7 @@ impl Solver {
         // with no regress: solved identical, 0 verdict changes, 0 wrong vs
         // z3; see the freeze-set study).  `NIXIE_FREEZE_COLLAPSE=0` disables
         // for A/B.
-        let freeze_collapse = crate::solver::freeze_collapse_enabled();
+        let freeze_collapse = config.knobs.freeze_collapse;
         let mut sat_config = SatConfig {
             restart_strategy: config.restart_strategy,
             enable_bve: freeze_collapse,
@@ -508,6 +509,15 @@ impl Solver {
             ..SatConfig::default()
         };
         config.sat_overrides.apply(&mut sat_config);
+        // The SAT core's experiment switches are the configuration's
+        // (ADR 0028): one table, carried into the core this solver builds.
+        sat_config.knobs = config.sat_knobs;
+        let mbqi = {
+            let mut mbqi = MBQIIntegration::new();
+            mbqi.set_knobs(config.knobs);
+            mbqi
+        };
+        let theory_knobs = config.theory_knobs;
 
         // Note: The following features are controlled by the SAT solver's preprocessor
         // and clause management systems. We pass the configuration but the actual
@@ -588,15 +598,18 @@ impl Solver {
             // (`instantiate_arith_axioms` requires integer mode), gating every
             // division atom to `unknown`.  A `set-logic` call may still pin a
             // purer mode; see `SolverConfig::set_logic`.
-            arith: ArithSolver::mixed(),
-            bv: BvSolver::new(),
+            arith: ArithSolver::mixed_with_knobs(theory_knobs),
+            bv: BvSolver::with_config(BvConfig {
+                knobs: theory_knobs,
+                ..BvConfig::default()
+            }),
             diff: nixie_theories::DiffLogicSolver::new(true),
             registered_theories: RegisteredTheories::default(),
             derived_reasons: theory_manager::DerivedReasons::default(),
             #[cfg(feature = "std")]
             #[cfg(feature = "nlsat")]
             nlsat: None,
-            mbqi: MBQIIntegration::new(),
+            mbqi,
             quant: state::QuantState {
                 unowned_quantifier_seen: false,
                 has_quantifiers: false,
@@ -756,17 +769,6 @@ impl Solver {
             },
         }
     }
-}
-
-/// Whether freeze-set collapse is enabled: **default on** under the relaxed
-/// landing rule (sound by construction + screening with no regress – see
-/// `agent/memory/studies/2026-08-freeze-set-collapse.md`); `NIXIE_FREEZE_COLLAPSE=0`
-/// disables it for A/B.
-pub(crate) fn freeze_collapse_enabled() -> bool {
-    // Memoized: consulted per check over the constraint vocabulary, and env
-    // reads are linear scans over the environment.
-    static FLAG: crate::prelude::OnceLock<bool> = crate::prelude::OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::get("NIXIE_FREEZE_COLLAPSE").as_deref() != Ok("0"))
 }
 
 // The `impl Solver` halves, split out so this file holds the struct and its

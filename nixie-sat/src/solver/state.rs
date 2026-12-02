@@ -34,14 +34,6 @@ pub(crate) struct Probes {
 /// What bounds or interrupts a solve, and the per-solver overrides of process knobs.
 #[derive(Debug)]
 pub(crate) struct Control {
-    /// Test/differential override for the OTFS arm (the env flag is a
-    /// process-global `OnceLock`, useless for paired on/off runs inside one
-    /// test process). `None` = follow the env (the shipped default).
-    pub(super) otfs_override: Option<bool>,
-    /// Test/differential override for the AND-gate elimination arm.
-    pub(super) and_gates_override: Option<bool>,
-    /// Test/differential override for the eager-subsumption arm.
-    pub(super) eager_sub_override: Option<bool>,
     /// Optional per-call propagation step limit for preprocessing passes
     /// (lucky/probing/vivify). When set, `propagate` stops and sets
     /// `propagate_aborted` once the limit is reached, so a single doomed
@@ -576,11 +568,6 @@ pub(crate) struct Simplifiers {
     /// per-round environment limits (`sweepvars`/`sweepclauses` <<
     /// completed, `sweepdepth` + completed, each capped).
     pub(super) sweep_completed: u32,
-    /// Per-instance sweep kill-switch (`Solver::set_sweep_enabled`):
-    /// when true, `sweep_round` is a no-op regardless of the env
-    /// default. For tests/A-B harnesses in separate crates (the env
-    /// knob is a process-wide `OnceLock`).
-    pub(super) sweep_disabled: bool,
     /// Sticky: a real theory has driven at least one solve of this
     /// instance. Gates the sweep off for the solver's life (see
     /// `sweep_allowed`).

@@ -179,11 +179,11 @@ impl Solver {
                 self.nlsat = Some(nixie_theories::nlsat::NlsatTheory::new(spec.integer));
             }
             self.arith = if spec.integer {
-                ArithSolver::lia()
+                ArithSolver::lia_with_knobs(self.config.theory_knobs)
             } else {
                 // Mixed-integer fallback: NRA goals are all-real (no integer
                 // marks → identical to LRA), NIRA keeps Int variables exact.
-                ArithSolver::mixed()
+                ArithSolver::mixed_with_knobs(self.config.theory_knobs)
             };
             #[cfg(feature = "std")]
             tracing::info!(
@@ -201,13 +201,13 @@ impl Solver {
             // relaxing them to reals (which answered `sat` for
             // `x:Int ∧ x>3 ∧ x<4` from the LP point `x = 3.5`).
             self.arith = if spec.integer {
-                ArithSolver::lia()
+                ArithSolver::lia_with_knobs(self.config.theory_knobs)
             } else {
-                ArithSolver::mixed()
+                ArithSolver::mixed_with_knobs(self.config.theory_knobs)
             };
         } else if spec.bv {
             // BV comparisons are handled as bounded integer arithmetic.
-            self.arith = ArithSolver::lia();
+            self.arith = ArithSolver::lia_with_knobs(self.config.theory_knobs);
         }
         // QF_UF and other theory-only logics: keep the default.
 
@@ -253,8 +253,7 @@ impl Solver {
     /// that declares no logic but is UFIDL-shaped still does.
     #[cfg(feature = "std")]
     fn route_branching_from_features(&mut self, ufidl_shape: bool) {
-        use crate::solver::theory_manager::{BoundPropMode, arith_bound_prop_mode};
-        if arith_bound_prop_mode() != BoundPropMode::Off && ufidl_shape {
+        if self.config.knobs.bound_prop != crate::knobs::BoundPropMode::Off && ufidl_shape {
             self.sat.set_branching_vsids();
         }
     }

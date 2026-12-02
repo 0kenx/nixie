@@ -1249,10 +1249,7 @@ impl<'a> TheoryManager<'a> {
                 // asserted reason atom) plus the NEGATED forced literal are
                 // unsatisfiable.  A satisfiable LP means the propagation is
                 // invalid - dump the clause shape and drop it.
-                static APROP_VERIFY: crate::prelude::OnceLock<bool> =
-                    crate::prelude::OnceLock::new();
-                if *APROP_VERIFY.get_or_init(|| crate::env::get_os("NIXIE_APROP_VERIFY").is_some())
-                {
+                if self.knobs.aprop_verify > 0 {
                     let valid = self.theories.arith().prop_verify_probe(
                         &parsed.terms,
                         parsed.constant,
@@ -1344,12 +1341,11 @@ impl<'a> TheoryManager<'a> {
                         // write it for external checking (reasons true,
                         // forced literal negated - a `sat` from the checker
                         // is a genuinely invalid clause).
-                        // (Writing the file is `std`'s.)
+                        // (Writing the file is `std`'.)
                         #[cfg(feature = "std")]
-                        static CLAUSE_N: core::sync::atomic::AtomicU32 =
-                            core::sync::atomic::AtomicU32::new(0);
-                        #[cfg(feature = "std")]
-                        if crate::env::get("NIXIE_APROP_VERIFY").as_deref() == Ok("2") {
+                        if self.knobs.aprop_verify == 2 {
+                            static CLAUSE_N: core::sync::atomic::AtomicU32 =
+                                core::sync::atomic::AtomicU32::new(0);
                             let n = CLAUSE_N.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                             if n < 500 {
                                 let atom_t = parsed.reason_term;
@@ -1976,7 +1972,7 @@ impl<'a> TheoryManager<'a> {
         if implied.is_empty() {
             return None;
         }
-        let verify_level = aprop_row_verify_level();
+        let verify_level = self.aprop_row_verify_level();
         let verify = verify_level == 1 || verify_level == 3;
         let mut props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
         {
@@ -2068,13 +2064,7 @@ impl<'a> TheoryManager<'a> {
     #[cfg(feature = "std")]
     pub(crate) fn aprop_row_dump_clause(&self, reason_term: &TermId, terms: &[TermId], pol: bool) {
         static CLAUSE_N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-        let limit = *LIMIT.get_or_init(|| {
-            crate::env::get("NIXIE_APROP_ROW_DUMP_N")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(500)
-        });
+        let limit = crate::diagnostics::diag().aprop_row_dump_n;
         let n = CLAUSE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if n >= limit {
             return;

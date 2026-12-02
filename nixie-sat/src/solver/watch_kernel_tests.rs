@@ -342,7 +342,7 @@ fn assert_state(a: &Solver, b: &Solver) {
     // vs direct compaction – while the COMBINED VIEW (the drift-oracle
     // invariant) is the observable.  Compare views when the flags are on.
     #[cfg(feature = "std")]
-    if crate::watched::csr_shadow_enabled() {
+    if a.watches.csr_mode.shadow {
         for code in 0..a.num_vars * 2 {
             let lit = crate::literal::Lit::from_code(code as u32);
             let av = a.watches.get(lit).to_vec();

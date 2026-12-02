@@ -216,9 +216,8 @@ impl Solver {
         // ======== dPLL ∘ ICP. ========
         for round in 0..MAX_DPLL_ROUNDS {
             let (result, _) = sat.solve_with_assumptions(&[]);
-            #[cfg(feature = "std")]
-            if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
-                tracing::debug!("[trans] sat round {round}: {result:?}");
+            if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+                tracing::debug!(target: "nixie_solver::trans", "[trans] sat round {round}: {result:?}");
             }
             match result {
                 nixie_sat::SolverResult::Unsat => {
@@ -263,9 +262,8 @@ impl Solver {
                 let Some((root, rhs_const, cmp)) =
                     ctx.constraint_for(lhs, rhs, cmp, manager, &mut prob, &mut cache)
                 else {
-                    #[cfg(feature = "std")]
-                    if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
-                        tracing::debug!("[trans] atom {i} declined to compile (outside fragment)");
+                    if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+                        tracing::debug!(target: "nixie_solver::trans", "[trans] atom {i} declined to compile (outside fragment)");
                     }
                     ok = false;
                     break;
@@ -275,8 +273,7 @@ impl Solver {
             if !ok {
                 return Some(SolverResult::Unknown);
             }
-            #[cfg(feature = "std")]
-            if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
+            if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
                 for (i, &(l, r, k)) in build.atoms.iter().enumerate() {
                     let desc = |t: TermId| {
                         manager
@@ -294,7 +291,7 @@ impl Solver {
                             })
                             .unwrap_or_else(|| "?".into())
                     };
-                    tracing::debug!(
+                    tracing::debug!(target: "nixie_solver::trans",
                         "[trans] atom {i}: {} {} {} (key {:?})",
                         desc(l),
                         match k {
@@ -314,8 +311,9 @@ impl Solver {
             let stats_t0 = nixie_time::Instant::now();
             let outcome = nixie_theories::trans::solve_conjunction(&mut prob, &opts);
             #[cfg(feature = "std")]
-            if crate::env::get_os("NIXIE_TRANS_STATS").is_some() {
+            if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
                 tracing::debug!(
+                    target: "nixie_solver::trans",
                     "[trans-stats] round {round}: {:?} in {:?}",
                     nixie_theories::trans::last_stats(),
                     stats_t0.elapsed()
@@ -337,9 +335,8 @@ impl Solver {
                     return Some(SolverResult::Sat);
                 }
                 TransOutcome::Unsat { culprits } => {
-                    #[cfg(feature = "std")]
-                    if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
-                        tracing::debug!("[trans] ICP unsat, culprits={culprits:?}");
+                    if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+                        tracing::debug!(target: "nixie_solver::trans", "[trans] ICP unsat, culprits={culprits:?}");
                     }
                     // Theory lemma: ¬(conjunction of the implicated atoms
                     // under this assignment).  Culprit constraint indices
@@ -363,9 +360,8 @@ impl Solver {
                         })
                         .collect();
                     let added = !clause.is_empty() && sat.add_clause(clause.iter().copied());
-                    #[cfg(feature = "std")]
-                    if crate::env::get_os("NIXIE_TRANS_DEBUG").is_some() {
-                        tracing::debug!("[trans] blocking clause {clause:?} added={added}");
+                    if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+                        tracing::debug!(target: "nixie_solver::trans", "[trans] blocking clause {clause:?} added={added}");
                     }
                     if !added {
                         self.arith_enc.trans_dispatch_answered = true;

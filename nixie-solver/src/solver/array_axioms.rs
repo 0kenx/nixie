@@ -483,10 +483,10 @@ impl Solver {
             let _ = self.sat.add_clause([lit]);
             self.statistics.array_lemma_instances =
                 self.statistics.array_lemma_instances.saturating_add(1);
-            if crate::env::get("NIXIE_ARRAY_LEMMA_LOG").is_ok() {
+            if tracing::enabled!(target: "nixie_solver::arrays", tracing::Level::DEBUG) {
                 use nixie_core::smtlib::Printer;
                 let p = Printer::new(manager);
-                tracing::debug!("ARRAY-LEMMA: {}", p.print_term(inst));
+                tracing::debug!(target: "nixie_solver::arrays", "ARRAY-LEMMA: {}", p.print_term(inst));
             }
             added = true;
         }

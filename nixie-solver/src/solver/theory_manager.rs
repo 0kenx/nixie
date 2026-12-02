@@ -25,12 +25,10 @@ use registry::TheoryRegistry;
 /// propagation (see `ArithSolver::debug_implied_atom_polarities`): at every
 /// FEASIBLE arithmetic final check, one stderr line with the atom polarities
 /// the current bound store forces and whether each is already assigned that
-/// way. Read once per process.
-#[cfg(feature = "std")]
+/// Whether the arithmetic conflict census is armed (`NIXIE_APROP_CENSUS`, a
+/// diagnostic).
 fn aprop_census_enabled() -> bool {
-    use std::sync::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::get("NIXIE_APROP_CENSUS").is_ok())
+    crate::diagnostics::diag().aprop_census
 }
 
 /// Census event counters (see `aprop_census_enabled`): where the
@@ -59,56 +57,42 @@ fn aprop_tick(event: usize) {
 
 /// `NIXIE_APROP_ROW=1` – study arm: the row-driven atom propagation
 /// (`TheoryManager::arith_row_propagations`; z3
-/// `propagate_bounds_with_lp_solver`'s bound half) after every arithmetic
-/// atom assertion. Default off: bit-identical to the unarmed search. Read
-/// once per process.
-#[cfg(feature = "std")]
-fn aprop_row_enabled() -> bool {
-    use std::sync::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::get("NIXIE_APROP_ROW").is_ok_and(|v| v == "1"))
-}
+impl<'a> TheoryManager<'a> {
+    /// Whether row-driven arithmetic bound propagation is armed
+    /// (`NIXIE_APROP_ROW=1`): off, bit-identical to the unarmed search.
+    fn aprop_row_enabled(&self) -> bool {
+        self.knobs.aprop_row
+    }
 
-/// `NIXIE_APROP_ROW_VERIFY=1` – re-prove every row-driven propagation with
-/// the LP (`ArithSolver::verify_implied`) before it is learned; an
-/// unjustified one is dropped and reported. A different trajectory from the
-/// un-oracled arm (the probe's pivots persist). Read once per process.
-/// `NIXIE_APROP_ROW_VERIFY` level: `0` off, `1` the LP oracle, `2` an
-/// SMT-LIB dump of the first propagation clauses for an external z3 check
-/// (antecedents asserted with their assigned polarity, the forced literal
-/// negated – `sat` from the checker is an invalid clause), `3` both. The dump
-/// covers `NIXIE_APROP_ROW_DUMP_N` clauses (default 500).
-#[cfg(feature = "std")]
-fn aprop_row_verify_level() -> u8 {
-    use std::sync::OnceLock;
-    static FLAG: OnceLock<u8> = OnceLock::new();
-    *FLAG.get_or_init(
-        || match crate::env::get("NIXIE_APROP_ROW_VERIFY").as_deref() {
-            Ok("3") => 3,
-            Ok("2") => 2,
-            Ok("1") | Ok("on") | Ok("true") => 1,
-            _ => 0,
-        },
-    )
-}
+    /// `NIXIE_APROP_ROW_VERIFY` level: `0` off, `1` re-prove every
+    /// row-driven propagation with the LP (`ArithSolver::verify_implied`)
+    /// before it is learned (an unjustified one is dropped and reported; a
+    /// different trajectory from the un-oracled arm, the probe's pivots
+    /// persist), `2` an SMT-LIB dump of the first propagation clauses for
+    /// an external z3 check (antecedents asserted with their assigned
+    /// polarity, the forced literal negated – `sat` from the checker is an
+    /// invalid clause), `3` both. The dump covers
+    /// `NIXIE_APROP_ROW_DUMP_N` clauses.
+    fn aprop_row_verify_level(&self) -> u8 {
+        self.knobs.aprop_row_verify
+    }
 
-/// `NIXIE_THEORY_CONFLICT_DUMP` – set to a clause cap (e.g. `50000`) to dump
-/// every theory conflict's antecedents for an external z3 check (see
-/// `TheoryManager::dump_theory_conflict`). Read once per process.
-#[cfg(feature = "std")]
-fn theory_conflict_dump_limit() -> Option<u32> {
-    use std::sync::OnceLock;
-    static FLAG: OnceLock<Option<u32>> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_THEORY_CONFLICT_DUMP")
-            .ok()
-            .and_then(|v| v.parse().ok())
-    })
-}
+    /// The clause cap of the theory-conflict dump (`NIXIE_THEORY_CONFLICT_DUMP`):
+    /// `None` when the dump is off.
+    fn theory_conflict_dump_limit(&self) -> Option<u32> {
+        crate::diagnostics::diag().theory_conflict_dump_limit
+    }
 
-#[cfg(feature = "std")]
-fn theory_conflict_dump_enabled() -> bool {
-    theory_conflict_dump_limit().is_some()
+    /// Whether every theory conflict's antecedents are dumped for an
+    /// external z3 check (see [`Self::dump_theory_conflict`]).
+    fn theory_conflict_dump_enabled(&self) -> bool {
+        self.theory_conflict_dump_limit().is_some()
+    }
+
+    /// Keep the theories' state across a restart (`NIXIE_NO_RESTART_RESYNC`).
+    fn restart_resync_disabled(&self) -> bool {
+        self.knobs.no_restart_resync
+    }
 }
 
 /// Diagnostic: a propagation was dropped because an antecedent bound
@@ -132,52 +116,15 @@ fn aprop_row_note_stale(stale: &TermId) {
     });
 }
 
-fn restart_resync_disabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::get("NIXIE_NO_RESTART_RESYNC").is_ok())
-}
-
-/// Incremental arithmetic bound-propagation mode, set from `NIXIE_BOUND_PROP`
-/// (read once and cached).  The z3 `:arith-bound-prop` analogue – see
+/// Incremental arithmetic bound-propagation mode, a knob of the solver's
+/// configuration ([`crate::knobs::SolverKnobs::bound_prop`]).  The z3
+/// `:arith-bound-prop` analogue – see
 /// [`TheoryManager::derive_arith_bound_propagations`].
 ///
 /// **Default-on for QF_UFIDL** (validated net-positive: closes the vhard
 /// family, +1 on the differential suite).  The mode only takes effect where
 /// the `is_dl_family` (QF_UFIDL) gate and the matching `set_branching_vsids`
 /// gate fire, so non-QF_UFIDL logics are unaffected by the default.
-///
-/// * unset (default) – `Tighten` (on; the recommended mode for QF_UFIDL).
-/// * `"0"` / `"off"` / `"false"` – `Off` (escape hatch: disables even for
-///   QF_UFIDL).
-/// * `"tight"` – `Tighten` (explicit; same as default).
-/// * any other non-empty value (e.g. `"1"`, `"on"`) – `Direct` (cheaper;
-///   catches only the first propagation level).
-#[cfg(feature = "std")]
-pub(crate) fn arith_bound_prop_mode() -> BoundPropMode {
-    use std::sync::OnceLock;
-    static FLAG: OnceLock<BoundPropMode> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        match crate::env::get("NIXIE_BOUND_PROP") {
-            Ok(v)
-                if v.eq_ignore_ascii_case("off") || v == "0" || v.eq_ignore_ascii_case("false") =>
-            {
-                BoundPropMode::Off
-            }
-            Ok(v) if v.eq_ignore_ascii_case("tight") => BoundPropMode::Tighten,
-            Ok(v) if !v.is_empty() => BoundPropMode::Direct,
-            _ => BoundPropMode::Tighten, // default-on
-        }
-    })
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BoundPropMode {
-    Off,
-    Direct,
-    Tighten,
-}
-
 mod array_numeric_partition;
 mod pin_propagation;
 // The `impl TheoryManager` halves, split out so this file holds the struct
@@ -392,6 +339,8 @@ struct InternFrame {
 
 /// Theory manager that bridges the SAT solver with theory solvers
 pub(crate) struct TheoryManager<'a> {
+    /// The orchestrator's experiment switches the solver carries (ADR 0028).
+    pub(crate) knobs: crate::knobs::SolverKnobs,
     /// Reference to the term manager
     manager: &'a TermManager,
     /// Every theory this manager drives, behind the one theory-solver trait
@@ -836,6 +785,7 @@ impl<'a> TheoryManager<'a> {
         ite_result_terms: &'a FxHashSet<TermId>,
         derived_reasons: &'a mut DerivedReasons,
         theory_mode: TheoryMode,
+        knobs: crate::knobs::SolverKnobs,
         statistics: &'a mut Statistics,
         max_conflicts: u64,
         _max_decisions: u64,
@@ -900,6 +850,7 @@ impl<'a> TheoryManager<'a> {
             processed_lits: FxHashSet::default(),
             processed_count: 0,
             theory_mode,
+            knobs,
             pending_equalities: Vec::new(),
             processed_equalities: FxHashMap::default(),
             statistics,
@@ -1054,9 +1005,8 @@ impl TheoryCallback for TheoryManager<'_> {
         let mut entry: Vec<(TermId, bool)> = Vec::with_capacity(clause.len());
         for &lit in clause {
             let Some(&term) = self.var_to_term.get(lit.var().index()) else {
-                #[cfg(feature = "std")]
-                if crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
-                    tracing::debug!(
+                if tracing::enabled!(target: "nixie_solver::cert", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::cert",
                         "[lemma-poison] unassigned var {} in clause of {} literals",
                         lit.var().index(),
                         clause.len()
@@ -1092,9 +1042,8 @@ impl TheoryCallback for TheoryManager<'_> {
                 _ => false,
             });
             if !atom_ok {
-                #[cfg(feature = "std")]
-                if crate::env::get("NIXIE_CERT_DEBUG").is_ok() {
-                    tracing::debug!(
+                if tracing::enabled!(target: "nixie_solver::cert", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::cert",
                         "[lemma-poison] literal {} maps to non-recordable atom {:?}",
                         lit.to_dimacs(),
                         self.manager.get(term).map(|t| &t.kind)
@@ -1346,11 +1295,11 @@ impl TheoryCallback for TheoryManager<'_> {
         // that shallows conflicts on finite-domain QF_UFIDL from ~96 to ~2.
         #[cfg(feature = "std")]
         if matches!(result, TheoryCheckResult::Sat) && self.var_to_parsed_arith.contains_key(&var) {
-            let mode = arith_bound_prop_mode();
-            if mode != BoundPropMode::Off
+            let mode = self.knobs.bound_prop;
+            if mode != crate::knobs::BoundPropMode::Off
                 && self.bound_prop_armed
-                && let Some(props) =
-                    self.derive_arith_bound_propagations(mode == BoundPropMode::Tighten)
+                && let Some(props) = self
+                    .derive_arith_bound_propagations(mode == crate::knobs::BoundPropMode::Tighten)
             {
                 self.statistics.theory_propagations += props.len() as u64;
                 return TheoryCheckResult::Propagated(props);
@@ -1372,7 +1321,7 @@ impl TheoryCallback for TheoryManager<'_> {
         // already forced by the arithmetic bounds of the others
         // (`agent/memory/studies/2026-11-24-kissat-z3-opportunity-audit.md`, A1).
         #[cfg(feature = "std")]
-        if aprop_row_enabled()
+        if self.aprop_row_enabled()
             && matches!(result, TheoryCheckResult::Sat)
             && self.var_to_parsed_arith.contains_key(&var)
             && let Some(props) = self.arith_row_propagations(var)
@@ -1565,7 +1514,7 @@ impl TheoryCallback for TheoryManager<'_> {
         if level == 0
             && self.theory_mode != TheoryMode::Lazy
             && self.theories.euf().has_app_nodes()
-            && !restart_resync_disabled()
+            && !self.restart_resync_disabled()
         {
             let arith_bearing = !self.var_to_parsed_arith.is_empty()
                 || !self.array_theory.is_empty()

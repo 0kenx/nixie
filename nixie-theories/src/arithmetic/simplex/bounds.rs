@@ -603,11 +603,12 @@ impl Simplex {
         // debug_assert because the RAW `set_*` API's contract legitimately
         // includes loosening (pop-free test scaffolding exercises it); the
         // production writers are the guarded ones above.
-        if bound_tripwire_enabled()
+        if tracing::enabled!(target: "nixie_theories::arith::bounds", tracing::Level::DEBUG)
             && let Some(old) = self.lower.get(idx).and_then(Option::as_ref)
             && value < old.value
         {
             tracing::debug!(
+                target: "nixie_theories::arith::bounds",
                 "[tripwire weaken-lo v{idx}: {value:?} over live {:?} r={}]",
                 old.value,
                 old.reason
@@ -666,11 +667,12 @@ impl Simplex {
         let idx = var as usize;
         // Tripwire: see `set_lower_delta` – a strengthening direction for
         // uppers means the NEW value is GREATER (looser) than the live one.
-        if bound_tripwire_enabled()
+        if tracing::enabled!(target: "nixie_theories::arith::bounds", tracing::Level::DEBUG)
             && let Some(old) = self.upper.get(idx).and_then(Option::as_ref)
             && value > old.value
         {
             tracing::debug!(
+                target: "nixie_theories::arith::bounds",
                 "[tripwire weaken-hi v{idx}: {value:?} over live {:?} r={}]",
                 old.value,
                 old.reason
@@ -1060,7 +1062,7 @@ impl Simplex {
         } else {
             self.s6_count(S6ScanKind::Scans, 1);
         }
-        let ndir2_all = slice6_ndir2_enabled();
+        let ndir2_all = self.knobs.s6_ndir2;
         let pinned_basic = |v: &VarId| -> bool {
             let i = *v as usize;
             match (
@@ -1083,7 +1085,7 @@ impl Simplex {
         // same test is bit-identical to the gate-off binary.  The gate's
         // wins (mixed-magnitude LRA unsat twin, chain-sat twin, f1) are
         // all wide-row states.  `NIXIE_S6_PINNED=0` disables.
-        let pinned_dir2 = !self.wide_rows.is_empty() && slice6_pinned_enabled();
+        let pinned_dir2 = !self.wide_rows.is_empty() && self.knobs.s6_pinned;
         // One scan picks both candidate lists (same predicates as the
         // historical `narrow_keys` / `all_keys`), consuming the marks.
         let mut dir2_cands: Vec<VarId> = Vec::new();
@@ -1143,7 +1145,8 @@ impl Simplex {
                         continue;
                     };
                     #[cfg(all(debug_assertions, feature = "std"))]
-                    if crate::env::get("NIXIE_S6_AUDIT").is_ok() {
+                    if tracing::enabled!(target: "nixie_theories::arith::slice6", tracing::Level::DEBUG)
+                    {
                         self.audit_by_corners(
                             basic_var,
                             &big_expr,
@@ -1196,7 +1199,8 @@ impl Simplex {
                     continue;
                 };
                 #[cfg(all(debug_assertions, feature = "std"))]
-                if crate::env::get("NIXIE_S6_AUDIT").is_ok() {
+                if tracing::enabled!(target: "nixie_theories::arith::slice6", tracing::Level::DEBUG)
+                {
                     self.audit_by_corners(*basic_var, wexpr, None, lower, &real, &delta);
                 }
                 self.slice6_consider(
@@ -1220,7 +1224,8 @@ impl Simplex {
                         continue;
                     };
                     #[cfg(all(debug_assertions, feature = "std"))]
-                    if crate::env::get("NIXIE_S6_AUDIT").is_ok() {
+                    if tracing::enabled!(target: "nixie_theories::arith::slice6", tracing::Level::DEBUG)
+                    {
                         self.audit_by_corners(
                             *basic_var,
                             wexpr,

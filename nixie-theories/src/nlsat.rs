@@ -1733,9 +1733,7 @@ pub(crate) fn has_boolean_structure(assertions: &[TermId], manager: &TermManager
 /// triage that found the disjunction-dropping gap.
 macro_rules! nl_trace {
     ($($arg:tt)*) => {
-        if cfg!(feature = "std") && crate::env::get("NIXIE_NIA_TRACE").is_ok() {
-            tracing::debug!("[nia] {}", format!($($arg)*));
-        }
+        tracing::debug!(target: "nixie_theories::nlsat", "[nia] {}", format!($($arg)*));
     };
 }
 
@@ -1768,6 +1766,7 @@ pub fn dispatch_nia_constraints(
     manager: &mut TermManager,
     integer_mode: bool,
     model_search: bool,
+    knobs: &crate::knobs::Knobs,
 ) -> Option<NlDispatchResult> {
     let has_nl = assertions.iter().any(|&a| term_is_nonlinear(a, manager));
     let has_divmod = assertions.iter().any(|&a| term_contains_divmod(a, manager));
@@ -1808,12 +1807,8 @@ pub fn dispatch_nia_constraints(
     // Sat answers are concretely verified; Unsat comes only from level-0
     // conflicts, but a spiralling search can still mis-assign level-0 units
     // through learnt clauses (observed on VeryMax SAT goals), hence opt-in.
-    #[cfg(feature = "std")]
-    if crate::env::get("NIXIE_NIA_CDCL").is_ok()
-        && crate::env::get("NIXIE_NIA_CDCL")
-            .map(|v| v != "0")
-            .unwrap_or(false)
-        && let Some(r) = crate::nia_cdcl::cdcl_nia_search(&working, assertions, manager)
+    if knobs.nia_cdcl == crate::knobs::NiaCdcl::On
+        && let Some(r) = crate::nia_cdcl::cdcl_nia_search(&working, assertions, manager, knobs)
     {
         match r {
             NlDispatchResult::Sat(model) => {
@@ -1954,8 +1949,7 @@ pub fn dispatch_nia_constraints(
     // few dozen atoms) but burns its resample budget on large industrial
     // goals, so it runs by default only under a size ceiling; `NIXIE_NIA_CNF`
     // forces it on for any size.
-    let cnf_enabled = n_symbols <= CNF_MAX_DEFAULT_SYMBOLS
-        || (cfg!(feature = "std") && crate::env::get("NIXIE_NIA_CNF").is_ok());
+    let cnf_enabled = n_symbols <= CNF_MAX_DEFAULT_SYMBOLS || knobs.nia_cnf;
     if has_boolean_structure(&working, manager) && cnf_enabled {
         nl_trace!("cnf dispatch: boolean-structured goal ({n_symbols} symbols)");
         return cnf_nia_dispatch(
@@ -2240,10 +2234,11 @@ fn cnf_nia_dispatch(
 
     let unsat_is_trustworthy = !has_unsupported_ops && !has_real_symbols && !has_array_stores;
     let verdict = nia.solve();
-    if cfg!(feature = "std") && crate::env::get("NIXIE_NIA_TRACE").is_ok() {
+    if tracing::enabled!(target: "nixie_theories::nlsat", tracing::Level::DEBUG) {
         let s = nia.nlsat().stats();
         let ns = nia.stats();
         tracing::debug!(
+            target: "nixie_theories::nlsat",
             "[nia] cnf dispatch: solve -> {verdict:?} (decisions={} conflicts={} theory_conflicts={} | bb nodes={} depth={})",
             s.decisions,
             s.conflicts,

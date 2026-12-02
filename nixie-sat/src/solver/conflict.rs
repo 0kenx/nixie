@@ -375,12 +375,7 @@ impl Solver {
         // an LRAT mini-chain for it; not ported). While armed, every newly
         // marked literal is collected so a strengthening can un-mark exactly
         // this analysis's set on restart.
-        let otfs_armed = self
-            .control
-            .otfs_override
-            .unwrap_or_else(crate::otfs_enabled)
-            && !self.lrat
-            && self.proof.is_none();
+        let otfs_armed = self.config.knobs.otfs && !self.lrat && self.proof.is_none();
         if otfs_armed {
             self.analysis.otfs_analyzed.clear();
         }
@@ -459,10 +454,11 @@ impl Solver {
 
         let mut reason_clause = conflict;
         #[cfg(feature = "std")]
-        let awalk = crate::env_flags::awalk_trace();
+        let awalk = tracing::enabled!(target: "nixie_sat::analysis", tracing::Level::DEBUG);
         #[cfg(feature = "std")]
         if awalk {
             tracing::debug!(
+                target: "nixie_sat::analysis",
                 "[awalk] conflict={} lvl={}",
                 conflict.index(),
                 current_level
@@ -495,10 +491,8 @@ impl Solver {
                 self.clauses.record_usage(reason_clause);
                 // cadical `bump_clause`: restamp the used counter to max_used
                 // on every analysis use (the reduce port's recency signal).
-                if crate::cadical_reduce_enabled()
-                    || crate::cadical_reduce_null_enabled()
-                    || crate::kissat_reduce_enabled()
-                {
+                let k = &self.config.knobs;
+                if k.cadical_reduce || k.cadical_reduce_null || k.kissat_reduce {
                     let slot = reason_clause.index();
                     if slot >= self.analysis.cadical_used.len() {
                         self.analysis.cadical_used.resize(slot + 1, 0);
@@ -506,7 +500,7 @@ impl Solver {
                     self.analysis.cadical_used[slot] = 31;
                     // kissat `statistics.used[mode].glue[glue]++` – feeds the
                     // dynamic tier bounds (NIXIE_KISSAT_REDUCE arm).
-                    if crate::kissat_reduce_enabled()
+                    if k.kissat_reduce
                         && let Some(c) = self.clauses.get(reason_clause)
                     {
                         let g = (c.lbd.max(1) as usize).min(31);
@@ -947,10 +941,10 @@ impl Solver {
         // structure to gate.
         let scores_active =
             !self.config.use_vmtf || !self.config.focused_vmtf || self.restarts.stable;
-        let gate = crate::bump_mode_gate_enabled() || crate::bump_mode_gate_null_enabled();
+        let gate = self.config.knobs.bump_mode_gate || self.config.knobs.bump_mode_gate_null;
 
         if scores_active || !gate {
-            if gate && crate::bump_mode_gate_null_enabled() && self.config.use_vmtf {
+            if gate && self.config.knobs.bump_mode_gate_null && self.config.use_vmtf {
                 // NULL ARM: same bump count, same heap work, scrambled signal –
                 // each analyzed slot is replaced by a pseudo-random variable
                 // before it reaches the score heap. Deterministic per seed.
@@ -1720,22 +1714,10 @@ impl Solver {
     /// Clear every minimization flag touched during [`Self::minimize_clause_lrat`]:
     /// removable/poison/added for minimized vars, keep for kept (learnt) vars,
     /// seen for level-0 vars reached by the chain walk.
-    /// Debug instrumentation for the shrink study (NIXIE_SHRINK_TRACE=1).
+    /// Whether the shrink study's counters accumulate: the
+    /// `nixie_sat::shrink` target is enabled.
     fn shrink_trace_enabled(&self) -> bool {
-        // OnceLock: this fires once per conflict (every
-        // `shrink_and_minimize_clause`); an uncached `env::var` here was
-        // 10 %+ of a profiled dev run in `getenv` (environ is ~280
-        // entries on this box, so each lookup is a linear scan).
-        #[cfg(feature = "std")]
-        {
-            use crate::prelude::OnceLock;
-            static FLAG: OnceLock<bool> = OnceLock::new();
-            *FLAG.get_or_init(|| crate::env::get("NIXIE_SHRINK_TRACE").is_ok())
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            false
-        }
+        tracing::enabled!(target: "nixie_sat::shrink", tracing::Level::DEBUG)
     }
 
     #[cfg(feature = "std")]
@@ -1812,7 +1794,7 @@ impl Solver {
             self.minimize_learnt_clause();
             return;
         }
-        if crate::shrink_null_enabled() {
+        if self.config.knobs.shrink_null {
             let saved = self.analysis.learnt.clone();
             self.shrink_and_minimize_clause(vars_to_bump);
             self.analysis.learnt = saved;
@@ -1837,7 +1819,7 @@ impl Solver {
         if start >= trail.len() {
             return None;
         }
-        let null = crate::chrono_reuse_null_enabled();
+        let null = self.config.knobs.chrono_reuse_null;
         let use_scores = self.config.enable_stabilize && self.restarts.stable;
         let mut best: Option<Var> = None;
         let mut best_key = 0u64;

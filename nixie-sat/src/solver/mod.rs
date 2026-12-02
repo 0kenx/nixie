@@ -61,6 +61,7 @@ pub use heuristic::{BoxedBranchingHeuristic, BranchingHeuristic, boxed_heuristic
 use crate::chb::CHB;
 use crate::chrono::ChronoBacktrack;
 use crate::clause::{ClauseDatabase, ClauseId};
+use crate::knobs::SatKnobs;
 use crate::literal::{LBool, Lit, Var};
 use crate::lrb::LRB;
 use crate::memory_opt::{MemoryAction, MemoryOptimizer};
@@ -69,8 +70,10 @@ use crate::restart_model::{GlueAverages, Reluctant};
 use crate::trail::{Reason, Trail};
 use crate::vmtf::VMTF;
 use crate::vsids::VSIDS;
-use crate::watched::{WatchLists, Watcher};
+use crate::watched::{CsrMode, WatchLists, Watcher};
 use core::sync::atomic::{AtomicBool, Ordering};
+use nixie_base::knob_table;
+use nixie_base::knobs::{self, Value};
 use smallvec::SmallVec;
 
 /// One 64-position chunk of the shrink scan's `MF_SHRINKABLE` summary
@@ -1035,6 +1038,13 @@ pub struct SolverConfig {
     /// Mode 2 keeps the same toggle, copies and number of choices but
     /// complements the sticky polarity – the matched null for this lever.
     pub sat_caching: u8,
+    /// The core's experiment switches ([`SatKnobs`]), one row per
+    /// `NIXIE_*` variable: the solver reads them here, so two solvers in
+    /// one process differ in any switch with no environment change. The
+    /// typed default in every construction; a front end that builds the
+    /// user's run fills it from the environment with
+    /// [`Self::with_env_overrides`] (ADR 0028).
+    pub knobs: SatKnobs,
 }
 
 impl core::fmt::Debug for SolverConfig {
@@ -1194,6 +1204,7 @@ impl Default for SolverConfig {
             enable_lucky: true,
             external_branching: None,
             sat_caching: 0,
+            knobs: SatKnobs::default(),
         }
     }
 }
@@ -1717,28 +1728,6 @@ impl Default for Solver {
     }
 }
 
-/// Force-enable the ELS round mid-search (study knob
-/// `NIXIE_ELS_FORCE=1`): `enable_equiv_substitution` is false in every
-/// preset (2026-09-05 measured net-negative under the OLD defaults);
-/// this knob re-tests it under the landed effort schedule +
-/// randomized subsumption + widened probing.
-#[doc(hidden)]
-pub(super) fn els_force_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| {
-            crate::env::get("NIXIE_ELS_FORCE")
-                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        })
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
-
 impl Solver {
     /// Create a new solver
     #[must_use]
@@ -1754,11 +1743,23 @@ impl Solver {
     /// the user's run ([`SolverConfig::with_env_overrides`]).
     #[must_use]
     pub fn with_config(config: SolverConfig) -> Self {
+        // A test's thread-local override is applied here, at construction,
+        // where a caller's configuration already carries its knobs.
+        #[cfg(test)]
+        let config = {
+            let mut config = config;
+            crate::test_knobs::apply(&mut config.knobs);
+            config
+        };
         let chrono_enabled = config.enable_chronological_backtrack;
         let chrono_threshold = config.chrono_backtrack_threshold;
         let chrono_always = config.chrono_always;
         let _stabilize_base = config.stabilize_base;
         let elim_interval = config.elim_interval;
+        // The watch-list representation and the scan's probe snapshot are
+        // chosen at construction from the configuration's knobs (ADR 0028).
+        let csr_mode = CsrMode::from_knobs(&config.knobs);
+        let scan_probes = crate::solver::propagate::list_kernel::ScanProbes::new(&config.knobs);
 
         Self {
             restarts: state::Restarts {
@@ -1816,7 +1817,7 @@ impl Solver {
             num_vars: 0,
             clauses: ClauseDatabase::new(),
             trail: Trail::new(0),
-            watches: WatchLists::new(0),
+            watches: WatchLists::with_csr_mode(0, csr_mode),
             probes: state::Probes {
                 #[cfg(test)]
                 propagate_legacy_oracle: false,
@@ -1826,7 +1827,7 @@ impl Solver {
                 region_stats: crate::region_stats::parity_collector(),
                 #[cfg(feature = "clause-traffic")]
                 clause_traffic: crate::clause_traffic::parity_collector(),
-                scan_probes: Default::default(),
+                scan_probes,
                 #[cfg(test)]
                 subsume_database_oracle: false,
             },
@@ -1896,9 +1897,6 @@ impl Solver {
                 current_conflict_level: 0,
             },
             control: state::Control {
-                otfs_override: None,
-                and_gates_override: None,
-                eager_sub_override: None,
                 propagate_step_limit: None,
                 propagate_aborted: false,
                 interrupt: None,
@@ -1966,7 +1964,6 @@ impl Solver {
                 sweep_incomplete_flags: Vec::new(),
                 sweep_incomplete: false,
                 sweep_completed: 0,
-                sweep_disabled: false,
                 theory_ever_attached: false,
                 sweep_presearch_done: false,
                 sweep_delay_count: 0,
@@ -2031,7 +2028,7 @@ impl Solver {
     pub(super) fn decay_vsids(&mut self) {
         let scores_active =
             !self.config.use_vmtf || !self.config.focused_vmtf || self.restarts.stable;
-        let gated = crate::bump_mode_gate_enabled() || crate::bump_mode_gate_null_enabled();
+        let gated = self.config.knobs.bump_mode_gate || self.config.knobs.bump_mode_gate_null;
         if scores_active || !gated {
             self.vsids.decay();
         }
@@ -2063,52 +2060,27 @@ impl Solver {
 #[cfg(test)]
 mod tests;
 
-/// The experiment overrides of the SAT configuration that a process sets
-/// through its environment (ADR 0028): read once, by [`Self::from_env`],
-/// and applied to a configuration by [`Self::apply`].
-///
-/// | variable | field | value |
-/// |---|---|---|
-/// | `NIXIE_CHRONO_REUSE` | `chrono_reuse` | `1` on, anything else off |
-/// | `NIXIE_CHRONO_REUSE_AFTER` | `chrono_reuse_after` (and `chrono_reuse` on) | an integer |
-/// | `NIXIE_CHRONO_ALWAYS` | `chrono_always` | `1` on, anything else off |
-/// | `NIXIE_SAT_CACHING` | `sat_caching` | an integer |
-/// | `NIXIE_WARMUP` | `walk_warmup` | `0` off, anything else on |
-///
-/// An unset variable leaves the configuration's own value.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SatEnvOverrides {
-    /// `NIXIE_CHRONO_REUSE`.
-    pub chrono_reuse: Option<bool>,
-    /// `NIXIE_CHRONO_REUSE_AFTER`.
-    pub chrono_reuse_after: Option<u64>,
-    /// `NIXIE_CHRONO_ALWAYS`.
-    pub chrono_always: Option<bool>,
-    /// `NIXIE_SAT_CACHING`.
-    pub sat_caching: Option<u8>,
-    /// `NIXIE_WARMUP`.
-    pub walk_warmup: Option<bool>,
+knob_table! {
+    /// The experiment overrides of the SAT configuration that a process
+    /// sets through its environment (ADR 0028): read once by
+    /// [`Self::from_env`] and applied by [`Self::apply`]; the typed list,
+    /// one row per typed field's variable, and an unset variable leaves
+    /// the configuration's own value.
+    pub struct SatEnvOverrides {
+        /// `NIXIE_CHRONO_REUSE`: `1` on, anything else off.
+        pub chrono_reuse: Option<bool> = "NIXIE_CHRONO_REUSE", None, |v: Value<'_>| Some(v.map(|v| v == "1"));
+        /// `NIXIE_CHRONO_REUSE_AFTER`: an integer.
+        pub chrono_reuse_after: Option<u64> = "NIXIE_CHRONO_REUSE_AFTER", None, knobs::opt_parse;
+        /// `NIXIE_CHRONO_ALWAYS`: `1` on, anything else off.
+        pub chrono_always: Option<bool> = "NIXIE_CHRONO_ALWAYS", None, |v: Value<'_>| Some(v.map(|v| v == "1"));
+        /// `NIXIE_SAT_CACHING`: an integer.
+        pub sat_caching: Option<u8> = "NIXIE_SAT_CACHING", None, knobs::opt_parse;
+        /// `NIXIE_WARMUP`: `0` off, anything else on.
+        pub walk_warmup: Option<bool> = "NIXIE_WARMUP", None, |v: Value<'_>| Some(v.map(|v| v != "0"));
+    }
 }
 
 impl SatEnvOverrides {
-    /// The overrides the process environment sets.
-    #[must_use]
-    pub fn from_env() -> Self {
-        Self {
-            chrono_reuse: crate::env::get("NIXIE_CHRONO_REUSE").ok().map(|v| v == "1"),
-            chrono_reuse_after: crate::env::get("NIXIE_CHRONO_REUSE_AFTER")
-                .ok()
-                .and_then(|v| v.parse().ok()),
-            chrono_always: crate::env::get("NIXIE_CHRONO_ALWAYS")
-                .ok()
-                .map(|v| v == "1"),
-            sat_caching: crate::env::get("NIXIE_SAT_CACHING")
-                .ok()
-                .and_then(|v| v.parse().ok()),
-            walk_warmup: crate::env::get("NIXIE_WARMUP").ok().map(|v| v != "0"),
-        }
-    }
-
     /// Apply the overrides that are set to `config`.
     pub fn apply(&self, config: &mut SolverConfig) {
         if let Some(on) = self.chrono_reuse {
@@ -2137,6 +2109,7 @@ impl SolverConfig {
     #[must_use]
     pub fn with_env_overrides(mut self) -> Self {
         SatEnvOverrides::from_env().apply(&mut self);
+        self.knobs = SatKnobs::from_env();
         self
     }
 }

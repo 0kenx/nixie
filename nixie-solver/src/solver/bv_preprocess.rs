@@ -108,6 +108,8 @@ impl Mono {
 /// are rewritten once.
 #[derive(Debug, Default)]
 pub(super) struct BvPreprocessor {
+    /// The orchestrator's experiment switches (ADR 0028).
+    knobs: crate::knobs::SolverKnobs,
     memo: FxHashMap<TermId, TermId>,
     /// Memo of the distributed polynomial of a term (`None` = not computable
     /// within the bounds).  Populated lazily by `poly_of`.
@@ -136,8 +138,11 @@ pub(super) struct BvPreprocessor {
 }
 
 impl BvPreprocessor {
-    pub(super) fn new() -> Self {
-        Self::default()
+    pub(super) fn new(knobs: crate::knobs::SolverKnobs) -> Self {
+        Self {
+            knobs,
+            ..Self::default()
+        }
     }
 
     /// The Boolean reading of a width-1 bit-vector expression, or `None`
@@ -221,12 +226,18 @@ impl BvPreprocessor {
         // experiment behind `NIXIE_BV_SHIFT_WIRING` defaulted off for
         // exactly that), so the cascade keeps non-ladder goals
         // bit-identical to the old path.
-        self.wiring = crate::env::get("NIXIE_BV_WIRING_FORCE").is_ok()
+        self.wiring = self.knobs.bv_wiring_force
             || self.const_shift_count(root, manager) >= WIRING_MIN_CONST_SHIFTS;
         self.wiring_budget = WIRING_NODE_BUDGET;
         let out = self.rewrite_walk(root, manager);
-        if self.wiring && crate::env::get("NIXIE_PRE_TRACE").is_ok() {
-            tracing::debug!("[wire] assertion wired, budget_left={}", self.wiring_budget);
+        if self.wiring
+            && tracing::enabled!(target: "nixie_solver::bv::preprocess", tracing::Level::DEBUG)
+        {
+            tracing::debug!(
+                target: "nixie_solver::bv::preprocess",
+                "[wire] assertion wired, budget_left={}",
+                self.wiring_budget
+            );
         }
         out
     }
@@ -312,7 +323,7 @@ impl BvPreprocessor {
             // then hash-cons them together.
             TermKind::BvNot(a) => {
                 let a = kid(&a);
-                mk_not_norm(&a, manager)
+                mk_not_norm(&self.knobs, &a, manager)
             }
             TermKind::BvAnd(a, b) => {
                 let (ra, rb) = (kid(&a), kid(&b));
@@ -333,7 +344,7 @@ impl BvPreprocessor {
                 // where `bvand` costs one.  The cascade's convergence win
                 // lives entirely in the `~(a & b)` shapes, which
                 // `mk_not_norm`'s De Morgan descent normalizes.
-                flatten_bitwise(ra, rb, manager, BitwiseOp::And)
+                flatten_bitwise(&self.knobs, ra, rb, manager, BitwiseOp::And)
             }
             TermKind::BvOr(a, b) => {
                 let (ra, rb) = (kid(&a), kid(&b));
@@ -348,9 +359,11 @@ impl BvPreprocessor {
                         return distributed;
                     }
                 }
-                flatten_bitwise(ra, rb, manager, BitwiseOp::Or)
+                flatten_bitwise(&self.knobs, ra, rb, manager, BitwiseOp::Or)
             }
-            TermKind::BvXor(a, b) => flatten_bitwise(kid(&a), kid(&b), manager, BitwiseOp::Xor),
+            TermKind::BvXor(a, b) => {
+                flatten_bitwise(&self.knobs, kid(&a), kid(&b), manager, BitwiseOp::Xor)
+            }
 
             // ======== equality ========
             TermKind::Eq(a, b) => {
@@ -2136,28 +2149,16 @@ impl BitwiseOp {
 ///
 /// Iterative (worklist) flattening; the result is rebuilt sorted, so equal
 /// operands of and/or deduplicate canonically.
-/// Whether the simplify-cascade bitwise normal form is active
-/// (`NIXIE_BV_SIMCASCADE=1`; default off – see the `BvAnd` arm's comment
-/// for the measurement).
-fn simcascade_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use std::sync::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        // Default **on**: the 509-file matched-null A/B measured 286 vs 284
-        // solved with zero verdict flips, and the deterministic serial
-        // gains land on the `bvnot (bvand …)`-shape family (`maxxor016`
-        // 2.2× faster and under the cap, `maxandminor016` −24 %, `btfnt`
-        // −16 %) while `bitrev` is untouched – only the NOT-descent ships,
-        // not the AND-elimination that regressed `bitrev` 10×.
-        *FLAG.get_or_init(
-            || !matches!(crate::env::get("NIXIE_BV_SIMCASCADE"), Ok(v) if v == "0" || v.is_empty()),
-        )
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        true
-    }
+/// Whether the bit-vector preprocessor's simplification cascade runs
+/// (`NIXIE_BV_SIMCASCADE`, default on: the 509-file matched-null A/B
+/// measured 286 vs 284 solved with zero verdict flips, and the
+/// deterministic serial gains land on the `bvnot (bvand …)`-shape family
+/// (`maxxor016` 2.2× faster and under the cap, `maxandminor016` −24 %,
+/// `btfnt` −16 %) while `bitrev` is untouched – only the NOT-descent
+/// ships, not the AND-elimination that regressed `bitrev` 10×): the
+/// solver's own knob, carried by the preprocessor.
+fn simcascade_enabled(knobs: &crate::knobs::SolverKnobs) -> bool {
+    knobs.bv_simcascade
 }
 
 /// Normalizing bitwise complement: the cascade's NOT rules (Z3
@@ -2166,7 +2167,7 @@ fn simcascade_enabled() -> bool {
 /// constant, and – only under the cascade flag – `~(a & b) → ~a | ~b`
 /// (the De Morgan descent; with the flag off, `~(a & b)` keeps its input
 /// shape so the flag-off arm reproduces the historical term stream).
-fn mk_not_norm(t: &TermId, manager: &mut TermManager) -> TermId {
+fn mk_not_norm(knobs: &crate::knobs::SolverKnobs, t: &TermId, manager: &mut TermManager) -> TermId {
     let Some(data) = manager.get(*t).cloned() else {
         return manager.mk_bv_not(*t);
     };
@@ -2179,11 +2180,14 @@ fn mk_not_norm(t: &TermId, manager: &mut TermManager) -> TermId {
             let mask = (BigInt::one() << width as usize) - BigInt::one();
             manager.mk_bitvec(mask - value, width)
         }
-        TermKind::BvConcat(h, l) if simcascade_enabled() => {
-            let (nh, nl) = (mk_not_norm(&h, manager), mk_not_norm(&l, manager));
+        TermKind::BvConcat(h, l) if simcascade_enabled(knobs) => {
+            let (nh, nl) = (
+                mk_not_norm(knobs, &h, manager),
+                mk_not_norm(knobs, &l, manager),
+            );
             manager.mk_bv_concat(nh, nl)
         }
-        TermKind::Ite(c, then_t, else_t) if simcascade_enabled() => {
+        TermKind::Ite(c, then_t, else_t) if simcascade_enabled(knobs) => {
             let then_const = matches!(
                 manager.get(then_t).map(|d| &d.kind),
                 Some(TermKind::BitVecConst { .. })
@@ -2193,21 +2197,33 @@ fn mk_not_norm(t: &TermId, manager: &mut TermManager) -> TermId {
                 Some(TermKind::BitVecConst { .. })
             );
             if then_const || else_const {
-                let (nt, ne) = (mk_not_norm(&then_t, manager), mk_not_norm(&else_t, manager));
+                let (nt, ne) = (
+                    mk_not_norm(knobs, &then_t, manager),
+                    mk_not_norm(knobs, &else_t, manager),
+                );
                 manager.mk_ite(c, nt, ne)
             } else {
                 manager.mk_bv_not(*t)
             }
         }
-        TermKind::BvAnd(a, b) if simcascade_enabled() => {
-            let (na, nb) = (mk_not_norm(&a, manager), mk_not_norm(&b, manager));
-            flatten_bitwise(na, nb, manager, BitwiseOp::Or)
+        TermKind::BvAnd(a, b) if simcascade_enabled(knobs) => {
+            let (na, nb) = (
+                mk_not_norm(knobs, &a, manager),
+                mk_not_norm(knobs, &b, manager),
+            );
+            flatten_bitwise(knobs, na, nb, manager, BitwiseOp::Or)
         }
         _ => manager.mk_bv_not(*t),
     }
 }
 
-fn flatten_bitwise(a: TermId, b: TermId, manager: &mut TermManager, op: BitwiseOp) -> TermId {
+fn flatten_bitwise(
+    knobs: &crate::knobs::SolverKnobs,
+    a: TermId,
+    b: TermId,
+    manager: &mut TermManager,
+    op: BitwiseOp,
+) -> TermId {
     // Flatten to a factor list.
     let mut factors: Vec<TermId> = Vec::new();
     let mut work = vec![b, a];
@@ -2269,7 +2285,7 @@ fn flatten_bitwise(a: TermId, b: TermId, manager: &mut TermManager, op: BitwiseO
             // standalone-AND normal form is preserved.  This is what
             // folds the constant selectors in `calypto`'s replication
             // chains (`(and (not b) b)` selects nothing).
-            if simcascade_enabled() {
+            if simcascade_enabled(knobs) {
                 let mut atoms: Vec<(TermId, bool)> = Vec::with_capacity(signals.len());
                 for s in signals.iter() {
                     match manager.get(*s).map(|d| d.kind.clone()) {
@@ -2315,7 +2331,7 @@ fn flatten_bitwise(a: TermId, b: TermId, manager: &mut TermManager, op: BitwiseO
             // operands arrive NOT-wrapped, so this is where the two sides
             // of a rewritten identity cancel.  Sort-based scan; gated with
             // the cascade so the flag-off arm keeps the historical stream.
-            if simcascade_enabled() {
+            if simcascade_enabled(knobs) {
                 let mut atoms: Vec<(TermId, bool)> = Vec::with_capacity(signals.len());
                 for s in signals.iter() {
                     match manager.get(*s).map(|d| d.kind.clone()) {
@@ -2476,14 +2492,14 @@ impl Solver {
             .map(|&eq| (eq, eq))
             .chain(self.asserted.assertions.iter().map(|&a| (a, a)))
             .collect();
-        let tr = crate::env::get("NIXIE_PRE_TRACE").is_ok();
+        let tr = tracing::enabled!(target: "nixie_solver::bv::preprocess", tracing::Level::DEBUG);
         let t0 = nixie_time::Instant::now();
         if tr {
-            tracing::debug!("[pre] stage0 pairs={} t0", pairs.len());
+            tracing::debug!(target: "nixie_solver::bv::preprocess", "[pre] stage0 pairs={} t0", pairs.len());
         }
         normalize_assertions(&mut pairs, manager);
         if tr {
-            tracing::debug!("[pre] stage1 normalize {:?}", t0.elapsed());
+            tracing::debug!(target: "nixie_solver::bv::preprocess", "[pre] stage1 normalize {:?}", t0.elapsed());
         }
         let plain = solve_equations(
             &mut pairs,
@@ -2491,7 +2507,7 @@ impl Solver {
             manager,
         );
         if tr {
-            tracing::debug!(
+            tracing::debug!(target: "nixie_solver::bv::preprocess",
                 "[pre] stage2 solve_eqs {:?} plain={} budget_breaks={} meganode_skips={}",
                 t0.elapsed(),
                 plain.len(),
@@ -2508,11 +2524,11 @@ impl Solver {
         // *after* the ring list, in its forward (Kahn) order.  The dispatch
         // additionally retries unresolved definitions to a fixpoint.
         if tr {
-            tracing::debug!("[pre] stage3 ring-enter");
+            tracing::debug!(target: "nixie_solver::bv::preprocess", "[pre] stage3 ring-enter");
         }
         let mut ring = solve_ring_equations(&mut pairs, manager);
         if tr {
-            tracing::debug!(
+            tracing::debug!(target: "nixie_solver::bv::preprocess",
                 "[pre] stage4 ring-done {:?} elims={}",
                 t0.elapsed(),
                 ring.len()
@@ -2521,7 +2537,7 @@ impl Solver {
         let used_ring_elimination = !ring.is_empty();
         ring.reverse();
         let eliminations: Vec<(TermId, TermId)> = ring.into_iter().chain(plain).collect();
-        let mut preprocessor = BvPreprocessor::new();
+        let mut preprocessor = BvPreprocessor::new(self.config.knobs);
         let mut ri = 0usize;
         let rewritten = pairs
             .iter()
@@ -2529,7 +2545,7 @@ impl Solver {
                 if tr {
                     ri += 1;
                     if ri.is_multiple_of(500) {
-                        tracing::debug!(
+                        tracing::debug!(target: "nixie_solver::bv::preprocess",
                             "[pre] stage5 rewrite {}/{} {:?}",
                             ri,
                             pairs.len(),
@@ -2545,7 +2561,7 @@ impl Solver {
         // included) so the term stream can be diffed against z3's
         // `(apply (then simplify) :print true)` output rule-by-rule.
         #[cfg(feature = "std")]
-        if let Ok(path) = crate::env::get("NIXIE_BV_DUMP_PRE") {
+        if let Some(path) = crate::diagnostics::diag().bv_dump_pre {
             use std::fmt::Write as _;
             let printer = nixie_core::smtlib::Printer::new(manager);
             let mut out = String::from("; nixie post-cascade assertions\n");
@@ -2570,7 +2586,7 @@ impl Solver {
             for &a in &rewritten {
                 let _ = writeln!(out, "(assert {})", printer.print_term(a));
             }
-            let _ = std::fs::write(&path, out);
+            let _ = std::fs::write(path, out);
         }
         let origins = pairs.iter().map(|&(_, o)| o).collect();
         let outcome = PreprocessOutcome {
@@ -2602,8 +2618,9 @@ impl Solver {
         model: &mut crate::solver::types::Model,
         eliminations: &[(TermId, TermId)],
         manager: &mut TermManager,
+        knobs: crate::knobs::SolverKnobs,
     ) {
-        let mut rewriter = BvPreprocessor::new();
+        let mut rewriter = BvPreprocessor::new(knobs);
         // A definition resolves once every variable in its body is assigned
         // (model bit-values, defaults, or an already-reconstructed
         // definition); each resolving round assigns at least one more
@@ -2741,7 +2758,7 @@ fn solve_equations(
     // are stable across rounds, so every (body, var) walk happens once.
     let mut mentions_memo_map: FxHashMap<(TermId, TermId), bool> = FxHashMap::default();
     for round in 0..MAX_ROUNDS {
-        let tr = crate::env::get("NIXIE_PRE_TRACE").is_ok();
+        let tr = tracing::enabled!(target: "nixie_solver::bv::preprocess", tracing::Level::DEBUG);
         let rt0 = nixie_time::Instant::now();
         // ======== collect candidate definitions ========
         // Variables defined by the nullary define-fun equations (the head
@@ -2793,7 +2810,7 @@ fn solve_equations(
             return eliminations;
         }
         if tr {
-            tracing::debug!("[eqs] round {} collect {:?}", round, rt0.elapsed());
+            tracing::debug!(target: "nixie_solver::bv::preprocess", "[eqs] round {} collect {:?}", round, rt0.elapsed());
         }
 
         // ======== Kahn resolution (occurrence-list worklist, linear in edges) ========
@@ -2861,7 +2878,7 @@ fn solve_equations(
         // index order).
         let mut worklist: VecDeque<usize> = (0..pending.len()).filter(|&i| unmet[i] == 0).collect();
         if tr {
-            tracing::debug!("[eqs] round {} mentions {:?}", round, rt0.elapsed());
+            tracing::debug!(target: "nixie_solver::bv::preprocess", "[eqs] round {} mentions {:?}", round, rt0.elapsed());
         }
         // Eliminations in worklist (topological) order: a body's pending
         // dependencies are always resolved before it becomes ready, so
@@ -2870,7 +2887,7 @@ fn solve_equations(
         // instead – HashMap order – broke exactly that.)
         let mut round_elims: Vec<(TermId, TermId)> = Vec::new();
         if tr {
-            tracing::debug!("[eqs] round {} worklist-ready n={}", round, worklist.len());
+            tracing::debug!(target: "nixie_solver::bv::preprocess", "[eqs] round {} worklist-ready n={}", round, worklist.len());
         }
         while let Some(i) = worklist.pop_front() {
             let (x, t) = pending[i];
@@ -3112,7 +3129,8 @@ fn solve_ring_equations(
         pair_vars.push(vars);
     }
 
-    let mut trace_rounds = crate::env::get("NIXIE_PRE_TRACE").is_ok();
+    let mut trace_rounds =
+        tracing::enabled!(target: "nixie_solver::bv::preprocess", tracing::Level::DEBUG);
     let _ = &mut trace_rounds;
     let trace_t0 = nixie_time::Instant::now();
     let mut trace_n = 0usize;
@@ -3121,7 +3139,7 @@ fn solve_ring_equations(
             break;
         }
         if trace_rounds && eliminations.len().is_multiple_of(100) {
-            tracing::debug!(
+            tracing::debug!(target: "nixie_solver::bv::preprocess",
                 "[ring] elims={} pairs={} t={:?}",
                 eliminations.len(),
                 pairs.len(),
@@ -3246,7 +3264,7 @@ fn solve_ring_equations(
         eliminations.push((var, def));
     }
     if trace_rounds {
-        tracing::debug!(
+        tracing::debug!(target: "nixie_solver::bv::preprocess",
             "[ring] done rounds={} elims={} t={:?}",
             trace_n,
             eliminations.len(),

@@ -1,6 +1,6 @@
 # 0028 – A construction from a typed configuration reads no environment; the reads below it only shrink
 
-**Date:** 2026-11-29 · **Status:** accepted · **Amends:** [0007](0007-env-snapshot-tracing.md)
+**Date:** 2026-11-29 · **Status:** accepted · **Amends:** [0007](0007-env-snapshot-tracing.md) · **Amended by:** [0030](0030-theory-passes-live-with-their-theory.md), [0031](0031-knobs-are-table-rows-traces-are-targets.md)
 
 ## Context
 
@@ -36,7 +36,9 @@ none remains in the library crates.
 4. **The reads below the configuration only shrink.** `scripts/env_sites.py`
    (`just config-gate`) counts the `env::get` call sites below the typed
    configuration per crate and fails when a crate's count rises above its
-   recorded ceiling. A new knob is a field read in `from_env`.
+   recorded ceiling. A new knob is a field read in `from_env`. (Decision
+   0031 makes the field a row of a declared table, read by the table's one
+   `from_env`, and the ratchet counts what is outside a table.)
 
 ## Consequences
 

@@ -336,7 +336,8 @@ pub(crate) fn record(stats: &mut Option<Box<Collector>>, event: Option<Event>, m
 /// observation hooks through Context's private SAT solver. Certificate logic
 /// is covered by direct tests and the three nonempty-snapshot measurement cells.
 pub(crate) fn parity_collector() -> Option<Box<Collector>> {
-    (crate::env::get("NIXIE_REGION_PARITY").as_deref() == Ok("1"))
+    crate::diagnostics::diag()
+        .region_parity
         .then(|| Box::new(Collector::empty(NonZeroU64::MIN)))
 }
 

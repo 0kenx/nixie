@@ -24,7 +24,7 @@
 use nixie_sat::{ConfigPreset, DimacsParser, Solver, SolverResult};
 
 fn solve_with_env() -> SolverResult {
-    let mut solver = Solver::with_config(ConfigPreset::CaDiCaL.config());
+    let mut solver = Solver::with_config(ConfigPreset::CaDiCaL.config().with_env_overrides());
     let mut parser = DimacsParser::new();
     // The fixture is tracked xz-compressed (28.8 MB plain; no file over
     // 1 MB is in git – issue #70); the corpus loader decompresses it.

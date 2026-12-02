@@ -103,51 +103,12 @@ use crate::prelude::*;
 
 pub(super) use super::equiv::SubstOutcome;
 
-/// `NIXIE_LOG_ELIMDTL=1`: per-variable elimination decision trace, the
+/// `NIXIE_LOG_ELIMDTL`: the per-variable elimination decision trace, the
 /// differential-instrumentation counterpart of cadical's verbose=3 LOG
-/// lines (`trying to eliminate`, outcome, per-pair classes).  See
-/// `agent/memory/studies/2026-09-13-elim-bound-growth.md` (phase-1 yield gap).
-pub(super) fn elim_dtl_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| crate::env::get("NIXIE_LOG_ELIMDTL").is_ok())
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
-
-/// `NIXIE_ELIM_ONESIDED=1`: eliminate one-sided (pure) variables inside
-/// BVE, cadical parity – see the one-sided branch in `elim_try_variable`.
-pub fn elim_onesided_enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        use crate::prelude::OnceLock;
-        static FLAG: OnceLock<bool> = OnceLock::new();
-        *FLAG.get_or_init(|| crate::env::get("NIXIE_ELIM_ONESIDED").is_ok())
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        false
-    }
-}
-
-/// `NIXIE_ELIM_RESET_PHASES=<n>` (diagnostic, amplitude→trajectory study):
-/// after an elimination phase retires ≥ n variables, reset the carried
-/// phase tables (`phase`/`best`/`target`) – the ghost-attractor probe.
-/// `None` when unset.
-#[cfg(feature = "std")]
-fn elim_reset_phases_threshold() -> Option<u64> {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<Option<u64>> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_ELIM_RESET_PHASES")
-            .ok()
-            .and_then(|v| v.parse().ok())
-    })
+/// lines (`trying to eliminate`, outcome, per-pair classes); a
+/// `nixie_sat::elim` event.
+fn elim_dtl_enabled() -> bool {
+    tracing::enabled!(target: "nixie_sat::elim", tracing::Level::DEBUG)
 }
 
 /// cadical `elimocclim`: skip a variable whose heavier-side occurrence list
@@ -628,7 +589,10 @@ impl Solver {
     /// Whether the fold-collapse ratio clears the policy threshold
     /// (armed env, `fold_retired / fold_orig_at_entry >= pct%`).
     fn fold_bve_skip_armed(&self) -> bool {
-        let (armed, pct) = crate::fold_bve_skip_policy();
+        let (armed, pct) = (
+            self.config.knobs.fold_bve_skip,
+            self.config.knobs.fold_bve_skip_pct,
+        );
         if !armed || self.recon.fold_orig_at_entry == 0 {
             return false;
         }
@@ -655,9 +619,9 @@ impl Solver {
         // cadical: `lim.elim = conflicts + elimint * (phases + 1)`.
         let interval = self.config.elim_interval * (self.elim.elim_phases + 1);
         self.recon.lim_elim = self.stats.conflicts.saturating_add(interval);
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+        if tracing::enabled!(target: "nixie_sat::elim", tracing::Level::DEBUG) {
             tracing::debug!(
+                target: "nixie_sat::elim",
                 "[elim] phase 1 skipped: fold collapse {}/{} originals (NIXIE_FOLD_BVE_SKIP)",
                 self.recon.fold_retired,
                 self.recon.fold_orig_at_entry
@@ -768,8 +732,8 @@ impl Solver {
         // fresh-variable flags start marked).
         if self.elim.elim_phases == 0 {
             #[cfg(feature = "std")]
-            if crate::env::get("NIXIE_DUMP_ELIM_ENTRY").is_ok() {
-                self.dump_elim_state(&crate::env::get("NIXIE_DUMP_ELIM_ENTRY").unwrap_or_default());
+            if let Some(path) = crate::diagnostics::diag().dump_elim_entry {
+                self.dump_elim_state(path);
             }
             for idx in 0..self.num_vars {
                 self.mark_elim_one(Var::new(idx as u32));
@@ -781,12 +745,12 @@ impl Solver {
             // fresh-search decomposition (post-elimination formula vs the
             // search state carried across the elimination boundary).
             #[cfg(feature = "std")]
-            if let Ok(spec) = crate::env::get("NIXIE_DUMP_ELIM_PHASE")
+            if let Some(spec) = crate::diagnostics::diag().dump_elim_phase
                 && spec
                     .parse::<u32>()
                     .is_ok_and(|n| u64::from(n) == self.elim.elim_phases + 1)
             {
-                self.dump_elim_state(&format!("{spec}-{}", spec));
+                self.dump_elim_state(&format!("{spec}-{spec}"));
             }
         }
 
@@ -800,8 +764,7 @@ impl Solver {
         }
 
         self.elim.elim_phases += 1;
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+        if tracing::enabled!(target: "nixie_sat::elim", tracing::Level::DEBUG) {
             let live_orig = self
                 .clauses
                 .iter_ids()
@@ -812,6 +775,7 @@ impl Solver {
                 })
                 .count();
             tracing::debug!(
+                target: "nixie_sat::elim",
                 "[elim] phase {} start: conflicts={} vars={} orig={} live_orig={live_orig} marks={} bound={bound}",
                 self.elim.elim_phases,
                 self.stats.conflicts,
@@ -832,7 +796,7 @@ impl Solver {
         // variables as elimination candidates. The dirty-set scheduling
         // makes later rounds incremental (only touched literals are
         // scheduled), so the loop's cost tracks its yield.
-        if crate::elim_subfix_enabled() {
+        if self.config.knobs.elim_subfix {
             const SUBFIX_MAX_ROUNDS: usize = 8;
             let mut rounds = 1;
             while rounds < SUBFIX_MAX_ROUNDS && !self.trivially_unsat {
@@ -845,9 +809,9 @@ impl Solver {
                 rounds += 1;
             }
         }
-        #[cfg(feature = "std")]
-        if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+        if tracing::enabled!(target: "nixie_sat::elim", tracing::Level::DEBUG) {
             tracing::debug!(
+                target: "nixie_sat::elim",
                 "[elim]   pre-phase subsume_round: subsumed={} strengthened={}",
                 subsumed,
                 strengthened
@@ -869,8 +833,7 @@ impl Solver {
         let mut definition_ticks = 0;
 
         loop {
-            #[cfg(feature = "std")]
-            if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+            if tracing::enabled!(target: "nixie_sat::elim", tracing::Level::DEBUG) {
                 // Residue classification watermark: set ONCE (first round)
                 // so `residue_old` counts original-file clauses and
                 // `residue_fresh` every resolvent the eliminator ever added
@@ -883,9 +846,9 @@ impl Solver {
                 self.inproc.diag_sub_fresh = 0;
             }
             let (eliminated, complete, round_dirty, units) = self.elim_round(&mut definition_ticks);
-            #[cfg(feature = "std")]
-            if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+            if tracing::enabled!(target: "nixie_sat::elim", tracing::Level::DEBUG) {
                 tracing::debug!(
+                    target: "nixie_sat::elim",
                     "[elim]   round {}: eliminated={} complete={} dirty={} units={} resolutions={} added={} bw_retired={} otf_shrunk={} tried={tried} remain={remain}",
                     round,
                     eliminated,
@@ -952,9 +915,9 @@ impl Solver {
             // round 2 running forever – the bound-growth blocker.
             let marks_before = self.recon.elim_mark_count;
             let (s, st) = self.subsume_round();
-            #[cfg(feature = "std")]
-            if crate::env::get("NIXIE_LOG_ELIM").is_ok() {
+            if tracing::enabled!(target: "nixie_sat::elim", tracing::Level::DEBUG) {
                 tracing::debug!(
+                    target: "nixie_sat::elim",
                     "[elim]   inter-round subsume: subsumed={s} strengthened={st} new_marks={} residue_old={} residue_fresh={}",
                     self.recon.elim_mark_count.saturating_sub(marks_before),
                     self.inproc.diag_sub_old,
@@ -987,9 +950,8 @@ impl Solver {
         // by making the search re-derive polarities the way a fresh solve
         // would (activities, learned DB and restart state are untouched,
         // so any recovery isolates the phase tables as the poison).
-        #[cfg(feature = "std")]
         if eliminated_total >= 1
-            && let Some(threshold) = elim_reset_phases_threshold()
+            && let Some(threshold) = self.config.knobs.elim_reset_phases
             && eliminated_total >= threshold as usize
         {
             for phase in [
@@ -1317,6 +1279,7 @@ impl Solver {
             self.elim.diag_pair_unit = 0;
             self.elim.diag_pair_res = 0;
             tracing::debug!(
+                target: "nixie_sat::elim",
                 "[dtl] trying v={} raw_pos={raw_pos} raw_neg={raw_neg}",
                 v.index() + 1
             );
@@ -1347,22 +1310,22 @@ impl Solver {
             // so the mechanism ships default-off as the sixth amplitude
             // arm.  The 60 s cap's anti-correlation with elimination
             // amplitude is now confirmed five independent ways.
-            if self.elim.elim_bound >= 0 && elim_onesided_enabled() {
+            if self.elim.elim_bound >= 0 && self.config.knobs.elim_onesided {
                 self.elim_retire_pivot_clauses(ctx, pivot);
                 self.recon.elim_var_flag[v.index()] = true;
                 ctx.eliminated += 1;
                 ctx.dirty = true;
                 if dtl {
-                    tracing::debug!("[dtl]   v={} -> one_sided_elim", v.index() + 1);
+                    tracing::debug!(target: "nixie_sat::elim", "[dtl]   v={} -> one_sided_elim", v.index() + 1);
                 }
             } else if dtl {
-                tracing::debug!("[dtl]   v={} -> one_sided", v.index() + 1);
+                tracing::debug!(target: "nixie_sat::elim", "[dtl]   v={} -> one_sided", v.index() + 1);
             }
             return;
         }
         if raw_pos.max(raw_neg) > ELIM_OCC_LIMIT {
             if dtl {
-                tracing::debug!("[dtl]   v={} -> occ_limit", v.index() + 1);
+                tracing::debug!(target: "nixie_sat::elim", "[dtl]   v={} -> occ_limit", v.index() + 1);
             }
             return;
         }
@@ -1405,10 +1368,7 @@ impl Solver {
         // cadical 147 478 vars eliminated vs our 80 862). Armed via
         // `NIXIE_AND_GATES`, proof-free runs only (same policy as the
         // definition path).
-        if self
-            .control
-            .and_gates_override
-            .unwrap_or_else(crate::and_gates_enabled)
+        if self.config.knobs.and_gates
             && self.proof.is_none()
             && !self.lrat
             && let Some((gates0, gates1)) = self.elim_find_and_gate(ctx, pivot)
@@ -1435,7 +1395,7 @@ impl Solver {
             return;
         }
 
-        if crate::definitions_enabled() && self.proof.is_none() && !self.lrat {
+        if self.config.knobs.definitions && self.proof.is_none() && !self.lrat {
             match self.elim_find_definition(ctx, pivot) {
                 DefOutcome::Unit(u) => {
                     self.stats.definition_units = self.stats.definition_units.saturating_add(1);
@@ -1474,6 +1434,7 @@ impl Solver {
         let mut collected: Vec<(SmallVec<[Lit; 8]>, ClauseId, ClauseId)> = Vec::new();
         if self.elim_resolvents_bounded(ctx, pivot, pos, neg, &mut collected) {
             tracing::debug!(
+                target: "nixie_sat::elim",
                 "[dtl]   v={} -> elim pos={pos} neg={neg} skip={} unit={} res={}",
                 v.index() + 1,
                 self.elim.diag_pair_skip,
@@ -1488,6 +1449,7 @@ impl Solver {
             ctx.dirty = true;
         }
         tracing::debug!(
+            target: "nixie_sat::elim",
             "[dtl]   v={} -> not_bounded skip={} unit={} res={}",
             v.index() + 1,
             self.elim.diag_pair_skip,
@@ -1637,6 +1599,7 @@ impl Solver {
                         self.elim.diag_pair_res += 1;
                         if r.len() > ELIM_CLS_LIMIT || resolvents > bound {
                             tracing::debug!(
+                                target: "nixie_sat::elim",
                                 "[dtl]   v={} -> too_many_res (resolvents={resolvents} bound={bound} len={})",
                                 pivot.var().index() + 1,
                                 r.len()

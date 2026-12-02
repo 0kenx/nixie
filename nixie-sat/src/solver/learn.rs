@@ -44,12 +44,6 @@ pub(super) fn theory_reason_literals(
 /// that are actually drowning.
 pub(super) const THEORY_LAZY_SWITCH_AFTER: u64 = 1_000_000;
 
-/// Whether the per-inprocess-round cost/yield trace is on
-/// (env var `NIXIE_INPROC_TRACE`).
-///
-/// Same `OnceLock` pattern as [`super::decide::trace_decisions_enabled`]: one
-/// cached bool load when off, no search-path effect either way.
-#[cfg(feature = "std")]
 /// Fast-glue-EMA threshold arming the drought-gated max-gap floor: above
 /// this the learned-clause glue stream is "uniform huge" (the
 /// restart-drought class where the focused Glucose condition goes silent).
@@ -57,55 +51,7 @@ pub(super) const THEORY_LAZY_SWITCH_AFTER: u64 = 1_000_000;
 /// class the floor fixes; noL 21 / mdp 15 / rbsat 10 / 6s167 11 – the
 /// files the ungated floor costs verdicts.  100 sits in the empty band
 /// between 26 and 224 with ~4x margin on both sides.
-/// `NIXIE_FOCUSED_MARGIN_NULL=1`: arms the matched null for the margin arm.
-#[cfg(feature = "std")]
-fn focused_margin_null_enabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::get("NIXIE_FOCUSED_MARGIN_NULL").is_ok_and(|v| v == "1"))
-}
-
-#[cfg(not(feature = "std"))]
-fn focused_margin_null_enabled() -> bool {
-    false
-}
-
-/// `NIXIE_FOCUSED_FIRE_EVERY=k` (default 20): the null's pass-skip period.
-#[cfg(feature = "std")]
-fn focused_fire_every() -> u64 {
-    use crate::prelude::OnceLock;
-    static K: OnceLock<u64> = OnceLock::new();
-    *K.get_or_init(|| {
-        crate::env::get("NIXIE_FOCUSED_FIRE_EVERY")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .filter(|k| *k >= 1)
-            .unwrap_or(20)
-    })
-}
-
-#[cfg(not(feature = "std"))]
-fn focused_fire_every() -> u64 {
-    20
-}
-
-/// `NIXIE_FOCUSED_ADAPTIVE=1`: dec/conf-adaptive margin arm. The focused
-/// Glucose margin ramps 1.10 -> 1.40 as the decisions-per-conflict EMA
-/// crosses 3 -> 6 (round-6 attribution: the semantic winners Break 5.5 /
-/// summle 9.5 vs the pure-rate losers j3037 2.8 / x9 2.1 / frb65 2.2; the
-/// 1.25 rung was flat on Break, so the ramp is steep). Files whose EMA
-/// stays below 3 keep margin exactly 1.10 – bit-identical trajectories.
-#[cfg(feature = "std")]
-fn focused_adaptive_enabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::env::get("NIXIE_FOCUSED_ADAPTIVE").is_ok_and(|v| v == "1"))
-}
-
-#[cfg(not(feature = "std"))]
-fn focused_adaptive_enabled() -> bool {
-    false
-}
+pub(super) const DROUGHT_GLUE_GATE: f64 = 500.0;
 
 /// The adaptive ramp (linear 1.10 -> 1.40 over dec/conf EMA 3 -> 6).
 #[must_use]
@@ -117,26 +63,6 @@ pub(super) fn adaptive_margin(dec_conf_ema: f64) -> f64 {
     let t = ((dec_conf_ema - LO) / (HI - LO)).clamp(0.0, 1.0);
     M_LO + t * (M_HI - M_LO)
 }
-
-#[cfg(feature = "std")]
-fn focused_restart_margin() -> f64 {
-    use crate::prelude::OnceLock;
-    static MARGIN: OnceLock<f64> = OnceLock::new();
-    *MARGIN.get_or_init(|| {
-        crate::env::get("NIXIE_FOCUSED_MARGIN")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .filter(|m| *m >= 1.0)
-            .unwrap_or(1.10)
-    })
-}
-
-#[cfg(not(feature = "std"))]
-fn focused_restart_margin() -> f64 {
-    1.10
-}
-
-pub(super) const DROUGHT_GLUE_GATE: f64 = 500.0;
 
 /// Conflicts before the drought gate may arm.  Early-search glue transients
 /// (a warm-up spike of the fast EMA on files whose steady glue is normal –
@@ -152,95 +78,6 @@ pub(super) const DROUGHT_WARMUP: u64 = 1_000;
 /// multiplier; measured to exclude qwh's healthy-cadence huge-glue phases
 /// (2026-09-11 calibration round 4).
 pub(super) const DROUGHT_GAP_K: f64 = 8.0;
-
-pub(super) fn inproc_round_trace_enabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_INPROC_TRACE")
-            .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
-    })
-}
-
-/// Whether the effort-relative inprocessing-round schedule is on.
-/// **Default ON** since 2026-09-07 (user-directed landing of the
-/// `sched-vivon` arm: 0.83× conflicts geomean corpus-wide at 5 seeds,
-/// P(solve) statistically tied, 0 verdict mismatches – see
-/// `agent/memory/studies/2026-09-07-inproc-effort-schedule.md`).  cadical
-/// `SET_EFFORT_LIMIT` shape: each mid-search round's pass budgets are a
-/// fixed per-mille of the search work since the last round, and the round
-/// interval grows `interval × log10(rounds + 9)`.  `NIXIE_INPROC_SCHED=0`
-/// is the A/B opt-OUT (restores the legacy flat interval + absolute
-/// budgets); the null arm `NIXIE_INPROC_SCHED_NULL=1` still implies it.
-#[cfg(feature = "std")]
-pub(super) fn inproc_sched_enabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        if crate::env::get("NIXIE_INPROC_SCHED_NULL").is_ok_and(|v| !v.is_empty() && v != "0") {
-            return true;
-        }
-        !crate::env::get("NIXIE_INPROC_SCHED")
-            .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
-    })
-}
-
-/// The unset default without an operating system is the measured one (on):
-/// an unset lookup answers *unset* there too (spec/system/configuration.md
-/// §4.3).
-#[cfg(not(feature = "std"))]
-pub(super) fn inproc_sched_enabled() -> bool {
-    true
-}
-
-/// The matched-null arm of the effort schedule (env
-/// `NIXIE_INPROC_SCHED_NULL=1`; implies the schedule).  Budgets use the
-/// search-work window observed **two rounds earlier** instead of the current
-/// one: identical budget magnitudes and timing, the correlation between
-/// "work since the last round" and "this round's budget" severed (the
-/// lag-2 scramble; windows on the corpus vary 2–3× across adjacent rounds,
-/// so the null genuinely perturbs).  Rounds without two predecessors use
-/// their true window (nothing to lag from).
-#[cfg(feature = "std")]
-pub(super) fn inproc_sched_null() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        crate::env::get("NIXIE_INPROC_SCHED_NULL")
-            .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
-    })
-}
-
-#[cfg(not(feature = "std"))]
-pub(super) fn inproc_sched_null() -> bool {
-    false
-}
-
-/// `NIXIE_INPROC_VIVON=1`: disable the cadical `vivifythresh` skip in the
-/// effort schedule (study arm; see `inproc_round_budgets`).
-#[cfg(feature = "std")]
-/// Whether the cadical `vivifythresh` skip is DISABLED (τ=0: budgeted
-/// vivify runs, never threshold-skipped).  **Default ON** since
-/// 2026-09-07 – this is the `vivon` half of the landed `sched-vivon`
-/// default (budgeted vivify at 50 ‰ of the window; the skip starves
-/// mid-size instances entirely).  `NIXIE_INPROC_VIVSKIP=1` restores
-/// cadical's τ=20 skip for A/B.
-pub(super) fn vivify_thresh_disabled() -> bool {
-    use crate::prelude::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| {
-        !crate::env::get("NIXIE_INPROC_VIVSKIP")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-    })
-}
-
-/// The unset default without an operating system is the measured one (the
-/// skip disabled): an unset lookup answers *unset* there too
-/// (spec/system/configuration.md §4.3).
-#[cfg(not(feature = "std"))]
-pub(super) fn vivify_thresh_disabled() -> bool {
-    true
-}
 
 /// One round's effort-relative budgets (cadical per-mille efforts; see
 /// `Solver::inproc_budgets`).
@@ -294,7 +131,7 @@ impl Solver {
     /// Without the flag this is exactly `config.inprocessing_interval`
     /// (legacy flat schedule, bit-identical trajectories).
     pub(super) fn inproc_interval_now(&self) -> u64 {
-        if !inproc_sched_enabled() {
+        if !(self.config.knobs.inproc_sched || self.config.knobs.inproc_sched_null_implies) {
             return self.config.inprocessing_interval;
         }
         let growth = ((self.inproc.inproc_rounds_done + 9) as f64)
@@ -310,7 +147,7 @@ impl Solver {
     /// `vivifythresh` 20, `subsumeeffort` 1000 with min/max efforts 1e6/1e9,
     /// `transredeffort` 100.
     pub(super) fn inproc_round_budgets(&self, window: u64, null_window: u64) -> InprocBudgets {
-        let w = if inproc_sched_null() {
+        let w = if self.config.knobs.inproc_sched_null {
             null_window
         } else {
             window
@@ -321,12 +158,11 @@ impl Solver {
         // this granularity – deviation noted in the study).
         let live = (self.clauses.num_original() + self.clauses.num_learned()) as u64;
         let vivify_sized = w.saturating_mul(VIVIFY_EFFORT_PERMILLE) / 1000;
-        // `NIXIE_INPROC_VIVON=1` disables the cadical skip (τ=0): vivify
-        // still runs under its effort budget, just never skipped by the
-        // threshold – the arm for instances whose measured win tracks
-        // vivify's semantic effect rather than its volume.
+        // `NIXIE_INPROC_VIVSKIP=1` restores the cadical skip (τ=20); off
+        // (the landed `vivon` half of the schedule) vivify runs under its
+        // effort budget and is never threshold-skipped.
         let vivify_allowed = vivify_sized
-            > if vivify_thresh_disabled() {
+            > if !self.config.knobs.vivify_skip {
                 0
             } else {
                 VIVIFY_THRESH.saturating_mul(live)
@@ -503,9 +339,9 @@ impl Solver {
         // current-conflict information – so a measured win can be attributed
         // to the walk glue's semantics rather than to the noise level or the
         // trajectory reshuffling the change induces (agent/memory/guides/benchmarking.md).
-        let ema_glue = if crate::glue_null_enabled() {
+        let ema_glue = if self.config.knobs.glue_null {
             self.analysis.analysis_walk_glue_prev
-        } else if crate::glue_legacy_enabled() {
+        } else if self.config.knobs.glue_legacy {
             // A/B switch for the study: the pre-port EMA input (the stored
             // clause's LBD) – see agent/memory/studies.
             lbd
@@ -608,11 +444,7 @@ impl Solver {
             // Same eager-subsumption hook as the long-clause branch (the
             // driving clause may be binary; `retire_clause` purges its BIG
             // edges).
-            if self
-                .control
-                .eager_sub_override
-                .unwrap_or_else(crate::eager_sub_enabled)
-            {
+            if self.config.knobs.eager_sub {
                 self.eagerly_subsume_recently_learned(clause_id);
             }
         } else {
@@ -703,11 +535,7 @@ impl Solver {
             // constant ≤ 20-probe newest-first walk – cadical's exact
             // shape, measured at 51 672 retirements on Timetable_C (48 %
             // of its total subsumed).
-            if self
-                .control
-                .eager_sub_override
-                .unwrap_or_else(crate::eager_sub_enabled)
-            {
+            if self.config.knobs.eager_sub {
                 self.eagerly_subsume_recently_learned(clause_id);
             }
         }
@@ -1067,12 +895,13 @@ impl Solver {
     /// points and deletion counts, scrambled selection). First use sizes the
     /// used-stamp table (dense over clause ids; ids are dense, append-only).
     pub(super) fn cadical_reduce_enabled(&mut self) -> bool {
-        if crate::cadical_reduce_enabled()
-            || crate::cadical_reduce_null_enabled()
-            || crate::reduce_by_used_enabled()
-            || crate::reduce_adapt_enabled()
-            || crate::reduce_adapt_null_enabled()
-            || crate::kissat_reduce_enabled()
+        let k = &self.config.knobs;
+        if k.cadical_reduce
+            || k.cadical_reduce_null
+            || k.reduce_by_used
+            || k.reduce_adapt
+            || k.reduce_adapt_null
+            || k.kissat_reduce
         {
             // First use sizes the used-stamp table (dense over clause ids;
             // ids are dense and append-only).
@@ -1180,7 +1009,7 @@ impl Solver {
         // and a deletion fraction growing from reducelow (50 %) toward
         // reducehigh (90 %) as `high - (high-low)/log10(reductions+9)`
         // (kissat `reduce.c mark_less_useful_clauses_as_garbage`).
-        let kissat = crate::kissat_reduce_enabled();
+        let kissat = self.config.knobs.kissat_reduce;
         let (tier1_glue, tier2_glue) = if kissat {
             self.kissat_tier_limits()
         } else {
@@ -1195,7 +1024,7 @@ impl Solver {
             REDUCE_TARGET_PCT
         };
 
-        let null_arm = crate::cadical_reduce_null_enabled();
+        let null_arm = self.config.knobs.cadical_reduce_null;
         let mut candidates: Vec<(
             u32, /*glue*/
             u32, /*size*/
@@ -1247,15 +1076,15 @@ impl Solver {
             // deletion beating glue-ranked deletion 2x on stable-300,
             // suggesting the glue signal misleads; usage is the candidate
             // replacement signal. Off by default.
-            let by_used = crate::reduce_by_used_enabled();
+            let by_used = self.config.knobs.reduce_by_used;
             // Adaptive arm (`NIXIE_REDUCE_ADAPT` / `NIXIE_REDUCE_ADAPT_NULL`,
             // pre-registered in agent/memory/studies/2026-09-02-adaptive-retention.md):
             // rank by glue only when glue actually ranks usage among the
             // candidates – the best-glue quartile must have a higher mean
             // used-stamp than the worst-glue quartile. The null inverts the
             // choice (same signal, same firing, opposite correlation).
-            let adapt = crate::reduce_adapt_enabled();
-            let adapt_null = crate::reduce_adapt_null_enabled();
+            let adapt = self.config.knobs.reduce_adapt;
+            let adapt_null = self.config.knobs.reduce_adapt_null;
             let rank_by_used = if adapt || adapt_null {
                 let n = candidates.len();
                 let q = (n / 4).max(1);
@@ -1422,7 +1251,7 @@ impl Solver {
                     // tier-percentage policy) shields any clause used
                     // since the last reduction.
                     let protect_used =
-                        crate::reduce_used_shield_enabled() && self.clauses.usage_of(cid) > 0;
+                        self.config.knobs.reduce_used_shield && self.clauses.usage_of(cid) > 0;
                     if !protect_used {
                         match clause.tier {
                             ClauseTier::Core => core_candidates.push((cid, clause.activity)),
@@ -1445,28 +1274,10 @@ impl Solver {
         // against cadical's (76 %-deleted overall vs our 96 %) via the
         // `NIXIE_REDUCE_PCT_{CORE,MID,LOCAL}` knobs (percent 0..=100,
         // default = the historical values – unset knobs change nothing).
-        // Cached (this fires per reduce round): the three tier percentages,
-        // historical defaults 10 / 30 / 75 (see the standing-gap study for
-        // the retention experiments behind the knobs).
-        static PCT_CORE: crate::prelude::OnceLock<usize> = crate::prelude::OnceLock::new();
-        static PCT_MID: crate::prelude::OnceLock<usize> = crate::prelude::OnceLock::new();
-        static PCT_LOCAL: crate::prelude::OnceLock<usize> = crate::prelude::OnceLock::new();
-        let pct =
-            |flag: &'static crate::prelude::OnceLock<usize>, name: &str, default: usize| -> usize {
-                *flag.get_or_init(|| {
-                    crate::env::get(name)
-                        .ok()
-                        .and_then(|v| v.parse::<usize>().ok())
-                        .filter(|p| *p <= 100)
-                        .unwrap_or(default)
-                })
-            };
-        let _ = (&PCT_CORE, &PCT_MID, &PCT_LOCAL);
-        let num_core_delete =
-            core_candidates.len() * pct(&PCT_CORE, "NIXIE_REDUCE_PCT_CORE", 10) / 100;
-        let num_mid_delete = mid_candidates.len() * pct(&PCT_MID, "NIXIE_REDUCE_PCT_MID", 30) / 100;
-        let num_local_delete =
-            local_candidates.len() * pct(&PCT_LOCAL, "NIXIE_REDUCE_PCT_LOCAL", 75) / 100;
+        // The three tier percentages are the configuration's (`knobs`).
+        let num_core_delete = core_candidates.len() * self.config.knobs.reduce_pct_core / 100;
+        let num_mid_delete = mid_candidates.len() * self.config.knobs.reduce_pct_mid / 100;
+        let num_local_delete = local_candidates.len() * self.config.knobs.reduce_pct_local / 100;
 
         // Eagerly detach the two watchers of every deleted clause (cadical
         // `detach_clause` in `reduce`). `ClauseDatabase::remove` only flags
@@ -1538,7 +1349,7 @@ impl Solver {
         // non-deleted candidate (protection thus means "used since roughly
         // the last round"); approximate by halving, which preserves
         // ordering and reaches 0 in O(log rounds).
-        if crate::reduce_used_shield_enabled() {
+        if self.config.knobs.reduce_used_shield {
             for &cid in &self.reduction.learned_clause_ids {
                 self.clauses.decay_usage(cid);
             }
@@ -1583,7 +1394,7 @@ impl Solver {
     /// physical addresses move (verified by the 54-file identity gate).
     /// `NIXIE_NO_ARENA_COMPACT=1` disables it (A/B and emergency switch).
     pub(super) fn compact_clause_arena_if_due(&mut self) {
-        if !crate::arena_compact_enabled() {
+        if !self.config.knobs.arena_compact {
             return;
         }
         if self.clauses.compact_arena(&mut self.watches) {
@@ -1639,7 +1450,7 @@ impl Solver {
         // pass-8 wrong-`sat` root cause (embedded-SAT consumers park
         // non-permanent literals at level 0 - see the permanence guard
         // below) is fixed and the full battery is green.
-        if !crate::root_sweep_enabled() {
+        if !self.config.knobs.root_sweep {
             return;
         }
         // Destructive-simplification gate, mirroring
@@ -1795,7 +1606,7 @@ impl Solver {
                 let satisfied = satisfied && justifier_entailed;
                 if satisfied {
                     to_retire.push(cid);
-                } else if !false_pos.is_empty() && crate::root_sweep_strip_enabled() {
+                } else if !false_pos.is_empty() && self.config.knobs.root_sweep_strip {
                     // Stripping lives behind its OWN knob
                     // (NIXIE_ROOT_SWEEP_STRIP=1, default off): it answered a
                     // WRONG `unsat` on `circuit_48in64out_700g/800g` and
@@ -1826,7 +1637,7 @@ impl Solver {
     /// Handle clause deletion check and restart check
     pub(super) fn handle_clause_deletion_and_restart(&mut self) {
         self.reduction.conflicts_since_deletion += 1;
-        if focused_adaptive_enabled() {
+        if self.config.knobs.focused_adaptive {
             // Decisions-per-conflict EMA (window 64). Maintained only while
             // the adaptive arm is armed; the default path pays nothing.
             let dec = self.stats.decisions;
@@ -1880,8 +1691,11 @@ impl Solver {
         // one lives above it.
         let stall_k = (!self.restarts.stable)
             .then(|| {
-                crate::restart_stall_multiplier()
-                    .or_else(|| crate::restart_stall_null_enabled().then_some(8.0))
+                self.config
+                    .knobs
+                    .restart_stall
+                    .map(|k| k.0)
+                    .or_else(|| self.config.knobs.restart_stall_null.then_some(8.0))
             })
             .flatten();
         let gap = self
@@ -1895,7 +1709,10 @@ impl Solver {
         // Config field (portfolio arm) wins; the process-global env is the
         // fallback. Both unset (the default) leaves the trigger inert –
         // bit-identical to the pre-field behaviour.
-        let maxgap = self.config.restart_maxgap.or_else(crate::restart_maxgap);
+        let maxgap = self
+            .config
+            .restart_maxgap
+            .or(self.config.knobs.restart_maxgap);
         // Drought-gated floor (2026-09-11 conflicts program): the flat floor
         // is armed only while the fast glue EMA shows the uniform-huge-glue
         // signature – measured class avg LBD 762 (worker_550) / 224 (qwh),
@@ -1905,7 +1722,7 @@ impl Solver {
         let drought = self
             .config
             .restart_drought_maxgap
-            .or_else(crate::restart_drought_maxgap);
+            .or(self.config.knobs.restart_drought_maxgap);
         // Round 2 (2026-09-11 drought-gate calibration round 4): the glue
         // gate alone cannot separate worker (needs the floor) from qwh
         // (bimodal glue crosses every threshold where the floor hurts it);
@@ -1925,7 +1742,7 @@ impl Solver {
             || stall_k.is_some_and(|k| {
                 // Null arm: threshold from the scrambled-history EMA (same gap
                 // magnitudes, no stall information); treatment: the real one.
-                let ema = if crate::restart_stall_null_enabled() {
+                let ema = if self.config.knobs.restart_stall_null {
                     self.restarts.restart_gap_ema_null
                 } else {
                     self.restarts.restart_gap_ema
@@ -1939,7 +1756,7 @@ impl Solver {
             // per-phase coin) selects the restart rule; the focused rule is
             // the Glucose condition gated by the growing min-gap instead of
             // the default path's every-2-conflicts check window.
-            let tiered = crate::tiered_enabled() || crate::tiered_null_enabled();
+            let tiered = self.config.knobs.tiered || self.config.knobs.tiered_null;
             let policy_stable = if tiered {
                 self.policy_stable()
             } else {
@@ -1953,7 +1770,7 @@ impl Solver {
                 } else {
                     let slow = self.restarts.glue_current.slow.value();
                     let fast = self.restarts.glue_current.fast.value();
-                    let margin = focused_restart_margin();
+                    let margin = self.config.knobs.focused_margin.0;
                     slow > 0.0 && fast >= margin * slow
                 }
             } else {
@@ -1977,13 +1794,13 @@ impl Solver {
                             let fast = self.restarts.glue_current.fast.value();
                             // 10% margin (cadical restartmarginfocused); guard
                             // against the all-zero initial state.
-                            let margin = if focused_adaptive_enabled() {
+                            let margin = if self.config.knobs.focused_adaptive {
                                 adaptive_margin(self.restarts.dec_conf_ema)
                             } else {
-                                focused_restart_margin()
+                                self.config.knobs.focused_margin.0
                             };
                             let glucose = slow > 0.0 && fast >= margin * slow;
-                            if glucose && focused_margin_null_enabled() {
+                            if glucose && self.config.knobs.focused_margin_null {
                                 // Matched null v2: every-k-th pass of the
                                 // UNTOUCHED 1.10-margin condition
                                 // (`NIXIE_FOCUSED_FIRE_EVERY=k`, default 20 -
@@ -1999,7 +1816,7 @@ impl Solver {
                                     self.restarts.glue_null_pos.wrapping_add(1);
                                 self.restarts
                                     .glue_null_pos
-                                    .is_multiple_of(focused_fire_every() as usize)
+                                    .is_multiple_of(self.config.knobs.focused_fire_every as usize)
                             } else {
                                 glucose
                             }
@@ -2020,7 +1837,8 @@ impl Solver {
             self.restart();
             // Tiered arm: re-arm the focused min-gap after the fire (kissat
             // `restart()` tail) - only when the firing policy was focused.
-            if (crate::tiered_enabled() || crate::tiered_null_enabled()) && !self.policy_stable() {
+            if (self.config.knobs.tiered || self.config.knobs.tiered_null) && !self.policy_stable()
+            {
                 self.tiered_update_focused_restart_limit();
             }
             // `restart()` lands at decision level 0 only when reuse-trail is
@@ -2064,20 +1882,21 @@ impl Solver {
             // `OnceLock` bool load per round, no search-path change (the flag
             // does not feed any decision), so conflict trajectories stay
             // bit-identical with the flag off *and* with it on.
-            let trace_pre = inproc_round_trace_enabled().then(|| {
-                (
-                    self.stats.conflicts,
-                    self.stats.propagations,
-                    self.clauses.num_original(),
-                    self.clauses.num_learned(),
-                    self.stats.subsumed_removed
-                        + self.stats.self_subsumed
-                        + self.stats.shrunken
-                        + self.stats.bve_eliminated
-                        + self.stats.substitutions
-                        + self.stats.deleted_clauses,
-                )
-            });
+            let trace_pre = tracing::enabled!(target: "nixie_sat::inproc", tracing::Level::DEBUG)
+                .then(|| {
+                    (
+                        self.stats.conflicts,
+                        self.stats.propagations,
+                        self.clauses.num_original(),
+                        self.clauses.num_learned(),
+                        self.stats.subsumed_removed
+                            + self.stats.self_subsumed
+                            + self.stats.shrunken
+                            + self.stats.bve_eliminated
+                            + self.stats.substitutions
+                            + self.stats.deleted_clauses,
+                    )
+                });
             // The scheduled pass backtracks to the root itself (exactly like
             // `try_scheduled_elimination` and cadical's inprocessing entries,
             // which run at `level 0` by construction).  Without this the
@@ -2101,11 +1920,12 @@ impl Solver {
             } else {
                 true_window
             };
-            self.inproc.inproc_budgets = if inproc_sched_enabled() {
-                self.inproc_round_budgets(true_window, null_window)
-            } else {
-                InprocBudgets::legacy()
-            };
+            self.inproc.inproc_budgets =
+                if self.config.knobs.inproc_sched || self.config.knobs.inproc_sched_null_implies {
+                    self.inproc_round_budgets(true_window, null_window)
+                } else {
+                    InprocBudgets::legacy()
+                };
             let budgets_used = self.inproc.inproc_budgets;
             let round_entry_props = self.stats.propagations;
             self.inprocess();
@@ -2939,7 +2759,7 @@ impl Solver {
     /// `d_id` entails `cand` outright (level-0-false literals are droppable
     /// from `d_id` under the units), so `cand` can be deleted.
     fn vivify_otf_subsumed(&self, cand: &[Lit], cid: ClauseId, d_id: ClauseId) -> bool {
-        if crate::vivify_otf_disabled() {
+        if self.config.knobs.vivify_otf_disabled {
             return false;
         }
         // cadical `assert (c != subsuming)`: the subsumer must differ from
@@ -3430,8 +3250,8 @@ impl Solver {
         // Pass-attribution telemetry (2026-09-04 gating follow-up): snapshot
         // the per-pass cumulative counters around each pass so the round trace
         // can attribute cost/yield to the component that produced it.  Purely
-        // diagnostic; see `inproc_round_trace_enabled`.
-        let t = inproc_round_trace_enabled();
+        // diagnostic: armed when the `nixie_sat::inproc` target is enabled.
+        let t = tracing::enabled!(target: "nixie_sat::inproc", tracing::Level::DEBUG);
         let els0 = t.then_some(self.stats.substitutions);
         let units0 = t.then_some(self.stats.unit_clauses);
         let shr0 = t.then_some(self.stats.shrunken);
@@ -3452,7 +3272,7 @@ impl Solver {
         // below: theory lemmas can force the opposite polarity of a
         // Boolean-pure variable, and folding it mid-search desyncs the
         // theory's atom view.
-        let els_force = super::els_force_enabled();
+        let els_force = self.config.knobs.els_force;
         if (self.config.enable_equiv_substitution || els_force)
             && self.destructive_preprocessing_safe()
         {
@@ -3474,8 +3294,7 @@ impl Solver {
         // slot so the static pass folds what it can see first and the
         // sweep only spends kitten solves on the residual; before
         // BVA/factor so introduced structure sees the folded formula.
-        // Inert unless `NIXIE_SWEEP=1`.
-        if crate::kitten_sweep_enabled()
+        if self.config.knobs.kitten_sweep
             && self.sweep_round(self.inproc.inproc_budgets.window) == sweep::SweepOutcome::Unsat
         {
             self.trivially_unsat = true;
@@ -3521,7 +3340,7 @@ impl Solver {
         // positive in kissat on the worker class.  Budgeted by the round's
         // effort window (kissat `factoreffort=50‰`, floored at
         // `mineffort`); delayed per `factordelay` inside the pass.
-        if self.factor_enabled() && super::factor::factor_mid_rounds_enabled() {
+        if self.factor_enabled() && self.config.knobs.factor_mid {
             introduced_now += self.factor_pass(
                 self.inproc.inproc_rounds_done + 1,
                 self.inproc.inproc_budgets.window,
