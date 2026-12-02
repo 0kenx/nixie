@@ -583,9 +583,10 @@ pub(super) fn ssr_binaries_enabled() -> bool {
                 .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
         })
     }
+    // The unset default (on) without an operating system, as under it.
     #[cfg(not(feature = "std"))]
     {
-        false
+        true
     }
 }
 
@@ -680,8 +681,9 @@ pub(super) fn els_presearch_arm_enabled() -> bool {
                 .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
         })
     }
+    // The unset default (on) without an operating system, as under it.
     #[cfg(not(feature = "std"))]
     {
-        false
+        true
     }
 }

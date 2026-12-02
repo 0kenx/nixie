@@ -185,9 +185,12 @@ pub(super) fn inproc_sched_enabled() -> bool {
     })
 }
 
+/// The unset default without an operating system is the measured one (on):
+/// an unset lookup answers *unset* there too (spec/system/configuration.md
+/// §4.3).
 #[cfg(not(feature = "std"))]
 pub(super) fn inproc_sched_enabled() -> bool {
-    false
+    true
 }
 
 /// The matched-null arm of the effort schedule (env
@@ -231,9 +234,12 @@ pub(super) fn vivify_thresh_disabled() -> bool {
     })
 }
 
+/// The unset default without an operating system is the measured one (the
+/// skip disabled): an unset lookup answers *unset* there too
+/// (spec/system/configuration.md §4.3).
 #[cfg(not(feature = "std"))]
 pub(super) fn vivify_thresh_disabled() -> bool {
-    false
+    true
 }
 
 /// One round's effort-relative budgets (cadical per-mille efforts; see

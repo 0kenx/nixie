@@ -43,12 +43,14 @@ pub(super) fn enabled() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| !matches!(crate::env::get("NIXIE_ASSERT_FOLD"), Ok(v) if v == "0"))
     }
+    // The unset default (on) without an operating system: an unset lookup
+    // answers *unset* there too, and takes the branch the default selects
+    // (spec/system/configuration.md §4.3).
     #[cfg(not(feature = "std"))]
     {
         false
     }
 }
-
 /// Fold one let-expanded assertion: bottom-up simplify, then the
 /// context walk.  Pure function of the term (no solver state).
 ///

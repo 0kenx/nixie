@@ -78,7 +78,7 @@ The CDCL(T) solver and the libraries it is made of. A bare `cargo build` builds 
 | `nixie-opt` | MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer` | `nixie-sat`, `nixie-time` | yes |
 | `nixie-spacer` | Property Directed Reachability (PDR/IC3) engine for Nixie - Horn clause solving | `nixie-core`, `nixie-solver`, `nixie-time` | – |
 | `nixie-ml` | Learned heuristics | `nixie-core`, `nixie-sat`, `nixie-time` | – |
-| `nixie-nostd-smoke` | The `no_std` configuration's smoke binary: runs the solver compiled without `std` (`just verify`) | `nixie-core`, `nixie-solver` | – |
+| `nixie-nostd-smoke` | The `no_std` configuration's smoke binary: runs the solver compiled without `std` (`just verify`) | `nixie-core`, `nixie-sat`, `nixie-solver` | – |
 | `nixie-cli` | CLI for Nixie SMT Solver (SMT-LIB2 compliant) | `nixie-core`, `nixie-ml` (optional), `nixie-opt`, `nixie-proof`, `nixie-sat`, `nixie-smtcomp` (optional), `nixie-solver` | yes |
 
 ### The TLA+ front end
@@ -132,7 +132,7 @@ A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only,
 - `nixie` → `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-opt` (optional), `nixie-proof` (optional), `nixie-sat`, `nixie-solver`, `nixie-spacer` (optional), `nixie-theories`
 - `nixie-cli` → `nixie-core`, `nixie-ml` (optional), `nixie-opt`, `nixie-proof`, `nixie-sat`, `nixie-smtcomp` (optional), `nixie-solver`
 - `nixie-wasm` → `nixie-core`, `nixie-solver`
-- `nixie-nostd-smoke` → `nixie-core`, `nixie-solver`
+- `nixie-nostd-smoke` → `nixie-core`, `nixie-sat`, `nixie-solver`
 - `nixie-tla` → `nixie-tla-syntax`
 - `nixie-tla-check` → `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time`, `nixie-tla`, `nixie-tla-syntax`
 - `bench-regression` → `nixie-core`, `nixie-opt`, `nixie-sat`, `nixie-smtcomp`, `nixie-solver`

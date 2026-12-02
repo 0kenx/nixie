@@ -19,6 +19,9 @@ publish = false
 # examples cannot do this: its dev-dependencies unify `std` back in.)
 nixie-core = { workspace = true, default-features = false }
 nixie-solver = { workspace = true, default-features = false }
+# The SAT core's unset knob defaults are asserted here too (ADR 0028): the
+# orchestrator does not re-export the crate.
+nixie-sat = { workspace = true, default-features = false }
 
 [lints]
 workspace = true

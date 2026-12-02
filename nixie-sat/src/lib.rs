@@ -997,9 +997,12 @@ fn gate_subsume_enabled_from_env() -> bool {
                 .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
         })
     }
+    // The same unset default without an operating system: an unset lookup
+    // answers *unset* there too, and takes the branch the default selects
+    // (spec/system/configuration.md §4.3).
     #[cfg(not(feature = "std"))]
     {
-        false
+        true
     }
 }
 

@@ -77,9 +77,12 @@ pub(super) fn subsume2_mode() -> SubsumeScheduleMode {
     })
 }
 
+/// The unset default without an operating system is the measured one (the
+/// random-slice schedule): an unset lookup answers *unset* there too
+/// (spec/system/configuration.md §4.3).
 #[cfg(not(feature = "std"))]
 pub(super) fn subsume2_mode() -> SubsumeScheduleMode {
-    SubsumeScheduleMode::Full
+    SubsumeScheduleMode::RandomSlice
 }
 
 /// Matched null for the dirty schedule (env `NIXIE_SUBSUME2_NULL=1`,

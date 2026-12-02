@@ -1855,6 +1855,7 @@ name = "nixie-nostd-smoke"
 version = "0.3.2"
 dependencies = [
  "nixie-core",
+ "nixie-sat",
  "nixie-solver",
 ]
 

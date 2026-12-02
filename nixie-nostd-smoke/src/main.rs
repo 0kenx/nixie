@@ -49,5 +49,15 @@ fn main() {
     assert_eq!(solver.check(&mut tm), SolverResult::Unsat);
     solver.pop();
 
+    // A knob's unset default is the same without an operating system as
+    // under it (spec/system/configuration.md §4.3): the lookup answers
+    // *unset* here, and an unset knob takes the branch the configuration's
+    // default selects. The gate subsumption pass is on by default; its
+    // `no_std` build once answered off.
+    assert!(
+        nixie_sat::gate_subsume_enabled(),
+        "gate subsumption defaults on under std and must under no_std"
+    );
+
     println!("no_std solver: LIA push/pop and EUF congruence answer as under std");
 }
