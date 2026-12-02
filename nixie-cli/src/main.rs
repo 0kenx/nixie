@@ -927,14 +927,29 @@ async fn cli_main() {
             .build_global();
     }
 
-    // Set up logging
-    if verbosity >= Verbosity::Debug {
+    // Set up logging. `--verbosity debug` (or `trace`) enables every
+    // diagnostic target at that level; `RUST_LOG` names targets and levels
+    // (`RUST_LOG=nixie_sat::sweep=debug`) for the one trace a run is after
+    // (`spec/system/configuration.md` §6): the library's diagnostics are
+    // `tracing` targets, and a target the subscriber leaves off evaluates
+    // nothing.
+    let rust_log = std::env::var("RUST_LOG").ok().filter(|s| !s.is_empty());
+    if rust_log.is_some() || verbosity >= Verbosity::Debug {
         let level = match verbosity {
             Verbosity::Trace => Level::TRACE,
             Verbosity::Debug => Level::DEBUG,
             _ => Level::INFO,
         };
-        let subscriber = FmtSubscriber::builder().with_max_level(level).finish();
+        let subscriber: Box<dyn tracing::Subscriber + Send + Sync> =
+            if let Some(directives) = rust_log {
+                Box::new(
+                    FmtSubscriber::builder()
+                        .with_env_filter(tracing_subscriber::EnvFilter::new(directives))
+                        .finish(),
+                )
+            } else {
+                Box::new(FmtSubscriber::builder().with_max_level(level).finish())
+            };
         if let Err(e) = tracing::subscriber::set_global_default(subscriber) {
             eprintln_colored(&args, &format!("Failed to set tracing subscriber: {}", e));
             std::process::exit(1);

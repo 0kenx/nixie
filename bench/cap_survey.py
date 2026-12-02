@@ -12,7 +12,8 @@ This survey measures the two things a re-tuning decision needs:
    default caps vs raised caps (`NIXIE_CAPS=…`), with runtimes – the
    completeness each band buys and what it costs.
 2. **What the corpora hit.** Any `.smt2` files passed as arguments are run
-   under `NIXIE_DEBUG_CAPS=1` and the `[cap]` lines tallied.
+   with the `nixie_solver::caps` tracing target enabled (`RUST_LOG`) and
+   the `[cap]` events tallied.
 
 Usage: python3 bench/cap_survey.py [nixie] [--corpus FILE.smt2 ...]
 """
@@ -30,7 +31,11 @@ CAPS_RAISED = {
 
 def run(script, caps=None, timeout=20):
     env = dict(os.environ)
-    env["NIXIE_DEBUG_CAPS"] = "1"  # tally fires regardless of the A/B side
+    # Every cap firing is a `debug` event at the `nixie_solver::caps`
+    # target (spec/system/configuration.md §6); tally regardless of the
+    # A/B side.
+    env["RUST_LOG"] = "nixie_solver::caps=debug"
+    env.pop("NIXIE_DEBUG_CAPS", None)
     if caps:
         env["NIXIE_CAPS"] = ",".join(f"{k}={v}" for k, v in caps.items())
     else:
@@ -45,8 +50,7 @@ def run(script, caps=None, timeout=20):
         dt = time.monotonic() - t0
         verdict = next((l.strip() for l in out.stdout.splitlines()
                         if l.strip() in ("sat", "unsat", "unknown")), "none")
-        hits = [l for l in (out.stdout + out.stderr).splitlines()
-                if l.startswith("[cap]")]
+        hits = [l for l in (out.stdout + out.stderr).splitlines() if "[cap]" in l]
         return verdict, dt, hits
     except subprocess.TimeoutExpired:
         return "timeout", timeout, []

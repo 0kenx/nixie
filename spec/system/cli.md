@@ -105,7 +105,10 @@ Rules for every mode:
 2. A mode that reports a model, a core, a count or an interpolant reports
    one that was checked ([`overview.md`](overview.md) §3).
 3. `--verbose`/`-v`, `--quiet`/`-q`, `--no-color`, `--time`, `--stats`,
-   `--memory`, `--progress` change diagnostics only.
+   `--memory`, `--progress` change diagnostics only. `--verbosity debug`
+   (or `trace`) enables every diagnostic target at that level;
+   `RUST_LOG=<target>=debug` names the targets of the one trace a run is
+   after ([`configuration.md`](configuration.md) §6).
 
 ## 5. The REST server (`--server`)
 
