@@ -175,6 +175,60 @@ benchmark from paying for a certificate that would decline) turns the
   folded into `c9975add`: +0.11 % after).  Solver test suite 2 610 green,
   the three known load timeouts aside.
 
+## The universal certified by its rows (`a2f79b2a`), and the fold walk (`b1cf4ac0`)
+
+The raised-cap experiment left two `sat` verdicts on the table at 1 280 and
+2 560 points.  The direct route: a variable the body reads only through
+numeral-keyed tables and numeral equalities has an *exact* domain – every
+integer key of a table reading it (every key over `Real`), every numeral it
+is equated with outside a table, and one value above them all.  Each point
+selects a row or the `else` of every table reading the variable and fixes
+every equality, and the body depends on the variable through nothing else,
+so its truth at these points is its truth everywhere.  `domain_of` returns
+that domain marked exhaustive, and `quantifier_decision`'s enumeration
+certifies the universal with no validity query and no goal-size cap (the
+cap lives in the solver-backed certificate the query-free one precedes).
+The simplified body of a table under a comparison turned out to have its
+first row peeled into a disjunct `(= x k)` – an equality outside the chain
+– so the equality keys are part of the domain; a variable read in any
+other way keeps the literal sampling.  Pinned: a negative default and a
+negative effective row refute, a shadowed negative row never selects, an
+`Int` variable's non-integer key selects nothing, a body reading `x`
+outside its tables is not decided by the rows, an existential over a table
+is decided exhaustively, the peeled row is read as a row.
+
+Profiling the n = 2 560 cell afterwards found a third quadratic loop, in
+the same path: `fold_closed_subterms` walked every node's whole subtree
+twice – an unmemoized `has_quantifier` (a duplicate of the manager's
+`contains_quantifier`, with a fresh set per walk) and a free-variables
+walk – 63 % of the run's cycles.  Now one post-order pass: the manager's
+memo for quantifier-freedom, the children's open-variable flags except
+under a binder, where the node's own free variables are collected once.
+
+| n | `9066b186` | `a2f79b2a` | `b1cf4ac0` | verdict |
+|---:|---:|---:|---:|---|
+| 40 | 37.5 M | 37.5 M | 37.5 M | sat |
+| 80 | 106 M | 76 M | 69 M | sat |
+| 160 | 235 M | 172 M | 145 M | sat |
+| 320 | 565 M | 433 M | 329 M | sat |
+| 640 | 1.40 G | 1.11 G | 0.70 G | sat |
+| 1 280 | 6.88 G | 3.37 G | 1.77 G | unknown → **sat** |
+| 2 560 | 24.4 G | 11.3 G | 4.87 G | unknown → **sat** |
+
+Growth per doubling at the end: 2.1× / 2.2× / 2.5× / 2.75× – the simplex's
+per-assertion scan (#126) is now 42 % of the 2 560 cell (`find_violating`
+28.6 % + its comparisons 13.5 %); nothing else is above 3 %.
+
+Gates on the two commits against `9066b186`: probe cells 25 of 25
+counter-identical (1.0002); the 75-cell sweep verdict-identical, the 71
+cells without the shape bit-identical, `82-q-*` 0.52–0.97; the 276-cell
+sample no mismatch, every family 1.0000 but `QF_NIA` (`1429`, the
+run-to-run cell, 0.70 G → 0.32 G this time) and the `f6` load timeout that
+decides identically alone; the regression set (`q80*`, `q40m`, `nbe`,
+`mr`, `sum6`, `rodin`, `vq*`, `t1`, `s2`, `t5`, `t6`) verdict-unchanged;
+solver test suite 2 615 green, the three known load timeouts aside; `just
+verify` green.
+
 ## Artifacts
 
 * None kept: the binaries, the sample and the profiles were under
