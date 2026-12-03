@@ -751,39 +751,15 @@ impl<'a> MbpEngine<'a> {
         })
     }
 
-    /// Datatype projector
+    /// Datatype projector: the pass-through of the array projector, which
+    /// keeps the literals free of the projected variables.
     fn project_datatype(
         &mut self,
         literals: &[TermId],
         vars: &FxHashSet<Spur>,
-        _model: &Model,
+        model: &Model,
     ) -> Result<MbpResult> {
-        // Datatype projection:
-        // For ∃x:DT. φ(x), case split on constructors
-        // ∃x:DT. φ(x) ≡ ∨_c ∃args_c. φ(c(args_c))
-
-        let mut result = Vec::new();
-        let eliminated = Vec::new();
-        let remaining: Vec<Spur> = vars.iter().copied().collect();
-
-        // Simplified: just pass through non-variable literals
-        for &lit in literals {
-            if !self.mentions_any_var(lit, vars) {
-                result.push(lit);
-            }
-        }
-
-        let formula = if result.is_empty() {
-            self.manager.mk_true()
-        } else {
-            self.manager.mk_and(result.iter().copied())
-        };
-
-        Ok(MbpResult {
-            formulas: vec![formula],
-            eliminated,
-            remaining,
-        })
+        self.project_array(literals, vars, model)
     }
 }
 

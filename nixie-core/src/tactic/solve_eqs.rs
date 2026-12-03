@@ -1308,53 +1308,12 @@ impl ScriptableTactic {
         });
     }
 
-    /// Apply the script to a goal using a term manager for context
-    ///
-    /// This is the stateful version that can access term information
+    /// Apply the script to a goal.  The manager is not consulted – the
+    /// script sees the goal's assertion ids and nothing of their terms –
+    /// so this is [`ScriptableTactic::apply`] under the signature the
+    /// registry's callers use.
     pub fn apply_with_manager(&self, goal: &Goal, _manager: &TermManager) -> Result<TacticResult> {
-        // Convert goal assertions to Rhai array
-        let assertions: Vec<i64> = goal.assertions.iter().map(|id| id.0 as i64).collect();
-
-        // Create scope with assertions
-        let mut scope = rhai::Scope::new();
-        scope.push("assertions", assertions.clone());
-
-        // Execute the script
-        let result: rhai::Dynamic = self
-            .engine
-            .eval_with_scope(&mut scope, &self.script)
-            .map_err(|e| {
-                crate::error::NixieError::Internal(format!("Script execution failed: {}", e))
-            })?;
-
-        // Parse the result
-        if let Some(map) = result.try_cast::<rhai::Map>() {
-            if let Some(result_type) = map.get("result") {
-                match result_type.to_string().as_str() {
-                    "sat" => return Ok(TacticResult::Solved(SolveResult::Sat)),
-                    "unsat" => return Ok(TacticResult::Solved(SolveResult::Unsat)),
-                    "unknown" => return Ok(TacticResult::Solved(SolveResult::Unknown)),
-                    "unchanged" => return Ok(TacticResult::NotApplicable),
-                    _ => {}
-                }
-            }
-
-            // Check if script returned modified assertions
-            if let Some(new_assertions) = map.get("assertions")
-                && let Some(arr) = new_assertions.clone().try_cast::<rhai::Array>()
-            {
-                let new_ids: Vec<TermId> = arr
-                    .iter()
-                    .filter_map(|v| v.as_int().ok().map(|i| TermId(i as u32)))
-                    .collect();
-
-                if new_ids != goal.assertions {
-                    return Ok(TacticResult::SubGoals(vec![Goal::new(new_ids)]));
-                }
-            }
-        }
-
-        Ok(TacticResult::NotApplicable)
+        self.apply(goal)
     }
 }
 

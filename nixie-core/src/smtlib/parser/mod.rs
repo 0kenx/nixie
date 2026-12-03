@@ -421,26 +421,12 @@ impl<'a> Parser<'a> {
         self
     }
 
-    /// Create a new parser with error recovery enabled
+    /// Create a new parser with error recovery enabled: the same
+    /// construction as [`Parser::new`], whose errors are collected for
+    /// [`Self::get_errors`] rather than returned at the first failure; the
+    /// name states that intent for its callers.
     pub fn with_recovery(input: &'a str, manager: &'a mut TermManager) -> Self {
-        Self {
-            lexer: Lexer::new(input),
-            manager,
-            bindings: FxHashMap::default(),
-            constants: FxHashMap::default(),
-            functions: FxHashMap::default(),
-            sort_aliases: FxHashMap::default(),
-            function_defs: FxHashMap::default(),
-            define_fun_expansions: FxHashMap::default(),
-            rec_function_defs: FxHashMap::default(),
-            annotations: FxHashMap::default(),
-            errors: Vec::new(),
-            dt_constructors: FxHashMap::default(),
-            dt_selectors: FxHashMap::default(),
-            dt_sorts: FxHashMap::default(),
-            script_mode: false,
-            depth_memo: core::cell::RefCell::new(FxHashMap::default()),
-        }
+        Self::new(input, manager)
     }
 
     /// Get all collected errors

@@ -124,17 +124,6 @@ fn int_val(kid: TermId, manager: &TermManager) -> Option<BigInt> {
     }
 }
 
-fn rat_val(kid: TermId, manager: &TermManager) -> Option<Rational64> {
-    match &manager.get(kid)?.kind {
-        TermKind::IntConst(n) => {
-            let v: i64 = n.try_into().ok()?;
-            Some(Rational64::from_integer(v))
-        }
-        TermKind::RealConst(r) => Some(*r),
-        _ => None,
-    }
-}
-
 fn as_int(kid: TermId, manager: &TermManager) -> Option<&BigInt> {
     match &manager.get(kid)?.kind {
         TermKind::IntConst(n) => Some(n),
@@ -254,7 +243,7 @@ fn fold_node(
                         const_count += 1;
                         continue;
                     }
-                } else if !rat_overflow && let Some(v) = rat_val(k, manager) {
+                } else if !rat_overflow && let Some(v) = as_rat(k, manager) {
                     // Real: checked combine; on overflow keep the partial
                     // sum as one constant and stop combining (the remaining
                     // constants stay as arguments – same value, no loss).

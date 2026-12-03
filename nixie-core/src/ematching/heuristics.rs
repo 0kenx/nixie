@@ -43,12 +43,23 @@ pub struct InstantiationPriority(pub f64);
 pub trait InstantiationHeuristic {
     /// Compute priority for instantiating a quantifier with given instances
     fn compute_priority(&self, quant: TermId, instances: &[TermId]) -> InstantiationPriority;
-    /// Select the top instantiations from candidates up to the given limit
+    /// Select the top instantiations from candidates up to the given limit:
+    /// the candidates ranked by [`Self::compute_priority`], highest first,
+    /// truncated to `limit`.  Every heuristic ranked them the same way; one
+    /// that wants another order overrides this.
     fn select_instantiations(
         &self,
-        candidates: Vec<(TermId, Vec<TermId>)>,
+        mut candidates: Vec<(TermId, Vec<TermId>)>,
         limit: usize,
-    ) -> Vec<(TermId, Vec<TermId>)>;
+    ) -> Vec<(TermId, Vec<TermId>)> {
+        candidates.sort_by(|a, b| {
+            let pa = self.compute_priority(a.0, &a.1);
+            let pb = self.compute_priority(b.0, &b.1);
+            pb.partial_cmp(&pa).unwrap_or(core::cmp::Ordering::Equal)
+        });
+        candidates.truncate(limit);
+        candidates
+    }
 }
 
 /// Greedy heuristic
@@ -65,20 +76,6 @@ impl GreedyHeuristic {
 impl InstantiationHeuristic for GreedyHeuristic {
     fn compute_priority(&self, _quant: TermId, instances: &[TermId]) -> InstantiationPriority {
         InstantiationPriority(1.0 / (instances.len() as f64 + 1.0))
-    }
-
-    fn select_instantiations(
-        &self,
-        mut candidates: Vec<(TermId, Vec<TermId>)>,
-        limit: usize,
-    ) -> Vec<(TermId, Vec<TermId>)> {
-        candidates.sort_by(|a, b| {
-            let pa = self.compute_priority(a.0, &a.1);
-            let pb = self.compute_priority(b.0, &b.1);
-            pb.partial_cmp(&pa).unwrap_or(core::cmp::Ordering::Equal)
-        });
-        candidates.truncate(limit);
-        candidates
     }
 }
 
@@ -109,20 +106,6 @@ impl InstantiationHeuristic for ConflictDrivenHeuristic {
             .filter(|t| self.conflict_terms.contains(*t))
             .count();
         InstantiationPriority(conflict_count as f64)
-    }
-
-    fn select_instantiations(
-        &self,
-        mut candidates: Vec<(TermId, Vec<TermId>)>,
-        limit: usize,
-    ) -> Vec<(TermId, Vec<TermId>)> {
-        candidates.sort_by(|a, b| {
-            let pa = self.compute_priority(a.0, &a.1);
-            let pb = self.compute_priority(b.0, &b.1);
-            pb.partial_cmp(&pa).unwrap_or(core::cmp::Ordering::Equal)
-        });
-        candidates.truncate(limit);
-        candidates
     }
 }
 
@@ -157,20 +140,6 @@ impl InstantiationHeuristic for HybridHeuristic {
         InstantiationPriority(
             self.config.greedy_weight * greedy_pri.0 + self.config.conflict_weight * conflict_pri.0,
         )
-    }
-
-    fn select_instantiations(
-        &self,
-        mut candidates: Vec<(TermId, Vec<TermId>)>,
-        limit: usize,
-    ) -> Vec<(TermId, Vec<TermId>)> {
-        candidates.sort_by(|a, b| {
-            let pa = self.compute_priority(a.0, &a.1);
-            let pb = self.compute_priority(b.0, &b.1);
-            pb.partial_cmp(&pa).unwrap_or(core::cmp::Ordering::Equal)
-        });
-        candidates.truncate(limit);
-        candidates
     }
 }
 
