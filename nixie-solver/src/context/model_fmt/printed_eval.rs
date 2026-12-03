@@ -32,6 +32,8 @@ use crate::prelude::{FxHashMap, FxHashSet};
 
 mod datatype_reads;
 mod ground_values;
+#[cfg(test)]
+mod tests;
 
 /// Evaluations one certification may spend.
 const MAX_DECIDE_STEPS: usize = 20_000;

@@ -517,10 +517,28 @@ impl Context {
     /// table, bottom-up; under a binder the bound variables stand as fresh
     /// constants while the body is rewritten, so no binder is renamed and no
     /// application is missed.
+    ///
+    /// `constants` is the printed reading of the declared constants – the
+    /// map every caller substitutes the result with next.  An application's
+    /// arguments are read through it before the table is applied, so a
+    /// ground point `(f c)` with `c` printed `v` meets the table as the
+    /// literal `v`: [`PrintedFunction::apply`] folds `(= v pⱼ)` to a
+    /// Boolean and the chain to its row, interning nothing.  Expanded at
+    /// the symbol `c` instead, the same application built the whole table
+    /// (one `=` and one `ite` per row, a fresh substitution cache per
+    /// application) only for the caller's substitution to walk it back down
+    /// to the row – for n points over an n-row table, n² interned nodes
+    /// whose value is n numerals.  Resolving early changes no result: the
+    /// caller's substitution would replace `c` by the same value one step
+    /// later, and the folded row is what the exact evaluator reads off the
+    /// expanded chain.  The constants resolved here leave the expanded term,
+    /// so the goal reading's `reads` are collected from the unexpanded
+    /// assertion as well (`Context::assertion_holds`).
     pub(in crate::context) fn expand_printed_functions(
         &mut self,
         term: TermId,
         funcs: &PrintedFunctions,
+        constants: &FxHashMap<TermId, TermId>,
     ) -> TermId {
         if funcs.is_empty() {
             return term;
@@ -644,7 +662,10 @@ impl Context {
                         };
                         let args: Vec<_> = args
                             .iter()
-                            .map(|&a| self.terms.substitute(a, &map))
+                            .map(|&a| {
+                                let rewritten = self.terms.substitute(a, &map);
+                                constants.get(&rewritten).copied().unwrap_or(rewritten)
+                            })
                             .collect();
                         map.insert(application, table.apply(&args, &mut self.terms));
                     }
@@ -833,7 +854,7 @@ impl Context {
         {
             return reading.holds == Some(false);
         }
-        let expanded = self.expand_printed_functions(assertion, funcs);
+        let expanded = self.expand_printed_functions(assertion, funcs, printed);
         let closed = self.terms.substitute(expanded, printed);
         let closed = self.terms.fold_constructor_accessors(closed);
         // Where the exact evaluator is open, comparisons, `ite`s and
@@ -848,9 +869,15 @@ impl Context {
         .or_else(|| self.ground_truth(closed, witnesses));
         // Every declared constant the substitution could replace: a
         // superset of what it did, which is what the reading depends on.
+        // The unexpanded assertion is walked too: a constant the expansion
+        // resolved inside a table's argument is gone from `expanded`, and
+        // the reading still depends on its value.
         let mut reads: Vec<(TermId, TermId)> = Vec::new();
         let mut seen: FxHashSet<TermId> = FxHashSet::default();
         let mut stack: Vec<TermId> = vec![expanded];
+        if assertion != expanded {
+            stack.push(assertion);
+        }
         while let Some(term) = stack.pop() {
             if !seen.insert(term) {
                 continue;
@@ -891,7 +918,7 @@ impl Context {
         if matches!(kind, SortKind::Array { .. }) {
             return None;
         }
-        let expanded = self.expand_printed_functions(term, &reading.functions);
+        let expanded = self.expand_printed_functions(term, &reading.functions, &reading.constants);
         let closed = self.terms.substitute(expanded, &reading.constants);
         // `(fst (mk j red))` with `j` printed is the field, not an echo
         // (recheck 15's minor 11).

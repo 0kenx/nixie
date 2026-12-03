@@ -160,7 +160,7 @@ impl Context {
             let goal: Vec<_> = self
                 .certified_goal()
                 .into_iter()
-                .map(|t| self.expand_printed_functions(t, &funcs))
+                .map(|t| self.expand_printed_functions(t, &funcs, &printed))
                 .collect();
             return self.certified_by_evaluation(&goal, &printed);
         }

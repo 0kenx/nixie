@@ -309,7 +309,7 @@ impl Context {
         // false still makes the check `unknown`.
         let mut unread: Option<NetReading> = None;
         for (number, assertion) in self.certified_goal().into_iter().enumerate() {
-            let expanded = self.expand_printed_functions(assertion, &funcs);
+            let expanded = self.expand_printed_functions(assertion, &funcs, &printed);
             let closed = self.terms.substitute(expanded, &printed);
             let closed = self.terms.fold_constructor_accessors(closed);
             let free = self.terms.free_vars_including_patterns(closed);
@@ -580,7 +580,7 @@ impl Context {
         if let Some((printed, mut parse)) = self.printed_constants()
             && let Ok(funcs) = self.printed_functions(&mut parse)
         {
-            let goal = self.expanded_goal(&funcs);
+            let goal = self.expanded_goal(&funcs, &printed);
             let hypotheses = self.witness_hypotheses(&parse.witnesses);
             if self
                 .solver
@@ -604,7 +604,7 @@ impl Context {
 
         let funcs = self.printed_functions(&mut parse)?;
 
-        let goal = self.expanded_goal(&funcs);
+        let goal = self.expanded_goal(&funcs, &printed);
 
         if self.certified_by_evaluation(&goal, &printed) {
             return Ok(());
@@ -653,10 +653,14 @@ impl Context {
     }
 
     /// The asserted goal with every printed function replaced by its table.
-    fn expanded_goal(&mut self, funcs: &super::printed_check::PrintedFunctions) -> Vec<TermId> {
+    fn expanded_goal(
+        &mut self,
+        funcs: &super::printed_check::PrintedFunctions,
+        printed: &FxHashMap<TermId, TermId>,
+    ) -> Vec<TermId> {
         self.certified_goal()
             .into_iter()
-            .map(|assertion| self.expand_printed_functions(assertion, funcs))
+            .map(|assertion| self.expand_printed_functions(assertion, funcs, printed))
             .collect()
     }
 
