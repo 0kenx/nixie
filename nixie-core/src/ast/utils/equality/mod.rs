@@ -95,6 +95,7 @@
 mod alpha;
 mod shape;
 mod structural;
+mod walk;
 
 pub use alpha::alpha_equivalent;
 pub use structural::structurally_equal;

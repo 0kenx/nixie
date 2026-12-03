@@ -1375,3 +1375,80 @@ fn bag_map_and_filter_shape_equality() {
     let mu2 = manager.mk_bag_map("f", elem, u2);
     assert!(structurally_equal(mu1, mu2, &manager));
 }
+
+/// Two `match` terms whose cases carry pattern bindings, built directly via
+/// `intern_term` (no `mk_match` constructor): the same scrutinee, the same
+/// constructors, the case bodies naming the case's own binding.
+fn build_match_with_bindings(manager: &mut TermManager, second_case_binds: &str) -> TermId {
+    let int_sort = manager.sorts.int_sort;
+    let scrutinee = manager.mk_var("d", int_sort);
+    let cons = manager.intern_str("cons");
+    let nil = manager.intern_str("nil");
+    let x = manager.intern_str("x");
+    let second = manager.intern_str(second_case_binds);
+    let cases: SmallVec<[MatchCase; 4]> = smallvec![
+        MatchCase {
+            constructor: Some(cons),
+            bindings: smallvec![x],
+            body: manager.mk_var("x", int_sort),
+        },
+        MatchCase {
+            constructor: Some(nil),
+            bindings: smallvec![second],
+            body: manager.mk_var(second_case_binds, int_sort),
+        },
+    ];
+    manager.intern_term(TermKind::Match { scrutinee, cases }, int_sort)
+}
+
+#[test]
+fn match_pattern_bindings_scope_per_case() {
+    let mut manager = TermManager::new();
+    let left = build_match_with_bindings(&mut manager, "x");
+    let same = build_match_with_bindings(&mut manager, "x");
+    let renamed_second_case = build_match_with_bindings(&mut manager, "y");
+
+    assert!(structurally_equal(left, same, &manager));
+    // Structural equality permits no renaming: the second case binds `y`.
+    assert!(!structurally_equal(left, renamed_second_case, &manager));
+    // Alpha equivalence renames per case: the first case's binding of `x`
+    // to `x` does not reach the second case, which binds `x` to `y`.
+    assert!(alpha_equivalent(left, renamed_second_case, &manager));
+}
+
+#[test]
+fn match_pattern_binding_counts_must_agree() {
+    let mut manager = TermManager::new();
+    let int_sort = manager.sorts.int_sort;
+    let scrutinee = manager.mk_var("d", int_sort);
+    let cons = manager.intern_str("cons");
+    let x = manager.intern_str("x");
+    let y = manager.intern_str("y");
+    let one = manager.mk_int(1);
+    let one_binding = MatchCase {
+        constructor: Some(cons),
+        bindings: smallvec![x],
+        body: one,
+    };
+    let two_bindings = MatchCase {
+        constructor: Some(cons),
+        bindings: smallvec![x, y],
+        body: one,
+    };
+    let a = manager.intern_term(
+        TermKind::Match {
+            scrutinee,
+            cases: smallvec![one_binding.clone()],
+        },
+        int_sort,
+    );
+    let b = manager.intern_term(
+        TermKind::Match {
+            scrutinee,
+            cases: smallvec![two_bindings],
+        },
+        int_sort,
+    );
+    assert!(!structurally_equal(a, b, &manager));
+    assert!(!alpha_equivalent(a, b, &manager));
+}
