@@ -124,11 +124,10 @@ impl Context {
             return true;
         }
         let mut budget = MAX_DECIDE_STEPS;
-        let all = closed.iter().all(|&assertion| {
+        closed.iter().all(|&assertion| {
             let result = self.decide_closed(assertion, &mut budget);
             result == Some(true)
-        });
-        all
+        })
     }
 
     /// One assertion of the goal, closed by `printed`, shown true by exact
@@ -867,30 +866,72 @@ impl Context {
     /// `term` with every maximal closed, quantifier-free, scalar sub-term that
     /// is not already a literal replaced by its value.
     fn fold_closed_subterms(&mut self, term: TermId) -> TermId {
+        // One post-order pass.  A node folds when it is a scalar-sorted,
+        // non-literal, non-binder term without a quantifier below it whose
+        // free variables are all publication witnesses.  The two last
+        // conditions were each a walk of the node's whole subtree (a fresh
+        // set per walk) for every node of the term – quadratic in the term,
+        // and the larger half of certifying a printed table of 2 560 rows.
+        // "No quantifier below" is the manager's memoized
+        // `contains_quantifier`; "every free variable is a witness" is read
+        // off the children, except under a binder, where the bound
+        // variables stop being free and the node's own free variables are
+        // collected once.
         let mut map: FxHashMap<TermId, TermId> = FxHashMap::default();
-        let mut stack: Vec<TermId> = vec![term];
-        let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        while let Some(current) = stack.pop() {
-            if !visited.insert(current) {
-                continue;
-            }
+        let mut open: FxHashSet<TermId> = FxHashSet::default();
+        let mut has_open_var: FxHashMap<TermId, bool> = FxHashMap::default();
+        enum Frame {
+            Visit(TermId),
+            Close(TermId),
+        }
+        let mut stack: Vec<Frame> = vec![Frame::Visit(term)];
+        while let Some(frame) = stack.pop() {
+            let current = match frame {
+                Frame::Visit(current) => current,
+                Frame::Close(current) => {
+                    let Some(data) = self.terms.get(current) else {
+                        continue;
+                    };
+                    let children = nixie_core::ast::traversal::get_children(&data.kind);
+                    let binder =
+                        matches!(data.kind, TermKind::Forall { .. } | TermKind::Exists { .. });
+                    let open_here = if binder {
+                        self.terms
+                            .free_vars_including_patterns(current)
+                            .into_iter()
+                            .any(|var| !self.is_publication_witness(var))
+                    } else if let TermKind::Var(_) = &data.kind {
+                        !self.is_publication_witness(current)
+                    } else {
+                        children.iter().any(|&child| {
+                            open.contains(&child) || has_open_var.get(&child) == Some(&true)
+                        })
+                    };
+                    has_open_var.insert(current, open_here);
+                    let foldable = !is_literal_term(&data.kind)
+                        && !binder
+                        && self.is_scalar_sort(data.sort)
+                        && !self.terms.contains_quantifier(current)
+                        && !open_here;
+                    if foldable && let Some(value) = self.value_term_of(current) {
+                        map.insert(current, value);
+                        open.insert(current);
+                    }
+                    continue;
+                }
+            };
             let Some(data) = self.terms.get(current).cloned() else {
                 continue;
             };
-            let foldable = !is_literal_term(&data.kind)
-                && !matches!(data.kind, TermKind::Forall { .. } | TermKind::Exists { .. })
-                && self.is_scalar_sort(data.sort)
-                && !self.has_quantifier(current)
-                && self
-                    .terms
-                    .free_vars_including_patterns(current)
-                    .iter()
-                    .all(|&var| self.is_publication_witness(var));
-            if foldable && let Some(value) = self.value_term_of(current) {
-                map.insert(current, value);
+            if map.contains_key(&current) || has_open_var.contains_key(&current) {
                 continue;
             }
-            stack.extend(nixie_core::ast::traversal::get_children(&data.kind));
+            stack.push(Frame::Close(current));
+            stack.extend(
+                nixie_core::ast::traversal::get_children(&data.kind)
+                    .into_iter()
+                    .map(Frame::Visit),
+            );
         }
         if map.is_empty() {
             term
@@ -899,6 +940,7 @@ impl Context {
         }
     }
 
+    /// The literal a closed quantifier-free scalar term evaluates to.
     fn value_term_of(&mut self, term: TermId) -> Option<TermId> {
         let sort = self.terms.get(term)?.sort;
         if sort == self.terms.sorts.bool_sort {
