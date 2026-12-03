@@ -455,5 +455,22 @@ impl fmt::Display for MBQIStats {
     }
 }
 
+/// Whether `term` is a ground constant of a scalar sort – a Boolean, an
+/// integer, a rational or a bit-vector literal – a value read off the term
+/// itself, with no model behind it.
+pub(crate) fn is_ground_constant(term: TermId, manager: &nixie_core::ast::TermManager) -> bool {
+    let Some(t) = manager.get(term) else {
+        return false;
+    };
+    matches!(
+        t.kind,
+        nixie_core::ast::TermKind::True
+            | nixie_core::ast::TermKind::False
+            | nixie_core::ast::TermKind::IntConst(_)
+            | nixie_core::ast::TermKind::RealConst(_)
+            | nixie_core::ast::TermKind::BitVecConst { .. }
+    )
+}
+
 #[cfg(test)]
 mod tests;

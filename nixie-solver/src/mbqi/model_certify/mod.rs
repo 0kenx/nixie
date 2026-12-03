@@ -374,7 +374,7 @@ fn verify(
 
 /// Step the odometer to the next default combination, or report that the
 /// search space is exhausted.
-fn advance(odometer: &mut [usize], candidates: &[Vec<CertValue>]) -> bool {
+fn advance<T>(odometer: &mut [usize], candidates: &[Vec<T>]) -> bool {
     for index in (0..odometer.len()).rev() {
         let limit = candidates.get(index).map_or(0, Vec::len);
         let Some(position) = odometer.get_mut(index) else {

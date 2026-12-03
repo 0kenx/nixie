@@ -754,7 +754,7 @@ impl Encoder {
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
         if let (Kera::Variant { tag, value }, Some(target)) = (e.as_ref(), target) {
-            let Some(payload_sort) = variant_payload_sort(target, tag, tm) else {
+            let Some(payload_sort) = crate::sorts::variant_ctor_payload(target, tag, tm) else {
                 return Err(EncodeError::Unsupported(format!(
                     "the variant row of sort {target:?} has no constructor for the tag `{tag}`"
                 )));
@@ -2320,11 +2320,12 @@ impl Encoder {
                             "`Variant` whose variant row has no sort yet".into(),
                         )
                     })?;
-                let payload_sort = variant_payload_sort(sort, tag, tm).ok_or_else(|| {
-                    EncodeError::Unsupported(format!(
-                        "`Variant(\"{tag}\")` on a row that has no such tag"
-                    ))
-                })?;
+                let payload_sort =
+                    crate::sorts::variant_ctor_payload(sort, tag, tm).ok_or_else(|| {
+                        EncodeError::Unsupported(format!(
+                            "`Variant(\"{tag}\")` on a row that has no such tag"
+                        ))
+                    })?;
                 let payload = self.reify(&v, tm)?;
                 if self.sort_of(payload, tm)? != payload_sort {
                     return Err(EncodeError::Unsupported(format!(
@@ -2382,11 +2383,12 @@ impl Encoder {
                 };
                 let t = *t;
                 let sort = self.sort_of(t, tm)?;
-                let payload_sort = variant_payload_sort(sort, tag, tm).ok_or_else(|| {
-                    EncodeError::Unsupported(format!(
-                        "`VariantGet` on a variant row without the tag `{tag}`"
-                    ))
-                })?;
+                let payload_sort =
+                    crate::sorts::variant_ctor_payload(sort, tag, tm).ok_or_else(|| {
+                        EncodeError::Unsupported(format!(
+                            "`VariantGet` on a variant row without the tag `{tag}`"
+                        ))
+                    })?;
                 let selected = tm.mk_dt_selector("@vp", t, payload_sort);
                 let Some(e) = or_else else {
                     return scalar(selected);
@@ -2416,11 +2418,12 @@ impl Encoder {
                     };
                     let t = *t;
                     let sort = self.sort_of(t, tm)?;
-                    let payload_sort = variant_payload_sort(sort, tag, tm).ok_or_else(|| {
-                        EncodeError::Unsupported(format!(
-                            "`VariantFilter` on a variant row without the tag `{tag}`"
-                        ))
-                    })?;
+                    let payload_sort = crate::sorts::variant_ctor_payload(sort, tag, tm)
+                        .ok_or_else(|| {
+                            EncodeError::Unsupported(format!(
+                                "`VariantFilter` on a variant row without the tag `{tag}`"
+                            ))
+                        })?;
                     let tester = tm.mk_dt_tester(&format!("@v_{tag}"), t);
                     let present = tm.mk_and([m.present, tester]);
                     members.push(Member {
@@ -4117,21 +4120,6 @@ fn ground_int(term: &KeraRef) -> Option<num_bigint::BigInt> {
         Ok(nixie_tla::Value::Int(i)) => Some(i.into()),
         _ => None,
     }
-}
-
-/// Name a kernel construct for a diagnostic.
-/// The payload sort of one tag of a variant datatype.
-fn variant_payload_sort(sort: SortId, tag: &str, tm: &TermManager) -> Option<SortId> {
-    let name = tm.sorts.datatype_name(sort)?;
-    let def = tm.sorts.get_datatype(name)?;
-    let ctor = def
-        .constructors
-        .iter()
-        .find(|c| tm.sorts.resolve_spur(c.name) == format!("@v_{tag}"))?;
-    let [(_, ps)] = ctor.selectors.as_slice() else {
-        return None;
-    };
-    Some(*ps)
 }
 
 /// The tags of a variant datatype, in declaration order.

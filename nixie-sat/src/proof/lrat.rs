@@ -281,20 +281,8 @@ impl LratTracer {
     }
 
     #[inline]
-    fn write_varint(&mut self, mut x: u64) {
-        while x & !0x7f != 0 {
-            let _ = self
-                .writer
-                .get_mut()
-                .expect("proof writer")
-                .write_all(&[((x & 0x7f) | 0x80) as u8]);
-            x >>= 7;
-        }
-        let _ = self
-            .writer
-            .get_mut()
-            .expect("proof writer")
-            .write_all(&[x as u8]);
+    fn write_varint(&mut self, x: u64) {
+        super::write_varint(self.writer.get_mut().expect("proof writer"), x);
     }
 
     /// Emit any buffered deletions as a `d …` line and clear the buffer.

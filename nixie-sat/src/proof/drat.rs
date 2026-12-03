@@ -77,20 +77,8 @@ impl DratTracer {
     }
 
     #[inline]
-    fn write_varint(&mut self, mut x: u64) {
-        while x & !0x7f != 0 {
-            let _ = self
-                .writer
-                .get_mut()
-                .expect("proof writer")
-                .write_all(&[((x & 0x7f) | 0x80) as u8]);
-            x >>= 7;
-        }
-        let _ = self
-            .writer
-            .get_mut()
-            .expect("proof writer")
-            .write_all(&[x as u8]);
+    fn write_varint(&mut self, x: u64) {
+        super::write_varint(self.writer.get_mut().expect("proof writer"), x);
     }
 
     // ======== core emission (`drat_add_clause` / `drat_delete_clause`) ========

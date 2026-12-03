@@ -380,20 +380,8 @@ impl IhsSolver {
 
     /// Block a hitting set in the main SAT solver
     fn block_hitting_set(&mut self, hitting_set: &FxHashSet<SoftId>) {
-        // Rebuild SAT solver without the hitting set clauses
-        self.sat_solver = SatSolver::new();
-
-        // Add hard clauses
-        for hard_clause in &self.hard_clauses {
-            self.sat_solver.add_clause(hard_clause.iter().copied());
-        }
-
-        // Add soft clauses not in hitting set
-        for clause in &self.soft_clauses {
-            if !hitting_set.contains(&clause.id) {
-                self.sat_solver.add_clause(clause.lits.iter().copied());
-            }
-        }
+        self.sat_solver =
+            crate::maxsat::solver_without(hitting_set, &self.hard_clauses, &self.soft_clauses);
     }
 
     /// Get the best cost found

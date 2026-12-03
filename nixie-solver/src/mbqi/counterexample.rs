@@ -166,18 +166,7 @@ impl CounterExample {
     }
 
     fn is_constant(&self, term: TermId, manager: &TermManager) -> bool {
-        let Some(t) = manager.get(term) else {
-            return false;
-        };
-
-        matches!(
-            t.kind,
-            TermKind::True
-                | TermKind::False
-                | TermKind::IntConst(_)
-                | TermKind::RealConst(_)
-                | TermKind::BitVecConst { .. }
-        )
+        super::is_ground_constant(term, manager)
     }
 }
 

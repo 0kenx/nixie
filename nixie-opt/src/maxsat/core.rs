@@ -433,6 +433,26 @@ impl From<SoftId> for usize {
     }
 }
 
+/// A fresh SAT solver over `hard_clauses` and the soft clauses outside
+/// `hitting_set`: the core a hitting-set driver re-solves after it blocks
+/// a set.
+pub(crate) fn solver_without<C: AsRef<[Lit]>>(
+    hitting_set: &rustc_hash::FxHashSet<SoftId>,
+    hard_clauses: &[C],
+    soft_clauses: &[SoftClause],
+) -> SatSolver {
+    let mut sat_solver = SatSolver::new();
+    for hard_clause in hard_clauses {
+        sat_solver.add_clause(hard_clause.as_ref().iter().copied());
+    }
+    for clause in soft_clauses {
+        if !hitting_set.contains(&clause.id) {
+            sat_solver.add_clause(clause.lits.iter().copied());
+        }
+    }
+    sat_solver
+}
+
 /// A soft constraint with weight
 #[derive(Debug, Clone)]
 pub struct SoftClause {

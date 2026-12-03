@@ -42,6 +42,18 @@ pub use lrat::LratTracer;
 pub use lrat::{LratTranscript, LratTranscriptHandle, MemoryLratTracer};
 pub use tracer::{ConclusionType, Tracer};
 
+/// `x` as a LEB128 varint – seven bits to a byte, the high bit set on
+/// every byte but the last – the format of every id and literal in a DRAT
+/// binary and an LRAT line.
+#[cfg(feature = "std")]
+pub(crate) fn write_varint(writer: &mut impl std::io::Write, mut x: u64) {
+    while x & !0x7f != 0 {
+        let _ = writer.write_all(&[((x & 0x7f) | 0x80) as u8]);
+        x >>= 7;
+    }
+    let _ = writer.write_all(&[x as u8]);
+}
+
 /// The proof manager (`class Proof`).
 ///
 /// Holds the list of attached [`Tracer`]s plus per-call scratch buffers

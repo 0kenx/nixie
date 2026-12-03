@@ -358,24 +358,8 @@ impl MaxHsSolver {
 
     /// Block a hitting set from being found again
     fn block_hitting_set(&mut self, hitting_set: &FxHashSet<SoftId>) {
-        // Remove the clauses in the hitting set from SAT solver
-        // In practice, this is done by creating a new SAT solver instance
-        // or by adding blocking clauses
-
-        // For simplicity, we'll rebuild the SAT solver
-        self.sat_solver = SatSolver::new();
-
-        // Add hard clauses
-        for hard_clause in &self.hard_clauses {
-            self.sat_solver.add_clause(hard_clause.iter().copied());
-        }
-
-        // Add soft clauses not in hitting set
-        for clause in &self.soft_clauses {
-            if !hitting_set.contains(&clause.id) {
-                self.sat_solver.add_clause(clause.lits.iter().copied());
-            }
-        }
+        self.sat_solver =
+            crate::maxsat::solver_without(hitting_set, &self.hard_clauses, &self.soft_clauses);
     }
 
     /// Get the best cost found

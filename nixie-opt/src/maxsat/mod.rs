@@ -12,6 +12,7 @@ mod algorithms;
 mod core;
 mod types;
 
+pub(crate) use core::solver_without;
 pub use core::{Core, SoftClause, SoftId, Weight};
 pub use types::{
     MaxSatAlgorithm, MaxSatConfig, MaxSatConfigBuilder, MaxSatError, MaxSatResult, MaxSatSolver,

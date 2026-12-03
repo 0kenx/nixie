@@ -509,18 +509,7 @@ impl QuantifierInstantiator {
 
     /// Check if a term is a ground value
     fn is_ground_value(&self, term: TermId, manager: &TermManager) -> bool {
-        let Some(t) = manager.get(term) else {
-            return false;
-        };
-
-        matches!(
-            t.kind,
-            TermKind::True
-                | TermKind::False
-                | TermKind::IntConst(_)
-                | TermKind::RealConst(_)
-                | TermKind::BitVecConst { .. }
-        )
+        super::is_ground_constant(term, manager)
     }
 
     /// Build assignments from terms

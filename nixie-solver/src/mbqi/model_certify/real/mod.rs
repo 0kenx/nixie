@@ -154,7 +154,7 @@ pub(super) fn certified_interpretation(
             Err(RealEvalError::Unsupported) => return None,
             Err(RealEvalError::Exhausted) => return None,
         }
-        if !advance(&mut odometer, &candidates) {
+        if !super::advance(&mut odometer, &candidates) {
             break;
         }
     }
@@ -220,23 +220,6 @@ fn verify(
         }
     }
     Ok(true)
-}
-
-/// Step the odometer to the next default combination, or report that the search
-/// space is exhausted.
-fn advance(odometer: &mut [usize], candidates: &[Vec<Affine>]) -> bool {
-    for index in (0..odometer.len()).rev() {
-        let limit = candidates.get(index).map_or(0, Vec::len);
-        let Some(position) = odometer.get_mut(index) else {
-            continue;
-        };
-        *position += 1;
-        if *position < limit {
-            return true;
-        }
-        *position = 0;
-    }
-    false
 }
 
 #[cfg(test)]
