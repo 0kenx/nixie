@@ -65,20 +65,7 @@ struct TableRead {
     otherwise: TermId,
 }
 
-/// A numeral's value, `Int` or `Real` literal alike.
-fn numeral_value(
-    term: TermId,
-    manager: &nixie_core::ast::TermManager,
-) -> Option<num_rational::BigRational> {
-    match &manager.get(term)?.kind {
-        TermKind::IntConst(n) => Some(num_rational::BigRational::from_integer(n.clone())),
-        TermKind::RealConst(r) => Some(num_rational::BigRational::new(
-            num_bigint::BigInt::from(*r.numer()),
-            num_bigint::BigInt::from(*r.denom()),
-        )),
-        _ => None,
-    }
-}
+use super::printed_check::numeral_value;
 
 enum DecisionOp {
     Not,

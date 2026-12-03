@@ -40,17 +40,39 @@ use crate::prelude::{FxHashMap, FxHashSet};
 
 /// One printed function table: its entries in the order the printed `ite`
 /// chain tests them, and the else value.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::context) struct PrintedFunction {
     entries: Vec<(Vec<TermId>, TermId)>,
     else_value: TermId,
     parameters: Vec<TermId>,
+    /// A one-argument table whose keys are all numerals: each key's row,
+    /// the first row of a repeated key winning as the chain reads.  Such a
+    /// table read at a numeral is one lookup; the chain below is walked
+    /// only for an argument that is not a numeral or a table of another
+    /// shape.  Without it a point's read scanned every row, constructing a
+    /// rational per comparison – n² over the n points of an n-row table
+    /// (6.5 M comparisons at n = 2560), the larger half of certifying a
+    /// printed table at its own points.
+    by_numeral: Option<FxHashMap<num_rational::BigRational, TermId>>,
 }
 
 impl PrintedFunction {
     /// The table applied to `args`: the value of the first entry whose
     /// points equal the arguments, else the else value.
     fn apply(&self, args: &[TermId], terms: &mut nixie_core::ast::TermManager) -> TermId {
+        if let (Some(by_numeral), [arg]) = (&self.by_numeral, args)
+            && let Some(key) = numeral_value(*arg, terms)
+        {
+            return by_numeral.get(&key).copied().unwrap_or_else(|| {
+                let substitution = self
+                    .parameters
+                    .iter()
+                    .copied()
+                    .zip(args.iter().copied())
+                    .collect();
+                terms.substitute(self.else_value, &substitution)
+            });
+        }
         let substitution = self
             .parameters
             .iter()
@@ -84,25 +106,58 @@ impl PrintedFunction {
 /// Whether two numeric literals denote the same number (an `Int` and a
 /// `Real` literal compared by value); `None` unless both are numeric
 /// literals.
+/// A numeral's value, `Int` or `Real` literal alike.
+pub(in crate::context) fn numeral_value(
+    term: TermId,
+    terms: &nixie_core::ast::TermManager,
+) -> Option<num_rational::BigRational> {
+    match &terms.get(term)?.kind {
+        TermKind::IntConst(n) => Some(num_rational::BigRational::from_integer(n.clone())),
+        TermKind::RealConst(r) => Some(num_rational::BigRational::new(
+            BigInt::from(*r.numer()),
+            BigInt::from(*r.denom()),
+        )),
+        _ => None,
+    }
+}
+
 fn numeric_literal_equality(
     a: TermId,
     b: TermId,
     terms: &nixie_core::ast::TermManager,
 ) -> Option<bool> {
-    let value = |term: TermId| -> Option<num_rational::BigRational> {
-        match &terms.get(term)?.kind {
-            TermKind::IntConst(n) => Some(num_rational::BigRational::from_integer(n.clone())),
-            TermKind::RealConst(r) => Some(num_rational::BigRational::new(
-                BigInt::from(*r.numer()),
-                BigInt::from(*r.denom()),
-            )),
-            _ => None,
-        }
-    };
-    Some(value(a)? == value(b)?)
+    // Like kinds compare as they are; only an `Int` against a `Real` pays
+    // for the rationals; anything else is no literal equality.
+    match (&terms.get(a)?.kind, &terms.get(b)?.kind) {
+        (TermKind::IntConst(x), TermKind::IntConst(y)) => Some(x == y),
+        (TermKind::RealConst(x), TermKind::RealConst(y)) => Some(x == y),
+        (
+            TermKind::IntConst(_) | TermKind::RealConst(_),
+            TermKind::IntConst(_) | TermKind::RealConst(_),
+        ) => Some(numeral_value(a, terms)? == numeral_value(b, terms)?),
+        _ => None,
+    }
 }
 
 /// Every printed function table, by the function's name.
+/// The rows of a one-argument table keyed by numeral value, when every key
+/// is a numeral; `None` for a table of another shape.
+fn single_numeral_keys(
+    table: &[(Vec<TermId>, TermId)],
+    terms: &nixie_core::ast::TermManager,
+) -> Option<FxHashMap<num_rational::BigRational, TermId>> {
+    let mut by_numeral: FxHashMap<num_rational::BigRational, TermId> =
+        FxHashMap::with_capacity_and_hasher(table.len(), Default::default());
+    for (points, value) in table {
+        let [point] = points.as_slice() else {
+            return None;
+        };
+        let key = numeral_value(*point, terms)?;
+        by_numeral.entry(key).or_insert(*value);
+    }
+    Some(by_numeral)
+}
+
 pub(in crate::context) type PrintedFunctions = FxHashMap<String, PrintedFunction>;
 
 /// One declared function's printed table, read back
@@ -485,10 +540,12 @@ impl Context {
             };
             table.push((points, value));
         }
+        let by_numeral = single_numeral_keys(&table, &self.terms);
         TableReading::Read(PrintedFunction {
             entries: table,
             else_value,
             parameters,
+            by_numeral,
         })
     }
 
