@@ -272,7 +272,7 @@ impl TermManager {
                 }
             };
             let rhs =
-                self.rebuild_children_with(kind, sort, &|t| names.get(&t).copied().unwrap_or(t));
+                self.rebuild_children_with(kind, sort, |t| names.get(&t).copied().unwrap_or(t));
             let var = self.mk_var(&name, sort);
             bindings.push((name, rhs));
             names.insert(cand, var);

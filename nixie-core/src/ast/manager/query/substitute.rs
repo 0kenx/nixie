@@ -855,7 +855,7 @@ impl TermManager {
         sort: SortId,
     ) -> TermId {
         let sub = |t: TermId| ctx.resolved(t).unwrap_or(t);
-        self.rebuild_children_with(kind, sort, &sub)
+        self.rebuild_children_with(kind, sort, sub)
     }
 
     /// Rebuild one node applying `sub` to every child position – the
@@ -868,7 +868,7 @@ impl TermManager {
         &mut self,
         kind: TermKind,
         sort: SortId,
-        sub: &dyn Fn(TermId) -> TermId,
+        sub: impl Fn(TermId) -> TermId,
     ) -> TermId {
         let sub = |t| sub(t);
         match kind {

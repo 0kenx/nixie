@@ -146,7 +146,7 @@ impl TermManager {
                         node.sort,
                     )
                 }
-                kind => self.rebuild_children_with(kind, node.sort, &sub),
+                kind => self.rebuild_children_with(kind, node.sort, sub),
             };
             folded.insert(current, result);
         }

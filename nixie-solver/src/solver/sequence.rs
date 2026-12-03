@@ -242,7 +242,7 @@ impl Reduction {
                 self.vars.push(id);
                 value(tm, t.sort, &xs)?
             } else {
-                let rebuilt = tm.rebuild_children_with(t.kind.clone(), t.sort, &|c| {
+                let rebuilt = tm.rebuild_children_with(t.kind.clone(), t.sort, |c| {
                     self.mapped.get(&c).copied().unwrap_or(c)
                 });
                 let node = tm.get(rebuilt)?.clone();
@@ -601,7 +601,7 @@ impl<'a> Evaluator<'a> {
                 | TermKind::Let { .. }
                 | TermKind::Match { .. } => return None,
                 _ => {
-                    let rebuilt = tm.rebuild_children_with(t.kind.clone(), t.sort, &|c| {
+                    let rebuilt = tm.rebuild_children_with(t.kind.clone(), t.sort, |c| {
                         values.get(&c).copied().unwrap_or(c)
                     });
                     if contains(&[rebuilt], tm) {
