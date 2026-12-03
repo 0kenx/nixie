@@ -1016,8 +1016,10 @@ pub struct SolverConfig {
     /// reuse-trail) instead of backtracking to the root. Default true.
     pub reuse_trail: bool,
     /// Run failed-literal probing as the first step of inprocessing. Default
-    /// true; can be disabled to exercise the other inprocessing passes
-    /// (pure-literal / subsumption / strengthening) in isolation.
+    /// `false`; every preset sets it (the `config_presets` module), where it
+    /// runs only under `enable_inprocessing`; can be disabled to exercise
+    /// the other inprocessing passes (pure-literal / subsumption /
+    /// strengthening) in isolation.
     pub enable_failed_literal_probing: bool,
     /// Run failed-literal probing with on-the-fly hyper-binary resolution as
     /// part of inprocessing. Default true when inprocessing is on.
