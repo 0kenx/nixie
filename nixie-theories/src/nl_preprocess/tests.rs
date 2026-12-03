@@ -9,29 +9,32 @@ fn int_env(pairs: &[(TermId, i64)]) -> HashMap<TermId, BigInt> {
 
 #[test]
 fn euclidean_div_mod_smtlib_semantics() {
+    // The constant folder reads `div` / `mod` through `nixie_math::rational`;
+    // this pins the convention it expects of it.
+    use nixie_math::rational::{div_euclid, mod_euclid};
     assert_eq!(
-        euclidean_div(&BigInt::from(-7), &BigInt::from(2)),
-        Some(BigInt::from(-4))
+        div_euclid(&BigInt::from(-7), &BigInt::from(2)),
+        BigInt::from(-4)
     );
     assert_eq!(
-        euclidean_mod(&BigInt::from(-7), &BigInt::from(2)),
-        Some(BigInt::from(1))
+        mod_euclid(&BigInt::from(-7), &BigInt::from(2)),
+        BigInt::from(1)
     );
     assert_eq!(
-        euclidean_div(&BigInt::from(7), &BigInt::from(2)),
-        Some(BigInt::from(3))
+        div_euclid(&BigInt::from(7), &BigInt::from(2)),
+        BigInt::from(3)
     );
     assert_eq!(
-        euclidean_mod(&BigInt::from(-7), &BigInt::from(-2)),
-        Some(BigInt::from(1))
+        mod_euclid(&BigInt::from(-7), &BigInt::from(-2)),
+        BigInt::from(1)
     );
     assert_eq!(
-        euclidean_div(&BigInt::from(-7), &BigInt::from(-2)),
-        Some(BigInt::from(4))
+        div_euclid(&BigInt::from(-7), &BigInt::from(-2)),
+        BigInt::from(4)
     );
     assert_eq!(
-        euclidean_div(&BigInt::from(6), &BigInt::from(3)),
-        Some(BigInt::from(2))
+        div_euclid(&BigInt::from(6), &BigInt::from(3)),
+        BigInt::from(2)
     );
 }
 

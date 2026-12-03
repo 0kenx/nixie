@@ -105,7 +105,7 @@ impl<'a> AggressiveSimplifier<'a> {
     }
 
     fn simplify_cached(&mut self, term: TermId) -> TermId {
-        if let Some(cached) = self.memo_cache.get(&term) {
+        if let Some(cached) = self.memo_cache.get_cloned(&term) {
             return cached;
         }
 

@@ -553,7 +553,7 @@ pub struct EufSolver {
     /// cache is valid as long as the proof forest is unchanged; it is cleared
     /// eagerly whenever an edge is added (`propagate`), removed (`pop`), or the
     /// whole solver is `reset`, so a stale entry can never be observed.
-    expl_cache: crate::lru_cache::LruCache<(u32, u32), Vec<TermId>>,
+    expl_cache: nixie_core::lru_cache::LruCache<(u32, u32), Vec<TermId>>,
     /// Monotonic counter handing out `MergeEdge::stamp` values in derivation
     /// order. Never rewound on `pop()`: edges re-added after a backtrack are
     /// genuinely derived later, so larger stamps keep the invariant intact.
@@ -632,7 +632,7 @@ impl EufSolver {
             explain_parent: Vec::new(),
             explain_todo: Vec::new(),
             explain_enqueued: FxHashSet::default(),
-            expl_cache: crate::lru_cache::LruCache::new(EUF_EXPL_CACHE_CAPACITY),
+            expl_cache: nixie_core::lru_cache::LruCache::new(EUF_EXPL_CACHE_CAPACITY),
             proof_stamp: 0,
         }
     }

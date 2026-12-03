@@ -2,6 +2,7 @@
 //! production module holds no test code (issue #64).
 
 use super::*;
+use num_traits::Signed;
 
 fn rat(n: i64) -> BigRational {
     BigRational::from_integer(BigInt::from(n))

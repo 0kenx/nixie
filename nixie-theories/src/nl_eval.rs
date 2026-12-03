@@ -38,7 +38,7 @@ use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 
 /// A value in a candidate interpretation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -693,23 +693,14 @@ fn euclidean(
             ))));
         }
     }
-    let m = dividend.to_integer();
-    let n = divisor.to_integer();
-    // Truncating division first, then correct the remainder into `[0, |n|)`.
-    let mut quotient = &m / &n;
-    let mut residue = &m - &quotient * &n;
-    if residue.is_negative() {
-        if n.is_positive() {
-            quotient -= BigInt::one();
-            residue += &n;
-        } else {
-            quotient += BigInt::one();
-            residue -= &n;
-        }
-    }
+    // The exact bignum path: the workspace's one Euclidean `div` / `mod`.
     Some(Value::Num(BigRational::from_integer(match part {
-        DivPart::Quotient => quotient,
-        DivPart::Residue => residue,
+        DivPart::Quotient => {
+            nixie_math::rational::div_euclid(&dividend.to_integer(), &divisor.to_integer())
+        }
+        DivPart::Residue => {
+            nixie_math::rational::mod_euclid(&dividend.to_integer(), &divisor.to_integer())
+        }
     })))
 }
 

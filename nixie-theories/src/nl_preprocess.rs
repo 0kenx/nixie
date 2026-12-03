@@ -375,12 +375,16 @@ pub fn eval_int(
                         Some(acc)
                     }
                     TermKind::Div(_, _) => match vals.as_slice() {
-                        [Some(a), Some(b)] if !b.is_zero() => euclidean_div(a, b),
+                        [Some(a), Some(b)] if !b.is_zero() => {
+                            Some(nixie_math::rational::div_euclid(a, b))
+                        }
                         // Division by zero is uninterpreted at this layer.
                         _ => None,
                     },
                     TermKind::Mod(_, _) => match vals.as_slice() {
-                        [Some(a), Some(b)] if !b.is_zero() => euclidean_mod(a, b),
+                        [Some(a), Some(b)] if !b.is_zero() => {
+                            Some(nixie_math::rational::mod_euclid(a, b))
+                        }
                         _ => None,
                     },
                     _ => None,
@@ -390,35 +394,6 @@ pub fn eval_int(
         }
     }
     memo.get(&term).cloned().flatten()
-}
-
-/// SMT-LIB Euclidean division: the quotient rounds so the remainder is
-/// always non-negative (`r = a − b·(a div b)`, `0 ≤ r < |b|`).
-fn euclidean_div(a: &BigInt, b: &BigInt) -> Option<BigInt> {
-    // num-bigint `/` and `%` truncate toward zero.  Euclidean division needs
-    // a non-negative remainder: when the truncated remainder is negative the
-    // quotient shifts by `-sign(b)` and the remainder becomes `r + |b|`.
-    let q = a / b;
-    let r = a % b;
-    if r.is_negative() {
-        if b.is_positive() {
-            Some(q - 1)
-        } else {
-            Some(q + 1)
-        }
-    } else {
-        Some(q)
-    }
-}
-
-fn euclidean_mod(a: &BigInt, b: &BigInt) -> Option<BigInt> {
-    let r = a % b;
-    if r.is_negative() {
-        let abs_b = BigInt::from(b.magnitude().clone());
-        Some(r + abs_b)
-    } else {
-        Some(r)
-    }
 }
 
 /// A linear form over symbols (variables, canonical monomials, opaque

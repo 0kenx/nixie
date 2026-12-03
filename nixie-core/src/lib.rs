@@ -129,7 +129,7 @@ pub mod no_std {
 }
 
 pub mod interner;
-pub(crate) mod lru_cache;
+pub mod lru_cache;
 mod prelude;
 
 // ======== Always-available modules (no_std compatible) ========

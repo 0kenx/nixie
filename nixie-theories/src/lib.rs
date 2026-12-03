@@ -101,7 +101,6 @@ pub mod fsm;
 pub mod goal;
 pub mod graph;
 pub mod hashcons;
-pub(crate) mod lru_cache;
 pub mod pb;
 pub mod propagation;
 #[cfg(feature = "std")]
