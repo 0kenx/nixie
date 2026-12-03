@@ -51,6 +51,35 @@ pub(super) enum ValueKey {
 /// Values tried per sort before minting gives up on a finite sort.
 const MAX_MINT_SCAN: u64 = 1 << 16;
 
+/// The values one minting pass may not reuse, and where in each sort the
+/// pass's scan for a fresh value resumes.  [`Context::fresh_value`] returns
+/// the smallest value of the sort not in use, scanning from zero upward;
+/// within a pass the set only grows, so every value below a scan's last
+/// candidate stays in use for the rest of the pass, and the next scan of
+/// the same sort resumes there.  Without the cursor the k-th fresh value
+/// of a pass cost k probes – n²/2 of them over n constants, each a hash
+/// of a big numeral (1.6 G instructions for the 2 560 points of a
+/// quantified-points goal at n = 2 560) – where the same values are minted
+/// either way.
+#[derive(Default)]
+pub(super) struct UsedValues {
+    set: FxHashSet<ValueKey>,
+    cursor: FxHashMap<SortId, u64>,
+}
+
+impl core::ops::Deref for UsedValues {
+    type Target = FxHashSet<ValueKey>;
+    fn deref(&self) -> &FxHashSet<ValueKey> {
+        &self.set
+    }
+}
+
+impl core::ops::DerefMut for UsedValues {
+    fn deref_mut(&mut self) -> &mut FxHashSet<ValueKey> {
+        &mut self.set
+    }
+}
+
 /// One argument's value, as far as a point needs it: a value term, or the
 /// class of an uninterpreted-sort term (whose witness the printers assign
 /// per class).
@@ -306,7 +335,7 @@ impl Context {
         &mut self,
         term: TermId,
         model: &crate::solver::Model,
-        used: &mut FxHashSet<ValueKey>,
+        used: &mut UsedValues,
     ) -> Option<TermId> {
         if let Some(value) = model.get(term)
             && let Some(key) = self.value_key(value)
@@ -476,8 +505,8 @@ impl Context {
         &self,
         model: &crate::solver::Model,
         minting: &FxHashSet<TermId>,
-    ) -> FxHashSet<ValueKey> {
-        let mut used: FxHashSet<ValueKey> = FxHashSet::default();
+    ) -> UsedValues {
+        let mut used: UsedValues = UsedValues::default();
         for index in 0..(self.terms.len() as u32) {
             let term = TermId(index);
             if let Some(key) = self.value_key(term)
@@ -567,9 +596,11 @@ impl Context {
 
     /// The smallest value of `sort` (from zero upward) not in `used`, marked
     /// used; `None` when a finite sort has none left within the scan bound.
-    fn fresh_value(&mut self, sort: SortId, used: &mut FxHashSet<ValueKey>) -> Option<TermId> {
+    fn fresh_value(&mut self, sort: SortId, used: &mut UsedValues) -> Option<TermId> {
         let kind = self.terms.sorts.get(sort).map(|s| s.kind.clone())?;
-        let mut candidate: u64 = 0;
+        // Resume where the pass's last scan of this sort stopped: every
+        // value below was in use then and still is (see `UsedValues`).
+        let mut candidate: u64 = used.cursor.get(&sort).copied().unwrap_or(0);
         while candidate < MAX_MINT_SCAN {
             let key = match kind {
                 SortKind::Int => ValueKey::Int(BigInt::from(candidate)),
@@ -585,6 +616,7 @@ impl Context {
                 _ => return None,
             };
             if used.insert(key.clone()) {
+                used.cursor.insert(sort, candidate + 1);
                 return Some(match key {
                     ValueKey::Int(value) => self.terms.mk_int(value),
                     ValueKey::Real(value) => {
