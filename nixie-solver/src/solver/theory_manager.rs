@@ -1274,6 +1274,7 @@ impl TheoryCallback for TheoryManager<'_> {
         self.processed_count += 1;
         self.statistics.theory_propagations += 1;
 
+        let moved_arith = is_positive || !matches!(constraint, Constraint::Eq(..));
         let result = self.process_constraint(var, constraint, is_positive, self.manager);
 
         // Track theory conflicts
@@ -1296,8 +1297,17 @@ impl TheoryCallback for TheoryManager<'_> {
         // asserting `(= x k)` (which pins `x ∈ [k,k]`) immediately forces every
         // `x ◦ c` ite condition at the current decision level – the mechanism
         // that shallows conflicts on finite-domain QF_UFIDL from ~96 to ~2.
+        // A disequality moves no arithmetic state (the EUF solver takes it,
+        // and nothing else: no bound, no row), so the bound derivation that
+        // follows an arithmetic assertion would re-derive what the last one
+        // did.  Skipped: on `QF_UFIDL/pete2/vlsat3_f30` the derive was
+        // 5 % of the instructions, and the pass after each negative
+        // equality found nothing (counters bit-identical with the skip).
         #[cfg(feature = "std")]
-        if matches!(result, TheoryCheckResult::Sat) && self.var_to_parsed_arith.contains_key(&var) {
+        if matches!(result, TheoryCheckResult::Sat)
+            && moved_arith
+            && self.var_to_parsed_arith.contains_key(&var)
+        {
             let mode = self.knobs.bound_prop;
             if mode != crate::knobs::BoundPropMode::Off
                 && self.bound_prop_armed
