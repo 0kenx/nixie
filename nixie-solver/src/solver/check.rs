@@ -4,6 +4,58 @@
 
 use super::*;
 
+/// The theory manager of one search round: the solver's theory solvers
+/// and atom tables under the round's routing (`pure_dl`, `sparse_dl`).
+/// Every round of `check_core_solving` – the first and each re-drive after
+/// a refinement – takes its manager from here, so a handle
+/// `TheoryManager` grows is threaded once (issue #128).
+///
+/// A macro, not a method: the rounds keep using `self.mbqi`, `self.sat`
+/// and the rest beside a live manager, which a `&mut self` constructor
+/// would borrow whole for its lifetime; expanded in place, the borrows
+/// stay disjoint.
+macro_rules! theory_manager {
+    ($solver:expr, $manager:expr, $pure_dl:expr, $sparse_dl:expr) => {{
+        let zero_term: TermId = $manager.mk_int(0);
+        TheoryManager::new(
+            $manager,
+            &mut $solver.euf,
+            &mut $solver.arith,
+            &mut $solver.bv,
+            &mut $solver.diff,
+            &mut $solver.registered_theories,
+            &mut $solver.arrays.array_theory,
+            &$solver.bv_route.bv_terms,
+            &$solver.atoms.var_to_constraint,
+            &$solver.atoms.var_to_parsed_arith,
+            &$solver.atoms.aprop_reason_to_var,
+            &$solver.atoms.term_to_var,
+            &$solver.atoms.var_to_term,
+            &$solver.quant.numarg_proxies,
+            &$solver.arith_enc.interface_const_pins,
+            zero_term,
+            &$solver.ite.ite_result_terms,
+            &mut $solver.derived_reasons,
+            $solver.config.theory_mode,
+            $solver.config.knobs,
+            &mut $solver.statistics,
+            $solver.budget.check_theory_conflict_ceiling,
+            $solver.config.max_decisions,
+            $solver.config.max_bv_embedded_checks,
+            $solver.bv_route.has_bv_arith_ops,
+            $solver.arrays.has_array_ops,
+            Some(&$solver.atoms.encoded_terms),
+            $solver.budget.check_deadline,
+            $solver.asserted.logic.as_deref(),
+            $pure_dl,
+            $sparse_dl,
+            $solver.distinct.has_injective_distinct,
+            &$solver.distinct.injective_distinct_specs,
+            $solver.sets.has_set_or_bag_terms,
+        )
+    }};
+}
+
 impl Solver {
     /// How many times a `sat` candidate the function-collision gate rejects
     /// is re-solved with the collision lemmas before the gate's `unknown`
@@ -722,30 +774,43 @@ impl Solver {
     /// one – such a term is unconstrained by construction, so any value
     /// satisfies it, `Model` completion supplies one, and the candidate model is
     /// still put through `Solver::model_refutes_assertions` before any `Sat`.
+    ///
+    /// The reset itself is [`Solver::reset_theories_for_round`]; this adds
+    /// the clear of the derived reasons, which the refinement rounds that
+    /// keep theirs call the reset alone for.
     pub(crate) fn rebase_theory_state(&mut self) {
-        // Root-level facts stay on the trail; only the decisions go.
-        self.sat.backtrack_to_root();
-        self.euf.reset();
-        self.arith.reset();
-        // The bit-vector solver additionally accumulates unit facts at its own
-        // base level (`assert_const` pinning `x = 5`), which are not wired into
-        // `Solver::push` / `pop` at all and would otherwise outlive both the
-        // check and a user `pop` – a stale `x = 5` refuting a later `(= x 6)`.
-        //
-        // A *unified* BV generation is the exception (Option A stage 1 of the
-        // BV-circuit unification campaign, `bv_unified`): its tables name
-        // vars of this SAT core, whose base-scope circuit clauses are
-        // permanent, so the memo stays truthful across rebases and only the
-        // embedded path's per-probe state is dropped.  Wiping here would
-        // orphan every linked atom into the pending-unlinked honesty gate
-        // and re-duplicate their circuits on the next link pass.
-        self.reset_bv_theory_for_round();
-        self.diff.reset();
+        self.reset_theories_for_round();
         // The tableau these explanations were read out of is gone, and so are
         // the equalities they justified; keeping them would let a later conflict
         // cite literals belonging to a retracted scope.  This also returns the
         // absolute scope-depth counter to zero, matching the solvers.
         self.derived_reasons.clear();
+    }
+
+    /// Take the search back to the root and reset every theory solver for a
+    /// new round: the rebase above, and the refinement rounds of
+    /// `check_core_solving` that re-drive the theories from the root-level
+    /// trail without clearing the derived reasons.
+    ///
+    /// Root-level facts stay on the trail; only the decisions go.  The
+    /// bit-vector solver additionally accumulates unit facts at its own base
+    /// level (`assert_const` pinning `x = 5`), which are not wired into
+    /// `Solver::push` / `pop` at all and would otherwise outlive both the
+    /// check and a user `pop` – a stale `x = 5` refuting a later `(= x 6)`.
+    ///
+    /// A *unified* BV generation is the exception (Option A stage 1 of the
+    /// BV-circuit unification campaign, `bv_unified`): its tables name vars
+    /// of this SAT core, whose base-scope circuit clauses are permanent, so
+    /// the memo stays truthful across rounds and only the embedded path's
+    /// per-probe state is dropped.  Wiping here would orphan every linked
+    /// atom into the pending-unlinked honesty gate and re-duplicate their
+    /// circuits on the next link pass.
+    pub(crate) fn reset_theories_for_round(&mut self) {
+        self.sat.backtrack_to_root();
+        self.euf.reset();
+        self.arith.reset();
+        self.reset_bv_theory_for_round();
+        self.diff.reset();
     }
 
     /// Reset the BV theory solver for a search-round boundary (the rebase
@@ -1734,43 +1799,7 @@ impl Solver {
         }
 
         // Run SAT solver with theory integration
-        let zero_term = manager.mk_int(0);
-        let mut theory_manager = TheoryManager::new(
-            manager,
-            &mut self.euf,
-            &mut self.arith,
-            &mut self.bv,
-            &mut self.diff,
-            &mut self.registered_theories,
-            &mut self.arrays.array_theory,
-            &self.bv_route.bv_terms,
-            &self.atoms.var_to_constraint,
-            &self.atoms.var_to_parsed_arith,
-            &self.atoms.aprop_reason_to_var,
-            &self.atoms.term_to_var,
-            &self.atoms.var_to_term,
-            &self.quant.numarg_proxies,
-            &self.arith_enc.interface_const_pins,
-            zero_term,
-            &self.ite.ite_result_terms,
-            &mut self.derived_reasons,
-            self.config.theory_mode,
-            self.config.knobs,
-            &mut self.statistics,
-            self.budget.check_theory_conflict_ceiling,
-            self.config.max_decisions,
-            self.config.max_bv_embedded_checks,
-            self.bv_route.has_bv_arith_ops,
-            self.arrays.has_array_ops,
-            Some(&self.atoms.encoded_terms),
-            self.budget.check_deadline,
-            self.asserted.logic.as_deref(),
-            pure_dl,
-            sparse_dl,
-            self.distinct.has_injective_distinct,
-            &self.distinct.injective_distinct_specs,
-            self.sets.has_set_or_bag_terms,
-        );
+        let mut theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
 
         // MBQI loop for quantified formulas
         let max_mbqi_iterations = 100;
@@ -1940,49 +1969,8 @@ impl Solver {
                             && !theory_manager.unjustified_conflict()
                             && self.config.max_conflicts == 0;
                         if may_branch_round && self.refine_lia_branch_requests(manager) {
-                            self.sat.backtrack_to_root();
-                            self.euf.reset();
-                            self.arith.reset();
-                            self.reset_bv_theory_for_round();
-                            self.diff.reset();
                             self.rebase_theory_state();
-                            let zero_term = manager.mk_int(0);
-                            theory_manager = TheoryManager::new(
-                                manager,
-                                &mut self.euf,
-                                &mut self.arith,
-                                &mut self.bv,
-                                &mut self.diff,
-                                &mut self.registered_theories,
-                                &mut self.arrays.array_theory,
-                                &self.bv_route.bv_terms,
-                                &self.atoms.var_to_constraint,
-                                &self.atoms.var_to_parsed_arith,
-                                &self.atoms.aprop_reason_to_var,
-                                &self.atoms.term_to_var,
-                                &self.atoms.var_to_term,
-                                &self.quant.numarg_proxies,
-                                &self.arith_enc.interface_const_pins,
-                                zero_term,
-                                &self.ite.ite_result_terms,
-                                &mut self.derived_reasons,
-                                self.config.theory_mode,
-                                self.config.knobs,
-                                &mut self.statistics,
-                                self.budget.check_theory_conflict_ceiling,
-                                self.config.max_decisions,
-                                self.config.max_bv_embedded_checks,
-                                self.bv_route.has_bv_arith_ops,
-                                self.arrays.has_array_ops,
-                                Some(&self.atoms.encoded_terms),
-                                self.budget.check_deadline,
-                                self.asserted.logic.as_deref(),
-                                pure_dl,
-                                sparse_dl,
-                                self.distinct.has_injective_distinct,
-                                &self.distinct.injective_distinct_specs,
-                                self.sets.has_set_or_bag_terms,
-                            );
+                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                             continue;
                         }
                         // A real theory conflict was dropped at the conflict
@@ -2149,43 +2137,7 @@ impl Solver {
                         // replayed search will re-derive.
                         self.debug_check_invariants("check_core: after array-lemma backtrack");
                         // Re-solve with the freshly asserted array lemmas.
-                        let zero_term = manager.mk_int(0);
-                        theory_manager = TheoryManager::new(
-                            manager,
-                            &mut self.euf,
-                            &mut self.arith,
-                            &mut self.bv,
-                            &mut self.diff,
-                            &mut self.registered_theories,
-                            &mut self.arrays.array_theory,
-                            &self.bv_route.bv_terms,
-                            &self.atoms.var_to_constraint,
-                            &self.atoms.var_to_parsed_arith,
-                            &self.atoms.aprop_reason_to_var,
-                            &self.atoms.term_to_var,
-                            &self.atoms.var_to_term,
-                            &self.quant.numarg_proxies,
-                            &self.arith_enc.interface_const_pins,
-                            zero_term,
-                            &self.ite.ite_result_terms,
-                            &mut self.derived_reasons,
-                            self.config.theory_mode,
-                            self.config.knobs,
-                            &mut self.statistics,
-                            self.budget.check_theory_conflict_ceiling,
-                            self.config.max_decisions,
-                            self.config.max_bv_embedded_checks,
-                            self.bv_route.has_bv_arith_ops,
-                            self.arrays.has_array_ops,
-                            Some(&self.atoms.encoded_terms),
-                            self.budget.check_deadline,
-                            self.asserted.logic.as_deref(),
-                            pure_dl,
-                            sparse_dl,
-                            self.distinct.has_injective_distinct,
-                            &self.distinct.injective_distinct_specs,
-                            self.sets.has_set_or_bag_terms,
-                        );
+                        theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                         continue;
                     }
                     // Non-convex arrangement refinement: the tentative
@@ -2204,43 +2156,7 @@ impl Solver {
                             return SolverResult::Unknown;
                         }
                         self.rebase_theory_state();
-                        let zero_term = manager.mk_int(0);
-                        theory_manager = TheoryManager::new(
-                            manager,
-                            &mut self.euf,
-                            &mut self.arith,
-                            &mut self.bv,
-                            &mut self.diff,
-                            &mut self.registered_theories,
-                            &mut self.arrays.array_theory,
-                            &self.bv_route.bv_terms,
-                            &self.atoms.var_to_constraint,
-                            &self.atoms.var_to_parsed_arith,
-                            &self.atoms.aprop_reason_to_var,
-                            &self.atoms.term_to_var,
-                            &self.atoms.var_to_term,
-                            &self.quant.numarg_proxies,
-                            &self.arith_enc.interface_const_pins,
-                            zero_term,
-                            &self.ite.ite_result_terms,
-                            &mut self.derived_reasons,
-                            self.config.theory_mode,
-                            self.config.knobs,
-                            &mut self.statistics,
-                            self.budget.check_theory_conflict_ceiling,
-                            self.config.max_decisions,
-                            self.config.max_bv_embedded_checks,
-                            self.bv_route.has_bv_arith_ops,
-                            self.arrays.has_array_ops,
-                            Some(&self.atoms.encoded_terms),
-                            self.budget.check_deadline,
-                            self.asserted.logic.as_deref(),
-                            pure_dl,
-                            sparse_dl,
-                            self.distinct.has_injective_distinct,
-                            &self.distinct.injective_distinct_specs,
-                            self.sets.has_set_or_bag_terms,
-                        );
+                        theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                         continue;
                     }
 
@@ -2268,48 +2184,9 @@ impl Solver {
                                 bv_pending_rounds += 1;
                                 let linked = self.link_pending_bv_atoms(manager);
                                 if linked > 0 {
-                                    self.sat.backtrack_to_root();
-                                    self.euf.reset();
-                                    self.arith.reset();
-                                    self.reset_bv_theory_for_round();
-                                    self.diff.reset();
-                                    let zero_term = manager.mk_int(0);
-                                    theory_manager = TheoryManager::new(
-                                        manager,
-                                        &mut self.euf,
-                                        &mut self.arith,
-                                        &mut self.bv,
-                                        &mut self.diff,
-                                        &mut self.registered_theories,
-                                        &mut self.arrays.array_theory,
-                                        &self.bv_route.bv_terms,
-                                        &self.atoms.var_to_constraint,
-                                        &self.atoms.var_to_parsed_arith,
-                                        &self.atoms.aprop_reason_to_var,
-                                        &self.atoms.term_to_var,
-                                        &self.atoms.var_to_term,
-                                        &self.quant.numarg_proxies,
-                                        &self.arith_enc.interface_const_pins,
-                                        zero_term,
-                                        &self.ite.ite_result_terms,
-                                        &mut self.derived_reasons,
-                                        self.config.theory_mode,
-                                        self.config.knobs,
-                                        &mut self.statistics,
-                                        self.budget.check_theory_conflict_ceiling,
-                                        self.config.max_decisions,
-                                        self.config.max_bv_embedded_checks,
-                                        self.bv_route.has_bv_arith_ops,
-                                        self.arrays.has_array_ops,
-                                        Some(&self.atoms.encoded_terms),
-                                        self.budget.check_deadline,
-                                        self.asserted.logic.as_deref(),
-                                        pure_dl,
-                                        sparse_dl,
-                                        self.distinct.has_injective_distinct,
-                                        &self.distinct.injective_distinct_specs,
-                                        self.sets.has_set_or_bag_terms,
-                                    );
+                                    self.reset_theories_for_round();
+                                    theory_manager =
+                                        theory_manager!(self, manager, pure_dl, sparse_dl);
                                     continue;
                                 }
                                 // Nothing was linkable: every pending atom is a
@@ -2410,48 +2287,8 @@ impl Solver {
                         if !colocated_split_pairs.is_empty()
                             && self.refine_colocated_splits(manager, colocated_split_pairs)
                         {
-                            self.sat.backtrack_to_root();
-                            self.euf.reset();
-                            self.arith.reset();
-                            self.reset_bv_theory_for_round();
-                            self.diff.reset();
-                            let zero_term = manager.mk_int(0);
-                            theory_manager = TheoryManager::new(
-                                manager,
-                                &mut self.euf,
-                                &mut self.arith,
-                                &mut self.bv,
-                                &mut self.diff,
-                                &mut self.registered_theories,
-                                &mut self.arrays.array_theory,
-                                &self.bv_route.bv_terms,
-                                &self.atoms.var_to_constraint,
-                                &self.atoms.var_to_parsed_arith,
-                                &self.atoms.aprop_reason_to_var,
-                                &self.atoms.term_to_var,
-                                &self.atoms.var_to_term,
-                                &self.quant.numarg_proxies,
-                                &self.arith_enc.interface_const_pins,
-                                zero_term,
-                                &self.ite.ite_result_terms,
-                                &mut self.derived_reasons,
-                                self.config.theory_mode,
-                                self.config.knobs,
-                                &mut self.statistics,
-                                self.budget.check_theory_conflict_ceiling,
-                                self.config.max_decisions,
-                                self.config.max_bv_embedded_checks,
-                                self.bv_route.has_bv_arith_ops,
-                                self.arrays.has_array_ops,
-                                Some(&self.atoms.encoded_terms),
-                                self.budget.check_deadline,
-                                self.asserted.logic.as_deref(),
-                                pure_dl,
-                                sparse_dl,
-                                self.distinct.has_injective_distinct,
-                                &self.distinct.injective_distinct_specs,
-                                self.sets.has_set_or_bag_terms,
-                            );
+                            self.reset_theories_for_round();
+                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                             continue;
                         }
 
@@ -2464,48 +2301,8 @@ impl Solver {
                             // (only level-scoped pops), so we drop the trail to
                             // root and reset the three theory solvers.  The fresh
                             // `TheoryManager` then re-drives them from scratch.
-                            self.sat.backtrack_to_root();
-                            self.euf.reset();
-                            self.arith.reset();
-                            self.reset_bv_theory_for_round();
-                            self.diff.reset();
-                            let zero_term = manager.mk_int(0);
-                            theory_manager = TheoryManager::new(
-                                manager,
-                                &mut self.euf,
-                                &mut self.arith,
-                                &mut self.bv,
-                                &mut self.diff,
-                                &mut self.registered_theories,
-                                &mut self.arrays.array_theory,
-                                &self.bv_route.bv_terms,
-                                &self.atoms.var_to_constraint,
-                                &self.atoms.var_to_parsed_arith,
-                                &self.atoms.aprop_reason_to_var,
-                                &self.atoms.term_to_var,
-                                &self.atoms.var_to_term,
-                                &self.quant.numarg_proxies,
-                                &self.arith_enc.interface_const_pins,
-                                zero_term,
-                                &self.ite.ite_result_terms,
-                                &mut self.derived_reasons,
-                                self.config.theory_mode,
-                                self.config.knobs,
-                                &mut self.statistics,
-                                self.budget.check_theory_conflict_ceiling,
-                                self.config.max_decisions,
-                                self.config.max_bv_embedded_checks,
-                                self.bv_route.has_bv_arith_ops,
-                                self.arrays.has_array_ops,
-                                Some(&self.atoms.encoded_terms),
-                                self.budget.check_deadline,
-                                self.asserted.logic.as_deref(),
-                                pure_dl,
-                                sparse_dl,
-                                self.distinct.has_injective_distinct,
-                                &self.distinct.injective_distinct_specs,
-                                self.sets.has_set_or_bag_terms,
-                            );
+                            self.reset_theories_for_round();
+                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                             continue;
                         }
                         // Care-graph equality atoms are now pre-encoded up front
@@ -2561,43 +2358,7 @@ impl Solver {
                                     self.outcome.model_blocks_nongenuine.saturating_add(1);
                             }
                             if self.block_refuted_model_and_rebase() {
-                                let zero_term = manager.mk_int(0);
-                                theory_manager = TheoryManager::new(
-                                    manager,
-                                    &mut self.euf,
-                                    &mut self.arith,
-                                    &mut self.bv,
-                                    &mut self.diff,
-                                    &mut self.registered_theories,
-                                    &mut self.arrays.array_theory,
-                                    &self.bv_route.bv_terms,
-                                    &self.atoms.var_to_constraint,
-                                    &self.atoms.var_to_parsed_arith,
-                                    &self.atoms.aprop_reason_to_var,
-                                    &self.atoms.term_to_var,
-                                    &self.atoms.var_to_term,
-                                    &self.quant.numarg_proxies,
-                                    &self.arith_enc.interface_const_pins,
-                                    zero_term,
-                                    &self.ite.ite_result_terms,
-                                    &mut self.derived_reasons,
-                                    self.config.theory_mode,
-                                    self.config.knobs,
-                                    &mut self.statistics,
-                                    self.budget.check_theory_conflict_ceiling,
-                                    self.config.max_decisions,
-                                    self.config.max_bv_embedded_checks,
-                                    self.bv_route.has_bv_arith_ops,
-                                    self.arrays.has_array_ops,
-                                    Some(&self.atoms.encoded_terms),
-                                    self.budget.check_deadline,
-                                    self.asserted.logic.as_deref(),
-                                    pure_dl,
-                                    sparse_dl,
-                                    self.distinct.has_injective_distinct,
-                                    &self.distinct.injective_distinct_specs,
-                                    self.sets.has_set_or_bag_terms,
-                                );
+                                theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                                 continue;
                             }
                             // Nothing left to try: the budget is spent, the
@@ -2622,49 +2383,8 @@ impl Solver {
                         // and the argument-pair care-split plus its
                         // trichotomy force the decision.
                         if self.repair_congruence_gap(manager) {
-                            self.sat.backtrack_to_root();
-                            self.euf.reset();
-                            self.arith.reset();
-                            self.reset_bv_theory_for_round();
-                            self.diff.reset();
                             self.rebase_theory_state();
-                            let zero_term = manager.mk_int(0);
-                            theory_manager = TheoryManager::new(
-                                manager,
-                                &mut self.euf,
-                                &mut self.arith,
-                                &mut self.bv,
-                                &mut self.diff,
-                                &mut self.registered_theories,
-                                &mut self.arrays.array_theory,
-                                &self.bv_route.bv_terms,
-                                &self.atoms.var_to_constraint,
-                                &self.atoms.var_to_parsed_arith,
-                                &self.atoms.aprop_reason_to_var,
-                                &self.atoms.term_to_var,
-                                &self.atoms.var_to_term,
-                                &self.quant.numarg_proxies,
-                                &self.arith_enc.interface_const_pins,
-                                zero_term,
-                                &self.ite.ite_result_terms,
-                                &mut self.derived_reasons,
-                                self.config.theory_mode,
-                                self.config.knobs,
-                                &mut self.statistics,
-                                self.budget.check_theory_conflict_ceiling,
-                                self.config.max_decisions,
-                                self.config.max_bv_embedded_checks,
-                                self.bv_route.has_bv_arith_ops,
-                                self.arrays.has_array_ops,
-                                Some(&self.atoms.encoded_terms),
-                                self.budget.check_deadline,
-                                self.asserted.logic.as_deref(),
-                                pure_dl,
-                                sparse_dl,
-                                self.distinct.has_injective_distinct,
-                                &self.distinct.injective_distinct_specs,
-                                self.sets.has_set_or_bag_terms,
-                            );
+                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                             continue;
                         }
 
@@ -2685,48 +2405,9 @@ impl Solver {
                             if !collisions.is_empty() {
                                 self.outcome.model = None;
                                 if self.refine_colocated_splits(manager, collisions) {
-                                    self.sat.backtrack_to_root();
-                                    self.euf.reset();
-                                    self.arith.reset();
-                                    self.reset_bv_theory_for_round();
-                                    self.diff.reset();
-                                    let zero_term = manager.mk_int(0);
-                                    theory_manager = TheoryManager::new(
-                                        manager,
-                                        &mut self.euf,
-                                        &mut self.arith,
-                                        &mut self.bv,
-                                        &mut self.diff,
-                                        &mut self.registered_theories,
-                                        &mut self.arrays.array_theory,
-                                        &self.bv_route.bv_terms,
-                                        &self.atoms.var_to_constraint,
-                                        &self.atoms.var_to_parsed_arith,
-                                        &self.atoms.aprop_reason_to_var,
-                                        &self.atoms.term_to_var,
-                                        &self.atoms.var_to_term,
-                                        &self.quant.numarg_proxies,
-                                        &self.arith_enc.interface_const_pins,
-                                        zero_term,
-                                        &self.ite.ite_result_terms,
-                                        &mut self.derived_reasons,
-                                        self.config.theory_mode,
-                                        self.config.knobs,
-                                        &mut self.statistics,
-                                        self.budget.check_theory_conflict_ceiling,
-                                        self.config.max_decisions,
-                                        self.config.max_bv_embedded_checks,
-                                        self.bv_route.has_bv_arith_ops,
-                                        self.arrays.has_array_ops,
-                                        Some(&self.atoms.encoded_terms),
-                                        self.budget.check_deadline,
-                                        self.asserted.logic.as_deref(),
-                                        pure_dl,
-                                        sparse_dl,
-                                        self.distinct.has_injective_distinct,
-                                        &self.distinct.injective_distinct_specs,
-                                        self.sets.has_set_or_bag_terms,
-                                    );
+                                    self.reset_theories_for_round();
+                                    theory_manager =
+                                        theory_manager!(self, manager, pure_dl, sparse_dl);
                                     continue;
                                 }
                                 self.outcome.certification_failure = Some(
@@ -3328,43 +3009,7 @@ impl Solver {
                     if round_goal_has_uf {
                         self.intern_compound_uf_args_into_arith(manager);
                     }
-                    let zero_term = manager.mk_int(0);
-                    theory_manager = TheoryManager::new(
-                        manager,
-                        &mut self.euf,
-                        &mut self.arith,
-                        &mut self.bv,
-                        &mut self.diff,
-                        &mut self.registered_theories,
-                        &mut self.arrays.array_theory,
-                        &self.bv_route.bv_terms,
-                        &self.atoms.var_to_constraint,
-                        &self.atoms.var_to_parsed_arith,
-                        &self.atoms.aprop_reason_to_var,
-                        &self.atoms.term_to_var,
-                        &self.atoms.var_to_term,
-                        &self.quant.numarg_proxies,
-                        &self.arith_enc.interface_const_pins,
-                        zero_term,
-                        &self.ite.ite_result_terms,
-                        &mut self.derived_reasons,
-                        self.config.theory_mode,
-                        self.config.knobs,
-                        &mut self.statistics,
-                        self.budget.check_theory_conflict_ceiling,
-                        self.config.max_decisions,
-                        self.config.max_bv_embedded_checks,
-                        self.bv_route.has_bv_arith_ops,
-                        self.arrays.has_array_ops,
-                        Some(&self.atoms.encoded_terms),
-                        self.budget.check_deadline,
-                        self.asserted.logic.as_deref(),
-                        pure_dl,
-                        sparse_dl,
-                        self.distinct.has_injective_distinct,
-                        &self.distinct.injective_distinct_specs,
-                        self.sets.has_set_or_bag_terms,
-                    );
+                    theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                 }
             }
         }
