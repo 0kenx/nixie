@@ -124,10 +124,11 @@ impl Context {
             return true;
         }
         let mut budget = MAX_DECIDE_STEPS;
-        closed.iter().all(|&assertion| {
+        let all = closed.iter().all(|&assertion| {
             let result = self.decide_closed(assertion, &mut budget);
             result == Some(true)
-        })
+        });
+        all
     }
 
     /// One assertion of the goal, closed by `printed`, shown true by exact
@@ -335,8 +336,19 @@ impl Context {
                 // Not mentioned: every sort is non-empty, so it drops out.
                 continue;
             }
-            let domain = self.domain_of(var, sort, body, universal)?;
             bound.push(var);
+        }
+        // The body's table reads, resolved per point below before the body
+        // is substituted: a chain of n rows read at a numeral is its row,
+        // and substituting the chain to find that out walks every row (n²
+        // node visits over n points).  With the row in the map the chain is
+        // one lookup and the walk is the body around it.  A variable the
+        // body reads only through its tables also has an exact domain
+        // (`table_domain`).
+        let tables = self.table_reads(body, &bound);
+        for &var in &bound {
+            let sort = self.terms.get(var).map(|d| d.sort)?;
+            let domain = self.domain_of(var, sort, body, universal, &tables)?;
             domains.push(domain);
         }
         if bound.is_empty() {
@@ -356,14 +368,6 @@ impl Context {
                 .filter(|&t| t <= MAX_ENUMERATED_POINTS)?;
         }
         let exhaustive = domains.iter().all(|d| d.exhaustive);
-        // The body's table reads, resolved per point below before the body
-        // is substituted: a chain of n rows read at a numeral is its row,
-        // and substituting the chain to find that out walks every row (n²
-        // node visits over n points, the whole cost of certifying a
-        // printed table at its own points – #82's cells).  With the row
-        // in the map the chain is one lookup and the walk is the body
-        // around it.
-        let tables = self.table_reads(body, &bound);
         let mut instances = Vec::with_capacity(total);
         let mut position: Vec<usize> = vec![0; domains.len()];
         for _ in 0..total {
@@ -406,6 +410,94 @@ impl Context {
 
     /// The domain a bound variable is enumerated over, or `None` when no
     /// enumeration can speak for it.
+    /// The exact domain of a variable the body reads only through
+    /// numeral-keyed tables and numeral equalities: every integer key of a
+    /// table reading it over `Int` (every key over `Real`), every numeral
+    /// it is equated with outside a table, and one value above them all.
+    /// Each point of the sort selects a row or the `else` of every table
+    /// that reads the variable and fixes every equality, and the body
+    /// depends on the variable through nothing else, so the body's truth at
+    /// these points is its truth everywhere – a universal certified by
+    /// enumeration alone, with no validity query.  (The simplified body of a
+    /// printed table under a comparison often has its first row peeled into
+    /// a disjunct `(= x k)`, an equality outside the chain: the same
+    /// reading.)  `None` when the variable is read in any other way, or
+    /// when the keys are too many to enumerate; the literal sampling below
+    /// then stands.  A non-integer key of an `Int` variable selects no row
+    /// and is left out.
+    fn table_domain(
+        &mut self,
+        var: TermId,
+        sort: &SortKind,
+        body: TermId,
+        tables: &[TableRead],
+    ) -> Option<Domain> {
+        let integers = matches!(sort, SortKind::Int);
+        let mut keys: Vec<num_rational::BigRational> = Vec::new();
+        for table in tables.iter().filter(|t| t.variable == var) {
+            keys.extend(
+                table
+                    .rows
+                    .keys()
+                    .filter(|k| !integers || k.is_integer())
+                    .cloned(),
+            );
+        }
+        // Every occurrence of the variable lies inside a table head or an
+        // equality with a numeral: walk the body around the heads, meeting
+        // the variable nowhere else and collecting what it is equated with.
+        let heads: FxHashSet<TermId> = tables.iter().map(|t| t.head).collect();
+        let mut stack = vec![body];
+        let mut seen = FxHashSet::default();
+        while let Some(term) = stack.pop() {
+            if heads.contains(&term) || !seen.insert(term) {
+                continue;
+            }
+            let node = self.terms.get(term)?;
+            if let TermKind::Eq(lhs, rhs) = &node.kind {
+                let other = match (*lhs == var, *rhs == var) {
+                    (true, false) => Some(*rhs),
+                    (false, true) => Some(*lhs),
+                    _ => None,
+                };
+                if let Some(key) = other.and_then(|t| numeral_value(t, &self.terms)) {
+                    if !integers || key.is_integer() {
+                        keys.push(key);
+                    }
+                    continue;
+                }
+            }
+            if term == var {
+                return None;
+            }
+            stack.extend(nixie_core::ast::traversal::get_children(&node.kind));
+        }
+        keys.sort();
+        keys.dedup();
+        let one = num_rational::BigRational::from_integer(1.into());
+        let above = keys.last().map(|k| k + &one).unwrap_or(one);
+        let mut points: Vec<TermId> = Vec::with_capacity(keys.len() + 1);
+        for key in &keys {
+            points.push(self.numeral_term(key)?);
+        }
+        points.push(self.numeral_term(&above)?);
+        (points.len() <= MAX_ENUMERATED_POINTS).then_some(Domain {
+            points,
+            exhaustive: true,
+        })
+    }
+
+    /// A rational as a term: an `Int` literal when it is whole, a quotient
+    /// of two otherwise.
+    fn numeral_term(&mut self, value: &num_rational::BigRational) -> Option<TermId> {
+        if value.is_integer() {
+            return Some(self.terms.mk_int(value.to_integer()));
+        }
+        let numer = self.terms.mk_int(value.numer().clone());
+        let denom = self.terms.mk_int(value.denom().clone());
+        Some(self.terms.mk_rdiv(numer, denom))
+    }
+
     /// The table reads of `body` over the bound variables `bound`: every
     /// maximal `ite` mentioning one of them, when the whole chain is rows
     /// `(= x kⱼ)` or `(= kⱼ x)` with a numeral key and a value free of the
@@ -500,6 +592,7 @@ impl Context {
         sort: SortId,
         body: TermId,
         universal: bool,
+        tables: &[TableRead],
     ) -> Option<Domain> {
         match self.terms.sorts.get(sort).map(|s| s.kind.clone())? {
             SortKind::Bool => Some(Domain {
@@ -512,6 +605,16 @@ impl Context {
                     .collect(),
                 exhaustive: true,
             }),
+            SortKind::Int | SortKind::Real
+                if let Some(domain) = self.table_domain(
+                    var,
+                    &self.terms.sorts.get(sort).map(|s| s.kind.clone())?,
+                    body,
+                    tables,
+                ) =>
+            {
+                Some(domain)
+            }
             SortKind::Int => {
                 if universal
                     && let Some(TermKind::Implies(guard, _)) =
@@ -796,7 +899,6 @@ impl Context {
         }
     }
 
-    /// The literal a closed quantifier-free scalar term evaluates to.
     fn value_term_of(&mut self, term: TermId) -> Option<TermId> {
         let sort = self.terms.get(term)?.sort;
         if sort == self.terms.sorts.bool_sort {
@@ -903,21 +1005,7 @@ impl Context {
 
     /// Whether `term` holds a quantifier.
     fn has_quantifier(&self, term: TermId) -> bool {
-        let mut stack: Vec<TermId> = vec![term];
-        let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        while let Some(current) = stack.pop() {
-            if !visited.insert(current) {
-                continue;
-            }
-            let Some(data) = self.terms.get(current) else {
-                continue;
-            };
-            if matches!(data.kind, TermKind::Forall { .. } | TermKind::Exists { .. }) {
-                return true;
-            }
-            stack.extend(nixie_core::ast::traversal::get_children(&data.kind));
-        }
-        false
+        self.terms.contains_quantifier(term)
     }
 
     /// Whether `term` is `Bool`-sorted.
