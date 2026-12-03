@@ -54,6 +54,31 @@ struct Domain {
     points: Vec<TermId>,
     exhaustive: bool,
 }
+/// A printed function's table once expanded into a body: a maximal `ite`
+/// chain whose rows read one bound variable against numeral keys.  The
+/// first row whose key equals the variable's value wins, as the chain
+/// reads; no row, the `else`.
+struct TableRead {
+    head: TermId,
+    variable: TermId,
+    rows: FxHashMap<num_rational::BigRational, TermId>,
+    otherwise: TermId,
+}
+
+/// A numeral's value, `Int` or `Real` literal alike.
+fn numeral_value(
+    term: TermId,
+    manager: &nixie_core::ast::TermManager,
+) -> Option<num_rational::BigRational> {
+    match &manager.get(term)?.kind {
+        TermKind::IntConst(n) => Some(num_rational::BigRational::from_integer(n.clone())),
+        TermKind::RealConst(r) => Some(num_rational::BigRational::new(
+            num_bigint::BigInt::from(*r.numer()),
+            num_bigint::BigInt::from(*r.denom()),
+        )),
+        _ => None,
+    }
+}
 
 enum DecisionOp {
     Not,
@@ -344,15 +369,33 @@ impl Context {
                 .filter(|&t| t <= MAX_ENUMERATED_POINTS)?;
         }
         let exhaustive = domains.iter().all(|d| d.exhaustive);
+        // The body's table reads, resolved per point below before the body
+        // is substituted: a chain of n rows read at a numeral is its row,
+        // and substituting the chain to find that out walks every row (n²
+        // node visits over n points, the whole cost of certifying a
+        // printed table at its own points – #82's cells).  With the row
+        // in the map the chain is one lookup and the walk is the body
+        // around it.
+        let tables = self.table_reads(body, &bound);
         let mut instances = Vec::with_capacity(total);
         let mut position: Vec<usize> = vec![0; domains.len()];
         for _ in 0..total {
-            let map: FxHashMap<TermId, TermId> = bound
+            let mut map: FxHashMap<TermId, TermId> = bound
                 .iter()
                 .zip(&position)
                 .zip(&domains)
                 .map(|((&var, &i), domain)| (var, domain.points[i]))
                 .collect();
+            for table in &tables {
+                let Some(value) = map.get(&table.variable).copied() else {
+                    continue;
+                };
+                let Some(key) = numeral_value(value, &self.terms) else {
+                    continue;
+                };
+                let row = table.rows.get(&key).copied().unwrap_or(table.otherwise);
+                map.insert(table.head, row);
+            }
             let instance = self.terms.substitute(body, &map);
             instances.push(instance);
             for (slot, domain) in position.iter_mut().zip(&domains).rev() {
@@ -376,6 +419,94 @@ impl Context {
 
     /// The domain a bound variable is enumerated over, or `None` when no
     /// enumeration can speak for it.
+    /// The table reads of `body` over the bound variables `bound`: every
+    /// maximal `ite` mentioning one of them, when the whole chain is rows
+    /// `(= x kⱼ)` or `(= kⱼ x)` with a numeral key and a value free of the
+    /// bound variables, over an `else` free of them too.  A chain of any
+    /// other shape is no table read; the body is then substituted as
+    /// before, the chain included.
+    fn table_reads(&self, body: TermId, bound: &[TermId]) -> Vec<TableRead> {
+        let mentions_bound = |term: TermId| {
+            self.terms
+                .free_vars_including_patterns(term)
+                .iter()
+                .any(|var| bound.contains(var))
+        };
+        let mut tables = Vec::new();
+        let mut stack = vec![body];
+        let mut seen = FxHashSet::default();
+        while let Some(term) = stack.pop() {
+            if !seen.insert(term) {
+                continue;
+            }
+            let Some(kind) = self.terms.get(term).map(|t| t.kind.clone()) else {
+                continue;
+            };
+            // Only an `ite` can head a chain; one that does not mention the
+            // bound variables has no table below it either (its free
+            // variables are its children's), so the walk stops there.
+            if matches!(kind, TermKind::Ite(..)) && !mentions_bound(term) {
+                continue;
+            }
+            if let TermKind::Ite(..) = kind
+                && let Some(table) = self.table_read(term, bound)
+            {
+                tables.push(table);
+                continue;
+            }
+            stack.extend(nixie_core::ast::traversal::get_children(&kind));
+        }
+        tables
+    }
+
+    /// `head` as a table read over `bound`, when every row of the chain
+    /// reads one bound variable against a numeral.
+    fn table_read(&self, head: TermId, bound: &[TermId]) -> Option<TableRead> {
+        let mut rows: FxHashMap<num_rational::BigRational, TermId> = FxHashMap::default();
+        let mut variable: Option<TermId> = None;
+        let free_of_bound = |term: TermId| {
+            self.terms
+                .free_vars_including_patterns(term)
+                .iter()
+                .all(|var| !bound.contains(var))
+        };
+        let mut current = head;
+        loop {
+            let Some(TermKind::Ite(guard, then_value, else_value)) =
+                self.terms.get(current).map(|t| t.kind.clone())
+            else {
+                break;
+            };
+            let TermKind::Eq(lhs, rhs) = self.terms.get(guard).map(|t| t.kind.clone())? else {
+                return None;
+            };
+            let (var, key) = match (bound.contains(&lhs), bound.contains(&rhs)) {
+                (true, false) => (lhs, rhs),
+                (false, true) => (rhs, lhs),
+                _ => return None,
+            };
+            if variable.is_some_and(|v| v != var) {
+                return None;
+            }
+            variable = Some(var);
+            let key = numeral_value(key, &self.terms)?;
+            if !free_of_bound(then_value) {
+                return None;
+            }
+            rows.entry(key).or_insert(then_value);
+            current = else_value;
+        }
+        if !free_of_bound(current) {
+            return None;
+        }
+        Some(TableRead {
+            head,
+            variable: variable?,
+            rows,
+            otherwise: current,
+        })
+    }
+
     fn domain_of(
         &mut self,
         var: TermId,
