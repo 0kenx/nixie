@@ -41,6 +41,7 @@
 //! `nixie-solver` logs proofs with real assertion-level conclusions --
 //! without any further changes here.
 
+use crate::strip_comments;
 use nixie_proof::proof::{Proof, ProofStep};
 use nixie_proof::replay::ProofReplayer;
 use nixie_proof::{
@@ -116,25 +117,6 @@ pub struct InterpolationStatistics {
     pub time_us: u64,
     /// Algorithm requested (mcmillan/pudlak/huang)
     pub algorithm: String,
-}
-
-/// Strip `;`-comments from an SMT-LIB2 script (to end of line).
-fn strip_comments(script: &str) -> String {
-    let mut out = String::with_capacity(script.len());
-    let mut chars = script.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == ';' {
-            for c2 in chars.by_ref() {
-                if c2 == '\n' {
-                    out.push('\n');
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// Split a script into its top-level parenthesized forms, using paren-depth

@@ -10,6 +10,7 @@
 
 use super::partition::Symbol;
 use super::term::InterpolantTerm;
+use crate::{split_top_level, strip_wrapped};
 use rustc_hash::FxHashSet;
 
 /// Parse a textual clause conclusion into its literals.
@@ -52,52 +53,6 @@ fn parse_literal(text: &str) -> InterpolantTerm {
         term = InterpolantTerm::not(term);
     }
     term
-}
-
-/// If `text` is `(keyword ...)`, return the content following `keyword`.
-fn strip_wrapped<'a>(text: &'a str, keyword: &str) -> Option<&'a str> {
-    let inner = text.strip_prefix('(')?.strip_suffix(')')?;
-    let inner = inner.trim();
-    let rest = inner.strip_prefix(keyword)?;
-    if rest.is_empty() {
-        Some(rest)
-    } else if rest.starts_with(char::is_whitespace) {
-        Some(rest.trim_start())
-    } else {
-        None
-    }
-}
-
-/// Split `text` on top-level whitespace, treating parenthesised groups as
-/// atomic (so `(f x y) z` splits into `["(f x y)", "z"]`).
-fn split_top_level(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0i32;
-    let mut start: Option<usize> = None;
-
-    for (i, ch) in text.char_indices() {
-        match ch {
-            '(' => {
-                depth += 1;
-                start.get_or_insert(i);
-            }
-            ')' => {
-                depth -= 1;
-            }
-            c if c.is_whitespace() && depth == 0 => {
-                if let Some(s) = start.take() {
-                    out.push(&text[s..i]);
-                }
-            }
-            _ => {
-                start.get_or_insert(i);
-            }
-        }
-    }
-    if let Some(s) = start {
-        out.push(&text[s..]);
-    }
-    out
 }
 
 /// Classification of a symbol relative to the known A/B vocabulary.

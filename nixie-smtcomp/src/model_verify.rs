@@ -5,6 +5,7 @@
 
 use crate::benchmark::{BenchmarkStatus, SingleResult};
 use crate::loader::Benchmark;
+use crate::parse_sort;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::smtlib::{Command, parse_script};
 use nixie_solver::Solver;
@@ -441,16 +442,6 @@ impl ModelVerifier {
         }
 
         model
-    }
-}
-
-/// Parse sort string to sort ID
-fn parse_sort(sort_str: &str, tm: &TermManager) -> nixie_core::sort::SortId {
-    match sort_str {
-        "Bool" => tm.sorts.bool_sort,
-        "Int" => tm.sorts.int_sort,
-        "Real" => tm.sorts.real_sort,
-        _ => tm.sorts.bool_sort,
     }
 }
 

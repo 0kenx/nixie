@@ -69,6 +69,26 @@ struct PerfDashboardRenderArgs {
     output: PathBuf,
 }
 
+/// Strip `;`-comments from an SMT-LIB2 script (to end of line): the one
+/// reader of `interpolate` and `distributed`.
+fn strip_comments(script: &str) -> String {
+    let mut out = String::with_capacity(script.len());
+    let mut chars = script.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == ';' {
+            for c2 in chars.by_ref() {
+                if c2 == '\n' {
+                    out.push('\n');
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// A front end that is a feature of the binary was asked for in a build that
 /// does not include it: say so and exit, instead of solving without it.
 #[cfg(not(all(
@@ -86,6 +106,7 @@ struct PerfDashboardRenderArgs {
     clippy::print_stderr,
     reason = "the binary's diagnostic stream is stderr"
 )]
+
 fn feature_missing(flag: &str, feature: &str) -> ! {
     eprintln!("`nixie {flag}` needs the `{feature}` feature; rebuild with `--features {feature}`");
     std::process::exit(2)

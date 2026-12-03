@@ -5,6 +5,7 @@
 
 use crate::benchmark::{BenchmarkStatus, RunnerConfig, SingleResult};
 use crate::loader::{Benchmark, BenchmarkMeta, Loader};
+use crate::parse_sort;
 use crate::predictor::{DifficultyModel, Features};
 use nixie_core::ast::TermManager;
 use nixie_core::smtlib::{Command, parse_script};
@@ -413,16 +414,6 @@ impl ParallelRunner {
 
         // If we got here without a check-sat, return unknown
         SingleResult::new(&benchmark.meta, BenchmarkStatus::Unknown, start.elapsed())
-    }
-}
-
-/// Parse a sort string to sort ID
-fn parse_sort(sort_str: &str, tm: &TermManager) -> nixie_core::sort::SortId {
-    match sort_str {
-        "Bool" => tm.sorts.bool_sort,
-        "Int" => tm.sorts.int_sort,
-        "Real" => tm.sorts.real_sort,
-        _ => tm.sorts.bool_sort,
     }
 }
 

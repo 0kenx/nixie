@@ -206,3 +206,17 @@ pub use regression::{
 pub use submission::{
     SubmissionConfig, SubmissionPackage, Track, generate_submission_package, validate_divisions,
 };
+
+/// A model's sort string – `Bool`, `Int` or `Real` – as a sort; any other
+/// name reads as `Bool`, the fallback every caller had.
+pub(crate) fn parse_sort(
+    sort_str: &str,
+    tm: &nixie_core::ast::TermManager,
+) -> nixie_core::sort::SortId {
+    match sort_str {
+        "Bool" => tm.sorts.bool_sort,
+        "Int" => tm.sorts.int_sort,
+        "Real" => tm.sorts.real_sort,
+        _ => tm.sorts.bool_sort,
+    }
+}

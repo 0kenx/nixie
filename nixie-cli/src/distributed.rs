@@ -15,6 +15,7 @@
 //! Communication uses TCP sockets with JSON-encoded messages.
 //! Workers send periodic heartbeats to indicate health.
 
+use crate::strip_comments;
 use nixie_solver::{Context, SolverResult};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -235,25 +236,6 @@ fn generate_cubes(num_cubes: usize, num_vars: u32) -> Vec<Vec<Literal>> {
     }
 
     cubes
-}
-
-/// Strip `;`-comments from an SMT-LIB2 script (to end of line).
-fn strip_comments(script: &str) -> String {
-    let mut out = String::with_capacity(script.len());
-    let mut chars = script.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == ';' {
-            for c2 in chars.by_ref() {
-                if c2 == '\n' {
-                    out.push('\n');
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// Minimal SMT-LIB2 tokenizer: splits into `(`, `)`, and atoms. Sufficient

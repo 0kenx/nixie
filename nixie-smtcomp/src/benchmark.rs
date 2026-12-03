@@ -283,11 +283,11 @@ impl Runner {
                     logic_set = true;
                 }
                 Command::DeclareConst(name, sort_str) => {
-                    let sort = self.parse_sort(&sort_str, &tm);
+                    let sort = crate::parse_sort(&sort_str, &tm);
                     let _var = tm.mk_var(&name, sort);
                 }
                 Command::DeclareFun(name, arg_sorts, ret_sort) if arg_sorts.is_empty() => {
-                    let sort = self.parse_sort(&ret_sort, &tm);
+                    let sort = crate::parse_sort(&ret_sort, &tm);
                     let _var = tm.mk_var(&name, sort);
                     // Functions with arguments need uninterpreted function support
                 }
@@ -387,16 +387,6 @@ impl Runner {
         }
 
         results
-    }
-
-    /// Parse a sort string to sort ID
-    fn parse_sort(&self, sort_str: &str, tm: &TermManager) -> nixie_core::sort::SortId {
-        match sort_str {
-            "Bool" => tm.sorts.bool_sort,
-            "Int" => tm.sorts.int_sort,
-            "Real" => tm.sorts.real_sort,
-            _ => tm.sorts.bool_sort, // Default fallback
-        }
     }
 }
 
