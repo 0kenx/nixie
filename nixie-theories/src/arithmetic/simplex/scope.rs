@@ -34,6 +34,10 @@ impl Simplex {
         self.bound_ver.clear();
         self.aprop_dirty_rows.clear();
         self.aprop_row_marked.clear();
+        self.violation_marked.clear();
+        self.violation_todo.clear();
+        self.bound_check_marked.clear();
+        self.bound_check_todo.clear();
         self.rows_ver = self.rows_ver.wrapping_add(1);
         self.cross_ver = self.cross_ver.wrapping_add(1);
         self.s6_mark.clear();
@@ -135,6 +139,9 @@ impl Simplex {
                     }
                     self.bound_ver[vi] = self.bound_ver[vi].wrapping_add(1);
                     self.s6_mark_rows_of(var);
+                    // A restored bound is weaker than the one it replaces:
+                    // it can neither violate a basic variable nor cross the
+                    // other bound, so the todos take no mark from a pop.
                     if restored.last() != Some(&var) {
                         restored.push(var);
                     }

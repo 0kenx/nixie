@@ -81,7 +81,7 @@ impl Simplex {
         if new == old {
             return;
         }
-        self.assignment[idx] = new;
+        self.set_assignment(idx, new);
         // Checked snap delta: the subtraction itself can leave `i64` width
         // (a non-basic jumping from a deep negative bound to a deep
         // positive one), and a wrapped delta would corrupt every dependent
@@ -144,7 +144,7 @@ impl Simplex {
                     })
             });
             match updated {
-                Some(Some(v)) => self.assignment[bi] = v,
+                Some(Some(v)) => self.set_assignment(bi, v),
                 Some(None) => self.assignment_current = false,
                 None => self.assignment_current = false,
             }
@@ -247,7 +247,7 @@ impl Simplex {
     ) -> Option<DeltaRational> {
         match value.narrow() {
             Some(v) => {
-                self.assignment[idx] = v;
+                self.set_assignment(idx, v);
                 self.wide_points.remove(&(idx as VarId));
                 Some(v)
             }
@@ -1912,6 +1912,8 @@ impl Simplex {
         if self.aprop_track {
             self.aprop_mark_rows_of(idx as VarId);
         }
+        self.mark_violation_rows_of(idx as VarId);
+        self.mark_bound_check(idx as VarId);
         self.on_nonbasic_bound_change(idx);
     }
 
@@ -1961,6 +1963,6 @@ impl Simplex {
     /// Overwrite the assignment at `idx` with `val`.
     #[inline]
     pub(crate) fn set_assignment_at(&mut self, idx: usize, val: DeltaRational) {
-        self.assignment[idx] = val;
+        self.set_assignment(idx, val);
     }
 }

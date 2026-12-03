@@ -1672,6 +1672,14 @@ pub struct Simplex {
     aprop_track: bool,
     aprop_dirty_rows: Vec<VarId>,
     aprop_row_marked: Vec<bool>,
+    /// The basic variables to check for a violated bound (`todo`), and
+    /// which are on it (`marked`); see `todo`.
+    violation_marked: Vec<bool>,
+    violation_todo: Vec<VarId>,
+    /// The variables whose bounds moved since the last `check`, for the
+    /// `lower > upper` look; see `todo`.
+    bound_check_marked: Vec<bool>,
+    bound_check_todo: Vec<VarId>,
     /// Monotone structural epoch: bumped by every row insert/remove
     /// (intern, pivot, wide capture/migration/rescale, reset).  Rows are
     /// content-replaced, never edited in place (only the `columns` index
@@ -1883,6 +1891,10 @@ impl Simplex {
             aprop_track: false,
             aprop_dirty_rows: Vec::new(),
             aprop_row_marked: Vec::new(),
+            violation_marked: Vec::new(),
+            violation_todo: Vec::new(),
+            bound_check_marked: Vec::new(),
+            bound_check_todo: Vec::new(),
             rows_ver: 0,
             cross_ver: 0,
             s6_mark: Vec::new(),
@@ -2136,6 +2148,7 @@ mod explain;
 mod pivot;
 mod rows;
 mod scope;
+mod todo;
 
 #[cfg(test)]
 mod tests;

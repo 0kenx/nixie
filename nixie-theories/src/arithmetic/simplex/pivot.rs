@@ -128,47 +128,6 @@ impl Simplex {
         best_var
     }
 
-    pub(crate) fn find_violating(&mut self) -> Option<(VarId, Bound)> {
-        if self.basic_list.len() != self.tableau.len() {
-            self.basic_list_rebuild();
-        }
-        // Deferred clone: track the winning (var, side) and materialize the
-        // `Bound` exactly once, at return.  The winner is the smallest
-        // violating var id, which depends only on the violator set – not on
-        // iteration order – so the selection (and the returned bound) is
-        // identical to the historical eager-clone loop, without cloning a
-        // `Bound` (value + reason list) per violating row on the way there.
-        // A `None` from the final lookup is impossible (the winner's side
-        // was just read as `Some`), but is answered honestly rather than
-        // fabricated.
-        let mut winner: Option<(VarId, bool)> = None;
-        for &var in &self.basic_list {
-            let idx = var as usize;
-            let val = self.assignment[idx];
-            let is_lower = if let Some(lo) = &self.lower[idx]
-                && lo.value.cmp_narrow(&val) == core::cmp::Ordering::Greater
-            {
-                true
-            } else if let Some(hi) = &self.upper[idx]
-                && hi.value.cmp_narrow(&val) == core::cmp::Ordering::Less
-            {
-                false
-            } else {
-                continue;
-            };
-            if winner.as_ref().is_none_or(|(v, _)| var < *v) {
-                winner = Some((var, is_lower));
-            }
-        }
-        let (var, is_lower) = winner?;
-        let bound = if is_lower {
-            self.lower[var as usize].as_ref()
-        } else {
-            self.upper[var as usize].as_ref()
-        };
-        bound.map(|b| (var, b.clone()))
-    }
-
     pub(crate) fn find_pivot_col(&self, basic_var: VarId, bound: &Bound) -> Option<VarId> {
         let terms = self.row_term_signs(basic_var)?;
         // (non-free dependents, column length, variable) – smaller is better.
@@ -692,7 +651,7 @@ impl Simplex {
                                 None => self.assignment_current = false,
                             }
                         }
-                        self.assignment[leaving] = vn;
+                        self.set_assignment(leaving, vn);
                         self.wide_points.remove(&(leaving as VarId));
                     }
                     None => {
@@ -712,7 +671,7 @@ impl Simplex {
                 (None, None) => born_int.as_ref().and_then(|b| self.eval_int_expr(b)),
             };
             match entering_val {
-                Some(v) => self.assignment[entering] = v,
+                Some(v) => self.set_assignment(entering, v),
                 None => self.assignment_current = false,
             }
         }
@@ -806,9 +765,9 @@ impl Simplex {
                             tracing::debug!(
                                 "[delta-verify reconcile v{vi}: delta-said={sum:?} exact={want:?}]"
                             );
-                            self.assignment[vi] = want;
+                            self.set_assignment(vi, want);
                         } else {
-                            self.assignment[vi] = sum;
+                            self.set_assignment(vi, sum);
                         }
                     } else {
                         // Overflow: refuse to guess a value.  Mark the
@@ -979,7 +938,7 @@ impl Simplex {
                 {
                     match self.eval_expr(row.as_ref()) {
                         Some(v) => {
-                            self.assignment[vi] = v;
+                            self.set_assignment(vi, v);
                         }
                         None => self.assignment_current = false,
                     }
@@ -1441,9 +1400,9 @@ impl Simplex {
             updates.push((oi, new_val));
         }
         // Commit: pure value moves, tableau untouched.
-        self.assignment[ji] = new_j;
+        self.set_assignment(ji, new_j);
         for (oi, nv) in updates {
-            self.assignment[oi] = nv;
+            self.set_assignment(oi, nv);
         }
         true
     }
@@ -1565,6 +1524,7 @@ impl Simplex {
         });
         if !done {
             self.assignment = snapshot;
+            self.mark_all_basic_violations();
         }
         done
     }

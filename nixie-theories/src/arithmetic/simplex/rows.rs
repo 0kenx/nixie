@@ -416,7 +416,7 @@ impl Simplex {
             // `v += assignment * c` used the UNCHECKED `Ratio` operators –
             // the same release-wrap class `eval_expr` was fixed for.
             if let Some(val) = self.eval_expr(&slack_expr) {
-                self.assignment[slack as usize] = val;
+                self.set_assignment(slack as usize, val);
             } else {
                 // The interned row's value does not fit the assignment
                 // vector.  Item 28's migration discipline applies here too
@@ -477,7 +477,7 @@ impl Simplex {
         }
         if self.assignment_current {
             match self.eval_big_expr(&big) {
-                Some(val) => self.assignment[slack as usize] = val,
+                Some(val) => self.set_assignment(slack as usize, val),
                 None => {
                     // The exact VALUE of the row does not fit the
                     // assignment vector.  The row is ALREADY in the wide
@@ -572,7 +572,7 @@ impl Simplex {
         if self.assignment_current
             && let Some(val) = self.eval_big_expr(&substituted)
         {
-            self.assignment[slack as usize] = val;
+            self.set_assignment(slack as usize, val);
         }
         self.wide_rows.insert(slack, substituted);
         (slack, RowInternMode::Exact)
@@ -672,6 +672,7 @@ impl Simplex {
         if self.basic_pos[i] == u32::MAX {
             self.basic_pos[i] = self.basic_list.len() as u32;
             self.basic_list.push(var);
+            self.mark_violation(var);
         }
     }
 

@@ -10,22 +10,14 @@ impl Simplex {
         #[cfg(feature = "std")]
         diag::inc_check();
         self.resource_limit = false;
-        for i in 0..self.assignment.len() {
-            if let (Some(lo), Some(hi)) = (&self.lower[i], &self.upper[i])
-                && lo.value.cmp_value(&hi.value) == core::cmp::Ordering::Greater
-            {
-                // Emit ALL antecedents of both crossing bounds, not just their
-                // primary reasons: a propagated bound is implied by every
-                // reason that fed its derivation, and dropping them yields an
-                // incomplete (unsound) conflict explanation.
-                let mut conflict: Vec<u32> = Vec::new();
-                for r in lo.all_reasons().chain(hi.all_reasons()) {
-                    if !conflict.contains(&r) {
-                        conflict.push(r);
-                    }
-                }
-                return Err(conflict);
-            }
+        // The variables whose bounds moved since the last check, in id
+        // order (`todo`): a bound conflict cannot have appeared elsewhere.
+        // The conflict carries ALL antecedents of both crossing bounds, not
+        // just their primary reasons: a propagated bound is implied by every
+        // reason that fed its derivation, and dropping them yields an
+        // incomplete (unsound) conflict explanation.
+        if let Some(conflict) = self.bound_conflict_among_marked() {
+            return Err(conflict);
         }
         // Skip the O(tableau) `crash_basis` re-derivation when the assignment
         // is already current (maintained incrementally by `add_le` on basic
@@ -263,7 +255,7 @@ impl Simplex {
                     self.snap_point_to(i, &value);
                 }
                 None => {
-                    self.assignment[i] = DeltaRational::zero();
+                    self.set_assignment(i, DeltaRational::zero());
                     self.wide_points.remove(&(i as VarId));
                 }
             }
@@ -612,7 +604,7 @@ impl Simplex {
             }
         }
         for (v, val) in updates {
-            self.assignment[v as usize] = val;
+            self.set_assignment(v as usize, val);
         }
         true
     }
@@ -780,7 +772,7 @@ impl Simplex {
             {
                 match self.update_row_exact(&expr, num_vars) {
                     Some(val) => {
-                        self.assignment[var_idx] = val;
+                        self.set_assignment(var_idx, val);
                         continue 'rows;
                     }
                     None => {
@@ -818,7 +810,7 @@ impl Simplex {
                                 // declines the derivation.
                                 match self.update_row_exact(&expr, num_vars) {
                                     Some(val) => {
-                                        self.assignment[var_idx] = val;
+                                        self.set_assignment(var_idx, val);
                                         continue 'rows;
                                     }
                                     None => {
@@ -842,7 +834,7 @@ impl Simplex {
                     }
                     _ => match self.update_row_exact(&expr, num_vars) {
                         Some(val) => {
-                            self.assignment[var_idx] = val;
+                            self.set_assignment(var_idx, val);
                             continue 'rows;
                         }
                         None => {
@@ -853,7 +845,7 @@ impl Simplex {
                 }
             }
             if !has_stale_ref {
-                self.assignment[var_idx] = DeltaRational { real, delta };
+                self.set_assignment(var_idx, DeltaRational { real, delta });
             }
         }
         // Migrations: rows whose exact value left `Rational64` move to the
@@ -893,13 +885,14 @@ impl Simplex {
         // and a bounded one flags `wide_pending` for the convergence
         // points to classify exactly.
         self.wide_pending = false;
+        let mut updates: Vec<(usize, DeltaRational)> = Vec::new();
         for (var, wexpr) in &self.wide_rows {
             let var_idx = *var as usize;
             if var_idx >= num_vars {
                 continue;
             }
             match self.eval_big_expr(wexpr) {
-                Some(val) => self.assignment[var_idx] = val,
+                Some(val) => updates.push((var_idx, val)),
                 None => {
                     let bounded = self.lower.get(var_idx).is_some_and(|b| b.is_some())
                         || self.upper.get(var_idx).is_some_and(|b| b.is_some());
@@ -908,6 +901,9 @@ impl Simplex {
                     }
                 }
             }
+        }
+        for (var_idx, val) in updates {
+            self.set_assignment(var_idx, val);
         }
     }
 
@@ -1062,7 +1058,7 @@ impl Simplex {
                 return false;
             }
         }
-        if self.find_violating().is_some() {
+        if self.find_violating_full().is_some() {
             return false;
         }
         // A model snapshot must also satisfy every bounded wide row: the
