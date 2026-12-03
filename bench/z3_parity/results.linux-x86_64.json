@@ -1,0 +1,2668 @@
+{
+  "schema_version": 1,
+  "metadata": {
+    "nixie_version": "0.3.2",
+    "z3_version": "4.16.0",
+    "os": "linux",
+    "arch": "x86_64",
+    "generated_at": "2026-12-02T21:56:11+01:00",
+    "benchmark_count": 177
+  },
+  "results": [
+    {
+      "benchmark": "array_extensionality.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 89117560
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 21414335
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_forall_init.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 4303423
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 41718865
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_max.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 5909291
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 37833744
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_partition.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2835888
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25970511
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_permutation.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2554041
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 26286345
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_search.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 5271941
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 39792323
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_sorted.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 29714901
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 33034700
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_unique.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unknown",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 4023127
+      },
+      "z3_time": {
+        "secs": 1,
+        "nanos": 348311802
+      },
+      "match_status": "Inconclusive"
+    },
+    {
+      "benchmark": "array_unsat.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 426508
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 35938772
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_update.smt2",
+      "logic": "AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 29974192
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 40208308
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "auflira_array_func.smt2",
+      "logic": "AUFLIRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 866154
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 33824675
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "auflira_basic_sat.smt2",
+      "logic": "AUFLIRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3907506
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 41944962
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "auflira_mixed_arith.smt2",
+      "logic": "AUFLIRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 628814
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 17236431
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "auflira_quantified.smt2",
+      "logic": "AUFLIRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 563760
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 38963894
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "auflira_unsat.smt2",
+      "logic": "AUFLIRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 443814
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 16935827
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_abv_bv_arith.smt2",
+      "logic": "QF_ABV",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 707940
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 21393337
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_abv_contradiction.smt2",
+      "logic": "QF_ABV",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 395636
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 28629363
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_abv_overflow.smt2",
+      "logic": "QF_ABV",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 961365
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27849986
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_abv_store_chain.smt2",
+      "logic": "QF_ABV",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1200042
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 23943279
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_abv_store_select_sat.smt2",
+      "logic": "QF_ABV",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 488956
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 38427765
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_int_basic.smt2",
+      "logic": "QF_ALIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1098121
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 40308597
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_int_const_array.smt2",
+      "logic": "QF_ALIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 616491
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 26011077
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_int_sorted.smt2",
+      "logic": "QF_ALIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3511353
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 43495613
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_int_sum_pattern.smt2",
+      "logic": "QF_ALIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1891482
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 24239087
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_int_unsat.smt2",
+      "logic": "QF_ALIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2486143
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27881158
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_bv_equality.smt2",
+      "logic": "QF_AUFBV",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 458606
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 33966083
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_bv_ite_select.smt2",
+      "logic": "QF_AUFBV",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 956393
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 28232169
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_bv_multi_store.smt2",
+      "logic": "QF_AUFBV",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1536438
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 31683624
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_bv_store_select.smt2",
+      "logic": "QF_AUFBV",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 945428
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 18396093
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_bv_unsat_conflict.smt2",
+      "logic": "QF_AUFBV",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 463057
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 22338621
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_array_int.smt2",
+      "logic": "QF_AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 738289
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 31080573
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_array_int_trans.smt2",
+      "logic": "QF_AUFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 405744
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 20937772
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_array_model.smt2",
+      "logic": "QF_AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1710270
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 23934911
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_array_store_func.smt2",
+      "logic": "QF_AUFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 5474671
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 41466845
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_array_unsat.smt2",
+      "logic": "QF_AUFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 697088
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 20983887
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_nira_basic_sat.smt2",
+      "logic": "QF_NIRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 4287454
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 32965257
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_nira_mixed.smt2",
+      "logic": "QF_NIRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 922008
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 33086571
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_nira_product_sat.smt2",
+      "logic": "QF_NIRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2732629
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 32654737
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_nira_real_poly.smt2",
+      "logic": "QF_NIRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 883698
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 34992167
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "qf_nira_unsat.smt2",
+      "logic": "QF_NIRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 414240
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 51694422
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_int_basic.smt2",
+      "logic": "QF_UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3159340
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30678219
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_int_congruence.smt2",
+      "logic": "QF_UFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1392268
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27761613
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_int_inject.smt2",
+      "logic": "QF_UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3231803
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 36809820
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_int_monotone.smt2",
+      "logic": "QF_UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1530651
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 24774613
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_int_unsat.smt2",
+      "logic": "QF_UFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3888503
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 31228179
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_real_abs.smt2",
+      "logic": "QF_UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1386860
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 29458863
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_real_basic.smt2",
+      "logic": "QF_UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 603663
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 23678909
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_real_interp.smt2",
+      "logic": "QF_UFLRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 523030
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 34691326
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_real_linear.smt2",
+      "logic": "QF_UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1079796
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 22763310
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "uf_real_unsat.smt2",
+      "logic": "QF_UFLRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1668405
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 36224110
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "ackermann.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2780697
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 34963851
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "arith_unsat.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1910089
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 29425572
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "congruence_closure.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2385291
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 33879668
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "division_property.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 983442
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 26821321
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "forall_exists_simple.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 568677
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27237100
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "forall_exists_unsat.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2139098
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 22958103
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "idempotent.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3101689
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 45209729
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "injective.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 5424592
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 46041177
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "injective_unsat.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2418700
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 33296201
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "linear_order.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3010496
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 48324751
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "monotone_basic.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 82712638
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 26594263
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "monotone_violation.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3473787
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 18291457
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "nested_quantifiers.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2615646
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 19257756
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "pigeonhole_3.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 6999053
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 28974317
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "reflexivity.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 865091
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 19609637
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "skolem_test.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2095879
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 26806467
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "sum_bounds.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 5312848
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 43167147
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "surjective.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1032881
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27219031
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "trans_simple.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1976059
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25833488
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "trans_unsat.smt2",
+      "logic": "UFLIA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 558427
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30561395
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fft_620487.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1750057
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 38642928
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fft_620535.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2505529
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 40253179
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_archimedean.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1001409
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 23145174
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_bounds.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1145865
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 29273507
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_composition.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 842861
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 29510084
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_convex.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 854048
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 28502195
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_fixed_point.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 626769
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 18917232
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_identity.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1033150
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 24506104
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_interp.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1646370
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 31573856
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_lipschitz.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 14592891
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 24155606
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_monotone.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 79205529
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 14963111
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "real_unsat.smt2",
+      "logic": "UFLRA",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1061524
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 19690161
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_01.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2212018
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 31834006
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_02.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1859112
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27721362
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_03.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1656915
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 28349123
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_04.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 19020522
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 20952885
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_05.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1357205
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 31892641
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_06.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 236543
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 21717844
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_07.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2750757
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 37066256
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_08.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1130860
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 18607467
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_09.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 6207171
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 18025521
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "array_10.smt2",
+      "logic": "qf_a",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1129021
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25792476
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_01.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1306347
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 29443517
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_02.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2948512
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 32888807
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_03.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1259513
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 37451283
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_04.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1166443
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 17882854
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_05.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 4819367
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 34315987
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_06.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 462226
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 18754326
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_07.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1300906
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 28051850
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_08.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 4715783
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 35790949
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_09.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1604183
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 20089921
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_10.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2142726
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 40569894
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_11.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2148007
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 26625664
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_12.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1172658
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 36477474
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_13.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3520101
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 37701753
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_14.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 650666
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 21961940
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "bv_15.smt2",
+      "logic": "qf_bv",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 635972
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 39778570
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_01.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 57439235
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 22142709
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_02.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 5653664
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 34043353
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_03.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1178553
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 23289306
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_04.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 9977412
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30318986
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_05.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 86601117
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 29771787
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_06.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2620513
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25521864
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_07.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 4727685
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 19166451
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_08.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1736629
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 19192980
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_09.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 119698911
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 12452936
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "dt_10.smt2",
+      "logic": "qf_dt",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 16844712
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 14490492
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_01.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 16422870
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 18265003
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_02.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1194238
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 31316697
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_03.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 481192
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25354451
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_04.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 811941
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30770459
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_05.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1733233
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 47927334
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_06.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 476903
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30584950
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_07.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1249248
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 38276385
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_08.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 762901
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 23823162
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_09.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 39720082
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 46518067
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_10.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3950974
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 21982320
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_symbolic_rm_sat.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 10316558
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27785257
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "fp_symbolic_rm_unsat.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2922336
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 40016331
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "hybrid_class_conflict.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3549448
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30123234
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "hybrid_negative_square.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2845767
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 20648353
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "hybrid_rational_carry.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 516738
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 22037757
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "hybrid_symbolic_add.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 12534358
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 52926933
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "hybrid_symbolic_rm.smt2",
+      "logic": "qf_fp",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 19265429
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 51594661
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_01_range.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 597387
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27004456
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_02_linear_eq.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1023817
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 21305567
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_03_linear_ineq.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3655705
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27154811
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_04_unsat_simple.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2062759
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 19019626
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_05_branch_bound.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 808156
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30138297
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_06_cutting_planes.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1551244
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 34899407
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_07_mixed_eq_ineq.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1064500
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 28523141
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_08_negative_coeffs.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 682531
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25874323
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_09_large_coeffs.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 758051
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 49297928
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_10_strict_ineq.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1998344
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 41046319
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_11_unsat_bounds.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 560647
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25133308
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_12_many_vars.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1072841
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30161499
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_13_divisibility.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1174071
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 37703709
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_14_sparse.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1122239
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30896320
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_15_dense.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 360534
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27348091
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lia_16_edge_zero.smt2",
+      "logic": "qf_lia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 800156
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 40949287
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_01_simple.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 706058
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 26009715
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_02_simplex.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 767306
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25595449
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_03_rational.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 490736
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30549474
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_04_strict_ineq.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 468098
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 19881327
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_05_unsat_simple.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 5443483
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 37246263
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_06_dense.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 583616
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 17978963
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_07_sparse.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2234672
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 25119688
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_08_negative.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 616769
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 22437963
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_09_tight_bounds.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 754722
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 26981578
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_10_infeasible.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 475734
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 24383513
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_11_many_vars.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2484494
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 36119824
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_12_small_coeffs.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1302141
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27825070
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_13_large_coeffs.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 781749
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 20790336
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_14_edge_zero.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 4173262
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 41759690
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_15_strict_boundary.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 376021
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 18434687
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "lra_16_mixed_strict.smt2",
+      "logic": "qf_lra",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2990739
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 36586009
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "nia_01_simple_mult.smt2",
+      "logic": "qf_nia",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 517290
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 44244247
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_01.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 344547
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 19693809
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_02.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 407593
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 30096086
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_03.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 1490077
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 29726267
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_04.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 655679
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 24381939
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_05.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 635249
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 27597430
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_06.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 4403129
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 41361735
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_07.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2120401
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 31136936
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_08.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Unsat",
+      "z3_result": "Unsat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 645081
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 22084766
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_09.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 2117817
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 35808692
+      },
+      "match_status": "Correct"
+    },
+    {
+      "benchmark": "string_10.smt2",
+      "logic": "qf_s",
+      "nixie_result": "Sat",
+      "z3_result": "Sat",
+      "nixie_time": {
+        "secs": 0,
+        "nanos": 3717881
+      },
+      "z3_time": {
+        "secs": 0,
+        "nanos": 28120636
+      },
+      "match_status": "Correct"
+    }
+  ]
+}

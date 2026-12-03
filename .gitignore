@@ -7,7 +7,6 @@ target
 # harnesses write them next to their inputs.
 /bench/z3_parity/results.json
 /bench/smt_perf/results.json
-/bench/z3_parity/results.*.json
 
 
 # claude
