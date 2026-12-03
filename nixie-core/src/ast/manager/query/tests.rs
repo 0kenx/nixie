@@ -1597,3 +1597,48 @@ fn ctx_simplify_recursion_budget_returns_instead_of_overflowing() {
     // EXISTS on the small stack where the regression reproduced.
     assert!(ok);
 }
+
+#[test]
+fn substitute_reaches_the_children_of_an_ff_operator() {
+    // (ff.add x (ff.const 3)) under [x := ff.const 5]: the children of an
+    // FF operator are substituted like every other operator's – the sum
+    // folds to (ff.const 8), and never stays a sum still naming `x`.
+    let mut m = TermManager::new();
+    let sort = m
+        .sorts
+        .finite_field(num_bigint::BigUint::from(7u32))
+        .expect("7 is prime");
+    let crate::sort::SortKind::FiniteField(field) = m.sorts.get(sort).expect("field sort").kind
+    else {
+        unreachable!("finite_field interns a FiniteField sort");
+    };
+    let x = m.mk_var("x", sort);
+    let three = m
+        .mk_ff_const(field, num_bigint::BigInt::from(3))
+        .expect("well-sorted");
+    let five = m
+        .mk_ff_const(field, num_bigint::BigInt::from(5))
+        .expect("well-sorted");
+    let sum = m.mk_ff_add([x, three]).expect("one field");
+    let product = m.mk_ff_mul([x, three]).expect("one field");
+    let neg = m.mk_ff_neg(x).expect("field-sorted");
+
+    let mut subst = FxHashMap::default();
+    subst.insert(x, five);
+    for (term, name) in [(sum, "ff.add"), (product, "ff.mul"), (neg, "ff.neg")] {
+        let result = m.substitute(term, &subst);
+        assert!(
+            !m.free_vars(result).contains(&x),
+            "{name}: x survives the substitution: {:?}",
+            m.get(result).map(|t| &t.kind)
+        );
+    }
+    let eight = m
+        .mk_ff_const(field, num_bigint::BigInt::from(8))
+        .expect("well-sorted");
+    assert_eq!(
+        m.substitute(sum, &subst),
+        eight,
+        "ff.add of constants folds"
+    );
+}

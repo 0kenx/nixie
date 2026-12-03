@@ -894,12 +894,26 @@ impl TermManager {
             // ======== Finite fields ========
             // Fallible builders behind a total helper: normal form when the
             // operands allow it (always, for interned nodes), exact re-intern
-            // otherwise. See `intern_ff_substituted`. `FfConst` is a leaf and
-            // is handled above.
-            TermKind::FfAdd(_)
-            | TermKind::FfMul(_)
-            | TermKind::FfNeg(_)
-            | TermKind::FfBitsum(_) => self.intern_ff_substituted(kind, sort),
+            // otherwise. See `intern_ff_substituted`, which takes the node
+            // with its children already substituted – so each child goes
+            // through `sub` first, as every other arm's does. `FfConst` is a
+            // leaf and is handled above.
+            TermKind::FfAdd(args) => {
+                let args: SmallVec<[TermId; 4]> = args.into_iter().map(sub).collect();
+                self.intern_ff_substituted(TermKind::FfAdd(args), sort)
+            }
+            TermKind::FfMul(args) => {
+                let args: SmallVec<[TermId; 4]> = args.into_iter().map(sub).collect();
+                self.intern_ff_substituted(TermKind::FfMul(args), sort)
+            }
+            TermKind::FfNeg(a) => {
+                let a = sub(a);
+                self.intern_ff_substituted(TermKind::FfNeg(a), sort)
+            }
+            TermKind::FfBitsum(args) => {
+                let args: SmallVec<[TermId; 4]> = args.into_iter().map(sub).collect();
+                self.intern_ff_substituted(TermKind::FfBitsum(args), sort)
+            }
 
             // ======== Boolean connectives ========
             TermKind::Not(a) => {
