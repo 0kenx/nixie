@@ -1,0 +1,154 @@
+# Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
+
+**Handoff** – 2026-12-03, on `main` after `58c94997` (the session started
+at `138078f5`, one studies commit after `a158414f`). Issue #135 is the
+umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
+four waves, every one a deduplication whose bar is `just verify` and
+`just test` green with zero verdict change. This page says what landed in
+the first session – seven commits, 49 files, +765 / −2 564 lines, every
+step pushed to `main` as it was verified – where each child's acceptance
+stands, the three verdicts the session recorded against the issue's own
+proposals, the verification protocol that replaced a quiet machine, and
+what the next session should read first.
+
+## What landed
+
+| commit | child | what |
+|---|---|---|
+| `28da7264` | #128 step 1 | `check_core_solving`'s eleven 35-argument `TheoryManager::new` calls take the manager from one `theory_manager!` macro; the six theory resets go through `Solver::reset_theories_for_round`, which `rebase_theory_state` is plus the clear of the derived reasons (−355) |
+| `f42a19ce` | #127 part 1 | `ematching::substitution::apply::rebuild` delegates to `TermManager::rebuild_children_with` after its no-child guard (−647); the helper takes its child map by `impl Fn`, not `&dyn Fn` – a measured cost, below |
+| `db595feb` | #132 part 1 | each `nixie-sat` preset is `SolverConfig::default()` plus the fields it sets (5 to 12, was 54 written out; −494), the delta of each pinned by `test_preset_deltas_from_default` |
+| `566bc2a3` | #132 part 2 | the five exact function clones of `nixie-core`: `select_instantiations` a provided trait method, `Parser::with_recovery` = `new`, `project_datatype` = `project_array`, `apply_with_manager` = `apply`, `rat_val` = `as_rat` (−125) |
+| `e157049c` | #132 part 3 | the library crates' clones: one `write_varint` for DRAT and LRAT, one odometer `advance`, one `mbqi::is_ground_constant`, one `maxsat::solver_without` behind both `block_hitting_set`s, `encode` on `sorts::variant_ctor_payload` (−53) |
+| `df48ce22` | #132 part 4 | the tooling crates' clones: `strip_wrapped` / `split_top_level` in `nixie_proof`'s root, `strip_comments` in the `nixie` binary's root, `parse_sort` in `nixie_smtcomp`'s root (−75) |
+| `58c94997` | #130 part 1 | one `LruCache` (`nixie_core::lru_cache`, public; the theories copy was the superset) for the simplifier's memo and the EUF explanation cache (−257); `nl_preprocess` and `nl_eval`'s bignum path fold `div` / `mod` through `nixie_math::rational` |
+
+Every commit carries its own measurements; the protocol is below.
+
+## Where each child's acceptance stands
+
+| child | state |
+|---|---|
+| #128 | **step 1 met**: `TheoryManager::new` is called from one place (a macro – why, below); the resets go through one method. **Open**: step 2 (the 35 positional parameters grouped into borrow/config structs) and step 3 (`check_core_solving` split into phase helpers under ~400 lines each; it is still ~2 050 lines) |
+| #127 | **part 1 met**: `apply.rs::rebuild` has no `TermKind` table. **Open**: part 2 – `alpha.rs` / `structural.rs` behind one `terms_equal` (the 334 exact-duplicate lines are confirmed, not started), `TermKind::for_each_child` / `try_visit_children_mut` and the migration of `import.rs::remap` and the manual child-pushing walkers |
+| #132 | **the 13 exact function clones: met** (all thirteen, four commits). **Open**: `printer/basic.rs`'s `write_term_at_depth` (1 161 lines, ~90 operators), `wasm/js_api/term_builders.rs`, `processor.rs::process_single_file`, and the symmetric operator / rewriter pairs. **Moved to #129's bucket**: the `cnf.rs` / `dnf.rs` duals (911 lines) have no caller anywhere in the workspace (`to_cnf` / `to_dnf` / `is_cnf` / `is_dnf` / `extract_cnf_clauses` are named by no file outside the two), so they are an uncalled module pair to decide on under ADR 0023, not a dedup – unless the published surface is meant to keep them |
+| #130 | **LruCache met** (one implementation, both callers). **Partly met, by design**: the Euclidean `div` / `mod` – the two `nixie-theories` sites read `nixie_math::rational`; `mbqi::counterexample::euclidean_div_rem` stays because `nixie-solver` has no edge to `nixie-math` on the architecture page and `nl_eval`'s i64 fast path stays (a measured 14 % of a QF_NIA profile). **Open**: the six `prelude.rs` shims (the deepest: `nixie-core`'s `no_std` module duplicates `nixie-base`'s, `nixie-theories` reaches `nixie_base` only through `nixie-core` by the architecture page). **Not done, verdict below**: the three `UnionFind`s |
+| #129, #131, #133, #134 | not started |
+
+## Three verdicts against the issue's own proposals
+
+1. **The `TheoryManager` factory is a macro, not a method** (`28da7264`).
+   The issue proposes `Solver::make_theory_manager(&mut self, …) -> TheoryManager<'_>`;
+   the compiler refuses it: the returned manager would borrow the whole
+   `Solver` for its lifetime, and `check_core_solving` keeps using
+   `self.mbqi`, `self.sat`, `self.user_state`, `self.config.knobs` beside
+   a live manager (13 borrow errors). Expanded in place, the field borrows
+   stay disjoint as they were. Grouping the borrowed fields into a
+   component – ADR 0029's shape, #128 step 2 / #134 – is what would make a
+   method possible.
+2. **`rebuild_children_with` took `&dyn Fn`, and it cost** (`f42a19ce`).
+   The first delegation measured +0.22 % on two LIA cells (`problem__001`,
+   `10-13.slack`), stable across runs while the baseline's own counts moved
+   under the load: one indirect call per resolved child. `impl Fn` removed
+   it (0.9999 / 0.9994, geomean 1.0000) for this caller and the four others.
+3. **The three `UnionFind`s are not one structure; leave them.**
+   `nixie-sat/src/els.rs` is a dense `Vec<Lit>` on the SAT preprocessor's
+   path with union by rank and recursive path compression;
+   `bv/word_level.rs` is `FxHashMap<TermId, TermId>` by rank without
+   compression; `proof/rules.rs` is `HashMap<String, String>` with no rank
+   and an iterative walk that materialises self-parents. The tie-break of
+   `union` picks the representative, which the callers read, so the search
+   trajectory depends on each copy's exact rule; `nixie-theories` has no
+   `nixie-base` edge besides. A generic with three parameterised union
+   rules saves ~100 lines for a measured risk on a hot path.
+
+## Seen on the way, not touched (a dedup's scope is not a fix's)
+
+* `TermManager::rebuild_children_with`'s `FfAdd` / `FfMul` / `FfNeg` /
+  `FfBitsum` arm calls `intern_ff_substituted(kind, sort)` with `kind`
+  as received – its children **not** passed through `sub` – while that
+  helper's contract ("rebuild a finite-field node whose children were
+  substituted") expects the caller to have substituted them in `kind`
+  first. So a substitution under an FF operator leaves the original
+  children in place, the class of bug the old `apply::rebuild` doc warned
+  about for other operators. The old `apply::rebuild` had the identical
+  arm, so the delegation preserved it exactly; whether any caller
+  substitutes under an FF operator today was not checked (no test in
+  `query/tests.rs` does). Worth an issue.
+* `SolverConfig`'s doc for `enable_failed_literal_probing` says "Default
+  true"; `Default` sets it `false`.
+* The "pre-search factoring on" comment was pasted above
+  `enable_factoring: false` in nine presets, contradicting the value; it is
+  kept once, on CaDiCaL's `true` (`db595feb`).
+
+## The verification protocol (the machine was not quiet)
+
+Another project's build held the load at 11–27 on 20 cores for the whole
+session, so wall-clock and the nextest caps were unreliable and the
+standing gate's counters were the measure:
+
+* **Baseline**: `cargo build --release -p nixie-cli` from the tree before
+  the step, kept under `precompile/<sha>/nixie` (the convention of
+  `guides/precompile-cache.md`); the candidate from the tree after.
+* **Paired probes**: `SMT_CORPUS=/media/data/proj/nixie/smt-lib/non-incremental
+  bench/perf_gate/smt_probe_ab.sh <candidate> <baseline>` – the 17 SMT
+  probe cells and the 8 array cells, verdicts and
+  conflicts / decisions / propagations / theory_props required identical,
+  instruction geomean printed. Every step: 25 of 25 counter-identical;
+  geomeans 1.0000–1.0006, with two runs of one binary giving 1.0004 under
+  the same load – the noise floor here.
+* **Gates**: `just verify` green after every step (run with
+  `CARGO_INCREMENTAL=0` after the target's incremental cache reached 12 G
+  on a full volume; same checks, no cache).
+* **Tests**: the touched crates' suites after every step; the full `just
+  test` once at the end (below). The load timeouts: `odd_width_identity_pairs_hold`,
+  `memory_alias_shape_converges`, `memory_alias_shape_with_guard_clauses_both_polarities`
+  and `order_network_random_differential` time out on this machine under
+  this load **with and without the change** (the first three were run on
+  the pristine tree as a control: identical timeouts).
+
+`just test` at `58c94997`: 11 734 of 11 752 pass; the four timeouts are
+the four load timeouts named above; the three failures are
+`nixie-z3-parity::cross_env_verdict_agreement::tracked_parity_record*`,
+a pre-existing inconsistency of the tree that any fresh checkout shows
+(below), none in a path these commits touch.
+
+* `bench/z3_parity/tests/cross_env_verdict_agreement.rs` requires a
+  *committed* `bench/z3_parity/results.<os>-<arch>.json` ("its
+  disappearance is a real regression"), while `.gitignore` line 10
+  ignores `bench/z3_parity/results.*.json`. The primary checkout passes
+  because `results.linux-x86_64.json` sits there, ignored; a fresh
+  checkout – this worktree, a clone – fails three tests. One of the two
+  has to give: `git add -f` the record, or narrow the ignore to
+  `results.json` (which the test already excludes as scratch).
+
+## What the next session should read first
+
+1. This page's verdicts, then the commit messages (`git log 138078f5..58c94997`),
+   each of which states its own measurement and reason.
+2. For #128 step 3 (the split of `check_core_solving`): the macro at the
+   top of `nixie-solver/src/solver/check.rs` and `reset_theories_for_round`;
+   the four refinement rounds that call the reset without the rebase keep
+   their derived reasons deliberately (the comment on `rebase_theory_state`
+   says so). A split must keep each round's borrow of `self` fields
+   disjoint, which is why the rounds are inline today.
+3. For #127 part 2: `nixie-core/src/ast/utils/equality/{alpha,structural}.rs`
+   and the normalized diff method used on `rebuild` (strip `manager.` /
+   `self.` and indentation, diff the match bodies) – the two differ in more
+   than the issue says, so measure the diff before unifying.
+4. For #130's preludes: `nixie-core/src/no_std/` against
+   `nixie-base/src/no_std/` first; the architecture page has
+   `nixie-theories` reach `nixie_base` through `nixie-core`, so the shared
+   prelude is `nixie_base::prelude` re-exported by `nixie-core` (its stated
+   role on that page) and the theories prelude is the thin re-export of that.
+
+## What it left
+
+The worktree `/media/data/proj/nixie-135` (branch `refactor/135-audit`,
+identical to `main`) with its `target/` (debug + release, ~20 G) and the
+seven step baselines under its `precompile/<sha>/nixie` (`138078f5`,
+`28da7264`, `db595feb`, `566bc2a3`, `e157049c`, `df48ce22`, `58c94997`).
+Remove it with `git worktree remove /media/data/proj/nixie-135` when the
+audit is done or the disk is wanted; the baselines are reproducible from
+the commits. The primary worktree was kept on `main`, clean, after every
+push.
