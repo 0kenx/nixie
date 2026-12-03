@@ -229,6 +229,32 @@ decides identically alone; the regression set (`q80*`, `q40m`, `nbe`,
 solver test suite 2 615 green, the three known load timeouts aside; `just
 verify` green.
 
+## The substitution-map clone per assertion: counted, A/B'd, not landed
+
+Source derivation: `certified_by_evaluation` calls `substitute(assertion,
+printed)` once per ground assertion, and on a root miss `substitute` cloned
+the whole printed-constant map before walking (even with the assertion
+already folded) – n calls × n entries.  Counted on `82-q` (a scratch
+counter at the clone site): 2 247 root calls copying 104 645 entries at
+n = 320; 17 927 calls copying 6 571 525 entries at n = 2 560 – the derived
+6.55 M to the digit.  The A/B with a borrowed root map (an enum over the
+caller's map or the scope's own; owned only for a filtered copy or a
+binder scope):
+
+| cell | `85e194b1` | borrowed root |
+|---|---:|---:|
+| 82-q-2560 | 4.867 G | 4.867 G |
+| pts-2560 | 2.097 G | 2.095 G |
+| 71-eq-400 | 162.76 M | 162.61 M |
+| 78-dag-80 | 14.67 M | 14.94 M |
+
+The clone is a memcpy: nothing measurable at scale (≤ 0.06 %), and the
+enum's branch in `resolved` – the hottest lookup – costs 1.8 % on a
+small-map cell.  Not landed; the derivation was right about the count and
+wrong about the cost.  (Had the map been large per entry, or the clones
+per node rather than per call, the picture would differ; neither is the
+case here.)
+
 ## Artifacts
 
 * None kept: the binaries, the sample and the profiles were under
