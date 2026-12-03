@@ -116,6 +116,65 @@ instructions (the pin index build per run; 1.014–1.021 on 4 M cells); the
 276-cell sample no mismatch, geomean 1.0076 under load, one lost / one
 won under load and counter-identical alone.
 
+## The complexity, measured (the follow-up question)
+
+Is `82-q` still superlinear, and is it the algorithm or a constant?  Measured
+at `09e7adb5` over n = 320 … 2 560, with the goal split into its pieces:
+`82-q` (points + universal), `pts` (the n points alone: search and
+publication, no certificate), `tab` (the certificate's own n-row table
+query, the #120 reproducer's shape).
+
+| n | `82-q` | `pts` | `tab` |
+|---:|---:|---:|---:|
+| 320 | 636 M | 219 M | 126 M |
+| 640 | 1.68 G | 588 M | 271 M |
+| 1 280 | 8.65 G (`unknown`) | 1.89 G | 605 M |
+| 2 560 | 31.5 G (`unknown`) | 6.64 G | 1.44 G |
+| per doubling | 2.6× → 3.6× | 2.7× → 3.5× | 2.15× → 2.4× |
+
+The certificate's query is near-linear; the points alone are quadratic
+(ratio → 4×); and from n = 1 280 the certificate declines on
+`MAX_GOAL_NODES` (4 096) – `unknown` at 3.5× the cost of the `sat` it
+would have produced.  Counters on the n = 2 560 points name the three
+quadratic loops:
+
+* `PrintedFunction::apply` scanned every row of the table for each of the
+  n ground points, constructing a `BigRational` per comparison: n²
+  comparisons (6.5 M), 45 % of the run.  **Fixed** (`c9975add`): a
+  one-argument table is indexed by numeral value and read by lookup; like
+  literal kinds compare as they are.  `pts` 2 560: 6.64 G → 4.11 G.
+* `fresh_value` scanned for the smallest unused value from zero for every
+  constant of a minting pass: the k-th fresh value cost k hashes of a big
+  numeral, n²/2 of them (1.6 G, 41 %).  **Fixed** (`5f4e88d4`): the pass
+  resumes its scan per sort where it stopped – every value below was in
+  use and stays so – minting exactly the same values.  `pts` 2 560: → 2.10 G;
+  1 280: → 0.75 G.
+* `Simplex::find_violating` runs once per arithmetic assertion (n + 11
+  times) and scans every basic row each time: 19.8 M row visits ≈ 3n²,
+  a third of what remains (23.7 % + its `Ratio<i64>::cmp` 10.8 % in the
+  profile).  **Not changed** – the simplex's check schedule, issue #126
+  (a violation todo of the basic variables whose assignment moved, as
+  z3's simplex keeps; 5 % of cycles on a search-dominated UFLIA cell, so
+  a fix for the many-assertions-no-conflict shape, to be measured as one).
+
+After the two fixes `pts` grows 2.05× / 2.48× / 2.78× per doubling – the
+simplex's n² is what is left, with a small constant; `82-q` at 40 / 80 /
+160 / 320 / 640 costs 37.5 M / 106 M / 235 M / 565 M / 1.40 G.  Raising
+`MAX_GOAL_NODES` to 16 384 (measured, not landed: the cap keeps a large
+benchmark from paying for a certificate that would decline) turns the
+1 280 / 2 560 cells into `sat` at 4.05 G / 12.5 G instead of `unknown` at
+8.65 G / 31.5 G.
+
+## Gates on the two complexity commits
+
+* Probe cells against `09e7adb5`: 25 of 25 counter-identical, geomean
+  1.0002.  75-cell sweep: the 71 cells without the shape bit-identical,
+  `82-q-*` 0.89–0.97.  276-cell sample: no mismatch, 1.0000 on every family
+  but `QF_NIA` (the run-to-run `1429`) and `QF_UF` +0.0017 (a `gensys` cell
+  at +0.87 %, traced to the None path of `numeric_literal_equality` and
+  folded into `c9975add`: +0.11 % after).  Solver test suite 2 610 green,
+  the three known load timeouts aside.
+
 ## Artifacts
 
 * None kept: the binaries, the sample and the profiles were under
