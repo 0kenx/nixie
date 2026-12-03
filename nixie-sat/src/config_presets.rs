@@ -39,7 +39,6 @@
 //! trajectories).  What is open is a *gating policy* for the mid-search
 //! rounds, not an unconditional flip.
 
-use crate::knobs::SatKnobs;
 use crate::solver::{RestartStrategy, SolverConfig};
 
 /// Preset categories for different problem types
@@ -130,68 +129,12 @@ impl ConfigPreset {
     /// - LRB branching heuristic
     fn industrial_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
-            enable_factoring: false,
-            enable_xor_reasoning: false,
-            restart_interval: 100,
-            restart_multiplier: 1.5,
             clause_deletion_threshold: 15000,
-            var_decay: 0.95,
-            clause_decay: 0.999,
-            random_polarity_prob: 0.02,
             random_polarity_prob_stable: Some(0.0),
-            restart_strategy: RestartStrategy::Glucose,
-            enable_lazy_hyper_binary: false, // UNSOUND (wrong UNSAT) + ~12x slower on mrpp; see check_hyper_binary_resolution
-            use_vmtf: true,
-            focused_vmtf: true,
-            use_chb_branching: false,
-            use_lrb_branching: true,    // LRB for structured problems
-            enable_inprocessing: false, // measured net-negative as a preset default (see module doc + cadical preset note)
-            enable_equiv_substitution: false,
-            enable_gate_congruence: true,
-            enable_bve: false,
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false,
-            elim_interval: 2000,
-            inprocessing_interval: 5000,
-            enable_chronological_backtrack: true,
-            chrono_backtrack_threshold: 100,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
+            use_lrb_branching: true, // LRB for structured problems
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 
@@ -204,68 +147,17 @@ impl ConfigPreset {
     /// - Higher random polarity
     fn random_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
-            enable_factoring: false,
-            enable_xor_reasoning: false,
             restart_interval: 50,
             restart_multiplier: 2.0,
-            clause_deletion_threshold: 10000,
             var_decay: 0.90,
             clause_decay: 0.95,
             random_polarity_prob: 0.10,
-            random_polarity_prob_stable: None, // Higher randomness
             restart_strategy: RestartStrategy::Geometric,
-            enable_lazy_hyper_binary: false,
-            use_vmtf: true,
-            focused_vmtf: true,
-            use_chb_branching: false,
-            use_lrb_branching: false,   // VSIDS for random
-            enable_inprocessing: false, // Less helpful for random
-            enable_equiv_substitution: false,
-            enable_gate_congruence: true,
-            enable_bve: false,
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false,
-            elim_interval: 2000,
             inprocessing_interval: 10000,
             enable_chronological_backtrack: false,
-            chrono_backtrack_threshold: 100,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 
@@ -278,68 +170,19 @@ impl ConfigPreset {
     /// - Heavy clause minimization
     fn cryptographic_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
-            enable_factoring: false,
-            enable_xor_reasoning: false,
             restart_interval: 200,
             restart_multiplier: 1.3,
             clause_deletion_threshold: 20000,
             var_decay: 0.98,
-            clause_decay: 0.999,
             random_polarity_prob: 0.01,
             random_polarity_prob_stable: Some(0.0),
             restart_strategy: RestartStrategy::Luby,
-            enable_lazy_hyper_binary: false, // UNSOUND (wrong UNSAT) + ~12x slower on mrpp; see check_hyper_binary_resolution
-            use_vmtf: true,
-            focused_vmtf: true,
             use_chb_branching: true, // CHB good for crypto
-            use_lrb_branching: false,
-            enable_inprocessing: false, // measured net-negative as a preset default (see module doc + cadical preset note)
-            enable_equiv_substitution: false,
-            enable_gate_congruence: true,
-            enable_bve: false,
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false,
-            elim_interval: 2000,
             inprocessing_interval: 10000,
-            enable_chronological_backtrack: true,
             chrono_backtrack_threshold: 50,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 
@@ -352,68 +195,15 @@ impl ConfigPreset {
     /// - Frequent restarts
     fn hardware_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
-            enable_factoring: false,
-            enable_xor_reasoning: false,
             restart_interval: 80,
             restart_multiplier: 1.4,
             clause_deletion_threshold: 12000,
-            var_decay: 0.95,
-            clause_decay: 0.999,
-            random_polarity_prob: 0.02,
             random_polarity_prob_stable: Some(0.0),
-            restart_strategy: RestartStrategy::Glucose,
-            enable_lazy_hyper_binary: false, // UNSOUND (wrong UNSAT) + ~12x slower on mrpp; see check_hyper_binary_resolution
-            use_vmtf: true,
-            focused_vmtf: true,
-            use_chb_branching: false,
             use_lrb_branching: true,
-            enable_inprocessing: false, // measured net-negative as a preset default (see module doc + cadical preset note)
-            enable_equiv_substitution: false,
-            enable_gate_congruence: true,
-            enable_bve: false,
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false,
-            elim_interval: 2000,
             inprocessing_interval: 3000, // More frequent
-            enable_chronological_backtrack: true,
-            chrono_backtrack_threshold: 100,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 
@@ -426,68 +216,18 @@ impl ConfigPreset {
     /// - Less preprocessing
     fn aggressive_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
-            enable_factoring: false,
-            enable_xor_reasoning: false,
             restart_interval: 30,
             restart_multiplier: 1.1,
             clause_deletion_threshold: 5000,
             var_decay: 0.85,
             clause_decay: 0.90,
             random_polarity_prob: 0.15,
-            random_polarity_prob_stable: None,
             restart_strategy: RestartStrategy::Geometric,
-            enable_lazy_hyper_binary: false,
-            use_vmtf: true,
-            focused_vmtf: true,
-            use_chb_branching: false,
-            use_lrb_branching: false,
-            enable_inprocessing: false,
-            enable_equiv_substitution: false,
-            enable_gate_congruence: true,
-            enable_bve: false,
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false,
-            elim_interval: 2000,
             inprocessing_interval: 20000,
             enable_chronological_backtrack: false,
-            chrono_backtrack_threshold: 100,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 
@@ -500,68 +240,19 @@ impl ConfigPreset {
     /// - Extensive preprocessing
     fn conservative_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
-            enable_factoring: false,
-            enable_xor_reasoning: false,
             restart_interval: 500,
             restart_multiplier: 2.0,
             clause_deletion_threshold: 50000,
             var_decay: 0.99,
-            clause_decay: 0.999,
             random_polarity_prob: 0.01,
             random_polarity_prob_stable: Some(0.0),
             restart_strategy: RestartStrategy::Luby,
-            enable_lazy_hyper_binary: false, // UNSOUND (wrong UNSAT) + ~12x slower on mrpp; see check_hyper_binary_resolution
-            use_vmtf: true,
-            focused_vmtf: true,
-            use_chb_branching: false,
             use_lrb_branching: true,
-            enable_inprocessing: false, // measured net-negative as a preset default (see module doc + cadical preset note)
-            enable_equiv_substitution: false,
-            enable_gate_congruence: true,
-            enable_bve: false,
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false,
-            elim_interval: 2000,
             inprocessing_interval: 2000,
-            enable_chronological_backtrack: true,
             chrono_backtrack_threshold: 200,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 
@@ -570,68 +261,12 @@ impl ConfigPreset {
     /// Based on Glucose SAT solver parameters
     fn glucose_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
-            enable_factoring: false,
-            enable_xor_reasoning: false,
-            restart_interval: 100,
-            restart_multiplier: 1.5,
-            clause_deletion_threshold: 10000,
-            var_decay: 0.95,
-            clause_decay: 0.999,
-            random_polarity_prob: 0.02,
             random_polarity_prob_stable: Some(0.0),
-            restart_strategy: RestartStrategy::Glucose,
-            enable_lazy_hyper_binary: false, // UNSOUND (wrong UNSAT) + ~12x slower on mrpp; see check_hyper_binary_resolution
-            use_vmtf: true,
-            focused_vmtf: true,
-            use_chb_branching: false,
-            use_lrb_branching: false, // VSIDS like Glucose
-            enable_inprocessing: false,
-            enable_equiv_substitution: false,
-            enable_gate_congruence: true,
-            enable_bve: false,
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false,
-            elim_interval: 2000,
             inprocessing_interval: 10000,
             enable_chronological_backtrack: false,
-            chrono_backtrack_threshold: 100,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 
@@ -640,68 +275,15 @@ impl ConfigPreset {
     /// Based on classic MiniSAT parameters
     fn minisat_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
-            enable_factoring: false,
-            enable_xor_reasoning: false,
-            restart_interval: 100,
-            restart_multiplier: 1.5,
             clause_deletion_threshold: 8000,
-            var_decay: 0.95,
-            clause_decay: 0.999,
             random_polarity_prob: 0.0,
             random_polarity_prob_stable: Some(0.0),
             restart_strategy: RestartStrategy::Luby,
-            enable_lazy_hyper_binary: false,
-            use_vmtf: true,
-            focused_vmtf: true,
-            use_chb_branching: false,
-            use_lrb_branching: false, // Classic VSIDS
-            enable_inprocessing: false,
-            enable_equiv_substitution: false,
-            enable_gate_congruence: true,
-            enable_bve: false,
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false,
-            elim_interval: 2000,
             inprocessing_interval: 10000,
             enable_chronological_backtrack: false,
-            chrono_backtrack_threshold: 100,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 
@@ -710,22 +292,6 @@ impl ConfigPreset {
     /// Based on CaDiCaL SAT solver parameters
     fn cadical_config() -> SolverConfig {
         SolverConfig {
-            restart_maxgap: None,
-            restart_drought_maxgap: None,
-            enable_shrink: true,
-            chrono_always: false,
-            chrono_reuse: false,
-            chrono_reuse_after: 0,
-            presearch_collapse: false,
-            els_presearch: false,
-            // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
-            // x the 30-instance corpus, conflicts geomean 0.632, solved 268
-            // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
-            // / x9 0.658x, worst cell Break_12_30 1.392 with every cell
-            // solved; the mid-search rounds stay off - they measured 60x
-            // wall at zero introductions on b21/b22, see
-            // `factor_mid_rounds_enabled` and
-            // agent/memory/studies/2026-09-18-factor-presearch.md).
             // Pre-search factoring on (2026-09-18 powered landing: 10 seeds
             // x the 30-instance corpus, conflicts geomean 0.632, solved 268
             // = 268, 0 verdict mismatches; oddball 0.008x / Break_t 0.067x
@@ -735,20 +301,10 @@ impl ConfigPreset {
             // `factor_mid_rounds_enabled` and
             // agent/memory/studies/2026-09-18-factor-presearch.md).
             enable_factoring: true,
-            enable_xor_reasoning: false,
-            restart_interval: 100,
             restart_multiplier: 1.4,
             clause_deletion_threshold: 12000,
-            var_decay: 0.95,
-            clause_decay: 0.999,
             random_polarity_prob: 0.01,
             random_polarity_prob_stable: Some(0.0),
-            restart_strategy: RestartStrategy::Glucose,
-            enable_lazy_hyper_binary: false, // UNSOUND (wrong UNSAT) + ~12x slower on mrpp; see check_hyper_binary_resolution
-            use_vmtf: true,
-            focused_vmtf: true,
-            use_chb_branching: false,
-            use_lrb_branching: false,  // VMTF in real CaDiCaL
             enable_inprocessing: true, // DEFAULT-ON since 2026-09-07 (user-directed
             // landing of the effort-scheduled bundle; see the revision
             // history below).  History: the flat-interval absolute-budget
@@ -763,21 +319,9 @@ impl ConfigPreset {
             // 2026-09-07-inproc-effort-schedule.md).  Opt-out knobs:
             // NIXIE_INPROC_SCHED=0 (legacy flat schedule),
             // NIXIE_INPROC_VIVSKIP=1 (cadical vivifythresh skip).  The ELS
-            // round itself stays off (enable_equiv_substitution below):
-            // the 2026-09-05 study measured it net-negative at the cap
-            // independent of the schedule work.
-            enable_equiv_substitution: false,
-            // by default in CaDiCaL. Bundled with BVE below this recovers the
-            // elimination-heavy families the 2026-08-17 study left off by
-            // default (measured 2026-08-21, instructions-to-verdict, see
-            // agent/memory/studies/sat-elimination-port.md): 6s167-opt 118.6G -> 46.9G,
-            // mrpp 109.1G -> 46.0G, frb65 120.1G -> 38.5G, stable-300 245.2G ->
-            // 81.8G, summle_X4044 115.2G -> 62.9G, plus 3 timeout->solved flips
-            // at the 25s cap. Known regressions (kept, family view): x9-09054
-            // 13.7G -> 509G, constraints_17 40.3G -> 63.4G, qwh.50 55.7G ->
-            // 67.9G. BVE-only is NOT the same bundle: without ELS, qwh.50
-            // collapses to 350G and constraints_17 to 153G.
-            enable_gate_congruence: true,
+            // round itself stays off (`enable_equiv_substitution`, the
+            // default): the 2026-09-05 study measured it net-negative at
+            // the cap independent of the schedule work.
             enable_bve: true, // cadical parity: elimination is a default inprocessing
             // technique in CaDiCaL.  Sound since the 2026-08-17 port's
             // six-bug sweep; landed as a default in 0ed8543 after the
@@ -787,39 +331,10 @@ impl ConfigPreset {
             // the elimination-dependent families – caught by the pete
             // cxs-bp differential canary flipping unsat->sat; see the
             // SBVA study erratum.)
-            enable_sbva: false,
-            enable_mid_bva: false,
-            mid_bva_null: false,
-            enable_mid_andgate: false,
-            mid_andgate_null: false, // cadical parity: elimination is a default inprocessing
-            // technique in CaDiCaL. Sound since the 2026-08-17 port's six-bug
-            // sweep (fuzz: 400k random CNFs, stack on/off verdict agreement +
-            // model validation, clean); the old net-negative-as-default verdict
-            // predates the eliminator single-pass queue fix (67x faster phases),
-            // the ELS value-filtered rewrite and the cadical probe schedule
-            // (3bfd6bf).
-            elim_interval: 2000,
             inprocessing_interval: 4000,
-            enable_chronological_backtrack: true,
-            chrono_backtrack_threshold: 100,
-            luby_cap: 64,
-            enable_stabilize: true,
-            stabilize_base: 5000,
-            focused_luby_cap: 16,
-            rephase: 1,
-            rephase_interval: 1000,
-            target: 1,
-            walk: true,
-            walk_nonstable: true,
-            walk_effort: 80,
-            walk_warmup: false,
-            reuse_trail: true,
             enable_failed_literal_probing: true,
             enable_hyper_binary_probing: true,
-            enable_lucky: true,
-            external_branching: None,
-            sat_caching: 0,
-            knobs: SatKnobs::default(),
+            ..SolverConfig::default()
         }
     }
 

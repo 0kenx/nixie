@@ -90,3 +90,210 @@ fn test_preset_display() {
     assert_eq!(format!("{}", ConfigPreset::Industrial), "Industrial");
     assert_eq!(format!("{}", ConfigPreset::Glucose), "Glucose");
 }
+
+/// The names of the fields of `$p` that differ from `SolverConfig::default()`.
+macro_rules! differing_from_default {
+    ($p:expr, $out:expr, $($field:ident),* $(,)?) => {{
+        let p = $p;
+        let d = SolverConfig::default();
+        $(
+            if p.$field != d.$field {
+                $out.push(stringify!($field));
+            }
+        )*
+        assert_eq!(
+            p.external_branching.is_some(),
+            d.external_branching.is_some(),
+            "a preset installs no external branching heuristic"
+        );
+    }};
+}
+
+/// Each preset is `SolverConfig::default()` plus the fields it lists (the
+/// literals spread `..SolverConfig::default()`), so a change to a default
+/// reaches every preset that does not list the field.  This pins the delta
+/// of each preset: a failing name is a default that moved into a preset –
+/// intended or not.
+#[test]
+fn test_preset_deltas_from_default() {
+    macro_rules! delta {
+        ($preset:expr) => {{
+            let mut out: Vec<&'static str> = Vec::new();
+            differing_from_default!(
+                $preset,
+                out,
+                restart_interval,
+                restart_multiplier,
+                clause_deletion_threshold,
+                var_decay,
+                clause_decay,
+                random_polarity_prob,
+                random_polarity_prob_stable,
+                restart_strategy,
+                enable_lazy_hyper_binary,
+                use_chb_branching,
+                use_lrb_branching,
+                enable_inprocessing,
+                enable_equiv_substitution,
+                enable_gate_congruence,
+                enable_bve,
+                enable_sbva,
+                enable_mid_bva,
+                mid_bva_null,
+                enable_mid_andgate,
+                mid_andgate_null,
+                inprocessing_interval,
+                elim_interval,
+                enable_chronological_backtrack,
+                chrono_reuse,
+                restart_maxgap,
+                restart_drought_maxgap,
+                chrono_reuse_after,
+                chrono_always,
+                presearch_collapse,
+                els_presearch,
+                enable_factoring,
+                enable_xor_reasoning,
+                chrono_backtrack_threshold,
+                luby_cap,
+                enable_stabilize,
+                enable_shrink,
+                stabilize_base,
+                focused_luby_cap,
+                use_vmtf,
+                focused_vmtf,
+                rephase,
+                rephase_interval,
+                target,
+                walk,
+                walk_nonstable,
+                walk_effort,
+                walk_warmup,
+                reuse_trail,
+                enable_failed_literal_probing,
+                enable_hyper_binary_probing,
+                enable_lucky,
+                sat_caching,
+                knobs
+            );
+            out
+        }};
+    }
+    // The two probing passes are on in every preset and inert outside
+    // inprocessing (module doc); only CaDiCaL runs inprocessing.
+    let probing = [
+        "enable_failed_literal_probing",
+        "enable_hyper_binary_probing",
+    ];
+    let mut expected;
+
+    expected = vec![
+        "clause_deletion_threshold",
+        "random_polarity_prob_stable",
+        "use_lrb_branching",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::Industrial.config()), expected);
+
+    expected = vec![
+        "restart_interval",
+        "restart_multiplier",
+        "var_decay",
+        "clause_decay",
+        "random_polarity_prob",
+        "restart_strategy",
+        "inprocessing_interval",
+        "enable_chronological_backtrack",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::Random.config()), expected);
+
+    expected = vec![
+        "restart_interval",
+        "restart_multiplier",
+        "clause_deletion_threshold",
+        "var_decay",
+        "random_polarity_prob",
+        "random_polarity_prob_stable",
+        "restart_strategy",
+        "use_chb_branching",
+        "inprocessing_interval",
+        "chrono_backtrack_threshold",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::Cryptographic.config()), expected);
+
+    expected = vec![
+        "restart_interval",
+        "restart_multiplier",
+        "clause_deletion_threshold",
+        "random_polarity_prob_stable",
+        "use_lrb_branching",
+        "inprocessing_interval",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::Hardware.config()), expected);
+
+    expected = vec![
+        "restart_interval",
+        "restart_multiplier",
+        "clause_deletion_threshold",
+        "var_decay",
+        "clause_decay",
+        "random_polarity_prob",
+        "restart_strategy",
+        "inprocessing_interval",
+        "enable_chronological_backtrack",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::Aggressive.config()), expected);
+
+    expected = vec![
+        "restart_interval",
+        "restart_multiplier",
+        "clause_deletion_threshold",
+        "var_decay",
+        "random_polarity_prob",
+        "random_polarity_prob_stable",
+        "restart_strategy",
+        "use_lrb_branching",
+        "inprocessing_interval",
+        "chrono_backtrack_threshold",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::Conservative.config()), expected);
+
+    expected = vec![
+        "random_polarity_prob_stable",
+        "inprocessing_interval",
+        "enable_chronological_backtrack",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::Glucose.config()), expected);
+
+    expected = vec![
+        "clause_deletion_threshold",
+        "random_polarity_prob",
+        "random_polarity_prob_stable",
+        "restart_strategy",
+        "inprocessing_interval",
+        "enable_chronological_backtrack",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::MiniSat.config()), expected);
+
+    expected = vec![
+        "restart_multiplier",
+        "clause_deletion_threshold",
+        "random_polarity_prob",
+        "random_polarity_prob_stable",
+        "enable_inprocessing",
+        "enable_bve",
+        "inprocessing_interval",
+        "enable_factoring",
+    ];
+    expected.extend(probing);
+    assert_eq!(delta!(ConfigPreset::CaDiCaL.config()), expected);
+
+    assert_eq!(delta!(ConfigPreset::Default.config()), Vec::<&str>::new());
+}

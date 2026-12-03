@@ -788,7 +788,9 @@ pub struct SolverConfig {
     pub random_polarity_prob_stable: Option<f64>,
     /// Restart strategy: "luby" or "geometric"
     pub restart_strategy: RestartStrategy,
-    /// Enable lazy hyper-binary resolution
+    /// Enable lazy hyper-binary resolution.  Off in every preset
+    /// ([`crate::ConfigPreset`]): UNSOUND (wrong UNSAT) + ~12x slower on
+    /// mrpp; see `check_hyper_binary_resolution`.
     pub enable_lazy_hyper_binary: bool,
     /// Use CHB instead of VSIDS for branching
     pub use_chb_branching: bool,
