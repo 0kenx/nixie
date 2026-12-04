@@ -296,63 +296,7 @@ impl MemberPropagator {
         result: SetVarId,
         vars: &[SetVar],
     ) -> MemberResult<()> {
-        // Collect elements to check from both vars and domains
-        let mut elements = FxHashSet::default();
-
-        if let Some(lhs_var) = vars.get(lhs.id() as usize) {
-            elements.extend(&lhs_var.must_members);
-            elements.extend(&lhs_var.must_not_members);
-        }
-
-        if let Some(rhs_var) = vars.get(rhs.id() as usize) {
-            elements.extend(&rhs_var.must_members);
-            elements.extend(&rhs_var.must_not_members);
-        }
-
-        if let Some(result_var) = vars.get(result.id() as usize) {
-            elements.extend(&result_var.must_members);
-            elements.extend(&result_var.must_not_members);
-        }
-
-        // Also collect elements from the domain map for these sets
-        for member_var in self.domains.keys() {
-            if member_var.set == lhs || member_var.set == rhs || member_var.set == result {
-                elements.insert(member_var.element);
-            }
-        }
-
-        for &elem in &elements {
-            let lhs_member = MemberVar::new(elem, lhs);
-            let rhs_member = MemberVar::new(elem, rhs);
-            let result_member = MemberVar::new(elem, result);
-
-            let lhs_domain = self.get_domain(lhs_member);
-            let rhs_domain = self.get_domain(rhs_member);
-            let result_domain = self.get_domain(result_member);
-
-            // x ∈ lhs ⟹ x ∈ result
-            if lhs_domain == MemberDomain::True {
-                self.set_domain(result_member, MemberDomain::True)?;
-            }
-
-            // x ∈ rhs ⟹ x ∈ result
-            if rhs_domain == MemberDomain::True {
-                self.set_domain(result_member, MemberDomain::True)?;
-            }
-
-            // x ∉ lhs ∧ x ∉ rhs ⟹ x ∉ result
-            if lhs_domain == MemberDomain::False && rhs_domain == MemberDomain::False {
-                self.set_domain(result_member, MemberDomain::False)?;
-            }
-
-            // x ∉ result ⟹ x ∉ lhs ∧ x ∉ rhs
-            if result_domain == MemberDomain::False {
-                self.set_domain(lhs_member, MemberDomain::False)?;
-                self.set_domain(rhs_member, MemberDomain::False)?;
-            }
-        }
-
-        Ok(())
+        self.propagate_binary(lhs, rhs, result, vars, BinOp::Union)
     }
 
     /// Propagate intersection membership: x ∈ (S1 ∩ S2) ⟺ x ∈ S1 ∧ x ∈ S2
@@ -363,63 +307,7 @@ impl MemberPropagator {
         result: SetVarId,
         vars: &[SetVar],
     ) -> MemberResult<()> {
-        // Collect elements to check from both vars and domains
-        let mut elements = FxHashSet::default();
-
-        if let Some(lhs_var) = vars.get(lhs.id() as usize) {
-            elements.extend(&lhs_var.must_members);
-            elements.extend(&lhs_var.must_not_members);
-        }
-
-        if let Some(rhs_var) = vars.get(rhs.id() as usize) {
-            elements.extend(&rhs_var.must_members);
-            elements.extend(&rhs_var.must_not_members);
-        }
-
-        if let Some(result_var) = vars.get(result.id() as usize) {
-            elements.extend(&result_var.must_members);
-            elements.extend(&result_var.must_not_members);
-        }
-
-        // Also collect elements from the domain map for these sets
-        for member_var in self.domains.keys() {
-            if member_var.set == lhs || member_var.set == rhs || member_var.set == result {
-                elements.insert(member_var.element);
-            }
-        }
-
-        for &elem in &elements {
-            let lhs_member = MemberVar::new(elem, lhs);
-            let rhs_member = MemberVar::new(elem, rhs);
-            let result_member = MemberVar::new(elem, result);
-
-            let lhs_domain = self.get_domain(lhs_member);
-            let rhs_domain = self.get_domain(rhs_member);
-            let result_domain = self.get_domain(result_member);
-
-            // x ∈ lhs ∧ x ∈ rhs ⟹ x ∈ result
-            if lhs_domain == MemberDomain::True && rhs_domain == MemberDomain::True {
-                self.set_domain(result_member, MemberDomain::True)?;
-            }
-
-            // x ∉ lhs ⟹ x ∉ result
-            if lhs_domain == MemberDomain::False {
-                self.set_domain(result_member, MemberDomain::False)?;
-            }
-
-            // x ∉ rhs ⟹ x ∉ result
-            if rhs_domain == MemberDomain::False {
-                self.set_domain(result_member, MemberDomain::False)?;
-            }
-
-            // x ∈ result ⟹ x ∈ lhs ∧ x ∈ rhs
-            if result_domain == MemberDomain::True {
-                self.set_domain(lhs_member, MemberDomain::True)?;
-                self.set_domain(rhs_member, MemberDomain::True)?;
-            }
-        }
-
-        Ok(())
+        self.propagate_binary(lhs, rhs, result, vars, BinOp::Intersection)
     }
 
     /// Propagate difference membership: x ∈ (S1 \ S2) ⟺ x ∈ S1 ∧ x ∉ S2
@@ -430,22 +318,29 @@ impl MemberPropagator {
         result: SetVarId,
         vars: &[SetVar],
     ) -> MemberResult<()> {
-        // Collect elements to check from both vars and domains
+        self.propagate_binary(lhs, rhs, result, vars, BinOp::Difference)
+    }
+
+    /// The elementwise propagation of the three binary set operators: one
+    /// element collection and one per-element scaffold, each operator's
+    /// rules in their own order (the order of the `set_domain` calls is the
+    /// order a conflict surfaces in).
+    fn propagate_binary(
+        &mut self,
+        lhs: SetVarId,
+        rhs: SetVarId,
+        result: SetVarId,
+        vars: &[SetVar],
+        op: BinOp,
+    ) -> MemberResult<()> {
+        // Collect elements to check from all three vars and domains
         let mut elements = FxHashSet::default();
 
-        if let Some(lhs_var) = vars.get(lhs.id() as usize) {
-            elements.extend(&lhs_var.must_members);
-            elements.extend(&lhs_var.must_not_members);
-        }
-
-        if let Some(rhs_var) = vars.get(rhs.id() as usize) {
-            elements.extend(&rhs_var.must_members);
-            elements.extend(&rhs_var.must_not_members);
-        }
-
-        if let Some(result_var) = vars.get(result.id() as usize) {
-            elements.extend(&result_var.must_members);
-            elements.extend(&result_var.must_not_members);
+        for set in [lhs, rhs, result] {
+            if let Some(set_var) = vars.get(set.id() as usize) {
+                elements.extend(&set_var.must_members);
+                elements.extend(&set_var.must_not_members);
+            }
         }
 
         // Also collect elements from the domain map for these sets
@@ -464,25 +359,73 @@ impl MemberPropagator {
             let rhs_domain = self.get_domain(rhs_member);
             let result_domain = self.get_domain(result_member);
 
-            // x ∈ lhs ∧ x ∉ rhs ⟹ x ∈ result
-            if lhs_domain == MemberDomain::True && rhs_domain == MemberDomain::False {
-                self.set_domain(result_member, MemberDomain::True)?;
-            }
+            match op {
+                BinOp::Union => {
+                    // x ∈ lhs ⟹ x ∈ result
+                    if lhs_domain == MemberDomain::True {
+                        self.set_domain(result_member, MemberDomain::True)?;
+                    }
 
-            // x ∉ lhs ⟹ x ∉ result
-            if lhs_domain == MemberDomain::False {
-                self.set_domain(result_member, MemberDomain::False)?;
-            }
+                    // x ∈ rhs ⟹ x ∈ result
+                    if rhs_domain == MemberDomain::True {
+                        self.set_domain(result_member, MemberDomain::True)?;
+                    }
 
-            // x ∈ rhs ⟹ x ∉ result
-            if rhs_domain == MemberDomain::True {
-                self.set_domain(result_member, MemberDomain::False)?;
-            }
+                    // x ∉ lhs ∧ x ∉ rhs ⟹ x ∉ result
+                    if lhs_domain == MemberDomain::False && rhs_domain == MemberDomain::False {
+                        self.set_domain(result_member, MemberDomain::False)?;
+                    }
 
-            // x ∈ result ⟹ x ∈ lhs
-            if result_domain == MemberDomain::True {
-                self.set_domain(lhs_member, MemberDomain::True)?;
-                self.set_domain(rhs_member, MemberDomain::False)?;
+                    // x ∉ result ⟹ x ∉ lhs ∧ x ∉ rhs
+                    if result_domain == MemberDomain::False {
+                        self.set_domain(lhs_member, MemberDomain::False)?;
+                        self.set_domain(rhs_member, MemberDomain::False)?;
+                    }
+                }
+                BinOp::Intersection => {
+                    // x ∈ lhs ∧ x ∈ rhs ⟹ x ∈ result
+                    if lhs_domain == MemberDomain::True && rhs_domain == MemberDomain::True {
+                        self.set_domain(result_member, MemberDomain::True)?;
+                    }
+
+                    // x ∉ lhs ⟹ x ∉ result
+                    if lhs_domain == MemberDomain::False {
+                        self.set_domain(result_member, MemberDomain::False)?;
+                    }
+
+                    // x ∉ rhs ⟹ x ∉ result
+                    if rhs_domain == MemberDomain::False {
+                        self.set_domain(result_member, MemberDomain::False)?;
+                    }
+
+                    // x ∈ result ⟹ x ∈ lhs ∧ x ∈ rhs
+                    if result_domain == MemberDomain::True {
+                        self.set_domain(lhs_member, MemberDomain::True)?;
+                        self.set_domain(rhs_member, MemberDomain::True)?;
+                    }
+                }
+                BinOp::Difference => {
+                    // x ∈ lhs ∧ x ∉ rhs ⟹ x ∈ result
+                    if lhs_domain == MemberDomain::True && rhs_domain == MemberDomain::False {
+                        self.set_domain(result_member, MemberDomain::True)?;
+                    }
+
+                    // x ∉ lhs ⟹ x ∉ result
+                    if lhs_domain == MemberDomain::False {
+                        self.set_domain(result_member, MemberDomain::False)?;
+                    }
+
+                    // x ∈ rhs ⟹ x ∉ result
+                    if rhs_domain == MemberDomain::True {
+                        self.set_domain(result_member, MemberDomain::False)?;
+                    }
+
+                    // x ∈ result ⟹ x ∈ lhs ∧ x ∉ rhs
+                    if result_domain == MemberDomain::True {
+                        self.set_domain(lhs_member, MemberDomain::True)?;
+                        self.set_domain(rhs_member, MemberDomain::False)?;
+                    }
+                }
             }
         }
 
@@ -594,3 +537,12 @@ impl Default for MemberPropagator {
 
 #[cfg(test)]
 mod tests;
+
+/// The binary set operators whose membership propagates elementwise in
+/// [`MemberStore::propagate_binary`].
+#[derive(Clone, Copy)]
+enum BinOp {
+    Union,
+    Intersection,
+    Difference,
+}
