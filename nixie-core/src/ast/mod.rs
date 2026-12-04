@@ -41,8 +41,8 @@ pub use manager::str_fold;
 pub use manager::{GCStatistics, SubstitutionBuilder, TermManager};
 pub use model::{FunctionInterpretation, Model, ModelValue};
 pub use normal_forms::{
-    eliminate_universal_quantifiers, extract_cnf_clauses, is_cnf, is_dnf, is_nnf, simplify_boolean,
-    skolemize, skolemize_with_counter, to_cnf, to_cnf_tseitin, to_dnf, to_nnf,
+    eliminate_universal_quantifiers, is_nnf, simplify_boolean, skolemize, skolemize_with_counter,
+    to_cnf_tseitin, to_nnf,
 };
 #[cfg(feature = "std")]
 pub use parallel::{

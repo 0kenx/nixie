@@ -2,13 +2,12 @@
 //!
 //! Three things are pinned here: the *shape* of the clauses each connective
 //! is given (so a future edit to a definition is a visible diff, not a
-//! silent change of meaning), the *size* guarantee that distinguishes this
-//! pass from [`crate::ast::normal_forms::to_cnf`], and the *contract* --
+//! silent change of meaning), the *size* guarantee (linear in the formula,
+//! where an equivalent CNF would be exponential), and the *contract* --
 //! equisatisfiability, checked by brute force over the truth table for small
 //! formulas.
 
 use super::*;
-use crate::ast::normal_forms::{extract_cnf_clauses, to_cnf};
 
 // ======== Helpers ========
 
@@ -23,9 +22,24 @@ fn literal_name(manager: &TermManager, id: TermId) -> String {
     }
 }
 
+/// The clauses of a CNF term: the arguments of a top-level `And`, each a
+/// clause (the arguments of an `Or`, or a single literal). Two levels, so a
+/// plain match; the naive `extract_cnf_clauses` this used to share with the
+/// removed `to_cnf` was exactly this.
+fn extract_clauses(cnf: TermId, manager: &TermManager) -> Vec<Vec<TermId>> {
+    let clause = |id: TermId| match manager.get(id).map(|t| &t.kind) {
+        Some(TermKind::Or(args)) => args.to_vec(),
+        _ => vec![id],
+    };
+    match manager.get(cnf).map(|t| &t.kind) {
+        Some(TermKind::And(args)) => args.iter().map(|&arg| clause(arg)).collect(),
+        _ => vec![clause(cnf)],
+    }
+}
+
 /// The CNF's clauses as sorted literal-name lists, in conjunct order.
 fn clause_names(manager: &TermManager, cnf: TermId) -> Vec<Vec<String>> {
-    extract_cnf_clauses(cnf, manager)
+    extract_clauses(cnf, manager)
         .into_iter()
         .map(|clause| {
             let mut names: Vec<String> = clause
@@ -352,7 +366,7 @@ fn non_connective_boolean_terms_stay_atoms() {
     let formula = manager.mk_and([predicate, int_eq]);
 
     let cnf = to_cnf_tseitin(formula, &mut manager);
-    let clauses = extract_cnf_clauses(cnf, &manager);
+    let clauses = extract_clauses(cnf, &manager);
 
     // One unit clause for the root plus three definitional clauses for the
     // binary `And`; both operands appear verbatim.
@@ -361,14 +375,14 @@ fn non_connective_boolean_terms_stay_atoms() {
     assert!(clauses.iter().flatten().any(|&lit| lit == int_eq));
 }
 
-// ======== Size: linear where `to_cnf` is exponential ========
+// ======== Size: linear where an equivalent CNF would be exponential ========
 
 /// Thirty nested `Iff`s: four clauses and one variable per level, and it has
 /// to be instant.
 ///
 /// An *equivalent* CNF of this formula has 2^29 clauses -- the size is
-/// forced by the contract, not by the algorithm -- which is exactly why
-/// [`to_cnf_tseitin`] exists alongside [`to_cnf`].
+/// forced by the contract, not by the algorithm -- which is exactly why the
+/// definitional form is the one with an implementation here.
 #[test]
 fn thirty_nested_iffs_stay_linear() {
     const LEVELS: usize = 30;
@@ -386,7 +400,7 @@ fn thirty_nested_iffs_stay_linear() {
     let cnf = to_cnf_tseitin(formula, &mut manager);
     let elapsed = started.elapsed();
 
-    let clauses = extract_cnf_clauses(cnf, &manager);
+    let clauses = extract_clauses(cnf, &manager);
     // 1 unit clause for the root + 4 per `Iff` level.
     assert_eq!(clauses.len(), 1 + 4 * LEVELS);
     // Every clause is short: definitional clauses never grow with depth.
@@ -403,11 +417,11 @@ fn thirty_nested_iffs_stay_linear() {
     );
 }
 
-/// The size contrast against [`to_cnf`] on a shape `to_cnf` *does* expand:
-/// a disjunction of ten conjunctions distributes into 2^10 clauses, while
-/// the definitional form needs a constant number per operand.
+/// A disjunction of ten conjunctions distributes, in an equivalent CNF,
+/// into 2^10 clauses; the definitional form needs a constant number per
+/// operand.
 #[test]
-fn distribution_blows_up_where_definitions_do_not() {
+fn definitions_stay_constant_per_operand() {
     const PAIRS: usize = 10;
 
     let mut manager = TermManager::new();
@@ -417,15 +431,12 @@ fn distribution_blows_up_where_definitions_do_not() {
         .collect();
     let formula = manager.mk_or(conjunctions);
 
-    let distributed = to_cnf(formula, &mut manager);
     let definitional = to_cnf_tseitin(formula, &mut manager);
+    let definitional_clauses = extract_clauses(definitional, &manager);
 
-    let distributed_clauses = extract_cnf_clauses(distributed, &manager);
-    let definitional_clauses = extract_cnf_clauses(definitional, &manager);
-
-    assert_eq!(distributed_clauses.len(), 1 << PAIRS);
     // 1 root + 3 per inner `And` + (PAIRS + 1) for the outer `Or`.
     assert_eq!(definitional_clauses.len(), 1 + 3 * PAIRS + PAIRS + 1);
+    assert!(definitional_clauses.len() < (1 << PAIRS));
 }
 
 /// Shared subformulas are named once, so a DAG does not re-expand along
@@ -451,7 +462,7 @@ fn shared_subformulas_are_named_once() {
     // paths would make it five.
     assert_eq!(introduced.len(), 4);
 
-    let clauses = extract_cnf_clauses(cnf, &manager);
+    let clauses = extract_clauses(cnf, &manager);
     // root(1) + Xor(4) + Or(3) + Or(3) + And(3).
     assert_eq!(clauses.len(), 14);
 }
@@ -541,7 +552,7 @@ fn deep_formula_converts_on_a_small_stack() {
             }
 
             let cnf = to_cnf_tseitin(formula, &mut manager);
-            let clauses = extract_cnf_clauses(cnf, &manager);
+            let clauses = extract_clauses(cnf, &manager);
             assert_eq!(clauses.len(), 1 + 3 * LEVELS);
         })
         .expect("spawning the 1 MiB worker thread");

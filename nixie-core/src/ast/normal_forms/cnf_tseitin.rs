@@ -1,19 +1,19 @@
-//! Tseitin (definitional) CNF conversion -- the *equisatisfiable*,
-//! linear-size sibling of [`super::to_cnf`].
+//! Tseitin (definitional) CNF conversion -- *equisatisfiable* and of
+//! linear size.
 //!
 //! Split out of `ast/normal_forms.rs`; see that module's doc comment for the
 //! general iterative-conversion rationale, and [`to_cnf_tseitin`] for the
 //! contract difference that makes this a separate entry point rather than a
 //! replacement.
 //!
-//! # Why a fresh module rather than a flag on `to_cnf`
+//! # The contract, stated plainly
 //!
-//! The two conversions do not agree on *what they return*, only on the shape
-//! of it: [`super::to_cnf`] returns a formula logically equivalent to its
-//! input over the input's own variables; this one returns a formula that is
-//! merely *equisatisfiable*, over a strictly larger variable set. Selecting
-//! between them with a boolean parameter would leave one contract silently
-//! attached to each call site; separate names make the choice (and the
+//! This returns a formula that is merely *equisatisfiable* with its input,
+//! over a strictly larger variable set -- not one logically equivalent to
+//! it over the input's own variables. (The equivalent, naive-distribution
+//! `to_cnf` that used to sit beside it was removed in #129's sweep: no
+//! caller, and exponential output by contract.) A caller that needs an
+//! equivalent formula must not use this one; the contract is in the name, (and the
 //! obligation the caller takes on) visible at the call.
 //!
 //! Reference: Z3's `tseitin_cnf_tactic.cpp`, which likewise keeps
@@ -54,16 +54,17 @@ const FRESH_PREFIX: &str = "tseitin!";
 /// output, to substitute into it, or to feed it to an interpolation or
 /// quantifier-elimination pass that assumes equivalence.
 ///
-/// # Which one to use
+/// # When to use it
 ///
-/// * [`super::to_cnf`] -- when the caller needs an *equivalent* formula:
-///   rewriting a subformula in place, negating the result, using it under a
-///   quantifier, or handing it to a pass that assumes the variable set is
-///   unchanged. Its cost is that naive `Or`-over-`And` distribution is
-///   exponential in the worst case.
-/// * `to_cnf_tseitin` -- when the caller only needs to decide
-///   satisfiability, or to hand clauses to a SAT/SMT core, and can tolerate
-///   auxiliary variables. Output size is linear in the input DAG's size.
+/// When the caller only needs to decide satisfiability, or to hand clauses
+/// to a SAT/SMT core, and can tolerate auxiliary variables: output size is
+/// linear in the input DAG's size. An *equivalent* CNF -- for rewriting a
+/// subformula in place, negating the result, using it under a quantifier,
+/// or handing it to a pass that assumes the variable set is unchanged --
+/// has no implementation here: naive `Or`-over-`And` distribution is
+/// exponential in the worst case, that cost is inherent to the contract,
+/// and no caller in this workspace wanted it (the `to_cnf` that provided it
+/// was removed in #129's sweep).
 ///
 /// # Coverage
 ///
@@ -77,9 +78,7 @@ const FRESH_PREFIX: &str = "tseitin!";
 /// appears verbatim in the output, so any interpretation scores it
 /// identically on both sides.
 ///
-/// This is a strictly wider connective coverage than [`super::to_cnf`],
-/// which has no `Xor`, `Iff` or `Ite` arm at all and returns those nodes
-/// as-is.
+/// Every boolean connective is covered, `Xor`, `Iff` and `Ite` included.
 ///
 /// # Fresh variables
 ///

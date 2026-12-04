@@ -5,7 +5,7 @@
 //! ceiling.
 
 use super::*;
-use crate::ast::TermManager;
+use crate::ast::{TermId, TermKind, TermManager};
 
 /// Run `f` to completion on a dedicated thread with a 1 MiB stack --
 /// deliberately far smaller than the default (several-MiB) main-thread
@@ -79,69 +79,6 @@ fn deep_forall_chain(manager: &mut TermManager, leaf: TermId, depth: usize) -> T
 
 mod shallow_pinned_outputs {
     use super::*;
-
-    #[test]
-    fn to_cnf_distributes_or_over_and() {
-        // (a and b) or c  ==>  (a or c) and (b or c)
-        let mut m = TermManager::new();
-        let bool_sort = m.sorts.bool_sort;
-        let a = m.mk_var("a", bool_sort);
-        let b = m.mk_var("b", bool_sort);
-        let c = m.mk_var("c", bool_sort);
-        let and_ab = m.mk_and([a, b]);
-        let formula = m.mk_or([and_ab, c]);
-
-        let result = to_cnf(formula, &mut m);
-
-        let clause_ac = m.mk_or([a, c]);
-        let clause_bc = m.mk_or([b, c]);
-        let expected = m.mk_and([clause_ac, clause_bc]);
-        assert_eq!(result, expected);
-        assert!(
-            is_cnf(result, &m),
-            "to_cnf's own output must satisfy is_cnf"
-        );
-    }
-
-    #[test]
-    fn to_cnf_eliminates_implication_and_pushes_negation() {
-        // not(a -> b)  ==>  a and not(b)
-        let mut m = TermManager::new();
-        let bool_sort = m.sorts.bool_sort;
-        let a = m.mk_var("a", bool_sort);
-        let b = m.mk_var("b", bool_sort);
-        let implies = m.mk_implies(a, b);
-        let formula = m.mk_not(implies);
-
-        let result = to_cnf(formula, &mut m);
-
-        let not_b = m.mk_not(b);
-        let expected = m.mk_and([a, not_b]);
-        assert_eq!(result, expected);
-    }
-
-    #[test]
-    fn to_dnf_distributes_and_over_or() {
-        // (a or b) and c  ==>  (a and c) or (b and c)
-        let mut m = TermManager::new();
-        let bool_sort = m.sorts.bool_sort;
-        let a = m.mk_var("a", bool_sort);
-        let b = m.mk_var("b", bool_sort);
-        let c = m.mk_var("c", bool_sort);
-        let or_ab = m.mk_or([a, b]);
-        let formula = m.mk_and([or_ab, c]);
-
-        let result = to_dnf(formula, &mut m);
-
-        let term_ac = m.mk_and([a, c]);
-        let term_bc = m.mk_and([b, c]);
-        let expected = m.mk_or([term_ac, term_bc]);
-        assert_eq!(result, expected);
-        assert!(
-            is_dnf(result, &m),
-            "to_dnf's own output must satisfy is_dnf"
-        );
-    }
 
     #[test]
     fn to_nnf_pushes_negation_through_and_eliminates_implication() {
@@ -277,21 +214,6 @@ mod shallow_pinned_outputs {
     }
 
     #[test]
-    fn is_cnf_and_is_dnf_agree_on_a_single_clause() {
-        let mut m = TermManager::new();
-        let bool_sort = m.sorts.bool_sort;
-        let a = m.mk_var("a", bool_sort);
-        let b = m.mk_var("b", bool_sort);
-        let not_b = m.mk_not(b);
-        let clause = m.mk_or([a, not_b]);
-        assert!(is_cnf(clause, &m));
-        assert!(
-            is_dnf(clause, &m),
-            "a single clause is trivially also a single DNF term"
-        );
-    }
-
-    #[test]
     fn is_nnf_rejects_double_negation_and_implication() {
         let mut m = TermManager::new();
         let bool_sort = m.sorts.bool_sort;
@@ -308,21 +230,6 @@ mod shallow_pinned_outputs {
             is_nnf(not_a, &m),
             "not(a) (negation of a literal) is in NNF"
         );
-    }
-
-    #[test]
-    fn extract_cnf_clauses_splits_top_level_and() {
-        let mut m = TermManager::new();
-        let bool_sort = m.sorts.bool_sort;
-        let a = m.mk_var("a", bool_sort);
-        let b = m.mk_var("b", bool_sort);
-        let c = m.mk_var("c", bool_sort);
-        let clause1 = m.mk_or([a, b]);
-        let formula = m.mk_and([clause1, c]);
-
-        let clauses = extract_cnf_clauses(formula, &m);
-
-        assert_eq!(clauses, vec![vec![a, b], vec![c]]);
     }
 
     #[test]
@@ -356,38 +263,6 @@ mod deep_structures_on_tiny_stack {
     use super::*;
 
     const DEPTH: usize = 100_000;
-
-    #[test]
-    fn to_cnf_survives_deep_double_negation_chain() {
-        // Not^DEPTH(x), DEPTH even, collapses all the way down to x itself
-        // under repeated double-negation elimination -- exercising DEPTH
-        // levels of the iterative walk without ever triggering CNF's
-        // distribution (so this is purely a stack-depth check, not an
-        // output-size one; see the module doc comment on why the two are
-        // kept separate).
-        assert_eq!(DEPTH % 2, 0, "test assumes an even depth");
-        let result = run_on_1mib_stack(|| {
-            let mut m = TermManager::new();
-            let x = m.mk_var("x", m.sorts.bool_sort);
-            let chain = deep_not_chain(&mut m, x, DEPTH);
-            let cnf = to_cnf(chain, &mut m);
-            cnf == x
-        });
-        assert!(result, "Not^100000(x) must simplify to exactly x");
-    }
-
-    #[test]
-    fn to_dnf_survives_deep_double_negation_chain() {
-        assert_eq!(DEPTH % 2, 0, "test assumes an even depth");
-        let result = run_on_1mib_stack(|| {
-            let mut m = TermManager::new();
-            let x = m.mk_var("x", m.sorts.bool_sort);
-            let chain = deep_not_chain(&mut m, x, DEPTH);
-            let dnf = to_dnf(chain, &mut m);
-            dnf == x
-        });
-        assert!(result, "Not^100000(x) must simplify to exactly x");
-    }
 
     #[test]
     fn to_nnf_survives_deep_double_negation_chain() {

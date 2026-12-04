@@ -78,11 +78,6 @@ pub mod validation;
 pub mod visualization;
 
 // Internal modules
-mod resolution;
-
-// Tseitin CNF encoding (equisatisfiable, not equivalent -- see the module
-// doc comment for what that means and why it matters).
-pub mod cnf;
 
 // Fluent builders for `Proof` and `TheoryProof`.
 pub mod builder;
@@ -110,7 +105,6 @@ pub use alethe::{AletheProof, AletheProofProducer, AletheRule, AletheStep};
 pub use builder::{ProofBuilder, TheoryProofBuilder};
 pub use carcara::{CarcaraProof, to_carcara_format, validate_for_carcara};
 pub use checker::{CheckError, CheckResult, Checkable, CheckerConfig, ErrorSeverity, ProofChecker};
-pub use cnf::{CnfStats, CnfTransformer, Formula, Var as CnfVar};
 pub use compress::{
     CompressionConfig, CompressionResult, ProofCompressor, get_dependency_cone, trim_to_conclusion,
 };
