@@ -4,6 +4,59 @@ use crate::WasmSolver;
 use crate::{WasmError, WasmErrorKind};
 use wasm_bindgen::prelude::*;
 
+/// An `InvalidInput` error with `message`.
+fn invalid(message: impl Into<String>) -> WasmError {
+    WasmError::new(WasmErrorKind::InvalidInput, message)
+}
+
+/// The operands of an n-ary builder: at least `min` of them, none blank.
+/// A blank operand at `idx` is reported as `blank` with the index in place
+/// of `{}`.
+fn operands(args: &[String], min: usize, too_few: &str, blank: &str) -> Result<(), WasmError> {
+    if args.len() < min {
+        return Err(invalid(too_few));
+    }
+    for (idx, arg) in args.iter().enumerate() {
+        if arg.trim().is_empty() {
+            return Err(invalid(blank.replace("{}", &idx.to_string())));
+        }
+    }
+    Ok(())
+}
+
+/// `(op a b c)`.
+fn nary(op: &str, args: &[String]) -> String {
+    format!("({op} {})", args.join(" "))
+}
+
+/// `(op lhs rhs)`, both operands required, `blank` the error when either
+/// is missing.
+fn pair(op: &str, lhs: &str, rhs: &str, blank: &str) -> Result<String, WasmError> {
+    if lhs.trim().is_empty() || rhs.trim().is_empty() {
+        return Err(invalid(blank));
+    }
+    Ok(format!("({op} {lhs} {rhs})"))
+}
+
+/// `(op lhs rhs)`, each operand named in its own error.
+fn pair_lr(op: &str, lhs: &str, rhs: &str) -> Result<String, WasmError> {
+    if lhs.trim().is_empty() {
+        return Err(invalid("Left operand cannot be empty"));
+    }
+    if rhs.trim().is_empty() {
+        return Err(invalid("Right operand cannot be empty"));
+    }
+    Ok(format!("({op} {lhs} {rhs})"))
+}
+
+/// `(op expr)`.
+fn single(op: &str, expr: &str) -> Result<String, WasmError> {
+    if expr.trim().is_empty() {
+        return Err(invalid("Expression cannot be empty"));
+    }
+    Ok(format!("({op} {expr})"))
+}
+
 #[wasm_bindgen]
 impl WasmSolver {
     /// Create a function application expression
@@ -43,32 +96,14 @@ impl WasmSolver {
     #[wasm_bindgen(js_name = mkApp)]
     pub fn mk_app(&self, func_name: &str, args: Vec<String>) -> Result<String, JsValue> {
         if func_name.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Function name cannot be empty",
-            )
-            .into());
+            return Err(invalid("Function name cannot be empty").into());
         }
-
-        // Validate that all arguments are non-empty
-        for (idx, arg) in args.iter().enumerate() {
-            if arg.trim().is_empty() {
-                return Err(WasmError::new(
-                    WasmErrorKind::InvalidInput,
-                    format!("Argument at index {} cannot be empty", idx),
-                )
-                .into());
-            }
-        }
-
-        // Build the function application
-        if args.is_empty() {
-            // Nullary function is just the name
-            Ok(func_name.to_string())
+        operands(&args, 0, "", "Argument at index {} cannot be empty")?;
+        Ok(if args.is_empty() {
+            func_name.to_string()
         } else {
-            // Format as (f arg1 arg2 ...)
-            Ok(format!("({} {})", func_name, args.join(" ")))
-        }
+            nary(func_name, &args)
+        })
     }
 
     /// Create an equality expression `(= lhs rhs)`
@@ -82,14 +117,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkEq)]
     pub fn mk_eq(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() || rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Equality operands cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(= {} {})", lhs, rhs))
+        pair("=", lhs, rhs, "Equality operands cannot be empty").map_err(Into::into)
     }
 
     /// Create a conjunction (AND) expression `(and expr1 expr2 ...)`
@@ -103,27 +131,17 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkAnd)]
     pub fn mk_and(&self, exprs: Vec<String>) -> Result<String, JsValue> {
-        if exprs.is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "AND requires at least one operand",
-            )
-            .into());
-        }
-        for (idx, expr) in exprs.iter().enumerate() {
-            if expr.trim().is_empty() {
-                return Err(WasmError::new(
-                    WasmErrorKind::InvalidInput,
-                    format!("Expression at index {} cannot be empty", idx),
-                )
-                .into());
-            }
-        }
-        if exprs.len() == 1 {
-            Ok(exprs[0].clone())
+        operands(
+            &exprs,
+            1,
+            "AND requires at least one operand",
+            "Expression at index {} cannot be empty",
+        )?;
+        Ok(if exprs.len() == 1 {
+            exprs[0].clone()
         } else {
-            Ok(format!("(and {})", exprs.join(" ")))
-        }
+            nary("and", &exprs)
+        })
     }
 
     /// Create a disjunction (OR) expression `(or expr1 expr2 ...)`
@@ -137,27 +155,17 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkOr)]
     pub fn mk_or(&self, exprs: Vec<String>) -> Result<String, JsValue> {
-        if exprs.is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "OR requires at least one operand",
-            )
-            .into());
-        }
-        for (idx, expr) in exprs.iter().enumerate() {
-            if expr.trim().is_empty() {
-                return Err(WasmError::new(
-                    WasmErrorKind::InvalidInput,
-                    format!("Expression at index {} cannot be empty", idx),
-                )
-                .into());
-            }
-        }
-        if exprs.len() == 1 {
-            Ok(exprs[0].clone())
+        operands(
+            &exprs,
+            1,
+            "OR requires at least one operand",
+            "Expression at index {} cannot be empty",
+        )?;
+        Ok(if exprs.len() == 1 {
+            exprs[0].clone()
         } else {
-            Ok(format!("(or {})", exprs.join(" ")))
-        }
+            nary("or", &exprs)
+        })
     }
 
     /// Create a negation (NOT) expression `(not expr)`
@@ -171,12 +179,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkNot)]
     pub fn mk_not(&self, expr: &str) -> Result<String, JsValue> {
-        if expr.trim().is_empty() {
-            return Err(
-                WasmError::new(WasmErrorKind::InvalidInput, "Expression cannot be empty").into(),
-            );
-        }
-        Ok(format!("(not {})", expr))
+        single("not", expr).map_err(Into::into)
     }
 
     /// Create an implication expression `(=> lhs rhs)`
@@ -190,14 +193,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkImplies)]
     pub fn mk_implies(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() || rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Implication operands cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(=> {} {})", lhs, rhs))
+        pair("=>", lhs, rhs, "Implication operands cannot be empty").map_err(Into::into)
     }
 
     /// Create an if-then-else expression `(ite cond then_expr else_expr)`
@@ -212,13 +208,9 @@ impl WasmSolver {
     #[wasm_bindgen(js_name = mkIte)]
     pub fn mk_ite(&self, cond: &str, then_expr: &str, else_expr: &str) -> Result<String, JsValue> {
         if cond.trim().is_empty() || then_expr.trim().is_empty() || else_expr.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "ITE operands cannot be empty",
-            )
-            .into());
+            return Err(invalid("ITE operands cannot be empty").into());
         }
-        Ok(format!("(ite {} {} {})", cond, then_expr, else_expr))
+        Ok(format!("(ite {cond} {then_expr} {else_expr})"))
     }
 
     /// Create a less-than comparison `(< lhs rhs)`
@@ -232,53 +224,25 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkLt)]
     pub fn mk_lt(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() || rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Comparison operands cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(< {} {})", lhs, rhs))
+        pair("<", lhs, rhs, "Comparison operands cannot be empty").map_err(Into::into)
     }
 
     /// Create a less-than-or-equal comparison `(<= lhs rhs)`
     #[wasm_bindgen(js_name = mkLe)]
     pub fn mk_le(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() || rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Comparison operands cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(<= {} {})", lhs, rhs))
+        pair("<=", lhs, rhs, "Comparison operands cannot be empty").map_err(Into::into)
     }
 
     /// Create a greater-than comparison `(> lhs rhs)`
     #[wasm_bindgen(js_name = mkGt)]
     pub fn mk_gt(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() || rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Comparison operands cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(> {} {})", lhs, rhs))
+        pair(">", lhs, rhs, "Comparison operands cannot be empty").map_err(Into::into)
     }
 
     /// Create a greater-than-or-equal comparison `(>= lhs rhs)`
     #[wasm_bindgen(js_name = mkGe)]
     pub fn mk_ge(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() || rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Comparison operands cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(>= {} {})", lhs, rhs))
+        pair(">=", lhs, rhs, "Comparison operands cannot be empty").map_err(Into::into)
     }
 
     /// Create an addition expression `(+ arg1 arg2 ...)`
@@ -292,79 +256,45 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkAdd)]
     pub fn mk_add(&self, args: Vec<String>) -> Result<String, JsValue> {
-        if args.is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Addition requires at least one operand",
-            )
-            .into());
-        }
-        for (idx, arg) in args.iter().enumerate() {
-            if arg.trim().is_empty() {
-                return Err(WasmError::new(
-                    WasmErrorKind::InvalidInput,
-                    format!("Argument at index {} cannot be empty", idx),
-                )
-                .into());
-            }
-        }
-        if args.len() == 1 {
-            Ok(args[0].clone())
+        operands(
+            &args,
+            1,
+            "Addition requires at least one operand",
+            "Argument at index {} cannot be empty",
+        )?;
+        Ok(if args.len() == 1 {
+            args[0].clone()
         } else {
-            Ok(format!("(+ {})", args.join(" ")))
-        }
+            nary("+", &args)
+        })
     }
 
     /// Create a subtraction expression `(- arg1 arg2 ...)`
     #[wasm_bindgen(js_name = mkSub)]
     pub fn mk_sub(&self, args: Vec<String>) -> Result<String, JsValue> {
-        if args.is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Subtraction requires at least one operand",
-            )
-            .into());
-        }
-        for (idx, arg) in args.iter().enumerate() {
-            if arg.trim().is_empty() {
-                return Err(WasmError::new(
-                    WasmErrorKind::InvalidInput,
-                    format!("Argument at index {} cannot be empty", idx),
-                )
-                .into());
-            }
-        }
-        if args.len() == 1 {
-            Ok(format!("(- {})", args[0]))
-        } else {
-            Ok(format!("(- {})", args.join(" ")))
-        }
+        operands(
+            &args,
+            1,
+            "Subtraction requires at least one operand",
+            "Argument at index {} cannot be empty",
+        )?;
+        Ok(nary("-", &args))
     }
 
     /// Create a multiplication expression `(* arg1 arg2 ...)`
     #[wasm_bindgen(js_name = mkMul)]
     pub fn mk_mul(&self, args: Vec<String>) -> Result<String, JsValue> {
-        if args.is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Multiplication requires at least one operand",
-            )
-            .into());
-        }
-        for (idx, arg) in args.iter().enumerate() {
-            if arg.trim().is_empty() {
-                return Err(WasmError::new(
-                    WasmErrorKind::InvalidInput,
-                    format!("Argument at index {} cannot be empty", idx),
-                )
-                .into());
-            }
-        }
-        if args.len() == 1 {
-            Ok(args[0].clone())
+        operands(
+            &args,
+            1,
+            "Multiplication requires at least one operand",
+            "Argument at index {} cannot be empty",
+        )?;
+        Ok(if args.len() == 1 {
+            args[0].clone()
         } else {
-            Ok(format!("(* {})", args.join(" ")))
-        }
+            nary("*", &args)
+        })
     }
 
     /// Create a division expression `(/ arg1 arg2 ...)`
@@ -380,23 +310,13 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkDiv)]
     pub fn mk_div(&self, args: Vec<String>) -> Result<String, JsValue> {
-        if args.len() < 2 {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Division requires at least two operands",
-            )
-            .into());
-        }
-        for (idx, arg) in args.iter().enumerate() {
-            if arg.trim().is_empty() {
-                return Err(WasmError::new(
-                    WasmErrorKind::InvalidInput,
-                    format!("Argument at index {} cannot be empty", idx),
-                )
-                .into());
-            }
-        }
-        Ok(format!("(/ {})", args.join(" ")))
+        operands(
+            &args,
+            2,
+            "Division requires at least two operands",
+            "Argument at index {} cannot be empty",
+        )?;
+        Ok(nary("/", &args))
     }
 
     /// Create a modulo expression `(mod arg1 arg2)`
@@ -410,21 +330,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkMod)]
     pub fn mk_mod(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Left operand cannot be empty",
-            )
-            .into());
-        }
-        if rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Right operand cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(mod {} {})", lhs, rhs))
+        pair_lr("mod", lhs, rhs).map_err(Into::into)
     }
 
     /// Create a negation expression `(- arg)`
@@ -438,12 +344,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkNeg)]
     pub fn mk_neg(&self, expr: &str) -> Result<String, JsValue> {
-        if expr.trim().is_empty() {
-            return Err(
-                WasmError::new(WasmErrorKind::InvalidInput, "Expression cannot be empty").into(),
-            );
-        }
-        Ok(format!("(- {})", expr))
+        single("-", expr).map_err(Into::into)
     }
 
     /// Create an exclusive-or (XOR) expression `(xor arg1 arg2)`
@@ -457,21 +358,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkXor)]
     pub fn mk_xor(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Left operand cannot be empty",
-            )
-            .into());
-        }
-        if rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Right operand cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(xor {} {})", lhs, rhs))
+        pair_lr("xor", lhs, rhs).map_err(Into::into)
     }
 
     /// Create a distinct (all different) expression `(distinct arg1 arg2 ...)`
@@ -487,23 +374,13 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkDistinct)]
     pub fn mk_distinct(&self, args: Vec<String>) -> Result<String, JsValue> {
-        if args.len() < 2 {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Distinct requires at least two operands",
-            )
-            .into());
-        }
-        for (idx, arg) in args.iter().enumerate() {
-            if arg.trim().is_empty() {
-                return Err(WasmError::new(
-                    WasmErrorKind::InvalidInput,
-                    format!("Argument at index {} cannot be empty", idx),
-                )
-                .into());
-            }
-        }
-        Ok(format!("(distinct {})", args.join(" ")))
+        operands(
+            &args,
+            2,
+            "Distinct requires at least two operands",
+            "Argument at index {} cannot be empty",
+        )?;
+        Ok(nary("distinct", &args))
     }
 
     /// Create a bitvector AND expression `(bvand arg1 arg2)`
@@ -517,21 +394,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkBvAnd)]
     pub fn mk_bvand(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Left operand cannot be empty",
-            )
-            .into());
-        }
-        if rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Right operand cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(bvand {} {})", lhs, rhs))
+        pair_lr("bvand", lhs, rhs).map_err(Into::into)
     }
 
     /// Create a bitvector OR expression `(bvor arg1 arg2)`
@@ -545,21 +408,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkBvOr)]
     pub fn mk_bvor(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Left operand cannot be empty",
-            )
-            .into());
-        }
-        if rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Right operand cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(bvor {} {})", lhs, rhs))
+        pair_lr("bvor", lhs, rhs).map_err(Into::into)
     }
 
     /// Create a bitvector XOR expression `(bvxor arg1 arg2)`
@@ -573,21 +422,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkBvXor)]
     pub fn mk_bvxor(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Left operand cannot be empty",
-            )
-            .into());
-        }
-        if rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Right operand cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(bvxor {} {})", lhs, rhs))
+        pair_lr("bvxor", lhs, rhs).map_err(Into::into)
     }
 
     /// Create a bitvector NOT expression `(bvnot arg)`
@@ -601,12 +436,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkBvNot)]
     pub fn mk_bvnot(&self, expr: &str) -> Result<String, JsValue> {
-        if expr.trim().is_empty() {
-            return Err(
-                WasmError::new(WasmErrorKind::InvalidInput, "Expression cannot be empty").into(),
-            );
-        }
-        Ok(format!("(bvnot {})", expr))
+        single("bvnot", expr).map_err(Into::into)
     }
 
     /// Create a bitvector negation expression `(bvneg arg)`
@@ -620,12 +450,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkBvNeg)]
     pub fn mk_bvneg(&self, expr: &str) -> Result<String, JsValue> {
-        if expr.trim().is_empty() {
-            return Err(
-                WasmError::new(WasmErrorKind::InvalidInput, "Expression cannot be empty").into(),
-            );
-        }
-        Ok(format!("(bvneg {})", expr))
+        single("bvneg", expr).map_err(Into::into)
     }
 
     /// Create a bitvector addition expression `(bvadd arg1 arg2)`
@@ -639,21 +464,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkBvAdd)]
     pub fn mk_bvadd(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Left operand cannot be empty",
-            )
-            .into());
-        }
-        if rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Right operand cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(bvadd {} {})", lhs, rhs))
+        pair_lr("bvadd", lhs, rhs).map_err(Into::into)
     }
 
     /// Create a bitvector subtraction expression `(bvsub arg1 arg2)`
@@ -667,21 +478,7 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkBvSub)]
     pub fn mk_bvsub(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Left operand cannot be empty",
-            )
-            .into());
-        }
-        if rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Right operand cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(bvsub {} {})", lhs, rhs))
+        pair_lr("bvsub", lhs, rhs).map_err(Into::into)
     }
 
     /// Create a bitvector multiplication expression `(bvmul arg1 arg2)`
@@ -695,20 +492,6 @@ impl WasmSolver {
     /// ```
     #[wasm_bindgen(js_name = mkBvMul)]
     pub fn mk_bvmul(&self, lhs: &str, rhs: &str) -> Result<String, JsValue> {
-        if lhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Left operand cannot be empty",
-            )
-            .into());
-        }
-        if rhs.trim().is_empty() {
-            return Err(WasmError::new(
-                WasmErrorKind::InvalidInput,
-                "Right operand cannot be empty",
-            )
-            .into());
-        }
-        Ok(format!("(bvmul {} {})", lhs, rhs))
+        pair_lr("bvmul", lhs, rhs).map_err(Into::into)
     }
 }
