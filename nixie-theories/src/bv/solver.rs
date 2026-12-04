@@ -1758,18 +1758,7 @@ impl BvSolver {
     /// bit-blasted, the two operands have different widths, or `result`
     /// already has a different width.
     pub fn bv_and(&mut self, result: TermId, a: TermId, b: TermId) -> bool {
-        if let Some((va, vb)) = self.binop_bits(a, b) {
-            let Some(r) = self.result_bits(result, va.width) else {
-                return false;
-            };
-
-            for i in 0..va.width as usize {
-                self.encode_and(r.bits[i], va.bits[i], vb.bits[i]);
-            }
-            self.finish_result(result);
-            return true;
-        }
-        false
+        self.bitwise_binop(result, a, b, Gate::And)
     }
 
     /// Bitwise OR: result = a | b
@@ -1778,18 +1767,7 @@ impl BvSolver {
     /// bit-blasted, the two operands have different widths, or `result`
     /// already has a different width.
     pub fn bv_or(&mut self, result: TermId, a: TermId, b: TermId) -> bool {
-        if let Some((va, vb)) = self.binop_bits(a, b) {
-            let Some(r) = self.result_bits(result, va.width) else {
-                return false;
-            };
-
-            for i in 0..va.width as usize {
-                self.encode_or(r.bits[i], va.bits[i], vb.bits[i]);
-            }
-            self.finish_result(result);
-            return true;
-        }
-        false
+        self.bitwise_binop(result, a, b, Gate::Or)
     }
 
     /// Bitwise XOR: result = a ^ b
@@ -1798,18 +1776,23 @@ impl BvSolver {
     /// bit-blasted, the two operands have different widths, or `result`
     /// already has a different width.
     pub fn bv_xor(&mut self, result: TermId, a: TermId, b: TermId) -> bool {
-        if let Some((va, vb)) = self.binop_bits(a, b) {
-            let Some(r) = self.result_bits(result, va.width) else {
-                return false;
-            };
+        self.bitwise_binop(result, a, b, Gate::Xor)
+    }
 
-            for i in 0..va.width as usize {
-                self.encode_xor(r.bits[i], va.bits[i], vb.bits[i]);
-            }
-            self.finish_result(result);
-            return true;
+    /// The shared body of the bitwise `and` / `or` / `xor`: one gate per
+    /// bit, then the result is finished.
+    fn bitwise_binop(&mut self, result: TermId, a: TermId, b: TermId, gate: Gate) -> bool {
+        let Some((va, vb)) = self.binop_bits(a, b) else {
+            return false;
+        };
+        let Some(r) = self.result_bits(result, va.width) else {
+            return false;
+        };
+        for i in 0..va.width as usize {
+            self.encode_gate(r.bits[i], va.bits[i], vb.bits[i], gate);
         }
-        false
+        self.finish_result(result);
+        true
     }
 
     /// Negation (two's complement): result = -a = ~a + 1
@@ -2786,46 +2769,7 @@ impl BvSolver {
     /// AND with constant folding.  IR mode: hash-consed node (folding
     /// and canonicalization inside [`BoolIr::and`]).
     fn gate_and(&mut self, a: Sig, b: Sig) -> Sig {
-        match (a, b) {
-            (Sig::False, _) | (_, Sig::False) => Sig::False,
-            (Sig::True, x) | (x, Sig::True) => x,
-            _ if self.ir.is_some() => {
-                let x = self.ir_code(a);
-                let y = self.ir_code(b);
-                let Some(ir) = self.ir.as_mut() else {
-                    unreachable!("checked")
-                };
-                Sig::Ir(ir.and(x, y))
-            }
-            (Sig::Var(x), Sig::Var(y)) => {
-                if x == y {
-                    a
-                } else if self.gate_sh_probe {
-                    let key = if x.index() < y.index() {
-                        (x.index() as u64, y.index() as u64)
-                    } else {
-                        (y.index() as u64, x.index() as u64)
-                    };
-                    if let Some(&hit) = self.and_sh.get(&key) {
-                        return hit;
-                    }
-                    let out = self.sat.new_var();
-                    self.emit_and(out, x, y);
-                    let sig = Sig::Var(out);
-                    if self.at_base_scope() {
-                        self.and_sh.insert(key, sig);
-                    }
-                    sig
-                } else {
-                    let out = self.sat.new_var();
-                    self.emit_and(out, x, y);
-                    Sig::Var(out)
-                }
-            }
-            // IR nodes only exist in IR mode; the guarded arm above
-            // consumed them.  (Rust requires the match exhaustive.)
-            _ => unreachable!("Sig::Ir outside IR mode"),
-        }
+        self.gate(a, b, Gate::And)
     }
 
     /// IR literal of a one-signal `Sig` (leaf var or node).
@@ -2840,8 +2784,13 @@ impl BvSolver {
 
     /// Encode AND gate: out = a & b
     fn encode_and(&mut self, out: Var, a: Var, b: Var) {
-        let folded = self.gate_and(self.sig(a), self.sig(b));
-        self.wire(out, folded);
+        self.encode_gate(out, a, b, Gate::And);
+    }
+
+    /// OR with constant folding.  IR mode: `or = ¬and(¬x, ¬y)` – a
+    /// complement edge of the shared and node.
+    fn gate_or(&mut self, a: Sig, b: Sig) -> Sig {
+        self.gate(a, b, Gate::Or)
     }
 
     /// Raw OR emitter for two signals.
@@ -2852,53 +2801,9 @@ impl BvSolver {
         self.define([Lit::pos(out), Lit::neg(b)]);
     }
 
-    /// OR with constant folding.  IR mode: `or = ¬and(¬x, ¬y)` – a
-    /// complement edge of the shared and node.
-    fn gate_or(&mut self, a: Sig, b: Sig) -> Sig {
-        match (a, b) {
-            (Sig::True, _) | (_, Sig::True) => Sig::True,
-            (Sig::False, x) | (x, Sig::False) => x,
-            _ if self.ir.is_some() => {
-                let x = self.ir_code(a);
-                let y = self.ir_code(b);
-                let Some(ir) = self.ir.as_mut() else {
-                    unreachable!("checked")
-                };
-                Sig::Ir(ir.or(x, y))
-            }
-            (Sig::Var(x), Sig::Var(y)) => {
-                if x == y {
-                    a
-                } else if self.gate_sh_probe {
-                    let key = if x.index() < y.index() {
-                        (x.index() as u64, y.index() as u64)
-                    } else {
-                        (y.index() as u64, x.index() as u64)
-                    };
-                    if let Some(&hit) = self.or_sh.get(&key) {
-                        return hit;
-                    }
-                    let out = self.sat.new_var();
-                    self.emit_or(out, x, y);
-                    let sig = Sig::Var(out);
-                    if self.at_base_scope() {
-                        self.or_sh.insert(key, sig);
-                    }
-                    sig
-                } else {
-                    let out = self.sat.new_var();
-                    self.emit_or(out, x, y);
-                    Sig::Var(out)
-                }
-            }
-            _ => unreachable!("Sig::Ir outside IR mode"),
-        }
-    }
-
     /// Encode OR gate: out = a | b
     fn encode_or(&mut self, out: Var, a: Var, b: Var) {
-        let folded = self.gate_or(self.sig(a), self.sig(b));
-        self.wire(out, folded);
+        self.encode_gate(out, a, b, Gate::Or);
     }
 
     /// Raw XOR emitter for two signals.
@@ -2913,50 +2818,71 @@ impl BvSolver {
     /// XOR with constant folding.  IR mode: hash-consed node with
     /// input-complement parity folded into the result polarity.
     fn gate_xor(&mut self, a: Sig, b: Sig) -> Sig {
-        match (a, b) {
-            (Sig::False, x) | (x, Sig::False) => x,
-            (Sig::True, x) | (x, Sig::True) => self.gate_not(x),
-            _ if self.ir.is_some() => {
-                let x = self.ir_code(a);
-                let y = self.ir_code(b);
-                let Some(ir) = self.ir.as_mut() else {
-                    unreachable!("checked")
-                };
-                Sig::Ir(ir.xor(x, y))
-            }
-            (Sig::Var(x), Sig::Var(y)) => {
-                if x == y {
-                    Sig::False
-                } else if self.gate_sh_probe {
-                    let key = if x.index() < y.index() {
-                        (x.index() as u64, y.index() as u64)
-                    } else {
-                        (y.index() as u64, x.index() as u64)
-                    };
-                    if let Some(&hit) = self.xor_sh.get(&key) {
-                        return hit;
-                    }
-                    let out = self.sat.new_var();
-                    self.emit_xor(out, x, y);
-                    let sig = Sig::Var(out);
-                    if self.at_base_scope() {
-                        self.xor_sh.insert(key, sig);
-                    }
-                    sig
-                } else {
-                    let out = self.sat.new_var();
-                    self.emit_xor(out, x, y);
-                    Sig::Var(out)
-                }
-            }
-            _ => unreachable!("Sig::Ir outside IR mode"),
-        }
+        self.gate(a, b, Gate::Xor)
     }
 
     /// Encode XOR gate: out = a ^ b
     fn encode_xor(&mut self, out: Var, a: Var, b: Var) {
-        let folded = self.gate_xor(self.sig(a), self.sig(b));
+        self.encode_gate(out, a, b, Gate::Xor);
+    }
+
+    /// Encode one of the three gates: the signals' folded gate, wired to `out`.
+    fn encode_gate(&mut self, out: Var, a: Var, b: Var, gate: Gate) {
+        let folded = self.gate(self.sig(a), self.sig(b), gate);
         self.wire(out, folded);
+    }
+
+    /// A two-input gate over signals, with constant folding, the IR mode's
+    /// hash-consed node, and (under `gate_sh_probe`) the structural hash on
+    /// the operand pair. The output variable is minted only once the hash
+    /// has missed, so a hit allocates nothing.
+    fn gate(&mut self, a: Sig, b: Sig, gate: Gate) -> Sig {
+        // Constants fold first, in IR mode too.
+        match (gate, a, b) {
+            (Gate::And, Sig::False, _) | (Gate::And, _, Sig::False) => return Sig::False,
+            (Gate::And, Sig::True, x) | (Gate::And, x, Sig::True) => return x,
+            (Gate::Or, Sig::True, _) | (Gate::Or, _, Sig::True) => return Sig::True,
+            (Gate::Or, Sig::False, x) | (Gate::Or, x, Sig::False) => return x,
+            (Gate::Xor, Sig::False, x) | (Gate::Xor, x, Sig::False) => return x,
+            (Gate::Xor, Sig::True, x) | (Gate::Xor, x, Sig::True) => return self.gate_not(x),
+            _ => {}
+        }
+        if self.ir.is_some() {
+            let x = self.ir_code(a);
+            let y = self.ir_code(b);
+            let Some(ir) = self.ir.as_mut() else {
+                unreachable!("checked")
+            };
+            return Sig::Ir(gate.ir_node(ir, x, y));
+        }
+        // IR nodes only exist in IR mode, which the arm above took.
+        let (Sig::Var(x), Sig::Var(y)) = (a, b) else {
+            unreachable!("Sig::Ir outside IR mode")
+        };
+        if x == y {
+            return gate.on_same(a);
+        }
+        if self.gate_sh_probe {
+            let key = if x.index() < y.index() {
+                (x.index() as u64, y.index() as u64)
+            } else {
+                (y.index() as u64, x.index() as u64)
+            };
+            if let Some(&hit) = gate.sh_table(self).get(&key) {
+                return hit;
+            }
+            let out = self.sat.new_var();
+            gate.emit(self, out, x, y);
+            let sig = Sig::Var(out);
+            if self.at_base_scope() {
+                gate.sh_table(self).insert(key, sig);
+            }
+            sig
+        } else {
+            let out = self.sat.new_var();
+            gate.emit(self, out, x, y);
+            Sig::Var(out)
+        }
     }
 
     /// XNOR with constant folding (`a = b`).
@@ -3922,3 +3848,50 @@ impl BvSolver {
 /// Unit tests for this module.
 #[cfg(test)]
 mod tests;
+
+/// The three two-input gates, and what differs between them in
+/// [`BvSolver::gate`]: the constant fold (above), the IR node, the structural
+/// hash table, the raw emitter, and the result on equal operands.
+#[derive(Clone, Copy)]
+enum Gate {
+    And,
+    Or,
+    Xor,
+}
+
+impl Gate {
+    /// The gate on `x ∘ x`.
+    fn on_same(self, a: Sig) -> Sig {
+        match self {
+            Gate::And | Gate::Or => a,
+            Gate::Xor => Sig::False,
+        }
+    }
+
+    /// The IR mode's hash-consed node for `x ∘ y`.
+    fn ir_node(self, ir: &mut crate::bv::bool_ir::BoolIr, x: u32, y: u32) -> u32 {
+        match self {
+            Gate::And => ir.and(x, y),
+            Gate::Or => ir.or(x, y),
+            Gate::Xor => ir.xor(x, y),
+        }
+    }
+
+    /// This gate's structural hash on operand pairs.
+    fn sh_table(self, solver: &mut BvSolver) -> &mut FxHashMap<(u64, u64), Sig> {
+        match self {
+            Gate::And => &mut solver.and_sh,
+            Gate::Or => &mut solver.or_sh,
+            Gate::Xor => &mut solver.xor_sh,
+        }
+    }
+
+    /// Emit the raw clauses of `out <=> x ∘ y`.
+    fn emit(self, solver: &mut BvSolver, out: Var, x: Var, y: Var) {
+        match self {
+            Gate::And => solver.emit_and(out, x, y),
+            Gate::Or => solver.emit_or(out, x, y),
+            Gate::Xor => solver.emit_xor(out, x, y),
+        }
+    }
+}

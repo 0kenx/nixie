@@ -76,71 +76,47 @@ impl AigBvBuilder {
         }
     }
 
-    /// Bitwise AND: result = a & b
-    pub fn bv_and(&mut self, result: TermId, a: TermId, b: TermId, prefix: &str) {
+    /// The shared body of the bitwise `and` / `or` / `xor`: one circuit gate
+    /// per bit when both operands are bit-blasted, else a fresh 32-bit leaf.
+    fn bitwise(
+        &mut self,
+        result: TermId,
+        a: TermId,
+        b: TermId,
+        prefix: &str,
+        gate: fn(&mut AigCircuit, AigEdge, AigEdge) -> AigEdge,
+    ) {
         if let (Some(bits_a), Some(bits_b)) = (
             self.term_to_bits.get(&a).cloned(),
             self.term_to_bits.get(&b).cloned(),
         ) {
             assert_eq!(bits_a.len(), bits_b.len());
             let width = bits_a.len();
-
             let mut result_bits = SmallVec::new();
             for i in 0..width {
-                let and_bit = self.circuit.and(bits_a[i], bits_b[i]);
-                result_bits.push(and_bit);
+                let bit = gate(&mut self.circuit, bits_a[i], bits_b[i]);
+                result_bits.push(bit);
             }
-
             self.term_to_bits.insert(result, result_bits);
         } else {
-            // Create new bits if they don't exist
             let width = 32; // Default width
             self.new_bv(result, width, prefix);
         }
     }
 
+    /// Bitwise AND: result = a & b
+    pub fn bv_and(&mut self, result: TermId, a: TermId, b: TermId, prefix: &str) {
+        self.bitwise(result, a, b, prefix, AigCircuit::and)
+    }
+
     /// Bitwise OR: result = a | b
     pub fn bv_or(&mut self, result: TermId, a: TermId, b: TermId, prefix: &str) {
-        if let (Some(bits_a), Some(bits_b)) = (
-            self.term_to_bits.get(&a).cloned(),
-            self.term_to_bits.get(&b).cloned(),
-        ) {
-            assert_eq!(bits_a.len(), bits_b.len());
-            let width = bits_a.len();
-
-            let mut result_bits = SmallVec::new();
-            for i in 0..width {
-                let or_bit = self.circuit.or(bits_a[i], bits_b[i]);
-                result_bits.push(or_bit);
-            }
-
-            self.term_to_bits.insert(result, result_bits);
-        } else {
-            let width = 32;
-            self.new_bv(result, width, prefix);
-        }
+        self.bitwise(result, a, b, prefix, AigCircuit::or)
     }
 
     /// Bitwise XOR: result = a ^ b
     pub fn bv_xor(&mut self, result: TermId, a: TermId, b: TermId, prefix: &str) {
-        if let (Some(bits_a), Some(bits_b)) = (
-            self.term_to_bits.get(&a).cloned(),
-            self.term_to_bits.get(&b).cloned(),
-        ) {
-            assert_eq!(bits_a.len(), bits_b.len());
-            let width = bits_a.len();
-
-            let mut result_bits = SmallVec::new();
-            for i in 0..width {
-                let xor_bit = self.circuit.xor(bits_a[i], bits_b[i]);
-                result_bits.push(xor_bit);
-            }
-
-            self.term_to_bits.insert(result, result_bits);
-        } else {
-            let width = 32;
-            self.new_bv(result, width, prefix);
-        }
+        self.bitwise(result, a, b, prefix, AigCircuit::xor)
     }
 
     /// Bitwise NOT: result = ~a
