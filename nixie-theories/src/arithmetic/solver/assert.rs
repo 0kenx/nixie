@@ -286,112 +286,12 @@ impl ArithSolver {
 
     /// Assert: lhs <= rhs
     pub fn assert_le(&mut self, lhs: &[(TermId, Rational64)], rhs: Rational64, reason: TermId) {
-        // `-rhs` beyond `Rational64` (the `i64::MIN` corner): the row is
-        // interned EXACTLY (rescaled into width or captured in the wide
-        // store) instead of declined – the constraint is represented, not
-        // dropped (the wide-LP build retiring the sticky decline).
-        if checked_neg_r64(rhs).is_none() {
-            let slack = self.intern_exact_row(lhs, rhs, SlackDir::Le, reason);
-            let reason_id = self.add_reason(reason);
-            self.simplex.set_upper(slack, Rational64::zero(), reason_id);
-            return;
-        }
-        // Re-assertion of an atom this search already resolved: replay the
-        // memoized row (no key rebuild, no canonical-form pass).
-        if let Some((slack, single)) = self.atom_slack_hit(AssertKind::Le, lhs, rhs, reason) {
-            let reason_id = self.add_reason(reason);
-            self.simplex.set_upper(slack, Rational64::zero(), reason_id);
-            if let Some((var, coef)) = single {
-                tracing::debug!("[asrt] Le n_terms={} reason={reason:?}", lhs.len());
-
-                self.record_prop_bound(var, coef, rhs, PropCmp::Le, reason);
-            }
-            return;
-        }
-        // Single-term detection must be a COUNT, not a two-state latch:
-        // the previous `None => Some, Some(_) => None` form re-armed on the
-        // THIRD term (state `None` again after the second), so any 3+-term
-        // atom recorded a spurious single-variable bound on its LAST term,
-        // justified by the whole multi-term atom – the invalid-clause
-        // generator behind the convert-family false `unsat` (difference
-        // logic never fired it: DL atoms are 2-term).
-        let mut n_nonzero = 0usize;
-        let mut first: Option<(VarId, Rational64)> = None;
-        for (term, coef) in lhs {
-            let var = self.intern(*term);
-            if !coef.is_zero() {
-                n_nonzero += 1;
-                if first.is_none() {
-                    first = Some((var, *coef));
-                }
-            }
-        }
-        let single = if n_nonzero == 1 { first } else { None };
-
-        let reason_id = self.add_reason(reason);
-        // One shared, interned row per linear form; the assertion itself is
-        // just the bound `slack <= 0` on it.
-        let key = self.row_key(lhs, rhs, false);
-        let slack = self.cached_row_slack(&key, lhs, rhs, SlackDir::Le, reason);
-        self.atom_slack_record(AssertKind::Le, lhs, rhs, reason, slack, single);
-        self.simplex.set_upper(slack, Rational64::zero(), reason_id);
-        if let Some((var, coef)) = single {
-            tracing::debug!("[asrt] Le n_terms={} reason={reason:?}", lhs.len());
-
-            self.record_prop_bound(var, coef, rhs, PropCmp::Le, reason);
-        }
+        self.assert_bound(lhs, rhs, reason, Ineq::Le);
     }
 
     /// Assert: lhs >= rhs
     pub fn assert_ge(&mut self, lhs: &[(TermId, Rational64)], rhs: Rational64, reason: TermId) {
-        // `-rhs` beyond `Rational64`: exact intern (see `assert_le`).
-        if checked_neg_r64(rhs).is_none() {
-            let slack = self.intern_exact_row(lhs, rhs, SlackDir::Ge, reason);
-            let reason_id = self.add_reason(reason);
-            self.simplex.set_lower(slack, Rational64::zero(), reason_id);
-            return;
-        }
-        // Re-assertion fast path (see `assert_le`).
-        if let Some((slack, single)) = self.atom_slack_hit(AssertKind::Ge, lhs, rhs, reason) {
-            let reason_id = self.add_reason(reason);
-            self.simplex.set_lower(slack, Rational64::zero(), reason_id);
-            if let Some((var, coef)) = single {
-                tracing::debug!("[asrt] Ge n_terms={} reason={reason:?}", lhs.len());
-
-                self.record_prop_bound(var, coef, rhs, PropCmp::Ge, reason);
-            }
-            return;
-        }
-        // Single-term detection must be a COUNT, not a two-state latch:
-        // the previous `None => Some, Some(_) => None` form re-armed on the
-        // THIRD term (state `None` again after the second), so any 3+-term
-        // atom recorded a spurious single-variable bound on its LAST term,
-        // justified by the whole multi-term atom – the invalid-clause
-        // generator behind the convert-family false `unsat` (difference
-        // logic never fired it: DL atoms are 2-term).
-        let mut n_nonzero = 0usize;
-        let mut first: Option<(VarId, Rational64)> = None;
-        for (term, coef) in lhs {
-            let var = self.intern(*term);
-            if !coef.is_zero() {
-                n_nonzero += 1;
-                if first.is_none() {
-                    first = Some((var, *coef));
-                }
-            }
-        }
-        let single = if n_nonzero == 1 { first } else { None };
-
-        let reason_id = self.add_reason(reason);
-        let key = self.row_key(lhs, rhs, false);
-        let slack = self.cached_row_slack(&key, lhs, rhs, SlackDir::Ge, reason);
-        self.atom_slack_record(AssertKind::Ge, lhs, rhs, reason, slack, single);
-        self.simplex.set_lower(slack, Rational64::zero(), reason_id);
-        if let Some((var, coef)) = single {
-            tracing::debug!("[asrt] Ge n_terms={} reason={reason:?}", lhs.len());
-
-            self.record_prop_bound(var, coef, rhs, PropCmp::Ge, reason);
-        }
+        self.assert_bound(lhs, rhs, reason, Ineq::Ge);
     }
 
     /// Assert: lhs = rhs
@@ -602,60 +502,87 @@ impl ArithSolver {
     /// For LRA, uses infinitesimals: lhs <= rhs - δ
     /// For LIA, transforms to: lhs <= rhs - 1 (since no integer exists between k and k+1)
     pub fn assert_lt(&mut self, lhs: &[(TermId, Rational64)], rhs: Rational64, reason: TermId) {
-        // `-rhs` beyond `Rational64`: exact intern (see `assert_le`), with
-        // the STRICT delta bound on the slack (the row-level `∘ 0`
-        // encoding is what carries strictness at any width).
+        self.assert_bound(lhs, rhs, reason, Ineq::Lt);
+    }
+
+    /// Assert: lhs > rhs (strict inequality)
+    /// For LRA, uses infinitesimals: lhs >= rhs + δ
+    /// For LIA, transforms to: lhs >= rhs + 1 (since no integer exists between k and k+1)
+    pub fn assert_gt(&mut self, lhs: &[(TermId, Rational64)], rhs: Rational64, reason: TermId) {
+        self.assert_bound(lhs, rhs, reason, Ineq::Gt);
+    }
+
+    /// Assert `lhs ∘ rhs` for one of the four inequalities: one body, the
+    /// direction's vocabulary supplied by [`Ineq`].
+    ///
+    /// For LRA a strict bound uses infinitesimals: `lhs <= rhs - δ`. For LIA
+    /// it tightens to `lhs <= rhs - 1` (no integer exists between `k` and
+    /// `k+1`) when that is exact – an integral row and an integral `rhs`.
+    fn assert_bound(
+        &mut self,
+        lhs: &[(TermId, Rational64)],
+        rhs: Rational64,
+        reason: TermId,
+        bound: Ineq,
+    ) {
+        // `-rhs` beyond `Rational64` (the `i64::MIN` corner): the row is
+        // interned EXACTLY (rescaled into width or captured in the wide
+        // store) instead of declined – the constraint is represented, not
+        // dropped (the wide-LP build retiring the sticky decline). A strict
+        // bound keeps its strictness at any width (the row-level `∘ 0`
+        // encoding is what carries it).
         if checked_neg_r64(rhs).is_none() {
-            let slack = self.intern_exact_row(lhs, rhs, SlackDir::Lt, reason);
+            let slack = self.intern_exact_row(lhs, rhs, bound.slack_dir(), reason);
             let reason_id = self.add_reason(reason);
-            self.simplex
-                .set_strict_upper(slack, Rational64::zero(), reason_id);
+            bound.pin(&mut self.simplex, slack, reason_id);
             return;
         }
-        // For an INTEGRAL row, x < k is equivalent to x <= k - 1
-        // because there is no integer strictly between k-1 and k.
+        // For an INTEGRAL row, `x < k` is equivalent to `x <= k - 1`, and
+        // `x > k` to `x >= k + 1`, because there is no integer strictly
+        // between `k-1` and `k`.
         //
-        // Per-row, not per-mode: the tightening `k-1` is exact only when the
-        // row takes integer values AND `k` itself is an integer.  A
-        // fractional `k` would tighten too far (integral `x < 5/2` admits
-        // `x = 2`, but `x <= 3/2` does not), and a row over `Real`
-        // variables has no integer gap at all.  Both fall through to the
-        // delta-rational path, which is exact for reals and integers alike.
+        // Per-row, not per-mode: the tightening is exact only when the row
+        // takes integer values AND `k` itself is an integer.  A fractional
+        // `k` would tighten too far (integral `x < 5/2` admits `x = 2`, but
+        // `x <= 3/2` does not), and a row over `Real` variables has no
+        // integer gap at all.  Both fall through to the delta-rational path,
+        // which is exact for reals and integers alike.
         //
         // The shift itself is CHECKED: at `k = i64::MAX` the `k+1`/`k-1`
         // used to overflow – a debug panic, and in release a SILENT WRAP to
         // `i64::MIN`, turning `x < i64::MAX` into a different constraint
         // than the one asserted.  An unshiftable bound falls through to the
         // delta path, which represents the strict bound exactly.
-        if rhs.denom() == &1
+        if bound.strict()
+            && rhs.denom() == &1
             && self.lhs_is_integral(lhs)
-            && let Some(shifted) = rhs.checked_sub(&Rational64::one())
+            && let Some(shifted) = bound.tightened(rhs)
         {
-            // Transform: lhs < rhs becomes lhs <= rhs - 1
-            self.assert_le(lhs, shifted, reason);
-            return;
+            return self.assert_bound(lhs, shifted, reason, bound.non_strict());
         }
 
-        // Re-assertion fast path (see `assert_le`; the strict row).
-        if let Some((slack, single)) =
-            self.atom_slack_hit(AssertKind::StrictUpper, lhs, rhs, reason)
-        {
+        // Re-assertion of an atom this search already resolved: replay the
+        // memoized row (no key rebuild, no canonical-form pass).
+        if let Some((slack, single)) = self.atom_slack_hit(bound.assert_kind(), lhs, rhs, reason) {
             let reason_id = self.add_reason(reason);
-            self.simplex
-                .set_strict_upper(slack, Rational64::zero(), reason_id);
+            bound.pin(&mut self.simplex, slack, reason_id);
             if let Some((var, coef)) = single {
-                tracing::debug!("[asrt] Lt n_terms={} reason={reason:?}", lhs.len());
+                tracing::debug!(
+                    "[asrt] {} n_terms={} reason={reason:?}",
+                    bound.label(),
+                    lhs.len()
+                );
 
-                self.record_prop_bound(var, coef, rhs, PropCmp::Lt, reason);
+                self.record_prop_bound(var, coef, rhs, bound.prop_cmp(), reason);
             }
             return;
         }
 
-        // For reals, use delta-rationals: `lhs < rhs` is the strict upper
-        // bound `slack < 0` on the interned row for `lhs - rhs`.
+        // For reals, a strict bound is delta-rationals: `lhs < rhs` is the
+        // strict upper bound `slack < 0` on the interned row for `lhs - rhs`.
         //
         // Note: no `normalize_expr` here (it may negate the expression to
-        // make the first coefficient positive, flipping the strict
+        // make the first coefficient positive, flipping a strict
         // inequality's direction); the row key therefore also uses the
         // direction-preserving comparison canonicalization.
         // Single-term detection must be a COUNT, not a two-state latch:
@@ -669,7 +596,6 @@ impl ArithSolver {
         let mut first: Option<(VarId, Rational64)> = None;
         for (term, coef) in lhs {
             let var = self.intern(*term);
-            let _ = var;
             if !coef.is_zero() {
                 n_nonzero += 1;
                 if first.is_none() {
@@ -680,92 +606,25 @@ impl ArithSolver {
         let single = if n_nonzero == 1 { first } else { None };
 
         let reason_id = self.add_reason(reason);
+        // One shared, interned row per linear form; the assertion itself is
+        // just the bound `slack ∘ 0` on it (a strict bound interns the strict
+        // row).
         let key = self.row_key(lhs, rhs, false);
-        let slack = self.cached_row_slack_strict(&key, lhs, rhs, SlackDir::Lt, reason);
-        self.atom_slack_record(AssertKind::StrictUpper, lhs, rhs, reason, slack, single);
-        self.simplex
-            .set_strict_upper(slack, Rational64::zero(), reason_id);
+        let slack = if bound.strict() {
+            self.cached_row_slack_strict(&key, lhs, rhs, bound.slack_dir(), reason)
+        } else {
+            self.cached_row_slack(&key, lhs, rhs, bound.slack_dir(), reason)
+        };
+        self.atom_slack_record(bound.assert_kind(), lhs, rhs, reason, slack, single);
+        bound.pin(&mut self.simplex, slack, reason_id);
         if let Some((var, coef)) = single {
-            tracing::debug!("[asrt] Lt n_terms={} reason={reason:?}", lhs.len());
+            tracing::debug!(
+                "[asrt] {} n_terms={} reason={reason:?}",
+                bound.label(),
+                lhs.len()
+            );
 
-            self.record_prop_bound(var, coef, rhs, PropCmp::Lt, reason);
-        }
-    }
-
-    /// Assert: lhs > rhs (strict inequality)
-    /// For LRA, uses infinitesimals: lhs >= rhs + δ
-    /// For LIA, transforms to: lhs >= rhs + 1 (since no integer exists between k and k+1)
-    pub fn assert_gt(&mut self, lhs: &[(TermId, Rational64)], rhs: Rational64, reason: TermId) {
-        // `-rhs` beyond `Rational64`: exact intern (see `assert_lt`).
-        if checked_neg_r64(rhs).is_none() {
-            let slack = self.intern_exact_row(lhs, rhs, SlackDir::Gt, reason);
-            let reason_id = self.add_reason(reason);
-            self.simplex
-                .set_strict_lower(slack, Rational64::zero(), reason_id);
-            return;
-        }
-        // For an INTEGRAL row, x > k is equivalent to x >= k + 1 (same
-        // per-row conditions and CHECKED shift as `assert_lt`; see the
-        // soundness note there – at `k = i64::MAX` the unchecked `k+1`
-        // wrapped to `i64::MIN` in release).
-        if rhs.denom() == &1
-            && self.lhs_is_integral(lhs)
-            && let Some(shifted) = rhs.checked_add(&Rational64::one())
-        {
-            // Transform: lhs > rhs becomes lhs >= rhs + 1
-            self.assert_ge(lhs, shifted, reason);
-            return;
-        }
-
-        // Re-assertion fast path (see `assert_le`; the strict row).
-        if let Some((slack, single)) =
-            self.atom_slack_hit(AssertKind::StrictLower, lhs, rhs, reason)
-        {
-            let reason_id = self.add_reason(reason);
-            self.simplex
-                .set_strict_lower(slack, Rational64::zero(), reason_id);
-            if let Some((var, coef)) = single {
-                tracing::debug!("[asrt] Gt n_terms={} reason={reason:?}", lhs.len());
-
-                self.record_prop_bound(var, coef, rhs, PropCmp::Gt, reason);
-            }
-            return;
-        }
-
-        // For reals, use delta-rationals: `lhs > rhs` is the strict lower
-        // bound `slack > 0` on the interned row for `lhs - rhs` (the SAME
-        // row `assert_le` interns, so both polarities share it).
-        // Single-term detection must be a COUNT, not a two-state latch:
-        // the previous `None => Some, Some(_) => None` form re-armed on the
-        // THIRD term (state `None` again after the second), so any 3+-term
-        // atom recorded a spurious single-variable bound on its LAST term,
-        // justified by the whole multi-term atom – the invalid-clause
-        // generator behind the convert-family false `unsat` (difference
-        // logic never fired it: DL atoms are 2-term).
-        let mut n_nonzero = 0usize;
-        let mut first: Option<(VarId, Rational64)> = None;
-        for (term, coef) in lhs {
-            let var = self.intern(*term);
-            let _ = var;
-            if !coef.is_zero() {
-                n_nonzero += 1;
-                if first.is_none() {
-                    first = Some((var, *coef));
-                }
-            }
-        }
-        let single = if n_nonzero == 1 { first } else { None };
-
-        let reason_id = self.add_reason(reason);
-        let key = self.row_key(lhs, rhs, false);
-        let slack = self.cached_row_slack_strict(&key, lhs, rhs, SlackDir::Gt, reason);
-        self.atom_slack_record(AssertKind::StrictLower, lhs, rhs, reason, slack, single);
-        self.simplex
-            .set_strict_lower(slack, Rational64::zero(), reason_id);
-        if let Some((var, coef)) = single {
-            tracing::debug!("[asrt] Gt n_terms={} reason={reason:?}", lhs.len());
-
-            self.record_prop_bound(var, coef, rhs, PropCmp::Gt, reason);
+            self.record_prop_bound(var, coef, rhs, bound.prop_cmp(), reason);
         }
     }
 
@@ -881,5 +740,86 @@ impl ArithSolver {
             return Some(self.full_unsat_core());
         }
         Some(collected)
+    }
+}
+
+/// One of the four inequality assertions, and the vocabulary each of them
+/// differs by; everything else in [`ArithSolver::assert_bound`] is one body.
+#[derive(Clone, Copy)]
+enum Ineq {
+    Le,
+    Lt,
+    Ge,
+    Gt,
+}
+
+impl Ineq {
+    fn slack_dir(self) -> SlackDir {
+        match self {
+            Ineq::Le => SlackDir::Le,
+            Ineq::Ge => SlackDir::Ge,
+            Ineq::Lt => SlackDir::Lt,
+            Ineq::Gt => SlackDir::Gt,
+        }
+    }
+
+    fn assert_kind(self) -> AssertKind {
+        match self {
+            Ineq::Le => AssertKind::Le,
+            Ineq::Ge => AssertKind::Ge,
+            Ineq::Lt => AssertKind::StrictUpper,
+            Ineq::Gt => AssertKind::StrictLower,
+        }
+    }
+
+    fn prop_cmp(self) -> PropCmp {
+        match self {
+            Ineq::Le => PropCmp::Le,
+            Ineq::Ge => PropCmp::Ge,
+            Ineq::Lt => PropCmp::Lt,
+            Ineq::Gt => PropCmp::Gt,
+        }
+    }
+
+    fn strict(self) -> bool {
+        matches!(self, Ineq::Lt | Ineq::Gt)
+    }
+
+    /// The same bound without strictness, for the integer tightening.
+    fn non_strict(self) -> Ineq {
+        match self {
+            Ineq::Lt => Ineq::Le,
+            Ineq::Gt => Ineq::Ge,
+            other => other,
+        }
+    }
+
+    /// The integral row's tightening of `rhs`: `k - 1` for `<`, `k + 1`
+    /// for `>`; `None` where it would overflow.
+    fn tightened(self, rhs: Rational64) -> Option<Rational64> {
+        match self {
+            Ineq::Lt => rhs.checked_sub(&Rational64::one()),
+            Ineq::Gt => rhs.checked_add(&Rational64::one()),
+            _ => None,
+        }
+    }
+
+    /// Pin `slack` at zero on this bound's side, strictly or not.
+    fn pin(self, simplex: &mut Simplex, slack: VarId, reason_id: u32) {
+        match self {
+            Ineq::Le => simplex.set_upper(slack, Rational64::zero(), reason_id),
+            Ineq::Ge => simplex.set_lower(slack, Rational64::zero(), reason_id),
+            Ineq::Lt => simplex.set_strict_upper(slack, Rational64::zero(), reason_id),
+            Ineq::Gt => simplex.set_strict_lower(slack, Rational64::zero(), reason_id),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Ineq::Le => "Le",
+            Ineq::Ge => "Ge",
+            Ineq::Lt => "Lt",
+            Ineq::Gt => "Gt",
+        }
     }
 }
