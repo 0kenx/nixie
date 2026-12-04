@@ -269,6 +269,16 @@ pub struct ArithSolver {
     /// bound re-homing sweep (`rehome_stranded_row_bounds`) uses it to
     /// rebuild a lost row and re-attach its bounds.
     slack_forms: FxHashMap<VarId, SlackForm>,
+    /// The constant terms [`ArithSolver::pin_int_const`] has pinned to their
+    /// exact values.  A pin's bounds carry the constant ITSELF as their
+    /// tautological reason, and an EUF-explained equality between that
+    /// constant and a variable is tagged by the same term (its smaller
+    /// side); the stranded-bound re-homing sweep excludes a pinned term's
+    /// reason ids when it asks whether a stranded slack still carries its
+    /// atom's own bound (see [`ArithSolver::rehome_stranded_row_bounds`]),
+    /// so a bound derived through the pin is never taken for the
+    /// equality's assertion.  Search-global and monotone like the pins.
+    pinned_terms: FxHashSet<TermId>,
     /// `variable -> slacks of the SINGLE-term inequality atom rows on it`, the
     /// equality-pin pass's lookup (see `implied_from_eq_pin`), with the
     /// `slack_forms` length it was built for: entries are never removed
@@ -619,6 +629,7 @@ impl ArithSolver {
             atom_rows: FxHashMap::default(),
             atom_slack: FxHashMap::default(),
             slack_forms: FxHashMap::default(),
+            pinned_terms: FxHashSet::default(),
             single_term_rows: FxHashMap::default(),
             single_term_rows_for: 0,
         }
@@ -1047,6 +1058,7 @@ impl Theory for ArithSolver {
         self.atom_rows.clear();
         self.atom_slack.clear();
         self.slack_forms.clear();
+        self.pinned_terms.clear();
         self.single_term_rows.clear();
         self.single_term_rows_for = 0;
         self.int_vars.clear();

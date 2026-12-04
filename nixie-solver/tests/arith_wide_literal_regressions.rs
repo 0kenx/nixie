@@ -1735,3 +1735,84 @@ fn lia_branch_lemma_channel_recovers_the_ray_class_instance() {
         "armed, the branch channel must recover the ray-class instance (z3: sat; model z3-validated by binding + negation)"
     );
 }
+
+// ========  ========
+// A false `unsat` over pinned wide literals (2026-12-03, found while
+// measuring the order-row removal): the stranded-bound re-homing sweep
+// adopted a pinned constant column's own tautological reason for the
+// assertion of an equality tagged with the same constant.
+// ========  ========
+
+/// `x0 … x3` and `x5` pinned to `2^64 … 2^64+3` and `2^64+5`, `x4` free,
+/// and `x_i = x_{i+1} ∨ x_{i+1} > x_i` for `i = 0 … 4` is `sat` at
+/// `x4 = 2^64+4` (z3).  The search decides `(= x2 x3)` true at some level;
+/// congruence merges `x3` with the constant column `2^64+18`, and the
+/// EUF-explained equality enters the tableau as the row `c − x3 = 0`
+/// tagged by its smaller term, the constant.  After the backtrack a pivot
+/// had consumed that row, and the sweep took the bound DERIVED on the old
+/// slack through the column's pin – whose tautological reason spells the
+/// same term – for the atom's own assertion, re-imposed `c = x3` as the
+/// atom's `= 0` bound with no atom to justify it, and the crossing against
+/// the exact pins produced a conflict whose one non-tautological
+/// antecedent was a level unit: `unsat`.  The sweep now recognises the
+/// atom's own bound by the reason id its assertion obtained, never by the
+/// reason's term.  The wider family (every variable pinned, the same
+/// chain) decided `unsat` at 6, 12 and 16 variables before the fix.
+#[test]
+fn rehome_does_not_adopt_a_pin_as_the_atoms_own_bound() {
+    use nixie_solver::Context;
+    const TWO_64: u128 = 1u128 << 64;
+    let chain = |vars: usize, pinned: &[usize]| {
+        let mut script = String::from("(set-logic QF_LIA)\n");
+        for v in 0..vars {
+            script.push_str(&format!("(declare-const x{v} Int)\n"));
+        }
+        for &v in pinned {
+            script.push_str(&format!(
+                "(assert (= x{v} {}))\n",
+                TWO_64 + u128::from(v as u64)
+            ));
+        }
+        for v in 0..vars - 1 {
+            script.push_str(&format!(
+                "(assert (or (= x{v} x{}) (> x{} x{v})))\n",
+                v + 1,
+                v + 1
+            ));
+        }
+        script.push_str("(check-sat)\n");
+        script
+    };
+    let mut ctx = Context::new();
+    let out = ctx
+        .execute_script(&format!("{}(get-value (x4))", chain(6, &[0, 1, 2, 3, 5])))
+        .expect("script executes");
+    assert_eq!(
+        out.first().map(String::as_str),
+        Some("sat"),
+        "x4 = 2^64+4 satisfies every clause (z3: sat)"
+    );
+    // The published x4 honours the chain: at least 2^64+4 (above x3), at
+    // most 2^64+5 (x5's pin) or equal to it.
+    let value = out[1]
+        .trim()
+        .trim_matches(|c| c == '(' || c == ')')
+        .split_whitespace()
+        .nth(1)
+        .and_then(|v| v.parse::<u128>().ok());
+    assert!(
+        value.is_some_and(|v| (TWO_64 + 4..=TWO_64 + 5).contains(&v)),
+        "x4 rests between its neighbours' pins, got {}",
+        out[1]
+    );
+
+    let mut ctx = Context::new();
+    let out = ctx
+        .execute_script(&chain(16, &(0..16).collect::<Vec<_>>()))
+        .expect("script executes");
+    assert_eq!(
+        out.last().map(String::as_str),
+        Some("sat"),
+        "every pinned variable is below its successor: every clause's second disjunct holds"
+    );
+}

@@ -364,6 +364,10 @@ impl ArithSolver {
     pub fn pin_int_const(&mut self, term: TermId, value: num_rational::BigRational) {
         use super::super::delta::BigDeltaRational;
         let var = self.intern(term);
+        // Marked before the idempotence return: the mark outlives the bounds
+        // (a popped pin is re-pinned by the next atom that mentions the
+        // column), and the re-homing sweep reads it for every bound.
+        self.pinned_terms.insert(term);
         let exact = BigDeltaRational::real_only(value);
         let already_pinned = self
             .simplex

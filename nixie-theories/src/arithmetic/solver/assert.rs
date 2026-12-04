@@ -177,11 +177,24 @@ impl ArithSolver {
             // A bound's reason ids stay mapped to their terms for as long
             // as the bound itself is live (bounds and reasons are undone by
             // the same pops), so a reason id resolving to the recorded
-            // atom term is a live assertion of exactly that atom.
+            // atom term is live – but a PINNED constant's id resolves to
+            // the constant, and an EUF-explained equality between that
+            // constant and a variable is tagged by the same term (its
+            // smaller side).  Matching the term alone let a bound DERIVED
+            // through the column's pin pass for the equality's assertion:
+            // the sweep re-imposed `c = x` as the atom's own `= 0` bound
+            // after the atom's scope had been popped and its justification
+            // with it, and the crossing against the exact pins was a
+            // conflict whose one non-tautological antecedent was a level
+            // unit.  A pinned term never asserts a row, so its id is no
+            // evidence of the atom; the equality itself needs no re-homing
+            // – it is implied by the rows of the literals that justify it.
             let atom_live = |bounds: Option<&Bound>| -> Option<u32> {
-                bounds?
-                    .all_reasons()
-                    .find(|&r| self.reasons.get(r as usize).copied() == Some(form.reason))
+                bounds?.all_reasons().find(|&r| {
+                    self.reasons.get(r as usize).is_some_and(|&term| {
+                        term == form.reason && !self.pinned_terms.contains(&term)
+                    })
+                })
             };
             let lo_atom = atom_live(self.simplex.get_lower(old));
             let hi_atom = atom_live(self.simplex.get_upper(old));
