@@ -40,6 +40,19 @@ std::thread_local! {
     static EQ_CHORDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Counts one chordalization counter; nothing without `std`, where there
+/// is no thread to keep a counter on.
+#[cfg(feature = "std")]
+macro_rules! count_one {
+    ($counter:ident) => {
+        $counter.with(|counter| counter.set(counter.get() + 1))
+    };
+}
+#[cfg(not(feature = "std"))]
+macro_rules! count_one {
+    ($counter:ident) => {{}};
+}
+
 /// The neighbour-pair tests and chords of the pure-equality
 /// chordalization so far on this thread, as `(pair tests, chords)`.
 /// Diagnostic only; zero without `std`.
@@ -311,7 +324,7 @@ impl Solver {
                 let mut fill = 0usize;
                 for i in 0..nbrs.len() {
                     for &u in &nbrs[i + 1..] {
-                        EQ_PAIR_TESTS.with(|counter| counter.set(counter.get() + 1));
+                        count_one!(EQ_PAIR_TESTS);
                         if !adj[nbrs[i]].contains(&u) {
                             fill += 1;
                         }
@@ -330,7 +343,7 @@ impl Solver {
                     if !adj[a].contains(&u) {
                         adj[a].insert(u);
                         adj[u].insert(a);
-                        EQ_CHORDS.with(|counter| counter.set(counter.get() + 1));
+                        count_one!(EQ_CHORDS);
                         let new_var = self.sat.new_var();
                         let (ta, tu) = (idx_term[a], idx_term[u]);
                         let key = if ta < tu { (ta, tu) } else { (tu, ta) };
