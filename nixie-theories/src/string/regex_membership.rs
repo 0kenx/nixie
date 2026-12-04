@@ -601,9 +601,9 @@ fn shortest_match_at(
 ///
 /// Both operators need, at every start position, the shortest match of `r`
 /// there.  That is tabulated once by a backward scan over the input
-/// ([`shortest_match_endpoints`]) when the derivative automaton of `r` is
+/// (`shortest_match_endpoints`) when the derivative automaton of `r` is
 /// small, and a forward pass then emits the replacements; the per-position
-/// scan ([`replace_re_by_scanning`]) is the fallback for a regex whose
+/// scan (`replace_re_by_scanning`) is the fallback for a regex whose
 /// automaton outgrows the bound, and it keeps the quadratic cost and the
 /// budget.
 ///
