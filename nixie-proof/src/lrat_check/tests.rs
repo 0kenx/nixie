@@ -220,3 +220,140 @@ fn test_pr26_proof_lrat_check_unparseable_cnf_token_is_an_error() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+// ========  ========
+// The file entry point streams the proof: the same record machine as the
+// string entry point, fed one line at a time, with the read-to-string
+// reader's contract kept whole.
+// ========  ========
+
+/// The issue's deletion-heavy shape: originals `1` and `2` are the two
+/// units `1` and `-1`; then `pairs` times, the addition of clause `i` as
+/// `(1, 0)` with the hint chain `1 0` followed by its deletion, and finally
+/// the empty clause with hints `1` and `2`.  Only three clauses are ever
+/// active; the proof grows by two records per pair.
+fn deletion_heavy_proof(pairs: usize) -> String {
+    let mut out = String::new();
+    for i in 3..pairs + 3 {
+        out.push_str(&format!("{i} 1 0 1 0\n{i} d {i} 0\n"));
+    }
+    out.push_str(&format!("{} 0 1 2 0\n", pairs + 3));
+    out
+}
+
+/// The streaming check accepts what the string check accepts, with the same
+/// counters: `pairs` additions and deletions each, plus the empty clause.
+#[test]
+fn file_check_streams_the_same_check_as_the_string_check() {
+    let dir = unique_temp_dir("streaming");
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let cnf_path = dir.join("units.cnf");
+    fs::write(&cnf_path, "p cnf 1 2\n1 0\n-1 0\n").expect("write cnf");
+    for pairs in [0usize, 1, 1_000, 20_000] {
+        let lrat_path = dir.join(format!("deletions_{pairs}.lrat"));
+        let text = deletion_heavy_proof(pairs);
+        fs::write(&lrat_path, &text).expect("write lrat");
+        let streamed = check_lrat_files(&cnf_path, &lrat_path).expect("check files");
+        let in_memory = check_lrat_proof(&[vec![1], vec![-1]], &text);
+        assert_eq!(streamed, in_memory, "pairs = {pairs}");
+        assert!(streamed.verified, "failure: {:?}", streamed.failure);
+        assert_eq!(streamed.additions_checked, pairs + 1);
+        assert_eq!(streamed.deletions_applied, pairs);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The read-to-string contract after the deciding record: a byte that is
+/// not valid UTF-8 anywhere in the file is an I/O error whether it comes
+/// before or after the empty clause, and so is an I/O failure mid-file;
+/// a well-formed tail after the empty clause is drained and changes
+/// nothing (the counters stop at the empty clause).
+#[test]
+fn file_check_keeps_the_whole_file_validity_contract() {
+    let dir = unique_temp_dir("tail_contract");
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let cnf_path = dir.join("units.cnf");
+    fs::write(&cnf_path, "p cnf 1 2\n1 0\n-1 0\n").expect("write cnf");
+
+    // Valid tail: a rejected addition after the empty clause is never read.
+    let valid_tail = dir.join("valid_tail.lrat");
+    fs::write(&valid_tail, b"3 0 1 2 0\n4 5 0 99 0\n").expect("write lrat");
+    let report = check_lrat_files(&cnf_path, &valid_tail).expect("the file is valid");
+    assert!(report.verified, "failure: {:?}", report.failure);
+    assert_eq!(report.additions_checked, 1);
+
+    // Invalid UTF-8 after the empty clause: still an error, as the reader
+    // that held the whole file would have reported.
+    let bad_tail = dir.join("bad_tail.lrat");
+    fs::write(&bad_tail, b"3 0 1 2 0\n4 1 0 1 0\xff\n").expect("write lrat");
+    let err = check_lrat_files(&cnf_path, &bad_tail).expect_err("invalid UTF-8 is an error");
+    assert!(
+        matches!(err, LratCheckIoError::Io(ref e) if e.kind() == io::ErrorKind::InvalidData),
+        "got {err:?}"
+    );
+
+    // Invalid UTF-8 before a malformed record: the error wins over the
+    // rejection, as it did when the file was read first.
+    let bad_early = dir.join("bad_early.lrat");
+    fs::write(&bad_early, b"4 1 0 1 0\n\xff\n3 0 1 2 0\n").expect("write lrat");
+    let err = check_lrat_files(&cnf_path, &bad_early).expect_err("invalid UTF-8 is an error");
+    assert!(matches!(err, LratCheckIoError::Io(_)), "got {err:?}");
+
+    // A missing file is an I/O error, not a rejection.
+    let err = check_lrat_files(&cnf_path, dir.join("absent.lrat"))
+        .expect_err("a missing proof is an error");
+    assert!(
+        matches!(err, LratCheckIoError::Io(ref e) if e.kind() == io::ErrorKind::NotFound),
+        "got {err:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Physical line numbers, record termination and the long record: a
+/// CRLF file numbers its lines like the string check, a final record
+/// without a newline is read, and a record wider than any buffer is
+/// assembled whole.
+#[test]
+fn file_check_numbers_and_reads_records_like_the_string_check() {
+    let dir = unique_temp_dir("lines");
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let cnf_path = dir.join("tiny.cnf");
+    fs::write(&cnf_path, "p cnf 2 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n").expect("write cnf");
+
+    // CRLF, blank line, and a bad hint on physical line 5.
+    let crlf = dir.join("crlf.lrat");
+    fs::write(&crlf, "5 2 0 1 2 0\r\n\r\n6 -2 0 3 4 0\r\n\n7 0 5 99 0\r\n").expect("write lrat");
+    let streamed = check_lrat_files(&cnf_path, &crlf).expect("check files");
+    let in_memory = check_lrat_proof(
+        &[vec![1, 2], vec![-1, 2], vec![1, -2], vec![-1, -2]],
+        "5 2 0 1 2 0\n\n6 -2 0 3 4 0\n\n7 0 5 99 0\n",
+    );
+    assert_eq!(streamed, in_memory);
+    assert!(!streamed.verified);
+    assert!(
+        streamed
+            .failure
+            .as_deref()
+            .is_some_and(|f| f.starts_with("line 5:")),
+        "{streamed:?}"
+    );
+
+    // A wide record: a tautological clause of 200 000 literals, with the
+    // two originals as hints, then the empty clause on a final line that
+    // has no trailing newline.
+    let wide = dir.join("wide.lrat");
+    let mut text = String::from("7");
+    for v in 1..=100_000i64 {
+        text.push_str(&format!(" {v} -{v}"));
+    }
+    // … then the derivation of the empty clause from the four originals,
+    // its last line without a trailing newline.
+    text.push_str(" 0 1 2 0\n8 2 0 1 2 0\n9 -2 0 3 4 0\n10 0 8 9 0");
+    fs::write(&wide, text.as_bytes()).expect("write lrat");
+    let streamed = check_lrat_files(&cnf_path, &wide).expect("check files");
+    assert!(streamed.verified, "failure: {:?}", streamed.failure);
+    assert_eq!(streamed.additions_checked, 4);
+    let in_memory = check_lrat_proof(&[vec![1, 2], vec![-1, 2], vec![1, -2], vec![-1, -2]], &text);
+    assert_eq!(streamed, in_memory);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -63,6 +63,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io;
+use std::io::BufRead;
+use std::io::BufReader;
 use std::path::Path;
 
 /// Outcome of checking one LRAT proof against its original clause set.
@@ -358,6 +360,126 @@ fn parse_lrat_line(line: &str, line_no: usize) -> Result<LratLine, String> {
     })
 }
 
+/// What one record did to a check in progress.
+enum RecordOutcome {
+    /// The proof is still open: read the next record.
+    Continue,
+    /// The empty clause is active: the proof is verified.
+    Accept,
+    /// A record failed to verify (the reason is in the checker's report).
+    Reject,
+}
+
+/// The state of one check in progress: the active clause table and the two
+/// counters, moved along one record at a time by [`LratChecker::check_record`].
+/// Both entry points – the string ([`check_lrat_proof`]) and the file
+/// ([`check_lrat_files`]) – run this same machine, so they accept, reject
+/// and count identically.
+struct LratChecker {
+    active: HashMap<i64, Vec<i32>>,
+    additions_checked: usize,
+    deletions_applied: usize,
+    /// The report of a check that is over: an original clause is empty (the
+    /// proof is complete before the first record), or a record accepted or
+    /// rejected.  A record after it is not parsed.
+    done: Option<LratCheckReport>,
+}
+
+impl LratChecker {
+    /// Number the original clauses `1..=n` in the order given and install
+    /// them as the active set.
+    fn new(original_clauses: &[Vec<i32>]) -> Self {
+        let mut active: HashMap<i64, Vec<i32>> = HashMap::new();
+        let mut done = None;
+        for (i, clause) in original_clauses.iter().enumerate() {
+            if clause.is_empty() {
+                // An empty clause given directly in the input formula is, on
+                // its own, a complete proof of UNSAT – no LRAT lines need to
+                // run.
+                done = Some(LratCheckReport::accept(0, 0));
+                break;
+            }
+            active.insert((i + 1) as i64, clause.clone());
+        }
+        Self {
+            active,
+            additions_checked: 0,
+            deletions_applied: 0,
+            done,
+        }
+    }
+
+    /// Check one physical line of the proof (`line_no` is its 1-based number
+    /// in the stream).  A blank or comment line is skipped; a check that is
+    /// already over does not parse it.
+    fn check_record(&mut self, raw_line: &str, line_no: usize) -> RecordOutcome {
+        if self.done.is_some() {
+            return RecordOutcome::Continue;
+        }
+        let line = raw_line.trim();
+        if line.is_empty() {
+            return RecordOutcome::Continue;
+        }
+        let parsed = match parse_lrat_line(line, line_no) {
+            Ok(p) => p,
+            Err(reason) => {
+                self.done = Some(LratCheckReport::reject(
+                    reason,
+                    self.additions_checked,
+                    self.deletions_applied,
+                ));
+                return RecordOutcome::Reject;
+            }
+        };
+        match parsed {
+            LratLine::Deletion { ids } => {
+                for id in ids {
+                    self.active.remove(&id);
+                }
+                self.deletions_applied += 1;
+                RecordOutcome::Continue
+            }
+            LratLine::Addition { id, lits, hints } => {
+                if let Err(reason) = rup_check(&self.active, &lits, &hints) {
+                    let message = format!(
+                        "line {line_no}: addition of clause {id} failed to verify: {reason}"
+                    );
+                    self.done = Some(LratCheckReport::reject(
+                        message,
+                        self.additions_checked,
+                        self.deletions_applied,
+                    ));
+                    return RecordOutcome::Reject;
+                }
+                let is_empty = lits.is_empty();
+                self.active.insert(id, lits);
+                self.additions_checked += 1;
+                if is_empty {
+                    self.done = Some(LratCheckReport::accept(
+                        self.additions_checked,
+                        self.deletions_applied,
+                    ));
+                    return RecordOutcome::Accept;
+                }
+                RecordOutcome::Continue
+            }
+        }
+    }
+
+    /// The report of a stream that ended with the check still open.
+    fn finish(&mut self) -> LratCheckReport {
+        self.done
+            .get_or_insert_with(|| {
+                LratCheckReport::reject(
+                    "proof stream ended without ever deriving (or being given) the empty clause",
+                    self.additions_checked,
+                    self.deletions_applied,
+                )
+            })
+            .clone()
+    }
+}
+
 /// Check an LRAT text proof against its original clause set.
 ///
 /// `original_clauses` are numbered `1..=original_clauses.len()` in the order
@@ -369,66 +491,16 @@ fn parse_lrat_line(line: &str, line_no: usize) -> Result<LratLine, String> {
 /// [`LratCheckReport::failure`] rather than a panic or an `unwrap`.
 #[must_use]
 pub fn check_lrat_proof(original_clauses: &[Vec<i32>], lrat_text: &str) -> LratCheckReport {
-    let mut active: HashMap<i64, Vec<i32>> = HashMap::new();
-    for (i, clause) in original_clauses.iter().enumerate() {
-        let id = (i + 1) as i64;
-        if clause.is_empty() {
-            // An empty clause given directly in the input formula is, on its
-            // own, a complete proof of UNSAT – no LRAT lines need to run.
-            return LratCheckReport::accept(0, 0);
-        }
-        active.insert(id, clause.clone());
-    }
-
-    let mut additions_checked = 0usize;
-    let mut deletions_applied = 0usize;
-
+    let mut checker = LratChecker::new(original_clauses);
     for (i, raw_line) in lrat_text.lines().enumerate() {
-        let line_no = i + 1;
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        let parsed = match parse_lrat_line(line, line_no) {
-            Ok(p) => p,
-            Err(reason) => {
-                return LratCheckReport::reject(reason, additions_checked, deletions_applied);
-            }
-        };
-
-        match parsed {
-            LratLine::Deletion { ids } => {
-                for id in ids {
-                    active.remove(&id);
-                }
-                deletions_applied += 1;
-            }
-            LratLine::Addition { id, lits, hints } => {
-                if let Err(reason) = rup_check(&active, &lits, &hints) {
-                    return LratCheckReport::reject(
-                        format!(
-                            "line {line_no}: addition of clause {id} failed to verify: {reason}"
-                        ),
-                        additions_checked,
-                        deletions_applied,
-                    );
-                }
-                let is_empty = lits.is_empty();
-                active.insert(id, lits);
-                additions_checked += 1;
-                if is_empty {
-                    return LratCheckReport::accept(additions_checked, deletions_applied);
-                }
-            }
+        if !matches!(
+            checker.check_record(raw_line, i + 1),
+            RecordOutcome::Continue
+        ) {
+            break;
         }
     }
-
-    LratCheckReport::reject(
-        "proof stream ended without ever deriving (or being given) the empty clause",
-        additions_checked,
-        deletions_applied,
-    )
+    checker.finish()
 }
 
 /// Parse a minimal DIMACS CNF file: skip `c` comment lines and the `p cnf …`
@@ -489,14 +561,46 @@ fn parse_dimacs_clauses(text: &str) -> Result<Vec<Vec<i32>>, String> {
 /// [`check_lrat_proof`], reading the original formula and the LRAT proof
 /// from files (a minimal DIMACS CNF reader and a plain LRAT text reader –
 /// this crate never shells out to an external tool).
+///
+/// The proof is STREAMED: one record at a time through a `BufReader` into
+/// the shared checking machine, so the proof is never held as one string.
+/// On a deletion-heavy proof the live clause table stays small while the
+/// proof bytes grow without bound, and the resident memory is that table
+/// plus the longest record rather than the file.  The contract of the former
+/// read-to-string reader is kept whole: a byte that is not valid UTF-8, or
+/// an I/O error, anywhere in the file is an error whether it comes before
+/// or after the record that decides the proof – the records after that one
+/// are drained unread, which costs the read and no memory.
 pub fn check_lrat_files(
     cnf_path: impl AsRef<Path>,
     lrat_path: impl AsRef<Path>,
 ) -> Result<LratCheckReport, LratCheckIoError> {
     let cnf_text = fs::read_to_string(cnf_path)?;
-    let lrat_text = fs::read_to_string(lrat_path)?;
     let clauses = parse_dimacs_clauses(&cnf_text).map_err(LratCheckIoError::MalformedCnf)?;
-    Ok(check_lrat_proof(&clauses, &lrat_text))
+    let mut checker = LratChecker::new(&clauses);
+    let mut reader = BufReader::new(fs::File::open(lrat_path)?);
+    // One reusable line buffer: a record's text lives only as long as its
+    // check, and the drain after the deciding record allocates nothing per
+    // line.  `read_line` validates UTF-8 as it reads, which is what keeps
+    // the whole-file contract below.
+    let mut buffer = String::new();
+    let mut line_no = 0usize;
+    let report = loop {
+        buffer.clear();
+        // `0` is end of file; the trailing newline, when present, is not
+        // part of the record (and a `\r` before it goes with the trim).
+        let n = reader.read_line(&mut buffer)?;
+        if n == 0 {
+            break checker.finish();
+        }
+        line_no += 1;
+        let line = buffer.strip_suffix('\n').unwrap_or(&buffer);
+        if !matches!(checker.check_record(line, line_no), RecordOutcome::Continue) {
+            break checker.finish();
+        }
+    };
+    while reader.read_line(&mut buffer)? > 0 {}
+    Ok(report)
 }
 
 #[cfg(test)]
