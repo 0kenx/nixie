@@ -1,6 +1,5 @@
 use super::*;
 use core::cell::{OnceCell, RefCell};
-use std::rc::Rc;
 
 type Bounds<'a> = Option<(&'a BigInt, &'a BigInt)>;
 
@@ -203,7 +202,7 @@ impl<'a> Feasibility<'a> {
         for var in vars {
             let mut next: FxHashSet<usize> = FxHashSet::default();
             for edge in transitions {
-                REGULAR_EDGE_VISITS.with(|counter| counter.set(counter.get() + 1));
+                bump!(REGULAR_EDGE_VISITS);
                 if current.contains(&edge.source) && self.domains[var.0].contains(&edge.symbol) {
                     next.insert(edge.destination);
                 }
@@ -221,7 +220,7 @@ impl<'a> Feasibility<'a> {
             let domain = &self.domains[vars[i].0];
             let mut reachable: FxHashSet<usize> = FxHashSet::default();
             for edge in transitions {
-                REGULAR_EDGE_VISITS.with(|counter| counter.set(counter.get() + 1));
+                bump!(REGULAR_EDGE_VISITS);
                 if backward[i + 1].contains(&edge.destination) && domain.contains(&edge.symbol) {
                     reachable.insert(edge.source);
                 }
@@ -231,7 +230,7 @@ impl<'a> Feasibility<'a> {
         let mut supported: Vec<FxHashSet<BigInt>> = vec![FxHashSet::default(); n];
         for (i, _) in vars.iter().enumerate() {
             for edge in transitions {
-                REGULAR_EDGE_VISITS.with(|counter| counter.set(counter.get() + 1));
+                bump!(REGULAR_EDGE_VISITS);
                 if forward[i].contains(&edge.source) && backward[i + 1].contains(&edge.destination)
                 {
                     supported[i].insert(edge.symbol.clone());
@@ -279,7 +278,7 @@ impl<'a> Feasibility<'a> {
             .collect::<Option<_>>()?;
         let mut supported: Vec<FxHashSet<BigInt>> = vec![FxHashSet::default(); variables.len()];
         for tuple in statement.rows() {
-            TABLE_ROW_VISITS.with(|counter| counter.set(counter.get() + 1));
+            bump!(TABLE_ROW_VISITS);
             // The columns whose value is outside their variable's domain.
             let mut incompatible = Vec::new();
             // Per variable, the value its first column reads, to check that
@@ -374,7 +373,7 @@ impl<'a> Feasibility<'a> {
                     let position = vars.iter().position(|&v| v == var)?;
                     return Some(support.supported[position].contains(value));
                 }
-                DOMAIN_CLONES.with(|counter| counter.set(counter.get() + 1));
+                bump!(DOMAIN_CLONES);
                 let mut candidate = self.domains.to_vec();
                 *candidate.get_mut(var.0)? = vec![value.clone()];
                 Feasibility::new(&candidate).feasible(constraint, presences)
@@ -399,7 +398,7 @@ impl<'a> Feasibility<'a> {
                 match built.supports(var, value) {
                     Some(answer) => Some(answer),
                     None => {
-                        DOMAIN_CLONES.with(|counter| counter.set(counter.get() + 1));
+                        bump!(DOMAIN_CLONES);
                         let mut candidate = self.domains.to_vec();
                         *candidate.get_mut(var.0)? = vec![value.clone()];
                         Feasibility::new(&candidate).feasible(constraint, presences)
@@ -407,7 +406,7 @@ impl<'a> Feasibility<'a> {
                 }
             }
             Constraint::Circuit(_) => {
-                DOMAIN_CLONES.with(|counter| counter.set(counter.get() + 1));
+                bump!(DOMAIN_CLONES);
                 let mut candidate = self.domains.to_vec();
                 *candidate.get_mut(var.0)? = vec![value.clone()];
                 Feasibility::new(&candidate).feasible(constraint, presences)
@@ -463,7 +462,7 @@ impl<'a> Feasibility<'a> {
         Some(match constraint {
             Constraint::AllDifferent(vars) => matching(vars, domains)?,
             Constraint::Table(statement) => statement.rows().iter().any(|tuple| {
-                TABLE_ROW_VISITS.with(|counter| counter.set(counter.get() + 1));
+                bump!(TABLE_ROW_VISITS);
                 let vars = statement.variables();
                 vars.iter().enumerate().all(|(i, v)| {
                     domains[v.0].contains(&tuple[i])
@@ -479,7 +478,7 @@ impl<'a> Feasibility<'a> {
                 for var in vars {
                     let mut next = HashSet::new();
                     for edge in transitions {
-                        REGULAR_EDGE_VISITS.with(|counter| counter.set(counter.get() + 1));
+                        bump!(REGULAR_EDGE_VISITS);
                         if reachable.contains(&edge.source) && domains[var.0].contains(&edge.symbol)
                         {
                             next.insert(edge.destination);
@@ -530,77 +529,92 @@ impl<'a> Feasibility<'a> {
     }
 }
 
-thread_local! {
+#[cfg(feature = "std")]
+std::thread_local! {
     // stateless: a diagnostic counter of timetable sweeps, read by the tests
     // that pin a redundant resource to zero invocations.
     static TIMETABLE_SWEEPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
-    // stateless: diagnostic counters of the table rows a callback's
-    // feasibility checks visited and of the whole-domain clones the
-    // per-candidate checks made.
+    // stateless: diagnostic counters of the table rows and the automaton
+    // edges the feasibility checks visited, of the whole-domain clones the
+    // per-candidate checks made, and of the augmenting searches they ran,
+    // read by the tests that pin the snapshot's supports.
     static TABLE_ROW_VISITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static REGULAR_EDGE_VISITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static DOMAIN_CLONES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static MATCHING_CALLS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
-/// The augmenting-path searches (`matching` and the support's one per
-/// all-different) the CP feasibility checks have run on this thread since
-/// the counter was last reset.  Diagnostic only.
-pub fn matching_calls() -> usize {
-    MATCHING_CALLS.with(core::cell::Cell::get)
+/// Counts one unit of a diagnostic counter.  Under `no_std` there is no
+/// thread to keep a counter on, and the readers below answer zero.
+#[cfg(feature = "std")]
+macro_rules! bump {
+    ($counter:ident) => {
+        $counter.with(|counter| counter.set(counter.get() + 1))
+    };
+}
+#[cfg(not(feature = "std"))]
+macro_rules! bump {
+    ($counter:ident) => {{
+        let _ = stringify!($counter);
+    }};
+}
+use bump;
+
+/// A diagnostic counter's reader and resetter.  Diagnostic only: never read
+/// by a decision, and under `no_std` the reader answers zero.
+macro_rules! counter_fns {
+    ($read:ident, $reset:ident, $counter:ident, $doc:literal) => {
+        #[doc = $doc]
+        #[cfg(feature = "std")]
+        pub fn $read() -> usize {
+            $counter.with(core::cell::Cell::get)
+        }
+        #[doc = $doc]
+        #[cfg(not(feature = "std"))]
+        pub fn $read() -> usize {
+            0
+        }
+        #[doc = concat!("Reset [`", stringify!($read), "`] to zero.")]
+        #[cfg(feature = "std")]
+        pub fn $reset() {
+            $counter.with(|counter| counter.set(0));
+        }
+        #[doc = concat!("Reset [`", stringify!($read), "`] to zero.")]
+        #[cfg(not(feature = "std"))]
+        pub fn $reset() {}
+    };
 }
 
-/// Reset [`matching_calls`] to zero.
-pub fn reset_matching_calls() {
-    MATCHING_CALLS.with(|counter| counter.set(0));
-}
-
-/// The automaton edges the regular feasibility checks (the whole-constraint
-/// walks and the layer passes) have visited on this thread since the counter
-/// was last reset.  Diagnostic only.
-pub fn regular_edge_visits() -> usize {
-    REGULAR_EDGE_VISITS.with(core::cell::Cell::get)
-}
-
-/// Reset [`regular_edge_visits`] to zero.
-pub fn reset_regular_edge_visits() {
-    REGULAR_EDGE_VISITS.with(|counter| counter.set(0));
-}
-
-/// The table rows the feasibility checks have visited on this thread since
-/// the counter was last reset (the whole-constraint scans and the support
-/// passes).  Diagnostic only.
-pub fn table_row_visits() -> usize {
-    TABLE_ROW_VISITS.with(core::cell::Cell::get)
-}
-
-/// Reset [`table_row_visits`] to zero.
-pub fn reset_table_row_visits() {
-    TABLE_ROW_VISITS.with(|counter| counter.set(0));
-}
-
-/// The whole-domain clones the per-candidate feasibility checks (every
-/// constraint but the table and the cumulative) have made on this thread
-/// since the counter was last reset.  Diagnostic only.
-pub fn domain_clones() -> usize {
-    DOMAIN_CLONES.with(core::cell::Cell::get)
-}
-
-/// Reset [`domain_clones`] to zero.
-pub fn reset_domain_clones() {
-    DOMAIN_CLONES.with(|counter| counter.set(0));
-}
-
-/// The timetable sweeps [`cumulative_feasible`] has run on this thread since
-/// the process started or the counter was last reset.  Diagnostic only.
-pub fn timetable_sweeps() -> usize {
-    TIMETABLE_SWEEPS.with(core::cell::Cell::get)
-}
-
-/// Reset [`timetable_sweeps`] to zero.
-pub fn reset_timetable_sweeps() {
-    TIMETABLE_SWEEPS.with(|counter| counter.set(0));
-}
+counter_fns!(
+    matching_calls,
+    reset_matching_calls,
+    MATCHING_CALLS,
+    "The augmenting-path searches (`matching` and the support's one per all-different) the CP feasibility checks have run on this thread since the counter was last reset.  Diagnostic only."
+);
+counter_fns!(
+    regular_edge_visits,
+    reset_regular_edge_visits,
+    REGULAR_EDGE_VISITS,
+    "The automaton edges the regular feasibility checks (the whole-constraint walks and the layer passes) have visited on this thread since the counter was last reset.  Diagnostic only."
+);
+counter_fns!(
+    table_row_visits,
+    reset_table_row_visits,
+    TABLE_ROW_VISITS,
+    "The table rows the feasibility checks have visited on this thread since the counter was last reset (the whole-constraint scans and the support passes).  Diagnostic only."
+);
+counter_fns!(
+    domain_clones,
+    reset_domain_clones,
+    DOMAIN_CLONES,
+    "The whole-domain clones the per-candidate feasibility checks (every constraint but the table, the regular and the cumulative ones) have made on this thread since the counter was last reset.  Diagnostic only."
+);
+counter_fns!(
+    timetable_sweeps,
+    reset_timetable_sweeps,
+    TIMETABLE_SWEEPS,
+    "The timetable sweeps `cumulative_feasible` has run on this thread since the process started or the counter was last reset.  Diagnostic only."
+);
 
 // Exact half-open mandatory-part sweep. A borrowed trial is an overlay, not a
 // domain mutation: no candidate state or reduction can leak into another test.
@@ -611,7 +625,7 @@ fn cumulative_feasible(
     presences: &[Option<bool>],
     trial: Option<(CpVar, &BigInt)>,
 ) -> Option<bool> {
-    TIMETABLE_SWEEPS.with(|counter| counter.set(counter.get() + 1));
+    bump!(TIMETABLE_SWEEPS);
     if *capacity < BigInt::zero() {
         return Some(false);
     }
@@ -670,7 +684,7 @@ enum Saturated {
 
 // The augmenting paths themselves, returning the matching they built.
 fn augment(vars: &[CpVar], domains: &[Vec<BigInt>]) -> Option<Saturated> {
-    MATCHING_CALLS.with(|counter| counter.set(counter.get() + 1));
+    bump!(MATCHING_CALLS);
     let mut unique = HashSet::new();
     if vars.iter().any(|v| !unique.insert(*v)) {
         return Some(Saturated::Not);

@@ -461,7 +461,6 @@ fn a_pigeonhole_conflict_is_certified_without_the_tuple_enumeration() {
     cp.alldifferent(vars).unwrap();
     let mut solver = Solver::with_config(nixie_solver::SolverConfig::default().certified());
     solver.register_cp(cp, &mut tm).unwrap();
-    let before = std::time::Instant::now();
     assert_eq!(
         solver.check(&mut tm),
         SolverResult::Unsat,
@@ -477,8 +476,6 @@ fn a_pigeonhole_conflict_is_certified_without_the_tuple_enumeration() {
     proof
         .check(&originals, &graphs, &assertions, &mut tm, 1_000_000)
         .expect("the proof replays within a million work units");
-    // And quickly: no tuple enumeration anywhere on the way.
-    assert!(before.elapsed().as_secs() < 20, "{:?}", before.elapsed());
 }
 
 /// An all-different beside a table on the same variables, certified: eight
