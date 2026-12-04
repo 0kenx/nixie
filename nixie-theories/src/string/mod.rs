@@ -34,17 +34,17 @@
 
 pub mod advanced_regex;
 pub mod automata;
-pub mod char_ops;
+pub(crate) mod char_ops;
 pub mod ground_check;
-pub mod ground_solver;
+pub(crate) mod ground_solver;
 pub mod normalization;
 mod regex;
 pub mod regex_membership;
 pub mod regex_solver;
-pub mod replace_operations;
+pub(crate) mod replace_operations;
 pub mod sequence;
 mod solver;
-pub mod string_length_reasoning;
+pub(crate) mod string_length_reasoning;
 mod unicode;
 pub mod word_eq;
 

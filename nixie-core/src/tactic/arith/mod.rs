@@ -3,7 +3,7 @@
 //! This module provides tactics for simplifying and normalizing arithmetic
 //! constraints before they reach the theory solver.
 
-pub mod arith_bounds;
+pub(crate) mod arith_bounds;
 pub mod card2bv;
 pub mod factor;
 pub use card2bv::{

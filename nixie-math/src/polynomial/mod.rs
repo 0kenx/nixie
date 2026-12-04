@@ -10,14 +10,13 @@ mod arithmetic;
 mod constructors;
 mod extended_ops;
 mod helpers;
-pub mod simd;
 mod types;
 
 pub mod factorization;
 pub mod gcd;
 pub mod interpolation;
 pub mod resultant;
-pub mod root_counting;
+pub(crate) mod root_counting;
 
 // Re-export all public types
 pub use types::{Monomial, MonomialOrder, NULL_VAR, Term, Var, VarPower};

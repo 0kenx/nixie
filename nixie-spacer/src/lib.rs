@@ -72,7 +72,7 @@
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded");
 
-pub mod abduction;
+pub(crate) mod abduction;
 pub mod bmc;
 pub mod chc;
 pub mod chccomp;

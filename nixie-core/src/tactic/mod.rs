@@ -5,7 +5,7 @@
 
 // Existing submodules
 
-pub mod lia2card;
+pub(crate) mod lia2card;
 pub mod mbp;
 pub mod nla2bv;
 pub mod probe;

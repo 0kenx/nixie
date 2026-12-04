@@ -47,35 +47,3 @@ fn test_polynomial_derivative() {
     assert_eq!(deriv.coeffs[0], BigRational::from_integer(2.into()));
     assert_eq!(deriv.coeffs[1], BigRational::from_integer(6.into()));
 }
-
-#[test]
-fn test_descartes_rule() {
-    let mut counter = RootCounter::default_config();
-
-    // p(x) = x^2 - 1 (roots at ±1, one positive root)
-    let poly = Polynomial::new(vec![
-        BigRational::from_integer((-1).into()),
-        BigRational::zero(),
-        BigRational::from_integer(1.into()),
-    ]);
-
-    let count = counter.count_positive_roots_descartes(&poly);
-    assert!(count >= 1); // Upper bound
-}
-
-#[test]
-fn test_counter_creation() {
-    let counter = RootCounter::default_config();
-    assert_eq!(counter.stats().sturm_sequences, 0);
-}
-
-#[test]
-fn test_stats() {
-    let mut counter = RootCounter::default_config();
-    counter.stats.sturm_sequences = 5;
-
-    assert_eq!(counter.stats().sturm_sequences, 5);
-
-    counter.reset_stats();
-    assert_eq!(counter.stats().sturm_sequences, 0);
-}

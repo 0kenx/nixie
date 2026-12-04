@@ -6,9 +6,9 @@
 use crate::ast::{TermId, TermKind, TermManager};
 
 pub mod cooper;
-pub mod ferrante_rackoff;
+pub(crate) mod ferrante_rackoff;
 pub(crate) mod lra;
-pub mod virtual_term;
+pub(crate) mod virtual_term;
 
 pub use cooper::{CooperEliminator, CooperStats};
 pub use ferrante_rackoff::{

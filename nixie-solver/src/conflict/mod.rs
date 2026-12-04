@@ -5,7 +5,7 @@
 //! relevancy tracking.
 
 pub mod clause_learning;
-pub mod implication_graph;
+pub(crate) mod implication_graph;
 pub mod minimizer;
 pub mod relevancy;
 

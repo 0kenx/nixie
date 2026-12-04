@@ -9,7 +9,7 @@
 
 #[cfg(feature = "std")]
 #[path = "cp_proof.rs"]
-pub mod cp_proof;
+pub(crate) mod cp_proof;
 
 use super::Solver;
 use super::types::{CertificationMode, Model, SolverResult};

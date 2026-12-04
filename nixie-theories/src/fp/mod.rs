@@ -22,7 +22,7 @@
 pub mod fold;
 pub mod ground_check;
 pub mod ieee754_full;
-pub mod model_finder;
+pub(crate) mod model_finder;
 mod solver;
 
 pub use solver::{FpExactValue, FpFormat, FpRoundingMode, FpSolver, FpValue};

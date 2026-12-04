@@ -26,7 +26,7 @@
 mod mbi;
 mod qe_lite;
 mod term_graph;
-pub mod virtual_substitution;
+pub(crate) mod virtual_substitution;
 
 pub use mbi::{MbiConfig, MbiInterpolant, MbiSolver, MbiStats};
 pub use qe_lite::{QeLiteConfig, QeLiteResult, QeLiteSolver, QeLiteStats};

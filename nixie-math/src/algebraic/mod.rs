@@ -4,8 +4,8 @@
 //! Essential for CAD (Cylindrical Algebraic Decomposition) and
 //! non-linear real arithmetic.
 
-pub mod field_extension;
-pub mod galois_theory;
+pub(crate) mod field_extension;
+pub(crate) mod galois_theory;
 pub mod isolate;
 pub mod number;
 

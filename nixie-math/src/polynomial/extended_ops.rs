@@ -3,12 +3,51 @@
 use super::helpers::*;
 use super::types::*;
 use crate::prelude::*;
-use crate::simd::polynomial_simd::{poly_add_coeffs, poly_dot_product, poly_mul_scalar};
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
 
 type Polynomial = super::Polynomial;
+
+// Coefficient helpers on dense `i64` slices (ascending order), shared by the
+// `*_fast_i64` methods below.
+
+/// Element-wise coefficient addition of two i64 slices, returning a new `Vec<i64>`.
+///
+/// Pads the shorter slice with zeros.
+fn poly_add_coeffs(a: &[i64], b: &[i64]) -> Vec<i64> {
+    let len = a.len().max(b.len());
+    let mut result = Vec::with_capacity(len);
+    for i in 0..len {
+        let av = *a.get(i).unwrap_or(&0);
+        let bv = *b.get(i).unwrap_or(&0);
+        result.push(av + bv);
+    }
+    result
+}
+
+/// Multiply every coefficient by `scalar`, returning a new `Vec<i64>`.
+fn poly_mul_scalar(coeffs: &[i64], scalar: i64) -> Vec<i64> {
+    coeffs.iter().map(|&c| c * scalar).collect()
+}
+
+/// Dot-product of two equal-length i64 slices.
+///
+/// Returns `Ok(value)` when the result fits in `i64`, or `Err(i128_value)` on
+/// overflow.  Panics if `a.len() != b.len()`.
+fn poly_dot_product(a: &[i64], b: &[i64]) -> Result<i64, i128> {
+    assert_eq!(
+        a.len(),
+        b.len(),
+        "poly_dot_product: slices must have equal length"
+    );
+    let sum: i128 = a
+        .iter()
+        .zip(b.iter())
+        .map(|(&x, &y)| (x as i128) * (y as i128))
+        .sum();
+    i64::try_from(sum).map_err(|_| sum)
+}
 
 impl super::Polynomial {
     /// Compute the derivative with respect to a variable.

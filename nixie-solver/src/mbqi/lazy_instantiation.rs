@@ -788,11 +788,6 @@ impl RelevanceTracker {
         self.relevant_terms.insert(term);
     }
 
-    /// Mark a quantifier as relevant
-    pub fn mark_quantifier_relevant(&mut self, quantifier: TermId) {
-        self.relevant_quantifiers.insert(quantifier);
-    }
-
     /// Check if a term is relevant
     pub fn is_relevant(&self, term: TermId) -> bool {
         self.relevant_terms.contains(&term) || self.relevant_quantifiers.contains(&term)

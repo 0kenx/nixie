@@ -36,7 +36,7 @@
 //!   with warnings denied). The following modules need floating-point or
 //!   OS facilities that `core` does not provide and are therefore
 //!   available only with `std`: [`blas`], [`mpfr`],
-//!   [`simd::matrix_simd`], [`simd::simplex_simd`], and
+//!   and
 //!   [`rational::is_prime`] and [`rational::pollard_rho`] (which need a
 //!   random number generator).
 //!   Everything else -- polynomials, Gröbner bases, simplex, intervals,
@@ -351,9 +351,8 @@ pub mod mpfr;
 pub mod polynomial;
 pub mod rational;
 pub mod realclosure;
-pub mod simd;
 pub mod simplex;
-pub mod simplex_solver;
+pub(crate) mod simplex_solver;
 pub mod transcendental;
 
 pub use simplex_solver::{

@@ -53,8 +53,8 @@ use nixie_core::interner::Spur;
 use nixie_core::sort::SortId;
 use smallvec::SmallVec;
 
-pub mod conflict_driven;
-pub mod constructor_tables;
+pub(crate) mod conflict_driven;
+pub(crate) mod constructor_tables;
 pub mod counterexample;
 pub mod finite_model;
 pub mod heuristics;

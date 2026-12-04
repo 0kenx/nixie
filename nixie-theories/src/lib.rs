@@ -81,7 +81,7 @@ mod prelude;
 // ======== Always-available modules (no_std compatible) ========
 pub mod arithmetic;
 pub mod array;
-pub mod array_eager_expand;
+pub(crate) mod array_eager_expand;
 /// The finite-bag (multiset) theory: an eager count reduction (`bag.rs`),
 /// the model side of which (`bag_model.rs`) the solver drives.
 pub mod bag;
@@ -104,11 +104,11 @@ pub mod pb;
 pub mod propagation;
 #[cfg(feature = "std")]
 pub mod quantifier;
-pub mod quantifier_code_tree;
+pub(crate) mod quantifier_code_tree;
 pub mod set;
-pub mod special_relations;
+pub(crate) mod special_relations;
 pub mod string;
-pub mod string_length_prop;
+pub(crate) mod string_length_prop;
 mod theory;
 pub mod trans;
 pub mod user_propagator;
@@ -121,14 +121,14 @@ pub mod ania_ground;
 #[cfg(feature = "std")]
 pub mod checking;
 pub mod nia_cdcl;
-pub mod nl_dispatch;
+pub(crate) mod nl_dispatch;
 #[cfg(feature = "nlsat")]
 pub mod nl_dpll;
 /// Exact BigRational re-verification of a candidate nonlinear witness against
 /// the untouched assertions (std-only).
 pub mod nl_eval;
-pub mod nl_model_search;
-pub mod nl_preprocess;
+pub(crate) mod nl_model_search;
+pub(crate) mod nl_preprocess;
 /// Exact-value language for nonlinear witnesses (rational or `root-obj`
 /// algebraic). Ungated data: only its *population* is feature-dependent.
 pub mod nl_witness;

@@ -83,7 +83,7 @@ the result feeds a verdict:
 | `transcendental` | rigorous enclosures of `exp`, `log`, `sin`, `cos`, `atan`, `sqrt`, `asin` over an interval | the transcendental theory (§2.3) |
 | `ff` | prime fields in Montgomery form, univariate and multivariate polynomials over them, deterministic root finding, Buchberger with a cofactor tracer, the dimension test | the finite-field theory (§2.4) |
 | `bdd` | reduced ordered BDDs, zero-suppressed BDDs, algebraic decision diagrams | preprocessing, the SAT tactics |
-| `mpfr`, `simd` | arbitrary-precision floating point; kernels that rely on auto-vectorization | interior point, the large LPs |
+| `mpfr` | arbitrary-precision floating point | the large LPs |
 
 ### 2.2 Rules
 

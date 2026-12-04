@@ -40,7 +40,7 @@ pub mod fingerprint;
 pub mod heuristics;
 pub mod index;
 pub mod pattern;
-pub mod quantifier_inst;
+pub(crate) mod quantifier_inst;
 pub mod relevancy;
 pub mod substitution;
 pub mod trigger;

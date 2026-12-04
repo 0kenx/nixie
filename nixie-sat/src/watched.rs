@@ -1890,13 +1890,6 @@ impl WatchLists {
     }
 }
 
-/// SIMD-optimized utilities for watched literal processing
-///
-/// These functions are designed to be auto-vectorized by LLVM for better performance.
-/// When compiled with appropriate flags (e.g., -C target-cpu=native), these operations
-/// can use SIMD instructions (SSE, AVX, etc.) automatically.
-pub mod simd_utils {}
-
 #[cfg(test)]
 mod tests;
 

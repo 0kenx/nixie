@@ -140,7 +140,8 @@ impl ArithBoundsTactic {
         }
     }
 
-    /// Create with default configuration.
+    /// Create with default configuration (the tests' convenience).
+    #[cfg(test)]
     pub fn default_config() -> Self {
         Self::new(ArithBoundsConfig::default())
     }
@@ -159,19 +160,15 @@ impl ArithBoundsTactic {
     }
 
     /// Get bound for variable.
+    #[cfg(test)]
     pub fn get_bound(&self, var: VarId) -> Option<&Bound> {
         self.bounds.get(&var)
     }
 
     /// Get statistics.
+    #[cfg(test)]
     pub fn stats(&self) -> &ArithBoundsStats {
         &self.stats
-    }
-
-    /// Reset tactic state.
-    pub fn reset(&mut self) {
-        self.bounds.clear();
-        self.stats = ArithBoundsStats::default();
     }
 
     // ======== real extraction/analysis (requires `&TermManager`) ========

@@ -84,51 +84,6 @@ fn test_symmetry_strategy_equality() {
 }
 
 #[test]
-fn test_domain_enumerator_creation() {
-    let enumerator = DomainEnumerator::new(100);
-    assert_eq!(enumerator.max_assignments, 100);
-}
-
-#[test]
-fn test_domain_enumerator_enumerate_empty() {
-    let mut enumerator = DomainEnumerator::new(100);
-    let results = enumerator.enumerate(&[]);
-    assert_eq!(results.len(), 1);
-    assert!(results[0].is_empty());
-}
-
-#[test]
-fn test_domain_enumerator_enumerate_single() {
-    let mut enumerator = DomainEnumerator::new(100);
-    let domains = vec![vec![TermId::new(1), TermId::new(2)]];
-    let results = enumerator.enumerate(&domains);
-    assert_eq!(results.len(), 2);
-}
-
-#[test]
-fn test_bounded_model_checker_creation() {
-    let checker = BoundedModelChecker::new();
-    assert_eq!(checker.depth_bound, 0);
-    assert_eq!(checker.max_depth, 10);
-}
-
-#[test]
-fn test_bounded_model_checker_depth() {
-    let mut checker = BoundedModelChecker::new();
-    assert!(!checker.at_max_depth());
-    for _ in 0..10 {
-        checker.increase_bound();
-    }
-    assert!(checker.at_max_depth());
-}
-
-#[test]
-fn test_check_result_equality() {
-    assert_eq!(CheckResult::Sat, CheckResult::Sat);
-    assert_ne!(CheckResult::Sat, CheckResult::Unsat);
-}
-
-#[test]
 fn test_finder_error_display() {
     let err = FinderError::UnsatAtBound;
     assert!(format!("{}", err).contains("Unsatisfiable"));

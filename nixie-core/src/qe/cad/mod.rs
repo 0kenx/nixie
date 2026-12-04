@@ -15,7 +15,7 @@
 //! - Z3's `qe/qe_arith_plugin.cpp`
 
 pub mod base;
-pub mod cad_solver;
+pub(crate) mod cad_solver;
 pub mod lifting;
 pub mod projection;
 pub mod sample;

@@ -55,7 +55,7 @@ pub mod format;
 pub mod heuristic;
 pub mod incremental;
 pub mod interpolant;
-pub mod isabelle;
+pub(crate) mod isabelle;
 pub mod lazy;
 pub mod lean;
 pub mod lfsc;
