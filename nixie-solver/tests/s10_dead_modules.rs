@@ -1,7 +1,8 @@
 //! Integration coverage for the two modules that were physically present in
 //! `nixie-solver/src` but never declared in `lib.rs`, and therefore never
 //! compiled: `debug/` (state visualization, event tracing, conflict
-//! explanation, model minimization) and `invariants` (structural self-checks).
+//! explanation) and `invariants` (structural self-checks); the model
+//! minimizer it also covered was deleted as unreached (issue #129).
 //!
 //! These tests exercise them through the crate's *public* surface, which is
 //! the point: before this file existed there was no build configuration in
@@ -9,8 +10,8 @@
 
 use nixie_core::ast::TermManager;
 use nixie_solver::debug::{
-    ActiveConflict, ConflictExplainer, DebugModelMinimizer, ModelAssignment, SolverStateSnapshot,
-    SolverTracer, StatsSnapshot, TheoryConflictInfo, TraceEvent, TrailDecision, VarAssignment,
+    ActiveConflict, ConflictExplainer, SolverStateSnapshot, SolverTracer, StatsSnapshot,
+    TheoryConflictInfo, TraceEvent, TrailDecision, VarAssignment,
 };
 use nixie_solver::invariants::check_all_invariants;
 use nixie_solver::{Solver, SolverResult};
@@ -170,29 +171,4 @@ fn debug_explainer_builds_an_unsat_story() {
     let text = unsat.format();
     assert!(text.contains("LIA"));
     assert!(text.contains("x cannot be both 1 and 2"));
-}
-
-#[test]
-fn debug_model_minimizer_separates_essential_from_optional() {
-    let mut minimizer = DebugModelMinimizer::new();
-    for id in 0..6u32 {
-        minimizer.add_assignment(ModelAssignment {
-            var_id: id,
-            name: format!("v{id}"),
-            value: "true".to_string(),
-            is_bool: true,
-        });
-    }
-
-    // Only variables 2 and 5 matter.
-    let result = minimizer.minimize_binary(|assignments| {
-        let has = |id: u32| assignments.iter().any(|(v, _)| *v == id);
-        has(2) && has(5)
-    });
-
-    let essential: Vec<u32> = result.essential_vars.iter().map(|v| v.var_id).collect();
-    assert!(essential.contains(&2), "{essential:?}");
-    assert!(essential.contains(&5), "{essential:?}");
-    assert_eq!(result.total_vars(), 6);
-    assert!(result.format().contains("Model Minimization Result"));
 }

@@ -143,8 +143,8 @@ audit-pub:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/unreachable_pub.py --crates
-    python3 scripts/unreachable_pub.py --fail-over 5177 --fail-over-mods 62 > /dev/null
-    echo "unreachable public API: at or below 5177 items and 62 modules (ratchet)"
+    python3 scripts/unreachable_pub.py --fail-over 5129 --fail-over-mods 54 > /dev/null
+    echo "unreachable public API: at or below 5129 items and 54 modules (ratchet)"
 
 # ======== Docs / Verify ========
 

@@ -13,16 +13,11 @@
 //! [`crate::Solver::debug_check_invariants`]) reaches for it.
 
 pub mod explain;
-pub mod model_min;
 pub mod trace;
 pub mod visualize;
 
 pub use explain::{
     ConflictExplainer, ConflictExplanation, PropagationStep, TheoryConflictInfo, UnsatExplanation,
-};
-pub use model_min::{
-    MinStats, ModelAssignment, ModelMinResult, ModelMinimizer as DebugModelMinimizer,
-    SatisfactionChecker,
 };
 pub use trace::{SolverTracer, TraceConfig, TraceEvent, TraceFilter};
 pub use visualize::{
