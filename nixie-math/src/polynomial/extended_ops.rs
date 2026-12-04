@@ -1085,8 +1085,7 @@ impl super::Polynomial {
     /// variable, that term is treated as contributing `0` to the relevant
     /// coefficient rather than being folded into a coefficient polynomial.
     /// Callers that need an exact result for genuinely multivariate
-    /// polynomials should use [`super::gcd_multivariate`] /
-    /// [`super::gcd_multivariate_advanced`] instead.
+    /// polynomials have no exact route here.
     pub(crate) fn exact_div_rem_univariate(
         &self,
         divisor: &Polynomial,

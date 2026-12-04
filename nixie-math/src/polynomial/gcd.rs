@@ -218,9 +218,7 @@ impl PolynomialGcd {
     /// polynomials (terms mixing two or more distinct variables), the
     /// result is not guaranteed to be the true multivariate remainder --
     /// see [`Polynomial::exact_div_rem_univariate`]'s docs for why. Callers
-    /// that need an exact n-variate remainder should use
-    /// [`super::gcd_multivariate`] / [`super::gcd_multivariate_advanced`]
-    /// instead.
+    /// that need an exact n-variate remainder have no exact route here.
     fn polynomial_remainder(&self, a: &Polynomial, b: &Polynomial) -> Polynomial {
         if b.is_zero() {
             return a.clone();

@@ -76,9 +76,9 @@ the result feeds a verdict:
 | Module family | Provides | Consumers |
 |---|---|---|
 | `rational`, `fast_rational`, `delta_rational` | arbitrary-precision rationals; the SMT-LIB `div`/`mod` semantics (`div_euclid`, `mod_euclid`, their checked forms) in one place; infinitesimals for strict inequalities | every arithmetic theory, the term builder, the ground folder, the model validator |
-| `simplex`, `simplex_solver`, `simplex_parametric`, `lp`, `lp_core`, `interior_point`, `matrix`, `blas`, `blas_ops` | linear programming: revised simplex, the parametric variant, LP with cutting planes, dense and sparse linear algebra | the linear arithmetic theories, the integer branch-and-bound |
-| `polynomial`, `rational_function`, `grobner`, `hilbert` | multivariate polynomials with GCD and factorization, Gröbner bases (Buchberger, F4, F5), Hilbert bases of integer cones | nonlinear arithmetic, the finite-field engine's rational counterpart |
-| `algebraic`, `realclosure`, `realclosure_advanced` | algebraic numbers, real closure, root isolation | `nixie-nlsat` |
+| `simplex`, `simplex_solver`, `lp`, `lp_core`, `matrix`, `blas` | linear programming: revised simplex, LP with cutting planes, dense and sparse linear algebra | the linear arithmetic theories, the integer branch-and-bound |
+| `polynomial`, `grobner`, `hilbert` | multivariate polynomials with GCD and factorization, Gröbner bases (Buchberger, F4, F5), Hilbert bases of integer cones | nonlinear arithmetic, the finite-field engine's rational counterpart |
+| `algebraic`, `realclosure` | algebraic numbers, real closure, root isolation | `nixie-nlsat` |
 | `interval` | interval arithmetic and bound propagation | nonlinear arithmetic, the transcendental engine |
 | `transcendental` | rigorous enclosures of `exp`, `log`, `sin`, `cos`, `atan`, `sqrt`, `asin` over an interval | the transcendental theory (§2.3) |
 | `ff` | prime fields in Montgomery form, univariate and multivariate polynomials over them, deterministic root finding, Buchberger with a cofactor tracer, the dimension test | the finite-field theory (§2.4) |
@@ -97,7 +97,7 @@ the result feeds a verdict:
    decide a conflict, a model value or a bound.
 3. **`no_std`.** Without the `std` feature the crate builds as `no_std` +
    `alloc`, with warnings denied. Only the modules that need floating-point
-   or operating-system facilities `core` lacks (`blas`, `blas_ops`, `mpfr`,
+   or operating-system facilities `core` lacks (`blas`, `mpfr`,
    the SIMD matrix and simplex kernels, the primality and factorization
    routines that need a random generator) are unavailable there. The `f64`
    methods the remaining code calls come from the `F64Ext` trait, so a call

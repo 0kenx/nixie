@@ -293,9 +293,8 @@ impl RootIsolator {
     /// [`MAX_ROOT_ISOLATION_DEPTH`] as a defensive bisection-depth ceiling:
     /// see [`IsolationStats::incomplete`] for why this bound should never
     /// actually be hit for a well-formed polynomial, and
-    /// [`crate::polynomial::root_isolation`]'s sibling implementation of the
-    /// same algorithm, or `nixie-nlsat`'s `SturmSequence::isolate_in_interval_bounded`
-    /// (same algorithm again, over a different `Polynomial` type), for the
+    /// `nixie-nlsat`'s `SturmSequence::isolate_in_interval_bounded` (the same
+    /// algorithm, over a different `Polynomial` type), for the
     /// same defensive pattern applied elsewhere in this workspace.
     fn isolate_in_interval(
         &mut self,

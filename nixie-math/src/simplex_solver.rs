@@ -1,7 +1,6 @@
 //! SimplexSolver – LP solver for parametric analysis.
 //!
 //! This module provides a high-level LP interface used by
-//! `simplex_parametric` for sensitivity analysis and parametric
 //! optimization.
 //!
 //! # Algorithm

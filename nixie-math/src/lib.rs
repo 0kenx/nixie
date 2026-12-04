@@ -35,7 +35,7 @@
 //!   builds as `no_std` + `alloc` (`just verify` builds this configuration
 //!   with warnings denied). The following modules need floating-point or
 //!   OS facilities that `core` does not provide and are therefore
-//!   available only with `std`: [`blas`], [`blas_ops`], [`mpfr`],
+//!   available only with `std`: [`blas`], [`mpfr`],
 //!   [`simd::matrix_simd`], [`simd::simplex_simd`], and
 //!   [`rational::is_prime`] and [`rational::pollard_rho`] (which need a
 //!   random number generator).
@@ -337,13 +337,11 @@ pub mod bdd;
 #[cfg(feature = "std")]
 pub mod blas;
 #[cfg(feature = "std")]
-pub mod blas_ops;
 pub mod delta_rational;
 pub mod fast_rational;
 pub mod ff;
 pub mod grobner;
 pub mod hilbert;
-pub mod interior_point;
 pub mod interval;
 pub mod lp;
 pub mod lp_core;
@@ -352,12 +350,9 @@ pub mod matrix;
 pub mod mpfr;
 pub mod polynomial;
 pub mod rational;
-pub mod rational_function;
 pub mod realclosure;
-pub mod realclosure_advanced;
 pub mod simd;
 pub mod simplex;
-pub mod simplex_parametric;
 pub mod simplex_solver;
 pub mod transcendental;
 
