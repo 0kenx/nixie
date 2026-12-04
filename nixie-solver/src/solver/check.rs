@@ -1035,36 +1035,21 @@ impl Solver {
         verdict
     }
 
-    pub(crate) fn check_core_solving(&mut self, manager: &mut TermManager) -> SolverResult {
-        // Per-check: the flag describes THIS check's verdict only.
-        self.arith_enc.nl_dispatch_answered = false;
-        self.ff.ff_dispatch_answered = false;
-        self.arrays.array_axioms_saturated = false;
-        self.arrays.array_witness_mints = 0;
-        self.arrays.array_witness_budget_exhausted = false;
-        self.fp.fp_fold_pending = false;
-        self.fp.fp_fold_verify = false;
-        // Per-goal theory-lemma log (certified mode reads it after the
-        // search; see `solver/certification.rs`).
-        self.derived_reasons.clear_theory_lemmas();
-        // Per-search case-split bookkeeping: each CDCL search starts with a
-        // fresh dedup set and round counter.  The case-split lemmas are added
-        // at the current SAT assertion scope, so they are retracted by `pop`;
-        // resetting here (rather than only on full `reset`) keeps the dedup set
-        // consistent with the live clauses across a `push`/`check`/`pop` and a
-        // later `check`, so a term a popped scope already split is re-split if
-        // the live formula still needs it.  See [`int_case_split`].
-        self.arith_enc.case_split_terms.clear();
-        self.arith_enc.case_split_rounds = 0;
-        // Check for trivial unsat (false assertion)
+    /// The front ends before any search: the trivial cases, the floating-point
+    /// hybrid, the feature routing, the encode-depth guard, the lemma
+    /// instantiation (FP folds, arithmetic axioms, parity lemmas, datatype
+    /// axioms), the constraint scans that refute at the root, and the
+    /// specialised solvers (transcendental, finite field, nonlinear).  `Some`
+    /// is the check's answer; `None` continues to the preprocessing.
+    fn check_front_ends(&mut self, manager: &mut TermManager) -> Option<SolverResult> {
         if self.asserted.has_false_assertion {
             self.build_unsat_core_trivial_false();
-            return SolverResult::Unsat;
+            return Some(SolverResult::Unsat);
         }
 
         if self.asserted.assertions.is_empty() && !self.user_state.active() {
             self.outcome.model = Some(Model::new());
-            return SolverResult::Sat;
+            return Some(SolverResult::Sat);
         }
 
         // Collect static formula features once for this goal (cached on
@@ -1092,7 +1077,7 @@ impl Solver {
             .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
             .has_fp_terms();
         if has_fp && let Some(result) = self.dispatch_fp_hybrid(manager) {
-            return result;
+            return Some(result);
         }
 
         let ufidl_shape = {
@@ -1153,7 +1138,7 @@ impl Solver {
         // answer `Unknown` for unless a collector happened to refute them
         // first, and "answers `Unknown`" beats "aborts the process".
         if self.asserted.encode_depth_exceeded {
-            return SolverResult::Unknown;
+            return Some(SolverResult::Unknown);
         }
 
         // FP constant folding through EUF class pins: guarded *valid* lemmas
@@ -1207,32 +1192,31 @@ impl Solver {
                 features.num_eqs > 0,
             )
         };
-        let (goal_has_string, goal_has_fp, goal_has_dt, goal_has_array, goal_has_eqs) =
-            early_scan_features;
+        let (goal_has_string, goal_has_fp, goal_has_dt, goal_has_array, _) = early_scan_features;
 
         // Check string constraints for early conflict detection
         if goal_has_string && self.goal().check_string_constraints(manager) {
-            return SolverResult::Unsat;
+            return Some(SolverResult::Unsat);
         }
 
         // Check floating-point constraints for early conflict detection
         if goal_has_fp && self.fp_goal().check_fp_constraints(manager) {
-            return SolverResult::Unsat;
+            return Some(SolverResult::Unsat);
         }
 
         // Check datatype constraints for early conflict detection
         if goal_has_dt && self.goal().check_dt_constraints(manager) {
-            return SolverResult::Unsat;
+            return Some(SolverResult::Unsat);
         }
 
         // Check array constraints for early conflict detection
         if goal_has_array && self.goal().check_array_constraints(manager) {
-            return SolverResult::Unsat;
+            return Some(SolverResult::Unsat);
         }
 
         // Check bitvector constraints for early conflict detection
         if self.goal().check_bv_constraints(manager) {
-            return SolverResult::Unsat;
+            return Some(SolverResult::Unsat);
         }
 
         // For NIA/NRA logics: dispatch all assertions to the full polynomial
@@ -1253,7 +1237,7 @@ impl Solver {
         // translator treats a transcendental subterm as an opaque variable
         // and must not see these goals at all.
         if let Some(trans_result) = self.dispatch_trans_solver(manager) {
-            return trans_result;
+            return Some(trans_result);
         }
 
         #[cfg(feature = "nlsat")]
@@ -1264,9 +1248,9 @@ impl Solver {
                     // Ownership belongs to this check only. The persistent
                     // presence flag must survive later mixed-theory assertions.
                     self.ff.ff_dispatch_answered = true;
-                    return SolverResult::Sat;
+                    return Some(SolverResult::Sat);
                 }
-                SolverResult::Unsat => return SolverResult::Unsat,
+                SolverResult::Unsat => return Some(SolverResult::Unsat),
                 SolverResult::Unknown => {}
             }
         }
@@ -1275,16 +1259,27 @@ impl Solver {
             match nl_result {
                 SolverResult::Sat => {
                     self.arith_enc.nl_dispatch_answered = true;
-                    return SolverResult::Sat;
+                    return Some(SolverResult::Sat);
                 }
                 SolverResult::Unsat => {
                     self.arith_enc.nl_dispatch_answered = true;
-                    return SolverResult::Unsat;
+                    return Some(SolverResult::Unsat);
                 }
                 SolverResult::Unknown => {}
             }
         }
+        None
+    }
 
+    /// Theory routing and the axioms before the search: the NIA relaxation,
+    /// the string / FP / arithmetic atom routing, the pure bit-vector solve,
+    /// the unified bit-vector dispatch and the deferred eliminations, the
+    /// equality-transitivity preprocessing, the rebase, the constant
+    /// equalities, the eager case splits, the table-index comparisons, the
+    /// numeric equality splits, the pending order specs, the care graph, the
+    /// eager integer splits and the variable legend.  `Some` is the check's
+    /// answer; `None` continues to the routing.
+    fn preprocess_and_axiomatize(&mut self, manager: &mut TermManager) -> Option<SolverResult> {
         // The NIA-over-LP relaxation engine is `std`-gated, not `nlsat`-gated,
         // so it runs in BOTH builds – with the feature OFF
         // it is the only nonlinear decider left. It declines Real-sorted
@@ -1309,8 +1304,8 @@ impl Solver {
                         .all(|&a| nla_relax::term_is_integer_sorted_pub(a, manager)));
             if is_nia && let Some(nl_result) = self.dispatch_nla_relaxation(manager) {
                 match nl_result {
-                    SolverResult::Sat => return SolverResult::Sat,
-                    SolverResult::Unsat => return SolverResult::Unsat,
+                    SolverResult::Sat => return Some(SolverResult::Sat),
+                    SolverResult::Unsat => return Some(SolverResult::Unsat),
                     SolverResult::Unknown => {}
                 }
             }
@@ -1324,7 +1319,7 @@ impl Solver {
         // detector compiled in; this fork's cluster is one module.)
         #[cfg(feature = "nlsat")]
         if self.check_nonlinear_constraints(manager) {
-            return SolverResult::Unsat;
+            return Some(SolverResult::Unsat);
         }
 
         // Positive FP path (completeness without sacrificing soundness): before
@@ -1337,7 +1332,7 @@ impl Solver {
             && self.goal().try_fp_model_sat(manager)
             && !self.downgrade_if_injective_model_dishonest(manager)
         {
-            return SolverResult::Sat;
+            return Some(SolverResult::Sat);
         }
 
         // Honesty gate (soundness): there is no complete String / FP theory
@@ -1355,10 +1350,10 @@ impl Solver {
             if self.ground_string_model_sat(manager)
                 && !self.downgrade_if_injective_model_dishonest(manager)
             {
-                return SolverResult::Sat;
+                return Some(SolverResult::Sat);
             }
             {
-                return SolverResult::Unknown;
+                return Some(SolverResult::Unknown);
             }
         }
         if self.fp_goal().fp_atoms_need_theory(manager) {
@@ -1380,7 +1375,7 @@ impl Solver {
             {
                 self.fp.fp_fold_verify = true;
             } else {
-                return SolverResult::Unknown;
+                return Some(SolverResult::Unknown);
             }
         }
 
@@ -1393,7 +1388,7 @@ impl Solver {
         // the problem and such an atom survives, answer `Unknown`.
         if self.arith_atoms_need_theory(manager) {
             {
-                return SolverResult::Unknown;
+                return Some(SolverResult::Unknown);
             }
         }
 
@@ -1406,7 +1401,7 @@ impl Solver {
         // `None` = outside the fragment or cannot decide honestly: fall
         // through to the general CDCL(T) loop.
         if let Some(result) = self.dispatch_pure_bv_solve(manager) {
-            return result;
+            return Some(result);
         }
 
         // Stage-4 routing (`bv_dispatch_unified`): the goal above was
@@ -1524,11 +1519,11 @@ impl Solver {
             // refuses a pathologically deep sub-formula would otherwise
             // leave unconstrained atoms behind a `Sat` verdict.
             if defer_active && self.asserted.encode_depth_exceeded {
-                return SolverResult::Unknown;
+                return Some(SolverResult::Unknown);
             }
             if self.asserted.has_false_assertion {
                 self.build_unsat_core_trivial_false();
-                return SolverResult::Unsat;
+                return Some(SolverResult::Unsat);
             }
         } else if defer_active {
             // The stage-4 gate refused (fragment broke, no-parity set, or the
@@ -1547,7 +1542,7 @@ impl Solver {
         // any formula with functions, arithmetic, bit-vectors, arrays, strings,
         // or quantifiers.
         if !self.user_state.active() && self.equality_transitivity_preprocess(manager) {
-            return self.solve_equality_via_sat(manager);
+            return Some(self.solve_equality_via_sat(manager));
         }
 
         // Seam 1 of 2: rebuild all three incremental theory solvers from the
@@ -1593,6 +1588,14 @@ impl Solver {
         // goal with no equality anywhere (the graph corpus: pure clauses)
         // cannot produce a single bump – skip the full per-assertion
         // subterm walk. Inert: `num_eqs` counts equalities of every sort.
+        // The goal's equality count, off the feature scan the front ends
+        // memoised (`last_features`).
+        let goal_has_eqs = self
+            .asserted
+            .last_features
+            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
+            .num_eqs
+            > 0;
         if goal_has_eqs {
             self.bump_finite_domain_enumerations(manager);
         }
@@ -1600,10 +1603,6 @@ impl Solver {
         // Ensure arith trichotomy for ALL numeric equalities/disequalities,
         // including those inside `let` bindings (array select results).
         self.ensure_numeric_equality_splits(manager);
-
-        // One deadline for every refinement round in this public check.
-        #[cfg(feature = "std")]
-        let deadline = self.budget.check_deadline;
 
         // Order-encoding fallback (Option A stage 2, `bv_unified`): any
         // `distinct` spec still pending gets its pairwise encoding here, at
@@ -1632,6 +1631,13 @@ impl Solver {
         // `dump_var_legend_if_tracing`.
         self.dump_var_legend_if_tracing(manager);
 
+        None
+    }
+
+    /// The difference-logic routing of this check: `(pure_dl, sparse_dl)` – the
+    /// dense integer core as the only arithmetic engine, and the sparse
+    /// difference engine as a conflict-lemma layer.
+    fn difference_logic_routing(&mut self, manager: &mut TermManager) -> (bool, bool) {
         // Pure integer difference-logic routing, gated the way Z3 gates it
         // (`setup_QF_IDL`: the declared logic plus the structural
         // `is_in_diff_logic(st)` check): a QF_IDL input whose arith atoms are
@@ -1711,6 +1717,17 @@ impl Solver {
         // DL engines can consume.  (Idempotent across `check`s: the clause
         // set is a tautology per equality, and `pure_dl` excludes the
         // quantified goals whose MBQI rounds the clause budget pins.)
+        (pure_dl, sparse_dl)
+    }
+
+    /// The fast paths that need no theory manager: the pure difference-logic
+    /// route's numeric equality splits, and the pure-Boolean goal solved by
+    /// the SAT core alone.  `Some` is the check's answer.
+    fn solve_fast_paths(
+        &mut self,
+        manager: &mut TermManager,
+        pure_dl: bool,
+    ) -> Option<SolverResult> {
         if pure_dl {
             self.ensure_numeric_equality_splits(manager);
         }
@@ -1749,7 +1766,7 @@ impl Solver {
                         self.outcome.model = None;
                         self.outcome.unsat_core = None;
                         {
-                            return SolverResult::Unknown;
+                            return Some(SolverResult::Unknown);
                         }
                     }
                     // Blocks whose refutations were all GENUINE exclude
@@ -1763,21 +1780,59 @@ impl Solver {
                     // refutations (the LRA gap survey's second residual
                     // class).
                     self.build_unsat_core();
-                    return SolverResult::Unsat;
+                    return Some(SolverResult::Unsat);
                 }
                 SatResult::Unknown => {
                     self.statistics.propagations +=
                         self.sat.stats().propagations.saturating_sub(props_before);
-                    return SolverResult::Unknown;
+                    return Some(SolverResult::Unknown);
                 }
                 SatResult::Sat => {
                     self.statistics.propagations +=
                         self.sat.stats().propagations.saturating_sub(props_before);
                     self.build_model(manager);
-                    return SolverResult::Sat;
+                    return Some(SolverResult::Sat);
                 }
             }
         }
+        None
+    }
+
+    pub(crate) fn check_core_solving(&mut self, manager: &mut TermManager) -> SolverResult {
+        // Per-check: the flag describes THIS check's verdict only.
+        self.arith_enc.nl_dispatch_answered = false;
+        self.ff.ff_dispatch_answered = false;
+        self.arrays.array_axioms_saturated = false;
+        self.arrays.array_witness_mints = 0;
+        self.arrays.array_witness_budget_exhausted = false;
+        self.fp.fp_fold_pending = false;
+        self.fp.fp_fold_verify = false;
+        // Per-goal theory-lemma log (certified mode reads it after the
+        // search; see `solver/certification.rs`).
+        self.derived_reasons.clear_theory_lemmas();
+        // Per-search case-split bookkeeping: each CDCL search starts with a
+        // fresh dedup set and round counter.  The case-split lemmas are added
+        // at the current SAT assertion scope, so they are retracted by `pop`;
+        // resetting here (rather than only on full `reset`) keeps the dedup set
+        // consistent with the live clauses across a `push`/`check`/`pop` and a
+        // later `check`, so a term a popped scope already split is re-split if
+        // the live formula still needs it.  See [`int_case_split`].
+        self.arith_enc.case_split_terms.clear();
+        self.arith_enc.case_split_rounds = 0;
+        // Check for trivial unsat (false assertion)
+        if let Some(result) = self.check_front_ends(manager) {
+            return result;
+        }
+        if let Some(result) = self.preprocess_and_axiomatize(manager) {
+            return result;
+        }
+        let (pure_dl, sparse_dl) = self.difference_logic_routing(manager);
+        if let Some(result) = self.solve_fast_paths(manager, pure_dl) {
+            return result;
+        }
+        // One deadline for every refinement round in this public check.
+        #[cfg(feature = "std")]
+        let deadline = self.budget.check_deadline;
 
         // Interface repair (see `intern_compound_uf_args_into_arith`): run
         // before the constructor takes the theory borrows.  The candidate
