@@ -14,7 +14,10 @@ mod domain_explanation;
 pub mod domain_proof;
 mod feasibility;
 pub mod proof;
-pub use feasibility::{reset_timetable_sweeps, timetable_sweeps};
+pub use feasibility::{
+    domain_clones, reset_domain_clones, reset_table_row_visits, reset_timetable_sweeps,
+    table_row_visits, timetable_sweeps,
+};
 mod table_explanation;
 pub mod table_proof;
 use table_proof::{TableData, TableStatement};
@@ -596,8 +599,12 @@ impl CpModel {
                         Constraint::Cumulative { .. } => {
                             feasibility.feasible_at(constraint, &presences, CpVar(i), &d.values[j])
                         }
+                        // The table's supports of this snapshot answer the
+                        // candidate: no domain clone, no row rescan.
+                        Constraint::Table(_) => {
+                            feasibility.feasible_at(constraint, &presences, CpVar(i), &d.values[j])
+                        }
                         Constraint::AllDifferent(_)
-                        | Constraint::Table(_)
                         | Constraint::Regular(..)
                         | Constraint::Circuit(_) => {
                             // Preserve one copy per value (not per global) for
@@ -730,6 +737,8 @@ impl UserPropagator for CpModel {
 
 #[cfg(test)]
 mod redundant_tests;
+#[cfg(test)]
+mod table_support_tests;
 #[cfg(test)]
 mod tests;
 

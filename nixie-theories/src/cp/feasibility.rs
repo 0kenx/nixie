@@ -1,5 +1,6 @@
 use super::*;
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 
 type Bounds<'a> = Option<(&'a BigInt, &'a BigInt)>;
 
@@ -10,6 +11,32 @@ type Bounds<'a> = Option<(&'a BigInt, &'a BigInt)>;
 pub(super) struct Feasibility<'a> {
     domains: &'a [Vec<BigInt>],
     bounds: OnceCell<Vec<OnceCell<Bounds<'a>>>>,
+    // The table supports of the snapshot, per table statement (keyed by its
+    // data's address, stable for the callback), built at the first candidate
+    // the statement is asked about and read by every later one.  Interior-
+    // mutable because the per-candidate checks take `&self`.
+    table_supports: RefCell<FxHashMap<*const TableData, Rc<TableSupport>>>,
+}
+
+/// Which start values of each column of one table statement some row
+/// compatible with the snapshot's domains takes: `supported[i][j]` says
+/// whether column `i` can be the `j`-th value of its variable's domain.
+///
+/// The per-candidate check used to clone every domain, pin the candidate's
+/// variable to one value and rescan the rows for a compatible tuple – for
+/// `2n` candidates over a diagonal table of `n` rows, `2(1 + … + n)` row
+/// visits where one pass over the rows answers every candidate.  A row is
+/// compatible with the snapshot when every column's value is in its
+/// variable's domain and the columns of a repeated variable agree; each
+/// compatible row supports, at every column, the value it has there (its
+/// repeated columns agree, so a candidate pinning that variable to that
+/// value keeps the row compatible).  Row order is not kept: the support is
+/// a set of bits, and the explanations and the certificate read the
+/// statement's own rows.
+struct TableSupport {
+    supported: Vec<Vec<bool>>,
+    /// Per column, the index of a value in the column variable's domain.
+    index_of: Vec<FxHashMap<BigInt, usize>>,
 }
 
 impl<'a> Feasibility<'a> {
@@ -17,7 +44,66 @@ impl<'a> Feasibility<'a> {
         Self {
             domains,
             bounds: OnceCell::new(),
+            table_supports: RefCell::new(FxHashMap::default()),
         }
+    }
+
+    /// The table supports of `statement` for this snapshot, built on first use
+    /// in one pass over its rows.
+    fn table_support(&self, statement: &TableStatement) -> Option<Rc<TableSupport>> {
+        let key = Arc::as_ptr(&statement.0);
+        if let Some(support) = self.table_supports.borrow().get(&key) {
+            return Some(support.clone());
+        }
+        let vars = statement.variables();
+        let index_of: Vec<FxHashMap<BigInt, usize>> = vars
+            .iter()
+            .map(|&v| {
+                let domain = self.domains.get(v.0)?;
+                Some(
+                    domain
+                        .iter()
+                        .enumerate()
+                        .map(|(j, value)| (value.clone(), j))
+                        .collect(),
+                )
+            })
+            .collect::<Option<_>>()?;
+        let mut supported: Vec<Vec<bool>> = vars
+            .iter()
+            .map(|&v| vec![false; self.domains[v.0].len()])
+            .collect();
+        for tuple in statement.rows() {
+            TABLE_ROW_VISITS.with(|counter| counter.set(counter.get() + 1));
+            let mut compatible = true;
+            for (i, &v) in vars.iter().enumerate() {
+                if !index_of[i].contains_key(&tuple[i])
+                    || vars[..i]
+                        .iter()
+                        .enumerate()
+                        .any(|(j, &w)| v == w && tuple[i] != tuple[j])
+                {
+                    compatible = false;
+                    break;
+                }
+            }
+            if !compatible {
+                continue;
+            }
+            for (i, value) in tuple.iter().enumerate() {
+                if let Some(&j) = index_of[i].get(value) {
+                    supported[i][j] = true;
+                }
+            }
+        }
+        let support = Rc::new(TableSupport {
+            supported,
+            index_of,
+        });
+        self.table_supports
+            .borrow_mut()
+            .insert(key, support.clone());
+        Some(support)
     }
 
     fn bounds(&self, var: CpVar) -> Option<Bounds<'a>> {
@@ -45,10 +131,17 @@ impl<'a> Feasibility<'a> {
             Constraint::Cumulative {
                 tasks, capacity, ..
             } => cumulative_feasible(tasks, capacity, self, presences, Some((var, value))),
-            Constraint::AllDifferent(_)
-            | Constraint::Table(_)
-            | Constraint::Regular(..)
-            | Constraint::Circuit(_) => {
+            Constraint::Table(statement) => {
+                // The support of the snapshot answers the candidate: no
+                // domain clone, no row rescan.
+                let support = self.table_support(statement)?;
+                let vars = statement.variables();
+                let column = vars.iter().position(|&v| v == var)?;
+                let j = *support.index_of[column].get(value)?;
+                Some(support.supported[column][j])
+            }
+            Constraint::AllDifferent(_) | Constraint::Regular(..) | Constraint::Circuit(_) => {
+                DOMAIN_CLONES.with(|counter| counter.set(counter.get() + 1));
                 let mut candidate = self.domains.to_vec();
                 *candidate.get_mut(var.0)? = vec![value.clone()];
                 Feasibility::new(&candidate).feasible(constraint, presences)
@@ -104,6 +197,7 @@ impl<'a> Feasibility<'a> {
         Some(match constraint {
             Constraint::AllDifferent(vars) => matching(vars, domains)?,
             Constraint::Table(statement) => statement.rows().iter().any(|tuple| {
+                TABLE_ROW_VISITS.with(|counter| counter.set(counter.get() + 1));
                 let vars = statement.variables();
                 vars.iter().enumerate().all(|(i, v)| {
                     domains[v.0].contains(&tuple[i])
@@ -173,6 +267,35 @@ thread_local! {
     // stateless: a diagnostic counter of timetable sweeps, read by the tests
     // that pin a redundant resource to zero invocations.
     static TIMETABLE_SWEEPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    // stateless: diagnostic counters of the table rows a callback's
+    // feasibility checks visited and of the whole-domain clones the
+    // per-candidate checks made.
+    static TABLE_ROW_VISITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static DOMAIN_CLONES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// The table rows the feasibility checks have visited on this thread since
+/// the counter was last reset (the whole-constraint scans and the support
+/// passes).  Diagnostic only.
+pub fn table_row_visits() -> usize {
+    TABLE_ROW_VISITS.with(core::cell::Cell::get)
+}
+
+/// Reset [`table_row_visits`] to zero.
+pub fn reset_table_row_visits() {
+    TABLE_ROW_VISITS.with(|counter| counter.set(0));
+}
+
+/// The whole-domain clones the per-candidate feasibility checks (every
+/// constraint but the table and the cumulative) have made on this thread
+/// since the counter was last reset.  Diagnostic only.
+pub fn domain_clones() -> usize {
+    DOMAIN_CLONES.with(core::cell::Cell::get)
+}
+
+/// Reset [`domain_clones`] to zero.
+pub fn reset_domain_clones() {
+    DOMAIN_CLONES.with(|counter| counter.set(0));
 }
 
 /// The timetable sweeps [`cumulative_feasible`] has run on this thread since
