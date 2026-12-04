@@ -1,7 +1,8 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after `58c94997` (the session started
-at `138078f5`, one studies commit after `a158414f`). Issue #135 is the
+**Handoff** – 2026-12-03, on `main` after `c524ae6d` (the first session started
+at `138078f5`, one studies commit after `a158414f`; a second session the
+same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
 four waves, every one a deduplication whose bar is `just verify` and
 `just test` green with zero verdict change. This page says what landed in
@@ -22,6 +23,13 @@ what the next session should read first.
 | `e157049c` | #132 part 3 | the library crates' clones: one `write_varint` for DRAT and LRAT, one odometer `advance`, one `mbqi::is_ground_constant`, one `maxsat::solver_without` behind both `block_hitting_set`s, `encode` on `sorts::variant_ctor_payload` (−53) |
 | `df48ce22` | #132 part 4 | the tooling crates' clones: `strip_wrapped` / `split_top_level` in `nixie_proof`'s root, `strip_comments` in the `nixie` binary's root, `parse_sort` in `nixie_smtcomp`'s root (−75) |
 | `58c94997` | #130 part 1 | one `LruCache` (`nixie_core::lru_cache`, public; the theories copy was the superset) for the simplifier's memo and the EUF explanation cache (−257); `nl_preprocess` and `nl_eval`'s bignum path fold `div` / `mod` through `nixie_math::rational` |
+| `693e32da` | fix (#136) | a substitution reaches the children of `ff.add` / `ff.mul` / `ff.neg` / `ff.bitsum` – `rebuild_children_with` had handed `intern_ff_substituted` the node with its original children (found in #127 part 1; pinned by a test that fails without it) |
+| `5bdeeaae` | fix (#137) | the linux-x86_64 parity snapshot is committed and `.gitignore` stops ignoring the snapshots the methodology says are tracked – a fresh checkout failed three `nixie-z3-parity` tests |
+| `6569f0a0` | docs | `enable_failed_literal_probing` is `false` by default; its doc said `true` |
+| `1d9442a9` | #127 part 2 | one walk, `equality/walk.rs::terms_equal<M: BinderMode>`, behind `structurally_equal` and `alpha_equivalent` (two 128-arm copies; −395); a mode supplies the `Var` and binder correspondence – `Strict` with `()` for state, `Alpha` with the `AlphaEnv` |
+| `e4da1396` | #127 part 3 | `TermKind::try_visit_children_mut` / `for_each_child`, the exhaustive mirror of `get_children`, and `import::remap` through them (603 lines of per-field arms → the generic walk plus the names, sorts and fields a kind carries; −511) |
+| `26e143c1` | #132 part 5 | the SMT-LIB printer's 111 plain operator arms through `write_unary` / `write_binary` / `write_ternary` / `write_nary` (−363) |
+| `c524ae6d` | #132 part 6 | the wasm term builders' 27 `mk_*` methods through five helpers, every error message kept (−217) |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -30,8 +38,8 @@ Every commit carries its own measurements; the protocol is below.
 | child | state |
 |---|---|
 | #128 | **step 1 met**: `TheoryManager::new` is called from one place (a macro – why, below); the resets go through one method. **Open**: step 2 (the 35 positional parameters grouped into borrow/config structs) and step 3 (`check_core_solving` split into phase helpers under ~400 lines each; it is still ~2 050 lines) |
-| #127 | **part 1 met**: `apply.rs::rebuild` has no `TermKind` table. **Open**: part 2 – `alpha.rs` / `structural.rs` behind one `terms_equal` (the 334 exact-duplicate lines are confirmed, not started), `TermKind::for_each_child` / `try_visit_children_mut` and the migration of `import.rs::remap` and the manual child-pushing walkers |
-| #132 | **the 13 exact function clones: met** (all thirteen, four commits). **Open**: `printer/basic.rs`'s `write_term_at_depth` (1 161 lines, ~90 operators), `wasm/js_api/term_builders.rs`, `processor.rs::process_single_file`, and the symmetric operator / rewriter pairs. **Moved to #129's bucket**: the `cnf.rs` / `dnf.rs` duals (911 lines) have no caller anywhere in the workspace (`to_cnf` / `to_dnf` / `is_cnf` / `is_dnf` / `extract_cnf_clauses` are named by no file outside the two), so they are an uncalled module pair to decide on under ADR 0023, not a dedup – unless the published surface is meant to keep them |
+| #127 | **parts 1–3 met**: `apply.rs::rebuild` has no `TermKind` table; `structurally_equal` and `alpha_equivalent` share one walk; `TermKind::try_visit_children_mut` / `for_each_child` exist and `import::remap` uses them. **Open**: the other child-pushing walkers the issue lists – none is a pure child walk (the bit-blaster's collector skips the string and FP kinds on purpose; the fingerprinter hashes payloads in a variant-specific order), so each is its own verified step – and the iterative stack-machine boilerplate (39 `enum Frame`…) |
+| #132 | **the 13 exact function clones: met** (all thirteen, four commits); **the printer and the wasm term builders: met** (`26e143c1`, `c524ae6d`). **Open**: `processor.rs::process_single_file` (~97 lines between its execution and formatting branches) and the symmetric operator / rewriter pairs (secondary). **Moved to #129's bucket**: the `cnf.rs` / `dnf.rs` duals (911 lines) have no caller anywhere in the workspace (`to_cnf` / `to_dnf` / `is_cnf` / `is_dnf` / `extract_cnf_clauses` are named by no file outside the two), so they are an uncalled module pair to decide on under ADR 0023, not a dedup – unless the published surface is meant to keep them |
 | #130 | **LruCache met** (one implementation, both callers). **Partly met, by design**: the Euclidean `div` / `mod` – the two `nixie-theories` sites read `nixie_math::rational`; `mbqi::counterexample::euclidean_div_rem` stays because `nixie-solver` has no edge to `nixie-math` on the architecture page and `nl_eval`'s i64 fast path stays (a measured 14 % of a QF_NIA profile). **Open**: the six `prelude.rs` shims (the deepest: `nixie-core`'s `no_std` module duplicates `nixie-base`'s, `nixie-theories` reaches `nixie_base` only through `nixie-core` by the architecture page). **Not done, verdict below**: the three `UnionFind`s |
 | #129, #131, #133, #134 | not started |
 
@@ -62,7 +70,7 @@ Every commit carries its own measurements; the protocol is below.
    `nixie-base` edge besides. A generic with three parameterised union
    rules saves ~100 lines for a measured risk on a hot path.
 
-## Seen on the way, not touched (a dedup's scope is not a fix's)
+## Seen on the way
 
 * `TermManager::rebuild_children_with`'s `FfAdd` / `FfMul` / `FfNeg` /
   `FfBitsum` arm calls `intern_ff_substituted(kind, sort)` with `kind`
@@ -74,9 +82,9 @@ Every commit carries its own measurements; the protocol is below.
   about for other operators. The old `apply::rebuild` had the identical
   arm, so the delegation preserved it exactly; whether any caller
   substitutes under an FF operator today was not checked (no test in
-  `query/tests.rs` does). Worth an issue.
-* `SolverConfig`'s doc for `enable_failed_literal_probing` says "Default
-  true"; `Default` sets it `false`.
+  `query/tests.rs` does). Filed as #136, fixed in `693e32da`, closed.
+* `SolverConfig`'s doc for `enable_failed_literal_probing` said "Default
+  true"; `Default` sets it `false`. Fixed in `6569f0a0`.
 * The "pre-search factoring on" comment was pasted above
   `enable_factoring: false` in nine presets, contradicting the value; it is
   kept once, on CaDiCaL's `true` (`db595feb`).
@@ -108,10 +116,10 @@ standing gate's counters were the measure:
   the pristine tree as a control: identical timeouts).
 
 `just test` at `58c94997`: 11 734 of 11 752 pass; the four timeouts are
-the four load timeouts named above; the three failures are
-`nixie-z3-parity::cross_env_verdict_agreement::tracked_parity_record*`,
-a pre-existing inconsistency of the tree that any fresh checkout shows
-(below), none in a path these commits touch.
+the four load timeouts named above; the three failures were the parity
+record (#137, fixed after). Each later step ran its crates' suites and
+`just verify`; the full `just test` was not re-run after `5bdeeaae` – the
+next session should, on a quiet machine, and clear the four timeouts.
 
 * `bench/z3_parity/tests/cross_env_verdict_agreement.rs` requires a
   *committed* `bench/z3_parity/results.<os>-<arch>.json` ("its
@@ -146,8 +154,9 @@ a pre-existing inconsistency of the tree that any fresh checkout shows
 
 The worktree `/media/data/proj/nixie-135` (branch `refactor/135-audit`,
 identical to `main`) with its `target/` (debug + release, ~20 G) and the
-seven step baselines under its `precompile/<sha>/nixie` (`138078f5`,
-`28da7264`, `db595feb`, `566bc2a3`, `e157049c`, `df48ce22`, `58c94997`).
+step baselines under its `precompile/<sha>/nixie` (`138078f5` through
+`e4da1396`; the later steps changed no native binary path or rebuilt on
+the previous baseline).
 Remove it with `git worktree remove /media/data/proj/nixie-135` when the
 audit is done or the disk is wanted; the baselines are reproducible from
 the commits. The primary worktree was kept on `main`, clean, after every
