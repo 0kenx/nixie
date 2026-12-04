@@ -14,6 +14,7 @@ mod domain_explanation;
 pub mod domain_proof;
 mod feasibility;
 pub mod proof;
+pub use feasibility::{reset_timetable_sweeps, timetable_sweeps};
 mod table_explanation;
 pub mod table_proof;
 use table_proof::{TableData, TableStatement};
@@ -104,7 +105,20 @@ enum Constraint {
     Table(TableStatement),
     Regular(Vec<CpVar>, usize, Vec<usize>, Vec<Transition>),
     Circuit(Vec<CpVar>),
-    Cumulative(Vec<ScheduledTask>, BigInt),
+    /// A cumulative resource over `tasks` with the given `capacity`.
+    ///
+    /// `redundant` is set at construction when the resource cannot exclude
+    /// any assignment: the demands of its positive-duration tasks sum to at
+    /// most the capacity, every optional task counted, since all of them
+    /// present at once is the worst case.  The propagation then skips its
+    /// timetable (the sweep could only ever answer "feasible"), while the
+    /// statement keeps the constraint for the model and the certificate
+    /// checks, which read the tasks and the capacity as before.
+    Cumulative {
+        tasks: Vec<ScheduledTask>,
+        capacity: BigInt,
+        redundant: bool,
+    },
 }
 impl Constraint {
     fn contains_variable(&self, var: CpVar) -> bool {
@@ -113,7 +127,7 @@ impl Constraint {
                 vars.contains(&var)
             }
             Self::Table(statement) => statement.variables().contains(&var),
-            Self::Cumulative(tasks, _) => tasks.iter().any(|task| task.task.start == var),
+            Self::Cumulative { tasks, .. } => tasks.iter().any(|task| task.task.start == var),
         }
     }
 
@@ -121,9 +135,35 @@ impl Constraint {
         match self {
             Self::AllDifferent(v) | Self::Regular(v, ..) | Self::Circuit(v) => v.clone(),
             Self::Table(statement) => statement.variables().to_vec(),
-            Self::Cumulative(tasks, _) => tasks.iter().map(|t| t.task.start).collect(),
+            Self::Cumulative { tasks, .. } => tasks.iter().map(|t| t.task.start).collect(),
         }
     }
+
+    /// Whether the propagation skips this constraint: a cumulative resource
+    /// whose declared peak load fits its capacity.
+    fn redundant(&self) -> bool {
+        matches!(
+            self,
+            Self::Cumulative {
+                redundant: true,
+                ..
+            }
+        )
+    }
+}
+
+/// Whether a cumulative resource over `tasks` with `capacity` (both already
+/// validated: durations and demands nonnegative) can exclude an assignment.
+/// It cannot when the capacity is at least the sum of the demands of the
+/// positive-duration tasks, optional tasks included – all of them present
+/// is the worst case, so the bound holds under every presence assignment.
+fn cumulative_is_redundant(tasks: &[ScheduledTask], capacity: &BigInt) -> bool {
+    let peak: BigInt = tasks
+        .iter()
+        .filter(|scheduled| !scheduled.task.duration.is_zero())
+        .map(|scheduled| scheduled.task.demand.clone())
+        .sum();
+    *capacity >= peak
 }
 
 /// A collection of finite domains and explained global constraints.
@@ -275,7 +315,7 @@ impl CpModel {
                 Constraint::AllDifferent(_)
                 | Constraint::Regular(..)
                 | Constraint::Circuit(_)
-                | Constraint::Cumulative(..) => None,
+                | Constraint::Cumulative { .. } => None,
             })
             .collect()
     }
@@ -316,16 +356,19 @@ impl CpModel {
         {
             return Err(CpError("negative duration or demand"));
         }
-        self.constraints.push(Constraint::Cumulative(
-            tasks
-                .into_iter()
-                .map(|task| ScheduledTask {
-                    task,
-                    presence: None,
-                })
-                .collect(),
+        let tasks: Vec<ScheduledTask> = tasks
+            .into_iter()
+            .map(|task| ScheduledTask {
+                task,
+                presence: None,
+            })
+            .collect();
+        let redundant = cumulative_is_redundant(&tasks, &capacity);
+        self.constraints.push(Constraint::Cumulative {
+            tasks,
             capacity,
-        ));
+            redundant,
+        });
         Ok(())
     }
 
@@ -377,8 +420,12 @@ impl CpModel {
                 presence: Some((index, positive)),
             });
         }
-        self.constraints
-            .push(Constraint::Cumulative(scheduled, capacity));
+        let redundant = cumulative_is_redundant(&scheduled, &capacity);
+        self.constraints.push(Constraint::Cumulative {
+            tasks: scheduled,
+            capacity,
+            redundant,
+        });
         Ok(())
     }
 
@@ -510,6 +557,9 @@ impl CpModel {
         }
         let feasibility = feasibility::Feasibility::new(&domains);
         for constraint in &self.constraints {
+            if constraint.redundant() {
+                continue;
+            }
             match feasibility.feasible(constraint, &presences) {
                 Some(true) => {}
                 Some(false) => {
@@ -542,7 +592,8 @@ impl CpModel {
                     .filter(|c| c.contains_variable(CpVar(i)))
                 {
                     let feasible = match constraint {
-                        Constraint::Cumulative(..) => {
+                        Constraint::Cumulative { .. } if constraint.redundant() => Some(true),
+                        Constraint::Cumulative { .. } => {
                             feasibility.feasible_at(constraint, &presences, CpVar(i), &d.values[j])
                         }
                         Constraint::AllDifferent(_)
@@ -661,7 +712,7 @@ impl CpModel {
                 Constraint::AllDifferent(_)
                 | Constraint::Regular(..)
                 | Constraint::Circuit(_)
-                | Constraint::Cumulative(..),
+                | Constraint::Cumulative { .. },
             ) => {}
         }
         Some(consequence)
@@ -677,6 +728,8 @@ impl UserPropagator for CpModel {
     }
 }
 
+#[cfg(test)]
+mod redundant_tests;
 #[cfg(test)]
 mod tests;
 

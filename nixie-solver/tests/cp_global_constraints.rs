@@ -384,3 +384,57 @@ fn specialized_shortcuts_cannot_skip_user_constraints() {
     ));
     assert!(solver.model().is_none());
 }
+
+/// A cumulative resource whose declared peak load fits its capacity is
+/// skipped by the propagation (issue #106) but stays in the statement the
+/// certified mode checks the model against: three tasks that each occupy
+/// the whole horizon are `sat` under capacity 3 – the resource is redundant
+/// there – and `unsat` under capacity 2, where it binds; both verdicts are
+/// certified, the `sat` by the independent checker reading the original
+/// constraint.
+#[test]
+fn a_redundant_cumulative_is_still_checked_on_the_certified_model() {
+    for (capacity, expected) in [(3, SolverResult::Sat), (2, SolverResult::Unsat)] {
+        let mut tm = TermManager::new();
+        let mut cp = CpModel::new(&tm);
+        let mut starts = Vec::new();
+        for i in 0..3 {
+            let entries: Vec<_> = (0..3)
+                .map(|j| {
+                    let atom = tm.mk_var(&format!("s{i}_{j}"), tm.sorts.bool_sort);
+                    (j.into(), atom)
+                })
+                .collect();
+            starts.push(cp.variable(entries, &mut tm).unwrap());
+        }
+        cp.alldifferent(starts.clone()).unwrap();
+        cp.cumulative(
+            starts
+                .into_iter()
+                .map(|start| nixie_theories::cp::Task {
+                    start,
+                    duration: 3.into(),
+                    demand: 1.into(),
+                })
+                .collect(),
+            capacity.into(),
+        )
+        .unwrap();
+        let mut solver = Solver::with_config(nixie_solver::SolverConfig::default().certified());
+        solver.register_cp(cp, &mut tm).unwrap();
+        assert_eq!(
+            solver.check(&mut tm),
+            expected,
+            "capacity {capacity}: {:?}",
+            solver.certification_failure()
+        );
+        assert_eq!(solver.certification_failure(), None, "capacity {capacity}");
+        // The refutation carries a proof; the model needs none.
+        if let Some(proof) = solver.get_cp_proof() {
+            let (originals, graphs, assertions) = solver.cp_proof_inputs();
+            proof
+                .check(&originals, &graphs, &assertions, &mut tm, 10_000_000)
+                .unwrap();
+        }
+    }
+}

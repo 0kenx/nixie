@@ -42,9 +42,9 @@ impl<'a> Feasibility<'a> {
         value: &BigInt,
     ) -> Option<bool> {
         match constraint {
-            Constraint::Cumulative(tasks, capacity) => {
-                cumulative_feasible(tasks, capacity, self, presences, Some((var, value)))
-            }
+            Constraint::Cumulative {
+                tasks, capacity, ..
+            } => cumulative_feasible(tasks, capacity, self, presences, Some((var, value))),
             Constraint::AllDifferent(_)
             | Constraint::Table(_)
             | Constraint::Regular(..)
@@ -64,10 +64,13 @@ impl<'a> Feasibility<'a> {
         constraint: &Constraint,
         presences: &[Option<bool>],
     ) -> Option<bool> {
+        if constraint.redundant() {
+            return Some(true);
+        }
         if !self.feasible(constraint, presences)? {
             return Some(false);
         }
-        if let Constraint::Cumulative(tasks, _) = constraint {
+        if let Constraint::Cumulative { tasks, .. } = constraint {
             for scheduled in tasks {
                 if let Some((index, positive)) = scheduled.presence
                     && *presences.get(index)? != Some(positive)
@@ -159,11 +162,28 @@ impl<'a> Feasibility<'a> {
                 }
                 true
             }
-            Constraint::Cumulative(tasks, capacity) => {
-                cumulative_feasible(tasks, capacity, self, presences, None)?
-            }
+            Constraint::Cumulative {
+                tasks, capacity, ..
+            } => cumulative_feasible(tasks, capacity, self, presences, None)?,
         })
     }
+}
+
+thread_local! {
+    // stateless: a diagnostic counter of timetable sweeps, read by the tests
+    // that pin a redundant resource to zero invocations.
+    static TIMETABLE_SWEEPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// The timetable sweeps [`cumulative_feasible`] has run on this thread since
+/// the process started or the counter was last reset.  Diagnostic only.
+pub fn timetable_sweeps() -> usize {
+    TIMETABLE_SWEEPS.with(core::cell::Cell::get)
+}
+
+/// Reset [`timetable_sweeps`] to zero.
+pub fn reset_timetable_sweeps() {
+    TIMETABLE_SWEEPS.with(|counter| counter.set(0));
 }
 
 // Exact half-open mandatory-part sweep. A borrowed trial is an overlay, not a
@@ -175,6 +195,7 @@ fn cumulative_feasible(
     presences: &[Option<bool>],
     trial: Option<(CpVar, &BigInt)>,
 ) -> Option<bool> {
+    TIMETABLE_SWEEPS.with(|counter| counter.set(counter.get() + 1));
     if *capacity < BigInt::zero() {
         return Some(false);
     }

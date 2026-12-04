@@ -93,7 +93,7 @@ impl CpStatement {
             {
                 return Err(CpError("invalid original CP variable"));
             }
-            if let Constraint::Cumulative(tasks, _) = constraint {
+            if let Constraint::Cumulative { tasks, .. } = constraint {
                 for scheduled in tasks {
                     if scheduled.task.duration < BigInt::zero()
                         || scheduled.task.demand < BigInt::zero()
@@ -218,7 +218,7 @@ impl CpStatement {
             vars.sort_unstable();
             vars.dedup();
             let mut conditions = match constraint {
-                Constraint::Cumulative(tasks, _) => tasks
+                Constraint::Cumulative { tasks, .. } => tasks
                     .iter()
                     .filter_map(|t| t.presence.map(|(i, _)| i))
                     .collect::<Vec<_>>(),
@@ -380,7 +380,9 @@ impl CpStatement {
                 }
                 node == 0
             }
-            Constraint::Cumulative(tasks, capacity) => {
+            Constraint::Cumulative {
+                tasks, capacity, ..
+            } => {
                 if *capacity < BigInt::zero() {
                     return Ok(false);
                 }

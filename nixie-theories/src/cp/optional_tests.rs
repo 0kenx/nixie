@@ -365,8 +365,10 @@ fn cumulative_borrowed_trials_match_physical_domain_substitution() {
             let durations = [parameters % 3, parameters / 3 % 3];
             let demands = [parameters / 9 % 3, parameters / 27 % 3];
             for capacity in -1..=3 {
-                let constraint = Constraint::Cumulative(
-                    (0..2)
+                // The sweep itself is under test here, so the constraint is
+                // built unflagged whatever its peak load.
+                let constraint = Constraint::Cumulative {
+                    tasks: (0..2)
                         .map(|i| ScheduledTask {
                             task: Task {
                                 start: CpVar(if shared_start { 0 } else { i }),
@@ -376,8 +378,9 @@ fn cumulative_borrowed_trials_match_physical_domain_substitution() {
                             presence: Some((i, i == 0)),
                         })
                         .collect(),
-                    capacity.into(),
-                );
+                    capacity: capacity.into(),
+                    redundant: false,
+                };
                 for mask in 0..8 {
                     let domains = vec![
                         values
