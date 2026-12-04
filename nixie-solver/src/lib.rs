@@ -129,7 +129,9 @@ pub use knobs::{BoundPropMode, SolverKnobs};
 pub use nixie_proof::replay::VerificationResult;
 pub use optimization::{Objective, ObjectiveKind, OptimizationResult, Optimizer, ParetoPoint};
 #[cfg(feature = "std")]
-pub use solver::{CpLemma, CpProof};
+pub use solver::{
+    CpLemma, CpProof, equality_chordalization_counts, reset_equality_chordalization_counts,
+};
 
 pub use solver::{
     CertificationMode, Model, Proof, ProofStep, Solver, SolverConfig, SolverResult, TheoryMode,

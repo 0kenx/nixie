@@ -98,6 +98,8 @@ mod cp_table_certificates;
 mod define_fun_alias_regressions;
 #[path = "distinct_encoding.rs"]
 mod distinct_encoding;
+#[path = "equality_forest_peeling.rs"]
+mod equality_forest_peeling;
 #[path = "ff_binary_extension.rs"]
 mod ff_binary_extension;
 #[path = "ff_solver_regression.rs"]

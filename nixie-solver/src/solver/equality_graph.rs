@@ -30,6 +30,45 @@
 use crate::prelude::FxHashMap;
 use crate::prelude::*;
 use crate::solver::Solver;
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    // stateless: diagnostic counters of the pure-equality chordalization's
+    // neighbour-pair tests and chords, read by the tests that pin a forest
+    // to zero of each.
+    static EQ_PAIR_TESTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static EQ_CHORDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The neighbour-pair tests and chords of the pure-equality
+/// chordalization so far on this thread, as `(pair tests, chords)`.
+/// Diagnostic only; zero without `std`.
+#[cfg(feature = "std")]
+pub fn equality_chordalization_counts() -> (u64, u64) {
+    (
+        EQ_PAIR_TESTS.with(std::cell::Cell::get),
+        EQ_CHORDS.with(std::cell::Cell::get),
+    )
+}
+
+/// The neighbour-pair tests and chords of the pure-equality
+/// chordalization so far on this thread, as `(pair tests, chords)`.
+/// Diagnostic only; zero without `std`.
+#[cfg(not(feature = "std"))]
+pub fn equality_chordalization_counts() -> (u64, u64) {
+    (0, 0)
+}
+
+/// Reset [`equality_chordalization_counts`] to zero.
+#[cfg(feature = "std")]
+pub fn reset_equality_chordalization_counts() {
+    EQ_PAIR_TESTS.with(|counter| counter.set(0));
+    EQ_CHORDS.with(|counter| counter.set(0));
+}
+
+/// Reset [`equality_chordalization_counts`] to zero.
+#[cfg(not(feature = "std"))]
+pub fn reset_equality_chordalization_counts() {}
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_sat::{LBool, Lit, Var};
 
@@ -228,10 +267,40 @@ impl Solver {
             }
         }
 
-        // Chordalize via min-fill elimination. Each fill edge (chord) gets a
-        // fresh auxiliary Boolean variable.
+        // Peel before min-fill: a vertex of degree zero or one lies on no
+        // cycle, so its elimination needs no chord and none of its neighbour
+        // pairs is tested.  Queued in index order and peeled while the degree
+        // stays at most one (a leaf's removal may make its neighbour a leaf),
+        // they leave the min-fill loop the 2-core alone – on a forest of `n`
+        // edges the loop scored every surviving vertex at every elimination
+        // and tested every neighbour pair of the centre for `n` eliminations,
+        // `n³` pair tests on a star for nothing.  Fill-zero eliminations add
+        // no edge, so the chords min-fill then places on the core are the
+        // ones it would have placed after taking those vertices first.
         let mut removed = vec![false; n];
+        let mut degree: Vec<usize> = adj.iter().map(|nbrs| nbrs.len()).collect();
+        let mut peel_queue: VecDeque<usize> = (0..n).filter(|&v| degree[v] <= 1).collect();
+        while let Some(v) = peel_queue.pop_front() {
+            if removed[v] {
+                continue;
+            }
+            removed[v] = true;
+            for &u in &adj[v] {
+                if !removed[u] {
+                    degree[u] -= 1;
+                    if degree[u] <= 1 {
+                        peel_queue.push_back(u);
+                    }
+                }
+            }
+        }
+
+        // Chordalize the rest via min-fill elimination. Each fill edge
+        // (chord) gets a fresh auxiliary Boolean variable.
         for _ in 0..n {
+            if removed.iter().all(|&r| r) {
+                break;
+            }
             let mut best: Option<usize> = None;
             let mut best_fill = usize::MAX;
             for v in 0..n {
@@ -242,6 +311,7 @@ impl Solver {
                 let mut fill = 0usize;
                 for i in 0..nbrs.len() {
                     for &u in &nbrs[i + 1..] {
+                        EQ_PAIR_TESTS.with(|counter| counter.set(counter.get() + 1));
                         if !adj[nbrs[i]].contains(&u) {
                             fill += 1;
                         }
@@ -260,6 +330,7 @@ impl Solver {
                     if !adj[a].contains(&u) {
                         adj[a].insert(u);
                         adj[u].insert(a);
+                        EQ_CHORDS.with(|counter| counter.set(counter.get() + 1));
                         let new_var = self.sat.new_var();
                         let (ta, tu) = (idx_term[a], idx_term[u]);
                         let key = if ta < tu { (ta, tu) } else { (tu, ta) };

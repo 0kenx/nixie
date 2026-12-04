@@ -54,6 +54,7 @@ pub(super) mod verdict_cache;
 
 #[cfg(feature = "std")]
 pub use certification::cp_proof::{CpLemma, CpProof};
+pub use equality_graph::{equality_chordalization_counts, reset_equality_chordalization_counts};
 
 pub use types::{
     CertificationMode, FpConstraintData, Model, NamedAssertion, Proof, ProofStep, SolverConfig,
