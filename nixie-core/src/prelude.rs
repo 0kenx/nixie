@@ -1,4 +1,8 @@
-//! Prelude for no_std / std compatibility.
+//! Prelude for no_std / std compatibility: [`nixie_base::prelude`] (the
+//! workspace's shared names, issue #130) plus this crate's specifics – the
+//! ordered collections, `Rc`, `DefaultHasher`'s `no_std` shape, `F64Ext`.
+//! Public, because `nixie-solver` and `nixie-theories` reach `nixie-base`
+//! only through this crate.
 
 // A prelude is an API surface: it re-exports the same names in both
 // configurations whether or not every module uses each one, so an unused
@@ -8,56 +12,40 @@
     reason = "a prelude is an API surface: it re-exports the same names in both configurations whether or not every module uses each one"
 )]
 
+// By name, not by glob: a glob import does not chain through a glob
+// re-export, and every module of this crate gets these through
+// `use crate::prelude::*`.
+pub use nixie_base::prelude::{
+    Arc, FxHashMap, FxHashSet, HashMap, HashSet, Mutex, OnceLock, hash_map,
+};
+
 #[cfg(not(feature = "std"))]
 pub(crate) use alloc::{
-    borrow::ToOwned,
     boxed::Box,
-    collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque},
     format,
-    rc::Rc,
     string::{String, ToString},
     vec,
     vec::Vec,
 };
-
-#[cfg(not(feature = "std"))]
-pub(crate) use portable_atomic_util::Arc;
-
-#[cfg(not(feature = "std"))]
-pub(crate) use hashbrown::{HashMap, HashSet, hash_map};
-
-#[cfg(feature = "std")]
-pub(crate) use std::collections::hash_map::DefaultHasher;
-#[cfg(feature = "std")]
-pub(crate) use std::collections::{
-    BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque, hash_map,
-};
-#[cfg(feature = "std")]
-pub(crate) use std::rc::Rc;
 #[cfg(feature = "std")]
 pub(crate) use std::{boxed::Box, format, string::String, vec};
 
-#[cfg(feature = "std")]
-pub(crate) use std::sync::Arc;
+#[cfg(not(feature = "std"))]
+pub(crate) use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque},
+    rc::Rc,
+};
 
-// FxHash types: use rustc_hash in std mode, hashbrown+FxHasher in no_std
 #[cfg(feature = "std")]
-pub(crate) use rustc_hash::{FxHashMap, FxHashSet};
+pub use std::collections::hash_map::DefaultHasher;
+#[cfg(feature = "std")]
+pub(crate) use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+#[cfg(feature = "std")]
+pub(crate) use std::rc::Rc;
 
 #[cfg(not(feature = "std"))]
-pub(crate) type FxHashMap<K, V> =
-    hashbrown::HashMap<K, V, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
-#[cfg(not(feature = "std"))]
-pub(crate) type FxHashSet<K> =
-    hashbrown::HashSet<K, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
-
-// Under `no_std` the `std`-only `f64` methods come from `F64Ext` and
-// `std::sync::{Mutex, OnceLock}` from their stand-ins (see `no_std` at the crate root);
-// every module gets both through this glob.
-#[cfg(not(feature = "std"))]
-pub(crate) use crate::no_std::{F64Ext, Mutex, OnceLock};
-#[cfg(feature = "std")]
-pub(crate) use std::sync::{Mutex, OnceLock};
+pub(crate) use crate::no_std::F64Ext;
 
 /// [`std::collections::hash_map::DefaultHasher`]'s shape under `no_std`:
 /// the default builder's hasher (foldhash), behind the `new` the call sites

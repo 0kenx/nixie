@@ -32,7 +32,7 @@ extern crate alloc;
 const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded");
 
 pub mod knobs;
-mod prelude;
+pub mod prelude;
 
 /// The process environment, read once per process and served from a snapshot.
 ///

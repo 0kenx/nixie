@@ -130,7 +130,7 @@ pub mod no_std {
 
 pub mod interner;
 pub mod lru_cache;
-mod prelude;
+pub mod prelude;
 
 // ======== Always-available modules (no_std compatible) ========
 pub mod ast;

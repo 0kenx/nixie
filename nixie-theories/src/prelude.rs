@@ -1,4 +1,7 @@
-//! Prelude for no_std / std compatibility.
+//! Prelude for no_std / std compatibility: [`nixie_core::prelude`] (the
+//! workspace's shared names, re-exported by `nixie-core`, issue #130) plus
+//! this crate's specifics – `Cow` / `ToOwned`, `Rc`, the ordered collections,
+//! and `F64Ext`.
 
 // A prelude is an API surface: it re-exports the same names in both
 // configurations whether or not every module uses each one, so an unused
@@ -8,50 +11,39 @@
     reason = "a prelude is an API surface: it re-exports the same names in both configurations whether or not every module uses each one"
 )]
 
+// By name, not by glob: a glob import does not chain through a glob
+// re-export, and every module of this crate gets these through
+// `use crate::prelude::*`.
+pub(crate) use nixie_core::prelude::{
+    Arc, FxHashMap, FxHashSet, HashMap, HashSet, Mutex, OnceLock, hash_map,
+};
+
 #[cfg(not(feature = "std"))]
 pub(crate) use alloc::{
-    borrow::{Cow, ToOwned},
     boxed::Box,
-    collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque},
     format,
-    rc::Rc,
     string::{String, ToString},
     vec,
     vec::Vec,
 };
-
-#[cfg(not(feature = "std"))]
-pub(crate) use portable_atomic_util::Arc;
-
-#[cfg(not(feature = "std"))]
-pub(crate) use hashbrown::{HashMap, HashSet, hash_map};
-
-#[cfg(feature = "std")]
-pub(crate) use std::collections::{
-    BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque, hash_map,
-};
-#[cfg(feature = "std")]
-pub(crate) use std::{borrow::Cow, rc::Rc};
 #[cfg(feature = "std")]
 pub(crate) use std::{boxed::Box, format, string::String, vec};
 
-#[cfg(feature = "std")]
-pub(crate) use std::sync::Arc;
+#[cfg(not(feature = "std"))]
+pub(crate) use alloc::{
+    borrow::{Cow, ToOwned},
+    collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque},
+    rc::Rc,
+};
 
 #[cfg(feature = "std")]
-pub(crate) use rustc_hash::{FxHashMap, FxHashSet};
-
-#[cfg(not(feature = "std"))]
-pub(crate) type FxHashMap<K, V> =
-    hashbrown::HashMap<K, V, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
-#[cfg(not(feature = "std"))]
-pub(crate) type FxHashSet<K> =
-    hashbrown::HashSet<K, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
-
-// Under `no_std` the `std`-only `f64` methods (`sqrt`, `ln`, ...) come from
-// `F64Ext` and `std::sync::{Mutex, OnceLock}` from their stand-ins (all
-// defined in `nixie_core::no_std`); every module gets them through this glob.
-#[cfg(not(feature = "std"))]
-pub(crate) use nixie_core::no_std::{F64Ext, Mutex, OnceLock};
+pub(crate) use std::borrow::Cow;
 #[cfg(feature = "std")]
-pub(crate) use std::sync::{Mutex, OnceLock};
+pub(crate) use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+#[cfg(feature = "std")]
+pub(crate) use std::rc::Rc;
+
+// Under `no_std` the `std`-only `f64` methods (`log10`, `ceil`, ...) come
+// from `F64Ext` (`nixie-math`); every module gets them through this glob.
+#[cfg(not(feature = "std"))]
+pub(crate) use nixie_core::no_std::F64Ext;

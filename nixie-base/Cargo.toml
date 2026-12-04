@@ -18,12 +18,18 @@ spin.workspace = true
 portable-atomic = { workspace = true }
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true }
+# The prelude's `Arc` under `no_std`, and its `FxHashMap` / `FxHashSet` /
+# `HashMap` / `HashSet` (issue #130).
+portable-atomic-util = { workspace = true }
+rustc-hash = { workspace = true }
+hashbrown = { workspace = true }
 
 [features]
 default = ["std"]
 std = [
     "nixie-time/std",
     "thiserror/std",
+    "rustc-hash/std",
 ]
 # The profiling counters are compiled in on request, like the crates above
 # this one: a probe that is off evaluates nothing.

@@ -1,4 +1,7 @@
-//! Prelude for no_std / std compatibility.
+//! Prelude for no_std / std compatibility. Not yet on [`nixie_base::prelude`]
+//! like the other crates (issue #130): this crate has no `nixie-base` edge,
+//! and whether the math foundation depends on the base foundation is the
+//! architecture page's question, not a dedup's.
 
 // A prelude is an API surface: it re-exports the same names in both
 // configurations whether or not every module uses each one, so an unused

@@ -1711,8 +1711,11 @@ dependencies = [
 name = "nixie-base"
 version = "0.3.2"
 dependencies = [
+ "hashbrown 0.17.2",
  "nixie-time",
  "portable-atomic",
+ "portable-atomic-util",
+ "rustc-hash",
  "spin 0.9.9",
  "thiserror",
 ]
