@@ -114,3 +114,78 @@ fn deep_import_uses_a_heap_stack_and_rejects_missing_references() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn every_payload_of_every_arm_is_remapped() {
+    // One term per shape `remap` handles: the binders spelled out by hand
+    // (a `let` whose values name outer variables, a `match` with pattern
+    // bindings, a sequence over `SeqOp::Empty`), and the generic walk plus
+    // the names, sorts and fields a kind carries beside its children.
+    // Printed through its own manager on each side, the import must read
+    // as the original.
+    let mut source = TermManager::new();
+    let int = source.sorts.int_sort;
+    let set_int = source.sorts.set(int);
+    let x = source.mk_var("x", int);
+    let y = source.mk_var("y", int);
+    let zero = source.mk_int(0);
+    let used = source.mk_var("used", int);
+    let used_in_value = source.mk_add([x, zero]);
+    let let_body = source.mk_add([used, y]);
+    let let_term = source.mk_let([("used", used_in_value)], let_body);
+    let inner_shadow = source.mk_let([("shadowed", let_term)], y);
+    let let_term = source.mk_let([("shadowed", x)], inner_shadow);
+    let cons = source.intern_str("cons");
+    let head = source.intern_str("head");
+    let scrutinee = source.mk_var("d", int);
+    let cases = smallvec::smallvec![
+        crate::ast::term::MatchCase {
+            constructor: Some(cons),
+            bindings: smallvec::smallvec![head],
+            body: source.mk_var("head", int),
+        },
+        crate::ast::term::MatchCase {
+            constructor: None,
+            bindings: smallvec::smallvec![],
+            body: zero,
+        },
+    ];
+    let match_term = source.intern_term(TermKind::Match { scrutinee, cases }, int);
+    let seq = source.intern_term(
+        TermKind::Sequence(
+            crate::ast::sequence::SeqOp::Empty(int),
+            smallvec::smallvec![x, let_term, match_term],
+        ),
+        int,
+    );
+    let bag = source.mk_set_empty(set_int);
+    let bag_map = source.mk_bag_map("f", int, bag);
+    let tester = source.mk_dt_tester("is_nil", x);
+    let selector = source.mk_dt_selector("tail", x, int);
+    let apply = source.mk_apply("g", [seq, bag_map, tester, selector, y], int);
+    let ff = source
+        .sorts
+        .finite_field(num_bigint::BigUint::from(7u32))
+        .unwrap();
+    let crate::sort::SortKind::FiniteField(field) = source.sorts.get(ff).unwrap().kind else {
+        unreachable!()
+    };
+    let ff_const = source
+        .mk_ff_const(field, num_bigint::BigInt::from(3))
+        .unwrap();
+    let z = source.mk_var("z", ff);
+    let term = source.mk_ite(apply, ff_const, z);
+
+    let mut target = TermManager::new();
+    target.intern_str("x");
+    target.intern_str("y");
+    target.intern_str("head");
+    target.intern_str("cons");
+    target
+        .sorts
+        .finite_field(num_bigint::BigUint::from(11u32))
+        .unwrap();
+    let copied = target.import_term(&source, term).unwrap();
+    assert_eq!(nixie_printer(&target, copied), nixie_printer(&source, term));
+    assert_eq!(target.import_term(&source, term).unwrap(), copied);
+}

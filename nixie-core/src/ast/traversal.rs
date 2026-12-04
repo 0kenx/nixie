@@ -328,6 +328,507 @@ pub fn get_children(kind: &TermKind) -> SmallVec<[TermId; 4]> {
     children
 }
 
+/// The children of a term kind, in the order [`get_children`] lists them,
+/// visited in place: `f` sees every child term as a `&mut` slot, and the
+/// first error ends the walk. The exhaustive mirror of `get_children` – a new
+/// [`TermKind`] variant is a compile error in both – for the passes that
+/// remap a node's children without allocating (an import, a rename).
+impl TermKind {
+    /// See the type-level docs: every child in [`get_children`]'s order,
+    /// as a `&mut` slot; the first error ends the walk.
+    pub fn try_visit_children_mut<E>(
+        &mut self,
+        mut f: impl FnMut(&mut TermId) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+        TermKind::Sequence(_, args) => {
+            for a in args {
+                f(a)?;
+            }
+        }
+        // Nullary
+        TermKind::True
+        | TermKind::False
+        | TermKind::IntConst(_)
+        | TermKind::RealConst(_)
+        | TermKind::BitVecConst { .. }
+        | TermKind::FfConst { .. }
+        | TermKind::StringLit(_)
+        // The empty set's only payload is its sort, which is not a child;
+        // the same holds for the universe set.
+        | TermKind::SetEmpty(_)
+        | TermKind::SetUniv(_)
+        // The empty bag's only payload is its sort, like the empty set's.
+        | TermKind::BagEmpty(_)
+        | TermKind::Var(_) => {}
+
+        // Unary
+        TermKind::Not(a)
+        | TermKind::Neg(a)
+| TermKind::Exp(a)
+        | TermKind::Log(a)
+        | TermKind::Sin(a)
+        | TermKind::Cos(a)
+        | TermKind::Atan(a)
+        | TermKind::Sqrt(a)
+        | TermKind::BvNot(a)
+        | TermKind::FfNeg(a)
+        | TermKind::StrLen(a)
+        | TermKind::StrToInt(a)
+        | TermKind::IntToStr(a)
+        | TermKind::StrToCode(a)
+        | TermKind::SetSingleton(a)
+        | TermKind::SetCard(a)
+        | TermKind::SetComplement(a)
+        | TermKind::SetChoose(a)
+        | TermKind::SetRelTranspose(a)
+        | TermKind::SetRelIden(a)
+        | TermKind::BagCard(a)
+        | TermKind::BagSetof(a)
+        | TermKind::BagChoose(a)
+        | TermKind::BagMap { bag: a, .. }
+        | TermKind::BagFilter { bag: a, .. }
+        | TermKind::StrFromCode(a) => {
+            f(a)?;
+        }
+
+        // `bag.fold f t b`: the initial accumulator and the domain bag
+        // are children; the function is a bare symbol, like `bag.map`'s.
+        TermKind::BagFold { init, bag, .. } => {
+            f(init)?;
+            f(bag)?;
+        }
+
+        TermKind::BvExtract { arg, .. } => {
+            f(arg)?;
+        }
+
+        // Binary
+        TermKind::Implies(a, b)
+        | TermKind::Xor(a, b)
+        | TermKind::Eq(a, b)
+        | TermKind::Sub(a, b)
+        | TermKind::Div(a, b)
+        | TermKind::Mod(a, b)
+        | TermKind::Lt(a, b)
+        | TermKind::Le(a, b)
+        | TermKind::Gt(a, b)
+        | TermKind::Ge(a, b)
+        | TermKind::SetUnion(a, b)
+        | TermKind::SetInter(a, b)
+        | TermKind::SetMinus(a, b)
+        | TermKind::SetMember(a, b)
+        | TermKind::BagMake(a, b)
+        | TermKind::BagUnionMax(a, b)
+        | TermKind::BagUnionDisjoint(a, b)
+        | TermKind::BagInterMin(a, b)
+        | TermKind::BagDifferenceSubtract(a, b)
+        | TermKind::BagDifferenceRemove(a, b)
+        | TermKind::BagMember(a, b)
+        | TermKind::BagSubbag(a, b)
+        | TermKind::BagCount(a, b)
+        | TermKind::SetRelJoin(a, b)        | TermKind::SetRelProduct(a, b)
+        | TermKind::SetSubset(a, b)
+        | TermKind::Select(a, b)
+        | TermKind::StrConcat(a, b)
+        | TermKind::StrAt(a, b)
+        | TermKind::StrContains(a, b)
+        | TermKind::StrPrefixOf(a, b)
+        | TermKind::StrSuffixOf(a, b)
+        | TermKind::StrInRe(a, b)
+        | TermKind::StrLt(a, b)
+        | TermKind::StrLe(a, b)
+        | TermKind::BvConcat(a, b)
+        | TermKind::BvAnd(a, b)
+        | TermKind::BvOr(a, b)
+        | TermKind::BvXor(a, b)
+        | TermKind::BvAdd(a, b)
+        | TermKind::BvSub(a, b)
+        | TermKind::BvMul(a, b)
+        | TermKind::BvUdiv(a, b)
+        | TermKind::BvSdiv(a, b)
+        | TermKind::BvUrem(a, b)
+        | TermKind::BvSrem(a, b)
+        | TermKind::BvShl(a, b)
+        | TermKind::BvLshr(a, b)
+        | TermKind::BvAshr(a, b)
+        | TermKind::BvUlt(a, b)
+        | TermKind::BvUle(a, b)
+        | TermKind::BvSlt(a, b)
+        | TermKind::BvSle(a, b) => {
+            f(a)?;
+            f(b)?;
+        }
+
+        // Ternary
+        TermKind::Ite(c, t, e)
+        | TermKind::Store(c, t, e)
+        | TermKind::StrSubstr(c, t, e)
+        | TermKind::StrIndexOf(c, t, e)
+        | TermKind::StrReplace(c, t, e)
+        | TermKind::StrReplaceAll(c, t, e)
+        | TermKind::StrReplaceRe(c, t, e)
+        | TermKind::StrReplaceReAll(c, t, e) => {
+            f(c)?;
+            f(t)?;
+            f(e)?;
+        }
+
+        // N-ary
+        TermKind::And(args)
+        | TermKind::Or(args)
+        | TermKind::Add(args)
+        | TermKind::Mul(args)
+        | TermKind::Distinct(args)
+        | TermKind::FfAdd(args)
+        | TermKind::FfMul(args)
+        | TermKind::FfBitsum(args) => {
+            for a in args {
+                f(a)?;
+            }
+        }
+
+        // Function application
+        TermKind::Apply { args, .. } => {
+            for a in args {
+                f(a)?;
+            }
+        }
+
+        // Algebraic datatypes
+        TermKind::DtConstructor { args, .. } => {
+            for a in args {
+                f(a)?;
+            }
+        }
+        TermKind::DtTester { arg, .. } | TermKind::DtSelector { arg, .. } => {
+            f(arg)?;
+        }
+
+        // Quantifiers
+        TermKind::Forall { body, .. } | TermKind::Exists { body, .. } => {
+            f(body)?;
+        }
+
+        // Let bindings
+        TermKind::Let { bindings, body } => {
+            for value in bindings.iter_mut().map(|b| &mut b.1) {
+                f(value)?;
+            }
+            f(body)?;
+        }
+
+        // Floating-point literals have no children
+        TermKind::FpLit { .. }
+        | TermKind::FpPlusInfinity { .. }
+        | TermKind::FpMinusInfinity { .. }
+        | TermKind::FpPlusZero { .. }
+        | TermKind::FpMinusZero { .. }
+        | TermKind::FpNaN { .. } => {}
+
+        // Unary FP operations
+        TermKind::FpAbs(a)
+        | TermKind::FpNeg(a)
+        | TermKind::FpSqrt(_, a)
+        | TermKind::FpRoundToIntegral(_, a)
+        | TermKind::FpIsNormal(a)
+        | TermKind::FpIsSubnormal(a)
+        | TermKind::FpIsZero(a)
+        | TermKind::FpIsInfinite(a)
+        | TermKind::FpIsNaN(a)
+        | TermKind::FpIsNegative(a)
+        | TermKind::FpIsPositive(a)
+        | TermKind::FpToReal(a)
+        | TermKind::FpToFp { arg: a, .. }
+        | TermKind::FpToSBV { arg: a, .. }
+        | TermKind::FpToUBV { arg: a, .. }
+        | TermKind::RealToFp { arg: a, .. }
+        | TermKind::SBVToFp { arg: a, .. }
+        | TermKind::UBVToFp { arg: a, .. } => {
+            f(a)?;
+        }
+
+        // Binary FP operations
+        TermKind::FpAdd(_, a, b)
+        | TermKind::FpSub(_, a, b)
+        | TermKind::FpMul(_, a, b)
+        | TermKind::FpDiv(_, a, b)
+        | TermKind::FpRem(a, b)
+        | TermKind::FpMin(a, b)
+        | TermKind::FpMax(a, b)
+        | TermKind::FpLeq(a, b)
+        | TermKind::FpLt(a, b)
+        | TermKind::FpGeq(a, b)
+        | TermKind::FpGt(a, b)
+        | TermKind::FpEq(a, b) => {
+            f(a)?;
+            f(b)?;
+        }
+
+        // Ternary FP operations
+        TermKind::FpFma(_, a, b, c) => {
+            f(a)?;
+            f(b)?;
+            f(c)?;
+        }
+
+        // Match expression
+        TermKind::Match { scrutinee, cases } => {
+            f(scrutinee)?;
+            for case in cases {
+                f(&mut case.body)?;
+            }
+        }
+        }
+        Ok(())
+    }
+
+    /// [`Self::try_visit_children_mut`] without the mutation: every child,
+    /// in [`get_children`]'s order, by value.
+    pub fn for_each_child(&self, mut f: impl FnMut(TermId)) {
+        match self {
+        TermKind::Sequence(_, args) => {
+            for &a in args {
+                f(a);
+            }
+        }
+        // Nullary
+        TermKind::True
+        | TermKind::False
+        | TermKind::IntConst(_)
+        | TermKind::RealConst(_)
+        | TermKind::BitVecConst { .. }
+        | TermKind::FfConst { .. }
+        | TermKind::StringLit(_)
+        // The empty set's only payload is its sort, which is not a child;
+        // the same holds for the universe set.
+        | TermKind::SetEmpty(_)
+        | TermKind::SetUniv(_)
+        // The empty bag's only payload is its sort, like the empty set's.
+        | TermKind::BagEmpty(_)
+        | TermKind::Var(_) => {}
+
+        // Unary
+        TermKind::Not(a)
+        | TermKind::Neg(a)
+| TermKind::Exp(a)
+        | TermKind::Log(a)
+        | TermKind::Sin(a)
+        | TermKind::Cos(a)
+        | TermKind::Atan(a)
+        | TermKind::Sqrt(a)
+        | TermKind::BvNot(a)
+        | TermKind::FfNeg(a)
+        | TermKind::StrLen(a)
+        | TermKind::StrToInt(a)
+        | TermKind::IntToStr(a)
+        | TermKind::StrToCode(a)
+        | TermKind::SetSingleton(a)
+        | TermKind::SetCard(a)
+        | TermKind::SetComplement(a)
+        | TermKind::SetChoose(a)
+        | TermKind::SetRelTranspose(a)
+        | TermKind::SetRelIden(a)
+        | TermKind::BagCard(a)
+        | TermKind::BagSetof(a)
+        | TermKind::BagChoose(a)
+        | TermKind::BagMap { bag: a, .. }
+        | TermKind::BagFilter { bag: a, .. }
+        | TermKind::StrFromCode(a) => {
+            f(*a);
+        }
+
+        // `bag.fold f t b`: the initial accumulator and the domain bag
+        // are children; the function is a bare symbol, like `bag.map`'s.
+        TermKind::BagFold { init, bag, .. } => {
+            f(*init);
+            f(*bag);
+        }
+
+        TermKind::BvExtract { arg, .. } => {
+            f(*arg);
+        }
+
+        // Binary
+        TermKind::Implies(a, b)
+        | TermKind::Xor(a, b)
+        | TermKind::Eq(a, b)
+        | TermKind::Sub(a, b)
+        | TermKind::Div(a, b)
+        | TermKind::Mod(a, b)
+        | TermKind::Lt(a, b)
+        | TermKind::Le(a, b)
+        | TermKind::Gt(a, b)
+        | TermKind::Ge(a, b)
+        | TermKind::SetUnion(a, b)
+        | TermKind::SetInter(a, b)
+        | TermKind::SetMinus(a, b)
+        | TermKind::SetMember(a, b)
+        | TermKind::BagMake(a, b)
+        | TermKind::BagUnionMax(a, b)
+        | TermKind::BagUnionDisjoint(a, b)
+        | TermKind::BagInterMin(a, b)
+        | TermKind::BagDifferenceSubtract(a, b)
+        | TermKind::BagDifferenceRemove(a, b)
+        | TermKind::BagMember(a, b)
+        | TermKind::BagSubbag(a, b)
+        | TermKind::BagCount(a, b)
+        | TermKind::SetRelJoin(a, b)        | TermKind::SetRelProduct(a, b)
+        | TermKind::SetSubset(a, b)
+        | TermKind::Select(a, b)
+        | TermKind::StrConcat(a, b)
+        | TermKind::StrAt(a, b)
+        | TermKind::StrContains(a, b)
+        | TermKind::StrPrefixOf(a, b)
+        | TermKind::StrSuffixOf(a, b)
+        | TermKind::StrInRe(a, b)
+        | TermKind::StrLt(a, b)
+        | TermKind::StrLe(a, b)
+        | TermKind::BvConcat(a, b)
+        | TermKind::BvAnd(a, b)
+        | TermKind::BvOr(a, b)
+        | TermKind::BvXor(a, b)
+        | TermKind::BvAdd(a, b)
+        | TermKind::BvSub(a, b)
+        | TermKind::BvMul(a, b)
+        | TermKind::BvUdiv(a, b)
+        | TermKind::BvSdiv(a, b)
+        | TermKind::BvUrem(a, b)
+        | TermKind::BvSrem(a, b)
+        | TermKind::BvShl(a, b)
+        | TermKind::BvLshr(a, b)
+        | TermKind::BvAshr(a, b)
+        | TermKind::BvUlt(a, b)
+        | TermKind::BvUle(a, b)
+        | TermKind::BvSlt(a, b)
+        | TermKind::BvSle(a, b) => {
+            f(*a);
+            f(*b);
+        }
+
+        // Ternary
+        TermKind::Ite(c, t, e)
+        | TermKind::Store(c, t, e)
+        | TermKind::StrSubstr(c, t, e)
+        | TermKind::StrIndexOf(c, t, e)
+        | TermKind::StrReplace(c, t, e)
+        | TermKind::StrReplaceAll(c, t, e)
+        | TermKind::StrReplaceRe(c, t, e)
+        | TermKind::StrReplaceReAll(c, t, e) => {
+            f(*c);
+            f(*t);
+            f(*e);
+        }
+
+        // N-ary
+        TermKind::And(args)
+        | TermKind::Or(args)
+        | TermKind::Add(args)
+        | TermKind::Mul(args)
+        | TermKind::Distinct(args)
+        | TermKind::FfAdd(args)
+        | TermKind::FfMul(args)
+        | TermKind::FfBitsum(args) => {
+            for &a in args {
+                f(a);
+            }
+        }
+
+        // Function application
+        TermKind::Apply { args, .. } => {
+            for &a in args {
+                f(a);
+            }
+        }
+
+        // Algebraic datatypes
+        TermKind::DtConstructor { args, .. } => {
+            for &a in args {
+                f(a);
+            }
+        }
+        TermKind::DtTester { arg, .. } | TermKind::DtSelector { arg, .. } => {
+            f(*arg);
+        }
+
+        // Quantifiers
+        TermKind::Forall { body, .. } | TermKind::Exists { body, .. } => {
+            f(*body);
+        }
+
+        // Let bindings
+        TermKind::Let { bindings, body } => {
+            for (_, value) in bindings {
+                f(*value);
+            }
+            f(*body);
+        }
+
+        // Floating-point literals have no children
+        TermKind::FpLit { .. }
+        | TermKind::FpPlusInfinity { .. }
+        | TermKind::FpMinusInfinity { .. }
+        | TermKind::FpPlusZero { .. }
+        | TermKind::FpMinusZero { .. }
+        | TermKind::FpNaN { .. } => {}
+
+        // Unary FP operations
+        TermKind::FpAbs(a)
+        | TermKind::FpNeg(a)
+        | TermKind::FpSqrt(_, a)
+        | TermKind::FpRoundToIntegral(_, a)
+        | TermKind::FpIsNormal(a)
+        | TermKind::FpIsSubnormal(a)
+        | TermKind::FpIsZero(a)
+        | TermKind::FpIsInfinite(a)
+        | TermKind::FpIsNaN(a)
+        | TermKind::FpIsNegative(a)
+        | TermKind::FpIsPositive(a)
+        | TermKind::FpToReal(a)
+        | TermKind::FpToFp { arg: a, .. }
+        | TermKind::FpToSBV { arg: a, .. }
+        | TermKind::FpToUBV { arg: a, .. }
+        | TermKind::RealToFp { arg: a, .. }
+        | TermKind::SBVToFp { arg: a, .. }
+        | TermKind::UBVToFp { arg: a, .. } => {
+            f(*a);
+        }
+
+        // Binary FP operations
+        TermKind::FpAdd(_, a, b)
+        | TermKind::FpSub(_, a, b)
+        | TermKind::FpMul(_, a, b)
+        | TermKind::FpDiv(_, a, b)
+        | TermKind::FpRem(a, b)
+        | TermKind::FpMin(a, b)
+        | TermKind::FpMax(a, b)
+        | TermKind::FpLeq(a, b)
+        | TermKind::FpLt(a, b)
+        | TermKind::FpGeq(a, b)
+        | TermKind::FpGt(a, b)
+        | TermKind::FpEq(a, b) => {
+            f(*a);
+            f(*b);
+        }
+
+        // Ternary FP operations
+        TermKind::FpFma(_, a, b, c) => {
+            f(*a);
+            f(*b);
+            f(*c);
+        }
+
+        // Match expression
+        TermKind::Match { scrutinee, cases } => {
+            f(*scrutinee);
+            for case in cases {
+                f(case.body);
+            }
+        }
+        }
+    }
+}
+
 /// Collect all subterms (including the term itself) in post-order
 #[must_use]
 pub fn collect_subterms(term_id: TermId, manager: &TermManager) -> Vec<TermId> {

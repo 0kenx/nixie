@@ -250,450 +250,21 @@ impl Importer<'_> {
             .ok_or(NixieError::InvalidSortId(root.raw()))
     }
 
+    /// Remap one node's payload from the source manager's ids to the
+    /// target's: every child term through [`Self::term`], and the names,
+    /// sorts and fields a variant carries beside its children. The binders
+    /// and `Sequence` are spelled out (their names and sorts interleave
+    /// with their children, and a quantifier's `patterns` are children
+    /// [`TermKind::try_visit_children_mut`] does not list); every other
+    /// kind takes the generic child walk, then its extra payload.
     fn remap(&mut self, kind: &mut TermKind) -> Result<()> {
         match kind {
-            TermKind::True => {}
-            TermKind::False => {}
-            TermKind::IntConst(_) => {}
-            TermKind::RealConst(_) => {}
-            TermKind::BitVecConst { .. } => {}
-            TermKind::Var(f0) => {
-                *f0 = self.target.intern_str(self.source.resolve_str(*f0));
-            }
-            TermKind::Not(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::And(f0) => {
-                for value in f0 {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::Or(f0) => {
-                for value in f0 {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::Xor(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Implies(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Ite(f0, f1, f2) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::Eq(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Distinct(f0) => {
-                for value in f0 {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::Neg(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::Add(f0) => {
-                for value in f0 {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::Sub(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Mul(f0) => {
-                for value in f0 {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::Div(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Mod(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Lt(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Le(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Gt(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Ge(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Exp(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::Log(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::Sin(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::Cos(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::Atan(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::Sqrt(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::BvConcat(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvExtract { arg, .. } => {
-                *arg = self.term(*arg)?;
-            }
-            TermKind::BvNot(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::BvAnd(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvOr(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvXor(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvAdd(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvSub(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvMul(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvUdiv(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvSdiv(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvUrem(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvSrem(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvShl(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvLshr(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvAshr(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvUlt(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvUle(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvSlt(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BvSle(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Select(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::Store(f0, f1, f2) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::StringLit(_) => {}
-            TermKind::StrConcat(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::StrLen(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::StrSubstr(f0, f1, f2) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::StrAt(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::StrContains(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::StrPrefixOf(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::StrSuffixOf(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::StrIndexOf(f0, f1, f2) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::StrReplace(f0, f1, f2) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::StrReplaceAll(f0, f1, f2) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::StrReplaceRe(f0, f1, f2) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::StrReplaceReAll(f0, f1, f2) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::StrToInt(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::IntToStr(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::StrInRe(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::StrLt(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::StrLe(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::StrToCode(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::StrFromCode(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpLit { .. } => {}
-            TermKind::FpPlusInfinity { .. } => {}
-            TermKind::FpMinusInfinity { .. } => {}
-            TermKind::FpPlusZero { .. } => {}
-            TermKind::FpMinusZero { .. } => {}
-            TermKind::FpNaN { .. } => {}
-            TermKind::FpAbs(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpNeg(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpSqrt(_, f1) => {
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpRoundToIntegral(_, f1) => {
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpAdd(_, f1, f2) => {
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::FpSub(_, f1, f2) => {
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::FpMul(_, f1, f2) => {
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::FpDiv(_, f1, f2) => {
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-            }
-            TermKind::FpRem(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpMin(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpMax(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpLeq(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpLt(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpGeq(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpGt(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpEq(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::FpFma(_, f1, f2, f3) => {
-                *f1 = self.term(*f1)?;
-                *f2 = self.term(*f2)?;
-                *f3 = self.term(*f3)?;
-            }
-            TermKind::FpIsNormal(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpIsSubnormal(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpIsZero(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpIsInfinite(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpIsNaN(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpIsNegative(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpIsPositive(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FpToFp { arg, .. } => {
-                *arg = self.term(*arg)?;
-            }
-            TermKind::FpToSBV { arg, .. } => {
-                *arg = self.term(*arg)?;
-            }
-            TermKind::FpToUBV { arg, .. } => {
-                *arg = self.term(*arg)?;
-            }
-            TermKind::FpToReal(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::RealToFp { arg, .. } => {
-                *arg = self.term(*arg)?;
-            }
-            TermKind::SBVToFp { arg, .. } => {
-                *arg = self.term(*arg)?;
-            }
-            TermKind::UBVToFp { arg, .. } => {
-                *arg = self.term(*arg)?;
-            }
-            TermKind::FfConst { field, .. } => {
-                *field = self.field(*field)?;
-            }
-            TermKind::FfAdd(f0) => {
-                for value in f0 {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::FfMul(f0) => {
-                for value in f0 {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::FfNeg(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::FfBitsum(f0) => {
-                for value in f0 {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::Apply { func, args } => {
-                *func = self.target.intern_str(self.source.resolve_str(*func));
-                for value in args {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::DtConstructor { constructor, args } => {
-                *constructor = self
-                    .target
-                    .intern_str(self.source.resolve_str(*constructor));
-                for value in args {
-                    *value = self.term(*value)?;
-                }
-            }
-            TermKind::DtTester { constructor, arg } => {
-                *constructor = self
-                    .target
-                    .intern_str(self.source.resolve_str(*constructor));
-                *arg = self.term(*arg)?;
-            }
-            TermKind::DtSelector { selector, arg } => {
-                *selector = self.target.intern_str(self.source.resolve_str(*selector));
-                *arg = self.term(*arg)?;
-            }
             TermKind::Forall {
                 vars,
                 body,
                 patterns,
-            } => {
-                for (name, sort) in vars {
-                    *name = self.target.intern_str(self.source.resolve_str(*name));
-                    *sort = self.sort(*sort)?;
-                }
-                *body = self.term(*body)?;
-                for pattern in patterns {
-                    for value in pattern {
-                        *value = self.term(*value)?;
-                    }
-                }
             }
-            TermKind::Exists {
+            | TermKind::Exists {
                 vars,
                 body,
                 patterns,
@@ -728,126 +299,44 @@ impl Importer<'_> {
                     case.body = self.term(case.body)?;
                 }
             }
-            TermKind::SetEmpty(f0) => {
-                *f0 = self.sort(*f0)?;
-            }
-            TermKind::SetSingleton(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::SetUnion(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::SetInter(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::SetMinus(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::SetMember(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::SetSubset(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::SetCard(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::SetComplement(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::SetUniv(f0) => {
-                *f0 = self.sort(*f0)?;
-            }
-            TermKind::SetChoose(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::SetRelJoin(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::SetRelProduct(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::SetRelTranspose(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::SetRelIden(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::BagEmpty(f0) => {
-                *f0 = self.sort(*f0)?;
-            }
-            TermKind::BagMake(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagUnionMax(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagUnionDisjoint(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagInterMin(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagDifferenceSubtract(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagDifferenceRemove(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagMember(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagSubbag(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagCount(f0, f1) => {
-                *f0 = self.term(*f0)?;
-                *f1 = self.term(*f1)?;
-            }
-            TermKind::BagCard(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::BagSetof(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::BagChoose(f0) => {
-                *f0 = self.term(*f0)?;
-            }
-            TermKind::BagMap { func, ret, bag } => {
-                *func = self.target.intern_str(self.source.resolve_str(*func));
-                *ret = self.sort(*ret)?;
-                *bag = self.term(*bag)?;
-            }
-            TermKind::BagFilter { pred, bag } => {
-                *pred = self.target.intern_str(self.source.resolve_str(*pred));
-                *bag = self.term(*bag)?;
-            }
-            TermKind::BagFold { func, init, bag } => {
-                *func = self.target.intern_str(self.source.resolve_str(*func));
-                *init = self.term(*init)?;
-                *bag = self.term(*bag)?;
-            }
-            TermKind::Sequence(f0, f1) => {
-                if let crate::ast::sequence::SeqOp::Empty(sort) = f0 {
+            TermKind::Sequence(op, args) => {
+                if let crate::ast::sequence::SeqOp::Empty(sort) = op {
                     *sort = self.sort(*sort)?;
                 }
-                for value in f1 {
+                for value in args {
                     *value = self.term(*value)?;
+                }
+            }
+            _ => {
+                kind.try_visit_children_mut(|t| {
+                    *t = self.term(*t)?;
+                    Ok(())
+                })?;
+                match kind {
+                    TermKind::Var(name)
+                    | TermKind::Apply { func: name, .. }
+                    | TermKind::DtConstructor {
+                        constructor: name, ..
+                    }
+                    | TermKind::DtTester {
+                        constructor: name, ..
+                    }
+                    | TermKind::DtSelector { selector: name, .. }
+                    | TermKind::BagMap { func: name, .. }
+                    | TermKind::BagFold { func: name, .. } => {
+                        *name = self.target.intern_str(self.source.resolve_str(*name));
+                    }
+                    _ => {}
+                }
+                match kind {
+                    TermKind::BagMap { ret, .. } => *ret = self.sort(*ret)?,
+                    TermKind::SetEmpty(sort)
+                    | TermKind::SetUniv(sort)
+                    | TermKind::BagEmpty(sort) => {
+                        *sort = self.sort(*sort)?;
+                    }
+                    TermKind::FfConst { field, .. } => *field = self.field(*field)?,
+                    _ => {}
                 }
             }
         }
