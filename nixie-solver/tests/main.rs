@@ -136,6 +136,8 @@ mod func_interp_euf;
 mod get_consequences_e2e;
 #[path = "get_value_batch_rows.rs"]
 mod get_value_batch_rows;
+#[path = "get_value_scalar_rows.rs"]
+mod get_value_scalar_rows;
 #[path = "graph_constraints.rs"]
 mod graph_constraints;
 #[path = "guarded_quantifier_instantiation.rs"]

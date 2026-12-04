@@ -185,6 +185,17 @@ pub struct Context {
     /// Declared functions
     declared_funs: Vec<DeclaredFun>,
     published: model_fmt::PublishedModel,
+    /// Bumped by every command that can change what `(get-model)` prints
+    /// for a declared constant or which constants are declared: the
+    /// publication that settles a check, `declare-const`, a `pop` that
+    /// removes constants, `reset`, and `set-option`.  `(get-value)`'s scalar
+    /// readings key their per-publication cache on it
+    /// (`model_fmt::get_value::ScalarRows`).
+    model_epoch: u64,
+    /// `(get-model)`'s rows of the current publication, and the declaration
+    /// index, kept from one `(get-value)` to the next while the publication
+    /// lasts.
+    scalar_rows: model_fmt::ScalarRows,
     /// The printed reading of the goal, kept from check to check: which
     /// declared constant printed what and read back as what, and which
     /// assertion read how under it, so that a check re-reads what changed
@@ -302,6 +313,8 @@ impl Context {
             define_fun_aliases: Vec::new(),
             alias_model_values: crate::prelude::FxHashMap::default(),
             declared_funs: Vec::new(),
+            model_epoch: 0,
+            scalar_rows: model_fmt::ScalarRows::default(),
             published: model_fmt::PublishedModel::default(),
             reading: model_fmt::Reading::default(),
             sort_names: core::cell::RefCell::new((0, crate::prelude::HashMap::new())),
@@ -377,6 +390,7 @@ impl Context {
             sort,
             name: name.to_string(),
         });
+        self.model_epoch += 1;
         self.const_name_to_index.insert(name.to_string(), index);
         // Seed the constant as an MBQI ground-instantiation candidate.  This is
         // the call site [`crate::solver::Solver::register_declared_const`]
@@ -1123,6 +1137,7 @@ impl Context {
                     if let Some(decl) = self.declared_consts.pop() {
                         self.const_name_to_index.remove(&decl.name);
                     }
+                    self.model_epoch += 1;
                 }
             }
             if let Some(fun_len) = self.fun_stack.pop() {
@@ -1151,6 +1166,7 @@ impl Context {
         self.assertions.clear();
         self.assertion_stack.clear();
         self.declared_consts.clear();
+        self.model_epoch += 1;
         self.const_stack.clear();
         self.const_name_to_index.clear();
         self.define_fun_aliases.clear();
@@ -1284,6 +1300,7 @@ impl Context {
     /// an `nixie-solver` core change.  They are intentionally left as no-ops rather
     /// than silently pretending to take effect.
     pub fn set_option(&mut self, key: &str, value: &str) {
+        self.model_epoch += 1;
         let key = key.trim_start_matches(':');
         let effective_value =
             if matches!(key, "certified-mode" | "certified_mode") && self.certified_mode_required {

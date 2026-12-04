@@ -93,6 +93,13 @@ impl Context {
         if let Some(error) = self.uncertified_read_error(terms) {
             return error;
         }
+        // A request of bare declared scalars is answered from the publication
+        // alone – its model entries and the rows `(get-model)` renders once
+        // per publication – without the completion, the class values and the
+        // model clones the general path below builds per request.
+        if let Some(answer) = self.scalar_readings(terms, keys) {
+            return answer;
+        }
         // Owned so the evaluation below can borrow `self.terms` mutably; see
         // `get_model` for why an empty assertion stack – or a populated
         // algebraic side-channel – yields an empty model rather than an error.
@@ -329,6 +336,95 @@ impl Context {
             values.push(format!("({} {})", term_str, value_str));
         }
         format!("({})", values.join("\n "))
+    }
+
+    /// The readings of a request whose every term is a declared constant of a
+    /// scalar sort (`Bool`, `Int`, `Real`, a bit-vector): `None` as soon as
+    /// one term is anything else, so the general path answers it.
+    ///
+    /// An assigned constant is its model value, spelled as the general path's
+    /// structural reading spells it; an unassigned one is the row
+    /// `(get-model)` prints for it, read from [`ScalarRows`] – the same rows
+    /// [`ModelRows::unassigned_const_value`] renders, kept from one request to
+    /// the next for as long as the publication lasts.  That used to be one
+    /// whole-model rendering per request: 2 048 unconstrained `Int` constants
+    /// queried one `(get-value)` each cost 2 048 renderings of 2 048 rows,
+    /// 0.68 s against 9 ms for the one batched request (#105).
+    ///
+    /// What takes the general path: a publication with function overrides or
+    /// literal values (the printed reading answers first there), a constant
+    /// the algebraic side-channel pins (left out of the completion so its
+    /// echo stays honest), a model value that is not a literal, and a
+    /// withheld model – the rows are then `None` and the fall-through is the
+    /// general path's own.
+    pub(in crate::context) fn scalar_readings(
+        &mut self,
+        terms: &[TermId],
+        keys: &[String],
+    ) -> Option<String> {
+        if !self.published.function_overrides.is_empty()
+            || !self.published.literal_values.is_empty()
+        {
+            return None;
+        }
+        let mut values = Vec::with_capacity(terms.len());
+        for &term in terms {
+            let node = self.terms.get(term)?;
+            if !is_scalar_sort(node.sort, &self.terms) {
+                return None;
+            }
+            if self.solver.nl_algebraic_value(term).is_some() {
+                return None;
+            }
+            let assigned = self.published_model()?.get(term);
+            let Some(position) = self.declaration_position(term) else {
+                return None;
+            };
+            let value = match assigned {
+                Some(value) if is_scalar_literal(value, &self.terms) => {
+                    self.real_spelling(term, value).unwrap_or_else(|| {
+                        nixie_core::smtlib::Printer::new(&self.terms).print_term(value)
+                    })
+                }
+                Some(_) => return None,
+                None => self.published_model_rows()?.get(position)?.2.clone(),
+            };
+            let term_str = match keys.get(values.len()) {
+                Some(key) if !key.is_empty() => key.clone(),
+                _ => nixie_core::smtlib::Printer::new(&self.terms).print_term(term),
+            };
+            values.push(format!("({term_str} {value})"));
+        }
+        Some(format!("({})", values.join("\n ")))
+    }
+
+    /// The position of the declared constant `term`, or `None` when it is
+    /// not one (the index is rebuilt when the publication epoch moved).
+    fn declaration_position(&mut self, term: TermId) -> Option<usize> {
+        if self.scalar_rows.epoch != self.model_epoch {
+            self.scalar_rows = ScalarRows {
+                epoch: self.model_epoch,
+                index: self
+                    .declared_consts
+                    .iter()
+                    .enumerate()
+                    .map(|(position, decl)| (decl.term, position))
+                    .collect(),
+                rows: None,
+            };
+        }
+        self.scalar_rows.index.get(&term).copied()
+    }
+
+    /// `(get-model)`'s rows of the current publication, rendered at the first
+    /// request that asks for an unassigned constant; `None` while the model is
+    /// withheld (`Context::get_model`'s own answer then).
+    fn published_model_rows(&mut self) -> Option<&[(String, String, String)]> {
+        if self.scalar_rows.rows.is_none() {
+            let rows = self.get_model();
+            self.scalar_rows.rows = Some(rows?);
+        }
+        self.scalar_rows.rows.as_deref()
     }
 
     /// `value` spelled with a decimal point when `term` is `Real`-sorted and
@@ -669,6 +765,49 @@ impl Context {
                 .map_or(else_value, |(_, value)| value),
         )
     }
+}
+
+/// `(get-value)`'s per-publication cache for bare declared scalars: the
+/// declaration index and `(get-model)`'s rows, keyed by the Context's
+/// publication epoch (`Context::model_epoch`).  Both describe the publication,
+/// not the request, so every request after the first within one publication
+/// reads them instead of rebuilding them.
+#[derive(Debug, Default)]
+pub(in crate::context) struct ScalarRows {
+    /// The epoch the index and rows were built at.
+    epoch: u64,
+    /// Declared constant → its position in `declared_consts`.
+    index: FxHashMap<TermId, usize>,
+    /// `(name, sort, value)` per declared constant, as `Context::get_model`
+    /// renders them; `None` until an unassigned constant is asked for, and
+    /// `None` for a withheld model.
+    rows: Option<Vec<(String, String, String)>>,
+}
+
+/// Whether `sort` is `Bool`, `Int`, `Real` or a bit-vector – a sort whose
+/// model values are literals and whose unassigned default `(get-model)` prints
+/// as a plain value.
+fn is_scalar_sort(sort: nixie_core::SortId, terms: &nixie_core::ast::TermManager) -> bool {
+    terms.sorts.get(sort).is_some_and(|s| {
+        matches!(
+            s.kind,
+            SortKind::Bool | SortKind::Int | SortKind::Real | SortKind::BitVec(_)
+        )
+    })
+}
+
+/// Whether `term` is a literal of a scalar sort.
+fn is_scalar_literal(term: TermId, terms: &nixie_core::ast::TermManager) -> bool {
+    terms.get(term).is_some_and(|t| {
+        matches!(
+            t.kind,
+            TermKind::True
+                | TermKind::False
+                | TermKind::IntConst(_)
+                | TermKind::RealConst(_)
+                | TermKind::BitVecConst { .. }
+        )
+    })
 }
 
 /// `(get-model)`'s rows for one `(get-value …)` request, rendered at most once.

@@ -116,6 +116,7 @@ impl Context {
         &mut self,
         result: SolverResult,
     ) -> SolverResult {
+        self.model_epoch += 1;
         self.published = PublishedModel::default();
         if result == SolverResult::Unknown && self.pending_contract_error.is_none() {
             self.last_result = Some(SolverResult::Sat);

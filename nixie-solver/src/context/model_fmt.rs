@@ -36,6 +36,7 @@ mod witness_names;
 
 pub(in crate::context) use array_model::BoundScan;
 use defined_bools::DefinedBools;
+pub(in crate::context) use get_value::ScalarRows;
 pub(super) use published::PublishedModel;
 pub(in crate::context) use reading::Reading;
 
