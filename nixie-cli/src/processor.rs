@@ -271,6 +271,60 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
 }
 
 /// Collect files from input paths, supporting glob patterns and recursive traversal
+/// The SAT core's configuration for a CNF / DIMACS run: the preset's – the
+/// CaDiCaL preset by default (folded 2026-09-16 by the powered experiment:
+/// 0.842x conflicts geomean, 190/192 vs 189/192 solved, bootstrap sign
+/// stable 200/200 at k>=10 – see the study addendum and
+/// `precompile/../fold-power/power.tsv`; also the configuration the
+/// SATCOMP standing table has always measured through `cnf_bench
+/// PRESET=cadical`) – with the config-decomposition knobs on top, so
+/// individual heuristic components can be isolated from the CLI exactly
+/// like `BVE=` / `RESTART=` isolate them in cnf_bench.  (No
+/// `cfg(feature = "std")` on the knobs: nixie-cli declares no `std`
+/// feature, and such a gate once compiled the block out silently.)
+///
+/// `Err` carries the message for a preset that is not a SAT preset or does
+/// not parse.  `main` rejects both for DIMACS files at the argument gate,
+/// so the callers that see it are non-CLI ones reusing this path: they get
+/// the report, never a guess.
+fn sat_config_for(preset: Option<&str>) -> Result<nixie_sat::SolverConfig, String> {
+    let mut sat_config = match preset.map(crate::parse_preset) {
+        Some(Ok(crate::CliPreset::Sat(p))) => p.config(),
+        Some(Ok(crate::CliPreset::Smt(_))) => {
+            return Err(format!(
+                "preset `{}` configures the SMT solver layer and has no effect on \
+                 DIMACS/CNF input; use a SAT preset (default, industrial, random, \
+                 cryptographic, hardware, aggressive, conservative, glucose, minisat, \
+                 cadical)",
+                preset.unwrap_or_default()
+            ));
+        }
+        Some(Err(e)) => return Err(e),
+        None => nixie_sat::ConfigPreset::CaDiCaL.config(),
+    };
+    if let Ok(v) = std::env::var("NIXIE_SAT_BVE") {
+        sat_config.enable_bve = v != "0";
+    }
+    if let Ok(v) = std::env::var("NIXIE_SAT_RESTART") {
+        sat_config.restart_strategy = match v.as_str() {
+            "glucose" => nixie_sat::RestartStrategy::Glucose,
+            "luby" => nixie_sat::RestartStrategy::Luby,
+            "geometric" => nixie_sat::RestartStrategy::Geometric,
+            "locallbd" => nixie_sat::RestartStrategy::LocalLbd,
+            _ => sat_config.restart_strategy,
+        };
+    }
+    if std::env::var("NIXIE_SAT_STABLE_POLARITY").as_deref() == Ok("0") {
+        sat_config.random_polarity_prob_stable = Some(0.0);
+    }
+    if let Ok(v) = std::env::var("NIXIE_SAT_DELETION")
+        && let Ok(n) = v.parse::<u64>()
+    {
+        sat_config.clause_deletion_threshold = n as usize;
+    }
+    Ok(sat_config)
+}
+
 fn collect_files(inputs: &[PathBuf], recursive: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
 
@@ -795,16 +849,9 @@ fn process_single_file(
             };
             // Default = the CaDiCaL preset (folded 2026-09-16 by the
             // powered experiment; see the study and config_presets.rs).
-            let mut sat_config = match args.preset.as_deref().map(crate::parse_preset) {
-                Some(Ok(crate::CliPreset::Sat(p))) => p.config(),
-                Some(Ok(crate::CliPreset::Smt(_))) => {
-                    // Unreachable in practice (`main` rejects SMT presets
-                    // for DIMACS files at the argument gate); honest error.
-                    let msg = "SMT-layer preset has no effect on DIMACS/CNF input; \
-                         use a SAT preset (default, industrial, random, \
-                         cryptographic, hardware, aggressive, conservative, glucose, minisat, \
-                         cadical)"
-                        .to_string();
+            let sat_config = match sat_config_for(args.preset.as_deref()) {
+                Ok(config) => config,
+                Err(msg) => {
                     return SolverResult {
                         file: Some(file.display().to_string()),
                         result: String::new(),
@@ -812,38 +859,7 @@ fn process_single_file(
                         time_ms: start.elapsed().as_millis(),
                     };
                 }
-                Some(Err(e)) => {
-                    return SolverResult {
-                        file: Some(file.display().to_string()),
-                        result: String::new(),
-                        error: Some(e),
-                        time_ms: start.elapsed().as_millis(),
-                    };
-                }
-                None => nixie_sat::ConfigPreset::CaDiCaL.config(),
             };
-            {
-                if let Ok(v) = std::env::var("NIXIE_SAT_BVE") {
-                    sat_config.enable_bve = v != "0";
-                }
-                if let Ok(v) = std::env::var("NIXIE_SAT_RESTART") {
-                    sat_config.restart_strategy = match v.as_str() {
-                        "glucose" => nixie_sat::RestartStrategy::Glucose,
-                        "luby" => nixie_sat::RestartStrategy::Luby,
-                        "geometric" => nixie_sat::RestartStrategy::Geometric,
-                        "locallbd" => nixie_sat::RestartStrategy::LocalLbd,
-                        _ => sat_config.restart_strategy,
-                    };
-                }
-                if std::env::var("NIXIE_SAT_STABLE_POLARITY").as_deref() == Ok("0") {
-                    sat_config.random_polarity_prob_stable = Some(0.0);
-                }
-                if let Ok(v) = std::env::var("NIXIE_SAT_DELETION")
-                    && let Ok(n) = v.parse::<u64>()
-                {
-                    sat_config.clause_deletion_threshold = n as usize;
-                }
-            }
             let mut sat = nixie_sat::Solver::with_config(sat_config.with_env_overrides());
             if let Ok(seed) = std::env::var("NIXIE_SAT_SEED")
                 && let Ok(seed) = seed.trim().parse::<u64>()
@@ -1007,16 +1023,9 @@ fn process_single_file(
             // balanced/thorough/minimal) configure `Context` options the
             // fast path never consults: honoring one here would be a
             // silent no-op, so reject it as a per-file error instead.
-            let mut sat_config = match args.preset.as_deref().map(crate::parse_preset) {
-                Some(Ok(crate::CliPreset::Sat(p))) => p.config(),
-                Some(Ok(crate::CliPreset::Smt(_))) => {
-                    let msg = format!(
-                        "preset `{}` configures the SMT solver layer and has no effect on \
-                         DIMACS/CNF input; use a SAT preset (default, industrial, random, \
-                         cryptographic, hardware, aggressive, conservative, glucose, minisat, \
-                         cadical)",
-                        args.preset.as_deref().unwrap_or_default()
-                    );
+            let sat_config = match sat_config_for(args.preset.as_deref()) {
+                Ok(config) => config,
+                Err(msg) => {
                     return SolverResult {
                         file: Some(file.display().to_string()),
                         result: String::new(),
@@ -1024,54 +1033,7 @@ fn process_single_file(
                         time_ms: start.elapsed().as_millis(),
                     };
                 }
-                Some(Err(e)) => {
-                    // `main` validated the name; reaching this means a
-                    // non-CLI caller reused this path – report, never guess.
-                    return SolverResult {
-                        file: Some(file.display().to_string()),
-                        result: String::new(),
-                        error: Some(e),
-                        time_ms: start.elapsed().as_millis(),
-                    };
-                }
-                // Default = the CaDiCaL preset (folded 2026-09-16 by the
-                // powered experiment: 0.842x conflicts geomean, 190/192 vs
-                // 189/192 solved, bootstrap sign stable 200/200 at k>=10 –
-                // see the study addendum and
-                // precompute/../fold-power/power.tsv).  This is also the
-                // configuration the SATCOMP standing table has always
-                // measured through `cnf_bench PRESET=cadical`.
-                None => nixie_sat::ConfigPreset::CaDiCaL.config(),
             };
-            // Config-decomposition knobs (cnf_bench-parity, benchmarking
-            // use only): apply on top of whatever base the preset chose, so
-            // individual heuristic components can be isolated from the CLI
-            // exactly like `BVE=`/`RESTART=` isolate them in cnf_bench.
-            // (No `cfg(feature = "std")` here: nixie-cli does not declare a
-            // `std` feature, so that gate compiled this block out entirely –
-            // the knobs silently did nothing.)
-            {
-                if let Ok(v) = std::env::var("NIXIE_SAT_BVE") {
-                    sat_config.enable_bve = v != "0";
-                }
-                if let Ok(v) = std::env::var("NIXIE_SAT_RESTART") {
-                    sat_config.restart_strategy = match v.as_str() {
-                        "glucose" => nixie_sat::RestartStrategy::Glucose,
-                        "luby" => nixie_sat::RestartStrategy::Luby,
-                        "geometric" => nixie_sat::RestartStrategy::Geometric,
-                        "locallbd" => nixie_sat::RestartStrategy::LocalLbd,
-                        _ => sat_config.restart_strategy,
-                    };
-                }
-                if std::env::var("NIXIE_SAT_STABLE_POLARITY").as_deref() == Ok("0") {
-                    sat_config.random_polarity_prob_stable = Some(0.0);
-                }
-                if let Ok(v) = std::env::var("NIXIE_SAT_DELETION")
-                    && let Ok(n) = v.parse::<u64>()
-                {
-                    sat_config.clause_deletion_threshold = n as usize;
-                }
-            }
             let mut sat = nixie_sat::Solver::with_config(sat_config.with_env_overrides());
             // `NIXIE_SAT_SEED=<u64>`: seed replication for benchmarking
             // (agent/memory/guides/benchmarking.md - a single trajectory is one sample of
