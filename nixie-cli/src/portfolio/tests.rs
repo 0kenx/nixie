@@ -21,7 +21,6 @@ fn test_strategy_apply() {
     let mut ctx = Context::new();
     let strategy = StrategyConfig {
         name: "test",
-        description: "test strategy",
         options: vec![("strategy", "cdcl"), ("simplify", "true")],
         solver_config: SolverConfig::balanced(),
         ordering: AssertOrdering::Original,

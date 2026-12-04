@@ -22,7 +22,6 @@ mod format;
 mod incremental;
 mod interactive;
 mod interpolate;
-mod learning;
 #[cfg(feature = "lsp")]
 mod lsp;
 mod maxsat;
@@ -130,14 +129,16 @@ fn maybe_handle_dashboard_render_command() -> anyhow::Result<bool> {
         .collect::<Vec<_>>();
     let args = PerfDashboardRenderArgs::try_parse_from(parse_args)?;
     #[cfg(feature = "bench")]
-    dashboard::perf::render_perf_dashboard(&args.perf, &args.output)?;
+    {
+        dashboard::perf::render_perf_dashboard(&args.perf, &args.output)?;
+        Ok(true)
+    }
     #[cfg(not(feature = "bench"))]
-    let _ = args;
-    #[cfg(not(feature = "bench"))]
-    eprintln!("`nixie dashboard render` needs the `bench` feature (issue #63)");
-    #[cfg(not(feature = "bench"))]
-    std::process::exit(2);
-    Ok(true)
+    {
+        let _ = args;
+        eprintln!("`nixie dashboard render` needs the `bench` feature (issue #63)");
+        std::process::exit(2)
+    }
 }
 
 /// Configuration file structure

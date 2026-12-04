@@ -134,15 +134,6 @@ impl DependencyGraph {
             || token.parse::<f64>().is_ok()
     }
 
-    /// Find assertions that depend on a given symbol
-    #[allow(dead_code)]
-    pub fn find_dependent_assertions(&self, symbol: &str) -> Vec<usize> {
-        self.symbol_assertions
-            .get(symbol)
-            .map(|set| set.iter().copied().collect())
-            .unwrap_or_default()
-    }
-
     /// Find symbols used by a given assertion
     pub fn find_assertion_symbols(&self, index: usize) -> Vec<String> {
         self.assertion_symbols
@@ -224,16 +215,6 @@ impl DependencyGraph {
 
         hubs.sort_by_key(|item| core::cmp::Reverse(item.1));
         hubs
-    }
-
-    /// Find isolated assertions (assertions with few symbol connections)
-    #[allow(dead_code)]
-    pub fn find_isolated_assertions(&self, threshold: usize) -> Vec<usize> {
-        self.assertion_symbols
-            .iter()
-            .filter(|(_, symbols)| symbols.len() <= threshold)
-            .map(|(index, _)| *index)
-            .collect()
     }
 }
 

@@ -37,7 +37,6 @@ pub struct QDimacsCnf {
 
 impl QDimacsCnf {
     /// Create a new empty QDIMACS CNF problem
-    #[allow(dead_code)]
     pub fn new(num_vars: usize) -> Self {
         Self {
             num_vars,
@@ -197,7 +196,6 @@ impl QDimacsCnf {
     }
 
     /// Write QDIMACS to a writer
-    #[allow(dead_code)]
     pub fn write<W: Write>(&self, mut writer: W) -> Result<(), String> {
         // Write comments
         for comment in &self.comments {

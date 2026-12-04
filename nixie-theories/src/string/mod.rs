@@ -65,7 +65,7 @@ pub use unicode::UnicodeCategory;
 // Sequence operation exports
 pub use sequence::{
     IntExpr, RegexId, SeqConstraint, SeqConstraintGen, SeqEvaluator, SeqExpr, SeqResult,
-    SeqRewriter, StringBuilder,
+    SeqRewriter,
 };
 
 // Word equation exports

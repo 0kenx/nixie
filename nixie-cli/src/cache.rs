@@ -45,7 +45,6 @@ pub struct ResultCache {
     /// In-memory cache
     memory_cache: HashMap<String, CacheEntry>,
     /// Maximum cache size (number of entries)
-    #[allow(dead_code)]
     max_entries: usize,
 }
 
@@ -70,7 +69,6 @@ impl ResultCache {
     }
 
     /// Compute hash of input
-    #[allow(dead_code)]
     fn hash_input(input: &str) -> String {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
@@ -81,7 +79,6 @@ impl ResultCache {
     }
 
     /// Get cache file path for a hash
-    #[allow(dead_code)]
     fn cache_file_path(&self, hash: &str) -> PathBuf {
         let mut path = self.cache_dir.clone();
         path.push(format!("{}.json", hash));
@@ -94,7 +91,6 @@ impl ResultCache {
     ///
     /// Returns an error when the system clock reads a time before the Unix
     /// epoch, which leaves no access time to record.
-    #[allow(dead_code)]
     pub fn get(&mut self, input: &str) -> Result<Option<CacheEntry>, String> {
         let hash = Self::hash_input(input);
         let now = unix_time_secs()?;
@@ -148,7 +144,6 @@ impl ResultCache {
     ///
     /// Returns an error when the system clock reads a time before the Unix
     /// epoch, which leaves no timestamp to store; nothing is cached then.
-    #[allow(dead_code)]
     pub fn put(&mut self, input: &str, result: &str, time_ms: u128) -> Result<(), String> {
         let hash = Self::hash_input(input);
         let now = unix_time_secs()?;
@@ -172,43 +167,6 @@ impl ResultCache {
         }
         Ok(())
     }
-
-    /// Clear all cache entries
-    #[allow(dead_code)]
-    pub fn clear(&mut self) {
-        self.memory_cache.clear();
-        if self.cache_dir.exists() {
-            let _ = fs::remove_dir_all(&self.cache_dir);
-            let _ = fs::create_dir_all(&self.cache_dir);
-        }
-    }
-
-    /// Get cache statistics
-    #[allow(dead_code)]
-    pub fn stats(&self) -> CacheStats {
-        let disk_entries = if self.cache_dir.exists() {
-            fs::read_dir(&self.cache_dir)
-                .map(|entries| entries.count())
-                .unwrap_or(0)
-        } else {
-            0
-        };
-
-        CacheStats {
-            memory_entries: self.memory_cache.len(),
-            disk_entries,
-        }
-    }
-}
-
-/// Cache statistics
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct CacheStats {
-    /// Number of entries in memory cache
-    pub memory_entries: usize,
-    /// Number of entries in disk cache
-    pub disk_entries: usize,
 }
 
 /// Benchmark tracking for performance comparison
@@ -269,50 +227,6 @@ impl BenchmarkTracker {
             .map_err(|e| format!("Failed to write benchmarks: {}", e))?;
         Ok(())
     }
-
-    /// Get statistics for a specific problem
-    #[allow(dead_code)]
-    pub fn get_stats(&self, problem: &str) -> BenchmarkStats {
-        let problem_entries: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|e| e.problem == problem)
-            .collect();
-
-        if problem_entries.is_empty() {
-            return BenchmarkStats::default();
-        }
-
-        let times: Vec<u128> = problem_entries.iter().map(|e| e.time_ms).collect();
-        let min_time = *times.iter().min().unwrap_or(&0);
-        let max_time = *times.iter().max().unwrap_or(&0);
-        let avg_time = if !times.is_empty() {
-            times.iter().sum::<u128>() / times.len() as u128
-        } else {
-            0
-        };
-
-        BenchmarkStats {
-            num_runs: problem_entries.len(),
-            min_time_ms: min_time,
-            max_time_ms: max_time,
-            avg_time_ms: avg_time,
-        }
-    }
-}
-
-/// Benchmark statistics
-#[derive(Debug, Clone, Default)]
-#[allow(dead_code)]
-pub struct BenchmarkStats {
-    /// Number of benchmark runs
-    pub num_runs: usize,
-    /// Minimum time
-    pub min_time_ms: u128,
-    /// Maximum time
-    pub max_time_ms: u128,
-    /// Average time
-    pub avg_time_ms: u128,
 }
 
 #[cfg(test)]

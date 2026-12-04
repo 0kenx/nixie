@@ -277,5 +277,4 @@ fn summary_label(analysis: &RegressionAnalysis) -> &'static str {
     }
 }
 
-#[allow(dead_code)]
 fn _stable_path(_path: &PathBuf) {}

@@ -101,7 +101,7 @@ impl Interval {
     /// Used by the tests of this module and of `int_root`; the engine builds
     /// its intervals endpoint-by-endpoint from the solver's bounds, where the
     /// two sides carry different tags and so cannot share one.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn closed(lo: Rational64, hi: Rational64, tag: u32) -> Self {
         Self {
             lo: Some(Bound::tagged(lo, tag)),

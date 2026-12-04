@@ -36,9 +36,9 @@ pub struct Literal {
     pub negated: bool,
 }
 
-#[allow(dead_code)]
 impl Literal {
     /// Create a positive literal
+    #[cfg(test)]
     #[must_use]
     pub fn pos(var: u32) -> Self {
         Self {
@@ -48,12 +48,14 @@ impl Literal {
     }
 
     /// Create a negative literal
+    #[cfg(test)]
     #[must_use]
     pub fn neg(var: u32) -> Self {
         Self { var, negated: true }
     }
 
     /// Negate this literal
+    #[cfg(test)]
     #[must_use]
     pub fn negate(self) -> Self {
         Self {
@@ -166,9 +168,6 @@ impl Default for DistributedConfig {
 /// Worker state tracked by coordinator
 #[derive(Debug)]
 struct WorkerState {
-    /// Worker identifier
-    #[allow(dead_code)]
-    worker_id: String,
     /// Currently assigned cube ID (if any)
     current_cube: Option<u64>,
     /// Last heartbeat time
@@ -561,7 +560,6 @@ fn handle_worker(
         workers_guard.insert(
             worker_id.to_string(),
             WorkerState {
-                worker_id: worker_id.to_string(),
                 current_cube: None,
                 last_heartbeat: Instant::now(),
                 stream: stream

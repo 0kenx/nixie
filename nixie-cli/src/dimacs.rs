@@ -4,7 +4,7 @@
 //! (issues #62, #63).
 
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 
 #[cfg(test)]
 use nixie_sat::dimacs::QuantifierBlock;
@@ -176,29 +176,6 @@ pub fn model_from_smtlib2(model: &str, num_vars: usize) -> Vec<i32> {
     }
 
     assignment
-}
-
-/// Write DIMACS satisfying assignment
-#[allow(dead_code)]
-pub fn write_sat_assignment<W: Write>(assignment: &[i32], mut writer: W) -> Result<(), String> {
-    writeln!(writer, "s SATISFIABLE").map_err(|e| format!("Failed to write SAT line: {}", e))?;
-    write!(writer, "v ").map_err(|e| format!("Failed to write assignment prefix: {}", e))?;
-
-    for &lit in assignment {
-        write!(writer, "{} ", lit).map_err(|e| format!("Failed to write literal: {}", e))?;
-    }
-
-    writeln!(writer, "0").map_err(|e| format!("Failed to write assignment end: {}", e))?;
-
-    Ok(())
-}
-
-/// Write DIMACS unsatisfiable result
-#[allow(dead_code)]
-pub fn write_unsat<W: Write>(mut writer: W) -> Result<(), String> {
-    writeln!(writer, "s UNSATISFIABLE")
-        .map_err(|e| format!("Failed to write UNSAT line: {}", e))?;
-    Ok(())
 }
 
 /// A flat, scanned DIMACS body: `(num_vars, lits)` where `lits` is the

@@ -40,7 +40,6 @@ pub mod subst;
 pub mod symtab;
 
 use crate::error::{ErrorKind, Result, SyntaxError};
-use crate::span::Span;
 use std::collections::HashSet;
 
 /// The result of translating a file.
@@ -234,10 +233,4 @@ fn splice(src: &str, found: &extract::Found, region: &str) -> (String, bool) {
         out.push_str("\\* END TRANSLATION\n");
     }
     (out, false)
-}
-
-/// The span helper used above, re-exported for the module's diagnostics.
-#[allow(dead_code)]
-fn _span() -> Span {
-    Span::default()
 }

@@ -89,15 +89,6 @@ impl Proof {
         Ok(())
     }
 
-    /// Verify that this is a complete proof (has a conclusion)
-    #[allow(dead_code)]
-    pub fn verify_complete(&self) -> Result<(), String> {
-        if self.conclusion.is_none() {
-            return Err("Proof has no conclusion (empty clause)".to_string());
-        }
-        self.verify()
-    }
-
     /// Verify a single proof step
     fn verify_step(&self, step: &ProofStep) -> Result<(), String> {
         match step.rule.as_str() {

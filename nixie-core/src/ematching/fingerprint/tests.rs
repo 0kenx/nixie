@@ -184,18 +184,6 @@ fn test_structural_vs_simple() {
 }
 
 #[test]
-fn test_compute_fingerprint_function() {
-    let mut manager = setup();
-    let x = manager.mk_var("x", manager.sorts.int_sort);
-
-    let fp1 = compute_fingerprint(x, &manager);
-    let fp2 = compute_fingerprint(x, &manager);
-
-    // Should be consistent
-    assert_eq!(fp1.hash(), fp2.hash());
-}
-
-#[test]
 fn test_complex_term_fingerprint() {
     let mut manager = setup();
     let mut cache = FingerprintCache::new_default();

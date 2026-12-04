@@ -6,7 +6,6 @@
 #![warn(missing_docs)]
 
 mod async_utils;
-mod pool;
 mod string_utils;
 
 pub mod js_api;

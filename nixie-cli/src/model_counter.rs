@@ -229,13 +229,6 @@ impl ModelCounter {
         self
     }
 
-    /// Create with custom confidence level
-    #[allow(dead_code)]
-    pub fn with_confidence(mut self, confidence: f64) -> Self {
-        self.confidence = confidence.clamp(0.0, 1.0);
-        self
-    }
-
     /// Use `budget` as the enumeration wall-clock ceiling (tests only).
     #[cfg(test)]
     fn with_wall_clock_budget(mut self, budget: std::time::Duration) -> Self {

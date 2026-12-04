@@ -220,7 +220,6 @@ impl NixieBackend {
     }
 
     /// Get hover information for SMT-LIB2 keywords
-    #[allow(dead_code)]
     fn get_keyword_hover(keyword: &str) -> Option<String> {
         match keyword {
             "set-logic" => Some("Sets the background logic for the SMT solver. Examples: QF_UF, QF_LIA, QF_BV, ALL".to_string()),
@@ -277,7 +276,6 @@ impl NixieBackend {
     }
 
     /// Get completion items for SMT-LIB2
-    #[allow(dead_code)]
     fn get_completions() -> Vec<CompletionItem> {
         vec![
             CompletionItem {

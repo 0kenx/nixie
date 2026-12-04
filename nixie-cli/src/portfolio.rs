@@ -210,9 +210,6 @@ pub fn diversify_script(script: &str, ordering: AssertOrdering) -> String {
 pub struct StrategyConfig {
     /// Name of the strategy
     pub name: &'static str,
-    /// Description of the strategy
-    #[allow(dead_code)]
-    pub description: &'static str,
     /// Options to set for this strategy (advisory: see module docs -- most
     /// keys are not yet consumed by `Context::set_option`).
     pub options: Vec<(&'static str, &'static str)>,
@@ -263,7 +260,6 @@ pub fn get_default_strategies() -> Vec<StrategyConfig> {
     vec![
         StrategyConfig {
             name: "CDCL-Aggressive",
-            description: "Fast preset (eager theory checking), Luby restarts, original assertion order",
             options: vec![
                 ("strategy", "cdcl"),
                 ("simplify", "true"),
@@ -279,7 +275,6 @@ pub fn get_default_strategies() -> Vec<StrategyConfig> {
         },
         StrategyConfig {
             name: "CDCL-Stable",
-            description: "Balanced preset (eager theory checking), Glucose restarts, reversed assertion order",
             options: vec![
                 ("strategy", "cdcl"),
                 ("simplify", "true"),
@@ -292,7 +287,6 @@ pub fn get_default_strategies() -> Vec<StrategyConfig> {
         },
         StrategyConfig {
             name: "DPLL-Lookahead",
-            description: "Lazy theory checking, Geometric restarts, shortest assertions first",
             options: vec![
                 ("strategy", "dpll"),
                 ("simplify", "true"),
@@ -308,7 +302,6 @@ pub fn get_default_strategies() -> Vec<StrategyConfig> {
         },
         StrategyConfig {
             name: "LocalSearch",
-            description: "Minimal preset (lazy theory checking, no simplification), LocalLbd restarts, longest assertions first",
             options: vec![
                 ("strategy", "local-search"),
                 ("simplify", "false"),
@@ -323,7 +316,6 @@ pub fn get_default_strategies() -> Vec<StrategyConfig> {
         },
         StrategyConfig {
             name: "Simplify-Heavy",
-            description: "Thorough preset (aggressive preprocessing), LocalLbd restarts, deterministically shuffled assertion order",
             options: vec![
                 ("strategy", "cdcl"),
                 ("simplify", "true"),

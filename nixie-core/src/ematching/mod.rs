@@ -44,7 +44,7 @@ pub(crate) mod quantifier_inst;
 pub mod relevancy;
 pub mod substitution;
 pub mod trigger;
-pub use fingerprint::{FingerprintCache, FingerprintConfig, TermFingerprint, compute_fingerprint};
+pub use fingerprint::{FingerprintCache, FingerprintConfig, TermFingerprint};
 pub use heuristics::{
     ConflictDrivenHeuristic, GreedyHeuristic, HeuristicConfig, HybridHeuristic,
     InstantiationHeuristic, InstantiationPriority,

@@ -110,7 +110,8 @@ enum Task<Op> {
 /// combine step never has to re-fetch and re-match the term kind.
 /// Kept alive by the unit tests (`eval_real` wrapper) even though the
 /// production `RealToFp` path now evaluates exact rationals instead
-/// (`fp_fold::eval_rational`).
+/// (`fp_fold::eval_rational`). Kept for the tests of `eval_real_core`.
+#[cfg(test)]
 enum RealOp {
     Neg(TermId),
     Sub(TermId, TermId),
@@ -386,7 +387,7 @@ impl<'a> FpModelFinder<'a> {
     /// Kept alive by the unit tests (the `eval_real` wrapper) even though
     /// the production `RealToFp` path now evaluates exact rationals
     /// (`fp_fold::eval_rational`).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     fn eval_real_core(
         &self,
         root: TermId,

@@ -68,7 +68,6 @@ impl Checkpoint {
     ///
     /// Returns an error when the system clock reads a time before the Unix
     /// epoch, which leaves no timestamp to name the checkpoint by.
-    #[allow(dead_code)]
     pub fn new(
         problem: String,
         logic: Option<String>,
@@ -89,7 +88,6 @@ impl Checkpoint {
     }
 
     /// Create a new checkpoint with explicit timestamp (useful for testing)
-    #[allow(dead_code)]
     pub fn with_timestamp(
         timestamp: u64,
         problem: String,
@@ -176,30 +174,6 @@ impl Checkpoint {
 
         Ok(checkpoints)
     }
-
-    /// Delete a checkpoint file
-    #[allow(dead_code)]
-    pub fn delete(&self, checkpoint_dir: &Path) -> Result<(), String> {
-        let checkpoint_file = checkpoint_dir.join(format!("{}.json", self.id));
-        fs::remove_file(&checkpoint_file).map_err(|e| format!("Failed to delete checkpoint: {}", e))
-    }
-
-    /// Get the most recent checkpoint for a problem
-    #[allow(dead_code)]
-    pub fn get_latest(checkpoint_dir: &Path, problem_hash: &str) -> Result<Option<Self>, String> {
-        let checkpoints = Self::list_checkpoints(checkpoint_dir)?;
-
-        for checkpoint_file in checkpoints {
-            if let Ok(checkpoint) = Self::load(&checkpoint_file) {
-                // Simple hash check - in production, use a proper hash
-                if checkpoint.id.contains(problem_hash) {
-                    return Ok(Some(checkpoint));
-                }
-            }
-        }
-
-        Ok(None)
-    }
 }
 
 /// Record separator used to pack multiple (possibly multi-line) output
@@ -275,7 +249,6 @@ pub fn find_for_problem(dir: &Path, problem: &str) -> Option<Checkpoint> {
 
 impl SolverState {
     /// Create a new empty solver state
-    #[allow(dead_code)]
     pub fn new() -> Self {
         Self {
             learned_clauses: Vec::new(),
@@ -298,95 +271,12 @@ impl Default for SolverState {
 
 impl ProgressInfo {
     /// Create a new progress info
-    #[allow(dead_code)]
     pub fn new(elapsed_ms: u128, completion_pct: f64, phase: String) -> Self {
         Self {
             elapsed_ms,
             completion_pct,
             phase,
             metadata: std::collections::HashMap::new(),
-        }
-    }
-
-    /// Add metadata
-    #[allow(dead_code)]
-    pub fn with_metadata(mut self, key: String, value: String) -> Self {
-        self.metadata.insert(key, value);
-        self
-    }
-}
-
-/// Checkpoint manager for handling periodic checkpointing
-#[allow(dead_code)]
-pub struct CheckpointManager {
-    /// Directory where checkpoints are saved
-    checkpoint_dir: PathBuf,
-    /// Checkpoint interval in seconds
-    interval_secs: u64,
-    /// Maximum number of checkpoints to keep
-    max_checkpoints: usize,
-    /// Last checkpoint time
-    last_checkpoint: Option<std::time::Instant>,
-}
-
-impl CheckpointManager {
-    /// Create a new checkpoint manager
-    #[allow(dead_code)]
-    pub fn new(checkpoint_dir: PathBuf, interval_secs: u64, max_checkpoints: usize) -> Self {
-        Self {
-            checkpoint_dir,
-            interval_secs,
-            max_checkpoints,
-            last_checkpoint: None,
-        }
-    }
-
-    /// Check if it's time to create a new checkpoint
-    #[allow(dead_code)]
-    pub fn should_checkpoint(&self) -> bool {
-        if let Some(last) = self.last_checkpoint {
-            last.elapsed().as_secs() >= self.interval_secs
-        } else {
-            true // First checkpoint
-        }
-    }
-
-    /// Save a checkpoint and update internal state
-    #[allow(dead_code)]
-    pub fn save_checkpoint(&mut self, checkpoint: Checkpoint) -> Result<PathBuf, String> {
-        let path = checkpoint.save(&self.checkpoint_dir)?;
-        self.last_checkpoint = Some(std::time::Instant::now());
-
-        // Clean up old checkpoints
-        self.cleanup_old_checkpoints()?;
-
-        Ok(path)
-    }
-
-    /// Remove old checkpoints keeping only the most recent max_checkpoints
-    #[allow(dead_code)]
-    fn cleanup_old_checkpoints(&self) -> Result<(), String> {
-        let mut checkpoints = Checkpoint::list_checkpoints(&self.checkpoint_dir)?;
-
-        if checkpoints.len() > self.max_checkpoints {
-            // Keep only the most recent max_checkpoints
-            for checkpoint_file in checkpoints.drain(self.max_checkpoints..) {
-                let _ = fs::remove_file(checkpoint_file);
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Load the most recent checkpoint
-    #[allow(dead_code)]
-    pub fn load_latest(&self) -> Result<Option<Checkpoint>, String> {
-        let checkpoints = Checkpoint::list_checkpoints(&self.checkpoint_dir)?;
-
-        if let Some(checkpoint_file) = checkpoints.first() {
-            Ok(Some(Checkpoint::load(checkpoint_file)?))
-        } else {
-            Ok(None)
         }
     }
 }

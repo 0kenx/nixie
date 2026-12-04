@@ -1,5 +1,4 @@
 //! Memory Management for WASM/JS Interop
-#![allow(dead_code)] // Under development
 //!
 //! This module provides efficient memory management utilities for sharing
 //! data between JavaScript and WebAssembly with minimal copying.
@@ -212,8 +211,6 @@ impl Default for MemoryPool {
 /// Shared memory view for zero-copy operations
 #[wasm_bindgen]
 pub struct SharedMemoryView {
-    /// Pointer to data (for tracking)
-    data_ptr: usize,
     /// Size of the view
     size: usize,
     /// Whether this view owns the data
@@ -226,7 +223,6 @@ impl SharedMemoryView {
     #[wasm_bindgen(constructor)]
     pub fn new(size: usize) -> Self {
         Self {
-            data_ptr: 0,
             size,
             owns_data: true,
         }
@@ -272,8 +268,6 @@ struct AllocationInfo {
     id: usize,
     size: usize,
     timestamp: f64,
-    #[allow(dead_code)]
-    stack_trace: Option<String>,
 }
 
 #[wasm_bindgen]
@@ -319,7 +313,6 @@ impl MemoryManager {
                     id,
                     size: buffer.len(),
                     timestamp,
-                    stack_trace: None,
                 },
             );
         }

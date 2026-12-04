@@ -261,37 +261,6 @@ fn test_eval_unit() {
 }
 
 #[test]
-fn test_string_builder_random() {
-    let mut builder = StringBuilder::new();
-    let s = builder.random_string(10);
-    assert_eq!(s.len(), 10);
-}
-
-#[test]
-fn test_string_builder_containing() {
-    let mut builder = StringBuilder::new();
-    let s = builder.string_containing("test", 20);
-    assert!(s.contains("test"));
-    assert!(s.len() >= 20);
-}
-
-#[test]
-fn test_string_builder_prefix() {
-    let mut builder = StringBuilder::new();
-    let s = builder.string_with_prefix("hello", 10);
-    assert!(s.starts_with("hello"));
-    assert_eq!(s.len(), 10);
-}
-
-#[test]
-fn test_string_builder_suffix() {
-    let mut builder = StringBuilder::new();
-    let s = builder.string_with_suffix("world", 10);
-    assert!(s.ends_with("world"));
-    assert_eq!(s.len(), 10);
-}
-
-#[test]
 fn test_rewriter_concat() {
     let mut rewriter = SeqRewriter::new();
     let expr = SeqExpr::Concat(vec![

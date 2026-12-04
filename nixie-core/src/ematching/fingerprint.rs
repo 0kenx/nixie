@@ -555,14 +555,5 @@ impl FingerprintCache {
     }
 }
 
-/// Compute a fingerprint for a term without caching
-pub fn compute_fingerprint(term_id: TermId, manager: &TermManager) -> TermFingerprint {
-    let mut cache = FingerprintCache::new(FingerprintConfig {
-        enable_cache: false,
-        ..Default::default()
-    });
-    cache.compute(term_id, manager)
-}
-
 #[cfg(test)]
 mod tests;

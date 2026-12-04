@@ -40,11 +40,6 @@ fn test_dependency_analysis() {
 
     assert_eq!(graph.declared_symbols.len(), 2);
     assert_eq!(graph.assertions.len(), 3);
-
-    // Check that x is used in assertions 0 and 2
-    let x_assertions = graph.find_dependent_assertions("x");
-    assert!(x_assertions.contains(&0));
-    assert!(x_assertions.contains(&2));
 }
 
 #[test]

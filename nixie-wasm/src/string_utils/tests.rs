@@ -4,43 +4,6 @@
 use super::*;
 
 #[test]
-fn test_string_builder() {
-    let mut builder = JsStringBuilder::new();
-    builder.push_str("Hello").push(' ').push_str("World");
-    assert_eq!(builder.as_str(), "Hello World");
-    assert_eq!(builder.len(), 11);
-    assert!(!builder.is_empty());
-}
-
-#[test]
-fn test_string_builder_with_capacity() {
-    let builder = JsStringBuilder::with_capacity(100);
-    assert_eq!(builder.len(), 0);
-    assert!(builder.is_empty());
-}
-
-#[test]
-fn test_string_builder_clear() {
-    let mut builder = JsStringBuilder::new();
-    builder.push_str("test");
-    assert!(!builder.is_empty());
-    builder.clear();
-    assert!(builder.is_empty());
-}
-
-#[test]
-fn test_string_builder_from_string() {
-    let builder = JsStringBuilder::from("test".to_string());
-    assert_eq!(builder.as_str(), "test");
-}
-
-#[test]
-fn test_string_builder_from_str() {
-    let builder = JsStringBuilder::from("test");
-    assert_eq!(builder.as_str(), "test");
-}
-
-#[test]
 fn test_join_strings_empty() {
     let strings: Vec<String> = vec![];
     let result = join_strings(&strings, ", ");

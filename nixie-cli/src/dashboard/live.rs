@@ -24,9 +24,6 @@ use tokio::sync::broadcast;
 pub struct DashboardState {
     /// Broadcast channel for sending updates to all WebSocket clients
     pub tx: broadcast::Sender<DashboardStats>,
-    /// Current solver statistics (updated by solver; broadcast to clients via update_stats)
-    #[allow(dead_code)]
-    pub stats: DashboardStats,
     /// Whether solving is currently paused
     pub paused: AtomicBool,
     /// Whether solving should be cancelled
@@ -85,7 +82,6 @@ impl DashboardState {
         let (tx, _) = broadcast::channel(100);
         Arc::new(Self {
             tx,
-            stats: DashboardStats::default(),
             paused: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
             restart_threshold: AtomicU64::new(100),
@@ -94,40 +90,10 @@ impl DashboardState {
         })
     }
 
-    /// Update statistics from the solver; broadcasts to all connected WebSocket clients.
-    #[allow(dead_code)]
-    pub fn update_stats(&self, stats: DashboardStats) {
-        // Ignore send errors (no receivers)
-        let _ = self.tx.send(stats);
-    }
-
     /// Check if solving is paused
     #[must_use]
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
-    }
-
-    /// Check if solving is cancelled; intended for solver integration hooks.
-    #[must_use]
-    #[allow(dead_code)]
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
-    }
-
-    /// Set the current solver phase label displayed on the dashboard.
-    #[allow(dead_code)]
-    pub fn set_phase(&self, phase: &str) {
-        if let Ok(mut p) = self.phase.lock() {
-            *p = phase.to_string();
-        }
-    }
-
-    /// Start timing from the current instant; used by solver integration.
-    #[allow(dead_code)]
-    pub fn start_timing(&self) {
-        if let Ok(mut start) = self.start_time.lock() {
-            *start = Some(std::time::Instant::now());
-        }
     }
 
     /// Get elapsed time in milliseconds

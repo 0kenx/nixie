@@ -76,13 +76,7 @@ pub enum TptpTerm {
     Function(String, Vec<TptpTerm>),
 }
 
-#[allow(dead_code)]
 impl TptpTerm {
-    /// Check if this term is a variable
-    pub fn is_variable(&self) -> bool {
-        matches!(self, TptpTerm::Variable(_))
-    }
-
     /// Get all variables in this term.
     ///
     /// Iterative (explicit heap stack): `f(f(f(...)))` nesting comes straight
@@ -1187,9 +1181,10 @@ impl TptpParser {
     }
 }
 
-#[allow(dead_code)]
 impl TptpProblem {
-    /// Parse a TPTP problem from a string
+    /// Parse a TPTP problem from a string – the tests' entry point; the
+    /// product reads through [`TptpParser::parse_reader`].
+    #[cfg(test)]
     pub fn parse(input: &str) -> Result<Self, String> {
         let mut parser = TptpParser::new(input);
         parser.parse_problem()
@@ -1351,7 +1346,6 @@ impl TptpProblem {
 
 /// SZS status codes for TPTP output
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum SzsStatus {
     /// The conjecture is a theorem (proven)
     Theorem,
@@ -1367,10 +1361,6 @@ pub enum SzsStatus {
     Timeout,
     /// Error
     Error,
-    /// Resource out (memory, etc.)
-    ResourceOut,
-    /// Given up
-    GaveUp,
 }
 
 impl fmt::Display for SzsStatus {
@@ -1383,8 +1373,6 @@ impl fmt::Display for SzsStatus {
             SzsStatus::Unknown => write!(f, "Unknown"),
             SzsStatus::Timeout => write!(f, "Timeout"),
             SzsStatus::Error => write!(f, "Error"),
-            SzsStatus::ResourceOut => write!(f, "ResourceOut"),
-            SzsStatus::GaveUp => write!(f, "GaveUp"),
         }
     }
 }

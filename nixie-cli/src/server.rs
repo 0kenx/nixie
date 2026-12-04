@@ -91,7 +91,8 @@ pub struct SolveRequest {
     /// Optional logic to use (e.g., "QF_LIA", "QF_BV")
     #[serde(default)]
     pub logic: Option<String>,
-    /// Optional timeout in milliseconds
+    /// Optional timeout in milliseconds – accepted and, as yet, ignored: the
+    /// solver has no time limit to hand it to (#144).
     #[serde(default)]
     #[allow(dead_code)]
     pub timeout_ms: Option<u64>,
@@ -191,7 +192,8 @@ pub struct OptimizeRequest {
     pub direction: String,
     /// Variable to optimize
     pub objective: String,
-    /// Optional timeout in milliseconds
+    /// Optional timeout in milliseconds – accepted and, as yet, ignored: the
+    /// solver has no time limit to hand it to (#144).
     #[serde(default)]
     #[allow(dead_code)]
     pub timeout_ms: Option<u64>,
