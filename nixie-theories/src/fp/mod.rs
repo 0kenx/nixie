@@ -22,7 +22,6 @@
 pub mod fold;
 pub mod ground_check;
 pub mod ieee754_full;
-pub mod interval_arithmetic;
 pub mod model_finder;
 mod solver;
 

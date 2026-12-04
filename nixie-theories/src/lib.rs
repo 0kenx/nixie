@@ -96,7 +96,6 @@ pub mod euf;
 pub mod ff_euf;
 pub mod ff_theory;
 pub mod fp;
-pub mod fp_interval_prop;
 pub mod fsm;
 pub mod goal;
 pub mod graph;
@@ -158,11 +157,6 @@ pub use watched::{WatchList, WatchStats, WatchedConstraint};
 // Array eager expansion exports
 pub use array_eager_expand::{
     EagerArrayExpander, EagerExpandConfig, EagerExpandStats, ExpandedArray,
-};
-
-// Floating-point interval propagation exports
-pub use fp_interval_prop::{
-    FpInterval, FpIntervalPropagator, FpIntervalStats, RoundingMode as FpIntervalRoundingMode,
 };
 
 // String length propagation exports

@@ -1329,3 +1329,33 @@ impl CharValue {
 /// Trail entry for backtracking
 #[derive(Debug, Clone)]
 struct TrailEntry {}
+
+/// The defaults of the four character types, beside the types (they sat in
+/// four `*_traits` modules no other module named).
+impl Default for CharConfig {
+    fn default() -> Self {
+        Self {
+            max_code_point: 0x10FFFF,
+            normalize_unicode: true,
+            case_folding: true,
+        }
+    }
+}
+
+impl Default for CharSolver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Default for CharDomain {
+    fn default() -> Self {
+        Self::full()
+    }
+}
+
+impl Default for AdvancedCharSolver {
+    fn default() -> Self {
+        Self::new()
+    }
+}

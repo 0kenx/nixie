@@ -7,9 +7,6 @@
 //! - Special value handling
 
 use nixie_theories::fp::ieee754_full::{FpClass, Ieee754Engine};
-use nixie_theories::fp::interval_arithmetic::{
-    ComparisonOp, ErrorBounds, FpInterval, IntervalEngine,
-};
 use nixie_theories::fp::{FpFormat, FpRoundingMode, FpValue};
 
 #[test]
@@ -93,87 +90,6 @@ fn test_classification() {
 
     let inf = FpValue::pos_infinity(FpFormat::FLOAT32);
     assert_eq!(engine.classify(&inf), FpClass::PositiveInfinity);
-}
-
-#[test]
-fn test_interval_basic_operations() {
-    let mut engine = IntervalEngine::new();
-
-    // Test interval addition
-    let a = FpInterval::new(FpValue::from_f32(1.0), FpValue::from_f32(2.0));
-    let b = FpInterval::new(FpValue::from_f32(3.0), FpValue::from_f32(4.0));
-    let result = engine.add(&a, &b);
-
-    // [1,2] + [3,4] should contain [4,6]
-    assert!(result.contains(&FpValue::from_f32(4.0)));
-    assert!(result.contains(&FpValue::from_f32(6.0)));
-    assert!(result.contains(&FpValue::from_f32(5.0)));
-
-    // Test interval multiplication
-    let c = FpInterval::new(FpValue::from_f32(2.0), FpValue::from_f32(3.0));
-    let d = FpInterval::new(FpValue::from_f32(4.0), FpValue::from_f32(5.0));
-    let result = engine.mul(&c, &d);
-
-    // [2,3] * [4,5] should contain [8,15]
-    assert!(result.contains(&FpValue::from_f32(8.0)));
-    assert!(result.contains(&FpValue::from_f32(15.0)));
-}
-
-#[test]
-fn test_interval_properties() {
-    let interval = FpInterval::new(FpValue::from_f32(1.0), FpValue::from_f32(5.0));
-
-    // Test containment
-    assert!(interval.contains(&FpValue::from_f32(3.0)));
-    assert!(!interval.contains(&FpValue::from_f32(6.0)));
-
-    // Test width
-    let width = interval.width();
-    let w = width.to_f32().unwrap_or(0.0);
-    assert!((w - 4.0).abs() < 0.01);
-
-    // Test midpoint
-    let mid = interval.midpoint();
-    assert_eq!(mid.to_f32(), Some(3.0));
-}
-
-#[test]
-fn test_interval_intersection() {
-    let a = FpInterval::new(FpValue::from_f32(1.0), FpValue::from_f32(5.0));
-    let b = FpInterval::new(FpValue::from_f32(3.0), FpValue::from_f32(7.0));
-
-    let intersection = a.intersection(&b);
-
-    // [1,5] ∩ [3,7] = [3,5]
-    assert!(intersection.contains(&FpValue::from_f32(3.0)));
-    assert!(intersection.contains(&FpValue::from_f32(5.0)));
-    assert!(intersection.contains(&FpValue::from_f32(4.0)));
-    assert!(!intersection.contains(&FpValue::from_f32(2.0)));
-    assert!(!intersection.contains(&FpValue::from_f32(6.0)));
-}
-
-#[test]
-fn test_interval_hull() {
-    let a = FpInterval::new(FpValue::from_f32(1.0), FpValue::from_f32(3.0));
-    let b = FpInterval::new(FpValue::from_f32(5.0), FpValue::from_f32(7.0));
-
-    let hull = a.hull(&b);
-
-    // [1,3] ∪ [5,7] = [1,7]
-    assert!(hull.contains(&FpValue::from_f32(1.0)));
-    assert!(hull.contains(&FpValue::from_f32(7.0)));
-    assert!(hull.contains(&FpValue::from_f32(4.0))); // Gap is included
-}
-
-#[test]
-fn test_error_bounds() {
-    let mut bounds = ErrorBounds::new(FpFormat::FLOAT32);
-    let mut engine = IntervalEngine::new();
-
-    let interval = FpInterval::new(FpValue::from_f32(1.0), FpValue::from_f32(1.1));
-    bounds.update(&interval, &mut engine);
-
-    assert!(bounds.operations > 0);
 }
 
 #[test]
@@ -392,60 +308,6 @@ fn test_abs_neg_operations() {
     let pos = FpValue::from_f32(3.0);
     let abs_pos = engine.abs(&pos);
     assert_eq!(abs_pos.to_f32(), Some(3.0));
-}
-
-#[test]
-fn test_interval_power() {
-    let mut engine = IntervalEngine::new();
-
-    // Test even power
-    let a = FpInterval::new(FpValue::from_f32(-2.0), FpValue::from_f32(3.0));
-    let result = engine.powi(&a, 2);
-
-    // [-2,3]^2 should contain [0,9]
-    assert!(result.contains(&FpValue::from_f32(0.0)));
-    assert!(result.contains(&FpValue::from_f32(9.0)));
-
-    // Test odd power
-    let b = FpInterval::new(FpValue::from_f32(1.0), FpValue::from_f32(2.0));
-    let result = engine.powi(&b, 3);
-
-    // [1,2]^3 should contain [1,8]
-    assert!(result.contains(&FpValue::from_f32(1.0)));
-    assert!(result.contains(&FpValue::from_f32(8.0)));
-}
-
-#[test]
-fn test_interval_refinement() {
-    let mut engine = IntervalEngine::new();
-
-    let a = FpInterval::new(FpValue::from_f32(1.0), FpValue::from_f32(10.0));
-    let b = FpInterval::new(FpValue::from_f32(5.0), FpValue::from_f32(15.0));
-
-    // Refine with a < b constraint
-    let (refined_a, refined_b) = engine.refine_comparison(&a, &b, ComparisonOp::Lt);
-
-    // After refinement, upper bound of a should be <= upper bound of b
-    assert!(
-        refined_a.upper.to_f32().unwrap_or(0.0) <= refined_b.upper.to_f32().unwrap_or(f32::MAX)
-    );
-}
-
-#[test]
-fn test_interval_subset_and_overlap() {
-    let a = FpInterval::new(FpValue::from_f32(2.0), FpValue::from_f32(3.0));
-    let b = FpInterval::new(FpValue::from_f32(1.0), FpValue::from_f32(5.0));
-    let c = FpInterval::new(FpValue::from_f32(4.0), FpValue::from_f32(6.0));
-
-    // a is subset of b
-    assert!(a.is_subset_of(&b));
-    assert!(!b.is_subset_of(&a));
-
-    // a and b overlap
-    assert!(a.overlaps(&b));
-
-    // a and c don't overlap
-    assert!(!a.overlaps(&c));
 }
 
 #[test]

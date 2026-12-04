@@ -19,7 +19,6 @@ mod bool_ir;
 mod division_opt;
 pub mod ground_check;
 mod propagator;
-pub mod simd_ops;
 mod solver;
 mod word_level;
 
