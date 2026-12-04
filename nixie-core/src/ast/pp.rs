@@ -116,7 +116,7 @@ pub fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) {
                             Frame::Term(*b),
                             Frame::Tok(" "),
                             Frame::Term(*a),
-                            Frame::Tok("(xor"),
+                            Frame::Tok("(xor "),
                         ]);
                     }
                     TermKind::Implies(a, b) => {
@@ -125,7 +125,7 @@ pub fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) {
                             Frame::Term(*b),
                             Frame::Tok(" "),
                             Frame::Term(*a),
-                            Frame::Tok("(=>"),
+                            Frame::Tok("(=> "),
                         ]);
                     }
                     TermKind::Ite(c, a, b) => {
@@ -137,14 +137,14 @@ pub fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) {
                             Frame::Term(*b),
                             Frame::Tok(" "),
                             Frame::Term(*a),
-                            Frame::Tok("(="),
+                            Frame::Tok("(= "),
                         ]);
                     }
                     TermKind::Distinct(args) => {
                         push_nary(&mut stack, args, "(distinct ");
                     }
                     TermKind::Neg(a) => {
-                        push_app(&mut stack, "(-", &[*a]);
+                        push_app(&mut stack, "(- ", &[*a]);
                     }
                     TermKind::Add(args) => {
                         push_nary(&mut stack, args, "(+ ");
@@ -155,7 +155,7 @@ pub fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) {
                             Frame::Term(*b),
                             Frame::Tok(" "),
                             Frame::Term(*a),
-                            Frame::Tok("(-"),
+                            Frame::Tok("(- "),
                         ]);
                     }
                     TermKind::Mul(args) => {
@@ -165,11 +165,12 @@ pub fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) {
                         stack.extend([
                             Frame::Close(1),
                             Frame::Term(*b),
+                            Frame::Tok(" "),
                             Frame::Term(*a),
                             if manager.sorts.get(term.sort).is_some_and(|s| s.is_real()) {
-                                Frame::Tok("(/")
+                                Frame::Tok("(/ ")
                             } else {
-                                Frame::Tok("div")
+                                Frame::Tok("(div ")
                             },
                         ]);
                     }
@@ -196,15 +197,22 @@ pub fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) {
                     }
                     // Uninterpreted application: SMT-LIB allows any atom head.
                     TermKind::Apply { func, args } => {
+                        // Pop order is print order: `(`, the name, a space,
+                        // the arguments separated by spaces, `)`.
                         stack.push(Frame::Close(1));
-                        for a in args.iter().rev() {
+                        for (k, a) in args.iter().enumerate().rev() {
                             stack.push(Frame::Term(*a));
+                            if k > 0 {
+                                // popped between this argument and the
+                                // previous one
+                                stack.push(Frame::Tok(" "));
+                            }
                         }
                         // `func` is the interned symbol name directly.
                         let resolved = manager.resolve_str(*func).replace('|', "_");
-                        stack.push(Frame::Tok("("));
-                        stack.push(Frame::Name(resolved.into_boxed_str()));
                         stack.push(Frame::Tok(" "));
+                        stack.push(Frame::Name(resolved.into_boxed_str()));
+                        stack.push(Frame::Tok("("));
                     }
                     TermKind::Select(a, i) => {
                         stack.extend([

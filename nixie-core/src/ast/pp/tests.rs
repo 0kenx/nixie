@@ -69,3 +69,39 @@ fn deep_chain_prints_without_recursion() {
     assert_eq!(s.matches("(+").count(), 40_000);
     assert_well_formed(&s);
 }
+
+/// Every application head is separated from its first argument: the
+/// printer's output is what `NIXIE_THEORY_CONFLICT_DUMP` hands to z3, and
+/// `(=x0 3)` / `(xorp q)` / `div a b)` are not SMT-LIB.  The spelling of
+/// each two-place head, an uninterpreted application, and the real and the
+/// integer division.
+#[test]
+fn every_head_is_separated_from_its_arguments() {
+    let mut m = TermManager::new();
+    let (i, r, b) = (m.sorts.int_sort, m.sorts.real_sort, m.sorts.bool_sort);
+    let x = m.mk_var("x", i);
+    let y = m.mk_var("y", i);
+    let three = m.mk_int(3);
+    let p = m.mk_var("p", b);
+    let q = m.mk_var("q", b);
+    let xr = m.mk_var("xr", r);
+    let yr = m.mk_var("yr", r);
+    let eq = m.mk_eq(x, three);
+    let xor = m.mk_xor(p, q);
+    let imp = m.mk_implies(p, q);
+    let sub = m.mk_sub(x, y);
+    let neg = m.mk_neg(x);
+    let div = m.mk_div(x, y);
+    let rdiv = m.mk_rdiv(xr, yr);
+    let app = m.mk_apply("f", [x, y], i);
+    let nullary = m.mk_apply("g", [], i);
+    assert_eq!(to_smt2(&m, eq), "(= x 3)");
+    assert_eq!(to_smt2(&m, xor), "(xor p q)");
+    assert_eq!(to_smt2(&m, imp), "(=> p q)");
+    assert_eq!(to_smt2(&m, sub), "(- x y)");
+    assert_eq!(to_smt2(&m, neg), "(- x)");
+    assert_eq!(to_smt2(&m, div), "(div x y)");
+    assert_eq!(to_smt2(&m, rdiv), "(/ xr yr)");
+    assert_eq!(to_smt2(&m, app), "(f x y)");
+    assert_eq!(to_smt2(&m, nullary), "(g )");
+}
