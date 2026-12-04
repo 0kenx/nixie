@@ -740,6 +740,8 @@ impl UserPropagator for CpModel {
 }
 
 #[cfg(test)]
+mod hall_tests;
+#[cfg(test)]
 mod redundant_tests;
 #[cfg(test)]
 mod regular_support_tests;

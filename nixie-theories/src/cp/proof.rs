@@ -214,6 +214,31 @@ impl CpStatement {
         // Unsatisfiability of any one original global under the restricted
         // domains suffices. Aliased positions share one enumeration digit.
         for constraint in &self.constraints {
+            if let Constraint::AllDifferent(members) = constraint {
+                // Hall's condition decides an all-different without an
+                // enumeration: when the remaining domains of its variables
+                // hold fewer distinct values than it has positions, no
+                // tuple can assign them all differently.  (A repeated
+                // position refutes it on its own.)  Eight positions over
+                // seven values used to exhaust a 5 000 000-unit budget on
+                // 7⁸ tuples where the union costs one unit per value.
+                let mut union: Vec<&BigInt> = Vec::new();
+                for &v in members {
+                    for &index in &remaining[v.0] {
+                        spend(budget)?;
+                        let value = &self.domains[v.0].values[index];
+                        if !union.contains(&value) {
+                            union.push(value);
+                        }
+                    }
+                }
+                let mut positions = members.clone();
+                positions.sort_unstable();
+                positions.dedup();
+                if positions.len() < members.len() || union.len() < positions.len() {
+                    return Ok(());
+                }
+            }
             let mut vars = constraint.variables();
             vars.sort_unstable();
             vars.dedup();

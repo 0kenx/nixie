@@ -438,3 +438,45 @@ fn a_redundant_cumulative_is_still_checked_on_the_certified_model() {
         }
     }
 }
+
+/// The pigeonhole over CP domains, certified: eight positions over seven
+/// values under `alldifferent` are refuted at the first callback, and the
+/// independent lemma checker certifies the conflict by Hall's condition on
+/// the whole constraint (issue #122) – where its enumeration of the 7⁸
+/// tuples exhausted the proof budget and the certificate failed.
+#[test]
+fn a_pigeonhole_conflict_is_certified_without_the_tuple_enumeration() {
+    let mut tm = TermManager::new();
+    let mut cp = CpModel::new(&tm);
+    let mut vars = Vec::new();
+    for i in 0..8 {
+        let entries: Vec<_> = (0..7)
+            .map(|j| {
+                let atom = tm.mk_var(&format!("s{i}_{j}"), tm.sorts.bool_sort);
+                (j.into(), atom)
+            })
+            .collect();
+        vars.push(cp.variable(entries, &mut tm).unwrap());
+    }
+    cp.alldifferent(vars).unwrap();
+    let mut solver = Solver::with_config(nixie_solver::SolverConfig::default().certified());
+    solver.register_cp(cp, &mut tm).unwrap();
+    let before = std::time::Instant::now();
+    assert_eq!(
+        solver.check(&mut tm),
+        SolverResult::Unsat,
+        "{:?}",
+        solver.certification_failure()
+    );
+    assert_eq!(solver.certification_failure(), None);
+    // The certificate replays under a budget the enumeration could not
+    // have met (one lemma at 5 000 000 units exhausted it before).
+    let (originals, graphs, assertions) = solver.cp_proof_inputs();
+    let proof = solver.get_cp_proof().expect("a refutation carries a proof");
+    assert!(!proof.lemmas.is_empty());
+    proof
+        .check(&originals, &graphs, &assertions, &mut tm, 1_000_000)
+        .expect("the proof replays within a million work units");
+    // And quickly: no tuple enumeration anywhere on the way.
+    assert!(before.elapsed().as_secs() < 20, "{:?}", before.elapsed());
+}
