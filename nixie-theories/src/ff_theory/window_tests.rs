@@ -68,7 +68,7 @@ fn front_end(
     let (enc, generators) =
         encode_generators(manager, field, &f, assertions, 1 << 20).expect("encodes");
     drop(enc);
-    let rewritten = match linear_core(&f, field, generators) {
+    let rewritten = match linear_core(&f, field, generators, true) {
         FrontResult::Rewritten(gens, _exprs) => gens,
         FrontResult::Inconsistent(..) => panic!("planted corpus goal is consistent"),
     };

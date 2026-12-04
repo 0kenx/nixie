@@ -272,6 +272,16 @@ fn random_linear_systems_agree_with_an_independent_elimination() {
                             folded_false || core.certificate.is_some(),
                             "p = {p}, n = {n}: certified"
                         );
+                        // The combination of a dependent row reaches the
+                        // certificate through the sparse per-row map (the
+                        // dense vector it replaced was the memory of a
+                        // large system): every certificate re-verifies.
+                        if let Some(certificate) = &core.certificate {
+                            assert!(
+                                certificate.verify(&manager, &assertions),
+                                "p = {p}, n = {n}: the certificate does not re-verify"
+                            );
+                        }
                     }
                     other => panic!("p = {p}, n = {n}: {other:?}"),
                 }

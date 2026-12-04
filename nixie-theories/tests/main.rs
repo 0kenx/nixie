@@ -64,6 +64,8 @@ mod cp_table_certificates;
 mod datatype_integration;
 #[path = "ff_binary_oracle.rs"]
 mod ff_binary_oracle;
+#[path = "ff_linear_core_memory.rs"]
+mod ff_linear_core_memory;
 #[path = "ff_linear_point.rs"]
 mod ff_linear_point;
 #[path = "ff_oracle.rs"]

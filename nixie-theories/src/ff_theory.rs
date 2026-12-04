@@ -645,7 +645,7 @@ pub fn check_conjunction(
                 // of 𝔽₇ (pⁿ > 2²²) used to go to the cascade and run for
                 // minutes, growing past the gigabytes, with no verdict –
                 // and seven went through 7⁷ points.
-                match linear_core(&f, field, generators.clone()) {
+                match linear_core(&f, field, generators.clone(), false) {
                     FrontResult::Inconsistent(core, certificate) => {
                         return FfOutcome::Unsat(FfCore {
                             fact_indices: core.into_iter().collect(),
@@ -665,7 +665,7 @@ pub fn check_conjunction(
                 // none – certified mode would otherwise decline every
                 // tiny-field UNSAT (the F_3..F_13 goals).
                 if let FrontResult::Inconsistent(core, certificate) =
-                    linear_core(&f, field, generators)
+                    linear_core(&f, field, generators, true)
                 {
                     return FfOutcome::Unsat(FfCore {
                         fact_indices: core.into_iter().collect(),
@@ -1404,7 +1404,7 @@ fn grobner_path(
     // ORIGINAL (replayable) encoding – certificates compose through it.
     // `originals` is what the certificate replay reproduces.
     let originals = generators.clone();
-    let generators_and_exprs = match linear_core(f, field, generators) {
+    let generators_and_exprs = match linear_core(f, field, generators, true) {
         FrontResult::Inconsistent(core, certificate) => {
             return FfOutcome::Unsat(FfCore {
                 fact_indices: core.into_iter().collect(),
@@ -3147,7 +3147,14 @@ enum FrontResult {
 /// (swap, scale, combine, substitute) over 𝔽_p rows that carry their
 /// literal provenance, so an inconsistent row is a certified `1 ∈
 /// ⟨support⟩` traceable to asserted facts.
-fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult {
+/// `keep_exprs`: whether to build the rewritten generators' expressions
+/// over the input generators (the cofactor composition the cascade's UNSAT
+/// certificate reads).  They are a dense list per generator; the all-linear
+/// path of [`check_conjunction`] takes no certificate from them (an
+/// inconsistent row carries its own combination, and a consistent system
+/// goes straight to the point), so it passes `false` and they are not
+/// built.
+fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>, keep_exprs: bool) -> FrontResult {
     use BTreeMap;
     use nixie_math::polynomial::Var;
     // Snapshot for certificate construction: (literal, poly) per
@@ -3161,12 +3168,16 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
         constant: Limbs,
         origin: BTreeSet<usize>,
         literal: Option<usize>,
-        /// The row's combination over the ORIGINAL linear generators
-        /// (dense over the linear prefix, in partition order): the row
-        /// polynomial = Σ combo[i] · linear_gens[i]. Maintained through
-        /// every row operation, this is the linear-core half of the UNSAT
-        /// certificate.
-        combo: Vec<Limbs>,
+        /// The row's combination over the ORIGINAL generators: the row
+        /// polynomial = Σ combo[i] · gens[i].  Kept SPARSE (one entry per
+        /// generator the row still holds a coefficient for) where it used
+        /// to be dense over the whole input list: a row begins with its own
+        /// unit and gains entries only through eliminations, so on a system
+        /// of disjoint rows it stays one entry – the dense vector was an
+        /// `Limbs` allocation per generator per row, `n²` of them (420 MiB
+        /// peak at 2 048 two-variable equations) and an `O(n)` scan of
+        /// zeros per row operation.
+        combo: BTreeMap<usize, Limbs>,
     }
     let mut rows: Vec<Row> = Vec::new();
     let mut nonlinear: Vec<FrontGen> = Vec::new();
@@ -3181,9 +3192,11 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
     for (gen_idx, g) in gens.into_iter().enumerate() {
         let linear = g.poly.terms_iter().all(|(m, _)| m.total_degree() <= 1);
         if !linear {
-            let mut e = vec![MPoly::zero(); n_combo];
-            e[gen_idx] = MPoly::constant(f, &f.one());
-            nonlinear_exprs.push(e);
+            if keep_exprs {
+                let mut e = vec![MPoly::zero(); n_combo];
+                e[gen_idx] = MPoly::constant(f, &f.one());
+                nonlinear_exprs.push(e);
+            }
             nonlinear.push(g);
             continue;
         }
@@ -3207,8 +3220,8 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
         // whose linear generators follow a nonlinear one certified the
         // wrong generator, and the replay's cofactor identity came out
         // wrong; caught by the deep-tree probe, 2026-09-16).
-        let mut combo = vec![f.zero(); n_combo];
-        combo[gen_idx] = f.one();
+        let mut combo = BTreeMap::new();
+        combo.insert(gen_idx, f.one());
         linear_gens.push(FrontGen {
             literal,
             poly,
@@ -3256,7 +3269,7 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
                 *c = f.mul(c, &inv);
             }
             row.constant = f.mul(&row.constant, &inv);
-            for c in row.combo.iter_mut() {
+            for c in row.combo.values_mut() {
                 *c = f.mul(c, &inv);
             }
         }
@@ -3276,7 +3289,7 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
                 constant: f.zero(),
                 origin: BTreeSet::new(),
                 literal: None,
-                combo: Vec::new(),
+                combo: BTreeMap::new(),
             },
         );
         for (rj, row) in rows.iter_mut().enumerate() {
@@ -3295,9 +3308,13 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
                 }
             }
             row.constant = f.sub(&row.constant, &f.mul(&pivot_row.constant, &factor));
-            for (i, c) in pivot_row.combo.iter().enumerate() {
+            for (&i, c) in &pivot_row.combo {
                 let sub = f.mul(c, &factor);
-                row.combo[i] = f.sub(&row.combo[i], &sub);
+                let entry = row.combo.entry(i).or_insert_with(|| f.zero());
+                *entry = f.sub(entry, &sub);
+                if f.is_zero(entry) {
+                    row.combo.remove(&i);
+                }
             }
             row.origin.extend(pivot_row.origin.iter().copied());
         }
@@ -3312,11 +3329,20 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
     // by the leading coefficient... which for a variable-less row IS the
     // constant; verify() re-multiplies and only demands a nonzero
     // constant, so no rescale bookkeeping is needed here).
+    // A sparse combination as the certificate's dense cofactor list (a
+    // constant polynomial per generator, zero where it holds no entry).
+    let to_dense = |combo: &BTreeMap<usize, Limbs>| -> Vec<MPoly> {
+        let mut dense = vec![MPoly::zero(); n_combo];
+        for (i, c) in combo {
+            dense[*i] = MPoly::constant(f, c);
+        }
+        dense
+    };
     for row in &rows {
         if row.coeffs.is_empty() && !f.is_zero(&row.constant) {
             // Convert the combination's field elements into constant
             // polynomials (the certificate's cofactor format).
-            let cofactors: Vec<MPoly> = row.combo.iter().map(|c| MPoly::constant(f, c)).collect();
+            let cofactors: Vec<MPoly> = to_dense(&row.combo);
             let certificate = Some(FfCertificate::IdealMembership {
                 field,
                 generators: snapshot.clone(),
@@ -3352,12 +3378,16 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
             repl = repl.sub(f, &term);
         }
         // The row's expression over the inputs, as constant polys.
-        let row_expr: Vec<MPoly> = row.combo.iter().map(|c| MPoly::constant(f, c)).collect();
+        let row_expr: Vec<MPoly> = if keep_exprs {
+            to_dense(&row.combo)
+        } else {
+            Vec::new()
+        };
         let mut next: Vec<FrontGen> = Vec::with_capacity(nonlinear.len());
         let mut next_exprs: Vec<Vec<MPoly>> = Vec::with_capacity(nonlinear_exprs.len());
         for (g_idx, g) in nonlinear.into_iter().enumerate() {
             let poly = substitute_var(f, &g.poly, *pivot_var, &repl);
-            let expr = {
+            let expr = if keep_exprs {
                 let h = quotient_by_monic_linear(f, &g.poly, &poly, *pivot_var, &repl);
                 let prev = &nonlinear_exprs[g_idx];
                 match h {
@@ -3368,6 +3398,8 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
                         .collect(),
                     None => prev.clone(),
                 }
+            } else {
+                Vec::new()
             };
             next_exprs.push(expr);
             next.push(FrontGen {
@@ -3405,7 +3437,9 @@ fn linear_core(f: &FieldCtx, field: FieldId, gens: Vec<FrontGen>) -> FrontResult
             poly,
             origin: row.origin.clone(),
         });
-        result_exprs.push(row.combo.iter().map(|c| MPoly::constant(f, c)).collect());
+        if keep_exprs {
+            result_exprs.push(to_dense(&row.combo));
+        }
     }
     FrontResult::Rewritten(result, result_exprs)
 }
