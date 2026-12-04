@@ -5,7 +5,6 @@
 //! and syzygy computation.
 
 pub mod buchberger;
-pub mod buchberger_enhanced;
 pub mod f4;
 pub(crate) mod linear_arith;
 pub mod syzygy;
@@ -14,11 +13,6 @@ pub mod syzygy;
 pub use buchberger::{
     NraSolver, SatResult, grobner_basis, grobner_basis_f4, grobner_basis_f5, ideal_membership,
     reduce, s_polynomial,
-};
-
-pub use buchberger_enhanced::{
-    BuchbergerConfig, BuchbergerStats, CriticalPair, EnhancedBuchberger, Monomial,
-    Polynomial as BuchbergerPolynomial, Term,
 };
 
 pub use f4::{

@@ -29,10 +29,6 @@ pub use crate::lp::branch_cut::{
 pub use crate::lp::cutting_planes::{
     CuttingPlane as Cut, CuttingPlaneConfig, CuttingPlaneGenerator, CuttingPlaneStats,
 };
-pub use crate::lp::cutting_planes_extended::{
-    CutType, CuttingPlane, ExtendedCuttingPlaneGenerator, ExtendedCuttingPlanesConfig,
-    ExtendedCuttingPlanesStats,
-};
 pub use crate::lp::dual_simplex::{DualSimplexResult, DualSimplexSolver, DualSimplexStats};
 pub use crate::lp::farkas::{
     FarkasCertificate, FarkasConfig, FarkasGenerator, FarkasStats,
