@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `f8b6a627` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `e23f6b93` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -32,6 +32,10 @@ what the next session should read first.
 | `c524ae6d` | #132 part 6 | the wasm term builders' 27 `mk_*` methods through five helpers, every error message kept (−217) |
 | `50625232` | #132 part 7 | `process_single_file`'s SAT configuration built once for the DIMACS and SMT paths (`sat_config_for`) |
 | `f8b6a627` | #128 step 3a | `check_core_solving`'s prelude as four phase helpers (`check_front_ends`, `preprocess_and_axiomatize`, `difference_logic_routing`, `solve_fast_paths`); the function is the CDCL(T) loop alone |
+| `bc375536`, `0f399cd1` | #129 nixie-opt | `rc2_enhanced` and `pmres_enhanced` deleted with their tests (960 lines); the second commit is the `lib.rs` half the first left out (below) |
+| `9957dd5e` | #129 nixie-proof | `isabelle_enhanced`, `coq_enhanced`, `lean_enhanced`, `sat_integration` deleted (1 694 lines); the `sat-integration` feature and the `nixie-sat` edge with them; the architecture page regenerated |
+| `07650146` | #129 nixie-theories | `fp/interval_arithmetic`, `fp_interval_prop`, `bv/simd_ops` and four character `Default` modules deleted (1 513 lines), the `Default` impls moved beside their types; `fp/model_finder` kept – it is where `Goal::try_fp_model_sat` lives |
+| `e23f6b93` | #129 nixie-math | eleven uncalled modules deleted (6 112 lines), the foundations page's module table updated |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -43,7 +47,8 @@ Every commit carries its own measurements; the protocol is below.
 | #127 | **parts 1–3 met**: `apply.rs::rebuild` has no `TermKind` table; `structurally_equal` and `alpha_equivalent` share one walk; `TermKind::try_visit_children_mut` / `for_each_child` exist and `import::remap` uses them. **Open**: the other child-pushing walkers the issue lists – none is a pure child walk (the bit-blaster's collector skips the string and FP kinds on purpose; the fingerprinter hashes payloads in a variant-specific order), so each is its own verified step – and the iterative stack-machine boilerplate (39 `enum Frame`…) |
 | #132 | **the 13 exact function clones: met** (all thirteen, four commits); **the printer, the wasm term builders and `process_single_file`: met** (`26e143c1`, `c524ae6d`, `50625232`). **Open**: the symmetric operator / rewriter pairs (secondary). **Moved to #129's bucket**: the `cnf.rs` / `dnf.rs` duals (911 lines) have no caller anywhere in the workspace (`to_cnf` / `to_dnf` / `is_cnf` / `is_dnf` / `extract_cnf_clauses` are named by no file outside the two), so they are an uncalled module pair to decide on under ADR 0023, not a dedup – unless the published surface is meant to keep them |
 | #130 | **LruCache met** (one implementation, both callers). **Partly met, by design**: the Euclidean `div` / `mod` – the two `nixie-theories` sites read `nixie_math::rational`; `mbqi::counterexample::euclidean_div_rem` stays because `nixie-solver` has no edge to `nixie-math` on the architecture page and `nl_eval`'s i64 fast path stays (a measured 14 % of a QF_NIA profile). **Open**: the six `prelude.rs` shims (the deepest: `nixie-core`'s `no_std` module duplicates `nixie-base`'s, `nixie-theories` reaches `nixie_base` only through `nixie-core` by the architecture page). **Not done, verdict below**: the three `UnionFind`s |
-| #129, #131, #133, #134 | not started |
+| #129 | **four crates swept** (opt, proof, theories, math; ~10 300 lines, every deletion confirmed by the compiler with the whole workspace building under `--all-features` and `--no-default-features`). **Open**: nixie-core (21 modules by the audit's count: the `tactic/{bv,array,arith}` shadow passes, `ematching/{multi_pattern,mod_time}`, the `qe/*` family, `ast/{proof_transform,lazy_eval,term_hash}`), nixie-sat (`clause_pool`, `relation_factor`, `gate_extraction`), nixie-solver (`conflict/{recursive_minimizer,theory_explainer,uip_selection,explanation_generator,explanation_cache}`, `debug/model_min`), the 45 intra-crate-only `pub mod`s to narrow to `pub(crate)` (bucket B), the 93 `#[allow(dead_code)]` sites, and the `audit-pub` ceilings to ratchet down. **One rule learned**: the audit's name scan cannot see a module reached through an inherent method on a type defined elsewhere (`fp/model_finder` → `Goal::try_fp_model_sat`); delete, then let the compiler decide, and restore what it names |
+| #131, #133, #134 | not started |
 
 ## Three verdicts against the issue's own proposals
 
@@ -131,6 +136,15 @@ next session should, on a quiet machine, and clear the four timeouts.
   checkout – this worktree, a clone – fails three tests. One of the two
   has to give: `git add -f` the record, or narrow the ignore to
   `results.json` (which the test already excludes as scratch).
+
+## An incident, so it is not repeated
+
+`bc375536` deleted two `nixie-opt` modules and left `nixie-opt/src/lib.rs`
+naming them: the `git rm`s were staged, the `lib.rs` edit was not, and the
+commit was made without a `git status` first. `main` did not build for
+about thirty minutes, until `0f399cd1`. Every later commit in this audit
+ended with `git status --short` empty before the push; a session that
+lands by `git rm` + edit should `git add -A <crate>/` and check.
 
 ## What the next session should read first
 
