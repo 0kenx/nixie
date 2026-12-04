@@ -55,7 +55,9 @@ fn reference(
 /// Every random case: for a random table over one to three variables (a
 /// repeated variable included) with random rows, and random subdomains of
 /// `0..4`, the support's answer to "may `var` take `value`?" equals the
-/// reference's, for every variable and every value of its domain.
+/// reference's, for every variable and every value of `0..4` – outside the
+/// variable's domain too, since the candidate loop asks about a value whose
+/// indicator the snapshot no longer lists when another value is fixed.
 #[test]
 fn the_supports_answer_every_candidate_as_the_rescan_did() {
     for seed in 0..3000u64 {
@@ -76,15 +78,20 @@ fn the_supports_answer_every_candidate_as_the_rescan_did() {
             .collect();
         let statement = table(vars.clone(), rows);
         let feasibility = Feasibility::new(&domains);
-        for (vi, domain) in domains.iter().enumerate() {
-            for value in domain {
+        for vi in 0..domains.len() {
+            for value in (0..4).map(BigInt::from) {
                 if !vars.contains(&CpVar(vi)) {
                     continue;
                 }
                 let got = feasibility
-                    .feasible_at(&Constraint::Table(statement.clone()), &[], CpVar(vi), value)
+                    .feasible_at(
+                        &Constraint::Table(statement.clone()),
+                        &[],
+                        CpVar(vi),
+                        &value,
+                    )
                     .unwrap();
-                let expected = reference(&domains, &statement, CpVar(vi), value);
+                let expected = reference(&domains, &statement, CpVar(vi), &value);
                 assert_eq!(
                     got,
                     expected,

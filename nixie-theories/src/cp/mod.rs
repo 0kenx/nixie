@@ -15,8 +15,8 @@ pub mod domain_proof;
 mod feasibility;
 pub mod proof;
 pub use feasibility::{
-    domain_clones, reset_domain_clones, reset_table_row_visits, reset_timetable_sweeps,
-    table_row_visits, timetable_sweeps,
+    domain_clones, regular_edge_visits, reset_domain_clones, reset_regular_edge_visits,
+    reset_table_row_visits, reset_timetable_sweeps, table_row_visits, timetable_sweeps,
 };
 mod table_explanation;
 pub mod table_proof;
@@ -604,9 +604,13 @@ impl CpModel {
                         Constraint::Table(_) => {
                             feasibility.feasible_at(constraint, &presences, CpVar(i), &d.values[j])
                         }
-                        Constraint::AllDifferent(_)
-                        | Constraint::Regular(..)
-                        | Constraint::Circuit(_) => {
+                        // A regular constraint's layers answer it for
+                        // distinct positions, and `feasible_at` keeps the
+                        // walk for a repeated one.
+                        Constraint::Regular(..) => {
+                            feasibility.feasible_at(constraint, &presences, CpVar(i), &d.values[j])
+                        }
+                        Constraint::AllDifferent(_) | Constraint::Circuit(_) => {
                             // Preserve one copy per value (not per global) for
                             // non-scheduling constraints sharing this variable.
                             let candidate = materialized.get_or_insert_with(|| {
@@ -737,6 +741,8 @@ impl UserPropagator for CpModel {
 
 #[cfg(test)]
 mod redundant_tests;
+#[cfg(test)]
+mod regular_support_tests;
 #[cfg(test)]
 mod table_support_tests;
 #[cfg(test)]

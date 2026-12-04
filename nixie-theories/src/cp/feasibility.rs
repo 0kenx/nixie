@@ -16,27 +16,54 @@ pub(super) struct Feasibility<'a> {
     // the statement is asked about and read by every later one.  Interior-
     // mutable because the per-candidate checks take `&self`.
     table_supports: RefCell<FxHashMap<*const TableData, Rc<TableSupport>>>,
+    // The regular supports of the snapshot, per regular constraint (keyed
+    // by the constraint's address, stable for the callback).
+    regular_supports: RefCell<FxHashMap<*const Constraint, Rc<RegularSupport>>>,
 }
 
-/// Which start values of each column of one table statement some row
-/// compatible with the snapshot's domains takes: `supported[i][j]` says
-/// whether column `i` can be the `j`-th value of its variable's domain.
+/// Which symbols of each position of one regular constraint with distinct
+/// positions some accepting run through the snapshot's domains takes.
+///
+/// Built once per callback from two layers: `F[i]`, the states a prefix over
+/// the snapshot domains of positions `0..i` can reach, and `B[i]`, the
+/// states from which a suffix over the snapshot domains of positions `i..`
+/// reaches an accepting state.  A symbol `a` of position `i` is supported
+/// exactly when some transition `(q, a, r)` has `q ∈ F[i]` and `r ∈ B[i+1]`
+/// – and since neither layer reads position `i`'s own domain, that is the
+/// answer for EVERY symbol the candidate loop may pin there, including one
+/// whose indicator the snapshot no longer lists because another value is
+/// fixed (the loop asks and excludes it on the fixed premise).  It is what
+/// the per-candidate check computed when it pinned position `i` to the
+/// value and re-walked the automaton over clones of every domain.  The
+/// equivalence needs distinct positions: with a repeated one, pinning a
+/// candidate restricts every occurrence, so the caller keeps the walk.
+struct RegularSupport {
+    /// Per position, the symbols some accepting run reads there.
+    supported: Vec<FxHashSet<BigInt>>,
+}
+
+/// Which values of each variable of one table statement some row compatible
+/// with the snapshot's domains of the OTHER variables takes: a candidate
+/// pinning `x` to `v` keeps a row compatible exactly when every column of
+/// `x` reads `v` and every other column's value is in its variable's
+/// snapshot domain.  Keyed by variable (not by column) and holding the
+/// values themselves (not indices into a domain), so the answer is exact
+/// for every value the candidate loop may pin – including one whose
+/// indicator the snapshot no longer lists because another value of the
+/// variable is fixed, which the loop asks about and excludes on the fixed
+/// premise.
 ///
 /// The per-candidate check used to clone every domain, pin the candidate's
 /// variable to one value and rescan the rows for a compatible tuple – for
 /// `2n` candidates over a diagonal table of `n` rows, `2(1 + … + n)` row
-/// visits where one pass over the rows answers every candidate.  A row is
-/// compatible with the snapshot when every column's value is in its
-/// variable's domain and the columns of a repeated variable agree; each
-/// compatible row supports, at every column, the value it has there (its
-/// repeated columns agree, so a candidate pinning that variable to that
-/// value keeps the row compatible).  Row order is not kept: the support is
-/// a set of bits, and the explanations and the certificate read the
-/// statement's own rows.
+/// visits where one pass over the rows answers every candidate.  Row order
+/// is not kept: the support is a set of values, and the explanations and
+/// the certificate read the statement's own rows.
 struct TableSupport {
-    supported: Vec<Vec<bool>>,
-    /// Per column, the index of a value in the column variable's domain.
-    index_of: Vec<FxHashMap<BigInt, usize>>,
+    /// The statement's variables, in column order, without repeats.
+    variables: Vec<CpVar>,
+    /// Per entry of `variables`, the values some compatible row reads on it.
+    supported: Vec<FxHashSet<BigInt>>,
 }
 
 impl<'a> Feasibility<'a> {
@@ -45,65 +72,141 @@ impl<'a> Feasibility<'a> {
             domains,
             bounds: OnceCell::new(),
             table_supports: RefCell::new(FxHashMap::default()),
+            regular_supports: RefCell::new(FxHashMap::default()),
         }
+    }
+
+    /// The regular supports of a constraint with distinct positions, for
+    /// this snapshot; `None` when a position's variable has no domain here.
+    fn regular_support(
+        &self,
+        vars: &[CpVar],
+        initial: usize,
+        accepting: &[usize],
+        transitions: &[Transition],
+    ) -> Option<Rc<RegularSupport>> {
+        for v in vars {
+            self.domains.get(v.0)?;
+        }
+        let n = vars.len();
+        // Forward layer: `forward[i]` is reached over positions `0..i`.
+        let mut forward: Vec<FxHashSet<usize>> = Vec::with_capacity(n + 1);
+        let mut current: FxHashSet<usize> = FxHashSet::default();
+        current.insert(initial);
+        forward.push(current.clone());
+        for var in vars {
+            let mut next: FxHashSet<usize> = FxHashSet::default();
+            for edge in transitions {
+                REGULAR_EDGE_VISITS.with(|counter| counter.set(counter.get() + 1));
+                if current.contains(&edge.source) && self.domains[var.0].contains(&edge.symbol) {
+                    next.insert(edge.destination);
+                }
+            }
+            current = next;
+            forward.push(current.clone());
+        }
+        // Backward layer: `backward[i]` reaches an accepting state over
+        // positions `i..`.
+        let mut backward: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); n + 1];
+        for &q in accepting {
+            backward[n].insert(q);
+        }
+        for i in (0..n).rev() {
+            let domain = &self.domains[vars[i].0];
+            let mut reachable: FxHashSet<usize> = FxHashSet::default();
+            for edge in transitions {
+                REGULAR_EDGE_VISITS.with(|counter| counter.set(counter.get() + 1));
+                if backward[i + 1].contains(&edge.destination) && domain.contains(&edge.symbol) {
+                    reachable.insert(edge.source);
+                }
+            }
+            backward[i] = reachable;
+        }
+        let mut supported: Vec<FxHashSet<BigInt>> = vec![FxHashSet::default(); n];
+        for (i, _) in vars.iter().enumerate() {
+            for edge in transitions {
+                REGULAR_EDGE_VISITS.with(|counter| counter.set(counter.get() + 1));
+                if forward[i].contains(&edge.source) && backward[i + 1].contains(&edge.destination)
+                {
+                    supported[i].insert(edge.symbol.clone());
+                }
+            }
+        }
+        Some(Rc::new(RegularSupport { supported }))
     }
 
     /// The table supports of `statement` for this snapshot, built on first use
     /// in one pass over its rows.
     fn table_support(&self, statement: &TableStatement) -> Option<Rc<TableSupport>> {
         let key = Arc::as_ptr(&statement.0);
-        if let Some(support) = self.table_supports.borrow().get(&key) {
-            return Some(support.clone());
-        }
+        let cached = self.table_supports.borrow().get(&key).cloned();
+        let built = match cached {
+            Some(support) => support,
+            None => {
+                let support = self.build_table_support(statement)?;
+                self.table_supports
+                    .borrow_mut()
+                    .insert(key, support.clone());
+                support
+            }
+        };
+        Some(built)
+    }
+
+    /// One pass over the rows: a row supports, at each of its variables,
+    /// the value its columns read there when they agree and every column of
+    /// another variable is in that variable's snapshot domain.
+    fn build_table_support(&self, statement: &TableStatement) -> Option<Rc<TableSupport>> {
         let vars = statement.variables();
-        let index_of: Vec<FxHashMap<BigInt, usize>> = vars
+        for &v in vars {
+            self.domains.get(v.0)?;
+        }
+        let mut variables: Vec<CpVar> = Vec::new();
+        for &v in vars {
+            if !variables.contains(&v) {
+                variables.push(v);
+            }
+        }
+        let column_var: Vec<usize> = vars
             .iter()
-            .map(|&v| {
-                let domain = self.domains.get(v.0)?;
-                Some(
-                    domain
-                        .iter()
-                        .enumerate()
-                        .map(|(j, value)| (value.clone(), j))
-                        .collect(),
-                )
-            })
+            .map(|v| variables.iter().position(|w| w == v))
             .collect::<Option<_>>()?;
-        let mut supported: Vec<Vec<bool>> = vars
-            .iter()
-            .map(|&v| vec![false; self.domains[v.0].len()])
-            .collect();
+        let mut supported: Vec<FxHashSet<BigInt>> = vec![FxHashSet::default(); variables.len()];
         for tuple in statement.rows() {
             TABLE_ROW_VISITS.with(|counter| counter.set(counter.get() + 1));
-            let mut compatible = true;
+            // The columns whose value is outside their variable's domain.
+            let mut incompatible = Vec::new();
+            // Per variable, the value its first column reads, to check that
+            // its columns agree – a row whose repeated variable disagrees
+            // never fits under any assignment.
+            let mut reads: Vec<Option<&BigInt>> = vec![None; variables.len()];
+            let mut all_agree = true;
             for (i, &v) in vars.iter().enumerate() {
-                if !index_of[i].contains_key(&tuple[i])
-                    || vars[..i]
-                        .iter()
-                        .enumerate()
-                        .any(|(j, &w)| v == w && tuple[i] != tuple[j])
-                {
-                    compatible = false;
-                    break;
+                if !self.domains[v.0].contains(&tuple[i]) {
+                    incompatible.push(i);
+                }
+                match reads[column_var[i]] {
+                    None => reads[column_var[i]] = Some(&tuple[i]),
+                    Some(value) => all_agree &= *value == tuple[i],
                 }
             }
-            if !compatible {
+            if !all_agree {
                 continue;
             }
-            for (i, value) in tuple.iter().enumerate() {
-                if let Some(&j) = index_of[i].get(value) {
-                    supported[i][j] = true;
+            for (x, value) in reads.iter().enumerate() {
+                // Every column of another variable must be in its domain.
+                if incompatible.iter().any(|&i| column_var[i] != x) {
+                    continue;
+                }
+                if let Some(value) = value {
+                    supported[x].insert((*value).clone());
                 }
             }
         }
-        let support = Rc::new(TableSupport {
+        Some(Rc::new(TableSupport {
+            variables,
             supported,
-            index_of,
-        });
-        self.table_supports
-            .borrow_mut()
-            .insert(key, support.clone());
-        Some(support)
+        }))
     }
 
     fn bounds(&self, var: CpVar) -> Option<Bounds<'a>> {
@@ -135,12 +238,42 @@ impl<'a> Feasibility<'a> {
                 // The support of the snapshot answers the candidate: no
                 // domain clone, no row rescan.
                 let support = self.table_support(statement)?;
-                let vars = statement.variables();
-                let column = vars.iter().position(|&v| v == var)?;
-                let j = *support.index_of[column].get(value)?;
-                Some(support.supported[column][j])
+                let x = support.variables.iter().position(|&v| v == var)?;
+                Some(support.supported[x].contains(value))
             }
-            Constraint::AllDifferent(_) | Constraint::Regular(..) | Constraint::Circuit(_) => {
+            Constraint::Regular(vars, initial, accepting, transitions) => {
+                // The supports of the snapshot answer the candidate when the
+                // positions are distinct variables (built here at the first
+                // candidate, read by every later one); a repeated position
+                // keeps the walk over cloned domains, since pinning a
+                // candidate restricts every occurrence.
+                let mut distinct = FxHashSet::default();
+                if vars.iter().all(|v| distinct.insert(*v)) {
+                    let key = constraint as *const Constraint;
+                    // The borrow ends before the arms: the `None` arm borrows
+                    // mutably to insert.
+                    let cached = self.regular_supports.borrow().get(&key).cloned();
+                    let built = match cached {
+                        Some(support) => Some(support),
+                        None => {
+                            let support =
+                                self.regular_support(vars, *initial, accepting, transitions)?;
+                            self.regular_supports
+                                .borrow_mut()
+                                .insert(key, support.clone());
+                            Some(support)
+                        }
+                    };
+                    let support = built?;
+                    let position = vars.iter().position(|&v| v == var)?;
+                    return Some(support.supported[position].contains(value));
+                }
+                DOMAIN_CLONES.with(|counter| counter.set(counter.get() + 1));
+                let mut candidate = self.domains.to_vec();
+                *candidate.get_mut(var.0)? = vec![value.clone()];
+                Feasibility::new(&candidate).feasible(constraint, presences)
+            }
+            Constraint::AllDifferent(_) | Constraint::Circuit(_) => {
                 DOMAIN_CLONES.with(|counter| counter.set(counter.get() + 1));
                 let mut candidate = self.domains.to_vec();
                 *candidate.get_mut(var.0)? = vec![value.clone()];
@@ -213,6 +346,7 @@ impl<'a> Feasibility<'a> {
                 for var in vars {
                     let mut next = HashSet::new();
                     for edge in transitions {
+                        REGULAR_EDGE_VISITS.with(|counter| counter.set(counter.get() + 1));
                         if reachable.contains(&edge.source) && domains[var.0].contains(&edge.symbol)
                         {
                             next.insert(edge.destination);
@@ -271,7 +405,20 @@ thread_local! {
     // feasibility checks visited and of the whole-domain clones the
     // per-candidate checks made.
     static TABLE_ROW_VISITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static REGULAR_EDGE_VISITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static DOMAIN_CLONES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// The automaton edges the regular feasibility checks (the whole-constraint
+/// walks and the layer passes) have visited on this thread since the counter
+/// was last reset.  Diagnostic only.
+pub fn regular_edge_visits() -> usize {
+    REGULAR_EDGE_VISITS.with(core::cell::Cell::get)
+}
+
+/// Reset [`regular_edge_visits`] to zero.
+pub fn reset_regular_edge_visits() {
+    REGULAR_EDGE_VISITS.with(|counter| counter.set(0));
 }
 
 /// The table rows the feasibility checks have visited on this thread since
