@@ -1854,6 +1854,17 @@ fn build_extensionality_and_congruence(
         // value-disjunction misses (e.g. `cvc/read8`), so skipping it would
         // lose completeness.  The clause is cheap, and on the deep-chain goals
         // it dominates the search so the witness path adds little.
+        // An adjacent swap – two chains over one base that differ only in
+        // the order of two neighbouring writes – carries an exact fact the
+        // two clauses below state: the arrays are equal once the swapped
+        // writes touch different cells or write the same value.  It refutes
+        // an asserted `a ≠ b` the moment the index disequality (or the value
+        // equality) is decided, where the witness clause unfolded both
+        // chains; it derives nothing for an asserted `a = b`, which the
+        // write-map clause below settles as before.
+        if let Some(lemmas) = adjacent_swap_equivalence(a, b, &collected.aliases, manager) {
+            candidates.extend(lemmas);
+        }
         if let Some((lemma, is_complete)) = finite_disjunction_extensionality(manager, a, b) {
             candidates.push(lemma);
             pair_complete = is_complete;
@@ -2330,6 +2341,128 @@ fn finite_disjunction_extensionality(
         None => (clause, is_complete),
         Some(g) => (manager.mk_implies(g, clause), is_complete),
     })
+}
+
+/// An adjacent store swap between two chains over one base: two flat
+/// clauses stating that the arrays are equal once the swapped writes touch
+/// different cells or write the same value.
+///
+/// The two operands are resolved through their `var = store` aliases into
+/// ORDERED write lists (outermost write first, no last-write-wins collapse –
+/// the order is the point) over a common base.  When the lists share an
+/// innermost prefix and an outermost suffix term for term, and differ only in
+/// two neighbouring writes that trade places – `(i, u)` then `(j, v)` against
+/// `(j, v)` then `(i, u)` – the two arrays differ at most at the one cell the
+/// writes share when `i = j`, so `i ≠ j ∨ u = v → (= a b)` holds whatever the
+/// suffix writes (a suffix write at the shared cell is a further case of
+/// equality, left to the ordinary path: stating it would add one arithmetic
+/// atom per suffix write, and the search was measured to wander into those
+/// atoms – 2.4× the conflicts on a satisfiable aliased swap with sixteen
+/// writes either side).  The implication is the two clauses of
+/// `(⋀ aliases ∧ (i ≠ j ∨ u = v)) → (= a b)`, each guarded by the alias
+/// equalities the resolution walked (units when they are asserted, as in the
+/// `swap` family).  `None` for every other shape.
+fn adjacent_swap_equivalence(
+    a: TermId,
+    b: TermId,
+    aliases: &FxHashMap<TermId, Vec<TermId>>,
+    manager: &mut TermManager,
+) -> Option<Vec<TermId>> {
+    let (base_a, chain_a, guards_a) = ordered_store_chain(a, aliases, manager)?;
+    let (base_b, chain_b, guards_b) = ordered_store_chain(b, aliases, manager)?;
+    if base_a != base_b || chain_a.len() != chain_b.len() || chain_a.len() < 2 {
+        return None;
+    }
+    // Outermost first: the innermost writes are the common prefix, compared
+    // from the end of the lists.
+    let n = chain_a.len();
+    let mut prefix = 0usize;
+    while prefix + 2 <= n && chain_a[n - 1 - prefix] == chain_b[n - 1 - prefix] {
+        prefix += 1;
+    }
+    if prefix + 2 > n {
+        return None;
+    }
+    let at = n - 2 - prefix;
+    // The suffix applied after the swap: identical term for term.
+    if chain_a[..at] != chain_b[..at] {
+        return None;
+    }
+    let ((i, u), (j, v)) = (chain_a[at], chain_a[at + 1]);
+    // The two writes trade places: `a` applies `(i, u)` then `(j, v)`, `b`
+    // the other way round (in application order; `first` is the later write).
+    if (j, v) != chain_b[at] || (i, u) != chain_b[at + 1] {
+        return None;
+    }
+    let mut negated_aliases: Vec<TermId> = Vec::with_capacity(guards_a.len() + guards_b.len());
+    for &(var, store) in guards_a.iter().chain(guards_b.iter()) {
+        let alias = manager.mk_eq(var, store);
+        negated_aliases.push(manager.mk_not(alias));
+    }
+    negated_aliases.sort_unstable_by_key(|t| t.raw());
+    negated_aliases.dedup();
+    let same = manager.mk_eq(a, b);
+    let cells_coincide = manager.mk_eq(i, j);
+    let values_differ = {
+        let values_agree = manager.mk_eq(u, v);
+        manager.mk_not(values_agree)
+    };
+    // `(aliases ∧ (i ≠ j ∨ u = v)) → (= a b)`, distributed into its two
+    // clauses `(i = j ∨ ¬aliases ∨ (= a b))` and `(u ≠ v ∨ ¬aliases ∨ (= a b))`:
+    // flat, no auxiliary variable.
+    let mut first = negated_aliases.clone();
+    first.push(cells_coincide);
+    first.push(same);
+    let mut second = negated_aliases;
+    second.push(values_differ);
+    second.push(same);
+    Some(vec![manager.mk_or(first), manager.mk_or(second)])
+}
+
+/// An array term resolved through its `var = store` aliases into its ordered
+/// chain of writes over the base: `(base, writes outermost first, the alias
+/// equalities walked)`.  The writes are NOT collapsed by last-write-wins –
+/// the order and the repetitions are what [`adjacent_swap_equivalence`]
+/// reads.  `None` for a term with no store, or whose alias is ambiguous or
+/// cyclic.
+fn ordered_store_chain(
+    term: TermId,
+    aliases: &FxHashMap<TermId, Vec<TermId>>,
+    manager: &TermManager,
+) -> Option<(TermId, Vec<(TermId, TermId)>, Vec<(TermId, TermId)>)> {
+    let mut writes: Vec<(TermId, TermId)> = Vec::new();
+    let mut guards: Vec<(TermId, TermId)> = Vec::new();
+    let mut visited: FxHashSet<TermId> = FxHashSet::default();
+    let mut cur = term;
+    loop {
+        if !visited.insert(cur) {
+            return None;
+        }
+        let data = manager.get(cur)?;
+        match data.kind {
+            TermKind::Store(base, idx, val) => {
+                writes.push((idx, val));
+                cur = base;
+            }
+            TermKind::Var(_) => {
+                let Some(store_terms) = aliases.get(&cur) else {
+                    break;
+                };
+                let [store] = store_terms.as_slice() else {
+                    return None;
+                };
+                let (base, idx, val) = as_store(*store, manager)?;
+                guards.push((cur, *store));
+                writes.push((idx, val));
+                cur = base;
+            }
+            _ => break,
+        }
+    }
+    if writes.is_empty() {
+        return None;
+    }
+    Some((cur, writes, guards))
 }
 
 /// Whether `term` has an array sort.

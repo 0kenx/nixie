@@ -22,6 +22,8 @@ mod arith_diseq_soundness;
 mod arith_wide_literal_regressions;
 #[path = "arrangement_round_regressions.rs"]
 mod arrangement_round_regressions;
+#[path = "array_adjacent_swap.rs"]
+mod array_adjacent_swap;
 #[path = "array_arith_combination.rs"]
 mod array_arith_combination;
 #[path = "array_axiom_instantiation.rs"]
