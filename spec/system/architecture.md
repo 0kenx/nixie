@@ -23,7 +23,7 @@ prints. It SHALL NOT contain solving logic.
                  │             │                             │ (equality sharing)
  theories      nixie-theories  nixie-nlsat  nixie-proof        │
                  │             │             │
- SAT + terms   nixie-sat ─── nixie-core ─── nixie-proof (optional edge)
+ SAT + terms   nixie-sat ─── nixie-core
                                │             nixie-proof
                                │
  foundation    nixie-math ─── nixie-base ─── nixie-time
@@ -73,7 +73,7 @@ The CDCL(T) solver and the libraries it is made of. A bare `cargo build` builds 
 | `nixie-nlsat` | NLSAT / CAD solver for nonlinear arithmetic | `nixie-math`, `nixie-time` | yes |
 | `nixie-theories` | Theory solvers: EUF, arithmetic, BV, arrays, strings, floats, datatypes, sets, bags, transcendentals (δ-sat) | `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-sat`, `nixie-time` | yes |
 | `nixie-solver` | CDCL(T) orchestration: the SAT core drives the theories, SMT-LIB execution, model construction | `nixie-core`, `nixie-proof` (optional), `nixie-sat`, `nixie-theories`, `nixie-time` | yes |
-| `nixie-proof` | Proof generation and checking for Nixie SMT solver | `nixie-base`, `nixie-sat` (optional), `nixie-time` | yes |
+| `nixie-proof` | Proof generation and checking for Nixie SMT solver | `nixie-base`, `nixie-time` | yes |
 | `nixie-heap` | Separation-logic heaplets over the Nixie solver: a dedicated Rust API for emp, points-to and separating conjunction | `nixie-core`, `nixie-solver`, `nixie-time` | – |
 | `nixie-opt` | MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer` | `nixie-sat`, `nixie-time` | yes |
 | `nixie-spacer` | Property Directed Reachability (PDR/IC3) engine for Nixie - Horn clause solving | `nixie-core`, `nixie-solver`, `nixie-time` | – |
@@ -121,7 +121,7 @@ A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only,
 - `nixie-core` → `nixie-base`, `nixie-math`, `nixie-time`
 - `nixie-sat` → `nixie-base`, `nixie-core`, `nixie-math`, `nixie-time`
 - `nixie-nlsat` → `nixie-math`, `nixie-time`
-- `nixie-proof` → `nixie-base`, `nixie-sat` (optional), `nixie-time`
+- `nixie-proof` → `nixie-base`, `nixie-time`
 - `nixie-theories` → `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-sat`, `nixie-time`
 - `nixie-solver` → `nixie-core`, `nixie-proof` (optional), `nixie-sat`, `nixie-theories`, `nixie-time`
 - `nixie-heap` → `nixie-core`, `nixie-solver`, `nixie-time`

@@ -46,7 +46,6 @@ pub mod checker;
 pub mod compress;
 pub mod conversion;
 pub mod coq;
-pub mod coq_enhanced;
 pub mod craig;
 pub mod diff;
 pub mod drat;
@@ -57,10 +56,8 @@ pub mod heuristic;
 pub mod incremental;
 pub mod interpolant;
 pub mod isabelle;
-pub mod isabelle_enhanced;
 pub mod lazy;
 pub mod lean;
-pub mod lean_enhanced;
 pub mod lfsc;
 pub mod lrat_check;
 pub mod merge;
@@ -73,7 +70,6 @@ pub mod pcc;
 pub mod proof;
 pub mod recorder;
 pub mod rules;
-pub mod sat_integration;
 pub mod streaming;
 pub mod template;
 pub mod theory;
@@ -121,7 +117,6 @@ pub use compress::{
 pub use conversion::{ConversionError, ConversionResult, FormatConverter};
 pub use convert::{ConversionStats, theory_to_alethe, theory_to_alethe_with_stats};
 pub use coq::{CoqExporter, export_theory_to_coq, export_to_coq};
-pub use coq_enhanced::{CoqProofTerm, CoqType, EnhancedCoqExporter, export_to_coq_enhanced};
 pub use diff::{ProofDiff, ProofSimilarity, compute_similarity, diff_proofs};
 pub use drat::{DratProof, DratProofProducer, DratStep};
 pub use explanation::{ExplainedStep, ProofComplexity, ProofExplainer, Verbosity};
@@ -131,16 +126,8 @@ pub use heuristic::{HeuristicType, ProofHeuristic, StrategyLearner};
 pub use incremental::{IncrementalProofBuilder, IncrementalStats, ProofRecorder};
 pub use interpolant::{Color, Interpolant, InterpolantExtractor, Partition};
 pub use isabelle::{IsabelleExporter, export_theory_to_isabelle, export_to_isabelle};
-pub use isabelle_enhanced::{
-    EnhancedIsabelleExporter, IsabelleMethod, IsabelleProof, IsabelleType, IsarProofBody,
-    export_to_isabelle_apply_style, export_to_isabelle_enhanced,
-};
 pub use lazy::{LazyDependencyResolver, LazyNode, LazyProof, LazyStats};
 pub use lean::{LeanExporter, export_theory_to_lean, export_to_lean, export_to_lean3};
-pub use lean_enhanced::{
-    EnhancedLeanExporter, LeanProofTerm, LeanTactic, LeanType, export_to_lean_enhanced,
-    export_to_lean_term_mode,
-};
 pub use lfsc::{LfscDecl, LfscProof, LfscProofProducer, LfscSort, LfscTerm};
 pub use merge::{merge_proofs, slice_proof, slice_proof_multi};
 pub use metadata::{Difficulty, Priority, ProofMetadata, Strategy};
@@ -161,10 +148,6 @@ pub use recorder::Recorder;
 pub use rules::{
     Clause, CnfValidator, Literal, ResolutionValidator, RuleValidation, TheoryLemmaValidator,
     UnitPropagationValidator,
-};
-#[cfg(feature = "sat-integration")]
-pub use sat_integration::{
-    ProofRecordingSolver, drat_clause_to_sat, drat_lit_to_sat, sat_clause_to_drat, sat_lit_to_drat,
 };
 pub use stats::{DetailedProofStats, ProofQuality, TheoryProofStats};
 pub use streaming::{

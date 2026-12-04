@@ -28,12 +28,10 @@ regex = "1.13"
 # `nixie-core` used to turn it on for this crate through unification.
 num-rational = { workspace = true, features = ["std", "num-bigint"] }
 num-bigint = { workspace = true, features = ["std"] }
-nixie-sat = { workspace = true, optional = true, features = ["std"] }
 serde = { version = "1.0", features = ["derive"], optional = true }
 
 [features]
 default = []
-sat-integration = ["nixie-sat"]
 serde = ["dep:serde", "smallvec/serde"]
 profiling = ["nixie-base/profiling"]
 arena = ["dep:bumpalo"]

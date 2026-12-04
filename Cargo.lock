@@ -1888,7 +1888,6 @@ dependencies = [
  "bumpalo",
  "criterion",
  "nixie-base",
- "nixie-sat",
  "nixie-time",
  "num-bigint",
  "num-rational",
