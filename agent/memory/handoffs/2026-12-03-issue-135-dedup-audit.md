@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `4bdeba00` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `8d1e25a3` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -40,6 +40,8 @@ what the next session should read first.
 | `a20552c3` | #129 nixie-sat, nixie-solver | `clause_pool`, `gate_extraction`, five `conflict/*` explainers and `debug/model_min` deleted (3 851 lines); ratchet 5 129 / 54 |
 | `d98b6623` | #129 nixie-math | `buchberger_enhanced` and `cutting_planes_extended` deleted (745 lines); `bv/bitblast_advanced` kept for #138; ratchet 5 112 / 52 |
 | `4bdeba00` | #129 bucket B | 34 intra-crate-only modules → `pub(crate)`, `dead_code` then named 30 items (the SIMD modules, the Sturm counter, MBQI's bounded checker; −2 499); 13 stay `pub` for their own tests / examples; ratchet 5 013 / 13 |
+| `7d955465` | #129, #132 | `normal_forms::{to_cnf, is_cnf, extract_cnf_clauses, to_dnf, is_dnf}` and `nixie_proof::cnf` + `resolution` deleted (−2 078); `to_cnf_tseitin` is the CNF that stays |
+| `8d1e25a3` | #129 | the `#[allow(dead_code)]` audit: 100 sites outside tests → 3 (two reasoned in `server.rs`, the wasm module-level one gone); `learning`, `pool` modules and ~60 unused items deleted (−2 103); #144 filed; ratchet 5 007 / 13 |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -51,7 +53,7 @@ Every commit carries its own measurements; the protocol is below.
 | #127 | **parts 1–3 met**: `apply.rs::rebuild` has no `TermKind` table; `structurally_equal` and `alpha_equivalent` share one walk; `TermKind::try_visit_children_mut` / `for_each_child` exist and `import::remap` uses them. **Open**: the other child-pushing walkers the issue lists – none is a pure child walk (the bit-blaster's collector skips the string and FP kinds on purpose; the fingerprinter hashes payloads in a variant-specific order), so each is its own verified step – and the iterative stack-machine boilerplate (39 `enum Frame`…) |
 | #132 | **the 13 exact function clones: met** (all thirteen, four commits); **the printer, the wasm term builders and `process_single_file`: met** (`26e143c1`, `c524ae6d`, `50625232`). **Moved**: `cnf.rs` / `dnf.rs` have no caller anywhere, so there is nothing to deduplicate into use – #129's to decide. **Open**: the symmetric operator / rewriter pairs (secondary). **Moved to #129's bucket**: the `cnf.rs` / `dnf.rs` duals (911 lines) have no caller anywhere in the workspace (`to_cnf` / `to_dnf` / `is_cnf` / `is_dnf` / `extract_cnf_clauses` are named by no file outside the two), so they are an uncalled module pair to decide on under ADR 0023, not a dedup – unless the published surface is meant to keep them |
 | #130 | **LruCache met** (one implementation, both callers). **Partly met, by design**: the Euclidean `div` / `mod` – the two `nixie-theories` sites read `nixie_math::rational`; `mbqi::counterexample::euclidean_div_rem` stays because `nixie-solver` has no edge to `nixie-math` on the architecture page and `nl_eval`'s i64 fast path stays (a measured 14 % of a QF_NIA profile). **Open**: the six `prelude.rs` shims (the deepest: `nixie-core`'s `no_std` module duplicates `nixie-base`'s, `nixie-theories` reaches `nixie_base` only through `nixie-core` by the architecture page). **Not done, verdict below**: the three `UnionFind`s |
-| #129 | **bucket A swept through seven crates** (opt, proof, theories, math, core, sat, solver): ~26 250 lines of uncalled modules deleted with their tests, every deletion confirmed by the compiler with the whole workspace building under `--all-features` and `--no-default-features` and rustdoc's links resolving; `just audit-pub` ratcheted 5 418 / 108 → 5 129 / 54. **Kept, with the reason in the commit**: `fp/model_finder` (holds `Goal::try_fp_model_sat`), `relation_factor` (two examples), `arith_bounds` / `bvarray2uf` / `lia2card` (registered tactics), `qe/arith/virtual_term` (called), and the modules with a test but no product path – the QE trio and `bv/bitblast_advanced` – for which #138 asks wire-up or delete. **#143** is the follow-up the deletions owe: each deleted module's technique ported into its live sibling and measured; every module reads at `6ffb4339`, the last tree before the sweep. **Bucket B**: 34 modules narrowed; 13 stay `pub` for a caller the script cannot see (a crate's own `tests/`, `benches/`, `examples/`). **Open**: the 93 `#[allow(dead_code)]` sites, `cnf.rs` / `dnf.rs` (no caller anywhere; #132's dedup of them is moot), and the ratchet's items half (5 112, mostly the published surface) |
+| #129 | **bucket A swept through seven crates** (opt, proof, theories, math, core, sat, solver): ~26 250 lines of uncalled modules deleted with their tests, every deletion confirmed by the compiler with the whole workspace building under `--all-features` and `--no-default-features` and rustdoc's links resolving; `just audit-pub` ratcheted 5 418 / 108 → 5 129 / 54. **Kept, with the reason in the commit**: `fp/model_finder` (holds `Goal::try_fp_model_sat`), `relation_factor` (two examples), `arith_bounds` / `bvarray2uf` / `lia2card` (registered tactics), `qe/arith/virtual_term` (called), and the modules with a test but no product path – the QE trio and `bv/bitblast_advanced` – for which #138 asks wire-up or delete. **#143** is the follow-up the deletions owe: each deleted module's technique ported into its live sibling and measured; every module reads at `6ffb4339`, the last tree before the sweep. **Bucket B**: 34 modules narrowed; 13 stay `pub` for a caller the script cannot see (a crate's own `tests/`, `benches/`, `examples/`). **The `dead_code` allows**: audited (`8d1e25a3`) – 100 sites outside tests to 3, each remaining one with its reason in the code (`server.rs`'s two `timeout_ms`, #144); `cnf.rs` / `dnf.rs` deleted (`7d955465`). **Open**: the ratchet's items half (5 007, mostly the published surface) – the intra-crate-only `pub` *items*, the next narrowing |
 | #131, #133, #134 | not started |
 
 ## Three verdicts against the issue's own proposals
@@ -151,6 +153,17 @@ built with the same command – a baseline taken from another worktree's
 `target/` (`just build-release`, `--workspace --all-features`) measured
 1.036 against a candidate that was, same-flags, 1.0000. Check the binary's
 mtime against the clock before believing a probe.
+
+**Disk**: the shared volume filled a second time on `8d1e25a3`'s step.
+`target/debug/build` holds 22 GB (per-crate build-script outputs, 1.6–4.8 GB
+each) and `target/debug/incremental` 10 GB after a few `cargo check` runs
+without `CARGO_INCREMENTAL=0` – deleting the incremental dir freed 10 GB
+at once. Run every cargo command, `check` included, with
+`CARGO_INCREMENTAL=0`.
+
+**The primary checkout may not fast-forward**: the #125 session works in
+`/media/data/proj/nixie` itself and sometimes holds a local amended commit
+(`19b1fc8d` at the time of writing) – leave it; sync the worktree instead.
 
 ## An incident, so it is not repeated
 
