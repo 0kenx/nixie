@@ -38,6 +38,8 @@ mod bv_budget;
 mod bv_conflict_detection;
 #[path = "bv_div_test.rs"]
 mod bv_div_test;
+#[path = "bv_division_semantics.rs"]
+mod bv_division_semantics;
 #[path = "bv_fixes_verification.rs"]
 mod bv_fixes_verification;
 #[path = "bv_mul_test.rs"]
