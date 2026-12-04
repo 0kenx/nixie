@@ -26,128 +26,102 @@ pub fn try_decide_ground_ania(
     assertions: &[TermId],
     manager: &TermManager,
 ) -> Option<NlDispatchResult> {
-    let mut arrays: HashMap<TermId, ArrayInterp> = HashMap::new();
-    let mut interfaces: Vec<Interface> = Vec::new();
-    // `v = t` where `t` is evaluable once indices are bound (nullary define-fun).
-    let mut definitions: Vec<(TermId, TermId)> = Vec::new();
-    let mut bounds: HashMap<TermId, (Option<i64>, Option<i64>)> = HashMap::new();
-    let mut atoms: Vec<Atom> = Vec::new();
-    let mut bool_atoms: Vec<TermId> = Vec::new(); // must eval to true
-    let mut free_ints: HashSet<TermId> = HashSet::new();
-    let mut cond_defs: Vec<(TermId, TermId, TermId)> = Vec::new();
-
-    for &a in assertions {
-        collect_assertion(
-            a,
-            manager,
-            &mut arrays,
-            &mut interfaces,
-            &mut definitions,
-            &mut bounds,
-            &mut atoms,
-            &mut bool_atoms,
-            &mut free_ints,
-            &mut cond_defs,
-        )?;
-    }
-
-    if arrays.is_empty() || (atoms.is_empty() && bool_atoms.is_empty()) {
+    let mut problem = GroundProblem::collect(assertions, manager)?;
+    if problem.arrays.is_empty() || (problem.atoms.is_empty() && problem.bool_atoms.is_empty()) {
         return None;
     }
 
-    // Every select (in atoms or interfaces) must read a defined array.
-    for atom in &atoms {
-        ensure_selects_defined(atom.lhs, manager, &arrays)?;
-        ensure_selects_defined(atom.rhs, manager, &arrays)?;
+    // Every select (in atoms or interfaces) must read a defined array, and
+    // every index or definition body contributes its free integer variables.
+    for atom in &problem.atoms {
+        ensure_selects_defined(atom.lhs, manager, &problem.arrays)?;
+        ensure_selects_defined(atom.rhs, manager, &problem.arrays)?;
     }
-    for &b in &bool_atoms {
-        ensure_selects_defined(b, manager, &arrays)?;
+    for &b in &problem.bool_atoms {
+        ensure_selects_defined(b, manager, &problem.arrays)?;
     }
-    for iface in &interfaces {
-        if !arrays.contains_key(&iface.array) {
+    for iface in &problem.interfaces {
+        if !problem.arrays.contains_key(&iface.array) {
             return None;
         }
-        collect_int_vars(iface.index, manager, &mut free_ints);
+        collect_int_vars(iface.index, manager, &mut problem.free_ints);
     }
-    for &(_, rhs) in &definitions {
-        ensure_selects_defined(rhs, manager, &arrays)?;
-        collect_int_vars(rhs, manager, &mut free_ints);
+    for &(_, rhs) in &problem.definitions {
+        ensure_selects_defined(rhs, manager, &problem.arrays)?;
+        collect_int_vars(rhs, manager, &mut problem.free_ints);
     }
     // Soundness: a conditional-definition guard (`Implies(p, (= v body))` from
     // encoder-lifted `ite`) that depends on a free Boolean variable can never
     // be resolved by this integer-only enumeration, leaving `v` unbound and
     // any atom reading it silently satisfied. Refuse to decide in that case.
-    if cond_defs.iter().any(|(p, _v, b)| {
+    if problem.cond_defs.iter().any(|(p, _v, b)| {
         references_free_bool_var(*p, manager) || references_free_bool_var(*b, manager)
     }) {
         return None;
     }
 
-    // Index / free int vars need finite boxes.  Iterate in canonical
-    // (`TermId`) order, NOT `HashSet` order: the set is randomly seeded per
-    // process, and the enumeration order of `domains` decides which corner
-    // of the box the leaf budget meets first – an iteration-order-dependent
-    // sat/unknown verdict is a per-process coin flip on the same binary.
-    let mut ordered_free_ints: Vec<TermId> = free_ints.iter().copied().collect();
-    ordered_free_ints.sort_unstable_by_key(|&t| t.0);
-    let mut domains: Vec<(TermId, i64, i64)> = Vec::new();
-    for &v in &ordered_free_ints {
-        // Skip vars determined by interface selects, definitional eqs, or
-        // conditional (encoder-lifted `ite`) definitions.
-        if interfaces.iter().any(|i| i.const_var == v) {
-            continue;
-        }
-        if definitions.iter().any(|(lhs, _)| *lhs == v) {
-            continue;
-        }
-        if cond_defs.iter().any(|(_, var, _)| *var == v) {
-            continue;
-        }
-        let (lo, hi) = bounds.get(&v).copied().unwrap_or((None, None));
-        let lo = lo?;
-        let hi = hi?;
-        if hi < lo {
-            return Some(NlDispatchResult::Unsat);
-        }
-        domains.push((v, lo, hi));
+    match problem.boxes() {
+        Boxes::Unsat => Some(NlDispatchResult::Unsat),
+        Boxes::Unbounded => None,
+        Boxes::Finite { domains, .. } => problem.decide(assertions, manager, &domains),
     }
-    // Prefer smaller domains first for stronger early pruning.  The tiebreak
-    // on `TermId` makes the order total: a stable sort over a randomly
-    // ordered input would otherwise keep per-process `HashSet` order on ties.
-    domains.sort_by_key(|&(v, lo, hi)| (i128::from(hi) - i128::from(lo), v.0));
+}
 
-    // Heap-stack search with early pruning: once enough vars are bound to
-    // evaluate an atom, reject partial assignments immediately (critical when
-    // e.g. `(select A i) = c` with sparse table values kills most of 1..N).
-    let mut env = HashMap::new();
-    let mut leaves = 0u64;
-    match search_rec(
-        0,
-        &domains,
-        &interfaces,
-        &definitions,
-        &cond_defs,
-        &atoms,
-        &bool_atoms,
-        &arrays,
-        manager,
-        &mut env,
-        &mut leaves,
-    ) {
-        Some(true) => {
-            let interp = interpretation(assertions, manager, &arrays, &env)?;
-            if !crate::nl_eval::holds_under(assertions, manager, &interp) {
-                return None;
-            }
-            let mut assignments = HashMap::new();
-            for (term, val) in env {
-                assignments.insert(term, BigRational::from_integer(val));
-            }
-            Some(NlDispatchResult::sat_with(assignments))
+/// `true` iff `term` is concretely evaluable by the shared `eval_int`/
+/// `eval_bool` machinery once its integer variables are bound.  Rejects
+/// anything those evaluators do not handle (`div`, `mod`, uninterpreted
+/// `apply`, `select`, …) so we never report a spurious verdict, and rejects
+/// free Boolean variables (which this finite-domain search does not
+/// enumerate).
+fn fully_evaluable(term: TermId, manager: &TermManager) -> bool {
+    let mut stack = vec![term];
+    let mut seen = HashSet::new();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
         }
-        Some(false) => Some(NlDispatchResult::Unsat),
-        None => None, // exhausted leaf budget
+        let Some(n) = manager.get(id) else {
+            return false;
+        };
+        match &n.kind {
+            TermKind::IntConst(_) | TermKind::True | TermKind::False => {}
+            TermKind::Var(_) => {
+                if n.sort != manager.sorts.int_sort {
+                    return false;
+                }
+            }
+            TermKind::Neg(a) | TermKind::Not(a) => stack.push(*a),
+            TermKind::Add(xs) | TermKind::Mul(xs) | TermKind::And(xs) | TermKind::Or(xs) => {
+                stack.extend(xs.iter().copied());
+            }
+            TermKind::Distinct(xs) => stack.extend(xs.iter().copied()),
+            TermKind::Sub(a, b)
+            | TermKind::Eq(a, b)
+            | TermKind::Le(a, b)
+            | TermKind::Lt(a, b)
+            | TermKind::Ge(a, b)
+            | TermKind::Gt(a, b)
+            | TermKind::Implies(a, b) => {
+                stack.push(*a);
+                stack.push(*b);
+            }
+            TermKind::Ite(c, a, b) => {
+                stack.push(*c);
+                stack.push(*a);
+                stack.push(*b);
+            }
+            TermKind::Let { bindings, body } => {
+                for &(_, v) in bindings.iter() {
+                    stack.push(v);
+                }
+                stack.push(*body);
+            }
+            // div / mod / apply / select / store / quantifiers / … – not
+            // concretely evaluable here.
+            _ => return false,
+        }
     }
+    true
 }
 
 /// Try to decide a *pure* nonlinear-integer formula by exhaustive finite-domain
@@ -156,110 +130,36 @@ pub fn try_decide_finite_domain_nia(
     assertions: &[TermId],
     manager: &TermManager,
 ) -> Option<NlDispatchResult> {
-    /// `true` iff `term` is concretely evaluable by the shared `eval_int`/
-    /// `eval_bool` machinery once its integer variables are bound.  Rejects
-    /// anything those evaluators do not handle (`div`, `mod`, uninterpreted
-    /// `apply`, `select`, …) so we never report a spurious verdict, and rejects
-    /// free Boolean variables (which this finite-domain search does not
-    /// enumerate).
-    fn fully_evaluable(term: TermId, manager: &TermManager) -> bool {
-        let mut stack = vec![term];
-        let mut seen = HashSet::new();
-        while let Some(id) = stack.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let Some(n) = manager.get(id) else {
-                return false;
-            };
-            match &n.kind {
-                TermKind::IntConst(_) | TermKind::True | TermKind::False => {}
-                TermKind::Var(_) => {
-                    if n.sort != manager.sorts.int_sort {
-                        return false;
-                    }
-                }
-                TermKind::Neg(a) | TermKind::Not(a) => stack.push(*a),
-                TermKind::Add(xs) | TermKind::Mul(xs) | TermKind::And(xs) | TermKind::Or(xs) => {
-                    stack.extend(xs.iter().copied());
-                }
-                TermKind::Distinct(xs) => stack.extend(xs.iter().copied()),
-                TermKind::Sub(a, b)
-                | TermKind::Eq(a, b)
-                | TermKind::Le(a, b)
-                | TermKind::Lt(a, b)
-                | TermKind::Ge(a, b)
-                | TermKind::Gt(a, b)
-                | TermKind::Implies(a, b) => {
-                    stack.push(*a);
-                    stack.push(*b);
-                }
-                TermKind::Ite(c, a, b) => {
-                    stack.push(*c);
-                    stack.push(*a);
-                    stack.push(*b);
-                }
-                TermKind::Let { bindings, body } => {
-                    for &(_, v) in bindings.iter() {
-                        stack.push(v);
-                    }
-                    stack.push(*body);
-                }
-                // div / mod / apply / select / store / quantifiers / … – not
-                // concretely evaluable here.
-                _ => return false,
-            }
-        }
-        true
-    }
-
-    let mut arrays: HashMap<TermId, ArrayInterp> = HashMap::new();
-    let mut interfaces: Vec<Interface> = Vec::new();
-    let mut definitions: Vec<(TermId, TermId)> = Vec::new();
-    let mut bounds: HashMap<TermId, (Option<i64>, Option<i64>)> = HashMap::new();
-    let mut atoms: Vec<Atom> = Vec::new();
-    let mut bool_atoms: Vec<TermId> = Vec::new();
-    let mut free_ints: HashSet<TermId> = HashSet::new();
-    let mut cond_defs: Vec<(TermId, TermId, TermId)> = Vec::new();
-    for &a in assertions {
-        collect_assertion(
-            a,
-            manager,
-            &mut arrays,
-            &mut interfaces,
-            &mut definitions,
-            &mut bounds,
-            &mut atoms,
-            &mut bool_atoms,
-            &mut free_ints,
-            &mut cond_defs,
-        )?;
-    }
+    let problem = GroundProblem::collect(assertions, manager)?;
     // This path is for *pure* integer arithmetic; defer ground-store formulas
     // (arrays) to [`try_decide_ground_ania`].
-    if !arrays.is_empty() {
+    if !problem.arrays.is_empty() {
         return None;
     }
     // Any purification interface (`c = (select A i)`) must read a *defined*
     // array – but `arrays` is empty here (no stores), so an uninterpreted
     // array select cannot be concretely evaluated. Refuse to decide rather
     // than report a false verdict.
-    if interfaces.iter().any(|i| !arrays.contains_key(&i.array)) {
+    if problem
+        .interfaces
+        .iter()
+        .any(|i| !problem.arrays.contains_key(&i.array))
+    {
         return None;
     }
-    if atoms.is_empty() && bool_atoms.is_empty() {
+    if problem.atoms.is_empty() && problem.bool_atoms.is_empty() {
         return None;
     }
     // Soundness gate: every atom/bool_atom must reduce to a concrete Boolean
     // once its integer variables are bound.  An unevaluable atom (div/mod/
     // apply/…) would make `eval_atom` return `false` for every assignment and
     // yield a false `Unsat`; refuse to decide instead.
-    for atom in &atoms {
+    for atom in &problem.atoms {
         if !fully_evaluable(atom.lhs, manager) || !fully_evaluable(atom.rhs, manager) {
             return None;
         }
     }
-    for &b in &bool_atoms {
+    for &b in &problem.bool_atoms {
         if !fully_evaluable(b, manager) {
             return None;
         }
@@ -269,71 +169,149 @@ pub fn try_decide_finite_domain_nia(
     // integers are bound. A guard that references a free Boolean variable
     // (never enumerated here) could neither fire nor be refuted, leaving `v`
     // unbound and the atom that reads it silently satisfied – a false `Sat`.
-    for &(premise, _var, body) in &cond_defs {
+    for &(premise, _var, body) in &problem.cond_defs {
         if !fully_evaluable(premise, manager) || !fully_evaluable(body, manager) {
             return None;
         }
     }
-    // Every free integer variable must carry a small arithmetic box, else the
-    // search space is not finite (or too large) – bail to the caller.
-    // Canonical (`TermId`) iteration order for determinism – see the matching
-    // comment in [`try_decide_ground_ania`].
-    let mut ordered_free_ints: Vec<TermId> = free_ints.iter().copied().collect();
-    ordered_free_ints.sort_unstable_by_key(|&t| t.0);
-    let mut domains: Vec<(TermId, i64, i64)> = Vec::new();
-    let mut total: u64 = 1;
-    for &v in &ordered_free_ints {
-        if interfaces.iter().any(|i| i.const_var == v)
-            || definitions.iter().any(|(l, _)| *l == v)
-            || cond_defs.iter().any(|(_, var, _)| *var == v)
-        {
-            continue;
-        }
-        let (lo, hi) = bounds.get(&v).copied().unwrap_or((None, None));
-        let lo = lo?;
-        let hi = hi?;
-        if hi < lo {
-            return Some(NlDispatchResult::Unsat);
-        }
-        let size = u64::try_from(i128::from(hi) - i128::from(lo) + 1).ok()?;
-        total = total.checked_mul(size)?;
-        if total > MAX_LEAVES {
-            return None;
-        }
-        domains.push((v, lo, hi));
-    }
-    // Smaller domains first → stronger early pruning (total order – see
-    // [`try_decide_ground_ania`]).
-    domains.sort_by_key(|&(v, lo, hi)| (i128::from(hi) - i128::from(lo), v.0));
-
-    let mut env = HashMap::new();
-    let mut leaves = 0u64;
-    match search_rec(
-        0,
-        &domains,
-        &interfaces,
-        &definitions,
-        &cond_defs,
-        &atoms,
-        &bool_atoms,
-        &arrays,
-        manager,
-        &mut env,
-        &mut leaves,
-    ) {
-        Some(true) => {
-            let interp = interpretation(assertions, manager, &arrays, &env)?;
-            if !crate::nl_eval::holds_under(assertions, manager, &interp) {
+    match problem.boxes() {
+        Boxes::Unsat => Some(NlDispatchResult::Unsat),
+        Boxes::Unbounded => None,
+        Boxes::Finite { domains, total } => {
+            // Every free integer variable must carry a small arithmetic box,
+            // else the search space is not finite (or too large).
+            if total.is_none_or(|total| total > MAX_LEAVES) {
                 return None;
             }
-            let mut assignments = HashMap::new();
-            for (term, val) in env {
-                assignments.insert(term, BigRational::from_integer(val));
-            }
-            Some(NlDispatchResult::sat_with(assignments))
+            problem.decide(assertions, manager, &domains)
         }
-        Some(false) => Some(NlDispatchResult::Unsat),
-        None => None, // exhausted the leaf budget
+    }
+}
+
+/// What [`GroundProblem::boxes`] made of the free integer variables.
+enum Boxes {
+    /// A variable's box is empty: the formula is unsatisfiable.
+    Unsat,
+    /// A free variable without a (finite) box: not this search's problem.
+    Unbounded,
+    /// The boxes, smallest first, and the product of their sizes (`None`
+    /// when it overflows `u64` – more than any leaf budget can reach).
+    Finite {
+        domains: Vec<(TermId, i64, i64)>,
+        total: Option<u64>,
+    },
+}
+
+/// An assertion set as the ground searches see it: the eight containers both
+/// deciders used to declare by hand and thread through every helper.
+struct GroundProblem {
+    arrays: HashMap<TermId, ArrayInterp>,
+    interfaces: Vec<Interface>,
+    /// `v = t` where `t` is evaluable once indices are bound (nullary define-fun).
+    definitions: Vec<(TermId, TermId)>,
+    bounds: HashMap<TermId, (Option<i64>, Option<i64>)>,
+    atoms: Vec<Atom>,
+    /// Must eval to true.
+    bool_atoms: Vec<TermId>,
+    free_ints: HashSet<TermId>,
+    cond_defs: Vec<(TermId, TermId, TermId)>,
+}
+
+impl GroundProblem {
+    /// Collect the assertions, or `None` when one is outside the fragment
+    /// these searches decide.
+    fn collect(assertions: &[TermId], manager: &TermManager) -> Option<Self> {
+        let mut problem = Self {
+            arrays: HashMap::new(),
+            interfaces: Vec::new(),
+            definitions: Vec::new(),
+            bounds: HashMap::new(),
+            atoms: Vec::new(),
+            bool_atoms: Vec::new(),
+            free_ints: HashSet::new(),
+            cond_defs: Vec::new(),
+        };
+        for &a in assertions {
+            collect_assertion(a, manager, &mut problem)?;
+        }
+        Some(problem)
+    }
+
+    /// Whether `v` is fixed by an interface select, a definitional equation
+    /// or a conditional definition, and so needs no box.
+    fn determined(&self, v: TermId) -> bool {
+        self.interfaces.iter().any(|i| i.const_var == v)
+            || self.definitions.iter().any(|(lhs, _)| *lhs == v)
+            || self.cond_defs.iter().any(|(_, var, _)| *var == v)
+    }
+
+    /// The boxes of the free integer variables.
+    ///
+    /// Index / free int vars need finite boxes.  Iterate in canonical
+    /// (`TermId`) order, NOT `HashSet` order: the set is randomly seeded per
+    /// process, and the enumeration order of `domains` decides which corner
+    /// of the box the leaf budget meets first – an iteration-order-dependent
+    /// sat/unknown verdict is a per-process coin flip on the same binary.
+    /// Then prefer smaller domains first for stronger early pruning; the
+    /// tiebreak on `TermId` keeps the order total.
+    fn boxes(&self) -> Boxes {
+        let mut ordered_free_ints: Vec<TermId> = self.free_ints.iter().copied().collect();
+        ordered_free_ints.sort_unstable_by_key(|&t| t.0);
+        let mut domains: Vec<(TermId, i64, i64)> = Vec::new();
+        let mut total = Some(1u64);
+        for &v in &ordered_free_ints {
+            if self.determined(v) {
+                continue;
+            }
+            let (lo, hi) = self.bounds.get(&v).copied().unwrap_or((None, None));
+            let (Some(lo), Some(hi)) = (lo, hi) else {
+                return Boxes::Unbounded;
+            };
+            if hi < lo {
+                return Boxes::Unsat;
+            }
+            total = total.and_then(|t| {
+                u64::try_from(i128::from(hi) - i128::from(lo) + 1)
+                    .ok()
+                    .and_then(|size| t.checked_mul(size))
+            });
+            domains.push((v, lo, hi));
+        }
+        domains.sort_by_key(|&(v, lo, hi)| (i128::from(hi) - i128::from(lo), v.0));
+        Boxes::Finite { domains, total }
+    }
+
+    /// Run the heap-stack search over the boxes and read its outcome: a
+    /// witness is checked against the original assertions by `nl_eval`
+    /// before it is reported, an exhausted search is `Unsat`, and an
+    /// exhausted leaf budget is "not decided".
+    fn decide(
+        &self,
+        assertions: &[TermId],
+        manager: &TermManager,
+        domains: &[(TermId, i64, i64)],
+    ) -> Option<NlDispatchResult> {
+        // Heap-stack search with early pruning: once enough vars are bound to
+        // evaluate an atom, reject partial assignments immediately (critical
+        // when e.g. `(select A i) = c` with sparse table values kills most of
+        // 1..N).
+        let mut env = HashMap::new();
+        let mut leaves = 0u64;
+        match search_rec(0, domains, self, manager, &mut env, &mut leaves) {
+            Some(true) => {
+                let interp = interpretation(assertions, manager, &self.arrays, &env)?;
+                if !crate::nl_eval::holds_under(assertions, manager, &interp) {
+                    return None;
+                }
+                let mut assignments = HashMap::new();
+                for (term, val) in env {
+                    assignments.insert(term, BigRational::from_integer(val));
+                }
+                Some(NlDispatchResult::sat_with(assignments))
+            }
+            Some(false) => Some(NlDispatchResult::Unsat),
+            None => None, // exhausted the leaf budget
+        }
     }
 }
 
@@ -422,16 +400,20 @@ fn partial_atoms_ok(
 fn search_rec(
     pos: usize,
     domains: &[(TermId, i64, i64)],
-    interfaces: &[Interface],
-    definitions: &[(TermId, TermId)],
-    cond_defs: &[(TermId, TermId, TermId)],
-    atoms: &[Atom],
-    bool_atoms: &[TermId],
-    arrays: &HashMap<TermId, ArrayInterp>,
+    problem: &GroundProblem,
     manager: &TermManager,
     env: &mut HashMap<TermId, BigInt>,
     leaves: &mut u64,
 ) -> Option<bool> {
+    let GroundProblem {
+        interfaces,
+        definitions,
+        cond_defs,
+        atoms,
+        bool_atoms,
+        arrays,
+        ..
+    } = problem;
     enum Frame {
         Visit(usize, HashMap<TermId, BigInt>),
         Next {
@@ -579,14 +561,7 @@ enum CmpKind {
 fn collect_assertion(
     term: TermId,
     manager: &TermManager,
-    arrays: &mut HashMap<TermId, ArrayInterp>,
-    interfaces: &mut Vec<Interface>,
-    definitions: &mut Vec<(TermId, TermId)>,
-    bounds: &mut HashMap<TermId, (Option<i64>, Option<i64>)>,
-    atoms: &mut Vec<Atom>,
-    bool_atoms: &mut Vec<TermId>,
-    free_ints: &mut HashSet<TermId>,
-    cond_defs: &mut Vec<(TermId, TermId, TermId)>,
+    problem: &mut GroundProblem,
 ) -> Option<()> {
     let mut stack = vec![term];
     let mut seen = HashSet::new();
@@ -597,35 +572,23 @@ fn collect_assertion(
         if let TermKind::And(args) = &manager.get(term)?.kind {
             stack.extend(args.iter().rev().copied());
         } else {
-            collect_atom(
-                term,
-                manager,
-                arrays,
-                interfaces,
-                definitions,
-                bounds,
-                atoms,
-                bool_atoms,
-                free_ints,
-                cond_defs,
-            )?;
+            collect_atom(term, manager, problem)?;
         }
     }
     Some(())
 }
 
-fn collect_atom(
-    term: TermId,
-    manager: &TermManager,
-    arrays: &mut HashMap<TermId, ArrayInterp>,
-    interfaces: &mut Vec<Interface>,
-    definitions: &mut Vec<(TermId, TermId)>,
-    bounds: &mut HashMap<TermId, (Option<i64>, Option<i64>)>,
-    atoms: &mut Vec<Atom>,
-    bool_atoms: &mut Vec<TermId>,
-    free_ints: &mut HashSet<TermId>,
-    cond_defs: &mut Vec<(TermId, TermId, TermId)>,
-) -> Option<()> {
+fn collect_atom(term: TermId, manager: &TermManager, problem: &mut GroundProblem) -> Option<()> {
+    let GroundProblem {
+        arrays,
+        interfaces,
+        definitions,
+        bounds,
+        atoms,
+        bool_atoms,
+        free_ints,
+        cond_defs,
+    } = problem;
     let t = manager.get(term)?;
     match &t.kind {
         TermKind::True => Some(()),

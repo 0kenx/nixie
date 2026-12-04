@@ -12,20 +12,18 @@ fn search(
     atoms: &[Atom],
     arrays: &HashMap<TermId, ArrayInterp>,
 ) -> (Option<bool>, HashMap<TermId, BigInt>) {
+    let problem = GroundProblem {
+        arrays: arrays.clone(),
+        interfaces: interfaces.to_vec(),
+        definitions: definitions.to_vec(),
+        bounds: HashMap::new(),
+        atoms: atoms.to_vec(),
+        bool_atoms: Vec::new(),
+        free_ints: HashSet::new(),
+        cond_defs: conditional.to_vec(),
+    };
     let mut env = HashMap::new();
-    let answer = search_rec(
-        0,
-        domains,
-        interfaces,
-        definitions,
-        conditional,
-        atoms,
-        &[],
-        arrays,
-        manager,
-        &mut env,
-        &mut 0,
-    );
+    let answer = search_rec(0, domains, &problem, manager, &mut env, &mut 0);
     (answer, env)
 }
 
