@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after `c524ae6d` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `f8b6a627` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -30,6 +30,8 @@ what the next session should read first.
 | `e4da1396` | #127 part 3 | `TermKind::try_visit_children_mut` / `for_each_child`, the exhaustive mirror of `get_children`, and `import::remap` through them (603 lines of per-field arms → the generic walk plus the names, sorts and fields a kind carries; −511) |
 | `26e143c1` | #132 part 5 | the SMT-LIB printer's 111 plain operator arms through `write_unary` / `write_binary` / `write_ternary` / `write_nary` (−363) |
 | `c524ae6d` | #132 part 6 | the wasm term builders' 27 `mk_*` methods through five helpers, every error message kept (−217) |
+| `50625232` | #132 part 7 | `process_single_file`'s SAT configuration built once for the DIMACS and SMT paths (`sat_config_for`) |
+| `f8b6a627` | #128 step 3a | `check_core_solving`'s prelude as four phase helpers (`check_front_ends`, `preprocess_and_axiomatize`, `difference_logic_routing`, `solve_fast_paths`); the function is the CDCL(T) loop alone |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -37,9 +39,9 @@ Every commit carries its own measurements; the protocol is below.
 
 | child | state |
 |---|---|
-| #128 | **step 1 met**: `TheoryManager::new` is called from one place (a macro – why, below); the resets go through one method. **Open**: step 2 (the 35 positional parameters grouped into borrow/config structs) and step 3 (`check_core_solving` split into phase helpers under ~400 lines each; it is still ~2 050 lines) |
+| #128 | **step 1 met**: `TheoryManager::new` is called from one place (a macro – why, below); the resets go through one method. **step 3 half met** (`f8b6a627`): the prelude before the loop is four phase helpers of 73–353 lines; `check_core_solving` is 1 270 lines, the CDCL(T) loop whole. **Open**: the loop's own split into rounds – its phases share a dozen locals (the theory manager, the MBQI and refinement counters), so each extracted round would take them as parameters or they become a `Rounds` struct; and step 2 (the 35 positional parameters grouped) |
 | #127 | **parts 1–3 met**: `apply.rs::rebuild` has no `TermKind` table; `structurally_equal` and `alpha_equivalent` share one walk; `TermKind::try_visit_children_mut` / `for_each_child` exist and `import::remap` uses them. **Open**: the other child-pushing walkers the issue lists – none is a pure child walk (the bit-blaster's collector skips the string and FP kinds on purpose; the fingerprinter hashes payloads in a variant-specific order), so each is its own verified step – and the iterative stack-machine boilerplate (39 `enum Frame`…) |
-| #132 | **the 13 exact function clones: met** (all thirteen, four commits); **the printer and the wasm term builders: met** (`26e143c1`, `c524ae6d`). **Open**: `processor.rs::process_single_file` (~97 lines between its execution and formatting branches) and the symmetric operator / rewriter pairs (secondary). **Moved to #129's bucket**: the `cnf.rs` / `dnf.rs` duals (911 lines) have no caller anywhere in the workspace (`to_cnf` / `to_dnf` / `is_cnf` / `is_dnf` / `extract_cnf_clauses` are named by no file outside the two), so they are an uncalled module pair to decide on under ADR 0023, not a dedup – unless the published surface is meant to keep them |
+| #132 | **the 13 exact function clones: met** (all thirteen, four commits); **the printer, the wasm term builders and `process_single_file`: met** (`26e143c1`, `c524ae6d`, `50625232`). **Open**: the symmetric operator / rewriter pairs (secondary). **Moved to #129's bucket**: the `cnf.rs` / `dnf.rs` duals (911 lines) have no caller anywhere in the workspace (`to_cnf` / `to_dnf` / `is_cnf` / `is_dnf` / `extract_cnf_clauses` are named by no file outside the two), so they are an uncalled module pair to decide on under ADR 0023, not a dedup – unless the published surface is meant to keep them |
 | #130 | **LruCache met** (one implementation, both callers). **Partly met, by design**: the Euclidean `div` / `mod` – the two `nixie-theories` sites read `nixie_math::rational`; `mbqi::counterexample::euclidean_div_rem` stays because `nixie-solver` has no edge to `nixie-math` on the architecture page and `nl_eval`'s i64 fast path stays (a measured 14 % of a QF_NIA profile). **Open**: the six `prelude.rs` shims (the deepest: `nixie-core`'s `no_std` module duplicates `nixie-base`'s, `nixie-theories` reaches `nixie_base` only through `nixie-core` by the architecture page). **Not done, verdict below**: the three `UnionFind`s |
 | #129, #131, #133, #134 | not started |
 
