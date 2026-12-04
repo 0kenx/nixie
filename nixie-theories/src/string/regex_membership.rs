@@ -522,15 +522,24 @@ pub enum ReplaceReMode {
     All,
 }
 
-/// Derivative steps [`replace_re`] may take over one whole input before it
-/// concedes that it cannot evaluate the term.
+/// Work units [`replace_re`] may spend over one whole input before it
+/// concedes that it cannot evaluate the term: derivative steps on the
+/// per-position scan ([`replace_re_by_scanning`]) and, on the backward scan,
+/// table cells (reachable states × input positions) and transitions.
 ///
-/// The scan is quadratic in the input length (one restart per start position)
-/// and a single derivative can grow the regex, so an unbounded run on an
-/// adversarial input would not terminate in useful time.  Exceeding the budget
-/// yields `None`, which the caller turns into an honest `unknown` – never into
-/// a value.
+/// The per-position scan is quadratic in the input length (one restart per
+/// start position) and a single derivative can grow the regex, so an
+/// unbounded run on an adversarial input would not terminate in useful time.
+/// Exceeding the budget yields `None`, which the caller turns into an honest
+/// `unknown` – never into a value.
 const MAX_REPLACE_RE_STEPS: usize = 1 << 20;
+
+/// The reachable derivative states the backward scan of [`replace_re`]
+/// tabulates before it falls back to the per-position scan.  The derivative
+/// automaton of a hand-written regex is small (its states are the Brzozowski
+/// derivatives, hash-consed, so equivalent derivatives are one state); one
+/// that keeps growing past this bound is left to the scan and its budget.
+const MAX_REPLACE_RE_STATES: usize = 1024;
 
 /// The length (in characters) of the shortest match of `regex` starting at
 /// `chars[from..]`, or `None` when nothing matches there.
@@ -590,7 +599,15 @@ fn shortest_match_at(
 /// `seq_rewriter.cpp` folds neither (`mk_seq_replace_re*` return `BR_FAILED`),
 /// so the SMT-LIB theory definition is the authority for these rules.
 ///
-/// `None` means the internal derivative-step budget ran out; the
+/// Both operators need, at every start position, the shortest match of `r`
+/// there.  That is tabulated once by a backward scan over the input
+/// ([`shortest_match_endpoints`]) when the derivative automaton of `r` is
+/// small, and a forward pass then emits the replacements; the per-position
+/// scan ([`replace_re_by_scanning`]) is the fallback for a regex whose
+/// automaton outgrows the bound, and it keeps the quadratic cost and the
+/// budget.
+///
+/// `None` means the internal work budget ran out on the fallback; the
 /// caller must report `unknown` rather than substitute a value.
 #[must_use]
 pub fn replace_re(
@@ -600,6 +617,168 @@ pub fn replace_re(
     mode: ReplaceReMode,
 ) -> Option<String> {
     let chars: Vec<char> = s.chars().collect();
+    let Some(table) = shortest_match_endpoints(regex, &chars) else {
+        return replace_re_by_scanning(&chars, regex, replacement, mode);
+    };
+    let mut out = String::new();
+    let mut i = 0usize;
+    match mode {
+        ReplaceReMode::First => {
+            // `i == chars.len()` is still a candidate start position: a
+            // nullable regex matches the empty string there. (It also matches
+            // at position 0, so in practice the loop returns much earlier.)
+            for (i, from_start) in table.from_start.iter().enumerate() {
+                if let Some(end) = from_start {
+                    out.push_str(replacement);
+                    out.extend(chars[*end..].iter());
+                    return Some(out);
+                }
+                if let Some(&c) = chars.get(i) {
+                    out.push(c);
+                }
+            }
+            Some(out)
+        }
+        ReplaceReMode::All => {
+            while i < chars.len() {
+                match table.non_empty[i] {
+                    Some(end) => {
+                        out.push_str(replacement);
+                        i = end;
+                    }
+                    None => {
+                        out.push(chars[i]);
+                        i += 1;
+                    }
+                }
+            }
+            Some(out)
+        }
+    }
+}
+
+/// The shortest matches of one regex at every start position of one input,
+/// as endpoints: `from_start[i]` is where the shortest match (the empty one
+/// included) starting at `i` ends, `non_empty[i]` where the shortest
+/// non-empty one does; `None` where there is none.
+struct MatchEndpoints {
+    /// One entry per start position `0..=chars.len()`.
+    from_start: Vec<Option<usize>>,
+    /// One entry per start position `0..chars.len()`.
+    non_empty: Vec<Option<usize>>,
+}
+
+/// Tabulate the shortest matches of `regex` at every start position of
+/// `chars` by one backward pass over the input, or `None` when the regex's
+/// derivative automaton is too large for the bound
+/// ([`MAX_REPLACE_RE_STATES`], [`MAX_REPLACE_RE_STEPS`]).
+///
+/// Per position `i` and state `q` of the automaton, `E(q, i)` – the end of
+/// the shortest word in `q`'s language that is a prefix of `chars[i..]` – is
+/// `i` when `q` accepts the empty string, and otherwise `E(δ(q, chars[i]),
+/// i+1)`: a non-empty match consumes `chars[i]` first and continues in the
+/// derivative.  So one column of the table, over the states reachable from
+/// the initial one through the input's characters, is enough: the column for
+/// `i` is computed from the column for `i+1`, in `states × positions` work
+/// and `states × alphabet` derivatives, where the per-position scan restarts
+/// the regex at every position and pays `n(n+1)/2` derivatives on an input
+/// it cannot match (`a* b` over `a^n`: 1 047 728 steps at `n = 1 447`, over
+/// the budget at `1 448`).
+fn shortest_match_endpoints(regex: &Arc<Regex>, chars: &[char]) -> Option<MatchEndpoints> {
+    // The reachable states and their transitions, breadth-first from the
+    // initial state over the input's characters in order of first appearance
+    // (a deterministic order: the table does not depend on the map's).
+    let mut alphabet: Vec<char> = Vec::new();
+    let mut seen: FxHashSet<char> = FxHashSet::default();
+    for &c in chars {
+        if seen.insert(c) {
+            alphabet.push(c);
+        }
+    }
+    let mut states: Vec<Arc<Regex>> = vec![regex.clone()];
+    let mut index_of: FxHashMap<Arc<Regex>, usize> = FxHashMap::default();
+    index_of.insert(regex.clone(), 0);
+    // `transitions[q][a]`: the state `δ(q, alphabet[a])`, `None` for the
+    // empty language.
+    let mut transitions: Vec<Vec<Option<usize>>> = Vec::new();
+    let mut next = 0usize;
+    while next < states.len() {
+        if states.len() > MAX_REPLACE_RE_STATES {
+            return None;
+        }
+        let state = states[next].clone();
+        let mut row = Vec::with_capacity(alphabet.len());
+        for &c in &alphabet {
+            let target = state.derivative(c);
+            if target.is_empty() {
+                row.push(None);
+                continue;
+            }
+            let index = match index_of.get(&target) {
+                Some(&index) => index,
+                None => {
+                    let index = states.len();
+                    states.push(target.clone());
+                    index_of.insert(target, index);
+                    if states.len() > MAX_REPLACE_RE_STATES {
+                        return None;
+                    }
+                    index
+                }
+            };
+            row.push(Some(index));
+        }
+        transitions.push(row);
+        next += 1;
+    }
+    // The table pass is one work unit per cell.
+    if states.len().saturating_mul(chars.len()) > MAX_REPLACE_RE_STEPS {
+        return None;
+    }
+    let n = chars.len();
+    let alphabet_index: FxHashMap<char, usize> =
+        alphabet.iter().enumerate().map(|(a, &c)| (c, a)).collect();
+    let char_class: Vec<usize> = chars.iter().map(|&c| alphabet_index[&c]).collect();
+    // The column for position `i + 1`, then the one for `i`.
+    let mut column: Vec<Option<usize>> = states
+        .iter()
+        .map(|q| q.is_nullable().then_some(n))
+        .collect();
+    let mut from_start: Vec<Option<usize>> = vec![column[0]; n + 1];
+    let mut non_empty: Vec<Option<usize>> = vec![None; n];
+    for i in (0..n).rev() {
+        let a = char_class[i];
+        let next_column: Vec<Option<usize>> = transitions
+            .iter()
+            .zip(&states)
+            .map(|(row, q)| {
+                if q.is_nullable() {
+                    Some(i)
+                } else {
+                    row[a].and_then(|target| column[target])
+                }
+            })
+            .collect();
+        // The shortest non-empty match at `i` consumes `chars[i]` first.
+        non_empty[i] = transitions[0][a].and_then(|target| column[target]);
+        column = next_column;
+        from_start[i] = column[0];
+    }
+    Some(MatchEndpoints {
+        from_start,
+        non_empty,
+    })
+}
+
+/// The per-position scan: [`replace_re`] for a regex whose automaton
+/// outgrew the backward scan's bound.  `shortest_match_at` restarts the
+/// regex at every position, one derivative per character, within the budget.
+fn replace_re_by_scanning(
+    chars: &[char],
+    regex: &Arc<Regex>,
+    replacement: &str,
+    mode: ReplaceReMode,
+) -> Option<String> {
     let mut budget = MAX_REPLACE_RE_STEPS;
     let mut out = String::new();
     let mut i = 0usize;
@@ -611,7 +790,7 @@ pub fn replace_re(
             // at position 0, so in practice the loop returns much earlier –
             // but the bound keeps the scan total.)
             while i <= chars.len() {
-                if let Some(len) = shortest_match_at(regex, &chars, i, 0, &mut budget).ok()? {
+                if let Some(len) = shortest_match_at(regex, chars, i, 0, &mut budget).ok()? {
                     out.push_str(replacement);
                     out.extend(chars[i + len..].iter());
                     return Some(out);
@@ -626,7 +805,7 @@ pub fn replace_re(
         }
         ReplaceReMode::All => {
             while i < chars.len() {
-                match shortest_match_at(regex, &chars, i, 1, &mut budget).ok()? {
+                match shortest_match_at(regex, chars, i, 1, &mut budget).ok()? {
                     Some(len) => {
                         out.push_str(replacement);
                         i += len;

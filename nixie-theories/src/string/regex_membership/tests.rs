@@ -214,3 +214,175 @@ fn replace_re_is_code_point_aware() {
         "\u{2ffff}\u{2ffff}c"
     );
 }
+
+// ========  ========
+// The backward scan of `replace_re` tabulates the shortest match at every
+// start position in one pass over the input, where the per-position scan
+// restarted the regex at every position.
+// ========  ========
+
+/// A small deterministic generator: xorshift64*, so a failing seed names
+/// its case.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        self.0 = x;
+        x ^ (x >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+const ALPHABET: [char; 5] = ['a', 'b', 'c', 'é', '字'];
+
+/// A random regex over a three-letter alphabet, with stars, unions,
+/// complements and bounded loops – the shapes whose derivative automata stay
+/// small enough for the backward scan.
+fn random_regex(rng: &mut Rng, depth: u32) -> Arc<Regex> {
+    let leaf = |rng: &mut Rng| match rng.below(4) {
+        0 => Regex::char(ALPHABET[rng.below(3)]),
+        1 => Regex::range('a', 'b'),
+        2 => Regex::literal(&random_word(rng, 2)),
+        _ => Regex::all_char(),
+    };
+    if depth >= 3 {
+        return leaf(rng);
+    }
+    let part = |rng: &mut Rng| random_regex(rng, depth + 1);
+    match rng.below(9) {
+        0 | 1 | 2 => leaf(rng),
+        3 => Regex::concat((0..1 + rng.below(3)).map(|_| part(rng)).collect()),
+        4 => Regex::union((0..2 + rng.below(2)).map(|_| part(rng)).collect()),
+        5 => Regex::star(part(rng)),
+        6 => Regex::plus(part(rng)),
+        7 => Regex::option(part(rng)),
+        _ => Regex::complement(part(rng)),
+    }
+}
+
+fn random_word(rng: &mut Rng, max_len: usize) -> String {
+    (0..rng.below(max_len + 1))
+        .map(|_| ALPHABET[rng.below(ALPHABET.len())])
+        .collect()
+}
+
+/// Every random case: the backward scan and the per-position scan give the
+/// same replacement, for both operators, over random regexes and inputs
+/// that include non-ASCII characters and matches that overlap.
+#[test]
+fn backward_scan_agrees_with_the_per_position_scan() {
+    let mut table_path = 0usize;
+    for seed in 0..4000u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let regex = random_regex(&mut rng, 0);
+        let input = random_word(&mut rng, 10);
+        let chars: Vec<char> = input.chars().collect();
+        if shortest_match_endpoints(&regex, &chars).is_some() {
+            table_path += 1;
+        }
+        for mode in [ReplaceReMode::First, ReplaceReMode::All] {
+            let scanned = replace_re_by_scanning(&chars, &regex, "X", mode)
+                .expect("the scan stays within its budget on these inputs");
+            let tabulated = replace_re(&input, &regex, "X", mode)
+                .expect("the work budget holds on these inputs");
+            assert_eq!(
+                tabulated, scanned,
+                "seed {seed}, {mode:?}: {regex:?} on {input:?}"
+            );
+        }
+    }
+    // The differential is about the backward scan: nearly every case must
+    // have taken it, or it compared the scan with itself.
+    assert!(
+        table_path > 3900,
+        "only {table_path} of 4 000 cases took the backward scan"
+    );
+}
+
+/// The issue's shape: `a* b` over `a^n` has no match, and the per-position
+/// scan paid `n(n+1)/2` derivatives to find out – 1 047 728 at `n = 1 447`
+/// against a budget of 1 048 576, and over it from `1 448` on, where the
+/// term answered `unknown`.  The backward scan is linear in `n` whatever
+/// `n` is, and the operators agree with the scan's answers at the boundary.
+#[test]
+fn a_star_b_over_a_long_run_of_a_is_decided_at_any_length() {
+    let regex = Regex::concat(vec![Regex::star(Regex::char('a')), Regex::char('b')]);
+    for n in [1usize, 2, 1_447, 1_448, 2_000, 20_000] {
+        let input = "a".repeat(n);
+        let expected = input.clone();
+        assert_eq!(
+            replace_re(&input, &regex, "X", ReplaceReMode::All),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            replace_re(&input, &regex, "X", ReplaceReMode::First),
+            Some(expected)
+        );
+    }
+    // With the `b` present, the match is the whole prefix up to it: the
+    // shortest leftmost match of `a* b` at position 0 is `a^n b`.
+    let with_b = format!("{}b{}", "a".repeat(1_448), "a".repeat(3));
+    assert_eq!(
+        replace_re(&with_b, &regex, "X", ReplaceReMode::First),
+        Some(format!("X{}", "a".repeat(3)))
+    );
+    // Replace-all: the first match consumes `a* b`, then `a* b` fails on
+    // the tail and each remaining character is copied.
+    assert_eq!(
+        replace_re(&with_b, &regex, "X", ReplaceReMode::All),
+        Some(format!("X{}", "a".repeat(3)))
+    );
+    // Repeated replacements: the shortest non-empty match of `a+` is one
+    // character, so every `a` becomes an `X`, the `b`s are copied.
+    let plus = Regex::plus(Regex::char('a'));
+    assert_eq!(
+        replace_re("aabaaab", &plus, "X", ReplaceReMode::All),
+        Some("XXbXXXb".to_string())
+    );
+    // Non-ASCII: code points, not bytes, are the positions.
+    let wide = Regex::concat(vec![Regex::star(Regex::char('é')), Regex::char('字')]);
+    assert_eq!(
+        replace_re(&"é".repeat(1_448), &wide, "X", ReplaceReMode::All),
+        Some("é".repeat(1_448))
+    );
+}
+
+/// A regex whose derivative automaton outgrows the backward scan's bound
+/// (a literal longer than the state cap) takes the per-position scan, and
+/// both operators answer the same as just under the bound.
+#[test]
+fn a_regex_past_the_state_cap_falls_back_to_the_scan() {
+    let n = MAX_REPLACE_RE_STATES + 1;
+    let literal = format!("{}b", "a".repeat(n));
+    let regex = Regex::literal(&literal);
+    let chars: Vec<char> = literal.chars().collect();
+    assert!(
+        shortest_match_endpoints(&regex, &chars).is_none(),
+        "a literal of {} characters has {} states, over the cap",
+        n + 1,
+        n + 1
+    );
+    let under = format!("{}b", "a".repeat(MAX_REPLACE_RE_STATES - 1));
+    let regex_under = Regex::literal(&under);
+    for (re, word) in [(&regex, &literal), (&regex_under, &under)] {
+        assert_eq!(
+            replace_re(word, re, "X", ReplaceReMode::First),
+            Some("X".to_string())
+        );
+        assert_eq!(
+            replace_re(&format!("{word}c"), re, "X", ReplaceReMode::All),
+            Some("Xc".to_string())
+        );
+        // No match: the scan copies every character.
+        assert_eq!(
+            replace_re(&format!("{}c", "a".repeat(n)), re, "X", ReplaceReMode::All),
+            Some(format!("{}c", "a".repeat(n)))
+        );
+    }
+}

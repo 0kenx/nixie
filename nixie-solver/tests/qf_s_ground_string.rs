@@ -1065,3 +1065,31 @@ fn test_symbolic_string_operators_produce_verified_models() {
         "a verified witness must be published as a model: {output:?}"
     );
 }
+
+/// The issue-104 boundary: `str.replace_re_all` of `a* b` over a run of
+/// `n` `a`s has no match, and the per-position scan paid `n(n+1)/2`
+/// derivative steps to find out – 1 047 728 at `n = 1 447`, under the
+/// 1 048 576 budget, and over it from `n = 1 448` on, where the term
+/// answered `unknown` in both polarities.  One backward pass over the input
+/// tabulates the shortest match at every position, linear in `n`: the
+/// facts hold at the boundary, far past it, and for the `b` that does
+/// match.
+#[test]
+fn test_ground_replace_re_all_long_run_without_a_match() {
+    for n in [1_447usize, 1_448, 2_000, 8_000] {
+        let run = "a".repeat(n);
+        assert_ground_fact(&format!(
+            r#"(= (str.replace_re_all "{run}" (re.++ (re.* (str.to_re "a")) (str.to_re "b")) "X") "{run}")"#
+        ));
+        assert_ground_fact(&format!(
+            r#"(= (str.replace_re "{run}" (re.++ (re.* (str.to_re "a")) (str.to_re "b")) "X") "{run}")"#
+        ));
+        // The match, when the `b` is there, is the whole `a* b`.
+        assert_ground_fact(&format!(
+            r#"(= (str.replace_re_all "{run}b" (re.++ (re.* (str.to_re "a")) (str.to_re "b")) "X") "X")"#
+        ));
+        assert_ground_fact(&format!(
+            r#"(= (str.replace_re_all "{run}b{run}" (re.++ (re.* (str.to_re "a")) (str.to_re "b")) "X") "X{run}")"#
+        ));
+    }
+}
