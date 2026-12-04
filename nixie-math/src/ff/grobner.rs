@@ -764,6 +764,32 @@ pub fn grobner_basis_untraced(
     grobner_basis_inner(f, inputs, budget, false)
 }
 
+#[cfg(feature = "std")]
+std::thread_local! {
+    // stateless: diagnostic counters of the pair selection – the keys it
+    // computed and the selections it made – read by the scale test.
+    static SELECTION_KEYS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    static SELECTIONS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
+
+/// The pair selections of the Gröbner cascade on this thread so far as
+/// `(keys computed, selections made)`.  Diagnostic only.
+#[cfg(feature = "std")]
+#[must_use]
+pub fn gb_selection_counts() -> (u64, u64) {
+    (
+        SELECTION_KEYS.with(core::cell::Cell::get),
+        SELECTIONS.with(core::cell::Cell::get),
+    )
+}
+
+/// Reset [`gb_selection_counts`] to zero.
+#[cfg(feature = "std")]
+pub fn reset_gb_selection_counts() {
+    SELECTION_KEYS.with(|c| c.set(0));
+    SELECTIONS.with(|c| c.set(0));
+}
+
 fn grobner_basis_inner(
     f: &FieldCtx,
     inputs: &[MPoly],
@@ -900,6 +926,10 @@ fn grobner_basis_inner(
         // of the lcm of leading monomials (then the lcm itself).
         let mut best = next_pair;
         let mut best_key = pair_key_lms(&lms, pairs[next_pair]);
+        #[cfg(feature = "std")]
+        SELECTIONS.with(|c| c.set(c.get() + 1));
+        #[cfg(feature = "std")]
+        SELECTION_KEYS.with(|c| c.set(c.get() + 1));
         for (cand, pair) in pairs.iter().enumerate().skip(next_pair + 1) {
             // Selection scans are WORK: each candidate costs one LCM,
             // and the scan is O(#pairs) per selection – quadratic over
@@ -910,6 +940,8 @@ fn grobner_basis_inner(
             // tick budget – T5's "charge what runs" violated at the
             // selection layer).
             budget.charge(1)?;
+            #[cfg(feature = "std")]
+            SELECTION_KEYS.with(|c| c.set(c.get() + 1));
             let key = pair_key_lms(&lms, *pair);
             let better = best_key.0 > key.0
                 || (best_key.0 == key.0
