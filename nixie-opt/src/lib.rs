@@ -116,10 +116,8 @@ pub mod lns;
 pub mod maxhs;
 pub mod maxsat;
 pub mod pmres;
-pub mod pmres_enhanced;
 pub mod preprocess;
 pub mod rc2;
-pub mod rc2_enhanced;
 pub mod sls;
 pub mod sortmax;
 pub mod totalizer;
@@ -142,15 +140,8 @@ pub use maxsat::{
     MaxSatSolver, MaxSatStats, SoftClause, SoftId, Weight,
 };
 pub use pmres::{PmresConfig, PmresSolver, PmresStats};
-pub use pmres_enhanced::{
-    PmresConfig as PmresEnhancedConfig, PmresSolver as PmresEnhancedSolver,
-    PmresStats as PmresEnhancedStats,
-};
 pub use preprocess::{PreprocessConfig, PreprocessStats, Preprocessor};
 pub use rc2::{Rc2Config, Rc2Error, Rc2Solver, Rc2Stats};
-pub use rc2_enhanced::{
-    EnhancedRc2Config, EnhancedRc2Solver, EnhancedRc2Stats, StratificationStrategy,
-};
 pub use sls::{SlsConfig, SlsError, SlsSolver, SlsStats};
 pub use sortmax::SortMaxSolver;
 pub use totalizer::{
