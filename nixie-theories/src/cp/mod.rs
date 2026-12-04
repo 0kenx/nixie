@@ -15,8 +15,9 @@ pub mod domain_proof;
 mod feasibility;
 pub mod proof;
 pub use feasibility::{
-    domain_clones, regular_edge_visits, reset_domain_clones, reset_regular_edge_visits,
-    reset_table_row_visits, reset_timetable_sweeps, table_row_visits, timetable_sweeps,
+    domain_clones, matching_calls, regular_edge_visits, reset_domain_clones, reset_matching_calls,
+    reset_regular_edge_visits, reset_table_row_visits, reset_timetable_sweeps, table_row_visits,
+    timetable_sweeps,
 };
 mod table_explanation;
 pub mod table_proof;
@@ -610,7 +611,13 @@ impl CpModel {
                         Constraint::Regular(..) => {
                             feasibility.feasible_at(constraint, &presences, CpVar(i), &d.values[j])
                         }
-                        Constraint::AllDifferent(_) | Constraint::Circuit(_) => {
+                        // An all-different's matching of the snapshot
+                        // answers it (`feasible_at` keeps the search for a
+                        // value outside every domain here).
+                        Constraint::AllDifferent(_) => {
+                            feasibility.feasible_at(constraint, &presences, CpVar(i), &d.values[j])
+                        }
+                        Constraint::Circuit(_) => {
                             // Preserve one copy per value (not per global) for
                             // non-scheduling constraints sharing this variable.
                             let candidate = materialized.get_or_insert_with(|| {
@@ -741,6 +748,8 @@ impl UserPropagator for CpModel {
 
 #[cfg(test)]
 mod hall_tests;
+#[cfg(test)]
+mod matching_support_tests;
 #[cfg(test)]
 mod redundant_tests;
 #[cfg(test)]

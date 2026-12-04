@@ -480,3 +480,69 @@ fn a_pigeonhole_conflict_is_certified_without_the_tuple_enumeration() {
     // And quickly: no tuple enumeration anywhere on the way.
     assert!(before.elapsed().as_secs() < 20, "{:?}", before.elapsed());
 }
+
+/// An all-different beside a table on the same variables, certified: eight
+/// positions over eight values with a table confining two of them to
+/// `{0, 1}` – Hall's set forces `0` and `1` out of the other six – and the
+/// model check reads both originals.  Then a pin that refutes the whole
+/// thing (a ninth position over the same eight values) is certified too.
+#[test]
+fn an_alldifferent_beside_a_table_is_certified_from_one_matching() {
+    let n = 8;
+    let mut tm = TermManager::new();
+    let mut cp = CpModel::new(&tm);
+    let mut vars = Vec::new();
+    for i in 0..n {
+        let entries: Vec<_> = (0..n)
+            .map(|j| {
+                let atom = tm.mk_var(&format!("s{i}_{j}"), tm.sorts.bool_sort);
+                (j.into(), atom)
+            })
+            .collect();
+        vars.push(cp.variable(entries, &mut tm).unwrap());
+    }
+    cp.alldifferent(vars.clone()).unwrap();
+    cp.table(
+        vec![vars[0], vars[1]],
+        vec![vec![0.into(), 1.into()], vec![1.into(), 0.into()]],
+    )
+    .unwrap();
+    let mut solver = Solver::with_config(nixie_solver::SolverConfig::default().certified());
+    solver.register_cp(cp, &mut tm).unwrap();
+    assert_eq!(
+        solver.check(&mut tm),
+        SolverResult::Sat,
+        "{:?}",
+        solver.certification_failure()
+    );
+    assert_eq!(solver.certification_failure(), None);
+    // The pigeonhole beside the table: nine positions over eight values.
+    let mut tm = TermManager::new();
+    let mut cp = CpModel::new(&tm);
+    let mut vars = Vec::new();
+    for i in 0..=n {
+        let entries: Vec<_> = (0..n)
+            .map(|j| {
+                let atom = tm.mk_var(&format!("t{i}_{j}"), tm.sorts.bool_sort);
+                (j.into(), atom)
+            })
+            .collect();
+        vars.push(cp.variable(entries, &mut tm).unwrap());
+    }
+    cp.alldifferent(vars[..2].to_vec()).unwrap();
+    cp.table(
+        vec![vars[0], vars[1]],
+        vec![vec![0.into(), 1.into()], vec![1.into(), 0.into()]],
+    )
+    .unwrap();
+    cp.alldifferent(vars).unwrap();
+    let mut solver = Solver::with_config(nixie_solver::SolverConfig::default().certified());
+    solver.register_cp(cp, &mut tm).unwrap();
+    assert_eq!(
+        solver.check(&mut tm),
+        SolverResult::Unsat,
+        "{:?}",
+        solver.certification_failure()
+    );
+    assert_eq!(solver.certification_failure(), None);
+}

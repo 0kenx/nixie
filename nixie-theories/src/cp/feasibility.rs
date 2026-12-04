@@ -19,6 +19,8 @@ pub(super) struct Feasibility<'a> {
     // The regular supports of the snapshot, per regular constraint (keyed
     // by the constraint's address, stable for the callback).
     regular_supports: RefCell<FxHashMap<*const Constraint, Rc<RegularSupport>>>,
+    // The matching supports of the snapshot, per all-different constraint.
+    matching_supports: RefCell<FxHashMap<*const Constraint, Rc<MatchingSupport>>>,
 }
 
 /// Which symbols of each position of one regular constraint with distinct
@@ -73,7 +75,111 @@ impl<'a> Feasibility<'a> {
             bounds: OnceCell::new(),
             table_supports: RefCell::new(FxHashMap::default()),
             regular_supports: RefCell::new(FxHashMap::default()),
+            matching_supports: RefCell::new(FxHashMap::default()),
         }
+    }
+
+    /// The matching supports of an all-different over `vars` for this
+    /// snapshot, built on first use from one augmenting search; `None` when a
+    /// position's variable has no domain here.
+    fn matching_support(&self, vars: &[CpVar]) -> Option<Rc<MatchingSupport>> {
+        for v in vars {
+            self.domains.get(v.0)?;
+        }
+        let saturated = match augment(vars, self.domains)? {
+            Saturated::All(matched) => matched,
+            // No perfect matching: the constraint is infeasible under the
+            // snapshot and no candidate survives; a support with no positions
+            // answers false to everything.
+            Saturated::Not => {
+                return Some(Rc::new(MatchingSupport {
+                    positions: Vec::new(),
+                    matched: Vec::new(),
+                    component: Vec::new(),
+                    component_reaches: Vec::new(),
+                    reached: Vec::new(),
+                    values: Vec::new(),
+                }));
+            }
+        };
+        let mut values: Vec<BigInt> = Vec::new();
+        for &v in vars {
+            for value in &self.domains[v.0] {
+                if !values.contains(value) {
+                    values.push(value.clone());
+                }
+            }
+        }
+        let value_node = |value: &BigInt| values.iter().position(|w| w == value);
+        let n = vars.len();
+        let nodes = n + values.len();
+        // Orient: matched position → value, unmatched value → position.
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); nodes];
+        let mut free_values = vec![true; values.len()];
+        for (i, &v) in vars.iter().enumerate() {
+            let matched_node = n + value_node(&saturated[i])?;
+            free_values[matched_node - n] = false;
+            edges[i].push(matched_node);
+            for value in &self.domains[v.0] {
+                if value != &saturated[i] {
+                    edges[n + value_node(value)?].push(i);
+                }
+            }
+        }
+        let component = components(nodes, &edges);
+        // Reachability from every free value, over the same edges.
+        let mut reached = vec![false; nodes];
+        let mut queue: VecDeque<usize> = VecDeque::new();
+        for (j, free) in free_values.iter().enumerate() {
+            if *free {
+                reached[n + j] = true;
+                queue.push_back(n + j);
+            }
+        }
+        while let Some(node) = queue.pop_front() {
+            for &to in &edges[node] {
+                if !reached[to] {
+                    reached[to] = true;
+                    queue.push_back(to);
+                }
+            }
+        }
+        // Reachability over the condensation (a DAG): which components each
+        // component reaches, itself included.  Tarjan numbers a component
+        // when it closes, after every component it reaches, so its edges
+        // point to lower numbers and one pass in increasing order settles
+        // every row from rows already settled.
+        let count = component.iter().copied().max().map_or(0, |c| c + 1);
+        let mut component_edges: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for node in 0..nodes {
+            for &to in &edges[node] {
+                let (from, to) = (component[node], component[to]);
+                if from != to && !component_edges[from].contains(&to) {
+                    component_edges[from].push(to);
+                }
+            }
+        }
+        let mut component_reaches = vec![vec![false; count]; count];
+        for c in 0..count {
+            component_reaches[c][c] = true;
+            let targets = component_edges[c].clone();
+            for to in targets {
+                let row = component_reaches[to].clone();
+                for k in 0..count {
+                    if row[k] {
+                        component_reaches[c][k] = true;
+                    }
+                }
+            }
+        }
+        Some(Rc::new(MatchingSupport {
+            positions: vars.to_vec(),
+            matched: saturated,
+            component,
+            component_reaches,
+            reached,
+            values,
+        }))
     }
 
     /// The regular supports of a constraint with distinct positions, for
@@ -273,7 +379,34 @@ impl<'a> Feasibility<'a> {
                 *candidate.get_mut(var.0)? = vec![value.clone()];
                 Feasibility::new(&candidate).feasible(constraint, presences)
             }
-            Constraint::AllDifferent(_) | Constraint::Circuit(_) => {
+            Constraint::AllDifferent(vars) => {
+                // One matching of the snapshot answers the candidate when the
+                // value is in one of the domains here; a value outside them
+                // all (a candidate of a domain another value of which is
+                // fixed) takes the search under the pin, as before.
+                let key = constraint as *const Constraint;
+                let cached = self.matching_supports.borrow().get(&key).cloned();
+                let built = match cached {
+                    Some(support) => support,
+                    None => {
+                        let support = self.matching_support(vars)?;
+                        self.matching_supports
+                            .borrow_mut()
+                            .insert(key, support.clone());
+                        support
+                    }
+                };
+                match built.supports(var, value) {
+                    Some(answer) => Some(answer),
+                    None => {
+                        DOMAIN_CLONES.with(|counter| counter.set(counter.get() + 1));
+                        let mut candidate = self.domains.to_vec();
+                        *candidate.get_mut(var.0)? = vec![value.clone()];
+                        Feasibility::new(&candidate).feasible(constraint, presences)
+                    }
+                }
+            }
+            Constraint::Circuit(_) => {
                 DOMAIN_CLONES.with(|counter| counter.set(counter.get() + 1));
                 let mut candidate = self.domains.to_vec();
                 *candidate.get_mut(var.0)? = vec![value.clone()];
@@ -407,6 +540,19 @@ thread_local! {
     static TABLE_ROW_VISITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static REGULAR_EDGE_VISITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static DOMAIN_CLONES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static MATCHING_CALLS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// The augmenting-path searches (`matching` and the support's one per
+/// all-different) the CP feasibility checks have run on this thread since
+/// the counter was last reset.  Diagnostic only.
+pub fn matching_calls() -> usize {
+    MATCHING_CALLS.with(core::cell::Cell::get)
+}
+
+/// Reset [`matching_calls`] to zero.
+pub fn reset_matching_calls() {
+    MATCHING_CALLS.with(|counter| counter.set(0));
 }
 
 /// The automaton edges the regular feasibility checks (the whole-constraint
@@ -510,9 +656,24 @@ fn cumulative_feasible(
 // Bipartite maximum matching by iterative augmenting paths. Forcing each
 // candidate edge in the caller gives domain consistency (including Hall sets).
 fn matching(vars: &[CpVar], domains: &[Vec<BigInt>]) -> Option<bool> {
+    Some(matches!(augment(vars, domains)?, Saturated::All(_)))
+}
+
+/// What the augmenting-path search over an all-different's positions and
+/// domains found.
+enum Saturated {
+    /// Every position is matched: per position, the value it took.
+    All(Vec<BigInt>),
+    /// Some position cannot be matched.
+    Not,
+}
+
+// The augmenting paths themselves, returning the matching they built.
+fn augment(vars: &[CpVar], domains: &[Vec<BigInt>]) -> Option<Saturated> {
+    MATCHING_CALLS.with(|counter| counter.set(counter.get() + 1));
     let mut unique = HashSet::new();
     if vars.iter().any(|v| !unique.insert(*v)) {
-        return Some(false);
+        return Some(Saturated::Not);
     }
     let mut owner: HashMap<BigInt, usize> = HashMap::new();
     let mut assigned: Vec<Option<BigInt>> = vec![None; vars.len()];
@@ -543,7 +704,7 @@ fn matching(vars: &[CpVar], domains: &[Vec<BigInt>]) -> Option<bool> {
             }
         }
         let Some(mut value) = free else {
-            return Some(false);
+            return Some(Saturated::Not);
         };
         loop {
             // A missing predecessor would be corrupted bookkeeping, not
@@ -556,5 +717,131 @@ fn matching(vars: &[CpVar], domains: &[Vec<BigInt>]) -> Option<bool> {
             }
         }
     }
-    Some(true)
+    let _ = owner;
+    // Every root ends assigned (the chain of replacements stops at the
+    // root's empty slot), so each position holds its value here.
+    debug_assert!(assigned.iter().all(Option::is_some));
+    Some(Saturated::All(
+        assigned
+            .into_iter()
+            .map(|value| value.unwrap_or_default())
+            .collect(),
+    ))
+}
+
+/// Which values of each position of one all-different some matching of the
+/// snapshot's domains assigns to it.
+///
+/// One maximum matching `M` of the snapshot decides every candidate.  In
+/// the graph oriented by `M` – matched edges position → value, unmatched
+/// edges value → position – a value `w` of position `v` is supported exactly
+/// when the edge `(v, w)` is matched, or `w` is reachable from a free value
+/// (an alternating path from it, which ends at `v`'s matched value), or `w`
+/// is reachable from `v` (an alternating cycle closing through `(v, w)`,
+/// which is the edge taken backwards).  This holds for a value outside
+/// `v`'s snapshot domain too, the case the candidate loop raises when
+/// another value of the position is fixed: the loop then excludes on the
+/// fixed premise whatever this answers, and the answer decides only which
+/// reason explains the exclusion, so it is the former per-candidate check's
+/// answer – a pin of the position to the value over the other domains –
+/// that must be matched, and for a value in no domain here that is "yes"
+/// (the position takes it, the others keep `M`).  With no perfect matching
+/// the constraint is infeasible under the snapshot and no candidate
+/// survives.  The per-candidate check used to clone every domain, pin the
+/// position to one value and run the augmenting search again: for 32
+/// positions over 32 values an unfixed callback ran 1 024 matchings after
+/// its first.
+struct MatchingSupport {
+    positions: Vec<CpVar>,
+    /// Per position, the value the matching gave it.
+    matched: Vec<BigInt>,
+    /// Per node of the oriented graph (positions first, then the values in
+    /// `values`), its component.
+    component: Vec<usize>,
+    /// Per component, which components are reachable from it (itself
+    /// included).
+    component_reaches: Vec<Vec<bool>>,
+    /// Whether a node is reachable from a free value.
+    reached: Vec<bool>,
+    values: Vec<BigInt>,
+}
+
+impl MatchingSupport {
+    /// Whether some matching of the positions assigns `value` to position
+    /// `v`; `None` when `v` is not a position here.
+    fn supports(&self, v: CpVar, value: &BigInt) -> Option<bool> {
+        let position = self.positions.iter().position(|&p| p == v)?;
+        if &self.matched[position] == value {
+            return Some(true);
+        }
+        // The value nodes follow the position nodes.
+        let Some(value_node) = self
+            .values
+            .iter()
+            .position(|w| w == value)
+            .map(|index| self.positions.len() + index)
+        else {
+            // In no domain here: the position takes it, the rest keep the
+            // matching.
+            return Some(true);
+        };
+        let from = self.component[position];
+        let to = self.component[value_node];
+        Some(self.reached[value_node] || self.component_reaches[from][to])
+    }
+}
+
+// Tarjan's components over the oriented graph, iteratively: one frame per
+// node holds the successor the walk is at, so a node's component closes
+// once, after every successor has been visited.
+fn components(nodes: usize, edges: &[Vec<usize>]) -> Vec<usize> {
+    let mut index = vec![usize::MAX; nodes];
+    let mut low = vec![0usize; nodes];
+    let mut on_stack = vec![false; nodes];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut component = vec![usize::MAX; nodes];
+    let mut next_index = 0usize;
+    let mut next_component = 0usize;
+    for root in 0..nodes {
+        if index[root] != usize::MAX {
+            continue;
+        }
+        index[root] = next_index;
+        low[root] = next_index;
+        next_index += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        let mut work = vec![(root, 0usize)];
+        while let Some((node, at)) = work.pop() {
+            if let Some(&to) = edges[node].get(at) {
+                work.push((node, at + 1));
+                if index[to] == usize::MAX {
+                    index[to] = next_index;
+                    low[to] = next_index;
+                    next_index += 1;
+                    stack.push(to);
+                    on_stack[to] = true;
+                    work.push((to, 0));
+                } else if on_stack[to] {
+                    low[node] = low[node].min(index[to]);
+                }
+            } else {
+                if let Some(&(parent, _)) = work.last() {
+                    low[parent] = low[parent].min(low[node]);
+                }
+                if low[node] == index[node] {
+                    // `node` is on the stack, so the loop ends at it.
+                    while let Some(member) = stack.pop() {
+                        on_stack[member] = false;
+                        component[member] = next_component;
+                        if member == node {
+                            break;
+                        }
+                    }
+                    next_component += 1;
+                }
+            }
+        }
+    }
+    component
 }
