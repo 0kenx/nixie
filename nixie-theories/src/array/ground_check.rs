@@ -919,15 +919,16 @@ impl Goal<'_> {
     ) -> bool {
         use num_bigint::BigInt;
 
-        // Build a list of (array_term, evaluated_index: (BigInt,u32), evaluated_value: (BigInt,u32))
-        // for all select_values entries that can be fully evaluated.
-        struct EvalEntry {
-            array: TermId,
-            index_val: (BigInt, u32),
-            value_val: (BigInt, u32),
-        }
-
-        let mut evaluated: Vec<EvalEntry> = Vec::new();
+        // Index every fully evaluated read by (array, index value, index
+        // width) and answer on the first disagreement.  The pair scan this
+        // replaces compared every two reads of one array – `n(n−1)/2`
+        // comparisons for `n` distinct indices, all unsuccessful – where the
+        // map finds the one entry a new read can disagree with.  The width is
+        // part of both keys: an index value of two widths is two indices, and
+        // a value of two widths is two values.  A declined evaluation
+        // contributes no entry.
+        type Width = u32;
+        let mut seen: FxHashMap<(TermId, (BigInt, Width)), (BigInt, Width)> = FxHashMap::default();
 
         for (&(array, index_term), &value_term) in select_values {
             let Some(index_val) = self.evaluate_bv_expr(index_term, var_equalities, manager) else {
@@ -936,28 +937,15 @@ impl Goal<'_> {
             let Some(value_val) = self.evaluate_bv_expr(value_term, var_equalities, manager) else {
                 continue;
             };
-            evaluated.push(EvalEntry {
-                array,
-                index_val,
-                value_val,
-            });
-        }
-
-        // Check all pairs with the same array and same evaluated index
-        for i in 0..evaluated.len() {
-            for j in (i + 1)..evaluated.len() {
-                let ei = &evaluated[i];
-                let ej = &evaluated[j];
-                if ei.array != ej.array {
-                    continue;
+            match seen.entry((array, index_val)) {
+                hash_map::Entry::Occupied(occupied) => {
+                    // Same array, same index → must have same value
+                    if *occupied.get() != value_val {
+                        return true; // Conflict
+                    }
                 }
-                // Indices must have same width and value to be considered identical
-                if ei.index_val != ej.index_val {
-                    continue;
-                }
-                // Same array, same index → must have same value
-                if ei.value_val != ej.value_val {
-                    return true; // Conflict
+                hash_map::Entry::Vacant(vacant) => {
+                    vacant.insert(value_val);
                 }
             }
         }

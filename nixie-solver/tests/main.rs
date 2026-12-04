@@ -30,6 +30,8 @@ mod array_axiom_instantiation;
 mod array_index_entailed_equal;
 #[path = "array_model_chain_walk.rs"]
 mod array_model_chain_walk;
+#[path = "array_read_index.rs"]
+mod array_read_index;
 #[path = "array_store_extensionality.rs"]
 mod array_store_extensionality;
 #[path = "audit_model_default_depth.rs"]
