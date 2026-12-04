@@ -9,7 +9,6 @@ pub mod congruence;
 pub mod context;
 pub mod egraph;
 pub mod interpolation;
-pub mod lazy_eval;
 mod manager;
 pub mod model;
 pub mod normal_forms;
@@ -19,13 +18,11 @@ pub mod pattern;
 pub mod pool;
 pub mod pp;
 pub mod proof;
-pub mod proof_transform;
 pub mod rewriting;
 pub mod sequence;
 #[cfg(feature = "std")]
 pub mod simd;
 mod term;
-pub mod term_hash;
 pub mod traversal;
 pub mod utils;
 pub mod validation;
@@ -55,10 +52,6 @@ pub use parallel::{
 pub use pattern::{Pattern, PatternRewriteRule, Substitution, instantiate_pattern, match_pattern};
 pub use pool::{MemoryStats, TermPool};
 pub use proof::{Proof, ProofId, ProofNode, ProofRule, ProofStatistics};
-pub use proof_transform::{
-    CertificateFormat, NaturalDeductionNode, NaturalDeductionProof, NaturalDeductionRule,
-    generate_certificate, resolution_to_natural_deduction,
-};
 pub use rewriting::{
     ArithmeticConstantFoldingRule, ArithmeticIdentityRule, BooleanAbsorptionRule,
     BooleanPropagationRule, ComparisonNormalizationRule, DeMorganRule, DistributivityRule,
@@ -68,7 +61,6 @@ pub use rewriting::{
 #[cfg(feature = "std")]
 pub use simd::{simd_all_equal, simd_compare_termids, simd_contains, simd_hash_termids};
 pub use term::{InstPattern, MatchCase, RoundingMode, Term, TermId, TermKind};
-pub use term_hash::TermKindHasher;
 pub use traversal::{
     TermVisitor, TraversalError, VisitorAction, collect_free_vars, collect_subterms, compute_depth,
     contains_term, count_nodes, get_children, map_terms, traverse,

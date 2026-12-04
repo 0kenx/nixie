@@ -1,6 +1,4 @@
 //! Array Quantifier Elimination.
-
-pub mod index_abstraction;
 pub mod plugin;
 pub mod quantifier_elim;
 

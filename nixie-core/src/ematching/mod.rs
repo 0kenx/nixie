@@ -36,33 +36,20 @@
 //! // Perform E-matching rounds
 //! let instantiations = engine.match_round(&mut tm);
 //! ```
-
-pub mod code_tree;
 pub mod fingerprint;
 pub mod heuristics;
 pub mod index;
-pub mod mod_time;
-pub mod multi_pattern;
 pub mod pattern;
 pub mod quantifier_inst;
 pub mod relevancy;
 pub mod substitution;
 pub mod trigger;
-
-pub use code_tree::{CodeTree, CodeTreeBuilder, CodeTreeNode, Instruction, InstructionKind};
 pub use fingerprint::{FingerprintCache, FingerprintConfig, TermFingerprint, compute_fingerprint};
 pub use heuristics::{
     ConflictDrivenHeuristic, GreedyHeuristic, HeuristicConfig, HybridHeuristic,
     InstantiationHeuristic, InstantiationPriority,
 };
 pub use index::{EgraphIndex, IndexConfig, IndexStats, InvertedIndex, TermIndex, TermIndexEntry};
-pub use mod_time::{
-    ModTime, ModTimeManager, ModTimeOptimization, ModTimeStats, ModificationTracker,
-};
-pub use multi_pattern::{
-    MultiPatternBuilder, MultiPatternConfig, MultiPatternMatcher, MultiPatternStats,
-    SharedPatternCache,
-};
 pub use pattern::{
     Pattern, PatternCompiler, PatternConfig, PatternKind, PatternNode, PatternStats,
     PatternVariable,
