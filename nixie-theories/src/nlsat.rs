@@ -231,48 +231,24 @@ impl PolyVarSource for TermPolyTranslator<'_> {
         }
     }
 
-    fn rdiv_leaf(
-        &mut self,
-        _manager: &TermManager,
-        lhs: TermId,
-        rhs: TermId,
-    ) -> Option<Polynomial> {
-        if let Some(&t) = self.rdiv_cache.get(&(lhs, rhs)) {
-            return Some(Polynomial::from_var(t));
-        }
-        let a = self.translate(lhs)?;
-        let b = self.translate(rhs)?;
+    fn translate_poly(&mut self, term_id: TermId) -> Option<Polynomial> {
+        self.translate(term_id)
+    }
+
+    fn new_real_div_var(&mut self) -> u32 {
         let t = self.nlsat.nlsat_mut().new_arith_var();
         // The quotient of real division is Real even in integer mode
         // (`(/ 5 2)` is `2.5`); only Euclidean `div`/`mod` are Int ops.
         self.nlsat.set_var_type(t, VarType::Real);
-        let t_poly = Polynomial::from_var(t);
-        // Guarded defining clause `(b = 0) ∨ (b·t − a = 0)`: either the
-        // divisor is zero (the term is uninterpreted, `t` unconstrained) or
-        // the identity `t = a/b` holds. The guard literal is the POSITIVE
-        // Eq `b = 0`; writing the negation instead would satisfy the clause
-        // for every NONZERO divisor and drop the identity entirely (a
-        // wrong-`sat` class caught by the `x=9, y=2, (/ x y)=5`
-        // differential). A constant ZERO divisor emits no clause at all
-        // (`(/ a 0)` uninterpreted; forcing `a = 0` through the degenerate
-        // clause would be wrong).
-        if !(b.is_constant() && b.constant_value().is_zero()) {
-            let bt = Polynomial::mul(&b, &t_poly);
-            self.pending_clauses.push((
-                PolyAtom {
-                    poly: b,
-                    kind: AtomKind::Eq,
-                    positive: true,
-                },
-                PolyAtom {
-                    poly: Polynomial::sub(&bt, &a),
-                    kind: AtomKind::Eq,
-                    positive: true,
-                },
-            ));
-        }
-        self.rdiv_cache.insert((lhs, rhs), t);
-        Some(t_poly)
+        t
+    }
+
+    fn rdiv_cache(&mut self) -> &mut HashMap<(TermId, TermId), u32> {
+        &mut self.rdiv_cache
+    }
+
+    fn pending_clauses(&mut self) -> &mut Vec<(PolyAtom, PolyAtom)> {
+        &mut self.pending_clauses
     }
 }
 
@@ -300,18 +276,65 @@ trait PolyVarSource {
         None
     }
 
+    /// The polynomial standing for `term_id` – each translator's own
+    /// iterative translation, which routes back here for the leaves.
+    fn translate_poly(&mut self, term_id: TermId) -> Option<Polynomial>;
+
+    /// A fresh arithmetic variable for the quotient of a real division
+    /// (a `Real` even in integer mode, where `(/ 5 2)` is `2.5`).
+    fn new_real_div_var(&mut self) -> u32;
+
+    /// Memo of `(lhs, rhs)` → quotient variable, keyed on the operand pair
+    /// (the same division reached twice shares its variable and its clause).
+    fn rdiv_cache(&mut self) -> &mut HashMap<(TermId, TermId), u32>;
+
+    /// Where the translator buffers its side clauses.
+    fn pending_clauses(&mut self) -> &mut Vec<(PolyAtom, PolyAtom)>;
+
     /// Encode an SMT-LIB real-division node `(/ lhs rhs)` (a `Div` node of
     /// `Real` sort) as a polynomial leaf: a fresh variable for the quotient
-    /// under the guarded defining clause
-    /// `rhs = 0 ∨ rhs·t − lhs = 0` (buffered by the source as a side
-    /// clause). `None` means the source does not support real division.
+    /// under the guarded defining clause `rhs = 0 ∨ rhs·t − lhs = 0`
+    /// (buffered by the source as a side clause). `None` when an operand is
+    /// not a polynomial.
     fn rdiv_leaf(
         &mut self,
         _manager: &TermManager,
-        _lhs: TermId,
-        _rhs: TermId,
+        lhs: TermId,
+        rhs: TermId,
     ) -> Option<Polynomial> {
-        None
+        if let Some(&t) = self.rdiv_cache().get(&(lhs, rhs)) {
+            return Some(Polynomial::from_var(t));
+        }
+        let a = self.translate_poly(lhs)?;
+        let b = self.translate_poly(rhs)?;
+        let t = self.new_real_div_var();
+        let t_poly = Polynomial::from_var(t);
+        // Guarded defining clause `(b = 0) ∨ (b·t − a = 0)`: either the
+        // divisor is zero (the term is uninterpreted, `t` unconstrained) or
+        // the identity `t = a/b` holds. The guard literal is the POSITIVE
+        // Eq `b = 0`; writing the negation instead would satisfy the clause
+        // for every NONZERO divisor and drop the identity entirely (a
+        // wrong-`sat` class caught by the `x=9, y=2, (/ x y)=5`
+        // differential). A constant ZERO divisor emits no clause at all
+        // (`(/ a 0)` uninterpreted; forcing `a = 0` through the degenerate
+        // clause would be wrong).
+        if !(b.is_constant() && b.constant_value().is_zero()) {
+            let bt = Polynomial::mul(&b, &t_poly);
+            self.pending_clauses().push((
+                PolyAtom {
+                    poly: b,
+                    kind: AtomKind::Eq,
+                    positive: true,
+                },
+                PolyAtom {
+                    poly: Polynomial::sub(&bt, &a),
+                    kind: AtomKind::Eq,
+                    positive: true,
+                },
+            ));
+        }
+        self.rdiv_cache().insert((lhs, rhs), t);
+        Some(t_poly)
     }
 }
 
@@ -824,10 +847,10 @@ fn is_arith_interface_eq(manager: &TermManager, lhs: TermId, rhs: TermId) -> boo
 /// `Sat` verdict as untrustworthy once `incomplete` is set, because the solver
 /// then only sees a strictly weaker (relaxed) subproblem. Reference: Z3's
 /// nlsat/nlsat_solver.cpp only trusts a model for the full atom set.
-fn extract_poly_atoms(
+fn extract_poly_atoms<S: PolyVarSource>(
     term_id: TermId,
     manager: &TermManager,
-    translator: &mut TermPolyTranslator<'_>,
+    translator: &mut S,
     out: &mut Vec<PolyAtom>,
     incomplete: &mut bool,
 ) {
@@ -853,9 +876,10 @@ fn extract_poly_atoms(
                 {
                     continue;
                 }
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
+                if let (Some(lp), Some(rp)) = (
+                    translator.translate_poly(*lhs),
+                    translator.translate_poly(*rhs),
+                ) {
                     out.push(PolyAtom {
                         poly: Polynomial::sub(&lp, &rp),
                         kind: AtomKind::Eq,
@@ -867,9 +891,10 @@ fn extract_poly_atoms(
             }
             TermKind::Lt(lhs, rhs) => {
                 // lhs < rhs → rhs - lhs > 0
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
+                if let (Some(lp), Some(rp)) = (
+                    translator.translate_poly(*lhs),
+                    translator.translate_poly(*rhs),
+                ) {
                     out.push(PolyAtom {
                         poly: Polynomial::sub(&rp, &lp),
                         kind: AtomKind::Gt,
@@ -881,9 +906,10 @@ fn extract_poly_atoms(
             }
             TermKind::Le(lhs, rhs) => {
                 // lhs <= rhs → rhs - lhs >= 0 → NOT(rhs - lhs < 0)
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
+                if let (Some(lp), Some(rp)) = (
+                    translator.translate_poly(*lhs),
+                    translator.translate_poly(*rhs),
+                ) {
                     out.push(PolyAtom {
                         poly: Polynomial::sub(&rp, &lp),
                         kind: AtomKind::Lt,
@@ -895,9 +921,10 @@ fn extract_poly_atoms(
             }
             TermKind::Gt(lhs, rhs) => {
                 // lhs > rhs → lhs - rhs > 0
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
+                if let (Some(lp), Some(rp)) = (
+                    translator.translate_poly(*lhs),
+                    translator.translate_poly(*rhs),
+                ) {
                     out.push(PolyAtom {
                         poly: Polynomial::sub(&lp, &rp),
                         kind: AtomKind::Gt,
@@ -909,9 +936,10 @@ fn extract_poly_atoms(
             }
             TermKind::Ge(lhs, rhs) => {
                 // lhs >= rhs → NOT(lhs - rhs < 0)
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
+                if let (Some(lp), Some(rp)) = (
+                    translator.translate_poly(*lhs),
+                    translator.translate_poly(*rhs),
+                ) {
                     out.push(PolyAtom {
                         poly: Polynomial::sub(&lp, &rp),
                         kind: AtomKind::Lt,
@@ -1031,9 +1059,9 @@ fn extract_poly_atoms(
 /// Push the algebraic atom for `lhs OP rhs` over `poly = lhs − rhs` with the
 /// given literal polarity. Shared by the negated-comparison and pairwise-
 /// distinct leaves of `extract_poly_atoms`.
-fn push_cmp(
+fn push_cmp<S: PolyVarSource>(
     _manager: &TermManager,
-    translator: &mut TermPolyTranslator<'_>,
+    translator: &mut S,
     out: &mut Vec<PolyAtom>,
     incomplete: &mut bool,
     lhs: TermId,
@@ -1041,7 +1069,10 @@ fn push_cmp(
     kind: AtomKind,
     positive: bool,
 ) {
-    if let (Some(lp), Some(rp)) = (translator.translate(lhs), translator.translate(rhs)) {
+    if let (Some(lp), Some(rp)) = (
+        translator.translate_poly(lhs),
+        translator.translate_poly(rhs),
+    ) {
         out.push(PolyAtom {
             poly: Polynomial::sub(&lp, &rp),
             kind,
@@ -2728,144 +2759,20 @@ impl PolyVarSource for RealPolyTranslator<'_> {
         self.get_or_create_var(term_id)
     }
 
-    fn rdiv_leaf(
-        &mut self,
-        _manager: &TermManager,
-        lhs: TermId,
-        rhs: TermId,
-    ) -> Option<Polynomial> {
-        if let Some(&t) = self.rdiv_cache.get(&(lhs, rhs)) {
-            return Some(Polynomial::from_var(t));
-        }
-        let a = self.translate(lhs)?;
-        let b = self.translate(rhs)?;
-        let t = self.nlsat.new_arith_var();
-        let t_poly = Polynomial::from_var(t);
-        // Guarded defining clause `(b = 0) ∨ (b·t − a = 0)`; a constant ZERO
-        // divisor keeps `t` a free variable (`(/ a 0)` is uninterpreted
-        // per SMT-LIB – constraining `a` through the degenerate clause
-        // would be wrong). The guard literal is the POSITIVE Eq `b = 0`
-        // (see `TermPolyTranslator::rdiv_leaf` for the direction argument).
-        if !(b.is_constant() && b.constant_value().is_zero()) {
-            let bt = Polynomial::mul(&b, &t_poly);
-            self.pending_clauses.push((
-                PolyAtom {
-                    poly: b,
-                    kind: AtomKind::Eq,
-                    positive: true,
-                },
-                PolyAtom {
-                    poly: Polynomial::sub(&bt, &a),
-                    kind: AtomKind::Eq,
-                    positive: true,
-                },
-            ));
-        }
-        self.rdiv_cache.insert((lhs, rhs), t);
-        Some(t_poly)
+    fn translate_poly(&mut self, term_id: TermId) -> Option<Polynomial> {
+        self.translate(term_id)
     }
-}
 
-/// Real-arithmetic analogue of [`extract_poly_atoms`]. See its documentation
-/// for the meaning of `incomplete`.
-fn extract_real_poly_atoms(
-    term_id: TermId,
-    manager: &TermManager,
-    translator: &mut RealPolyTranslator<'_>,
-    out: &mut Vec<PolyAtom>,
-    incomplete: &mut bool,
-) {
-    // Iterative conjunction descent: an assertion is an implicit conjunction
-    // and `(and A (and B …))` nests as deep as the input makes it. Conjuncts
-    // are pushed in reverse so they pop left to right, the order the recursive
-    // descent used (and the order atoms land in `out`).
-    let mut worklist = vec![term_id];
-    while let Some(current) = worklist.pop() {
-        let Some(term) = manager.get(current) else {
-            *incomplete = true;
-            continue;
-        };
-        let kind = term.kind.clone();
-        match &kind {
-            TermKind::Eq(lhs, rhs) => {
-                // Array structural equalities and purification interface namings
-                // (`c = select(...)`) are not arithmetic constraints: skip them
-                // so the pure-arith fragment does not encode an unbounded second
-                // var for the foreign side.
-                if is_array_structural_eq(manager, *lhs, *rhs)
-                    || is_arith_interface_eq(manager, *lhs, *rhs)
-                {
-                    continue;
-                }
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
-                    out.push(PolyAtom {
-                        poly: Polynomial::sub(&lp, &rp),
-                        kind: AtomKind::Eq,
-                        positive: true,
-                    });
-                } else {
-                    *incomplete = true;
-                }
-            }
-            TermKind::Lt(lhs, rhs) => {
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
-                    out.push(PolyAtom {
-                        poly: Polynomial::sub(&rp, &lp),
-                        kind: AtomKind::Gt,
-                        positive: true,
-                    });
-                } else {
-                    *incomplete = true;
-                }
-            }
-            TermKind::Le(lhs, rhs) => {
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
-                    out.push(PolyAtom {
-                        poly: Polynomial::sub(&rp, &lp),
-                        kind: AtomKind::Lt,
-                        positive: false,
-                    });
-                } else {
-                    *incomplete = true;
-                }
-            }
-            TermKind::Gt(lhs, rhs) => {
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
-                    out.push(PolyAtom {
-                        poly: Polynomial::sub(&lp, &rp),
-                        kind: AtomKind::Gt,
-                        positive: true,
-                    });
-                } else {
-                    *incomplete = true;
-                }
-            }
-            TermKind::Ge(lhs, rhs) => {
-                if let (Some(lp), Some(rp)) =
-                    (translator.translate(*lhs), translator.translate(*rhs))
-                {
-                    out.push(PolyAtom {
-                        poly: Polynomial::sub(&lp, &rp),
-                        kind: AtomKind::Lt,
-                        positive: false,
-                    });
-                } else {
-                    *incomplete = true;
-                }
-            }
-            TermKind::And(args) => worklist.extend(args.iter().rev().copied()),
-            _ => {
-                *incomplete = true;
-            }
-        }
+    fn new_real_div_var(&mut self) -> u32 {
+        self.nlsat.new_arith_var()
+    }
+
+    fn rdiv_cache(&mut self) -> &mut HashMap<(TermId, TermId), u32> {
+        &mut self.rdiv_cache
+    }
+
+    fn pending_clauses(&mut self) -> &mut Vec<(PolyAtom, PolyAtom)> {
+        &mut self.pending_clauses
     }
 }
 
@@ -2885,7 +2792,7 @@ pub fn dispatch_nra_constraints(
     let mut poly_atoms: Vec<PolyAtom> = Vec::new();
     let mut incomplete = false;
     for &assertion in assertions {
-        extract_real_poly_atoms(
+        extract_poly_atoms(
             assertion,
             manager,
             &mut translator,
