@@ -161,7 +161,7 @@ impl Solver {
         //  (c) no λ fits: integral constant – SYNTHESIZE it as a wide
         //      `IntConst` column (the big-constant abstraction: exact for
         //      refutation, certified on `sat`), registered with the honesty
-        //      gate and the distinctness pass like a wide literal.  Exactly
+        //      gate like a wide literal.  Exactly
         //      `-2^63` (fits `i64` as `MIN`, but its negation does not)
         //      synthesizes sign-flipped as `+2^63` at coefficient `-1`.
         //  (d) fractional, no λ, no column – unrepresentable anywhere;
@@ -282,24 +282,19 @@ impl Solver {
         // A column that *is* an `IntConst` is the big-constant abstraction of
         // `extract_linear_terms`: the tableau sees the constant as a free
         // variable.  Remember it so the `Sat` honesty gate can demand exact
-        // certification before printing a model over the abstraction, and
-        // collect the constant itself so
-        // `Solver::emit_big_const_distinctness` can keep distinct constants
-        // distinct (two different `IntConst` terms are different values by
-        // hash-consing, but two free columns are not).
-        let mut saw_big_const = false;
-        for &(t, _) in final_terms.iter() {
-            if manager.get(t).is_some_and(|node| match &node.kind {
+        // certification before printing a model over the abstraction.  The
+        // column's exact value reaches the tableau another way: the theory
+        // manager pins every wide-constant column of a row to that value when
+        // the row is asserted or checked (`TheoryManager::pin_big_const_columns`),
+        // which is also what keeps two distinct constants distinct – the two
+        // columns are bound to two different values – so no order row between
+        // them is emitted here.
+        if final_terms.iter().any(|&(t, _)| {
+            manager.get(t).is_some_and(|node| match &node.kind {
                 TermKind::IntConst(big) => big.to_i64().is_none(),
                 _ => false,
-            }) {
-                saw_big_const = true;
-                if !self.arith_enc.arith_big_const_terms.contains(&t) {
-                    self.arith_enc.arith_big_const_terms.push(t);
-                }
-            }
-        }
-        if saw_big_const {
+            })
+        }) {
             self.arith_enc.arith_abstracted_big_const = true;
         }
 

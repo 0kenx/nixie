@@ -353,12 +353,8 @@ impl super::Solver {
             arith_enc:
                 super::state::ArithEncoding {
                     arith_abstracted_big_const: _, // SNAPSHOT (ContextState)
-                    arith_big_const_terms: _,      // NOT trailed: monotone parse-structural
-                    // set (same contract as `arith_parse_cache`); the watermark
-                    // follows it, and a popped tautology unit only costs propagation.
-                    arith_big_const_pair_watermark: _, // NOT trailed: ditto
-                    arith_terms: _,                    // TRAIL: ArithTermAdded
-                    interface_const_pins: _,           // accumulates constant->value pins; a stale
+                    arith_terms: _,                // TRAIL: ArithTermAdded
+                    interface_const_pins: _,       // accumulates constant->value pins; a stale
                     // entry after `pop` only re-asserts a tautological `c = c` row,
                     // which constrains nothing and can widen no model, so it is sound
                     // to leave (cleared only by `reset`).

@@ -541,13 +541,12 @@ impl Solver {
             && !self.bv_route.has_bv_uf_interface
         {
             // Bookkeeping that must not defer: the theory-variable interning
-            // (routing gates and model extraction read `bv_terms`), the
+            // (routing gates and model extraction read `bv_terms`) and the
             // unit-eq alias note (reads the *raw* term, exactly like the
-            // assert-time path), and the big-constant distinctness guards.
-            // Only the clause emission and circuit linking defer.
+            // assert-time path).  Only the clause emission and circuit
+            // linking defer.
             self.track_theory_vars(term_to_encode, manager);
             self.note_unit_eq_alias(term_to_encode, manager);
-            self.emit_big_const_distinctness(manager);
             self.bv_route.deferred_bv_asserts.push(term_to_encode);
             self.record_assertion_identity(term, None, index);
             return;
@@ -572,7 +571,6 @@ impl Solver {
         // memoised Tseitin encoder, so semantics are unchanged.
         self.emit_assertion_clauses(term_to_encode, manager);
         self.link_or_blast_bv_circuits(term_to_encode, manager);
-        self.emit_big_const_distinctness(manager);
 
         // Track unit `(= name body)` from nullary define-fun so table indices
         // that are inlined bodies inherit bounds on `name`.
@@ -798,7 +796,6 @@ impl Solver {
         // unnamed `assert` path above (see `emit_assertion_clauses`).
         self.emit_assertion_clauses(term_to_encode, manager);
         self.link_or_blast_bv_circuits(term_to_encode, manager);
-        self.emit_big_const_distinctness(manager);
 
         // Eagerly add arith diseq split for Not(Eq(a,b)) assertions
         self.add_arith_diseq_split(term_to_encode, manager);

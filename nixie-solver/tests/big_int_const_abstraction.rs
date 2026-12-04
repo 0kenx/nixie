@@ -213,3 +213,153 @@ fn big_const_mixed_unsat_goal_refutes_through_the_abstraction() {
          (check-sat)");
     assert_eq!(last_status(&out), "unsat");
 }
+
+// ========  ========
+// The order rows between wide literals are gone.  The encoder used to inject
+// one signed strict row per pair of distinct too-big `IntConst` columns
+// (`c_i < c_j`, a unit clause, up to 256 literals) so that two free columns
+// stayed apart; since the columns are pinned to their exact values
+// (`ArithSolver::pin_int_const`, at every assert and replay of a row that
+// mentions them) the rows are tautologies the search propagates for nothing:
+// quadratic in the literals on an input that is decided at zero conflicts.
+// Below, the pins are the whole of the distinctness argument.
+// ========  ========
+
+/// The issue's series: `x < 2^64 + i` for `i = 0 … n−1` is `sat` at zero
+/// decisions and zero conflicts, and the propagations are the `n` assertions
+/// – one per row – where the pair rows made them `n + n(n−1)/2` (36 / 136 /
+/// 528 at 8 / 16 / 32).
+#[test]
+fn wide_literal_order_rows_are_gone_and_propagations_are_linear() {
+    const TWO_64: u128 = 1u128 << 64;
+    for n in [8u64, 16, 32] {
+        let mut script = String::from("(set-logic QF_LIA)\n(declare-const x Int)\n");
+        for i in 0..n {
+            script.push_str(&format!("(assert (< x {}))\n", TWO_64 + u128::from(i)));
+        }
+        script.push_str("(check-sat)\n");
+        let mut ctx = Context::new();
+        let out = ctx
+            .execute_script(&script)
+            .expect("script should parse and run");
+        assert_eq!(
+            last_status(&out),
+            "sat",
+            "n = {n}: every bound holds at x = 0"
+        );
+        let stats = ctx.stats();
+        assert_eq!(stats.decisions, 0, "n = {n}: decided without search");
+        assert_eq!(stats.conflicts, 0, "n = {n}: decided without search");
+        assert_eq!(
+            stats.propagations, n,
+            "n = {n}: one propagation per assertion; a pair row per pair of literals is the quadratic regression"
+        );
+    }
+}
+
+/// The pins alone carry every verdict the pair rows used to be emitted over:
+/// positive and negative wide literals in one row, a wide `Int` beside a wide
+/// `Real` (a mixed row), `n` variables each pinned to its own literal and
+/// compared, the re-assertion of a literal after a `pop`, and the unsat twin
+/// of each.  Verdicts are z3's; the models are read back exactly.
+#[test]
+fn wide_literal_verdicts_hold_through_the_pins_alone() {
+    const TWO_64: u128 = 1u128 << 64;
+    let lira = format!(
+        "(set-logic QF_LIRA)\n(declare-const x Int)\n(declare-const y Int)\n\
+         (declare-const xi Int)\n(declare-const xr Real)\n\
+         (assert (= x {}))\n(assert (= y (- {})))\n(assert (= xi {TWO_64}))\n\
+         (assert (= xr (+ {TWO_64} (/ 1 2))))\n",
+        TWO_64 + 5,
+        TWO_64 + 7
+    );
+    // x = 2^64+5, y = −(2^64+7): x + y = −2 holds, x + y = −3 does not.
+    // xr = 2^64 + 1/2, xi = 2^64: xi < xr holds, xr < xi does not.
+    for (assertion, expected) in [
+        ("(assert (= (+ x y) -2))", "sat"),
+        ("(assert (= (+ x y) -3))", "unsat"),
+        ("(assert (< xi xr))", "sat"),
+        ("(assert (< xr xi))", "unsat"),
+    ] {
+        let out = run(&format!(
+            "{lira}{assertion}\n(check-sat)\n(get-value (x y xr))"
+        ));
+        assert_eq!(last_status(&out), expected, "{assertion}");
+        if expected == "sat" {
+            // xr prints as its exact half-integer form, `(* (/ 1 2) 2^65+1)`.
+            let joined = out.join(" ");
+            for fragment in [
+                "(x 18446744073709551621)",
+                "(y -18446744073709551623)",
+                "36893488147419103233",
+            ] {
+                assert!(
+                    joined.contains(fragment),
+                    "the pinned columns publish their exact values ({fragment} missing): {out:?}"
+                );
+            }
+        }
+    }
+    // x0 … x7 pinned to 2^64 … 2^64+7: x0 + 7 = x7 holds, x0 = x7 does not.
+    let mut related = String::from("(set-logic QF_LIA)\n");
+    for i in 0..8u128 {
+        related.push_str(&format!(
+            "(declare-const x{i} Int)\n(assert (= x{i} {}))\n",
+            TWO_64 + i
+        ));
+    }
+    for (assertion, expected) in [("(= (+ x0 7) x7)", "sat"), ("(= x0 x7)", "unsat")] {
+        let out = run(&format!("{related}(assert {assertion})\n(check-sat)"));
+        assert_eq!(last_status(&out), expected, "{assertion}");
+    }
+    // The re-assertion after a pop: the atom that mentions a literal next
+    // pins it again, and a different literal is pinned in its place.
+    let out = run(&format!(
+        "(set-logic QF_LIA)\n(declare-const x Int)\n(declare-const y Int)\n(push 1)\n\
+         (assert (= x {TWO_64}))\n(assert (= y {}))\n(assert (= x y))\n(check-sat)\n(pop 1)\n\
+         (assert (= x {}))\n(assert (= y {TWO_64}))\n(check-sat)\n(get-value (x y))\n",
+        TWO_64 + 1,
+        TWO_64 + 1
+    ));
+    assert_eq!(last_status(&out), "sat");
+    let joined = out.join(" ");
+    assert!(
+        joined.contains("(x 18446744073709551617)") && joined.contains("(y 18446744073709551616)"),
+        "the popped literal leaves no trace on the re-pinned columns: {out:?}"
+    );
+    assert_eq!(
+        out.iter().filter(|l| l.trim() == "unsat").count(),
+        1,
+        "x = 2^64 and x = 2^64+1 conflict inside the scope: {out:?}"
+    );
+}
+
+/// The refutation over pinned columns explains itself without the pair rows:
+/// the proof log of the mixed unsat goal replays to a valid proof.
+#[test]
+fn wide_literal_unsat_proof_replays_without_the_order_rows() {
+    let mut log = std::env::temp_dir();
+    log.push("nixie_big_const_unsat_proof.nixielog");
+    let _ = std::fs::remove_file(&log);
+    let mut ctx = Context::new();
+    ctx.set_proof_log_path(Some(log.clone()));
+    let out = ctx
+        .execute_script(
+            "(set-logic QF_LIRA)
+             (declare-const xr Real)
+             (declare-const xi Int)
+             (assert (> (+ xi 9223372036854775808) 0))
+             (assert (= (* xr (/ 1 2)) (/ 3 4)))
+             (assert (< xr (/ 3 4)))
+             (check-sat)",
+        )
+        .expect("script should parse and run");
+    assert_eq!(last_status(&out), "unsat");
+    let verdict = Context::verify_proof_log(&log).expect("the log replays");
+    assert_eq!(
+        format!("{verdict:?}"),
+        "Valid",
+        "the replayed refutation is valid"
+    );
+    let _ = std::fs::remove_file(&log);
+}

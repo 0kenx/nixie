@@ -583,17 +583,6 @@ pub(crate) struct ArithEncoding {
     /// Scope-consistent: snapshotted by `push`, restored by `pop`, cleared
     /// by `reset` – the same contract as `has_quantifiers`.
     pub(super) arith_abstracted_big_const: bool,
-    /// The too-big `IntConst` terms abstracted to tableau columns so far
-    /// (parse-structural: grows monotonically, never retracted – the same
-    /// hash-consed constant is the same column whenever it is parsed again).
-    /// [`Solver::emit_big_const_distinctness`] turns pairs of them into
-    /// `c_i ≠ c_j` units.
-    pub(super) arith_big_const_terms: Vec<TermId>,
-    /// How many prefixes of `arith_big_const_terms` already have every pair
-    /// emitted.  Pairs are tautologies in the real semantics (distinct
-    /// `IntConst` terms are distinct values), so losing one to a `pop` costs
-    /// propagation power, never soundness.
-    pub(super) arith_big_const_pair_watermark: usize,
     /// Arithmetic terms (Int/Real variables for model extraction)
     pub(super) arith_terms: FxHashSet<TermId>,
     /// Numeric **constants that must be visible to theory combination**, with
@@ -708,8 +697,6 @@ impl ArithEncoding {
     /// What `Solver::reset` returns to its initial value.
     pub(super) fn reset(&mut self) {
         self.arith_abstracted_big_const = false;
-        self.arith_big_const_terms.clear();
-        self.arith_big_const_pair_watermark = 0;
         self.interface_const_pins.clear();
         self.arith_terms.clear();
         self.arith_parse_cache.clear();

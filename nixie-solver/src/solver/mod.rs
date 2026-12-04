@@ -696,8 +696,6 @@ impl Solver {
             },
             arith_enc: state::ArithEncoding {
                 arith_abstracted_big_const: false,
-                arith_big_const_terms: Vec::new(),
-                arith_big_const_pair_watermark: 0,
                 arith_terms: FxHashSet::default(),
                 interface_const_pins: FxHashMap::default(),
                 arith_purify: purify_arith::PurifyState::new(),
