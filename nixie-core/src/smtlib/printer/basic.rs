@@ -164,139 +164,65 @@ impl<'a> Printer<'a> {
                 }
             }
             TermKind::FfAdd(args) => {
-                let _ = write!(w, "(ff.add");
-                for arg in args {
-                    let _ = write!(w, " ");
-                    self.write_term(w, *arg);
-                }
-                let _ = write!(w, ")");
+                self.write_nary(w, "ff.add", args);
             }
             TermKind::FfMul(args) => {
-                let _ = write!(w, "(ff.mul");
-                for arg in args {
-                    let _ = write!(w, " ");
-                    self.write_term(w, *arg);
-                }
-                let _ = write!(w, ")");
+                self.write_nary(w, "ff.mul", args);
             }
             TermKind::FfNeg(arg) => {
-                let _ = write!(w, "(ff.neg ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "ff.neg", *arg);
             }
             TermKind::FfBitsum(args) => {
-                let _ = write!(w, "(ff.bitsum");
-                for arg in args {
-                    let _ = write!(w, " ");
-                    self.write_term(w, *arg);
-                }
-                let _ = write!(w, ")");
+                self.write_nary(w, "ff.bitsum", args);
             }
             TermKind::Var(spur) => {
                 let name = super::format_symbol(self.manager.resolve_str(*spur));
                 let _ = write!(w, "{name}");
             }
             TermKind::Not(arg) => {
-                let _ = write!(w, "(not ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "not", *arg);
             }
             TermKind::And(args) => {
-                let _ = write!(w, "(and");
-                for arg in args {
-                    let _ = write!(w, " ");
-                    self.write_term(w, *arg);
-                }
-                let _ = write!(w, ")");
+                self.write_nary(w, "and", args);
             }
             TermKind::Or(args) => {
-                let _ = write!(w, "(or");
-                for arg in args {
-                    let _ = write!(w, " ");
-                    self.write_term(w, *arg);
-                }
-                let _ = write!(w, ")");
+                self.write_nary(w, "or", args);
             }
             TermKind::Xor(lhs, rhs) => {
-                let _ = write!(w, "(xor ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "xor", *lhs, *rhs);
             }
             TermKind::Implies(lhs, rhs) => {
-                let _ = write!(w, "(=> ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "=>", *lhs, *rhs);
             }
             TermKind::Ite(cond, then_b, else_b) => {
-                let _ = write!(w, "(ite ");
-                self.write_term(w, *cond);
-                let _ = write!(w, " ");
-                self.write_term(w, *then_b);
-                let _ = write!(w, " ");
-                self.write_term(w, *else_b);
-                let _ = write!(w, ")");
+                self.write_ternary(w, "ite", *cond, *then_b, *else_b);
             }
             TermKind::Eq(lhs, rhs) => {
-                let _ = write!(w, "(= ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "=", *lhs, *rhs);
             }
             TermKind::Distinct(args) => {
-                let _ = write!(w, "(distinct");
-                for arg in args {
-                    let _ = write!(w, " ");
-                    self.write_term(w, *arg);
-                }
-                let _ = write!(w, ")");
+                self.write_nary(w, "distinct", args);
             }
             TermKind::Neg(arg) => {
-                let _ = write!(w, "(- ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "-", *arg);
             }
             TermKind::StrLen(arg) => {
-                let _ = write!(w, "(str.len ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "str.len", *arg);
             }
             TermKind::StrToInt(arg) => {
-                let _ = write!(w, "(str.to_int ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "str.to_int", *arg);
             }
             TermKind::IntToStr(arg) => {
-                let _ = write!(w, "(int.to_str ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "int.to_str", *arg);
             }
             TermKind::Add(args) => {
-                let _ = write!(w, "(+");
-                for arg in args {
-                    let _ = write!(w, " ");
-                    self.write_term(w, *arg);
-                }
-                let _ = write!(w, ")");
+                self.write_nary(w, "+", args);
             }
             TermKind::Sub(lhs, rhs) => {
-                let _ = write!(w, "(- ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "-", *lhs, *rhs);
             }
             TermKind::Mul(args) => {
-                let _ = write!(w, "(*");
-                for arg in args {
-                    let _ = write!(w, " ");
-                    self.write_term(w, *arg);
-                }
-                let _ = write!(w, ")");
+                self.write_nary(w, "*", args);
             }
             TermKind::Div(lhs, rhs) => {
                 // One term kind, two operators: `Div` at `Real` sort is
@@ -313,39 +239,19 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, ")");
             }
             TermKind::Mod(lhs, rhs) => {
-                let _ = write!(w, "(mod ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "mod", *lhs, *rhs);
             }
             TermKind::Lt(lhs, rhs) => {
-                let _ = write!(w, "(< ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "<", *lhs, *rhs);
             }
             TermKind::Le(lhs, rhs) => {
-                let _ = write!(w, "(<= ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "<=", *lhs, *rhs);
             }
             TermKind::Gt(lhs, rhs) => {
-                let _ = write!(w, "(> ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, ">", *lhs, *rhs);
             }
             TermKind::Ge(lhs, rhs) => {
-                let _ = write!(w, "(>= ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, ">=", *lhs, *rhs);
             }
             // SMT-LIB finite-set syntax, matching CVC5's spelling.
             TermKind::Sequence(_, _) => {
@@ -361,68 +267,34 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, ")");
             }
             TermKind::SetSingleton(e) => {
-                let _ = write!(w, "(set.singleton ");
-                self.write_term(w, *e);
-                let _ = write!(w, ")");
+                self.write_unary(w, "set.singleton", *e);
             }
             TermKind::SetUnion(a, b) => {
-                let _ = write!(w, "(set.union ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "set.union", *a, *b);
             }
             TermKind::SetInter(a, b) => {
-                let _ = write!(w, "(set.inter ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "set.inter", *a, *b);
             }
             TermKind::SetMinus(a, b) => {
-                let _ = write!(w, "(set.minus ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "set.minus", *a, *b);
             }
             TermKind::SetMember(x, s) => {
-                let _ = write!(w, "(set.member ");
-                self.write_term(w, *x);
-                let _ = write!(w, " ");
-                self.write_term(w, *s);
-                let _ = write!(w, ")");
+                self.write_binary(w, "set.member", *x, *s);
             }
             TermKind::SetSubset(a, b) => {
-                let _ = write!(w, "(set.subset ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "set.subset", *a, *b);
             }
             TermKind::SetRelJoin(a, b) => {
-                let _ = write!(w, "(rel.join ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "rel.join", *a, *b);
             }
             TermKind::SetRelProduct(a, b) => {
-                let _ = write!(w, "(rel.product ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "rel.product", *a, *b);
             }
             TermKind::SetRelTranspose(a) => {
-                let _ = write!(w, "(rel.transpose ");
-                self.write_term(w, *a);
-                let _ = write!(w, ")");
+                self.write_unary(w, "rel.transpose", *a);
             }
             TermKind::SetRelIden(a) => {
-                let _ = write!(w, "(rel.iden ");
-                self.write_term(w, *a);
-                let _ = write!(w, ")");
+                self.write_unary(w, "rel.iden", *a);
             }
             // SMT-LIB bags syntax, matching CVC5's spelling.
             TermKind::BagEmpty(sort) => {
@@ -431,82 +303,40 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, ")");
             }
             TermKind::BagMake(e, n) => {
-                let _ = write!(w, "(bag ");
-                self.write_term(w, *e);
-                let _ = write!(w, " ");
-                self.write_term(w, *n);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag", *e, *n);
             }
             TermKind::BagUnionMax(a, b) => {
-                let _ = write!(w, "(bag.union_max ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag.union_max", *a, *b);
             }
             TermKind::BagUnionDisjoint(a, b) => {
-                let _ = write!(w, "(bag.union_disjoint ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag.union_disjoint", *a, *b);
             }
             TermKind::BagInterMin(a, b) => {
-                let _ = write!(w, "(bag.inter_min ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag.inter_min", *a, *b);
             }
             TermKind::BagDifferenceSubtract(a, b) => {
-                let _ = write!(w, "(bag.difference_subtract ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag.difference_subtract", *a, *b);
             }
             TermKind::BagDifferenceRemove(a, b) => {
-                let _ = write!(w, "(bag.difference_remove ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag.difference_remove", *a, *b);
             }
             TermKind::BagMember(x, b) => {
-                let _ = write!(w, "(bag.member ");
-                self.write_term(w, *x);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag.member", *x, *b);
             }
             TermKind::BagSubbag(a, b) => {
-                let _ = write!(w, "(bag.subbag ");
-                self.write_term(w, *a);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag.subbag", *a, *b);
             }
             TermKind::BagCount(x, b) => {
-                let _ = write!(w, "(bag.count ");
-                self.write_term(w, *x);
-                let _ = write!(w, " ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bag.count", *x, *b);
             }
             TermKind::BagCard(b) => {
-                let _ = write!(w, "(bag.card ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_unary(w, "bag.card", *b);
             }
             TermKind::BagSetof(b) => {
-                let _ = write!(w, "(bag.setof ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_unary(w, "bag.setof", *b);
             }
             TermKind::BagChoose(b) => {
-                let _ = write!(w, "(bag.choose ");
-                self.write_term(w, *b);
-                let _ = write!(w, ")");
+                self.write_unary(w, "bag.choose", *b);
             }
             TermKind::BagMap { func, bag, .. } => {
                 let _ = write!(w, "(bag.map ");
@@ -544,14 +374,10 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, ")");
             }
             TermKind::SetCard(s) => {
-                let _ = write!(w, "(set.card ");
-                self.write_term(w, *s);
-                let _ = write!(w, ")");
+                self.write_unary(w, "set.card", *s);
             }
             TermKind::SetComplement(s) => {
-                let _ = write!(w, "(set.complement ");
-                self.write_term(w, *s);
-                let _ = write!(w, ")");
+                self.write_unary(w, "set.complement", *s);
             }
             TermKind::SetUniv(sort) => {
                 let _ = write!(w, "(as set.universe ");
@@ -559,145 +385,61 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, ")");
             }
             TermKind::SetChoose(s) => {
-                let _ = write!(w, "(set.choose ");
-                self.write_term(w, *s);
-                let _ = write!(w, ")");
+                self.write_unary(w, "set.choose", *s);
             }
             TermKind::Select(array, index) => {
-                let _ = write!(w, "(select ");
-                self.write_term(w, *array);
-                let _ = write!(w, " ");
-                self.write_term(w, *index);
-                let _ = write!(w, ")");
+                self.write_binary(w, "select", *array, *index);
             }
             TermKind::StrConcat(s1, s2) => {
-                let _ = write!(w, "(str.++ ");
-                self.write_term(w, *s1);
-                let _ = write!(w, " ");
-                self.write_term(w, *s2);
-                let _ = write!(w, ")");
+                self.write_binary(w, "str.++", *s1, *s2);
             }
             TermKind::StrAt(s, i) => {
-                let _ = write!(w, "(str.at ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *i);
-                let _ = write!(w, ")");
+                self.write_binary(w, "str.at", *s, *i);
             }
             TermKind::StrContains(s, sub) => {
-                let _ = write!(w, "(str.contains ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *sub);
-                let _ = write!(w, ")");
+                self.write_binary(w, "str.contains", *s, *sub);
             }
             TermKind::StrPrefixOf(prefix, s) => {
-                let _ = write!(w, "(str.prefixof ");
-                self.write_term(w, *prefix);
-                let _ = write!(w, " ");
-                self.write_term(w, *s);
-                let _ = write!(w, ")");
+                self.write_binary(w, "str.prefixof", *prefix, *s);
             }
             TermKind::StrSuffixOf(suffix, s) => {
-                let _ = write!(w, "(str.suffixof ");
-                self.write_term(w, *suffix);
-                let _ = write!(w, " ");
-                self.write_term(w, *s);
-                let _ = write!(w, ")");
+                self.write_binary(w, "str.suffixof", *suffix, *s);
             }
             TermKind::StrInRe(s, re) => {
-                let _ = write!(w, "(str.in_re ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *re);
-                let _ = write!(w, ")");
+                self.write_binary(w, "str.in_re", *s, *re);
             }
             TermKind::StrSubstr(s, i, n) => {
-                let _ = write!(w, "(str.substr ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *i);
-                let _ = write!(w, " ");
-                self.write_term(w, *n);
-                let _ = write!(w, ")");
+                self.write_ternary(w, "str.substr", *s, *i, *n);
             }
             TermKind::StrIndexOf(s, sub, offset) => {
-                let _ = write!(w, "(str.indexof ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *sub);
-                let _ = write!(w, " ");
-                self.write_term(w, *offset);
-                let _ = write!(w, ")");
+                self.write_ternary(w, "str.indexof", *s, *sub, *offset);
             }
             TermKind::StrReplace(s, from, to) => {
-                let _ = write!(w, "(str.replace ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *from);
-                let _ = write!(w, " ");
-                self.write_term(w, *to);
-                let _ = write!(w, ")");
+                self.write_ternary(w, "str.replace", *s, *from, *to);
             }
             TermKind::StrReplaceAll(s, from, to) => {
-                let _ = write!(w, "(str.replace_all ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *from);
-                let _ = write!(w, " ");
-                self.write_term(w, *to);
-                let _ = write!(w, ")");
+                self.write_ternary(w, "str.replace_all", *s, *from, *to);
             }
             TermKind::StrReplaceRe(s, re, to) => {
-                let _ = write!(w, "(str.replace_re ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *re);
-                let _ = write!(w, " ");
-                self.write_term(w, *to);
-                let _ = write!(w, ")");
+                self.write_ternary(w, "str.replace_re", *s, *re, *to);
             }
             TermKind::StrReplaceReAll(s, re, to) => {
-                let _ = write!(w, "(str.replace_re_all ");
-                self.write_term(w, *s);
-                let _ = write!(w, " ");
-                self.write_term(w, *re);
-                let _ = write!(w, " ");
-                self.write_term(w, *to);
-                let _ = write!(w, ")");
+                self.write_ternary(w, "str.replace_re_all", *s, *re, *to);
             }
             TermKind::StrLt(lhs, rhs) => {
-                let _ = write!(w, "(str.< ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "str.<", *lhs, *rhs);
             }
             TermKind::StrLe(lhs, rhs) => {
-                let _ = write!(w, "(str.<= ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "str.<=", *lhs, *rhs);
             }
             TermKind::StrToCode(s) => {
-                let _ = write!(w, "(str.to_code ");
-                self.write_term(w, *s);
-                let _ = write!(w, ")");
+                self.write_unary(w, "str.to_code", *s);
             }
             TermKind::StrFromCode(n) => {
-                let _ = write!(w, "(str.from_code ");
-                self.write_term(w, *n);
-                let _ = write!(w, ")");
+                self.write_unary(w, "str.from_code", *n);
             }
             TermKind::Store(array, index, value) => {
-                let _ = write!(w, "(store ");
-                self.write_term(w, *array);
-                let _ = write!(w, " ");
-                self.write_term(w, *index);
-                let _ = write!(w, " ");
-                self.write_term(w, *value);
-                let _ = write!(w, ")");
+                self.write_ternary(w, "store", *array, *index, *value);
             }
             TermKind::Apply { func, args } => {
                 if self.manager.resolve_str(*func) == crate::reserved::CONST_ARRAY_FUNC {
@@ -806,11 +548,7 @@ impl<'a> Printer<'a> {
             }
             // BitVector operations
             TermKind::BvConcat(lhs, rhs) => {
-                let _ = write!(w, "(concat ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "concat", *lhs, *rhs);
             }
             TermKind::BvExtract { high, low, arg } => {
                 let _ = write!(w, "((_ extract {high} {low}) ");
@@ -818,128 +556,58 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, ")");
             }
             TermKind::BvNot(arg) => {
-                let _ = write!(w, "(bvnot ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "bvnot", *arg);
             }
             TermKind::BvAnd(lhs, rhs) => {
-                let _ = write!(w, "(bvand ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvand", *lhs, *rhs);
             }
             TermKind::BvOr(lhs, rhs) => {
-                let _ = write!(w, "(bvor ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvor", *lhs, *rhs);
             }
             TermKind::BvXor(lhs, rhs) => {
-                let _ = write!(w, "(bvxor ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvxor", *lhs, *rhs);
             }
             TermKind::BvAdd(lhs, rhs) => {
-                let _ = write!(w, "(bvadd ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvadd", *lhs, *rhs);
             }
             TermKind::BvSub(lhs, rhs) => {
-                let _ = write!(w, "(bvsub ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvsub", *lhs, *rhs);
             }
             TermKind::BvMul(lhs, rhs) => {
-                let _ = write!(w, "(bvmul ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvmul", *lhs, *rhs);
             }
             TermKind::BvUdiv(lhs, rhs) => {
-                let _ = write!(w, "(bvudiv ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvudiv", *lhs, *rhs);
             }
             TermKind::BvSdiv(lhs, rhs) => {
-                let _ = write!(w, "(bvsdiv ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvsdiv", *lhs, *rhs);
             }
             TermKind::BvUrem(lhs, rhs) => {
-                let _ = write!(w, "(bvurem ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvurem", *lhs, *rhs);
             }
             TermKind::BvSrem(lhs, rhs) => {
-                let _ = write!(w, "(bvsrem ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvsrem", *lhs, *rhs);
             }
             TermKind::BvShl(lhs, rhs) => {
-                let _ = write!(w, "(bvshl ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvshl", *lhs, *rhs);
             }
             TermKind::BvLshr(lhs, rhs) => {
-                let _ = write!(w, "(bvlshr ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvlshr", *lhs, *rhs);
             }
             TermKind::BvAshr(lhs, rhs) => {
-                let _ = write!(w, "(bvashr ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvashr", *lhs, *rhs);
             }
             TermKind::BvUlt(lhs, rhs) => {
-                let _ = write!(w, "(bvult ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvult", *lhs, *rhs);
             }
             TermKind::BvUle(lhs, rhs) => {
-                let _ = write!(w, "(bvule ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvule", *lhs, *rhs);
             }
             TermKind::BvSlt(lhs, rhs) => {
-                let _ = write!(w, "(bvslt ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvslt", *lhs, *rhs);
             }
             TermKind::BvSle(lhs, rhs) => {
-                let _ = write!(w, "(bvsle ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "bvsle", *lhs, *rhs);
             }
             // Floating-point literals and constants
             TermKind::FpLit {
@@ -977,44 +645,28 @@ impl<'a> Printer<'a> {
             // Unary FP operations
             // Transcendental functions (dReal-style surface).
             TermKind::Exp(arg) => {
-                let _ = write!(w, "(exp ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "exp", *arg);
             }
             TermKind::Log(arg) => {
-                let _ = write!(w, "(log ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "log", *arg);
             }
             TermKind::Sin(arg) => {
-                let _ = write!(w, "(sin ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "sin", *arg);
             }
             TermKind::Cos(arg) => {
-                let _ = write!(w, "(cos ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "cos", *arg);
             }
             TermKind::Atan(arg) => {
-                let _ = write!(w, "(atan ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "atan", *arg);
             }
             TermKind::Sqrt(arg) => {
-                let _ = write!(w, "(sqrt ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "sqrt", *arg);
             }
             TermKind::FpAbs(arg) => {
-                let _ = write!(w, "(fp.abs ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.abs", *arg);
             }
             TermKind::FpNeg(arg) => {
-                let _ = write!(w, "(fp.neg ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.neg", *arg);
             }
             TermKind::FpSqrt(rm, arg) => {
                 let _ = write!(w, "(fp.sqrt {rm:?} ");
@@ -1056,60 +708,28 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, ")");
             }
             TermKind::FpRem(lhs, rhs) => {
-                let _ = write!(w, "(fp.rem ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "fp.rem", *lhs, *rhs);
             }
             TermKind::FpMin(lhs, rhs) => {
-                let _ = write!(w, "(fp.min ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "fp.min", *lhs, *rhs);
             }
             TermKind::FpMax(lhs, rhs) => {
-                let _ = write!(w, "(fp.max ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "fp.max", *lhs, *rhs);
             }
             TermKind::FpLeq(lhs, rhs) => {
-                let _ = write!(w, "(fp.leq ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "fp.leq", *lhs, *rhs);
             }
             TermKind::FpLt(lhs, rhs) => {
-                let _ = write!(w, "(fp.lt ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "fp.lt", *lhs, *rhs);
             }
             TermKind::FpGeq(lhs, rhs) => {
-                let _ = write!(w, "(fp.geq ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "fp.geq", *lhs, *rhs);
             }
             TermKind::FpGt(lhs, rhs) => {
-                let _ = write!(w, "(fp.gt ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "fp.gt", *lhs, *rhs);
             }
             TermKind::FpEq(lhs, rhs) => {
-                let _ = write!(w, "(fp.eq ");
-                self.write_term(w, *lhs);
-                let _ = write!(w, " ");
-                self.write_term(w, *rhs);
-                let _ = write!(w, ")");
+                self.write_binary(w, "fp.eq", *lhs, *rhs);
             }
             // Ternary FP operations
             TermKind::FpFma(rm, a, b, c) => {
@@ -1123,39 +743,25 @@ impl<'a> Printer<'a> {
             }
             // FP predicates
             TermKind::FpIsNormal(arg) => {
-                let _ = write!(w, "(fp.isNormal ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.isNormal", *arg);
             }
             TermKind::FpIsSubnormal(arg) => {
-                let _ = write!(w, "(fp.isSubnormal ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.isSubnormal", *arg);
             }
             TermKind::FpIsZero(arg) => {
-                let _ = write!(w, "(fp.isZero ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.isZero", *arg);
             }
             TermKind::FpIsInfinite(arg) => {
-                let _ = write!(w, "(fp.isInfinite ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.isInfinite", *arg);
             }
             TermKind::FpIsNaN(arg) => {
-                let _ = write!(w, "(fp.isNaN ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.isNaN", *arg);
             }
             TermKind::FpIsNegative(arg) => {
-                let _ = write!(w, "(fp.isNegative ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.isNegative", *arg);
             }
             TermKind::FpIsPositive(arg) => {
-                let _ = write!(w, "(fp.isPositive ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.isPositive", *arg);
             }
             // FP conversions
             TermKind::FpToFp { rm, arg, eb, sb } => {
@@ -1174,9 +780,7 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, ")");
             }
             TermKind::FpToReal(arg) => {
-                let _ = write!(w, "(fp.to_real ");
-                self.write_term(w, *arg);
-                let _ = write!(w, ")");
+                self.write_unary(w, "fp.to_real", *arg);
             }
             TermKind::RealToFp { rm, arg, eb, sb } => {
                 let _ = write!(w, "((_ to_fp {eb} {sb}) {rm:?} ");
@@ -1207,12 +811,7 @@ impl<'a> Printer<'a> {
                     .resolve_str(*constructor)
                     .starts_with("@tuple{")
                 {
-                    let _ = write!(w, "(tuple");
-                    for arg in args {
-                        let _ = write!(w, " ");
-                        self.write_term(w, *arg);
-                    }
-                    let _ = write!(w, ")");
+                    self.write_nary(w, "tuple", args);
                     return;
                 }
                 if args.is_empty() {
@@ -1282,6 +881,44 @@ impl<'a> Printer<'a> {
                 let _ = write!(w, "))");
             }
         }
+    }
+
+    /// `({op} {arg})`: the shape of every plain unary operator.
+    fn write_unary(&self, w: &mut impl Write, op: &str, arg: TermId) {
+        let _ = write!(w, "({op} ");
+        self.write_term(w, arg);
+        let _ = write!(w, ")");
+    }
+
+    /// `({op} {a} {b})`.
+    fn write_binary(&self, w: &mut impl Write, op: &str, a: TermId, b: TermId) {
+        let _ = write!(w, "({op} ");
+        self.write_term(w, a);
+        let _ = write!(w, " ");
+        self.write_term(w, b);
+        let _ = write!(w, ")");
+    }
+
+    /// `({op} {a} {b} {c})`.
+    fn write_ternary(&self, w: &mut impl Write, op: &str, a: TermId, b: TermId, c: TermId) {
+        let _ = write!(w, "({op} ");
+        self.write_term(w, a);
+        let _ = write!(w, " ");
+        self.write_term(w, b);
+        let _ = write!(w, " ");
+        self.write_term(w, c);
+        let _ = write!(w, ")");
+    }
+
+    /// `({op} {arg}…)`: one space before every argument, none after the
+    /// operator when there is no argument.
+    fn write_nary(&self, w: &mut impl Write, op: &str, args: &[TermId]) {
+        let _ = write!(w, "({op}");
+        for &arg in args {
+            let _ = write!(w, " ");
+            self.write_term(w, arg);
+        }
+        let _ = write!(w, ")");
     }
 
     /// Write a sort to a writer.
