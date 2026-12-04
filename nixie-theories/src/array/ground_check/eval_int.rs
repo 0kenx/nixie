@@ -69,14 +69,18 @@
 //! The frame/cursor shape is the one `model_eval.rs` and `check_fp.rs` use; see
 //! `eval_bv.rs` for the shared description, including why the walk is
 //! *heterogeneous* (an `ite` condition produces a truth value, everything else a
-//! number) and why [`Step::Tail`] is what makes `ite` visit only the taken
-//! branch.  There is deliberately no memo table.
+//! number) and why a `Tail` step is what makes `ite` visit only the taken
+//! branch.  The driver itself is the parent's [`walk`](super::walk) over this
+//! file's [`Evaluator`] impl.  There is deliberately no memo table.
 
+use super::{Evaluator, Operands, open_connective, walk};
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
+
+type Step = super::Step<IntEval>;
+type Opened = super::Opened<IntEval>;
 use num_bigint::BigInt;
 use num_traits::CheckedEuclid;
-use smallvec::SmallVec;
 
 use crate::goal::Goal;
 
@@ -85,10 +89,6 @@ mod tests;
 
 /// The array-variable alias map, as `collect_array_var_aliases` builds it.
 type Aliases = FxHashMap<TermId, TermId>;
-
-/// The operand list of an n-ary operator, matching `TermKind`'s own inline
-/// capacity so the common case does not spill to the heap.
-type Operands = SmallVec<[TermId; 4]>;
 
 /// Which kind of value a position must produce.
 #[derive(Clone, Copy)]
@@ -249,50 +249,9 @@ enum Frame {
 }
 
 /// What a frame does with a finished operand.
-enum Step {
-    /// Open `term`, with the frame pushed back on to receive it.
-    Need {
-        /// The operand to open.
-        term: TermId,
-        /// The shape it must produce.
-        position: Position,
-        /// The frame, to be pushed back.
-        frame: Frame,
-    },
-    /// Open `term` in the frame's *place*: the frame is finished and is not
-    /// pushed back.  This is `ite`'s short-circuit.
-    Tail {
-        /// The term to open.
-        term: TermId,
-        /// The shape it must produce.
-        position: Position,
-    },
-    /// The frame is finished and produced a value.
-    Done(Value),
-}
-
 /// What one term turns into when it is opened.
-enum Opened {
-    /// The term folds on its own, with no operands to visit.
-    Value(Value),
-    /// The term is an operator: push `frame` and open `first` next.
-    Operator {
-        /// The pending operator.
-        frame: Frame,
-        /// Its first operand.
-        first: TermId,
-        /// The shape that operand must produce.
-        position: Position,
-    },
-}
-
 /// The driver's position: a term waiting to be opened in a given shape, or a
 /// folded value on its way back to the frame that asked for it.
-enum Cursor {
-    Open(TermId, Position),
-    Close(Value),
-}
-
 impl Goal<'_> {
     /// Evaluate an integer expression after reducing array selects through the
     /// read-over-write axiom.
@@ -311,60 +270,7 @@ impl Goal<'_> {
         aliases: &Aliases,
         manager: &TermManager,
     ) -> Option<BigInt> {
-        let mut frames: Vec<Frame> = Vec::new();
-        let mut cursor = Cursor::Open(term, Position::Number);
-
-        loop {
-            match cursor {
-                Cursor::Open(current, position) => {
-                    match self.open(current, position, aliases, manager)? {
-                        Opened::Value(value) => cursor = Cursor::Close(value),
-                        Opened::Operator {
-                            frame,
-                            first,
-                            position,
-                        } => {
-                            frames.push(frame);
-                            cursor = Cursor::Open(first, position);
-                        }
-                    }
-                }
-                Cursor::Close(value) => {
-                    // An empty stack means the root itself just folded.  The root
-                    // was opened in `Number` position, so this is a number.
-                    let Some(frame) = frames.pop() else {
-                        return value.number();
-                    };
-                    match frame.resume(value)? {
-                        Step::Need {
-                            term,
-                            position,
-                            frame,
-                        } => {
-                            frames.push(frame);
-                            cursor = Cursor::Open(term, position);
-                        }
-                        Step::Tail { term, position } => cursor = Cursor::Open(term, position),
-                        Step::Done(value) => cursor = Cursor::Close(value),
-                    }
-                }
-            }
-        }
-    }
-
-    /// Read one term in a given position: either it folds on its own, or it opens
-    /// a frame.
-    fn open(
-        &self,
-        term: TermId,
-        position: Position,
-        aliases: &Aliases,
-        manager: &TermManager,
-    ) -> Option<Opened> {
-        match position {
-            Position::Number => self.open_number(term, aliases, manager),
-            Position::Truth => open_truth(&manager.get(term)?.kind),
-        }
+        walk::<IntEval>(term, Position::Number, (self, aliases), manager)
     }
 
     /// Read a term that must produce an integer value.
@@ -463,6 +369,51 @@ impl Goal<'_> {
         }
     }
 }
+
+impl Evaluator for IntEval {
+    type Value = Value;
+    type Frame = Frame;
+    type Position = Position;
+    type Root = BigInt;
+    type Ctx<'a> = (&'a Goal<'a>, &'a Aliases);
+    const TRUTH_POSITION: Position = Position::Truth;
+
+    fn open(
+        term: TermId,
+        position: Position,
+        (goal, aliases): (&Goal<'_>, &Aliases),
+        manager: &TermManager,
+    ) -> Option<Opened> {
+        match position {
+            Position::Number => goal.open_number(term, aliases, manager),
+            Position::Truth => open_truth(&manager.get(term)?.kind),
+        }
+    }
+
+    fn resume(frame: Frame, value: Value) -> Option<Step> {
+        Frame::resume(frame, value)
+    }
+
+    fn root(value: Value) -> Option<BigInt> {
+        value.number()
+    }
+
+    fn truth(truth: bool) -> Value {
+        Value::Truth(truth)
+    }
+
+    fn connective(all: bool, operands: Operands, next: usize) -> Frame {
+        Frame::Connective {
+            all,
+            operands,
+            next,
+        }
+    }
+}
+
+/// The integer evaluator for the shared [`walk`](super::walk): the goal's
+/// `open_number` over the aliases, the frames' own `resume`.
+struct IntEval;
 
 impl Frame {
     /// Hand a finished operand to this frame and get its next step.
@@ -620,22 +571,6 @@ fn open_nary(fold: Fold, args: &Operands) -> Opened {
 
 /// Open an `and` (`all = true`) or `or` (`all = false`).
 ///
-/// An empty operand list folds to `all`, the identity of the connective.
-fn open_connective(all: bool, args: &Operands) -> Opened {
-    match args.first().copied() {
-        None => Opened::Value(Value::Truth(all)),
-        Some(first) => Opened::Operator {
-            frame: Frame::Connective {
-                all,
-                operands: args.clone(),
-                next: 1,
-            },
-            first,
-            position: Position::Truth,
-        },
-    }
-}
-
 /// Compare two folded operands.  Total: every pair of integers is ordered.
 fn apply_compare(cmp: Compare, left: &BigInt, right: &BigInt) -> bool {
     match cmp {

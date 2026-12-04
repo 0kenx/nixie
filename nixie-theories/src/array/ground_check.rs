@@ -10,11 +10,156 @@
 
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
+use smallvec::SmallVec;
 
 use crate::goal::Goal;
 
 mod eval_bv;
 mod eval_int;
+
+/// The iterative evaluation skeleton the bit-vector and the integer evaluator
+/// share (`eval_bv`, `eval_int`). A term is *opened* for a position – a value
+/// position in the sort, or a truth value – and either folds to a `Value` or
+/// pushes an operator [`Frame`](Evaluator::Frame) with its first operand; a
+/// `Close` then resumes the top frame with the value of its last operand,
+/// which asks for a further operand ([`Step::Need`]), continues as a tail
+/// call ([`Step::Tail`]) or is done ([`Step::Done`]). The heap stack replaces
+/// the native one, so a pathologically deep term cannot overflow it. What
+/// differs between the sorts is the `Value`, the `Frame`, the `Position` and
+/// the two functions `open` / `resume`; everything else is here, once.
+pub(super) trait Evaluator: Sized {
+    /// A leaf value in the sort, or a truth value.
+    type Value;
+    /// One pending operator application.
+    type Frame;
+    /// Which kind of value a term is opened for.
+    type Position: Copy;
+    /// What the root's value is returned as.
+    type Root;
+    /// The position a truth value is opened for.
+    const TRUTH_POSITION: Self::Position;
+    /// What `open` needs besides the manager: the bindings or aliases.
+    type Ctx<'a>: Copy;
+
+    /// Open `term` for `position`: a folded value, or an operator with its
+    /// first operand. `None` aborts the whole walk (the caller treats it as
+    /// "this check does not apply").
+    fn open(
+        term: TermId,
+        position: Self::Position,
+        ctx: Self::Ctx<'_>,
+        manager: &TermManager,
+    ) -> Option<Opened<Self>>;
+
+    /// Resume `frame` with the value of its last operand.
+    fn resume(frame: Self::Frame, value: Self::Value) -> Option<Step<Self>>;
+
+    /// The root's value in the sort's own representation.
+    fn root(value: Self::Value) -> Option<Self::Root>;
+
+    /// A truth value as a `Value`.
+    fn truth(truth: bool) -> Self::Value;
+
+    /// The frame of an n-ary connective over `operands`, `next` of them
+    /// already consumed.
+    fn connective(all: bool, operands: Operands, next: usize) -> Self::Frame;
+}
+
+/// The operand list of an n-ary operator, matching `TermKind`'s own inline
+/// capacity so the common case does not spill to the heap.
+pub(super) type Operands = SmallVec<[TermId; 4]>;
+
+/// What a frame's resumption asks for next.
+pub(super) enum Step<E: Evaluator> {
+    /// Evaluate `term` for `position`, then resume `frame` with it.
+    Need {
+        term: TermId,
+        position: E::Position,
+        frame: E::Frame,
+    },
+    /// Continue with `term` in `position` as a tail call.
+    Tail { term: TermId, position: E::Position },
+    /// The frame folded to a value.
+    Done(E::Value),
+}
+
+/// What opening a term produced.
+pub(super) enum Opened<E: Evaluator> {
+    /// A leaf, or a nullary operator.
+    Value(E::Value),
+    /// An operator whose first operand is to be opened next.
+    Operator {
+        frame: E::Frame,
+        first: TermId,
+        position: E::Position,
+    },
+}
+
+/// Where the walk is.
+enum Cursor<E: Evaluator> {
+    Open(TermId, E::Position),
+    Close(E::Value),
+}
+
+/// Run the walk: open the root for `root`, then follow the cursor until the
+/// stack empties and the root's value is returned in the sort's
+/// representation.
+pub(super) fn walk<E: Evaluator>(
+    term: TermId,
+    root: E::Position,
+    ctx: E::Ctx<'_>,
+    manager: &TermManager,
+) -> Option<E::Root> {
+    let mut frames: Vec<E::Frame> = Vec::new();
+    let mut cursor: Cursor<E> = Cursor::Open(term, root);
+
+    loop {
+        match cursor {
+            Cursor::Open(current, position) => match E::open(current, position, ctx, manager)? {
+                Opened::Value(value) => cursor = Cursor::Close(value),
+                Opened::Operator {
+                    frame,
+                    first,
+                    position,
+                } => {
+                    frames.push(frame);
+                    cursor = Cursor::Open(first, position);
+                }
+            },
+            Cursor::Close(value) => {
+                // An empty stack means the root itself just folded.
+                let Some(frame) = frames.pop() else {
+                    return E::root(value);
+                };
+                match E::resume(frame, value)? {
+                    Step::Need {
+                        term,
+                        position,
+                        frame,
+                    } => {
+                        frames.push(frame);
+                        cursor = Cursor::Open(term, position);
+                    }
+                    Step::Tail { term, position } => cursor = Cursor::Open(term, position),
+                    Step::Done(value) => cursor = Cursor::Close(value),
+                }
+            }
+        }
+    }
+}
+
+/// Open an n-ary `and` (`all`) or `or` (`!all`): the identity when there is
+/// no operand, the connective's frame otherwise.
+pub(super) fn open_connective<E: Evaluator>(all: bool, args: &Operands) -> Opened<E> {
+    match args.first().copied() {
+        None => Opened::Value(E::truth(all)),
+        Some(first) => Opened::Operator {
+            frame: E::connective(all, args.clone(), 1),
+            first,
+            position: E::TRUTH_POSITION,
+        },
+    }
+}
 
 #[cfg(test)]
 mod tests;

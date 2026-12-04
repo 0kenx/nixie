@@ -86,24 +86,27 @@
 //!
 //! Following `model_eval.rs` and `check_fp.rs`.  The walk is *heterogeneous*:
 //! most positions want a bit-vector value, but an `ite` condition wants a truth
-//! value, so a [`Cursor`] carries the [`Position`] a term is being opened in and
-//! [`open`] can only produce something of that shape.
+//! value, so the cursor carries the [`Position`] a term is being opened in and
+//! [`open`] can only produce something of that shape.  The driver – the
+//! cursor, the `Opened` / `Step` vocabulary and the loop – is the parent's
+//! [`walk`](super::walk) over this file's [`Evaluator`] impl; what is here is
+//! the sort's own part:
 //!
-//! * [`open`] reads one term and either produces its value outright or describes
-//!   the operator's operands to the driver as a [`Frame`].
+//! * [`open`] reads one term and either produces its value outright or
+//!   describes the operator's operands to the driver as a [`Frame`].
 //! * A [`Frame`] holds one pending operator plus its resume state, and
-//!   [`Frame::resume`] turns a finished operand into the next [`Step`].
-//! * [`Step::Tail`] is how `ite` short-circuits: the frame is dropped and the
+//!   [`Frame::resume`] turns a finished operand into the next step.
+//! * A `Tail` step is how `ite` short-circuits: the frame is dropped and the
 //!   *taken* branch is opened in its place, so the untaken branch is never
 //!   visited and a chain of `ite`s costs no frames at all.
-//!
-//! There is deliberately **no memo table**.  A term's cost is therefore its
-//! *tree* size rather than its DAG size, exactly as before the conversion.
 
+use super::{Evaluator, Operands, open_connective, walk};
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager, bv_fold};
+
+type Step = super::Step<BvEval>;
+type Opened = super::Opened<BvEval>;
 use num_bigint::BigInt;
-use smallvec::SmallVec;
 
 use crate::goal::Goal;
 
@@ -119,10 +122,6 @@ type BvValue = (BigInt, u32);
 
 /// The bound bit-vector variables, as `collect_bv_var_equalities` builds them.
 type Bindings = FxHashMap<TermId, (BigInt, u32)>;
-
-/// The operand list of an n-ary connective, matching `TermKind`'s own inline
-/// capacity so the common case does not spill to the heap.
-type Operands = SmallVec<[TermId; 4]>;
 
 /// Which kind of value a position must produce.
 #[derive(Clone, Copy)]
@@ -261,50 +260,9 @@ enum Frame {
 }
 
 /// What a frame does with a finished operand.
-enum Step {
-    /// Open `term`, with the frame pushed back on to receive it.
-    Need {
-        /// The operand to open.
-        term: TermId,
-        /// The shape it must produce.
-        position: Position,
-        /// The frame, to be pushed back.
-        frame: Frame,
-    },
-    /// Open `term` in the frame's *place*: the frame is finished and is not
-    /// pushed back.  This is `ite`'s short-circuit.
-    Tail {
-        /// The term to open.
-        term: TermId,
-        /// The shape it must produce.
-        position: Position,
-    },
-    /// The frame is finished and produced a value.
-    Done(Value),
-}
-
 /// What one term turns into when it is opened.
-enum Opened {
-    /// The term folds on its own, with no operands to visit.
-    Value(Value),
-    /// The term is an operator: push `frame` and open `first` next.
-    Operator {
-        /// The pending operator.
-        frame: Frame,
-        /// Its first operand.
-        first: TermId,
-        /// The shape that operand must produce.
-        position: Position,
-    },
-}
-
 /// The driver's position: a term waiting to be opened in a given shape, or a
 /// folded value on its way back to the frame that asked for it.
-enum Cursor {
-    Open(TermId, Position),
-    Close(Value),
-}
-
 impl Goal<'_> {
     /// Evaluate a BV expression to a concrete (value, width) pair given variable bindings.
     /// Returns None if the expression cannot be fully evaluated.
@@ -322,45 +280,7 @@ impl Goal<'_> {
         var_equalities: &Bindings,
         manager: &TermManager,
     ) -> Option<BvValue> {
-        let mut frames: Vec<Frame> = Vec::new();
-        let mut cursor = Cursor::Open(term, Position::Bits);
-
-        loop {
-            match cursor {
-                Cursor::Open(current, position) => {
-                    match open(current, position, var_equalities, manager)? {
-                        Opened::Value(value) => cursor = Cursor::Close(value),
-                        Opened::Operator {
-                            frame,
-                            first,
-                            position,
-                        } => {
-                            frames.push(frame);
-                            cursor = Cursor::Open(first, position);
-                        }
-                    }
-                }
-                Cursor::Close(value) => {
-                    // An empty stack means the root itself just folded.  The
-                    // root was opened in `Bits` position, so this is a value.
-                    let Some(frame) = frames.pop() else {
-                        return value.bits();
-                    };
-                    match frame.resume(value)? {
-                        Step::Need {
-                            term,
-                            position,
-                            frame,
-                        } => {
-                            frames.push(frame);
-                            cursor = Cursor::Open(term, position);
-                        }
-                        Step::Tail { term, position } => cursor = Cursor::Open(term, position),
-                        Step::Done(value) => cursor = Cursor::Close(value),
-                    }
-                }
-            }
-        }
+        walk::<BvEval>(term, Position::Bits, var_equalities, manager)
     }
 }
 
@@ -451,6 +371,48 @@ impl Frame {
 /// This is the former recursive `evaluate_bv_expr`'s dispatch, minus the
 /// recursion: an arm that used to call itself now names its operands for the
 /// driver instead of folding them.
+/// The bit-vector evaluator for the shared [`walk`](super::walk): the free
+/// `open` over the bindings, the frames' own `resume`.
+struct BvEval;
+
+impl Evaluator for BvEval {
+    type Value = Value;
+    type Frame = Frame;
+    type Position = Position;
+    type Root = BvValue;
+    type Ctx<'a> = &'a Bindings;
+    const TRUTH_POSITION: Position = Position::Truth;
+
+    fn open(
+        term: TermId,
+        position: Position,
+        var_equalities: &Bindings,
+        manager: &TermManager,
+    ) -> Option<Opened> {
+        open(term, position, var_equalities, manager)
+    }
+
+    fn resume(frame: Frame, value: Value) -> Option<Step> {
+        Frame::resume(frame, value)
+    }
+
+    fn root(value: Value) -> Option<BvValue> {
+        value.bits()
+    }
+
+    fn truth(truth: bool) -> Value {
+        Value::Truth(truth)
+    }
+
+    fn connective(all: bool, operands: Operands, next: usize) -> Frame {
+        Frame::Connective {
+            all,
+            operands,
+            next,
+        }
+    }
+}
+
 fn open(
     term: TermId,
     position: Position,
@@ -563,24 +525,6 @@ fn open_truth(kind: &TermKind) -> Option<Opened> {
         TermKind::BvSlt(a, b) => compare(Compare::Slt, *a, *b),
         TermKind::BvSle(a, b) => compare(Compare::Sle, *a, *b),
         _ => None,
-    }
-}
-
-/// Open an `and` (`all = true`) or `or` (`all = false`).
-///
-/// An empty operand list folds to `all`, the identity of the connective.
-fn open_connective(all: bool, args: &Operands) -> Opened {
-    match args.first().copied() {
-        None => Opened::Value(Value::Truth(all)),
-        Some(first) => Opened::Operator {
-            frame: Frame::Connective {
-                all,
-                operands: args.clone(),
-                next: 1,
-            },
-            first,
-            position: Position::Truth,
-        },
     }
 }
 
