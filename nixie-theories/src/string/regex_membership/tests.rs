@@ -256,7 +256,7 @@ fn random_regex(rng: &mut Rng, depth: u32) -> Arc<Regex> {
     }
     let part = |rng: &mut Rng| random_regex(rng, depth + 1);
     match rng.below(9) {
-        0 | 1 | 2 => leaf(rng),
+        0..=2 => leaf(rng),
         3 => Regex::concat((0..1 + rng.below(3)).map(|_| part(rng)).collect()),
         4 => Regex::union((0..2 + rng.below(2)).map(|_| part(rng)).collect()),
         5 => Regex::star(part(rng)),

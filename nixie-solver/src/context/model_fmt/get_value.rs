@@ -377,9 +377,7 @@ impl Context {
                 return None;
             }
             let assigned = self.published_model()?.get(term);
-            let Some(position) = self.declaration_position(term) else {
-                return None;
-            };
+            let position = self.declaration_position(term)?;
             let value = match assigned {
                 Some(value) if is_scalar_literal(value, &self.terms) => {
                     self.real_spelling(term, value).unwrap_or_else(|| {
