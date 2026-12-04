@@ -961,3 +961,166 @@ fn equality_card_rule_composes_with_inclusion_exclusion() {
     );
     assert_eq!(got, SolverResult::Unsat);
 }
+
+// ========  ========
+// A ground element list made of integer literals is counted without the
+// de-duplication guards: hash-consing gives equal values one `TermId`, so the
+// distinct ids are the equivalence classes.  The guards were quadratic in
+// the list, which is what the element cap priced – and a list past the cap
+// was declined to `unknown`, however ordinary its literals.
+// ========  ========
+
+/// `0 … n−1 ∈ s ∧ |s| < n` for `n` past the element cap (24) is refuted:
+/// one conjunction or one assertion per member.  Before, 25 and 32 answered
+/// `unknown` (the cap fired); 24 was the last size decided.
+#[test]
+fn literal_members_past_the_count_cap_are_refuted() {
+    for n in [25usize, 32, 64] {
+        let members: Vec<String> = (0..n).map(|i| format!("(set.member {i} s)")).collect();
+        for (shape, script) in [
+            (
+                "one conjunction",
+                format!(
+                    "(declare-const s (Set Int))\n(assert (and {} (< (set.card s) {n})))\n(check-sat)\n",
+                    members.join(" ")
+                ),
+            ),
+            (
+                "one assertion per member",
+                format!(
+                    "(declare-const s (Set Int))\n{}(assert (< (set.card s) {n}))\n(check-sat)\n",
+                    members
+                        .iter()
+                        .map(|m| format!("(assert {m})\n"))
+                        .collect::<String>()
+                ),
+            ),
+        ] {
+            let got = solve_smt(&script);
+            assert_eq!(got, SolverResult::Unsat, "{shape}, n = {n}");
+        }
+    }
+}
+
+/// The sibling with exactly `n` members is `sat`, and its model replays:
+/// the cardinality query folds to `n` and a non-member to `false`.
+#[test]
+fn literal_members_with_the_exact_count_are_sat_with_a_model() {
+    let n = 25;
+    let members: Vec<String> = (0..n).map(|i| format!("(set.member {i} s)")).collect();
+    let out = eval_smt(&format!(
+        "(declare-const s (Set Int))\n\
+         (assert (and {} (= (set.card s) {n})))\n\
+         (check-sat)\n\
+         (get-value ((set.card s) (set.member 3 s) (set.member 100 s)))\n",
+        members.join(" ")
+    ));
+    assert_eq!(
+        out,
+        vec![n.to_string(), "true".to_string(), "false".to_string()]
+    );
+}
+
+/// A repeated literal counts once: the support list of `{1} ∪ {1}` holds
+/// `1` twice and is confined, and `|s|` is 1, not 2.  Two different
+/// literals are two elements even when the slack is free: `-5` and `5`
+/// cannot fit a set of size 1.
+#[test]
+fn repeated_literals_count_once() {
+    for (script, expected) in [
+        (
+            "(declare-const s (Set Int))\n\
+             (assert (= s (set.union (set.singleton 1) (set.singleton 1))))\n\
+             (assert (= (set.card s) 2))\n(check-sat)\n",
+            SolverResult::Unsat,
+        ),
+        (
+            "(declare-const s (Set Int))\n\
+             (assert (= s (set.union (set.singleton 1) (set.singleton 1))))\n\
+             (assert (= (set.card s) 1))\n(check-sat)\n",
+            SolverResult::Sat,
+        ),
+        (
+            "(declare-const s (Set Int))\n\
+             (assert (set.member (- 0 5) s))\n(assert (set.member 5 s))\n\
+             (assert (= (set.card s) 1))\n(check-sat)\n",
+            SolverResult::Unsat,
+        ),
+        (
+            "(declare-const s (Set Int))\n\
+             (assert (set.member (- 0 5) s))\n(assert (set.member 5 s))\n\
+             (assert (= (set.card s) 2))\n(check-sat)\n",
+            SolverResult::Sat,
+        ),
+    ] {
+        assert_eq!(solve_smt(script), expected, "{script}");
+    }
+}
+
+/// A symbolic element keeps the generic guards: `{x} ∪ {5}` is confined to
+/// the list `[x, 5]`, which is not literal-only, and `x = 5` makes the
+/// guard on `5` fire – one element, however the cardinality is fixed; with
+/// `x = 6` they are two.  (`(+ 2 3)` is not folded by the parser, so it
+/// takes the same guarded path through its arithmetic equality with `5`.)
+#[test]
+fn a_symbolic_alias_still_counts_once_through_its_guard() {
+    for (pin, card, expected) in [
+        ("(assert (= x 5))\n", 1, SolverResult::Sat),
+        ("(assert (= x 5))\n", 2, SolverResult::Unsat),
+        ("(assert (= x 6))\n", 2, SolverResult::Sat),
+        ("(assert (= x 6))\n", 1, SolverResult::Unsat),
+    ] {
+        let got = solve_smt(&format!(
+            "(declare-const s (Set Int))\n(declare-const x Int)\n\
+             (assert (= s (set.union (set.singleton x) (set.singleton 5))))\n\
+             {pin}(assert (= (set.card s) {card}))\n(check-sat)\n"
+        ));
+        assert_eq!(got, expected, "{pin:?} card = {card}");
+    }
+    for (card, expected) in [(1, SolverResult::Sat), (2, SolverResult::Sat)] {
+        let got = solve_smt(&format!(
+            "(declare-const s (Set Int))\n\
+             (assert (set.member (+ 2 3) s))\n(assert (set.member 5 s))\n\
+             (assert (= (set.card s) {card}))\n(check-sat)\n"
+        ));
+        assert_eq!(got, expected, "the unfolded sum, card = {card}");
+    }
+}
+
+/// The ground list grows across assertions and scopes without carrying a
+/// stale count: thirty members inside a popped scope, then one member
+/// outside it, and the cardinality constraint reads the live list alone.
+#[test]
+fn the_literal_list_follows_the_scopes() {
+    let members: String = (0..30)
+        .map(|i| format!("(assert (set.member {i} s))\n"))
+        .collect();
+    let script = format!(
+        "(declare-const s (Set Int))\n\
+         (push 1)\n{members}         (assert (= (set.card s) 30))\n(check-sat)\n\
+         (pop 1)\n\
+         (assert (set.member 7 s))\n\
+         (assert (= (set.card s) 1))\n(check-sat)\n\
+         (get-value ((set.card s) (set.member 0 s)))\n         (assert (= (set.card s) 2))\n(check-sat)\n"
+    );
+    let mut context = nixie_solver::Context::new();
+    let out = context.execute_script(&script).expect("script executes");
+    // The verdicts in order, then the value of the one query, with its
+    // pretty-printing collapsed.
+    let collapsed = |l: &str| l.split_whitespace().collect::<Vec<_>>().join(" ");
+    let verdicts: Vec<String> = out
+        .iter()
+        .map(|l| collapsed(l))
+        .filter(|l| matches!(l.as_str(), "sat" | "unsat" | "unknown") || l.starts_with("(("))
+        .collect();
+    assert_eq!(
+        verdicts,
+        vec![
+            "sat".to_string(),
+            "sat".to_string(),
+            "(((set.card s) 1) ((set.member 0 s) false))".to_string(),
+            "unsat".to_string()
+        ],
+        "{out:?}"
+    );
+}

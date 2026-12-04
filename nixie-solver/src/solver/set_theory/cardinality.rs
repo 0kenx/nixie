@@ -400,8 +400,12 @@ pub(super) fn reduce(
         // ======== the ground elements the sums run over ========
         let empty_list: Vec<TermId> = Vec::new();
         let ground_elements: &[TermId] = elements.get(&elem_sort).unwrap_or(&empty_list);
+        // A list of integer literals needs no de-duplication guards at all
+        // (see `counting_equation`), so the cap below does not apply to it:
+        // the cap prices the guards, and the literal-only sum is linear.
+        let literal_only = ground_elements.iter().all(|&e| is_int_literal(e, manager));
         let cap = max_count_elements(knobs);
-        if ground_elements.len() > cap {
+        if ground_elements.len() > cap && !literal_only {
             // The de-duplication guards are quadratic; decline honestly
             // rather than emit a quadratic blowup or (worse) an
             // under-constrained sum.
@@ -696,6 +700,15 @@ pub(super) fn reduce(
 /// equivalence class, so two terms denoting one value count once. The guard
 /// is an equality *atom*, which the SAT/EUF layer decides, so classes merge
 /// dynamically rather than syntactically.
+///
+/// A list of **integer literals** is de-duplicated syntactically instead:
+/// hash-consing gives equal values one `TermId`, so the distinct ids are the
+/// equivalence classes, and each contributes `ite(e ∈ s, 1, 0)` with no
+/// guard. The generic guards are quadratic in the list (one conjunction per
+/// earlier element); the literal-only sum is linear, which is also why the
+/// element cap does not apply to it. The sum is the same function of the
+/// membership atoms either way: a literal is never equal to another literal
+/// of the list, so its generic guard is always true.
 fn counting_equation(
     cone: &Cone,
     set: TermId,
@@ -712,17 +725,27 @@ fn counting_equation(
     let zero = manager.mk_int(0);
     let one = manager.mk_int(1);
     let mut terms: Vec<TermId> = Vec::with_capacity(list.len());
-    for (i, &e) in list.iter().enumerate() {
-        let present = manager.mk_set_member(e, set);
-        let mut counts = vec![present];
-        for &earlier in &list[..i] {
-            let earlier_in = manager.mk_set_member(earlier, set);
-            let same = manager.mk_eq(e, earlier);
-            let dup = manager.mk_and([earlier_in, same]);
-            counts.push(manager.mk_not(dup));
+    if list.iter().all(|&e| is_int_literal(e, manager)) {
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
+        for &e in list {
+            if seen.insert(e) {
+                let present = manager.mk_set_member(e, set);
+                terms.push(manager.mk_ite(present, one, zero));
+            }
         }
-        let fresh = manager.mk_and(counts);
-        terms.push(manager.mk_ite(fresh, one, zero));
+    } else {
+        for (i, &e) in list.iter().enumerate() {
+            let present = manager.mk_set_member(e, set);
+            let mut counts = vec![present];
+            for &earlier in &list[..i] {
+                let earlier_in = manager.mk_set_member(earlier, set);
+                let same = manager.mk_eq(e, earlier);
+                let dup = manager.mk_and([earlier_in, same]);
+                counts.push(manager.mk_not(dup));
+            }
+            let fresh = manager.mk_and(counts);
+            terms.push(manager.mk_ite(fresh, one, zero));
+        }
     }
     let total = if terms.is_empty() {
         zero
@@ -738,6 +761,14 @@ fn counting_equation(
             axioms.push(manager.mk_eq(card, total));
         }
     }
+}
+
+/// Whether `e` is an integer literal – a term whose identity already fixes
+/// its value (hash-consing), so no guard is needed to tell it from another.
+fn is_int_literal(e: TermId, manager: &TermManager) -> bool {
+    manager
+        .get(e)
+        .is_some_and(|node| matches!(node.kind, nixie_core::ast::TermKind::IntConst(_)))
 }
 
 /// The slack variable for one (set, element-list) pair.
