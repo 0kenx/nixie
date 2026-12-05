@@ -11,6 +11,9 @@ use smallvec::SmallVec;
 
 mod bool_node;
 mod budget;
+mod state;
+
+use state::{Budget, Caches, ExternalBuild, GateHashes, ModelSnapshot};
 /// Division / remainder encodings (`bvudiv`, `bvurem`, `bvsdiv`, `bvsrem`).
 mod division;
 mod order;
@@ -173,10 +176,9 @@ impl BvAbstraction {
 pub struct BvSolver {
     /// Embedded SAT solver
     sat: SatSolver,
-    budget_max_conflicts: Option<u64>,
-    budget_deadline: Option<nixie_time::Instant>,
-    /// Total across embedded resets and repair rounds; re-armed explicitly.
-    conflicts_spent: u64,
+    /// The conflict and wall-clock budget and the conflicts spent against it
+    /// ([`Budget`] – one owner, ADR 0029).
+    budget: Budget,
     /// Term to BV variable mapping – a dense slab indexed by the term id
     /// (`term_to_bv[term.raw()]`), not a hash map: the blast encoder
     /// probes this memo for every node of every assertion DAG, and the
@@ -224,18 +226,15 @@ pub struct BvSolver {
     /// Scoped assumptions over permanent circuits, with explanation terms.
     active: Vec<scope::Asserted>,
     blame_from: usize,
-    model_is_current: bool,
-    eq_cache: FxHashMap<(TermId, TermId), Var>,
     opaque_leaves: Vec<TermId>,
     opaque_leaf_set: FxHashSet<TermId>,
-    slt_cache: FxHashMap<ComparisonKey, Var>,
-    clause_selectors: FxHashMap<SmallVec<[Lit; 4]>, Var>,
+    /// The interning caches: one SAT variable per equality, per signed and
+    /// unsigned comparison, per clause selector ([`Caches`] – one owner,
+    /// ADR 0029).
+    caches: Caches,
     asserted_eq_journal: Vec<(TermId, TermId)>,
     /// Configuration
     config: BvConfig,
-    /// Track unsigned less-than comparisons for conflict detection
-    /// Maps (a, b) -> SAT variable representing a < b
-    ult_cache: FxHashMap<ComparisonKey, Var>,
     /// Shared equalities derived by BV theory for Nelson-Oppen combination.
     /// BV is a finite domain theory, so equalities are extracted from the
     /// current model/assignment using model-based combination.
@@ -245,11 +244,13 @@ pub struct BvSolver {
     /// Constraint-level TermIds recorded by the theory manager for conflict reporting.
     /// On UNSAT, all recorded terms form a sound (superset) conflict explanation.
     assertion_guard_terms: Vec<TermId>,
-    /// Snapshot of the embedded SAT model captured at the most recent SAT
-    /// `check()`, taken *before* `backtrack_to_root()` discards the live trail.
-    /// Without this snapshot, `get_value` would read an all-`Undef` (→ 0) trail
-    /// after backtracking, producing degenerate counterexample models.
-    last_sat_model: Vec<LBool>,
+    /// The model the solver reads back: the embedded SAT snapshot of the most
+    /// recent `check()` (taken before `backtrack_to_root()` discards the live
+    /// trail – without it `get_value` would read an all-`Undef` trail and
+    /// produce degenerate counterexample models), whether it is current, and
+    /// the caller's model adopted in a unified generation ([`ModelSnapshot`] –
+    /// one owner, ADR 0029).
+    model: ModelSnapshot,
     /// Cache mapping a Bool-sorted term to the single SAT variable encoding its
     /// truth value, used when bit-blasting `ite` conditions and the boolean
     /// connectives that build them (so `not(c)` stays the negation of `c`).
@@ -285,18 +286,10 @@ pub struct BvSolver {
     outer_bool_journal: Vec<(TermId, Option<bool>)>,
     /// Which instance circuit building currently targets (see [`BuildTarget`]).
     build_target: BuildTarget,
-    /// The embedded SAT instance while an external build window is open
-    /// (`build_with` parks it here so `self.sat` can hold the caller's core).
-    parked_sat: Option<SatSolver>,
-    /// The embedded instance's reserved constant-bit pair, saved while an
-    /// external window is open so `build_with` can restore it exactly.
-    parked_const: Option<(Var, Var)>,
-    /// The external instance's reserved constant-bit pair.  Created on the
-    /// first `build_with` window of a unified generation and reused by every
-    /// later window of that generation (the caller's instance persists across
-    /// windows); cleared when the generation ends so a *different* caller
-    /// instance can never inherit another instance's constant vars.
-    external_const: Option<(Var, Var)>,
+    /// What an external `build_with` window parks and what it reuses across
+    /// the windows of a unified generation ([`ExternalBuild`] – one owner,
+    /// ADR 0029).
+    external: ExternalBuild,
     /// Whether this solver currently runs the *unified* generation of the
     /// BV-circuit unification campaign: all bit-vector state (bits, gate
     /// clauses, bool nodes) lives in the caller's main SAT core, and the
@@ -318,11 +311,6 @@ pub struct BvSolver {
     /// model – the caller must build the links and re-search (or answer
     /// `Unknown` once its round budget is spent).
     pending_unlinked: Vec<TermId>,
-    /// Model snapshot adopted from the caller's main core (unified mode).
-    /// Preferred by `read_model_bit` over the embedded instance's snapshot:
-    /// in a unified generation every bit var belongs to the caller's var
-    /// space, and only the caller's model assigns them.
-    adopted_model: Vec<LBool>,
     /// Boolean-expression IR (the deferred circuit layer).  `Some` iff
     /// IR mode is on (`NIXIE_BV_IR=1`, read at construction).
     ir: Option<crate::bv::bool_ir::BoolIr>,
@@ -330,19 +318,9 @@ pub struct BvSolver {
     /// carry-save tree (`NIXIE_BV_MUL_ARRAY=1`, read at construction; the
     /// `*_for_test` setter exists because the flag memo is process-wide).
     mul_array: bool,
-    /// Structural hash-consing of the gate constructors on canonical
-    /// input-var pairs (default on; `NIXIE_BV_GATE_SH=0` opts out).
-    /// Identical gates share one output variable and one clause set,
-    /// exactly z3's expression-level sharing (`BuchwaldFried`'s two equal
-    /// products over the same operand bits share every partial product
-    /// and adder).  Journaled by construction: entries are only inserted
-    /// at base scope ([`Self::at_base_scope`]) and gate clauses are root
-    /// clauses over never-reindexed variables, so no pop can invalidate
-    /// a hit.
-    gate_sh_probe: bool,
-    and_sh: FxHashMap<(u64, u64), Sig>,
-    xor_sh: FxHashMap<(u64, u64), Sig>,
-    or_sh: FxHashMap<(u64, u64), Sig>,
+    /// The structural hash on operand pairs behind gate sharing, and the
+    /// switch that arms it ([`GateHashes`] – one owner, ADR 0029).
+    gates: GateHashes,
     /// Result-bit definitions in IR mode: bit var → IR literal.  These
     /// are the *deferred* wires – consumers reading the bit through
     /// [`Self::sig`] inline the definition's node, so intermediate bits
@@ -399,9 +377,7 @@ impl BvSolver {
         let (const_true, const_false) = Self::reserve_const_bits(&mut sat);
         Self {
             sat,
-            budget_max_conflicts: None,
-            budget_deadline: None,
-            conflicts_spent: 0,
+            budget: Budget::default(),
             term_to_bv: Vec::new(),
             blasted_count: 0,
             assertions: Vec::new(),
@@ -413,30 +389,23 @@ impl BvSolver {
             context_stack: Vec::new(),
             active: Vec::new(),
             blame_from: 0,
-            model_is_current: false,
-            eq_cache: FxHashMap::default(),
+            model: ModelSnapshot::default(),
             opaque_leaves: Vec::new(),
             opaque_leaf_set: FxHashSet::default(),
-            slt_cache: FxHashMap::default(),
-            clause_selectors: FxHashMap::default(),
+            caches: Caches::default(),
             asserted_eq_journal: Vec::new(),
             config,
-            ult_cache: FxHashMap::default(),
             shared_equalities: Vec::new(),
             equality_notifications: Vec::new(),
             assertion_guard_terms: Vec::new(),
-            last_sat_model: Vec::new(),
             bool_node: FxHashMap::default(),
             outer_bool: FxHashMap::default(),
             outer_bool_journal: Vec::new(),
             build_target: BuildTarget::Embedded,
-            parked_sat: None,
-            parked_const: None,
-            external_const: None,
+            external: ExternalBuild::default(),
             unified: false,
             unified_atoms: FxHashSet::default(),
             pending_unlinked: Vec::new(),
-            adopted_model: Vec::new(),
             const_pinned: FxHashMap::default(),
             ir: if knobs.bv_ir {
                 Some(crate::bv::bool_ir::BoolIr::new())
@@ -446,10 +415,10 @@ impl BvSolver {
             ir_defs: FxHashMap::default(),
             ir_defs_journal: Vec::new(),
             mul_array: knobs.bv_mul_array,
-            gate_sh_probe: knobs.bv_gate_sh,
-            and_sh: FxHashMap::default(),
-            xor_sh: FxHashMap::default(),
-            or_sh: FxHashMap::default(),
+            gates: GateHashes {
+                probe: knobs.bv_gate_sh,
+                ..GateHashes::default()
+            },
             const_flow_enabled: knobs.bv_const_flow,
             const_true,
             const_false,
@@ -501,14 +470,14 @@ impl BvSolver {
         );
         // Park the embedded instance: `self.sat` becomes the caller's core.
         let embedded = core::mem::take(&mut self.sat);
-        self.parked_sat = Some(embedded);
-        self.parked_const = Some((self.const_true, self.const_false));
+        self.external.parked_sat = Some(embedded);
+        self.external.parked_const = Some((self.const_true, self.const_false));
         core::mem::swap(&mut self.sat, sat);
-        let (t, f_) = match self.external_const {
+        let (t, f_) = match self.external.external_const {
             Some(pair) => pair,
             None => {
                 let pair = Self::reserve_const_bits(&mut self.sat);
-                self.external_const = Some(pair);
+                self.external.external_const = Some(pair);
                 pair
             }
         };
@@ -522,10 +491,10 @@ impl BvSolver {
         // Close the window: hand the caller's core back and restore the
         // embedded instance (and its constant pair) exactly.
         core::mem::swap(&mut self.sat, sat);
-        if let Some(embedded) = self.parked_sat.take() {
+        if let Some(embedded) = self.external.parked_sat.take() {
             self.sat = embedded;
         }
-        if let Some((ct, cf)) = self.parked_const.take() {
+        if let Some((ct, cf)) = self.external.parked_const.take() {
             self.const_true = ct;
             self.const_false = cf;
         }
@@ -548,20 +517,20 @@ impl BvSolver {
     pub fn enter_unified(&mut self) {
         self.unified = true;
         self.slb_clear();
-        self.ult_cache.clear();
-        self.eq_cache.clear();
+        self.caches.ult.clear();
+        self.caches.eq.clear();
         self.opaque_leaves.clear();
         self.opaque_leaf_set.clear();
-        self.slt_cache.clear();
-        self.clause_selectors.clear();
+        self.caches.slt.clear();
+        self.caches.clause_selectors.clear();
         self.active.clear();
         self.blame_from = 0;
-        self.model_is_current = false;
+        self.model.is_current = false;
         self.bool_node.clear();
         self.unified_atoms.clear();
         self.pending_unlinked.clear();
-        self.adopted_model.clear();
-        self.external_const = None;
+        self.model.adopted.clear();
+        self.external.external_const = None;
         self.clear_gate_sh();
     }
 
@@ -570,9 +539,9 @@ impl BvSolver {
     /// or one unified generation's caller core); surviving an era switch
     /// would alias two unrelated spaces.
     fn clear_gate_sh(&mut self) {
-        self.and_sh.clear();
-        self.xor_sh.clear();
-        self.or_sh.clear();
+        self.gates.and_.clear();
+        self.gates.xor_.clear();
+        self.gates.or_.clear();
     }
 
     /// End a unified generation and **wipe every var-space-carrying table**.
@@ -588,21 +557,21 @@ impl BvSolver {
     pub fn exit_unified(&mut self) {
         self.unified = false;
         self.slb_clear();
-        self.ult_cache.clear();
-        self.eq_cache.clear();
+        self.caches.ult.clear();
+        self.caches.eq.clear();
         self.opaque_leaves.clear();
         self.opaque_leaf_set.clear();
-        self.slt_cache.clear();
-        self.clause_selectors.clear();
+        self.caches.slt.clear();
+        self.caches.clause_selectors.clear();
         self.active.clear();
         self.blame_from = 0;
-        self.model_is_current = false;
+        self.model.is_current = false;
         self.clear_gate_sh();
         self.bool_node.clear();
         self.unified_atoms.clear();
         self.pending_unlinked.clear();
-        self.adopted_model.clear();
-        self.external_const = None;
+        self.model.adopted.clear();
+        self.external.external_const = None;
     }
 
     /// Rebase for a *continuing* unified generation.
@@ -620,7 +589,7 @@ impl BvSolver {
         self.assertions.clear();
         self.active.clear();
         self.blame_from = 0;
-        self.model_is_current = false;
+        self.model.is_current = false;
         self.asserted_eq_pairs.clear();
         self.asserted_eq_journal.clear();
         self.order_distinct_argsets.clear();
@@ -628,10 +597,10 @@ impl BvSolver {
         self.shared_equalities.clear();
         self.equality_notifications.clear();
         self.assertion_guard_terms.clear();
-        self.last_sat_model.clear();
+        self.model.last_sat.clear();
         self.outer_bool.clear();
         self.outer_bool_journal.clear();
-        self.adopted_model.clear();
+        self.model.adopted.clear();
         // The embedded SAT instance itself is untouched: in a unified
         // generation nothing was ever asserted into it, so it carries no
         // probe residue (the `Theory::reset` doc's leak classes all arise
@@ -778,8 +747,8 @@ impl BvSolver {
     /// owning solver calls this once, after its search answered `Sat` and
     /// before any model is read out.
     pub fn adopt_model_snapshot(&mut self, model: &[LBool]) {
-        self.adopted_model.clear();
-        self.adopted_model.extend_from_slice(model);
+        self.model.adopted.clear();
+        self.model.adopted.extend_from_slice(model);
     }
 
     /// The linked atoms of the current unified generation (for the owning
@@ -1357,7 +1326,7 @@ impl BvSolver {
     /// bit-blasted or the widths differ.
     fn encode_eq_node(&mut self, lhs: TermId, rhs: TermId) -> Option<Var> {
         let key = (lhs.min(rhs), lhs.max(rhs));
-        if let Some(&var) = self.eq_cache.get(&key) {
+        if let Some(&var) = self.caches.eq.get(&key) {
             return Some(var);
         }
         let (va, vb) = match (self.slb(lhs).cloned(), self.slb(rhs).cloned()) {
@@ -1365,7 +1334,7 @@ impl BvSolver {
             _ => return None,
         };
         let out = self.sat.new_var();
-        self.eq_cache.insert(key, out);
+        self.caches.eq.insert(key, out);
         // Difference literals (one per non-constant bit pair): the equality is
         // true exactly when none of them holds, hence the big clause
         // `out or d_1 or ... or d_n` for the reverse direction.
@@ -2452,7 +2421,7 @@ impl BvSolver {
         if self.ir_defs.is_empty() {
             return;
         }
-        self.model_is_current = false;
+        self.model.is_current = false;
         // Seed the constant re-fold from the SAT core's permanent units:
         // at decision level 0 the trail holds exactly the level-0 facts
         // (asserted constants, top-level units), and a leaf var assigned
@@ -2862,7 +2831,7 @@ impl BvSolver {
         if x == y {
             return gate.on_same(a);
         }
-        if self.gate_sh_probe {
+        if self.gates.probe {
             let key = if x.index() < y.index() {
                 (x.index() as u64, y.index() as u64)
             } else {
@@ -3481,11 +3450,12 @@ impl BvSolver {
         let idx = var.index();
         if self.unified {
             return self
-                .adopted_model
+                .model
+                .adopted
                 .get(idx)
                 .is_some_and(|l| l.is_defined() && l.is_true());
         }
-        if let Some(v) = self.last_sat_model.get(idx)
+        if let Some(v) = self.model.last_sat.get(idx)
             && v.is_defined()
         {
             return v.is_true();
@@ -3512,13 +3482,15 @@ impl BvSolver {
         // trail and its `last_sat_model` know nothing about them).
         if self.unified {
             return bv.bits.iter().all(|&v| {
-                self.adopted_model
+                self.model
+                    .adopted
                     .get(v.index())
                     .is_some_and(|l| l.is_defined())
             });
         }
         bv.bits.iter().all(|&v| {
-            self.last_sat_model
+            self.model
+                .last_sat
                 .get(v.index())
                 .is_some_and(|l| l.is_defined())
                 || self
@@ -3628,8 +3600,8 @@ impl Theory for BvSolver {
         self.asserted_eq_journal.clear();
         self.order_distinct_argsets.clear();
         self.build_target = BuildTarget::Embedded;
-        self.parked_sat = None;
-        self.parked_const = None;
+        self.external.parked_sat = None;
+        self.external.parked_const = None;
         self.sat.reset();
         // `sat.reset()` rebuilds the variable space from index 0, so the
         // reserved constant bits must be re-created (and re-pinned) or every
@@ -3640,19 +3612,19 @@ impl Theory for BvSolver {
         self.slb_clear();
         self.assertions.clear();
         self.context_stack.clear();
-        self.ult_cache.clear();
-        self.eq_cache.clear();
+        self.caches.ult.clear();
+        self.caches.eq.clear();
         self.opaque_leaves.clear();
         self.opaque_leaf_set.clear();
-        self.slt_cache.clear();
-        self.clause_selectors.clear();
+        self.caches.slt.clear();
+        self.caches.clause_selectors.clear();
         self.active.clear();
         self.blame_from = 0;
-        self.model_is_current = false;
+        self.model.is_current = false;
         self.shared_equalities.clear();
         self.equality_notifications.clear();
         self.assertion_guard_terms.clear();
-        self.last_sat_model.clear();
+        self.model.last_sat.clear();
         self.bool_node.clear();
         self.outer_bool.clear();
         self.outer_bool_journal.clear();
@@ -3675,10 +3647,10 @@ impl Theory for BvSolver {
         //
         // Additionally, each term maps to itself as a self-assignment to
         // record its participation in the model.
-        let model = if self.last_sat_model.is_empty() {
+        let model = if self.model.last_sat.is_empty() {
             self.sat.model()
         } else {
-            &self.last_sat_model
+            &self.model.last_sat
         };
         let mut value_to_terms: FxHashMap<(BigUint, u32), Vec<TermId>> = FxHashMap::default();
         for (term, bv_var) in self.slb_iter() {
@@ -3814,7 +3786,7 @@ impl BvSolver {
         // for `i >= 64`, which panics in debug builds and silently wraps
         // (masking the shift amount mod 64, corrupting the computed value
         // and potentially deriving a bogus equality) in release builds.
-        let model = &self.last_sat_model;
+        let model = &self.model.last_sat;
         let mut value_map: FxHashMap<(BigUint, u32), Vec<TermId>> = FxHashMap::default();
 
         for (term, bv_var) in self.slb_iter() {
@@ -3880,9 +3852,9 @@ impl Gate {
     /// This gate's structural hash on operand pairs.
     fn sh_table(self, solver: &mut BvSolver) -> &mut FxHashMap<(u64, u64), Sig> {
         match self {
-            Gate::And => &mut solver.and_sh,
-            Gate::Or => &mut solver.or_sh,
-            Gate::Xor => &mut solver.xor_sh,
+            Gate::And => &mut solver.gates.and_,
+            Gate::Or => &mut solver.gates.or_,
+            Gate::Xor => &mut solver.gates.xor_,
         }
     }
 

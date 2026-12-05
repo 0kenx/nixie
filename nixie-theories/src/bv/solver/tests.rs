@@ -740,7 +740,7 @@ fn model_equalities_never_merge_different_bitvector_sorts() {
 #[test]
 fn gate_structural_hashing_shares_identical_gates() {
     let mut s = BvSolver::new();
-    s.gate_sh_probe = true;
+    s.gates.probe = true;
     let a = s.sat.new_var();
     let b = s.sat.new_var();
     let g1 = s.gate_and(Sig::Var(a), Sig::Var(b));
@@ -767,7 +767,7 @@ fn gate_structural_hashing_shares_identical_gates() {
 #[test]
 fn gate_structural_hashing_opt_out_allocates() {
     let mut s = BvSolver::new();
-    s.gate_sh_probe = false;
+    s.gates.probe = false;
     let a = s.sat.new_var();
     let b = s.sat.new_var();
     let g1 = s.gate_and(Sig::Var(a), Sig::Var(b));

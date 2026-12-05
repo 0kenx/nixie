@@ -66,9 +66,9 @@ impl BvSolver {
         max_conflicts: Option<u64>,
         deadline: Option<nixie_time::Instant>,
     ) {
-        self.budget_max_conflicts = max_conflicts;
-        self.budget_deadline = deadline;
-        self.conflicts_spent = 0;
+        self.budget.max_conflicts = max_conflicts;
+        self.budget.deadline = deadline;
+        self.budget.conflicts_spent = 0;
     }
 
     /// Embedded SAT conflicts charged against the current allowance so far.
@@ -82,20 +82,21 @@ impl BvSolver {
     /// respectively.
     #[must_use]
     pub fn conflicts_spent(&self) -> u64 {
-        self.conflicts_spent
+        self.budget.conflicts_spent
     }
 
     /// The conflict allowance still unspent (`None` = unbounded).
     pub(crate) fn remaining_conflict_budget(&self) -> Option<u64> {
-        self.budget_max_conflicts
-            .map(|total| total.saturating_sub(self.conflicts_spent))
+        self.budget
+            .max_conflicts
+            .map(|total| total.saturating_sub(self.budget.conflicts_spent))
     }
 
     /// Arm the embedded solver for one `solve()`: install the shared deadline
     /// and a conflict ceiling `allowance` above the conflicts it has already
     /// counted. `None` clears the ceiling.
     pub(crate) fn apply_budget_to_embedded(&mut self, allowance: Option<u64>) {
-        self.sat.set_deadline(self.budget_deadline);
+        self.sat.set_deadline(self.budget.deadline);
         // Computed into a local first: `stats()` borrows `self.sat` immutably
         // and `set_max_conflicts` borrows it mutably, so the ceiling must not be
         // produced inside the argument expression.
@@ -108,6 +109,6 @@ impl BvSolver {
     /// the `solve()`) against the total allowance.
     pub(crate) fn charge_embedded_conflicts(&mut self, conflicts_before: u64) {
         let spent = self.sat.stats().conflicts.saturating_sub(conflicts_before);
-        self.conflicts_spent = self.conflicts_spent.saturating_add(spent);
+        self.budget.conflicts_spent = self.budget.conflicts_spent.saturating_add(spent);
     }
 }

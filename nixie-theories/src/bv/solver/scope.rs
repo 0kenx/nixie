@@ -149,7 +149,7 @@ impl BvSolver {
     /// Install a definitional clause at the root; see the module docs.
     pub(super) fn define(&mut self, lits: impl IntoIterator<Item = Lit>) -> bool {
         // A new clause may be one the last model does not satisfy.
-        self.model_is_current = false;
+        self.model.is_current = false;
         self.sat.add_clause_at_root(lits)
     }
 
@@ -169,14 +169,14 @@ impl BvSolver {
         let mut key: SmallVec<[Lit; 4]> = lits.iter().copied().collect();
         key.sort_unstable_by_key(|lit| lit.code());
         key.dedup();
-        if let Some(&selector) = self.clause_selectors.get(&key) {
+        if let Some(&selector) = self.caches.clause_selectors.get(&key) {
             return Lit::pos(selector);
         }
         let selector = self.sat.new_var();
         let mut clause: SmallVec<[Lit; 8]> = key.iter().copied().collect();
         clause.push(Lit::neg(selector));
         self.define(clause);
-        self.clause_selectors.insert(key, selector);
+        self.caches.clause_selectors.insert(key, selector);
         Lit::pos(selector)
     }
 
@@ -222,7 +222,7 @@ impl BvSolver {
     /// The signed less-than gate `a <s b`, defined once per ordered pair.
     pub(super) fn slt_gate(&mut self, a: TermId, b: TermId) -> Option<Var> {
         let key = ComparisonKey { a, b };
-        if let Some(&var) = self.slt_cache.get(&key) {
+        if let Some(&var) = self.caches.slt.get(&key) {
             return Some(var);
         }
         let (va, vb) = self.binop_bits(a, b)?;
@@ -236,14 +236,14 @@ impl BvSolver {
         let ult = self.ult_gate(a, b)?;
         let value = self.gate_mux(diff_sign, sign_a, Sig::Var(ult));
         let result = self.sig_var(value);
-        self.slt_cache.insert(key, result);
+        self.caches.slt.insert(key, result);
         Some(result)
     }
 
     /// The unsigned less-than gate `a <u b`, defined once per ordered pair.
     pub(super) fn ult_gate(&mut self, a: TermId, b: TermId) -> Option<Var> {
         let key = ComparisonKey { a, b };
-        if let Some(&var) = self.ult_cache.get(&key) {
+        if let Some(&var) = self.caches.ult.get(&key) {
             return Some(var);
         }
         let (va, vb) = self.binop_bits(a, b)?;
@@ -275,10 +275,10 @@ impl BvSolver {
             self.encode_ult_result(&va.bits, &vb.bits, var);
         }
         // Asymmetry, a theorem of the order: never both `a < b` and `b < a`.
-        if let Some(&reverse) = self.ult_cache.get(&ComparisonKey { a: b, b: a }) {
+        if let Some(&reverse) = self.caches.ult.get(&ComparisonKey { a: b, b: a }) {
             self.define([Lit::neg(var), Lit::neg(reverse)]);
         }
-        self.ult_cache.insert(key, var);
+        self.caches.ult.insert(key, var);
         Some(var)
     }
 
@@ -323,10 +323,10 @@ impl BvSolver {
         // atom whose literal the current model already makes true – and it
         // costs one lookup per assumption instead of a search that assigns
         // every variable of every circuit defined so far.
-        if self.model_is_current
+        if self.model.is_current
             && assumptions
                 .iter()
-                .all(|&lit| literal_holds(&self.last_sat_model, lit))
+                .all(|&lit| literal_holds(&self.model.last_sat, lit))
         {
             // A variable minted since the model was found (a free leaf, a
             // circuit's fresh bit before its first clause) occurs in no
@@ -336,8 +336,8 @@ impl BvSolver {
             // `snapshot_covers` tell such a variable from one the snapshot has
             // never seen.
             let vars = self.sat.num_vars();
-            if self.last_sat_model.len() < vars {
-                self.last_sat_model.resize(vars, nixie_sat::LBool::Undef);
+            if self.model.last_sat.len() < vars {
+                self.model.last_sat.resize(vars, nixie_sat::LBool::Undef);
             }
             return (SolverResult::Sat, None);
         }
@@ -346,8 +346,8 @@ impl BvSolver {
         let (result, core) = self.sat.solve_with_assumptions(&assumptions);
         self.charge_embedded_conflicts(conflicts_before);
         if result == SolverResult::Sat {
-            self.last_sat_model = self.sat.model().to_vec();
-            self.model_is_current = true;
+            self.model.last_sat = self.sat.model().to_vec();
+            self.model.is_current = true;
         }
         (result, core)
     }
@@ -375,7 +375,7 @@ impl BvSolver {
     /// re-checked until its round bound turned the verdict into `unknown`.)
     #[must_use]
     pub fn snapshot_covers(&self, term: TermId) -> bool {
-        let known = self.last_sat_model.len();
+        let known = self.model.last_sat.len();
         self.slb(term)
             .is_some_and(|bv| bv.bits.iter().all(|var| var.index() < known))
     }
