@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `d6c8af0a` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `389f72a5` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -57,9 +57,10 @@ what the next session should read first.
 | `5ebb9860` | #132 | the secondary list, first half: `rewrite_and` / `or`, the six FP predicates, the two quantifier constructors, the parser's `expect_*`, the facade's `assert_*` – one body each (−94); counter-identical, 1.0004 **Secondary list met** (`5ebb9860`, `c373523c`, `4db182af`), except the `ematching/{trigger,pattern}.rs` walks, which share nothing a deletion can reach (different child lists and containers). |
 | `c373523c` | #132 | `qe_lite`'s two quantifier loops, `cooper.rs`'s copy of `find_var_sort`, the two De Morgan validators – one body each (−36); counter-identical, 1.0003 |
 | `4db182af` | #132 | the four prefix / suffix checks – one body per rewriter over a shared `End` (−5); counter-identical, 1.0000 |
-| `a128fa33` | #134 | **four of five under the ceiling**: `EufSolver` 38, `BvSolver` 39, `Simplex` 40, `NlsatSolver` 38, each with a `state.rs` and the ratchet (`theory_manager=71, euf=38, bv=39, simplex=40, nlsat=38`). **Open**: `TheoryManager` 71 (combine.rs 10 fields, scope.rs 5 – but in #125's active path), the CLI `Args` 91 (same), the function splits |
+| `a128fa33` | #134 | **four of five under the ceiling** (`EufSolver` 38, `BvSolver` 39, `Simplex` 40, `NlsatSolver` 38; census + ratchet in `just fields-gate`) and **one function split** (`encode_depth_uncached` 997 → 551, `389f72a5`). **Open, in #125's active path**: `TheoryManager` 71 (combine.rs 10 fields, scope.rs 5), the CLI `Args` 91, `tla-check`'s `go_inner`; the audit's `set_model.rs` / `set_theory.rs` / `frames.rs::expand` no longer exist under those names |
 | `155a5f7e` | #134 | `BvSolver` 51 → 39: `Budget`, `Caches`, `GateHashes`, `ExternalBuild`, `ModelSnapshot` in `bv/solver/state.rs`; `just fields-gate` ratchets `bv=39`; counter-identical (25 cells 1.0003, 53 division cells 1.0013) |
 | `d6c8af0a` | #134 | `Simplex` 44 → 40: `S6Candidates` in `arithmetic/simplex/state.rs`; ratchet `simplex=40`; counter-identical, 1.0004 |
+| `389f72a5` | #134 | `encode_depth_uncached` 997 → 551 lines: its six large arms are named methods, moved whole; counter-identical (25 cells 1.0003, 53 division cells 1.0007) |
 
 Every commit carries its own measurements; the protocol is below.
 
