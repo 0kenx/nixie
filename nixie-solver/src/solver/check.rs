@@ -2,6 +2,7 @@
 //! module so that file holds the struct, the configuration and construction only
 //! (issue #64).
 
+use super::theory_manager::{Accounting, AtomTables, Round, TheoryHandles};
 use super::*;
 
 /// The theory manager of one search round: the solver's theory solvers
@@ -19,39 +20,45 @@ macro_rules! theory_manager {
         let zero_term: TermId = $manager.mk_int(0);
         TheoryManager::new(
             $manager,
-            &mut $solver.euf,
-            &mut $solver.arith,
-            &mut $solver.bv,
-            &mut $solver.diff,
-            &mut $solver.registered_theories,
-            &mut $solver.arrays.array_theory,
-            &$solver.bv_route.bv_terms,
-            &$solver.atoms.var_to_constraint,
-            &$solver.atoms.var_to_parsed_arith,
-            &$solver.atoms.aprop_reason_to_var,
-            &$solver.atoms.term_to_var,
-            &$solver.atoms.var_to_term,
-            &$solver.quant.numarg_proxies,
-            &$solver.arith_enc.interface_const_pins,
-            zero_term,
-            &$solver.ite.ite_result_terms,
-            &mut $solver.derived_reasons,
-            $solver.config.theory_mode,
-            $solver.config.knobs,
-            &mut $solver.statistics,
-            $solver.budget.check_theory_conflict_ceiling,
-            $solver.config.max_decisions,
-            $solver.config.max_bv_embedded_checks,
-            $solver.bv_route.has_bv_arith_ops,
-            $solver.arrays.has_array_ops,
-            Some(&$solver.atoms.encoded_terms),
-            $solver.budget.check_deadline,
-            $solver.asserted.logic.as_deref(),
-            $pure_dl,
-            $sparse_dl,
-            $solver.distinct.has_injective_distinct,
-            &$solver.distinct.injective_distinct_specs,
-            $solver.sets.has_set_or_bag_terms,
+            TheoryHandles {
+                euf: &mut $solver.euf,
+                arith: &mut $solver.arith,
+                bv: &mut $solver.bv,
+                diff: &mut $solver.diff,
+                registered_theories: &mut $solver.registered_theories,
+                array_theory: &mut $solver.arrays.array_theory,
+            },
+            AtomTables {
+                bv_terms: &$solver.bv_route.bv_terms,
+                var_to_constraint: &$solver.atoms.var_to_constraint,
+                var_to_parsed_arith: &$solver.atoms.var_to_parsed_arith,
+                aprop_reason_to_var: &$solver.atoms.aprop_reason_to_var,
+                term_to_var: &$solver.atoms.term_to_var,
+                var_to_term: &$solver.atoms.var_to_term,
+                numarg_proxies: &$solver.quant.numarg_proxies,
+                interface_const_pins: &$solver.arith_enc.interface_const_pins,
+                zero_term,
+                ite_result_terms: &$solver.ite.ite_result_terms,
+                boolean_encodings: Some(&$solver.atoms.encoded_terms),
+                has_injective_distinct: $solver.distinct.has_injective_distinct,
+                injective_specs: &$solver.distinct.injective_distinct_specs,
+            },
+            Round {
+                theory_mode: $solver.config.theory_mode,
+                knobs: $solver.config.knobs,
+                max_conflicts: $solver.budget.check_theory_conflict_ceiling,
+                max_bv_embedded_checks: $solver.config.max_bv_embedded_checks,
+                has_array_ops: $solver.arrays.has_array_ops,
+                deadline: $solver.budget.check_deadline,
+                logic: $solver.asserted.logic.as_deref(),
+                pure_dl: $pure_dl,
+                sparse_dl: $sparse_dl,
+                has_set_or_bag_terms: $solver.sets.has_set_or_bag_terms,
+            },
+            Accounting {
+                statistics: &mut $solver.statistics,
+                derived_reasons: &mut $solver.derived_reasons,
+            },
         )
     }};
 }

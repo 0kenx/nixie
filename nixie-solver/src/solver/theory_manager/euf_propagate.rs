@@ -183,7 +183,7 @@ impl TheoryManager<'_> {
         let mut expanded: FxHashSet<TermId> = FxHashSet::default();
         let mut emitted: FxHashSet<Var> = FxHashSet::default();
         while let Some(term) = pending.pop() {
-            if let Some(&var) = self.term_to_var.get(&term) {
+            if let Some(&var) = self.tables.term_to_var.get(&term) {
                 if !self.reason_literal_is_live(term) {
                     return None;
                 }
@@ -197,7 +197,7 @@ impl TheoryManager<'_> {
                 }
                 continue;
             }
-            if let Some(justification) = self.derived_reasons.literals(term) {
+            if let Some(justification) = self.accounting.derived_reasons.literals(term) {
                 if expanded.insert(term) {
                     pending.extend(justification);
                 }

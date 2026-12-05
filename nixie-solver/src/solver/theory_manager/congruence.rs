@@ -317,7 +317,8 @@ impl TheoryManager<'_> {
     /// Returns a sentinel zero TermId if not found.
     #[inline]
     pub(crate) fn term_for_var(&self, var: Var) -> TermId {
-        self.var_to_term
+        self.tables
+            .var_to_term
             .get(var.index())
             .copied()
             .unwrap_or_else(|| TermId::new(0))
@@ -346,7 +347,7 @@ impl TheoryManager<'_> {
         if self.bv_pure {
             return;
         }
-        let Some(parsed) = self.var_to_parsed_arith.get(&var) else {
+        let Some(parsed) = self.tables.var_to_parsed_arith.get(&var) else {
             return;
         };
         // Copy the term ids out so the map borrow ends before the `&mut self`

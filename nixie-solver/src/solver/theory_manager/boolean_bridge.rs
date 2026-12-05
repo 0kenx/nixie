@@ -36,7 +36,7 @@ impl TheoryManager<'_> {
                 (value, term)
             } else {
                 let Some(&(lit, Polarity::Both)) =
-                    self.boolean_encodings.and_then(|m| m.get(&term))
+                    self.tables.boolean_encodings.and_then(|m| m.get(&term))
                 else {
                     self.resource_exhausted = true;
                     return Some(TheoryCheckResult::Sat);
@@ -45,7 +45,7 @@ impl TheoryManager<'_> {
                     self.resource_exhausted = true;
                     return Some(TheoryCheckResult::Sat);
                 };
-                let Some(&reason) = self.var_to_term.get(lit.var().index()) else {
+                let Some(&reason) = self.tables.var_to_term.get(lit.var().index()) else {
                     self.resource_exhausted = true;
                     return Some(TheoryCheckResult::Sat);
                 };

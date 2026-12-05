@@ -80,7 +80,7 @@ impl TheoryManager<'_> {
             //     explanation read out of a tableau that has since been popped.
             //     Emitting it silently is how the task-#26 leak produced a
             //     false `unsat` without tripping a single net.
-            if let Some(&var) = self.term_to_var.get(&term) {
+            if let Some(&var) = self.tables.term_to_var.get(&term) {
                 if !self.reason_literal_is_live(term) {
                     debug_assert!(
                         false,
@@ -108,7 +108,7 @@ impl TheoryManager<'_> {
             //     into the clause, breaking the invariant
             //     `analyze_theory_conflict` relies on – the same class of bug
             //     as a missing explanation, and reported the same way.
-            if let Some(mut justification) = self.derived_reasons.literals(term) {
+            if let Some(mut justification) = self.accounting.derived_reasons.literals(term) {
                 if let Some(stale) = justification.find(|&lit| !self.reason_literal_is_live(lit)) {
                     debug_assert!(
                         false,
@@ -119,7 +119,7 @@ impl TheoryManager<'_> {
                     return self.full_assignment_conflict_clause();
                 }
                 if expanded.insert(term)
-                    && let Some(justification) = self.derived_reasons.literals(term)
+                    && let Some(justification) = self.accounting.derived_reasons.literals(term)
                 {
                     pending.extend(justification);
                 }
@@ -181,7 +181,7 @@ impl TheoryManager<'_> {
     /// deliberately *not* pruned and therefore outlives the assignment it
     /// describes; reading it would call a retracted literal live.
     pub(super) fn reason_literal_is_live(&self, term: TermId) -> bool {
-        match self.term_to_var.get(&term) {
+        match self.tables.term_to_var.get(&term) {
             Some(var) => self.is_level_assigned(*var),
             None => true,
         }

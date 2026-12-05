@@ -259,7 +259,7 @@ impl TheoryManager<'_> {
     pub(crate) fn active_difference_edges(&self) -> Vec<TightEdge> {
         use crate::solver::types::ArithConstraintType::{Gt, Le};
         let mut edges = Vec::new();
-        for (&var, parsed) in self.var_to_parsed_arith.iter() {
+        for (&var, parsed) in self.tables.var_to_parsed_arith.iter() {
             if parsed.eq_placeholder || parsed.terms.len() != 2 {
                 continue;
             }
@@ -294,12 +294,12 @@ impl TheoryManager<'_> {
     /// the arithmetic solver's current point.
     pub(crate) fn build_tight_graph(&mut self) -> TightGraph {
         let edges = self.active_difference_edges();
-        self.statistics.tight_graph_builds += 1;
-        self.statistics.tight_graph_edges += edges.len() as u64;
+        self.accounting.statistics.tight_graph_builds += 1;
+        self.accounting.statistics.tight_graph_edges += edges.len() as u64;
         let arith = self.theories.arith();
         let graph = TightGraph::build(&edges, |t| arith.value(t));
-        self.statistics.tight_graph_nodes += graph.node_count() as u64;
-        self.statistics.tight_graph_tight_edges += graph.edge_count() as u64;
+        self.accounting.statistics.tight_graph_nodes += graph.node_count() as u64;
+        self.accounting.statistics.tight_graph_tight_edges += graph.edge_count() as u64;
         graph
     }
 
@@ -312,8 +312,8 @@ impl TheoryManager<'_> {
         y: TermId,
     ) -> Option<Vec<TermId>> {
         let reason = graph.equal_reason(x, y)?;
-        self.statistics.tight_equalities += 1;
-        self.statistics.tight_explanation_atoms += reason.len() as u64;
+        self.accounting.statistics.tight_equalities += 1;
+        self.accounting.statistics.tight_explanation_atoms += reason.len() as u64;
         Some(reason)
     }
 }

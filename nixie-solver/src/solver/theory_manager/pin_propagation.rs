@@ -296,13 +296,13 @@ impl TheoryManager<'_> {
 
     /// Whether `term` is a live Boolean atom the clause builder can blame.
     fn reason_is_live_atom(&self, term: TermId) -> bool {
-        self.term_to_var.contains_key(&term) && self.reason_literal_is_live(term)
+        self.tables.term_to_var.contains_key(&term) && self.reason_literal_is_live(term)
     }
 
     /// The literal of `term`'s atom that is **true** under the current
     /// assignment (the reason of a propagation must be true).
     fn true_literal_of(&self, term: TermId) -> Option<Lit> {
-        let var = *self.term_to_var.get(&term)?;
+        let var = *self.tables.term_to_var.get(&term)?;
         match self.assigned_pol_of(var) {
             Some(true) => Some(Lit::pos(var)),
             Some(false) => Some(Lit::neg(var)),
@@ -319,7 +319,7 @@ impl TheoryManager<'_> {
             return;
         }
         let mut index: FxHashMap<TermId, SmallVec<[PinAtom; 4]>> = FxHashMap::default();
-        for (&v, constraint) in self.var_to_constraint.iter() {
+        for (&v, constraint) in self.tables.var_to_constraint.iter() {
             let super::Constraint::Eq(a, b) = constraint else {
                 continue;
             };
@@ -334,7 +334,7 @@ impl TheoryManager<'_> {
                 (None, None) => {}
             }
         }
-        for (&v, parsed) in self.var_to_parsed_arith.iter() {
+        for (&v, parsed) in self.tables.var_to_parsed_arith.iter() {
             if parsed.eq_placeholder {
                 continue;
             }

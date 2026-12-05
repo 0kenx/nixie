@@ -90,7 +90,7 @@ impl TheoryManager<'_> {
         for theory in self.theories.iter_mut() {
             theory.push();
         }
-        self.derived_reasons.push_scope();
+        self.accounting.derived_reasons.push_scope();
     }
 
     /// Close one theory scope on the EUF, arithmetic and bit-vector solvers,
@@ -122,7 +122,7 @@ impl TheoryManager<'_> {
         for theory in self.theories.iter_mut() {
             theory.pop();
         }
-        self.derived_reasons.pop_scope();
+        self.accounting.derived_reasons.pop_scope();
     }
 
     /// Rebuild all incremental theory state from the deduplicated shadow trail.
@@ -167,7 +167,7 @@ impl TheoryManager<'_> {
             return;
         }
         let mut roots: Vec<TermId> = Vec::new();
-        for c in self.var_to_constraint.values() {
+        for c in self.tables.var_to_constraint.values() {
             match c {
                 Constraint::Eq(l, r)
                 | Constraint::Lt(l, r)
@@ -233,7 +233,7 @@ impl TheoryManager<'_> {
         self.bool_false_node = None;
         // The proof forest these explanations were read out of is gone; the
         // equalities they justified are gone from the tableau with it.
-        self.derived_reasons.clear();
+        self.accounting.derived_reasons.clear();
         // The pops above undid every EUF-derived equality bound (they are
         // scoped), so the memo that claims they are asserted must go with
         // them; the replay re-asserts each surviving equality against its
@@ -269,10 +269,10 @@ impl TheoryManager<'_> {
                 // Boolean assignments.  Lazy-mode shadow trails contain every
                 // SAT variable (not only theory atoms), so restore that mirror
                 // before replaying the associated theory constraint.
-                if let Some(term) = self.var_to_term.get(atom.var.index()).copied() {
+                if let Some(term) = self.tables.var_to_term.get(atom.var.index()).copied() {
                     self.theories.bv().assert_bool_value(term, atom.is_positive);
                 }
-                let Some(constraint) = self.var_to_constraint.get(&atom.var).cloned() else {
+                let Some(constraint) = self.tables.var_to_constraint.get(&atom.var).cloned() else {
                     continue;
                 };
                 self.processed_count += 1;

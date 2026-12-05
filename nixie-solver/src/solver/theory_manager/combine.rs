@@ -130,7 +130,7 @@ impl<'a> TheoryManager<'a> {
         // class representatives below are unchanged.
         let mut arith_terms: Vec<TermId> = Vec::new();
         let mut arith_seen: FxHashSet<TermId> = FxHashSet::default();
-        for parsed in self.var_to_parsed_arith.values() {
+        for parsed in self.tables.var_to_parsed_arith.values() {
             for &(term, _coef) in &parsed.terms {
                 if arith_seen.insert(term) {
                     arith_terms.push(term);
@@ -230,7 +230,7 @@ impl<'a> TheoryManager<'a> {
         if n1 != n2 && justification.is_empty() {
             return;
         }
-        self.derived_reasons.record(t1, justification);
+        self.accounting.derived_reasons.record(t1, justification);
 
         self.theories.arith().assert_eq(
             &[
@@ -266,7 +266,7 @@ impl<'a> TheoryManager<'a> {
         // Sound bound propagation: resolve forced comparison atoms before the
         // model-based disagreement check.
         if let Some(props) = self.derive_arith_propagations() {
-            self.statistics.theory_propagations += props.len() as u64;
+            self.accounting.statistics.theory_propagations += props.len() as u64;
             return TheoryCheckResult::Propagated(props);
         }
         // Map EUF representative node -> (witness term, its arith value) for the
@@ -279,7 +279,7 @@ impl<'a> TheoryManager<'a> {
         // `term_to_var` is a hash map, so iterate in term-id order: which member
         // of a class becomes the witness – and hence which equality is asserted
         // – must not depend on hash iteration order.
-        let mut shared_terms: Vec<TermId> = self.term_to_var.keys().copied().collect();
+        let mut shared_terms: Vec<TermId> = self.tables.term_to_var.keys().copied().collect();
         shared_terms.sort_unstable_by_key(|t| t.raw());
         for term in shared_terms {
             let Some(value) = self.theories.arith().value(term) else {
@@ -346,7 +346,7 @@ impl<'a> TheoryManager<'a> {
     pub(crate) fn arrange_model_equal_pairs(&mut self) {
         use nixie_theories::Theory;
 
-        if self.has_array_ops && !self.is_dl_family {
+        if self.round.has_array_ops && !self.is_dl_family {
             self.check_array_numeric_partition();
             return;
         }
@@ -437,9 +437,9 @@ impl<'a> TheoryManager<'a> {
                     // this edge's, so a tag that also justifies another edge
                     // would silently drop that premise from C and let the
                     // asserted diseq claim more than was derived.
-                    let tag = [x, y, self.zero_term]
+                    let tag = [x, y, self.tables.zero_term]
                         .into_iter()
-                        .find(|t| self.derived_reasons.literals(*t).is_none());
+                        .find(|t| self.accounting.derived_reasons.literals(*t).is_none());
                     let Some(tag) = tag else { continue };
 
                     self.theories.euf().push();
@@ -470,10 +470,10 @@ impl<'a> TheoryManager<'a> {
                     // as the scope it is asserted at.
                     let justification: Vec<TermId> =
                         core.into_iter().filter(|t| *t != tag).collect();
-                    self.derived_reasons.record(tag, justification);
+                    self.accounting.derived_reasons.record(tag, justification);
                     self.theories.euf().assert_diseq(nx, ny, tag);
                     self.arrangement_splits.push((x, y));
-                    self.statistics.theory_propagations += 1;
+                    self.accounting.statistics.theory_propagations += 1;
                 }
             }
         }
@@ -564,7 +564,7 @@ impl<'a> TheoryManager<'a> {
         let mut witness: FxHashMap<u32, (TermId, Rational64)> = FxHashMap::default();
         let mut pending: Vec<(TermId, TermId)> = Vec::new();
         // Deterministic order (see `model_based_combination`'s note).
-        let mut shared_terms: Vec<TermId> = self.term_to_var.keys().copied().collect();
+        let mut shared_terms: Vec<TermId> = self.tables.term_to_var.keys().copied().collect();
         shared_terms.sort_unstable_by_key(|t| t.raw());
         for term in shared_terms {
             let Some(value) = self.theories.arith().value(term) else {
@@ -646,7 +646,8 @@ impl<'a> TheoryManager<'a> {
     /// stale between the re-pin and the next solve), everything else the
     /// arithmetic solver's current value.
     pub(crate) fn arith_value_with_pins(&self, t: TermId) -> Option<num_rational::Rational64> {
-        self.interface_const_pins
+        self.tables
+            .interface_const_pins
             .get(&t)
             .copied()
             .or_else(|| self.theories.arith_ref().value(t))
@@ -668,13 +669,13 @@ impl<'a> TheoryManager<'a> {
         // pin, no interface-equality mechanism can pair `3` with an
         // equal-valued shared `y`, congruence `f(y) = f(3)` never fires, and
         // a refutable input answers `sat` (pr30#3 class).
-        for (&t, &v) in self.interface_const_pins.iter() {
+        for (&t, &v) in self.tables.interface_const_pins.iter() {
             self.theories.arith().assert_eq(
                 &[(t, num_rational::Rational64::from_integer(1))],
                 v,
                 t,
             );
-            self.derived_reasons.record(t, Vec::new());
+            self.accounting.derived_reasons.record(t, Vec::new());
         }
 
         const NO_MAX_ROUNDS: usize = 8;
@@ -686,7 +687,7 @@ impl<'a> TheoryManager<'a> {
             // filter – the probe is sound regardless and catches chain-derived
             // equalities the model-equal filter misses.
             let mut candidates: FxHashSet<(TermId, TermId)> = FxHashSet::default();
-            for parsed in self.var_to_parsed_arith.values() {
+            for parsed in self.tables.var_to_parsed_arith.values() {
                 if parsed.terms.len() == 2 {
                     let (t0, c0) = (parsed.terms[0].0, parsed.terms[0].1);
                     let (t1, c1) = (parsed.terms[1].0, parsed.terms[1].1);
@@ -780,12 +781,13 @@ impl<'a> TheoryManager<'a> {
             // unmerged arguments are none of this round's business (the
             // tentative-arrangement round is DL-gated for exactly that
             // reason – see the wisas note in `arrange_model_equal_pairs`).
-            if self.has_injective_distinct {
+            if self.tables.has_injective_distinct {
                 // Polarity gate: propose only when some live encoding's
                 // result literal is TRUE in the current (full) assignment –
                 // see `injective_specs`.
-                let any_result_true = self.injective_specs.iter().any(|(t, _)| {
-                    self.term_to_var
+                let any_result_true = self.tables.injective_specs.iter().any(|(t, _)| {
+                    self.tables
+                        .term_to_var
                         .get(t)
                         .is_some_and(|&v| self.assigned_pol_of(v) == Some(true))
                 });
@@ -827,7 +829,7 @@ impl<'a> TheoryManager<'a> {
                 // refinement walks), while pure-distinct inputs decide
                 // trivially either way.  Scope it to the constituency its
                 // chain shape was measured on.
-                if !self.has_array_ops {
+                if !self.round.has_array_ops {
                     let mut proposed = 0usize;
                     'groups: for terms in by_val.values() {
                         if terms.len() < 2 {
@@ -869,7 +871,7 @@ impl<'a> TheoryManager<'a> {
                     continue;
                 }
                 if let Some(reason) = self.tight_equal_reason(&mut tight, x, y) {
-                    self.derived_reasons.record(x, reason);
+                    self.accounting.derived_reasons.record(x, reason);
                     let _ = self.theories.euf().merge(l_node, r_node, x);
                     merged_any = true;
                     continue;
@@ -889,11 +891,11 @@ impl<'a> TheoryManager<'a> {
                         continue;
                     }
                 }
-                self.statistics.equal_probes += 1;
+                self.accounting.statistics.equal_probes += 1;
                 let Some(reason) = self.theories.arith().entailed_equal_reason(x, y) else {
                     continue;
                 };
-                self.derived_reasons.record(x, reason);
+                self.accounting.derived_reasons.record(x, reason);
                 let _ = self.theories.euf().merge(l_node, r_node, x);
                 merged_any = true;
             }
@@ -910,12 +912,14 @@ impl<'a> TheoryManager<'a> {
                 let Some(reason) = self.theories.arith().entailed_disequal_reason(x, y) else {
                     continue;
                 };
-                self.derived_reasons.record(x, reason);
+                self.accounting.derived_reasons.record(x, reason);
                 self.theories.euf().assert_diseq(lx, ly, x);
                 if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
-                    self.statistics.theory_conflicts += 1;
-                    self.statistics.conflicts += 1;
-                    if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+                    self.accounting.statistics.theory_conflicts += 1;
+                    self.accounting.statistics.conflicts += 1;
+                    if self.round.max_conflicts > 0
+                        && self.accounting.statistics.conflicts >= self.round.max_conflicts
+                    {
                         self.resource_exhausted = true;
                         return TheoryCheckResult::Sat;
                     }
@@ -925,9 +929,11 @@ impl<'a> TheoryManager<'a> {
             }
             if merged_any {
                 if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
-                    self.statistics.theory_conflicts += 1;
-                    self.statistics.conflicts += 1;
-                    if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+                    self.accounting.statistics.theory_conflicts += 1;
+                    self.accounting.statistics.conflicts += 1;
+                    if self.round.max_conflicts > 0
+                        && self.accounting.statistics.conflicts >= self.round.max_conflicts
+                    {
                         self.resource_exhausted = true;
                         return TheoryCheckResult::Sat;
                     }
@@ -944,9 +950,11 @@ impl<'a> TheoryManager<'a> {
             let mut dedup: FxHashSet<(TermId, TermId)> = FxHashSet::default();
             let eu = self.propagate_euf_equalities_to_arith(&mut dedup);
             if let TheoryCheckResult::Conflict(_) = eu {
-                self.statistics.theory_conflicts += 1;
-                self.statistics.conflicts += 1;
-                if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+                self.accounting.statistics.theory_conflicts += 1;
+                self.accounting.statistics.conflicts += 1;
+                if self.round.max_conflicts > 0
+                    && self.accounting.statistics.conflicts >= self.round.max_conflicts
+                {
                     self.resource_exhausted = true;
                     return TheoryCheckResult::Sat;
                 }
@@ -962,9 +970,11 @@ impl<'a> TheoryManager<'a> {
                     // continue to the next arith→EUF round
                 }
                 Ok(TheoryCheckResultEnum::Unsat(conflict_terms)) => {
-                    self.statistics.theory_conflicts += 1;
-                    self.statistics.conflicts += 1;
-                    if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+                    self.accounting.statistics.theory_conflicts += 1;
+                    self.accounting.statistics.conflicts += 1;
+                    if self.round.max_conflicts > 0
+                        && self.accounting.statistics.conflicts >= self.round.max_conflicts
+                    {
                         self.resource_exhausted = true;
                         return TheoryCheckResult::Sat;
                     }
@@ -1002,10 +1012,11 @@ impl<'a> TheoryManager<'a> {
     /// deductively from decided values instead of letting CDCL branch on them.
     pub(crate) fn derive_arith_propagations(&mut self) -> Option<Vec<(Lit, SmallVec<[Lit; 8]>)>> {
         const MAX_ATOMS: usize = 1024;
-        if self.var_to_constraint.len() > MAX_ATOMS {
+        if self.tables.var_to_constraint.len() > MAX_ATOMS {
             return None;
         }
         let candidates: Vec<ArithPropCandidate> = self
+            .tables
             .var_to_constraint
             .iter()
             .filter_map(|(&var, _)| {
@@ -1017,10 +1028,13 @@ impl<'a> TheoryManager<'a> {
                 // propagating the equality `x = y` would be unsound (`x <= y`
                 // does not force `x = y`; `x != y` is the disjunction `x<y ∨
                 // x>y`, not a single comparison). See encode.rs `TermKind::Eq`.
-                if matches!(self.var_to_constraint.get(&var), Some(Constraint::Eq(..))) {
+                if matches!(
+                    self.tables.var_to_constraint.get(&var),
+                    Some(Constraint::Eq(..))
+                ) {
                     return None;
                 }
-                let parsed = self.var_to_parsed_arith.get(&var)?;
+                let parsed = self.tables.var_to_parsed_arith.get(&var)?;
                 let (less, strict) = match parsed.constraint_type {
                     ArithConstraintType::Lt => (true, true),
                     ArithConstraintType::Le => (true, false),
@@ -1042,7 +1056,7 @@ impl<'a> TheoryManager<'a> {
             let mut reason_lits: SmallVec<[Lit; 8]> = SmallVec::new();
             let mut ok = true;
             for &r in &reasons {
-                match self.term_to_var.get(&r) {
+                match self.tables.term_to_var.get(&r) {
                     Some(&rv) if self.assigned_pol_of(rv) == Some(true) => {
                         reason_lits.push(Lit::pos(rv));
                     }
@@ -1104,7 +1118,7 @@ impl<'a> TheoryManager<'a> {
         // (equality atoms carry an `Le` placeholder whose single-comparison
         // reading would be unsound – see `encode.rs` `TermKind::Eq`), and
         // the terms are borrowed directly instead of copied.
-        if self.var_to_parsed_arith.is_empty() {
+        if self.tables.var_to_parsed_arith.is_empty() {
             return None;
         }
         let mut props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
@@ -1115,7 +1129,8 @@ impl<'a> TheoryManager<'a> {
         // output is identical while each call walks only the atoms that can
         // still fire.
         let mut worklist = self.undecided_arith_atoms.take().unwrap_or_else(|| {
-            self.var_to_parsed_arith
+            self.tables
+                .var_to_parsed_arith
                 .iter()
                 .filter(|(_, p)| !p.eq_placeholder)
                 .collect::<Vec<_>>()
@@ -1241,7 +1256,7 @@ impl<'a> TheoryManager<'a> {
             let mut reason_lits: SmallVec<[Lit; 8]> = SmallVec::new();
             let mut ok = true;
             for &r in &reason_terms {
-                let Some(&rv) = self.term_to_var.get(&r) else {
+                let Some(&rv) = self.tables.term_to_var.get(&r) else {
                     ok = false;
                     break;
                 };
@@ -1263,7 +1278,7 @@ impl<'a> TheoryManager<'a> {
                 // asserted reason atom) plus the NEGATED forced literal are
                 // unsatisfiable.  A satisfiable LP means the propagation is
                 // invalid - dump the clause shape and drop it.
-                if self.knobs.aprop_verify > 0 {
+                if self.round.knobs.aprop_verify > 0 {
                     let valid = self.theories.arith().prop_verify_probe(
                         &parsed.terms,
                         parsed.constant,
@@ -1357,7 +1372,7 @@ impl<'a> TheoryManager<'a> {
                         // is a genuinely invalid clause).
                         // (Writing the file is `std`'.)
                         #[cfg(feature = "std")]
-                        if self.knobs.aprop_verify == 2 {
+                        if self.round.knobs.aprop_verify == 2 {
                             static CLAUSE_N: core::sync::atomic::AtomicU32 =
                                 core::sync::atomic::AtomicU32::new(0);
                             let n = CLAUSE_N.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -1379,6 +1394,7 @@ impl<'a> TheoryManager<'a> {
                                     // The reason literal's polarity is the
                                     // ASSIGNED polarity recorded above.
                                     let pol = self
+                                        .tables
                                         .term_to_var
                                         .get(&r)
                                         .and_then(|rv| self.assigned_pol_of(*rv));
@@ -1438,7 +1454,7 @@ impl<'a> TheoryManager<'a> {
     /// constant's value.  Linear scan of `numarg_proxies` (the map is small –
     /// one entry per distinct numeric UF-arg constant, e.g. ~28 on vhard7).
     pub(crate) fn proxy_const_value(&self, t: TermId) -> Option<Rational64> {
-        for (const_t, proxy_t) in self.numarg_proxies.iter() {
+        for (const_t, proxy_t) in self.tables.numarg_proxies.iter() {
             if *proxy_t == t {
                 return direct_const_value(self.manager, *const_t);
             }
@@ -1490,9 +1506,9 @@ impl<'a> TheoryManager<'a> {
                 // Single-variable bound `coef·v ≤ adj_constant`: only unit
                 // coefficients are difference-logic-shaped.
                 if *coef == one {
-                    Some((*v, self.zero_term, adj_constant))
+                    Some((*v, self.tables.zero_term, adj_constant))
                 } else if *coef == -one {
-                    Some((self.zero_term, *v, adj_constant))
+                    Some((self.tables.zero_term, *v, adj_constant))
                 } else {
                     None
                 }
@@ -1563,7 +1579,7 @@ impl<'a> TheoryManager<'a> {
         // simplex here.  Both endpoints must be plain numeric Int/Real-sorted
         // terms (the dense eligibility above additionally requires Int and an
         // i64 weight).
-        if yt == self.zero_term || xt == self.zero_term {
+        if yt == self.tables.zero_term || xt == self.tables.zero_term {
             return DlPrimaryResult::NotApplicable;
         }
         for t in [xt, yt] {
@@ -1775,10 +1791,14 @@ impl<'a> TheoryManager<'a> {
     /// before this pass existed).
     pub(crate) fn intern_pure_dl_atoms(&mut self) {
         let atoms: Vec<(Var, ParsedArithConstraint, bool)> = self
+            .tables
             .var_to_parsed_arith
             .iter()
             .map(|(var, parsed)| {
-                let is_eq = matches!(self.var_to_constraint.get(var), Some(Constraint::Eq(_, _)));
+                let is_eq = matches!(
+                    self.tables.var_to_constraint.get(var),
+                    Some(Constraint::Eq(_, _))
+                );
                 (*var, parsed.clone(), is_eq)
             })
             .collect();
@@ -1831,7 +1851,7 @@ impl<'a> TheoryManager<'a> {
             .map(|a| (a.var, a.is_positive))
             .collect();
         for (var, is_positive) in trail {
-            let Some(parsed) = self.var_to_parsed_arith.get(&var).cloned() else {
+            let Some(parsed) = self.tables.var_to_parsed_arith.get(&var).cloned() else {
                 continue;
             };
             self.arith_assert_parsed(var, &parsed, is_positive);
@@ -1889,14 +1909,14 @@ impl<'a> TheoryManager<'a> {
         // The cell is borrowed for the manager's lifetime, not for `&self`:
         // the callers keep the map while they read and mutate the theories.
         let cell: &'a core::cell::RefCell<(usize, FxHashMap<TermId, Var>)> =
-            self.aprop_reason_to_var;
+            self.tables.aprop_reason_to_var;
         let mut slot = cell.borrow_mut();
-        if slot.0 != self.var_to_parsed_arith.len() {
+        if slot.0 != self.tables.var_to_parsed_arith.len() {
             slot.1.clear();
-            for (&var, parsed) in self.var_to_parsed_arith.iter() {
+            for (&var, parsed) in self.tables.var_to_parsed_arith.iter() {
                 slot.1.insert(parsed.reason_term, var);
             }
-            slot.0 = self.var_to_parsed_arith.len();
+            slot.0 = self.tables.var_to_parsed_arith.len();
         }
         slot
     }
@@ -1923,7 +1943,7 @@ impl<'a> TheoryManager<'a> {
                 let Some(&var) = slot.1.get(&reason) else {
                     continue;
                 };
-                let Some(parsed) = self.var_to_parsed_arith.get(&var) else {
+                let Some(parsed) = self.tables.var_to_parsed_arith.get(&var) else {
                     continue;
                 };
                 let atom_le_side = matches!(
@@ -1941,7 +1961,7 @@ impl<'a> TheoryManager<'a> {
                     }
                 }
             }
-            let atoms = self.var_to_parsed_arith.len();
+            let atoms = self.tables.var_to_parsed_arith.len();
             tracing::debug!(
                 "[aprop-census] check={} atoms={atoms} forms={} basic_live={} derivable={} forced={} same={same} opposite={opposite} unassigned={unassigned} fixed_terms={} fixed_pairs={}",
                 N.get(),
@@ -2001,7 +2021,7 @@ impl<'a> TheoryManager<'a> {
                 if var == just_assigned || self.is_level_assigned(var) {
                     continue;
                 }
-                let Some(parsed) = self.var_to_parsed_arith.get(&var) else {
+                let Some(parsed) = self.tables.var_to_parsed_arith.get(&var) else {
                     continue;
                 };
                 // Equality atoms ride the `Le` placeholder in this table
@@ -2026,7 +2046,10 @@ impl<'a> TheoryManager<'a> {
                 }
                 // An antecedent naming the atom itself would make the clause
                 // `lit ∨ ¬lit`: skip (completeness only).
-                if terms.iter().any(|t| self.term_to_var.get(t) == Some(&var)) {
+                if terms
+                    .iter()
+                    .any(|t| self.tables.term_to_var.get(t) == Some(&var))
+                {
                     continue;
                 }
                 let Some(false_lits) = self.terms_to_conflict_clause(&terms) else {
@@ -2091,6 +2114,7 @@ impl<'a> TheoryManager<'a> {
             nixie_core::ast::pp::collect_var_names(self.manager, r, &mut vars);
             let rs = nixie_core::ast::pp::to_smt2(self.manager, r);
             match self
+                .tables
                 .term_to_var
                 .get(&r)
                 .and_then(|rv| self.assigned_pol_of(*rv))

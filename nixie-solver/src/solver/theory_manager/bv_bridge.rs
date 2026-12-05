@@ -368,7 +368,7 @@ impl TheoryManager<'_> {
         if !self.theories.bv().assert_eq(lhs, rhs) {
             return false;
         }
-        self.derived_reasons.record(tag, justification);
+        self.accounting.derived_reasons.record(tag, justification);
         self.theories.bv().record_constraint_term(tag);
         true
     }
@@ -512,7 +512,8 @@ impl TheoryManager<'_> {
                 self.bv_euf_undecided = true;
                 return Exchange::Unchanged;
             }
-            self.derived_reasons
+            self.accounting
+                .derived_reasons
                 .record(lemma.tag, lemma.explanation.iter().copied());
             self.theories.bv().record_constraint_term(lemma.tag);
             changed = true;
@@ -655,7 +656,7 @@ impl TheoryManager<'_> {
         use nixie_theories::{Theory, TheoryCheckResult as Result};
         use num_rational::Rational64;
 
-        if self.var_to_parsed_arith.is_empty() {
+        if self.tables.var_to_parsed_arith.is_empty() {
             return Partition::Consistent;
         }
         let mut terms = self.theories.arith().interface_terms().to_vec();
@@ -710,6 +711,7 @@ impl TheoryManager<'_> {
                 // their explained consequences, and the tentative EUF merges.
                 // Keeping every live outer hypothesis is a sound, weaker core.
                 let mut explanation: Vec<_> = self
+                    .tables
                     .term_to_var
                     .iter()
                     .filter_map(|(&term, &var)| self.assigned_pol_of(var).map(|_| term))
@@ -822,7 +824,7 @@ impl TheoryManager<'_> {
                 }
             }
             let keep = !tentative
-                || self.derived_reasons.literals(term).is_some()
+                || self.accounting.derived_reasons.literals(term).is_some()
                 || self.tautological_reasons.contains(&term);
             if keep && !justification.contains(&term) {
                 justification.push(term);
@@ -854,8 +856,9 @@ impl TheoryManager<'_> {
     /// tautological reason of its own canonical merges), and – when both
     /// qualify – has not tagged another pair of this round.
     fn tentative_tag_for(&self, s: TermId, t: TermId, used: &FxHashSet<TermId>) -> Option<TermId> {
-        let eligible =
-            |term: TermId| !self.term_to_var.contains_key(&term) && !self.is_bv_constant(term);
+        let eligible = |term: TermId| {
+            !self.tables.term_to_var.contains_key(&term) && !self.is_bv_constant(term)
+        };
         [s, t]
             .into_iter()
             .filter(|&term| eligible(term))
@@ -912,7 +915,7 @@ impl TheoryManager<'_> {
     /// atom, which cannot happen for bit-vector-sorted terms of a
     /// well-sorted input.
     fn derived_tag_for(&self, lhs: TermId, rhs: TermId) -> Option<TermId> {
-        let has_literal = |t: TermId| self.term_to_var.contains_key(&t);
+        let has_literal = |t: TermId| self.tables.term_to_var.contains_key(&t);
         [lhs, rhs]
             .into_iter()
             .filter(|&t| !has_literal(t))

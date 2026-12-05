@@ -15,12 +15,16 @@ pub(super) fn effective_bv_embedded_check_ceiling(user: u64) -> u64 {
 
 impl TheoryManager<'_> {
     pub(super) fn charge_bv_embedded_check(&mut self) -> bool {
-        self.statistics.bv_embedded_checks = self.statistics.bv_embedded_checks.saturating_add(1);
+        self.accounting.statistics.bv_embedded_checks = self
+            .accounting
+            .statistics
+            .bv_embedded_checks
+            .saturating_add(1);
         self.bv_embedded_budget_spent()
     }
 
     pub(super) fn bv_embedded_budget_spent(&self) -> bool {
-        self.statistics.bv_embedded_checks > self.bv_embedded_check_ceiling
+        self.accounting.statistics.bv_embedded_checks > self.bv_embedded_check_ceiling
     }
 }
 

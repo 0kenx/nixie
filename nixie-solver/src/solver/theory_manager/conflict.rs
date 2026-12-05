@@ -11,7 +11,7 @@ impl TheoryManager<'_> {
     pub(crate) fn timed_out(&self) -> bool {
         #[cfg(feature = "std")]
         {
-            match self.deadline {
+            match self.round.deadline {
                 Some(d) => nixie_time::Instant::now() >= d,
                 None => false,
             }
@@ -103,7 +103,7 @@ impl TheoryManager<'_> {
                 continue;
             }
             nixie_core::ast::pp::collect_var_names(self.manager, term, &mut vars);
-            if let Some(var) = self.term_to_var.get(&term).copied() {
+            if let Some(var) = self.tables.term_to_var.get(&term).copied() {
                 let ts = nixie_core::ast::pp::to_smt2(self.manager, term);
                 match self.assigned_pol_of(var) {
                     Some(true) => {
@@ -118,9 +118,9 @@ impl TheoryManager<'_> {
                 }
                 continue;
             }
-            if self.derived_reasons.literals(term).is_some() {
+            if self.accounting.derived_reasons.literals(term).is_some() {
                 if expanded.insert(term)
-                    && let Some(just) = self.derived_reasons.literals(term)
+                    && let Some(just) = self.accounting.derived_reasons.literals(term)
                 {
                     pending.extend(just);
                 }

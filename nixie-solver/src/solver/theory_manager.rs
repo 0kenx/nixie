@@ -4,17 +4,12 @@ use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use nixie_sat::{Lit, TheoryCallback, TheoryCheckResult, Var};
 use nixie_theories::Theory;
-use nixie_theories::arithmetic::ArithSolver;
-use nixie_theories::bv::BvSolver;
-use nixie_theories::euf::EufSolver;
 use num_rational::Rational64;
 use num_traits::ToPrimitive;
 use smallvec::SmallVec;
 
 use super::theory_bv_encode::debug_verify_bv_circuits;
-use super::types::{
-    ArithConstraintType, Constraint, ParsedArithConstraint, Polarity, Statistics, TheoryMode,
-};
+use super::types::{ArithConstraintType, Constraint, ParsedArithConstraint, Polarity, TheoryMode};
 use registry::TheoryRegistry;
 
 /// `NIXIE_NO_RESTART_RESYNC` – opts out of the restart theory rebuild
@@ -61,7 +56,7 @@ impl<'a> TheoryManager<'a> {
     /// Whether row-driven arithmetic bound propagation is armed
     /// (`NIXIE_APROP_ROW=1`): off, bit-identical to the unarmed search.
     fn aprop_row_enabled(&self) -> bool {
-        self.knobs.aprop_row
+        self.round.knobs.aprop_row
     }
 
     /// `NIXIE_APROP_ROW_VERIFY` level: `0` off, `1` re-prove every
@@ -74,7 +69,7 @@ impl<'a> TheoryManager<'a> {
     /// invalid clause), `3` both. The dump covers
     /// `NIXIE_APROP_ROW_DUMP_N` clauses.
     fn aprop_row_verify_level(&self) -> u8 {
-        self.knobs.aprop_row_verify
+        self.round.knobs.aprop_row_verify
     }
 
     /// The clause cap of the theory-conflict dump (`NIXIE_THEORY_CONFLICT_DUMP`):
@@ -91,7 +86,7 @@ impl<'a> TheoryManager<'a> {
 
     /// Keep the theories' state across a restart (`NIXIE_NO_RESTART_RESYNC`).
     fn restart_resync_disabled(&self) -> bool {
-        self.knobs.no_restart_resync
+        self.round.knobs.no_restart_resync
     }
 }
 
@@ -144,9 +139,12 @@ mod debug_scan;
 mod derived_reasons;
 mod euf_propagate;
 mod registry;
+mod state;
 mod tight_equalities;
+
 pub(crate) use derived_reasons::DerivedReasons;
 use pin_propagation::PinAtom;
+pub(super) use state::{Accounting, AtomTables, Round, TheoryHandles};
 
 /// One entry of the theory manager's own deduplicated assignment trail.
 ///
@@ -340,8 +338,13 @@ struct InternFrame {
 
 /// Theory manager that bridges the SAT solver with theory solvers
 pub(crate) struct TheoryManager<'a> {
-    /// The orchestrator's experiment switches the solver carries (ADR 0028).
-    pub(crate) knobs: crate::knobs::SolverKnobs,
+    /// How this round is configured (ADR 0029: one owner, [`Round`]).
+    round: Round<'a>,
+    /// The orchestrator's view of the solver's atoms ([`AtomTables`]).
+    tables: AtomTables<'a>,
+    /// What the round reports back: statistics and derived reasons
+    /// ([`Accounting`]).
+    accounting: Accounting<'a>,
     /// Reference to the term manager
     manager: &'a TermManager,
     /// Every theory this manager drives, behind the one theory-solver trait
@@ -352,42 +355,6 @@ pub(crate) struct TheoryManager<'a> {
     /// alone takes part in the scope push/pop, the reset and the generic
     /// final check without any other line of this file changing.
     theories: TheoryRegistry<'a>,
-    /// Bitvector terms (for identifying BV variables)
-    bv_terms: &'a FxHashSet<TermId>,
-    /// Mapping from SAT variables to constraints
-    var_to_constraint: &'a FxHashMap<Var, Constraint>,
-    /// Mapping from SAT variables to parsed arithmetic constraints
-    var_to_parsed_arith: &'a FxHashMap<Var, ParsedArithConstraint>,
-    /// The solver's `reason term → atom var` cache over that table (`reason_to_var`).
-    aprop_reason_to_var: &'a core::cell::RefCell<(usize, FxHashMap<TermId, Var>)>,
-    /// Mapping from terms to SAT variables (for conflict clause generation)
-    term_to_var: &'a FxHashMap<TermId, Var>,
-    /// Reverse mapping from SAT variables to terms (for EUF merge reasons)
-    var_to_term: &'a Vec<TermId>,
-    /// `const TermId -> proxy TermId` map from `purify_numeric_uf_args`.  Because
-    /// that pass uses a *global* substitute, a constant abstracted out of one
-    /// UF application is replaced *everywhere* – including in arithmetic like
-    /// `(+ x 1)` -> `(+ x __nixie_numarg)`, which destroys difference-logic
-    /// shape.  Inverting this map lets the DL-primary path fold those proxies
-    /// back into the atom's constant, restoring DL shape.
-    numarg_proxies: &'a FxHashMap<TermId, TermId>,
-    /// Canonical `IntConst(0)` term – the DL solver's zero reference for
-    /// absolute single-variable bounds (`x ≤ k` is fed as the edge
-    /// `zero → x` of weight `k`).  Registered as an ordinary DL variable; a
-    /// free zero gives correct feasibility (bounds `x ≤ k`, `x ≥ k'` form a
-    /// `zero→x→zero` cycle of weight `k − k'`, infeasible iff `k < k'`) and
-    /// never introduces spurious infeasibility.  Used as the second endpoint
-    /// of single-variable bounds on the dense-core path (`x ≤ k` ≡ edge
-    /// `zero → x`, weight `k` – Z3's dense solver internalises numerals the
-    /// same way).  The sparse engine still defers 1-var bounds to the simplex
-    /// (the zero hub inflated the seeded-SPFA check; see `diff_primary_check`).
-    zero_term: TermId,
-    /// Fresh `ite`-result constants (`__nixie_ite_*`) axiomatized against
-    /// constants (z3-style triangle).  Used by `final_check` to theory-propagate
-    /// the `le`/`ge` atoms deterministically when arithmetic fixes such a term
-    /// to a constant, so the equality is shared to EUF without CDCL search and
-    /// without fragile model-based merging.
-    ite_result_terms: &'a FxHashSet<TermId>,
     /// `(ite-result term, constant value) → (le_var, ge_var)` for the z3-style
     /// triangle axioms added at encode time.  Built once in [`new`] by scanning
     /// `var_to_constraint`; used by `final_check` to theory-propagate the `le`/
@@ -446,12 +413,6 @@ pub(crate) struct TheoryManager<'a> {
     asserted_arith_eq_marks: Vec<usize>,
     /// Number of processed assignments
     processed_count: usize,
-    /// Theory checking mode
-    theory_mode: TheoryMode,
-    /// Reference to solver statistics (for tracking)
-    statistics: &'a mut Statistics,
-    /// Maximum conflicts allowed (0 = unlimited)
-    max_conflicts: u64,
     /// Whether the problem's logic is a family where the derived-reason
     /// bound propagator is armed.  Originally the difference-logic family
     /// only (QF_UFIDL; tracker bounds are single-atom consequences there, so
@@ -502,25 +463,6 @@ pub(crate) struct TheoryManager<'a> {
     /// #50 and the table propagation of issue #120
     /// (`theory_manager/pin_propagation.rs`, [`PinAtom`]).
     pin_index: Option<FxHashMap<TermId, SmallVec<[PinAtom; 4]>>>,
-    /// A large-`distinct` injective-map encoding is live (borrowed from the
-    /// `Solver`).  Gates the co-located care-split proposals in
-    /// [`Self::nelson_oppen_combine`]: without an injective encoding in the
-    /// clause set, co-located-but-unmerged UF arguments are none of this
-    /// round's business, and proposing splits for them would perturb input
-    /// families whose search the tentative-arrangement rounds were gated
-    /// away from for cause (see `arrange_model_equal_pairs`'s DL-family
-    /// gate and the wisas note there).
-    has_injective_distinct: bool,
-    has_array_ops: bool,
-    /// `(result term, arguments)` of the live injective-map `distinct`
-    /// encodings (borrowed from the `Solver`).  The co-located proposal
-    /// block consults the *result literals*: separation is the encoding's
-    /// business only in models where a `distinct` term is actually TRUE –
-    /// a negated `distinct` collides its arguments by design, and
-    /// proposing splits for it manufactures phantom work (measured: a
-    /// bare ¬distinct over 33 free Int variables burned ~2500 final-check
-    /// arith refutations fighting its own witness before this gate).
-    injective_specs: &'a [(TermId, Vec<TermId>)],
     /// Pairs already proposed as co-located care splits by this manager
     /// (dedup across the final checks of one search; cross-round dedup is
     /// `Solver::colocated_split_done`).
@@ -623,7 +565,6 @@ pub(crate) struct TheoryManager<'a> {
     /// (pure function of the versioned bounds), so the atom is skipped
     /// outright – same propagations out, no re-derivation work.
     atom_derive_ver: FxHashMap<Var, u64>,
-    boolean_encodings: Option<&'a FxHashMap<TermId, (Lit, Polarity)>>,
     bv_embedded_check_ceiling: u64,
     /// Set to `true` when a theory reported a conflict whose justification this
     /// manager could not account for, so that no conflict clause could be built
@@ -657,8 +598,6 @@ pub(crate) struct TheoryManager<'a> {
     /// once the deadline passes we set `resource_exhausted` and stop reporting
     /// conflicts, forcing the search to terminate; the owning `Solver` then
     /// answers `Unknown`.
-    #[cfg(feature = "std")]
-    deadline: Option<nixie_time::Instant>,
     /// Latest SAT-assignment polarity of each theory-atom variable
     /// (`true` = atom assigned true, `false` = assigned false).  Recorded in
     /// `on_assignment` / lazy `final_check` so that `terms_to_conflict_clause`
@@ -728,29 +667,6 @@ pub(crate) struct TheoryManager<'a> {
     /// [`Self::terms_to_conflict_clause`] tell "correctly contributes nothing
     /// to the clause" apart from "justification silently lost".
     tautological_reasons: FxHashSet<TermId>,
-    /// Numeric constants to pin into arithmetic as interface terms each
-    /// combine round – un-purified functions' arguments and `select`/`store`
-    /// indices alike; see the Solver field of the same name for why these
-    /// exist and why the pin is re-asserted here.
-    interface_const_pins: &'a FxHashMap<TermId, num_rational::Rational64>,
-    /// Explanations for reason terms that stand for a *derived* equality
-    /// propagated between theories.
-    ///
-    /// `ArithSolver` records a single `TermId` per assertion, so an equality
-    /// propagated out of congruence closure (`f(a) = f(b)` because `a = b`) can
-    /// only be tagged with one of its own operands – a term that names no
-    /// literal.  The EUF explanation of that equality is kept here, keyed by the
-    /// tag, and [`Self::terms_to_conflict_clause`] expands the tag into those
-    /// literals.  Without this the conflict clause would blame only the
-    /// arithmetic atoms and refute a satisfiable formula at level 0.
-    ///
-    /// The table is **owned by the `Solver`**, not by this manager, because the
-    /// arithmetic solver it explains is: `Solver::check` builds a fresh manager
-    /// for every MBQI round while deliberately keeping the theory solvers'
-    /// state.  A per-manager map started empty in front of a tableau that still
-    /// held the previous round's derived equalities.  See
-    /// [`DerivedReasons`] for the scope-depth pruning rule.
-    derived_reasons: &'a mut DerivedReasons,
     /// Incremental array-theory index (Stage 5).  Solver-owned, so it persists
     /// across the per-round `TheoryManager` rebuilds; the event-driven stages
     /// query it to react to reads/writes during search.
@@ -765,42 +681,56 @@ pub(crate) struct TheoryManager<'a> {
 }
 
 impl<'a> TheoryManager<'a> {
+    /// A manager for one search round: the solver's theories under the
+    /// round's routing, its atom tables, its configuration and its
+    /// accounting, in four named groups (issue #128: the thirty-five
+    /// positional parameters this had were unreadable at every call).
     pub(crate) fn new(
         manager: &'a TermManager,
-        euf: &'a mut EufSolver,
-        arith: &'a mut ArithSolver,
-        bv: &'a mut BvSolver,
-        diff: &'a mut nixie_theories::DiffLogicSolver,
-        registered_theories: &'a mut Vec<Box<dyn nixie_theories::Theory>>,
-        array_theory: &'a mut super::array_theory::ArrayTheory,
-        bv_terms: &'a FxHashSet<TermId>,
-        var_to_constraint: &'a FxHashMap<Var, Constraint>,
-        var_to_parsed_arith: &'a FxHashMap<Var, ParsedArithConstraint>,
-        aprop_reason_to_var: &'a core::cell::RefCell<(usize, FxHashMap<TermId, Var>)>,
-        term_to_var: &'a FxHashMap<TermId, Var>,
-        var_to_term: &'a Vec<TermId>,
-        numarg_proxies: &'a FxHashMap<TermId, TermId>,
-        interface_const_pins: &'a FxHashMap<TermId, num_rational::Rational64>,
-        zero_term: TermId,
-        ite_result_terms: &'a FxHashSet<TermId>,
-        derived_reasons: &'a mut DerivedReasons,
-        theory_mode: TheoryMode,
-        knobs: crate::knobs::SolverKnobs,
-        statistics: &'a mut Statistics,
-        max_conflicts: u64,
-        _max_decisions: u64,
-        max_bv_embedded_checks: u64,
-        _has_bv_arith_ops: bool,
-        has_array_ops: bool,
-        boolean_encodings: Option<&'a FxHashMap<TermId, (Lit, Polarity)>>,
-        deadline: Option<nixie_time::Instant>,
-        logic: Option<&str>,
-        pure_dl: bool,
-        sparse_dl: bool,
-        has_injective_distinct: bool,
-        injective_specs: &'a [(TermId, Vec<TermId>)],
-        has_set_or_bag_terms: bool,
+        handles: TheoryHandles<'a>,
+        tables: AtomTables<'a>,
+        round: Round<'a>,
+        accounting: Accounting<'a>,
     ) -> Self {
+        let TheoryHandles {
+            euf,
+            arith,
+            bv,
+            diff,
+            registered_theories,
+            array_theory,
+        } = handles;
+        let AtomTables {
+            bv_terms,
+            var_to_constraint,
+            var_to_parsed_arith,
+            aprop_reason_to_var,
+            term_to_var,
+            var_to_term,
+            numarg_proxies,
+            interface_const_pins,
+            zero_term,
+            ite_result_terms,
+            boolean_encodings,
+            injective_specs,
+            has_injective_distinct,
+        } = tables;
+        let Round {
+            theory_mode,
+            knobs,
+            max_conflicts,
+            max_bv_embedded_checks,
+            has_array_ops,
+            deadline,
+            logic,
+            pure_dl,
+            sparse_dl,
+            has_set_or_bag_terms,
+        } = round;
+        let Accounting {
+            statistics,
+            derived_reasons,
+        } = accounting;
         #[cfg(not(feature = "std"))]
         let _ = deadline;
         let bv_relevant = !bv_terms.is_empty()
@@ -822,22 +752,41 @@ impl<'a> TheoryManager<'a> {
                 })
             });
         let mut this = Self {
-            has_injective_distinct,
-            injective_specs,
+            round: Round {
+                theory_mode,
+                knobs,
+                max_conflicts,
+                max_bv_embedded_checks,
+                has_array_ops,
+                deadline,
+                logic,
+                pure_dl,
+                sparse_dl,
+                has_set_or_bag_terms,
+            },
+            tables: AtomTables {
+                bv_terms,
+                var_to_constraint,
+                var_to_parsed_arith,
+                aprop_reason_to_var,
+                term_to_var,
+                var_to_term,
+                numarg_proxies,
+                interface_const_pins,
+                zero_term,
+                ite_result_terms,
+                boolean_encodings,
+                injective_specs,
+                has_injective_distinct,
+            },
+            accounting: Accounting {
+                statistics,
+                derived_reasons,
+            },
             colocated_split_proposed: FxHashSet::default(),
             colocated_split_pairs: Vec::new(),
             manager,
             theories: TheoryRegistry::new(euf, arith, bv, diff, registered_theories),
-            bv_terms,
-            var_to_constraint,
-            var_to_parsed_arith,
-            aprop_reason_to_var,
-            term_to_var,
-            var_to_term,
-            numarg_proxies,
-            zero_term,
-            ite_result_terms,
-            derived_reasons,
             level_stack: vec![0],
             undecided_arith_atoms: None,
             atom_derive_ver: FxHashMap::default(),
@@ -849,11 +798,6 @@ impl<'a> TheoryManager<'a> {
             processed_lit_marks: vec![0],
             processed_lits: FxHashSet::default(),
             processed_count: 0,
-            theory_mode,
-            knobs,
-            statistics,
-            max_conflicts,
-            has_array_ops,
             arrangement_splits: Vec::new(),
             is_dl_family: logic
                 .map(|l| matches!(l, "QF_UFIDL" | "UFIDL"))
@@ -891,15 +835,12 @@ impl<'a> TheoryManager<'a> {
             bv_atom_unmodelled: false,
             bv_relevant,
             bv_euf_undecided: false,
-            boolean_encodings,
             bv_embedded_check_ceiling: bv_budget::effective_bv_embedded_check_ceiling(
                 max_bv_embedded_checks,
             ),
             unjustified_conflict: false,
             abstention_exhausted: false,
             array_theory,
-            #[cfg(feature = "std")]
-            deadline,
             assigned_pol_gen: Vec::new(),
             assigned_pol_val: Vec::new(),
             assigned_pol_cur: 1,
@@ -910,7 +851,6 @@ impl<'a> TheoryManager<'a> {
             trail_index: Vec::new(),
             assigned_level: Vec::new(),
             tautological_reasons: FxHashSet::default(),
-            interface_const_pins,
             euf_eq_atoms: var_to_constraint
                 .iter()
                 .filter_map(|(&v, c)| match c {
@@ -1002,7 +942,7 @@ impl TheoryCallback for TheoryManager<'_> {
         let bool_sort = self.manager.sorts.bool_sort;
         let mut entry: Vec<(TermId, bool)> = Vec::with_capacity(clause.len());
         for &lit in clause {
-            let Some(&term) = self.var_to_term.get(lit.var().index()) else {
+            let Some(&term) = self.tables.var_to_term.get(lit.var().index()) else {
                 if tracing::enabled!(target: "nixie_solver::cert", tracing::Level::DEBUG) {
                     tracing::debug!(target: "nixie_solver::cert",
                         "[lemma-poison] unassigned var {} in clause of {} literals",
@@ -1010,7 +950,7 @@ impl TheoryCallback for TheoryManager<'_> {
                         clause.len()
                     );
                 }
-                self.derived_reasons.lemma_log_poisoned = true;
+                self.accounting.derived_reasons.lemma_log_poisoned = true;
                 return;
             };
             let int_sort = self.manager.sorts.int_sort;
@@ -1047,12 +987,12 @@ impl TheoryCallback for TheoryManager<'_> {
                         self.manager.get(term).map(|t| &t.kind)
                     );
                 }
-                self.derived_reasons.lemma_log_poisoned = true;
+                self.accounting.derived_reasons.lemma_log_poisoned = true;
                 return;
             }
             entry.push((term, !lit.is_neg()));
         }
-        self.derived_reasons.push_theory_lemma(entry);
+        self.accounting.derived_reasons.push_theory_lemma(entry);
     }
 
     fn on_assignment(&mut self, lit: Lit) -> TheoryCheckResult {
@@ -1078,16 +1018,16 @@ impl TheoryCallback for TheoryManager<'_> {
         self.set_assigned_level(var, self.current_level);
 
         if (self.bv_relevant || self.theories.euf().has_app_nodes())
-            && let Some(term) = self.var_to_term.get(var.index()).copied()
+            && let Some(term) = self.tables.var_to_term.get(var.index()).copied()
         {
             self.theories.bv().assert_bool_value(term, is_positive);
         }
 
-        if !self.var_to_constraint.contains_key(&var) {
+        if !self.tables.var_to_constraint.contains_key(&var) {
             // Plain Boolean selectors also constrain BV circuits. Retain them
             // in the shadow trail so a lazy replay restores their exact scope.
             if (self.bv_relevant || self.theories.euf().has_app_nodes())
-                && self.var_to_term.get(var.index()).is_some()
+                && self.tables.var_to_term.get(var.index()).is_some()
             {
                 let atom = TrailAtom {
                     var,
@@ -1117,14 +1057,14 @@ impl TheoryCallback for TheoryManager<'_> {
         // Theories registered through the trait alone hear every asserted
         // term with its polarity, before the built-in paths run.
         if self.theories.has_registered()
-            && let Some(term) = self.var_to_term.get(var.index()).copied()
+            && let Some(term) = self.tables.var_to_term.get(var.index()).copied()
             && let Some(result) = self.assert_registered(term, is_positive)
         {
             return result;
         }
 
         // Track propagation
-        self.statistics.propagations += 1;
+        self.accounting.statistics.propagations += 1;
 
         // Lazy mode keeps a deduplicated, level-stamped shadow of the complete
         // SAT trail and rebuilds the theory solvers from it in `final_check`.
@@ -1134,7 +1074,7 @@ impl TheoryCallback for TheoryManager<'_> {
         // at lower levels.  The next candidate can then be accepted against a
         // strict subset of its theory atoms (the array-incompleteness false-SAT
         // was one such case).
-        if self.theory_mode == TheoryMode::Lazy {
+        if self.round.theory_mode == TheoryMode::Lazy {
             match self.trail_idx_of(var) {
                 Some(idx) => {
                     self.assignment_trail[idx] = TrailAtom {
@@ -1164,7 +1104,7 @@ impl TheoryCallback for TheoryManager<'_> {
 
         // Eager mode: process immediately
         // Check if this variable has a theory constraint
-        let Some(constraint) = self.var_to_constraint.get(&var).cloned() else {
+        let Some(constraint) = self.tables.var_to_constraint.get(&var).cloned() else {
             return TheoryCheckResult::Sat;
         };
 
@@ -1197,7 +1137,7 @@ impl TheoryCallback for TheoryManager<'_> {
             // existing (correct) incremental behaviour.
             Some(idx)
                 if self.assignment_trail[idx].is_positive != is_positive
-                    && self.bv_terms.is_empty() =>
+                    && self.tables.bv_terms.is_empty() =>
             {
                 self.assignment_trail[idx] = TrailAtom {
                     var,
@@ -1208,7 +1148,7 @@ impl TheoryCallback for TheoryManager<'_> {
                 self.assignment_trail_max_level =
                     self.assignment_trail_max_level.max(self.current_level);
                 self.processed_count += 1;
-                self.statistics.theory_propagations += 1;
+                self.accounting.statistics.theory_propagations += 1;
 
                 // Process the flipped literal against the current (stale) state
                 // first.  If it stays consistent, keep that result – the extra
@@ -1237,9 +1177,11 @@ impl TheoryCallback for TheoryManager<'_> {
                 };
                 let result = direct;
                 if matches!(result, TheoryCheckResult::Conflict(_)) {
-                    self.statistics.theory_conflicts += 1;
-                    self.statistics.conflicts += 1;
-                    if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+                    self.accounting.statistics.theory_conflicts += 1;
+                    self.accounting.statistics.conflicts += 1;
+                    if self.round.max_conflicts > 0
+                        && self.accounting.statistics.conflicts >= self.round.max_conflicts
+                    {
                         self.resource_exhausted = true;
                         return TheoryCheckResult::Sat;
                     }
@@ -1267,18 +1209,20 @@ impl TheoryCallback for TheoryManager<'_> {
         }
 
         self.processed_count += 1;
-        self.statistics.theory_propagations += 1;
+        self.accounting.statistics.theory_propagations += 1;
 
         let moved_arith = is_positive || !matches!(constraint, Constraint::Eq(..));
         let result = self.process_constraint(var, constraint, is_positive, self.manager);
 
         // Track theory conflicts
         if matches!(result, TheoryCheckResult::Conflict(_)) {
-            self.statistics.theory_conflicts += 1;
-            self.statistics.conflicts += 1;
+            self.accounting.statistics.theory_conflicts += 1;
+            self.accounting.statistics.conflicts += 1;
 
             // Check conflict limit
-            if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+            if self.round.max_conflicts > 0
+                && self.accounting.statistics.conflicts >= self.round.max_conflicts
+            {
                 // Resource exhaustion: we are dropping a real conflict to stop
                 // the search.  Flag it so the solver answers Unknown, not Sat.
                 self.resource_exhausted = true;
@@ -1301,15 +1245,15 @@ impl TheoryCallback for TheoryManager<'_> {
         #[cfg(feature = "std")]
         if matches!(result, TheoryCheckResult::Sat)
             && moved_arith
-            && self.var_to_parsed_arith.contains_key(&var)
+            && self.tables.var_to_parsed_arith.contains_key(&var)
         {
-            let mode = self.knobs.bound_prop;
+            let mode = self.round.knobs.bound_prop;
             if mode != crate::knobs::BoundPropMode::Off
                 && self.bound_prop_armed
                 && let Some(props) = self
                     .derive_arith_bound_propagations(mode == crate::knobs::BoundPropMode::Tighten)
             {
-                self.statistics.theory_propagations += props.len() as u64;
+                self.accounting.statistics.theory_propagations += props.len() as u64;
                 return TheoryCheckResult::Propagated(props);
             }
         }
@@ -1318,7 +1262,7 @@ impl TheoryCallback for TheoryManager<'_> {
             && self.eq_atom_watches
             && let Some(props) = self.drain_forced_eq_atoms()
         {
-            self.statistics.theory_propagations += props.len() as u64;
+            self.accounting.statistics.theory_propagations += props.len() as u64;
             return TheoryCheckResult::Propagated(props);
         }
 
@@ -1331,10 +1275,10 @@ impl TheoryCallback for TheoryManager<'_> {
         #[cfg(feature = "std")]
         if self.aprop_row_enabled()
             && matches!(result, TheoryCheckResult::Sat)
-            && self.var_to_parsed_arith.contains_key(&var)
+            && self.tables.var_to_parsed_arith.contains_key(&var)
             && let Some(props) = self.arith_row_propagations(var)
         {
-            self.statistics.theory_propagations += props.len() as u64;
+            self.accounting.statistics.theory_propagations += props.len() as u64;
             return TheoryCheckResult::Propagated(props);
         }
 
@@ -1520,13 +1464,13 @@ impl TheoryCallback for TheoryManager<'_> {
         // pure-EUF inputs only when not eagerly interned (the eager path
         // keeps its own interning discipline).
         if level == 0
-            && self.theory_mode != TheoryMode::Lazy
+            && self.round.theory_mode != TheoryMode::Lazy
             && self.theories.euf().has_app_nodes()
             && !self.restart_resync_disabled()
         {
-            let arith_bearing = !self.var_to_parsed_arith.is_empty()
+            let arith_bearing = !self.tables.var_to_parsed_arith.is_empty()
                 || !self.array_theory.is_empty()
-                || !self.bv_terms.is_empty();
+                || !self.tables.bv_terms.is_empty();
             if arith_bearing || !self.eager_interned {
                 let _ = self.resync_theory_state();
             }

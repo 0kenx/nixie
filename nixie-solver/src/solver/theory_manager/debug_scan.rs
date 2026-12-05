@@ -32,7 +32,7 @@ impl TheoryManager<'_> {
     }
 
     pub(super) fn debug_first_model_violation(&self) -> Option<String> {
-        for (var, constraint) in self.var_to_constraint.iter() {
+        for (var, constraint) in self.tables.var_to_constraint.iter() {
             let Some(is_pos) = self.assigned_pol_of(*var) else {
                 continue;
             };
@@ -44,7 +44,7 @@ impl TheoryManager<'_> {
                 | Constraint::Le(..)
                 | Constraint::Gt(..)
                 | Constraint::Ge(..) => {
-                    let Some(parsed) = self.var_to_parsed_arith.get(var) else {
+                    let Some(parsed) = self.tables.var_to_parsed_arith.get(var) else {
                         continue;
                     };
                     let mut val = Rational64::from_integer(0);

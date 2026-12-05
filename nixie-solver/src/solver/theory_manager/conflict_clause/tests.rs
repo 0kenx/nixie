@@ -4,6 +4,7 @@
 use super::*;
 use crate::solver::array_theory::ArrayTheory;
 use crate::solver::theory_manager::DerivedReasons;
+use crate::solver::theory_manager::{Accounting, AtomTables, Round, TheoryHandles};
 use crate::solver::types::{Constraint, ParsedArithConstraint, Statistics, TheoryMode};
 use nixie_core::ast::TermManager;
 use nixie_sat::Var;
@@ -62,40 +63,46 @@ impl Fixture {
         let zero_term = self.terms.mk_int(0);
         TheoryManager::new(
             &self.terms,
-            &mut self.euf,
-            &mut self.arith,
-            &mut self.bv,
-            &mut self.diff,
-            &mut self.registered_theories,
-            &mut self.array_theory,
-            &self.bv_terms,
-            &self.var_to_constraint,
-            &self.var_to_parsed_arith,
-            &self.aprop_reason_to_var,
-            &self.term_to_var,
-            &self.var_to_term,
-            &self.numarg_proxies,
-            &self.interface_const_pins,
-            zero_term,
-            &self.ite_result_terms,
-            &mut self.derived_reasons,
-            TheoryMode::Eager,
-            crate::knobs::SolverKnobs::default(),
-            &mut self.statistics,
-            0,
-            0,
-            0,
-            false,
-            false,
-            None,
-            None,
-            Some("QF_UFIDL"),
-            false,
-            true,
-            false,
-            &[],
-            // No set or bag terms: the issue-#50 propagations unarmed.
-            false,
+            TheoryHandles {
+                euf: &mut self.euf,
+                arith: &mut self.arith,
+                bv: &mut self.bv,
+                diff: &mut self.diff,
+                registered_theories: &mut self.registered_theories,
+                array_theory: &mut self.array_theory,
+            },
+            AtomTables {
+                bv_terms: &self.bv_terms,
+                var_to_constraint: &self.var_to_constraint,
+                var_to_parsed_arith: &self.var_to_parsed_arith,
+                aprop_reason_to_var: &self.aprop_reason_to_var,
+                term_to_var: &self.term_to_var,
+                var_to_term: &self.var_to_term,
+                numarg_proxies: &self.numarg_proxies,
+                interface_const_pins: &self.interface_const_pins,
+                zero_term,
+                ite_result_terms: &self.ite_result_terms,
+                boolean_encodings: None,
+                has_injective_distinct: false,
+                injective_specs: &[],
+            },
+            Round {
+                theory_mode: TheoryMode::Eager,
+                knobs: crate::knobs::SolverKnobs::default(),
+                max_conflicts: 0,
+                max_bv_embedded_checks: 0,
+                has_array_ops: false,
+                deadline: None,
+                logic: Some("QF_UFIDL"),
+                pure_dl: false,
+                sparse_dl: true,
+                // No set or bag terms: the issue-#50 propagations unarmed.
+                has_set_or_bag_terms: false,
+            },
+            Accounting {
+                statistics: &mut self.statistics,
+                derived_reasons: &mut self.derived_reasons,
+            },
         )
     }
 }

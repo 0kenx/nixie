@@ -67,7 +67,10 @@ impl TheoryManager<'_> {
         // the negative polarity (a disequality) never reached the simplex in
         // `process_constraint` either (the trichotomy clauses carry the
         // split), so the replay mirrors that.
-        if matches!(self.var_to_constraint.get(&var), Some(Constraint::Eq(_, _))) {
+        if matches!(
+            self.tables.var_to_constraint.get(&var),
+            Some(Constraint::Eq(_, _))
+        ) {
             if is_positive {
                 self.theories.arith().assert_eq(terms, constant, reason);
             }
@@ -152,7 +155,7 @@ impl TheoryManager<'_> {
 
                     // For arithmetic equalities, also send to ArithSolver
                     self.intern_arith_shared_terms(var, manager);
-                    if let Some(parsed) = self.var_to_parsed_arith.get(&var).cloned() {
+                    if let Some(parsed) = self.tables.var_to_parsed_arith.get(&var).cloned() {
                         // Pure-DL fast path: the dense core owns arithmetic
                         // (conflicts + propagation); the simplex never sees
                         // the atom (Z3 `setup_QF_IDL`'s dense solver).
@@ -452,7 +455,7 @@ impl TheoryManager<'_> {
                 // Look up the pre-parsed linear constraint for arithmetic.
                 // Clone out so the immutable borrow ends before the `&mut self`
                 // DL/arith conflict checks below.
-                let Some(parsed) = self.var_to_parsed_arith.get(&var).cloned() else {
+                let Some(parsed) = self.tables.var_to_parsed_arith.get(&var).cloned() else {
                     return TheoryCheckResult::Sat;
                 };
                 {
@@ -695,12 +698,14 @@ impl TheoryManager<'_> {
         // This also ensures the DL check below sees the current assignment,
         // rather than the stale/empty graph that existed before the old pending
         // batch was processed.
-        if self.theory_mode == TheoryMode::Lazy {
+        if self.round.theory_mode == TheoryMode::Lazy {
             let replay = self.resync_theory_state();
             if let TheoryCheckResult::Conflict(conflict) = replay {
-                self.statistics.theory_conflicts += 1;
-                self.statistics.conflicts += 1;
-                if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+                self.accounting.statistics.theory_conflicts += 1;
+                self.accounting.statistics.conflicts += 1;
+                if self.round.max_conflicts > 0
+                    && self.accounting.statistics.conflicts >= self.round.max_conflicts
+                {
                     self.resource_exhausted = true;
                     return TheoryCheckResult::Sat;
                 }
@@ -743,7 +748,7 @@ impl TheoryManager<'_> {
         // DL conflict backstop at full assignment using the incrementally-
         // maintained solver (one full `check()` here is cheap – once per final
         // check, not per atom).  A negative cycle is a sound refutation.
-        if !self.var_to_parsed_arith.is_empty()
+        if !self.tables.var_to_parsed_arith.is_empty()
             && let nixie_theories::DiffLogicResult::Conflict(cycle_terms) =
                 self.theories.diff().check()
         {
@@ -754,11 +759,13 @@ impl TheoryManager<'_> {
         if let Some(conflict_terms) = self.theories.euf().check_conflicts() {
             // Convert TermIds to Lits for the conflict clause
             let conflict = self.conflict_from_terms(&conflict_terms);
-            self.statistics.theory_conflicts += 1;
-            self.statistics.conflicts += 1;
+            self.accounting.statistics.theory_conflicts += 1;
+            self.accounting.statistics.conflicts += 1;
 
             // Check conflict limit
-            if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+            if self.round.max_conflicts > 0
+                && self.accounting.statistics.conflicts >= self.round.max_conflicts
+            {
                 // Dropping a real EUF conflict at the limit: flag it so the
                 // solver reports Unknown rather than trusting Sat.
                 self.resource_exhausted = true;
@@ -769,8 +776,8 @@ impl TheoryManager<'_> {
         }
 
         if self.array_theory.is_empty()
-            && self.var_to_parsed_arith.is_empty()
-            && self.bv_terms.is_empty()
+            && self.tables.var_to_parsed_arith.is_empty()
+            && self.tables.bv_terms.is_empty()
         {
             // (The pure-EUF per-final-check `resync_theory_state` replay used
             // to live here; it moved to the restart hook in `on_backtrack` –
@@ -788,9 +795,11 @@ impl TheoryManager<'_> {
         // stages).  SOUND: only ever merges a term with the value the array
         // axiom *proves* it equals, so it can only strengthen, never fabricate.
         if let Some(r) = self.propagate_array_read_over_write() {
-            self.statistics.theory_conflicts += 1;
-            self.statistics.conflicts += 1;
-            if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+            self.accounting.statistics.theory_conflicts += 1;
+            self.accounting.statistics.conflicts += 1;
+            if self.round.max_conflicts > 0
+                && self.accounting.statistics.conflicts >= self.round.max_conflicts
+            {
                 self.resource_exhausted = true;
                 return TheoryCheckResult::Sat;
             }
@@ -800,9 +809,11 @@ impl TheoryManager<'_> {
         // `select(a, k)` / `select(b, k)` are EUF-equal (extensionality then
         // forces `a = b`).
         if let Some(r) = self.check_array_extensionality() {
-            self.statistics.theory_conflicts += 1;
-            self.statistics.conflicts += 1;
-            if self.max_conflicts > 0 && self.statistics.conflicts >= self.max_conflicts {
+            self.accounting.statistics.theory_conflicts += 1;
+            self.accounting.statistics.conflicts += 1;
+            if self.round.max_conflicts > 0
+                && self.accounting.statistics.conflicts >= self.round.max_conflicts
+            {
                 self.resource_exhausted = true;
                 return TheoryCheckResult::Sat;
             }
@@ -840,8 +851,8 @@ impl TheoryManager<'_> {
             let mut propagate_dedup: FxHashSet<(TermId, TermId)> = FxHashSet::default();
             let eq_result = self.propagate_euf_equalities_to_arith(&mut propagate_dedup);
             if let TheoryCheckResult::Conflict(_) = eq_result {
-                self.statistics.theory_conflicts += 1;
-                self.statistics.conflicts += 1;
+                self.accounting.statistics.theory_conflicts += 1;
+                self.accounting.statistics.conflicts += 1;
                 return eq_result;
             }
         }
@@ -869,10 +880,11 @@ impl TheoryManager<'_> {
                                 self.theories.arith().ensure_feasible_or_conflict()
                             {
                                 let conflict = self.conflict_from_terms(&conflict_terms);
-                                self.statistics.theory_conflicts += 1;
-                                self.statistics.conflicts += 1;
-                                if self.max_conflicts > 0
-                                    && self.statistics.conflicts >= self.max_conflicts
+                                self.accounting.statistics.theory_conflicts += 1;
+                                self.accounting.statistics.conflicts += 1;
+                                if self.round.max_conflicts > 0
+                                    && self.accounting.statistics.conflicts
+                                        >= self.round.max_conflicts
                                 {
                                     self.resource_exhausted = true;
                                     return TheoryCheckResult::Sat;
@@ -906,7 +918,7 @@ impl TheoryManager<'_> {
                             // Cost: O(#ite-terms) – one value lookup + at most one
                             // probe per term (only the constant it's assigned).
                             let mut theory_props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
-                            for &term in self.ite_result_terms {
+                            for &term in self.tables.ite_result_terms {
                                 let Some(val) = self.theories.arith().value(term) else {
                                     continue;
                                 };
@@ -933,7 +945,7 @@ impl TheoryManager<'_> {
                                 let mut reason_lits: SmallVec<[Lit; 8]> = SmallVec::new();
                                 let mut ok = true;
                                 for &r in &reasons {
-                                    match self.term_to_var.get(&r) {
+                                    match self.tables.term_to_var.get(&r) {
                                         Some(&var) if self.assigned_pol_of(var) == Some(true) => {
                                             reason_lits.push(Lit::pos(var));
                                         }
@@ -954,7 +966,8 @@ impl TheoryManager<'_> {
                                 }
                             }
                             if !theory_props.is_empty() {
-                                self.statistics.theory_propagations += theory_props.len() as u64;
+                                self.accounting.statistics.theory_propagations +=
+                                    theory_props.len() as u64;
                                 return TheoryCheckResult::Propagated(theory_props);
                             }
                             // Arithmetic is consistent, now check model-based theory combination
@@ -968,12 +981,12 @@ impl TheoryManager<'_> {
                                 aprop_tick(2);
                             }
                             let conflict = self.conflict_from_terms(&conflict_terms);
-                            self.statistics.theory_conflicts += 1;
-                            self.statistics.conflicts += 1;
+                            self.accounting.statistics.theory_conflicts += 1;
+                            self.accounting.statistics.conflicts += 1;
 
                             // Check conflict limit
-                            if self.max_conflicts > 0
-                                && self.statistics.conflicts >= self.max_conflicts
+                            if self.round.max_conflicts > 0
+                                && self.accounting.statistics.conflicts >= self.round.max_conflicts
                             {
                                 // Dropping a real arithmetic conflict at the limit:
                                 // flag it so the solver reports Unknown, not Sat.
@@ -1048,8 +1061,8 @@ impl TheoryManager<'_> {
             match verdict {
                 Ok(TraitResult::Sat) => {}
                 Ok(TraitResult::Unsat(terms)) => {
-                    self.statistics.theory_conflicts += 1;
-                    self.statistics.conflicts += 1;
+                    self.accounting.statistics.theory_conflicts += 1;
+                    self.accounting.statistics.conflicts += 1;
                     return Some(self.conflict_from_terms(&terms));
                 }
                 Ok(TraitResult::Unknown | TraitResult::Propagate(_)) | Err(_) => {
@@ -1085,8 +1098,8 @@ impl TheoryManager<'_> {
             match verdict {
                 Ok(TraitResult::Sat) => {}
                 Ok(TraitResult::Unsat(terms)) => {
-                    self.statistics.theory_conflicts += 1;
-                    self.statistics.conflicts += 1;
+                    self.accounting.statistics.theory_conflicts += 1;
+                    self.accounting.statistics.conflicts += 1;
                     return Some(self.conflict_from_terms(&terms));
                 }
                 Ok(TraitResult::Unknown | TraitResult::Propagate(_)) | Err(_) => {
