@@ -19,7 +19,7 @@ use nixie_time::{Duration, Instant};
 use smallvec::SmallVec;
 
 use super::conflict_driven::ConflictScores;
-use super::counterexample::CounterExampleGenerator;
+use super::counterexample::{CounterExampleGenerator, enumerate_combinations};
 use super::heuristics::MBQIBudget;
 use super::instantiation::InstantiationEngine;
 use super::lazy_instantiation::LazyInstantiator;
@@ -1930,7 +1930,7 @@ impl MBQIIntegration {
             if candidate_lists.is_empty() || candidate_lists.iter().any(|c| c.is_empty()) {
                 continue;
             }
-            let combos = self.enumerate_combinations_blind(&candidate_lists, 2000);
+            let combos = enumerate_combinations(&candidate_lists, usize::MAX, 2000);
             for combo in combos {
                 let mut subst = FxHashMap::default();
                 for (i, &val) in combo.iter().enumerate() {
@@ -2093,7 +2093,7 @@ impl MBQIIntegration {
             }
 
             // Enumerate combinations
-            let combos = self.enumerate_combinations_blind(&candidate_lists, 500);
+            let combos = enumerate_combinations(&candidate_lists, usize::MAX, 500);
             for combo in combos {
                 // Build substitution
                 let mut subst = FxHashMap::default();
@@ -2590,13 +2590,16 @@ impl MBQIIntegration {
                                 _ => manager.mk_implies(sl, sr),
                             },
                         },
-                        BinKind::Eq => self.simplify_eq(sl, sr, manager),
-                        BinKind::Le => self.simplify_le(sl, sr, manager),
-                        BinKind::Lt => self.simplify_lt(sl, sr, manager),
+                        // The constructors fold numeral operands (mixed
+                        // `Int` / `Real` included, which the private folds
+                        // this replaces did not).
+                        BinKind::Eq => manager.mk_eq(sl, sr),
+                        BinKind::Le => manager.mk_le(sl, sr),
+                        BinKind::Lt => manager.mk_lt(sl, sr),
                         // a >= b ≡ b <= a
-                        BinKind::Ge => self.simplify_le(sr, sl, manager),
+                        BinKind::Ge => manager.mk_le(sr, sl),
                         // a > b ≡ b < a
-                        BinKind::Gt => self.simplify_lt(sr, sl, manager),
+                        BinKind::Gt => manager.mk_lt(sr, sl),
                         BinKind::Select => manager.mk_select(sl, sr),
                     };
                     cache.insert(term, result);
@@ -2672,107 +2675,6 @@ impl MBQIIntegration {
             }
         }
         value
-    }
-
-    /// Simplify `lhs = rhs` when both are integer constants
-    fn simplify_eq(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        if lhs == rhs {
-            return manager.mk_true();
-        }
-        let l = manager.get(lhs).cloned();
-        let r = manager.get(rhs).cloned();
-        if let (Some(lt), Some(rt)) = (l, r) {
-            if let (TermKind::IntConst(a), TermKind::IntConst(b)) = (&lt.kind, &rt.kind) {
-                return if a == b {
-                    manager.mk_true()
-                } else {
-                    manager.mk_false()
-                };
-            }
-        }
-        manager.mk_eq(lhs, rhs)
-    }
-
-    /// Simplify `lhs <= rhs` when both are integer constants
-    fn simplify_le(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        let l = manager.get(lhs).cloned();
-        let r = manager.get(rhs).cloned();
-        if let (Some(lt), Some(rt)) = (l, r) {
-            if let (TermKind::IntConst(a), TermKind::IntConst(b)) = (&lt.kind, &rt.kind) {
-                return if a <= b {
-                    manager.mk_true()
-                } else {
-                    manager.mk_false()
-                };
-            }
-        }
-        manager.mk_le(lhs, rhs)
-    }
-
-    /// Simplify `lhs < rhs` when both are integer constants
-    fn simplify_lt(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        let l = manager.get(lhs).cloned();
-        let r = manager.get(rhs).cloned();
-        if let (Some(lt), Some(rt)) = (l, r) {
-            if let (TermKind::IntConst(a), TermKind::IntConst(b)) = (&lt.kind, &rt.kind) {
-                return if a < b {
-                    manager.mk_true()
-                } else {
-                    manager.mk_false()
-                };
-            }
-        }
-        manager.mk_lt(lhs, rhs)
-    }
-
-    /// Enumerate all combinations up to a maximum total count.
-    fn enumerate_combinations_blind(
-        &self,
-        candidates: &[Vec<TermId>],
-        max_total: usize,
-    ) -> Vec<Vec<TermId>> {
-        if candidates.is_empty() {
-            return vec![vec![]];
-        }
-
-        let mut results = Vec::new();
-        let mut indices = vec![0usize; candidates.len()];
-
-        loop {
-            let combo: Vec<TermId> = indices
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &idx)| candidates.get(i).and_then(|c| c.get(idx).copied()))
-                .collect();
-
-            if combo.len() == candidates.len() {
-                results.push(combo);
-            }
-
-            if results.len() >= max_total {
-                break;
-            }
-
-            // Increment indices (odometer style)
-            let mut carry = true;
-            for (i, idx) in indices.iter_mut().enumerate() {
-                if carry {
-                    *idx += 1;
-                    let limit = candidates.get(i).map_or(1, |c| c.len());
-                    if *idx >= limit {
-                        *idx = 0;
-                    } else {
-                        carry = false;
-                    }
-                }
-            }
-
-            if carry {
-                break;
-            }
-        }
-
-        results
     }
 }
 

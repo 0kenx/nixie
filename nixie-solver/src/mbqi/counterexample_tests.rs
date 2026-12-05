@@ -98,39 +98,55 @@ fn test_cex_generator_with_limits() {
 
 #[test]
 fn test_enumerate_combinations_empty() {
-    let generator = CounterExampleGenerator::new();
-    let combos = generator.enumerate_combinations(&[], 10, 100);
+    let combos = enumerate_combinations(&[], 10, 100);
     assert_eq!(combos.len(), 1);
     assert!(combos[0].is_empty());
 }
 
 #[test]
 fn test_enumerate_combinations_single() {
-    let generator = CounterExampleGenerator::new();
     let candidates = vec![vec![TermId::new(1), TermId::new(2)]];
-    let combos = generator.enumerate_combinations(&candidates, 10, 100);
+    let combos = enumerate_combinations(&candidates, 10, 100);
     assert_eq!(combos.len(), 2);
 }
 
 #[test]
 fn test_enumerate_combinations_multiple() {
-    let generator = CounterExampleGenerator::new();
     let candidates = vec![
         vec![TermId::new(1), TermId::new(2)],
         vec![TermId::new(3), TermId::new(4)],
     ];
-    let combos = generator.enumerate_combinations(&candidates, 10, 100);
+    let combos = enumerate_combinations(&candidates, 10, 100);
     assert_eq!(combos.len(), 4); // 2 * 2
+}
+
+/// The per-dimension cap keeps the leading candidates of each dimension
+/// (the counterexample generator's budget); `usize::MAX` lifts it (the
+/// integration's blind enumeration); `max_total` stops the odometer.
+#[test]
+fn test_enumerate_combinations_caps() {
+    use nixie_core::ast::TermId;
+    let candidates = vec![
+        vec![TermId::new(1), TermId::new(2), TermId::new(3)],
+        vec![TermId::new(4), TermId::new(5)],
+    ];
+    let leading = enumerate_combinations(&candidates, 2, 100);
+    assert_eq!(leading.len(), 4);
+    assert!(leading.iter().all(|c| !c.contains(&TermId::new(3))));
+    let blind = enumerate_combinations(&candidates, usize::MAX, 100);
+    assert_eq!(blind.len(), 6);
+    assert_eq!(blind[0], vec![TermId::new(1), TermId::new(4)]);
+    assert_eq!(blind[5], vec![TermId::new(3), TermId::new(5)]);
+    assert_eq!(enumerate_combinations(&candidates, usize::MAX, 3).len(), 3);
 }
 
 #[test]
 fn test_enumerate_combinations_limit() {
-    let generator = CounterExampleGenerator::new();
     let candidates = vec![
         vec![TermId::new(1), TermId::new(2), TermId::new(3)],
         vec![TermId::new(4), TermId::new(5), TermId::new(6)],
     ];
-    let combos = generator.enumerate_combinations(&candidates, 10, 5);
+    let combos = enumerate_combinations(&candidates, 10, 5);
     assert!(combos.len() <= 5);
 }
 

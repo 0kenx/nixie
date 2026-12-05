@@ -389,10 +389,11 @@ impl CounterExampleGenerator {
         }
 
         // Enumerate combinations of candidates
-        let combinations = self.enumerate_combinations(
+        // Generate more combinations than we need.
+        let combinations = enumerate_combinations(
             &candidates,
             self.max_candidates_per_var,
-            self.max_cex_per_quantifier * 20, // Generate more combinations than we need
+            self.max_cex_per_quantifier * 20,
         );
 
         self.stats.num_combinations_tried += combinations.len();
@@ -734,59 +735,6 @@ impl CounterExampleGenerator {
                 }
             }
         }
-    }
-
-    /// Enumerate combinations of candidates
-    fn enumerate_combinations(
-        &self,
-        candidates: &[Vec<TermId>],
-        max_per_dim: usize,
-        max_total: usize,
-    ) -> Vec<Vec<TermId>> {
-        if candidates.is_empty() {
-            return vec![vec![]];
-        }
-
-        let mut results = Vec::new();
-        let mut indices = vec![0usize; candidates.len()];
-
-        loop {
-            // Build current combination
-            let combo: Vec<TermId> = indices
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &idx)| candidates.get(i).and_then(|c| c.get(idx).copied()))
-                .collect();
-
-            if combo.len() == candidates.len() {
-                results.push(combo);
-            }
-
-            if results.len() >= max_total {
-                break;
-            }
-
-            // Increment indices (like odometer)
-            let mut carry = true;
-            for (i, idx) in indices.iter_mut().enumerate() {
-                if carry {
-                    *idx += 1;
-                    let limit = candidates.get(i).map_or(1, |c| c.len().min(max_per_dim));
-                    if *idx >= limit {
-                        *idx = 0;
-                    } else {
-                        carry = false;
-                    }
-                }
-            }
-
-            if carry {
-                // Overflow - tried all combinations
-                break;
-            }
-        }
-
-        results
     }
 
     /// Substitute a quantifier's bound variables in `term`, by variable name.
@@ -2022,6 +1970,58 @@ pub enum RefinementStrategy {
     ConflictLearning,
     /// Generalize from counterexamples
     Generalization,
+}
+
+/// Enumerate combinations of candidates
+pub(crate) fn enumerate_combinations(
+    candidates: &[Vec<TermId>],
+    max_per_dim: usize,
+    max_total: usize,
+) -> Vec<Vec<TermId>> {
+    if candidates.is_empty() {
+        return vec![vec![]];
+    }
+
+    let mut results = Vec::new();
+    let mut indices = vec![0usize; candidates.len()];
+
+    loop {
+        // Build current combination
+        let combo: Vec<TermId> = indices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &idx)| candidates.get(i).and_then(|c| c.get(idx).copied()))
+            .collect();
+
+        if combo.len() == candidates.len() {
+            results.push(combo);
+        }
+
+        if results.len() >= max_total {
+            break;
+        }
+
+        // Increment indices (like odometer)
+        let mut carry = true;
+        for (i, idx) in indices.iter_mut().enumerate() {
+            if carry {
+                *idx += 1;
+                let limit = candidates.get(i).map_or(1, |c| c.len().min(max_per_dim));
+                if *idx >= limit {
+                    *idx = 0;
+                } else {
+                    carry = false;
+                }
+            }
+        }
+
+        if carry {
+            // Overflow - tried all combinations
+            break;
+        }
+    }
+
+    results
 }
 
 /// Statistics for counterexample generation
