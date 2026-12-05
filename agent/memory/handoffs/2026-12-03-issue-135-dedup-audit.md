@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `1b27ad68` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `5ebb9860` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -54,6 +54,7 @@ what the next session should read first.
 | `569f16fb` | #133 | the model checker's `Rational64` folds are checked, overflow is the constructors' (exact); `Neg` and the four comparisons are the constructors' (−17); fixes a wrap that MBQI's verdict trusted |
 | `5ca744e4` | #133 | model completion's `eval_to_const` folds through the constructors (18 000-tree differential); fixes unchecked `Rational64` sums in the code that writes model values (−31) |
 | `1b27ad68` | #133 | the two odometer enumerators are one; the integration's three `simplify_*` folds are the constructors' (−82) – item 3 met |
+| `5ebb9860` | #132 | the secondary list, first half: `rewrite_and` / `or`, the six FP predicates, the two quantifier constructors, the parser's `expect_*`, the facade's `assert_*` – one body each (−94); counter-identical, 1.0004 |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -229,6 +230,15 @@ before it.
   failing test alone before believing a regression.
 * **Never put a line count in a title without `git diff --numstat` per file** –
   three titles in a row were off (a two-file stat read as one file's).
+
+## A probe that passed a bug (#132)
+
+The first draft of the unified connective rewrite answered `x` for `x ∨ ¬x`
+(any non-`true` term read as `false`, so `¬x` fell to the identity arm).
+`rewrite::bool::tests::test_or_tautology` failed; **the 25-cell probe was
+counter-identical on that very build** – no standing cell reaches the shape.
+The protocol is both gates: the unit suites first, then the probe. When a
+step touches a rewriter, run its crate's tests before building anything.
 
 ## An incident, so it is not repeated
 
