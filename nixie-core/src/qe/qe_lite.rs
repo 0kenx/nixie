@@ -146,27 +146,7 @@ impl QeLiteSolver {
         body: TermId,
         manager: &mut TermManager,
     ) -> QeLiteResult {
-        let mut current = body;
-        let mut remaining: Vec<(Spur, SortId)> = Vec::new();
-        for &(spur, sort) in vars {
-            let name = manager.resolve_str(spur).to_string();
-            let var_id = manager.mk_var(&name, sort);
-            match self.try_eliminate_one_exists(var_id, current, manager) {
-                Some(new_body) => current = new_body,
-                None => remaining.push((spur, sort)),
-            }
-        }
-
-        if remaining.is_empty() {
-            self.stats.successes += 1;
-            QeLiteResult::Eliminated(current)
-        } else if remaining.len() < vars.len() {
-            self.stats.simplifications = self.stats.simplifications.saturating_add(1);
-            let rebuilt = self.rebuild_exists(&remaining, current, manager);
-            QeLiteResult::Simplified(rebuilt)
-        } else {
-            QeLiteResult::Unchanged
-        }
+        self.eliminate_qvar(vars, body, true, manager)
     }
 
     /// Eliminate a universal quantifier `∀vars. body`, one variable at a time.
@@ -176,12 +156,29 @@ impl QeLiteSolver {
         body: TermId,
         manager: &mut TermManager,
     ) -> QeLiteResult {
+        self.eliminate_qvar(vars, body, false, manager)
+    }
+
+    /// The one loop behind both quantifiers: eliminate what the per-variable
+    /// rules can (`is_exists` selects theirs), and rebuild over the rest.
+    fn eliminate_qvar(
+        &mut self,
+        vars: &[(Spur, SortId)],
+        body: TermId,
+        is_exists: bool,
+        manager: &mut TermManager,
+    ) -> QeLiteResult {
         let mut current = body;
         let mut remaining: Vec<(Spur, SortId)> = Vec::new();
         for &(spur, sort) in vars {
             let name = manager.resolve_str(spur).to_string();
             let var_id = manager.mk_var(&name, sort);
-            match self.try_eliminate_one_forall(var_id, current, manager) {
+            let eliminated = if is_exists {
+                self.try_eliminate_one_exists(var_id, current, manager)
+            } else {
+                self.try_eliminate_one_forall(var_id, current, manager)
+            };
+            match eliminated {
                 Some(new_body) => current = new_body,
                 None => remaining.push((spur, sort)),
             }
@@ -192,7 +189,11 @@ impl QeLiteSolver {
             QeLiteResult::Eliminated(current)
         } else if remaining.len() < vars.len() {
             self.stats.simplifications = self.stats.simplifications.saturating_add(1);
-            let rebuilt = self.rebuild_forall(&remaining, current, manager);
+            let rebuilt = if is_exists {
+                self.rebuild_exists(&remaining, current, manager)
+            } else {
+                self.rebuild_forall(&remaining, current, manager)
+            };
             QeLiteResult::Simplified(rebuilt)
         } else {
             QeLiteResult::Unchanged

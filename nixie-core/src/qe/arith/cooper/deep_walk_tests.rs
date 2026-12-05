@@ -23,7 +23,10 @@ fn test_mentions_x_shared_dag_is_fast() {
     let elim = CooperEliminator::new();
     assert!(elim.mentions_x(a, x_spur, &tm));
     assert!(!elim.mentions_x(a, z_spur, &tm));
-    assert_eq!(elim.find_var_sort(a, x_spur, &tm), Some(int_sort));
+    assert_eq!(
+        super::super::lra::find_var_sort(a, x_spur, &tm),
+        Some(int_sort)
+    );
 }
 
 fn int_var(tm: &mut TermManager, name: &str) -> TermId {

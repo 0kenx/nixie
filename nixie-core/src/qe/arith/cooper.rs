@@ -432,38 +432,7 @@ impl CooperEliminator {
         let Some(int_sort) = int_sort else {
             return false;
         };
-        self.find_var_sort(id, x_spur, tm) == Some(int_sort)
-    }
-
-    /// Sort of the first syntactic occurrence of `x`, found with an explicit
-    /// stack that preserves the left-to-right order of the recursive walk.
-    fn find_var_sort(
-        &self,
-        id: TermId,
-        x_spur: crate::interner::Spur,
-        tm: &TermManager,
-    ) -> Option<crate::sort::SortId> {
-        let mut stack = vec![id];
-        let mut visited: crate::prelude::FxHashSet<TermId> = crate::prelude::FxHashSet::default();
-
-        while let Some(current) = stack.pop() {
-            if !visited.insert(current) {
-                continue;
-            }
-            let Some(term) = tm.get(current) else {
-                continue;
-            };
-            if let TermKind::Var(s) = term.kind {
-                if s == x_spur {
-                    return Some(term.sort);
-                }
-                continue;
-            }
-            let children = crate::ast::traversal::get_children(&term.kind);
-            stack.extend(children.iter().rev().copied());
-        }
-
-        None
+        super::lra::find_var_sort(id, x_spur, tm) == Some(int_sort)
     }
 
     /// Parse `id` into a [`LinearForm`], or `None` if `x` occurs non-linearly.

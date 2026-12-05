@@ -739,31 +739,7 @@ impl CnfValidator {
     /// ¬(A ∧ B) ⟺ ¬A ∨ ¬B
     #[must_use]
     pub fn validate_demorgan_and(input: &str, output: &str) -> RuleValidation {
-        let (Some(fi), Some(fo)) = (parse_formula(input), parse_formula(output)) else {
-            return RuleValidation::Unchecked(format!(
-                "Could not parse formulas for De Morgan (AND) check: {input:?} -> {output:?}"
-            ));
-        };
-        let Formula::Not(inner) = &fi else {
-            return RuleValidation::Invalid(format!("Expected a negation as input, got {input}"));
-        };
-        let Formula::And(conjuncts) = inner.as_ref() else {
-            return RuleValidation::Invalid(format!("Expected a negated conjunction, got {input}"));
-        };
-        let expected = Formula::Or(
-            conjuncts
-                .iter()
-                .cloned()
-                .map(|c| Formula::Not(Box::new(c)))
-                .collect(),
-        );
-        if formula_equiv(&expected, &fo) {
-            RuleValidation::Valid
-        } else {
-            RuleValidation::Invalid(format!(
-                "De Morgan (AND) mismatch: expected {expected}, got {fo}"
-            ))
-        }
+        Self::validate_demorgan(input, output, true)
     }
 
     /// Validate De Morgan's law (OR)
@@ -771,29 +747,44 @@ impl CnfValidator {
     /// ¬(A ∨ B) ⟺ ¬A ∧ ¬B
     #[must_use]
     pub fn validate_demorgan_or(input: &str, output: &str) -> RuleValidation {
+        Self::validate_demorgan(input, output, false)
+    }
+
+    /// The one De Morgan check behind the two public validators: the
+    /// negated connective (`and` when `negated_and`, else `or`) becomes the
+    /// other connective over the negated operands.
+    fn validate_demorgan(input: &str, output: &str, negated_and: bool) -> RuleValidation {
+        let which = if negated_and { "AND" } else { "OR" };
         let (Some(fi), Some(fo)) = (parse_formula(input), parse_formula(output)) else {
             return RuleValidation::Unchecked(format!(
-                "Could not parse formulas for De Morgan (OR) check: {input:?} -> {output:?}"
+                "Could not parse formulas for De Morgan ({which}) check: {input:?} -> {output:?}"
             ));
         };
         let Formula::Not(inner) = &fi else {
             return RuleValidation::Invalid(format!("Expected a negation as input, got {input}"));
         };
-        let Formula::Or(disjuncts) = inner.as_ref() else {
-            return RuleValidation::Invalid(format!("Expected a negated disjunction, got {input}"));
+        let negated = |c: &Formula| Formula::Not(Box::new(c.clone()));
+        let expected = match (negated_and, inner.as_ref()) {
+            (true, Formula::And(conjuncts)) => Formula::Or(conjuncts.iter().map(negated).collect()),
+            (false, Formula::Or(disjuncts)) => {
+                Formula::And(disjuncts.iter().map(negated).collect())
+            }
+            (true, _) => {
+                return RuleValidation::Invalid(format!(
+                    "Expected a negated conjunction, got {input}"
+                ));
+            }
+            (false, _) => {
+                return RuleValidation::Invalid(format!(
+                    "Expected a negated disjunction, got {input}"
+                ));
+            }
         };
-        let expected = Formula::And(
-            disjuncts
-                .iter()
-                .cloned()
-                .map(|c| Formula::Not(Box::new(c)))
-                .collect(),
-        );
         if formula_equiv(&expected, &fo) {
             RuleValidation::Valid
         } else {
             RuleValidation::Invalid(format!(
-                "De Morgan (OR) mismatch: expected {expected}, got {fo}"
+                "De Morgan ({which}) mismatch: expected {expected}, got {fo}"
             ))
         }
     }
