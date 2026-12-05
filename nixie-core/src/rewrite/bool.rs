@@ -15,6 +15,47 @@ use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::*;
 use smallvec::SmallVec;
 
+/// `and` or `or`, for [`BoolRewriter::rewrite_connective`]: the two are
+/// duals, and every difference between them is one of these items.
+#[derive(Clone, Copy)]
+enum Conn {
+    And,
+    Or,
+}
+
+impl Conn {
+    /// The truth of the constant that forces the connective's value; its
+    /// negation is the identity. `false` for `and`, `true` for `or`.
+    fn dominant(self) -> bool {
+        matches!(self, Conn::Or)
+    }
+
+    /// The operands, when `kind` is this connective.
+    fn nested(self, kind: &TermKind) -> Option<&[TermId]> {
+        match (self, kind) {
+            (Conn::And, TermKind::And(args)) | (Conn::Or, TermKind::Or(args)) => Some(args),
+            _ => None,
+        }
+    }
+
+    /// The connective over `args`.
+    fn build(self, manager: &mut TermManager, args: impl IntoIterator<Item = TermId>) -> TermId {
+        match self {
+            Conn::And => manager.mk_and(args),
+            Conn::Or => manager.mk_or(args),
+        }
+    }
+
+    /// The statistics key of the fired rule – the name the separate
+    /// rewrite always had.
+    fn rule(self, and: &'static str, or: &'static str) -> &'static str {
+        match self {
+            Conn::And => and,
+            Conn::Or => or,
+        }
+    }
+}
+
 /// Boolean rewriter
 #[derive(Debug, Clone)]
 pub struct BoolRewriter {
@@ -142,34 +183,46 @@ impl BoolRewriter {
         }
     }
 
-    /// Rewrite AND
-    fn rewrite_and(
+    /// Rewrite `and` or `or` (`conn`): one body, since the two are duals –
+    /// the constant one operand forces on the whole connective, the
+    /// constant that is the identity, the nested form it flattens, and the
+    /// rule names are [`Conn`]'s.
+    fn rewrite_connective(
         &mut self,
         args: &[TermId],
+        conn: Conn,
         ctx: &mut RewriteContext,
         manager: &mut TermManager,
     ) -> RewriteResult {
+        // The truth of a Boolean constant, `None` for anything else.
+        let dominant = conn.dominant();
+        let truth_of = |t: TermId| match manager.get(t).map(|n| &n.kind) {
+            Some(TermKind::True) => Some(true),
+            Some(TermKind::False) => Some(false),
+            _ => None,
+        };
         let mut result: SmallVec<[TermId; 8]> = SmallVec::new();
         let mut seen: FxHashSet<TermId> = FxHashSet::default();
         let mut changed = false;
 
         for &arg in args {
-            // false ∧ ... → false
-            if self.is_false(arg, manager) {
-                ctx.stats_mut().record_rule("bool_and_false");
-                return RewriteResult::Rewritten(manager.mk_false());
+            // The dominating constant: `false ∧ ... → false`, `true ∨ ... → true`.
+            if truth_of(arg) == Some(dominant) {
+                ctx.stats_mut()
+                    .record_rule(conn.rule("bool_and_false", "bool_or_true"));
+                return RewriteResult::Rewritten(manager.mk_bool(dominant));
             }
 
-            // true ∧ x → x
-            if self.is_true(arg, manager) {
+            // The identity: `true ∧ x → x`, `false ∨ x → x`.
+            if truth_of(arg) == Some(!dominant) {
                 changed = true;
                 continue;
             }
 
-            // Flatten nested ANDs
+            // Flatten nested connectives of the same kind.
             if self.flatten
                 && let Some(t) = manager.get(arg)
-                && let TermKind::And(nested) = &t.kind
+                && let Some(nested) = conn.nested(&t.kind)
             {
                 changed = true;
                 for &nested_arg in nested {
@@ -177,8 +230,10 @@ impl BoolRewriter {
                         // Check for complement
                         for &existing in &result {
                             if self.is_negation_of(nested_arg, existing, manager) {
-                                ctx.stats_mut().record_rule("bool_and_complement");
-                                return RewriteResult::Rewritten(manager.mk_false());
+                                ctx.stats_mut().record_rule(
+                                    conn.rule("bool_and_complement", "bool_or_tautology"),
+                                );
+                                return RewriteResult::Rewritten(manager.mk_bool(dominant));
                             }
                         }
                         seen.insert(nested_arg);
@@ -188,15 +243,16 @@ impl BoolRewriter {
                 continue;
             }
 
-            // Check for complement: x ∧ ¬x → false
+            // Complement: `x ∧ ¬x → false`, `x ∨ ¬x → true`.
             for &existing in &result {
                 if self.is_negation_of(arg, existing, manager) {
-                    ctx.stats_mut().record_rule("bool_and_complement");
-                    return RewriteResult::Rewritten(manager.mk_false());
+                    ctx.stats_mut()
+                        .record_rule(conn.rule("bool_and_complement", "bool_or_tautology"));
+                    return RewriteResult::Rewritten(manager.mk_bool(dominant));
                 }
             }
 
-            // Idempotence: x ∧ x → x
+            // Idempotence: `x ∧ x → x`, `x ∨ x → x`.
             if !seen.contains(&arg) {
                 seen.insert(arg);
                 result.push(arg);
@@ -216,101 +272,16 @@ impl BoolRewriter {
         }
 
         if !changed {
-            return RewriteResult::Unchanged(manager.mk_and(args.to_vec()));
+            return RewriteResult::Unchanged(conn.build(manager, args.iter().copied()));
         }
 
-        ctx.stats_mut().record_rule("bool_and_simplify");
+        ctx.stats_mut()
+            .record_rule(conn.rule("bool_and_simplify", "bool_or_simplify"));
 
         match result.len() {
-            0 => RewriteResult::Rewritten(manager.mk_true()),
+            0 => RewriteResult::Rewritten(manager.mk_bool(!dominant)),
             1 => RewriteResult::Rewritten(result[0]),
-            _ => RewriteResult::Rewritten(manager.mk_and(result.to_vec())),
-        }
-    }
-
-    /// Rewrite OR
-    fn rewrite_or(
-        &mut self,
-        args: &[TermId],
-        ctx: &mut RewriteContext,
-        manager: &mut TermManager,
-    ) -> RewriteResult {
-        let mut result: SmallVec<[TermId; 8]> = SmallVec::new();
-        let mut seen: FxHashSet<TermId> = FxHashSet::default();
-        let mut changed = false;
-
-        for &arg in args {
-            // true ∨ ... → true
-            if self.is_true(arg, manager) {
-                ctx.stats_mut().record_rule("bool_or_true");
-                return RewriteResult::Rewritten(manager.mk_true());
-            }
-
-            // false ∨ x → x
-            if self.is_false(arg, manager) {
-                changed = true;
-                continue;
-            }
-
-            // Flatten nested ORs
-            if self.flatten
-                && let Some(t) = manager.get(arg)
-                && let TermKind::Or(nested) = &t.kind
-            {
-                changed = true;
-                for &nested_arg in nested {
-                    if !seen.contains(&nested_arg) {
-                        // Check for tautology
-                        for &existing in &result {
-                            if self.is_negation_of(nested_arg, existing, manager) {
-                                ctx.stats_mut().record_rule("bool_or_tautology");
-                                return RewriteResult::Rewritten(manager.mk_true());
-                            }
-                        }
-                        seen.insert(nested_arg);
-                        result.push(nested_arg);
-                    }
-                }
-                continue;
-            }
-
-            // Check for tautology: x ∨ ¬x → true
-            for &existing in &result {
-                if self.is_negation_of(arg, existing, manager) {
-                    ctx.stats_mut().record_rule("bool_or_tautology");
-                    return RewriteResult::Rewritten(manager.mk_true());
-                }
-            }
-
-            // Idempotence: x ∨ x → x
-            if !seen.contains(&arg) {
-                seen.insert(arg);
-                result.push(arg);
-            } else {
-                changed = true;
-            }
-        }
-
-        // Sort for canonicalization
-        if self.sort_args {
-            let mut sorted = result.clone();
-            sorted.sort_by_key(|t| t.0);
-            if sorted != result {
-                changed = true;
-                result = sorted;
-            }
-        }
-
-        if !changed {
-            return RewriteResult::Unchanged(manager.mk_or(args.to_vec()));
-        }
-
-        ctx.stats_mut().record_rule("bool_or_simplify");
-
-        match result.len() {
-            0 => RewriteResult::Rewritten(manager.mk_false()),
-            1 => RewriteResult::Rewritten(result[0]),
-            _ => RewriteResult::Rewritten(manager.mk_or(result.to_vec())),
+            _ => RewriteResult::Rewritten(conn.build(manager, result.iter().copied())),
         }
     }
 
@@ -523,13 +494,13 @@ impl Rewriter for BoolRewriter {
 
         match &t.kind {
             TermKind::Not(arg) => self.rewrite_not(*arg, ctx, manager),
-            TermKind::And(args) => {
+            TermKind::And(args) | TermKind::Or(args) => {
+                let conn = match &t.kind {
+                    TermKind::Or(_) => Conn::Or,
+                    _ => Conn::And,
+                };
                 let args_cloned = args.clone();
-                self.rewrite_and(&args_cloned, ctx, manager)
-            }
-            TermKind::Or(args) => {
-                let args_cloned = args.clone();
-                self.rewrite_or(&args_cloned, ctx, manager)
+                self.rewrite_connective(&args_cloned, conn, ctx, manager)
             }
             TermKind::Implies(lhs, rhs) => self.rewrite_implies(*lhs, *rhs, ctx, manager),
             TermKind::Ite(cond, then_br, else_br) => {

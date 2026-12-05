@@ -71,6 +71,34 @@ pub(super) fn is_rounding_mode_literal(symbol: &str) -> bool {
     )
 }
 
+/// What [`Parser::expect_token`](super::Parser) expects of the next token.
+#[derive(Clone, Copy)]
+pub(super) enum Want {
+    Symbol,
+    Keyword,
+    String,
+}
+
+impl Want {
+    fn name(self) -> &'static str {
+        match self {
+            Want::Symbol => "symbol",
+            Want::Keyword => "keyword",
+            Want::String => "string",
+        }
+    }
+
+    /// Read the wanted text out of `kind`, or hand `kind` back unread.
+    fn take(self, kind: TokenKind) -> core::result::Result<String, TokenKind> {
+        match (self, kind) {
+            (Want::Symbol, TokenKind::Symbol(s))
+            | (Want::Keyword, TokenKind::Keyword(s))
+            | (Want::String, TokenKind::StringLit(s)) => Ok(s),
+            (_, other) => Err(other),
+        }
+    }
+}
+
 impl<'a> Parser<'a> {
     /// Expect an opening parenthesis '('
     pub(super) fn expect_lparen(&mut self) -> Result<()> {
@@ -92,26 +120,28 @@ impl<'a> Parser<'a> {
     }
 
     /// Expect a symbol token and return its string value
-    pub(super) fn expect_symbol(&mut self) -> Result<String> {
+    /// Expect a non-negative numeral token and return its `u64` value
+    /// (FSM commands index states and symbols positionally).
+    /// Consume the next token and expect it to be a symbol, a keyword or a
+    /// string literal (`want`), as [`Want::take`] reads it.
+    pub(super) fn expect_token(&mut self, want: Want) -> Result<String> {
         let token = self
             .lexer
             .next_token()
             .ok_or_else(|| NixieError::ParseError {
                 position: self.lexer.position(),
-                message: "expected symbol, found end of input".to_string(),
+                message: format!("expected {}, found end of input", want.name()),
             })?;
 
-        match token.kind {
-            TokenKind::Symbol(s) => Ok(s),
-            _ => Err(NixieError::ParseError {
+        match want.take(token.kind) {
+            Ok(s) => Ok(s),
+            Err(kind) => Err(NixieError::ParseError {
                 position: token.start,
-                message: format!("expected symbol, found {:?}", token.kind),
+                message: format!("expected {}, found {:?}", want.name(), kind),
             }),
         }
     }
 
-    /// Expect a non-negative numeral token and return its `u64` value
-    /// (FSM commands index states and symbols positionally).
     pub(super) fn expect_numeral_u64(&mut self, what: &str) -> Result<u64> {
         let token = self
             .lexer
@@ -160,43 +190,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Expect a keyword token (e.g., :named) and return its string value (without leading colon)
-    pub(super) fn expect_keyword(&mut self) -> Result<String> {
-        let token = self
-            .lexer
-            .next_token()
-            .ok_or_else(|| NixieError::ParseError {
-                position: self.lexer.position(),
-                message: "expected keyword, found end of input".to_string(),
-            })?;
-
-        match token.kind {
-            TokenKind::Keyword(k) => Ok(k),
-            _ => Err(NixieError::ParseError {
-                position: token.start,
-                message: format!("expected keyword, found {:?}", token.kind),
-            }),
-        }
-    }
-
     /// Expect a string literal token and return its content
-    pub(super) fn expect_string(&mut self) -> Result<String> {
-        let token = self
-            .lexer
-            .next_token()
-            .ok_or_else(|| NixieError::ParseError {
-                position: self.lexer.position(),
-                message: "expected string, found end of input".to_string(),
-            })?;
-
-        match token.kind {
-            TokenKind::StringLit(s) => Ok(s),
-            _ => Err(NixieError::ParseError {
-                position: token.start,
-                message: format!("expected string, found {:?}", token.kind),
-            }),
-        }
-    }
-
     /// Resolve a sort reference, preferring a fully-resolved `define-sort`
     /// alias registered in the sort manager (see the `"define-sort"` command
     /// handler below) over the parser's own textual, symbol-only alias table
@@ -486,16 +480,16 @@ impl<'a> Parser<'a> {
             });
         }
 
-        let cmd_name = self.expect_symbol()?;
+        let cmd_name = self.expect_token(Want::Symbol)?;
 
         let cmd = match cmd_name.as_str() {
             "set-logic" => {
-                let logic = self.expect_symbol()?;
+                let logic = self.expect_token(Want::Symbol)?;
                 self.expect_rparen()?;
                 Command::SetLogic(logic)
             }
             "set-option" => {
-                let opt = self.expect_keyword()?;
+                let opt = self.expect_token(Want::Keyword)?;
                 // Accept any faithful value token (symbol/bool, numeral,
                 // decimal, string, hex or binary literal) instead of only
                 // symbols; error out rather than silently dropping the
@@ -529,7 +523,7 @@ impl<'a> Parser<'a> {
                 Command::SetOption(opt, val)
             }
             "declare-const" => {
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 let sort_id = self.resolve_sort()?;
                 self.expect_rparen()?;
                 self.constants.insert(name.clone(), sort_id);
@@ -537,7 +531,7 @@ impl<'a> Parser<'a> {
                 Command::DeclareConst(name, sort_str)
             }
             "declare-fsm" => {
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 let states = self.expect_numeral_u64("declare-fsm states")?;
                 let alphabet = self.expect_numeral_u64("declare-fsm alphabet")?;
                 self.expect_rparen()?;
@@ -548,7 +542,7 @@ impl<'a> Parser<'a> {
                 }
             }
             "fsm.initial" | "fsm.accepting" => {
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 let state = self.expect_numeral_u64(&cmd_name)?;
                 self.expect_rparen()?;
                 if cmd_name == "fsm.initial" {
@@ -558,7 +552,7 @@ impl<'a> Parser<'a> {
                 }
             }
             "fsm.transition" => {
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 let from = self.expect_numeral_u64("fsm.transition from")?;
                 let to = self.expect_numeral_u64("fsm.transition to")?;
                 let label = self.expect_fsm_label()?;
@@ -583,7 +577,7 @@ impl<'a> Parser<'a> {
                 }
             }
             "fsm.accepts" => {
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 self.expect_lparen()?;
                 let mut word = Vec::new();
                 loop {
@@ -595,7 +589,7 @@ impl<'a> Parser<'a> {
                     }
                     word.push(self.expect_numeral_u64("fsm.accepts word symbol")?);
                 }
-                let result = self.expect_symbol()?;
+                let result = self.expect_token(Want::Symbol)?;
                 self.expect_rparen()?;
                 // Declare the result constant so subsequent terms can
                 // reference it by name (the same registration declare-const
@@ -605,7 +599,7 @@ impl<'a> Parser<'a> {
                 Command::FsmAccepts { name, word, result }
             }
             "declare-fun" => {
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 self.expect_lparen()?;
                 let mut arg_sorts = Vec::new();
                 let mut arg_sort_ids = Vec::new();
@@ -767,7 +761,7 @@ impl<'a> Parser<'a> {
                 Command::GetUnsatCore
             }
             "get-option" => {
-                let opt = self.expect_keyword()?;
+                let opt = self.expect_token(Want::Keyword)?;
                 self.expect_rparen()?;
                 Command::GetOption(opt)
             }
@@ -827,12 +821,12 @@ impl<'a> Parser<'a> {
                 Command::Exit
             }
             "echo" => {
-                let msg = self.expect_string()?;
+                let msg = self.expect_token(Want::String)?;
                 self.expect_rparen()?;
                 Command::Echo(msg)
             }
             "set-info" => {
-                let keyword = self.expect_keyword()?;
+                let keyword = self.expect_token(Want::Keyword)?;
                 // Accept any faithful attribute value shape (string, symbol,
                 // numeral, decimal, hex/binary literal, or a parenthesized
                 // s-expression) instead of only string/symbol. The standard
@@ -845,13 +839,13 @@ impl<'a> Parser<'a> {
                 Command::SetInfo(keyword, value)
             }
             "get-info" => {
-                let keyword = self.expect_keyword()?;
+                let keyword = self.expect_token(Want::Keyword)?;
                 self.expect_rparen()?;
                 Command::GetInfo(keyword)
             }
             "define-sort" => {
                 // (define-sort name (params) sort-expr)
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 self.expect_lparen()?;
                 let mut params = Vec::new();
                 loop {
@@ -861,7 +855,7 @@ impl<'a> Parser<'a> {
                         self.lexer.next_token();
                         break;
                     }
-                    params.push(self.expect_symbol()?);
+                    params.push(self.expect_token(Want::Symbol)?);
                 }
 
                 if !params.is_empty() {
@@ -951,7 +945,7 @@ impl<'a> Parser<'a> {
             }
             "define-fun" => {
                 // (define-fun name ((param sort) ...) ret-sort body)
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 self.expect_lparen()?;
 
                 let mut params: Vec<(String, String)> = Vec::new();
@@ -973,7 +967,7 @@ impl<'a> Parser<'a> {
                         break;
                     }
                     self.expect_lparen()?;
-                    let param_name = self.expect_symbol()?;
+                    let param_name = self.expect_token(Want::Symbol)?;
                     let param_sort_id = self.resolve_sort()?;
                     let param_sort = self.sort_id_to_string(param_sort_id);
                     self.expect_rparen()?;
@@ -1054,7 +1048,7 @@ impl<'a> Parser<'a> {
             "declare-datatype" => self.parse_declare_datatype()?,
             "declare-sort" => {
                 // (declare-sort <symbol> <numeral>)
-                let name = self.expect_symbol()?;
+                let name = self.expect_token(Want::Symbol)?;
                 let arity = self.parse_optional_numeral(0)?;
                 self.expect_rparen()?;
                 // Record the parametric-sort declaration (arity 0 is the
@@ -1149,7 +1143,7 @@ impl<'a> Parser<'a> {
             }
 
             self.expect_lparen()?;
-            let dt_name = self.expect_symbol()?;
+            let dt_name = self.expect_token(Want::Symbol)?;
             // Skip the arity
             if let Some(t) = self.lexer.peek()
                 && matches!(t.kind, TokenKind::Numeral(_))
@@ -1228,7 +1222,7 @@ impl<'a> Parser<'a> {
             }
 
             self.expect_lparen()?;
-            let ctor_name = self.expect_symbol()?;
+            let ctor_name = self.expect_token(Want::Symbol)?;
 
             let mut selectors = Vec::new();
             let mut selector_defs = Vec::new();
@@ -1241,7 +1235,7 @@ impl<'a> Parser<'a> {
                 }
 
                 self.expect_lparen()?;
-                let selector_name = self.expect_symbol()?;
+                let selector_name = self.expect_token(Want::Symbol)?;
                 // Parse a full sort expression (not just a bare symbol) so
                 // parametric selector sorts like `(Array Int Int)` or
                 // `(_ BitVec 8)` parse correctly instead of erroring.
@@ -1276,7 +1270,7 @@ impl<'a> Parser<'a> {
 
     /// Parse `(declare-datatype name (...))` – single-datatype form
     fn parse_declare_datatype(&mut self) -> Result<Command> {
-        let name = self.expect_symbol()?;
+        let name = self.expect_token(Want::Symbol)?;
         self.expect_lparen()?;
 
         // Register the sort before the constructor group is parsed so a

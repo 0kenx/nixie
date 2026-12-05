@@ -26,6 +26,7 @@ use super::{Attribute, AttributeValue, Parser, parse_decimal_to_rational};
 use crate::ast::{RoundingMode, TermId};
 use crate::error::{NixieError, Result};
 use crate::prelude::*;
+use crate::smtlib::parser::commands::Want;
 use crate::sort::SortId;
 #[cfg(feature = "std")]
 use core::cell::Cell;
@@ -637,7 +638,7 @@ impl Parser<'_> {
                     state.in_body = true;
                 } else {
                     self.expect_lparen()?;
-                    state.pending = Some(self.expect_symbol()?);
+                    state.pending = Some(self.expect_token(Want::Symbol)?);
                 }
                 Ok(false)
             }
@@ -1223,7 +1224,7 @@ impl Parser<'_> {
     /// parse error the surface mandates reporting (there are no lambdas or
     /// function sorts to carry any other spelling).
     fn parse_bag_fun_operand(&mut self, op: &str) -> Result<(String, SortId, SortId)> {
-        let name = self.expect_symbol()?;
+        let name = self.expect_token(Want::Symbol)?;
         if let Some(def) = self.function_defs.get(&name) {
             if def.param_vars.len() != 1 {
                 return Err(NixieError::ParseError {
@@ -1269,7 +1270,7 @@ impl Parser<'_> {
     /// second argument's sort equal to the codomain, exactly CVC5's
     /// `BAG_FOLD` type rule. Returns `(name, T1, T2)`.
     fn parse_bag_fold_fun_operand(&mut self, op: &str) -> Result<(String, SortId, SortId)> {
-        let name = self.expect_symbol()?;
+        let name = self.expect_token(Want::Symbol)?;
         let bad = |what: String| NixieError::ParseError {
             position: self.lexer.position(),
             message: what,
@@ -1324,10 +1325,10 @@ impl Parser<'_> {
 
     /// Head of the form `((as name Sort) ...)` or `((_ name i ...) ...)`.
     fn open_sexpr_head(&mut self) -> Result<Opened> {
-        let qualifier = self.expect_symbol()?;
+        let qualifier = self.expect_token(Want::Symbol)?;
         if qualifier == "as" {
             // SMT-LIB qualified identifier: `(as <symbol> <sort>)`.
-            let symbol = self.expect_symbol()?;
+            let symbol = self.expect_token(Want::Symbol)?;
             let sort = self.parse_sort()?;
             self.expect_rparen()?; // closes the `(as ...)` form
             return Ok(Opened::Frame(Frame::op(
@@ -1342,7 +1343,7 @@ impl Parser<'_> {
             });
         }
 
-        let name = self.expect_symbol()?;
+        let name = self.expect_token(Want::Symbol)?;
         let indices = self.parse_indices_closing()?;
 
         if name == "is" {
@@ -1415,7 +1416,7 @@ impl Parser<'_> {
 
     /// Head of the flattened form `(_ name i ... args)`, just after the `_`.
     fn open_flat_indexed_head(&mut self) -> Result<Opened> {
-        let name = self.expect_symbol()?;
+        let name = self.expect_token(Want::Symbol)?;
 
         // Indices, leaving the closing `)` in place.
         let mut numeric: Vec<u32> = Vec::new();
@@ -1615,7 +1616,7 @@ impl Parser<'_> {
         // (cvc5 accepts it beside the `#f5m7` literal). Other ascriptions
         // are rejected honestly below rather than guessed at.
         if op == "as" {
-            let name = self.expect_symbol()?;
+            let name = self.expect_token(Want::Symbol)?;
             let sort = self.parse_sort()?;
             self.expect_rparen()?;
             if let Some(value_str) = name.strip_prefix("ff")
@@ -1759,7 +1760,7 @@ impl Parser<'_> {
             state.in_body = true;
         } else {
             self.expect_lparen()?; // opens the first `(name value)` pair
-            state.pending = Some(self.expect_symbol()?);
+            state.pending = Some(self.expect_token(Want::Symbol)?);
         }
         Ok(Opened::Frame(Frame::Let(state)))
     }

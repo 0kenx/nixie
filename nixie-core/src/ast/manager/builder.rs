@@ -2622,30 +2622,7 @@ impl TermManager {
         P: IntoIterator<Item = Q>,
         Q: IntoIterator<Item = TermId>,
     {
-        use crate::interner::Spur;
-        let vars: SmallVec<[(Spur, SortId); 2]> = vars
-            .into_iter()
-            .map(|(name, sort)| (self.intern_str(name), sort))
-            .collect();
-
-        if vars.is_empty() {
-            return body;
-        }
-
-        let patterns: SmallVec<[SmallVec<[TermId; 2]>; 2]> = patterns
-            .into_iter()
-            .map(|p| p.into_iter().collect())
-            .collect();
-
-        let sort = self.sorts.bool_sort;
-        self.intern(
-            TermKind::Forall {
-                vars,
-                body,
-                patterns,
-            },
-            sort,
-        )
+        self.mk_quant_with_patterns(true, vars, body, patterns)
     }
 
     /// Create an existential quantifier without patterns
@@ -2660,6 +2637,22 @@ impl TermManager {
     /// Create an existential quantifier with instantiation patterns
     pub fn mk_exists_with_patterns<'a, P, Q>(
         &mut self,
+        vars: impl IntoIterator<Item = (&'a str, SortId)>,
+        body: TermId,
+        patterns: P,
+    ) -> TermId
+    where
+        P: IntoIterator<Item = Q>,
+        Q: IntoIterator<Item = TermId>,
+    {
+        self.mk_quant_with_patterns(false, vars, body, patterns)
+    }
+
+    /// The one quantifier constructor behind the two: a quantifier over no
+    /// variables is its body.
+    fn mk_quant_with_patterns<'a, P, Q>(
+        &mut self,
+        is_forall: bool,
         vars: impl IntoIterator<Item = (&'a str, SortId)>,
         body: TermId,
         patterns: P,
@@ -2684,14 +2677,20 @@ impl TermManager {
             .collect();
 
         let sort = self.sorts.bool_sort;
-        self.intern(
+        let kind = if is_forall {
+            TermKind::Forall {
+                vars,
+                body,
+                patterns,
+            }
+        } else {
             TermKind::Exists {
                 vars,
                 body,
                 patterns,
-            },
-            sort,
-        )
+            }
+        };
+        self.intern(kind, sort)
     }
 
     /// Create a let expression

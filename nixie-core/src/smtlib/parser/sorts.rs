@@ -4,6 +4,7 @@ use super::super::lexer::TokenKind;
 use super::Parser;
 use crate::error::{NixieError, Result};
 use crate::prelude::*;
+use crate::smtlib::parser::commands::Want;
 use crate::sort::SortId;
 #[cfg(feature = "std")]
 use core::cell::Cell;
@@ -70,7 +71,7 @@ impl<'a> Parser<'a> {
             }
 
             self.expect_lparen()?;
-            let name = self.expect_symbol()?;
+            let name = self.expect_token(Want::Symbol)?;
             let sort = self.parse_sort()?;
             self.expect_rparen()?;
             vars.push((name, sort));
@@ -493,7 +494,7 @@ impl<'a> Parser<'a> {
                         // `u32`-typed indexed-identifier path, whose other
                         // callers rely on that range check.
                         self.lexer.next_token();
-                        let head = self.expect_symbol()?;
+                        let head = self.expect_token(Want::Symbol)?;
                         if head == "FiniteField" || head == "BinaryField" {
                             return self.finish_finite_field_sort(head == "BinaryField");
                         }

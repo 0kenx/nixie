@@ -14,6 +14,107 @@
 use super::{RewriteContext, RewriteResult, Rewriter};
 use crate::ast::{RoundingMode, TermId, TermKind, TermManager};
 
+/// The six IEEE 754 classification predicates, for
+/// [`FpRewriter::rewrite_fp_predicate`]: each is settled by its true special
+/// values and by the other special values (false), has its constructor and
+/// its rule names; a finite numeral is neither.
+#[derive(Clone, Copy)]
+enum Pred {
+    Nan,
+    Inf,
+    Zero,
+    Normal,
+    Positive,
+    Negative,
+}
+
+impl Pred {
+    /// The predicate a `TermKind::FpIs…` node applies, with its operand.
+    fn of(kind: &TermKind) -> Option<(Pred, TermId)> {
+        match kind {
+            TermKind::FpIsNaN(arg) => Some((Pred::Nan, *arg)),
+            TermKind::FpIsInfinite(arg) => Some((Pred::Inf, *arg)),
+            TermKind::FpIsZero(arg) => Some((Pred::Zero, *arg)),
+            TermKind::FpIsNormal(arg) => Some((Pred::Normal, *arg)),
+            TermKind::FpIsPositive(arg) => Some((Pred::Positive, *arg)),
+            TermKind::FpIsNegative(arg) => Some((Pred::Negative, *arg)),
+            _ => None,
+        }
+    }
+
+    /// The predicate over `arg`.
+    fn build(self, manager: &mut TermManager, arg: TermId) -> TermId {
+        match self {
+            Pred::Nan => manager.mk_fp_is_nan(arg),
+            Pred::Inf => manager.mk_fp_is_infinite(arg),
+            Pred::Zero => manager.mk_fp_is_zero(arg),
+            Pred::Normal => manager.mk_fp_is_normal(arg),
+            Pred::Positive => manager.mk_fp_is_positive(arg),
+            Pred::Negative => manager.mk_fp_is_negative(arg),
+        }
+    }
+
+    /// Whether an operand's kind settles the predicate: its true special
+    /// values make it true, the other special values make it false, and a
+    /// finite numeral (`None`) leaves it alone.
+    fn of_value(self, kind: &TermKind) -> Option<bool> {
+        let special = matches!(
+            kind,
+            TermKind::FpNaN { .. }
+                | TermKind::FpPlusZero { .. }
+                | TermKind::FpMinusZero { .. }
+                | TermKind::FpPlusInfinity { .. }
+                | TermKind::FpMinusInfinity { .. }
+        );
+        let true_here = match self {
+            Pred::Nan => matches!(kind, TermKind::FpNaN { .. }),
+            Pred::Inf => matches!(
+                kind,
+                TermKind::FpPlusInfinity { .. } | TermKind::FpMinusInfinity { .. }
+            ),
+            Pred::Zero => matches!(
+                kind,
+                TermKind::FpPlusZero { .. } | TermKind::FpMinusZero { .. }
+            ),
+            Pred::Normal => false,
+            Pred::Positive => matches!(
+                kind,
+                TermKind::FpPlusZero { .. } | TermKind::FpPlusInfinity { .. }
+            ),
+            Pred::Negative => matches!(
+                kind,
+                TermKind::FpMinusZero { .. } | TermKind::FpMinusInfinity { .. }
+            ),
+        };
+        if true_here {
+            Some(true)
+        } else if special {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// The statistics key of the fired rule – the name the separate
+    /// rewrite always had.
+    fn rule(self, verdict: bool) -> &'static str {
+        match (self, verdict) {
+            (Pred::Nan, true) => "fp_is_nan_true",
+            (Pred::Nan, false) => "fp_is_nan_false",
+            (Pred::Inf, true) => "fp_is_inf_true",
+            (Pred::Inf, false) => "fp_is_inf_false",
+            (Pred::Zero, true) => "fp_is_zero_true",
+            (Pred::Zero, false) => "fp_is_zero_false",
+            (Pred::Normal, true) => "fp_is_normal_true",
+            (Pred::Normal, false) => "fp_is_normal_false",
+            (Pred::Positive, true) => "fp_is_positive_true",
+            (Pred::Positive, false) => "fp_is_positive_false",
+            (Pred::Negative, true) => "fp_is_negative_true",
+            (Pred::Negative, false) => "fp_is_negative_false",
+        }
+    }
+}
+
 /// Floating-point rewriter
 #[derive(Debug, Clone)]
 pub struct FpRewriter {
@@ -415,181 +516,31 @@ impl FpRewriter {
         }
     }
 
-    /// Rewrite FP isNaN predicate
-    fn rewrite_fp_is_nan(
+    /// Rewrite a classification predicate (`pred`): one body for the six,
+    /// since each is settled by its special values and left alone on a
+    /// finite numeral – the true values, the constructor and the rule names
+    /// are [`Pred`]'s.
+    fn rewrite_fp_predicate(
         &mut self,
+        pred: Pred,
         arg: TermId,
         ctx: &mut RewriteContext,
         manager: &mut TermManager,
     ) -> RewriteResult {
         if !self.simplify_predicates {
-            return RewriteResult::Unchanged(manager.mk_fp_is_nan(arg));
+            return RewriteResult::Unchanged(pred.build(manager, arg));
         }
 
         let Some(t) = manager.get(arg).cloned() else {
-            return RewriteResult::Unchanged(manager.mk_fp_is_nan(arg));
+            return RewriteResult::Unchanged(pred.build(manager, arg));
         };
 
-        match &t.kind {
-            TermKind::FpNaN { .. } => {
-                ctx.stats_mut().record_rule("fp_is_nan_true");
-                RewriteResult::Rewritten(manager.mk_true())
+        match pred.of_value(&t.kind) {
+            Some(verdict) => {
+                ctx.stats_mut().record_rule(pred.rule(verdict));
+                RewriteResult::Rewritten(manager.mk_bool(verdict))
             }
-            TermKind::FpPlusZero { .. }
-            | TermKind::FpMinusZero { .. }
-            | TermKind::FpPlusInfinity { .. }
-            | TermKind::FpMinusInfinity { .. } => {
-                ctx.stats_mut().record_rule("fp_is_nan_false");
-                RewriteResult::Rewritten(manager.mk_false())
-            }
-            _ => RewriteResult::Unchanged(manager.mk_fp_is_nan(arg)),
-        }
-    }
-
-    /// Rewrite FP isInfinite predicate
-    fn rewrite_fp_is_inf(
-        &mut self,
-        arg: TermId,
-        ctx: &mut RewriteContext,
-        manager: &mut TermManager,
-    ) -> RewriteResult {
-        if !self.simplify_predicates {
-            return RewriteResult::Unchanged(manager.mk_fp_is_infinite(arg));
-        }
-
-        let Some(t) = manager.get(arg).cloned() else {
-            return RewriteResult::Unchanged(manager.mk_fp_is_infinite(arg));
-        };
-
-        match &t.kind {
-            TermKind::FpPlusInfinity { .. } | TermKind::FpMinusInfinity { .. } => {
-                ctx.stats_mut().record_rule("fp_is_inf_true");
-                RewriteResult::Rewritten(manager.mk_true())
-            }
-            TermKind::FpNaN { .. } | TermKind::FpPlusZero { .. } | TermKind::FpMinusZero { .. } => {
-                ctx.stats_mut().record_rule("fp_is_inf_false");
-                RewriteResult::Rewritten(manager.mk_false())
-            }
-            _ => RewriteResult::Unchanged(manager.mk_fp_is_infinite(arg)),
-        }
-    }
-
-    /// Rewrite FP isZero predicate
-    fn rewrite_fp_is_zero(
-        &mut self,
-        arg: TermId,
-        ctx: &mut RewriteContext,
-        manager: &mut TermManager,
-    ) -> RewriteResult {
-        if !self.simplify_predicates {
-            return RewriteResult::Unchanged(manager.mk_fp_is_zero(arg));
-        }
-
-        let Some(t) = manager.get(arg).cloned() else {
-            return RewriteResult::Unchanged(manager.mk_fp_is_zero(arg));
-        };
-
-        match &t.kind {
-            TermKind::FpPlusZero { .. } | TermKind::FpMinusZero { .. } => {
-                ctx.stats_mut().record_rule("fp_is_zero_true");
-                RewriteResult::Rewritten(manager.mk_true())
-            }
-            TermKind::FpNaN { .. }
-            | TermKind::FpPlusInfinity { .. }
-            | TermKind::FpMinusInfinity { .. } => {
-                ctx.stats_mut().record_rule("fp_is_zero_false");
-                RewriteResult::Rewritten(manager.mk_false())
-            }
-            _ => RewriteResult::Unchanged(manager.mk_fp_is_zero(arg)),
-        }
-    }
-
-    /// Rewrite FP isNormal predicate
-    fn rewrite_fp_is_normal(
-        &mut self,
-        arg: TermId,
-        ctx: &mut RewriteContext,
-        manager: &mut TermManager,
-    ) -> RewriteResult {
-        if !self.simplify_predicates {
-            return RewriteResult::Unchanged(manager.mk_fp_is_normal(arg));
-        }
-
-        let Some(t) = manager.get(arg).cloned() else {
-            return RewriteResult::Unchanged(manager.mk_fp_is_normal(arg));
-        };
-
-        // Special values are never normal
-        match &t.kind {
-            TermKind::FpNaN { .. }
-            | TermKind::FpPlusInfinity { .. }
-            | TermKind::FpMinusInfinity { .. }
-            | TermKind::FpPlusZero { .. }
-            | TermKind::FpMinusZero { .. } => {
-                ctx.stats_mut().record_rule("fp_is_normal_false");
-                RewriteResult::Rewritten(manager.mk_false())
-            }
-            _ => RewriteResult::Unchanged(manager.mk_fp_is_normal(arg)),
-        }
-    }
-
-    /// Rewrite FP isPositive predicate
-    fn rewrite_fp_is_positive(
-        &mut self,
-        arg: TermId,
-        ctx: &mut RewriteContext,
-        manager: &mut TermManager,
-    ) -> RewriteResult {
-        if !self.simplify_predicates {
-            return RewriteResult::Unchanged(manager.mk_fp_is_positive(arg));
-        }
-
-        let Some(t) = manager.get(arg).cloned() else {
-            return RewriteResult::Unchanged(manager.mk_fp_is_positive(arg));
-        };
-
-        match &t.kind {
-            TermKind::FpPlusZero { .. } | TermKind::FpPlusInfinity { .. } => {
-                ctx.stats_mut().record_rule("fp_is_positive_true");
-                RewriteResult::Rewritten(manager.mk_true())
-            }
-            TermKind::FpMinusZero { .. }
-            | TermKind::FpMinusInfinity { .. }
-            | TermKind::FpNaN { .. } => {
-                ctx.stats_mut().record_rule("fp_is_positive_false");
-                RewriteResult::Rewritten(manager.mk_false())
-            }
-            _ => RewriteResult::Unchanged(manager.mk_fp_is_positive(arg)),
-        }
-    }
-
-    /// Rewrite FP isNegative predicate
-    fn rewrite_fp_is_negative(
-        &mut self,
-        arg: TermId,
-        ctx: &mut RewriteContext,
-        manager: &mut TermManager,
-    ) -> RewriteResult {
-        if !self.simplify_predicates {
-            return RewriteResult::Unchanged(manager.mk_fp_is_negative(arg));
-        }
-
-        let Some(t) = manager.get(arg).cloned() else {
-            return RewriteResult::Unchanged(manager.mk_fp_is_negative(arg));
-        };
-
-        match &t.kind {
-            TermKind::FpMinusZero { .. } | TermKind::FpMinusInfinity { .. } => {
-                ctx.stats_mut().record_rule("fp_is_negative_true");
-                RewriteResult::Rewritten(manager.mk_true())
-            }
-            TermKind::FpPlusZero { .. }
-            | TermKind::FpPlusInfinity { .. }
-            | TermKind::FpNaN { .. } => {
-                ctx.stats_mut().record_rule("fp_is_negative_false");
-                RewriteResult::Rewritten(manager.mk_false())
-            }
-            _ => RewriteResult::Unchanged(manager.mk_fp_is_negative(arg)),
+            None => RewriteResult::Unchanged(pred.build(manager, arg)),
         }
     }
 
@@ -637,12 +588,17 @@ impl Rewriter for FpRewriter {
             TermKind::FpMul(rm, lhs, rhs) => self.rewrite_fp_mul(*rm, *lhs, *rhs, ctx, manager),
             TermKind::FpDiv(rm, lhs, rhs) => self.rewrite_fp_div(*rm, *lhs, *rhs, ctx, manager),
             TermKind::FpSqrt(rm, arg) => self.rewrite_fp_sqrt(*rm, *arg, ctx, manager),
-            TermKind::FpIsNaN(arg) => self.rewrite_fp_is_nan(*arg, ctx, manager),
-            TermKind::FpIsInfinite(arg) => self.rewrite_fp_is_inf(*arg, ctx, manager),
-            TermKind::FpIsZero(arg) => self.rewrite_fp_is_zero(*arg, ctx, manager),
-            TermKind::FpIsNormal(arg) => self.rewrite_fp_is_normal(*arg, ctx, manager),
-            TermKind::FpIsPositive(arg) => self.rewrite_fp_is_positive(*arg, ctx, manager),
-            TermKind::FpIsNegative(arg) => self.rewrite_fp_is_negative(*arg, ctx, manager),
+            TermKind::FpIsNaN(_)
+            | TermKind::FpIsInfinite(_)
+            | TermKind::FpIsZero(_)
+            | TermKind::FpIsNormal(_)
+            | TermKind::FpIsPositive(_)
+            | TermKind::FpIsNegative(_) => {
+                let Some((pred, arg)) = Pred::of(&t.kind) else {
+                    return RewriteResult::Unchanged(term);
+                };
+                self.rewrite_fp_predicate(pred, arg, ctx, manager)
+            }
             TermKind::FpEq(lhs, rhs) => self.rewrite_fp_eq(*lhs, *rhs, ctx, manager),
             _ => RewriteResult::Unchanged(term),
         }

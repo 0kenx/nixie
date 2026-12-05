@@ -34,6 +34,7 @@ use super::{Parser, RecFunDecl};
 use crate::ast::TermId;
 use crate::error::{NixieError, Result};
 use crate::prelude::*;
+use crate::smtlib::parser::commands::Want;
 use crate::sort::SortId;
 
 /// A parsed signature, held between the signature pass and the body pass of a
@@ -137,7 +138,7 @@ impl Parser<'_> {
     /// `constants` so that its self-reference resolves as a `Var` – the solver
     /// then saturates it at a single instance.
     fn parse_rec_signature(&mut self) -> Result<RecSignature> {
-        let name = self.expect_symbol()?;
+        let name = self.expect_token(Want::Symbol)?;
         self.expect_lparen()?;
 
         let mut params: Vec<(String, String)> = Vec::new();
@@ -147,7 +148,7 @@ impl Parser<'_> {
                 break;
             }
             self.expect_lparen()?;
-            let param_name = self.expect_symbol()?;
+            let param_name = self.expect_token(Want::Symbol)?;
             let param_sort_id = self.resolve_sort()?;
             let param_sort = self.sort_id_to_string(param_sort_id);
             self.expect_rparen()?;

@@ -146,57 +146,40 @@ impl EasySolver {
 
     /// Assert that variable `name` > `value`.
     pub fn assert_gt(&mut self, name: &str, value: i64) -> &mut Self {
-        if let Some(&(term, _)) = self.vars.get(name) {
-            let val = self.tm.mk_int(BigInt::from(value));
-            let constraint = self.tm.mk_gt(term, val);
-            self.solver.assert(constraint, &mut self.tm);
-        } else {
-            self.record_unknown_var(name);
-        }
-        self
+        self.assert_cmp(name, value, TermManager::mk_gt)
     }
 
     /// Assert that variable `name` < `value`.
     pub fn assert_lt(&mut self, name: &str, value: i64) -> &mut Self {
-        if let Some(&(term, _)) = self.vars.get(name) {
-            let val = self.tm.mk_int(BigInt::from(value));
-            let constraint = self.tm.mk_lt(term, val);
-            self.solver.assert(constraint, &mut self.tm);
-        } else {
-            self.record_unknown_var(name);
-        }
-        self
+        self.assert_cmp(name, value, TermManager::mk_lt)
     }
 
     /// Assert that variable `name` >= `value`.
     pub fn assert_ge(&mut self, name: &str, value: i64) -> &mut Self {
-        if let Some(&(term, _)) = self.vars.get(name) {
-            let val = self.tm.mk_int(BigInt::from(value));
-            let constraint = self.tm.mk_ge(term, val);
-            self.solver.assert(constraint, &mut self.tm);
-        } else {
-            self.record_unknown_var(name);
-        }
-        self
+        self.assert_cmp(name, value, TermManager::mk_ge)
     }
 
     /// Assert that variable `name` <= `value`.
     pub fn assert_le(&mut self, name: &str, value: i64) -> &mut Self {
-        if let Some(&(term, _)) = self.vars.get(name) {
-            let val = self.tm.mk_int(BigInt::from(value));
-            let constraint = self.tm.mk_le(term, val);
-            self.solver.assert(constraint, &mut self.tm);
-        } else {
-            self.record_unknown_var(name);
-        }
-        self
+        self.assert_cmp(name, value, TermManager::mk_le)
     }
 
     /// Assert that variable equals an integer.
     pub fn assert_eq_int(&mut self, name: &str, value: i64) -> &mut Self {
+        self.assert_cmp(name, value, TermManager::mk_eq)
+    }
+
+    /// Assert `compare(term, value)` for the variable `name`, or record the
+    /// name as unknown.
+    fn assert_cmp(
+        &mut self,
+        name: &str,
+        value: i64,
+        compare: fn(&mut TermManager, TermId, TermId) -> TermId,
+    ) -> &mut Self {
         if let Some(&(term, _)) = self.vars.get(name) {
             let val = self.tm.mk_int(BigInt::from(value));
-            let constraint = self.tm.mk_eq(term, val);
+            let constraint = compare(&mut self.tm, term, val);
             self.solver.assert(constraint, &mut self.tm);
         } else {
             self.record_unknown_var(name);
