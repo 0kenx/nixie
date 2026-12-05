@@ -1,0 +1,57 @@
+# BV division cells, set 1 (53) – `bvudiv`/`bvsdiv`/`bvurem`/`bvsrem` over widths 1–32, sat and unsat, for smt_probe_ab.sh.
+# The standing smt_probe_cells.txt cells never divide, so a change to the
+# division circuit (#131, `6eeae8f2`) needs these. The files live beside this
+# list: SMT_CORPUS=bench/perf_gate/bv_division_cells bench/perf_gate/smt_probe_ab.sh <cand> <base> bench/perf_gate/bv_division_cells_1.txt
+bvudiv_w4_sat1.smt2	--conflict-limit 400
+bvudiv_w4_sat2.smt2	--conflict-limit 400
+bvudiv_w4_unsat_rem.smt2	--conflict-limit 400
+bvurem_w4_sat1.smt2	--conflict-limit 400
+bvurem_w4_sat2.smt2	--conflict-limit 400
+bvurem_w4_unsat_rem.smt2	--conflict-limit 400
+bvsdiv_w4_sat1.smt2	--conflict-limit 400
+bvsdiv_w4_sat2.smt2	--conflict-limit 400
+bvsdiv_w4_unsat_rem.smt2	--conflict-limit 400
+bvsrem_w4_sat1.smt2	--conflict-limit 400
+bvsrem_w4_sat2.smt2	--conflict-limit 400
+bvsrem_w4_unsat_rem.smt2	--conflict-limit 400
+bvudiv_w8_sat1.smt2	--conflict-limit 400
+bvudiv_w8_sat2.smt2	--conflict-limit 400
+bvudiv_w8_unsat_rem.smt2	--conflict-limit 400
+bvurem_w8_sat1.smt2	--conflict-limit 400
+bvurem_w8_sat2.smt2	--conflict-limit 400
+bvurem_w8_unsat_rem.smt2	--conflict-limit 400
+bvsdiv_w8_sat1.smt2	--conflict-limit 400
+bvsdiv_w8_sat2.smt2	--conflict-limit 400
+bvsdiv_w8_unsat_rem.smt2	--conflict-limit 400
+bvsrem_w8_sat1.smt2	--conflict-limit 400
+bvsrem_w8_sat2.smt2	--conflict-limit 400
+bvsrem_w8_unsat_rem.smt2	--conflict-limit 400
+bvudiv_w16_sat1.smt2	--conflict-limit 400
+bvudiv_w16_sat2.smt2	--conflict-limit 400
+bvudiv_w16_unsat_rem.smt2	--conflict-limit 400
+bvurem_w16_sat1.smt2	--conflict-limit 400
+bvurem_w16_sat2.smt2	--conflict-limit 400
+bvurem_w16_unsat_rem.smt2	--conflict-limit 400
+bvsdiv_w16_sat1.smt2	--conflict-limit 400
+bvsdiv_w16_sat2.smt2	--conflict-limit 400
+bvsdiv_w16_unsat_rem.smt2	--conflict-limit 400
+bvsrem_w16_sat1.smt2	--conflict-limit 400
+bvsrem_w16_sat2.smt2	--conflict-limit 400
+bvsrem_w16_unsat_rem.smt2	--conflict-limit 400
+bvudiv_w32_sat1.smt2	--conflict-limit 400
+bvudiv_w32_sat2.smt2	--conflict-limit 400
+bvudiv_w32_unsat_rem.smt2	--conflict-limit 400
+bvurem_w32_sat1.smt2	--conflict-limit 400
+bvurem_w32_sat2.smt2	--conflict-limit 400
+bvurem_w32_unsat_rem.smt2	--conflict-limit 400
+bvsdiv_w32_sat1.smt2	--conflict-limit 400
+bvsdiv_w32_sat2.smt2	--conflict-limit 400
+bvsdiv_w32_unsat_rem.smt2	--conflict-limit 400
+bvsrem_w32_sat1.smt2	--conflict-limit 400
+bvsrem_w32_sat2.smt2	--conflict-limit 400
+bvsrem_w32_unsat_rem.smt2	--conflict-limit 400
+canary_wrap_w4.smt2	--conflict-limit 400
+canary_sdiv0_pos.smt2	--conflict-limit 400
+canary_sdiv0_neg.smt2	--conflict-limit 400
+canary_srem_sign.smt2	--conflict-limit 400
+chain_w16.smt2	--conflict-limit 400

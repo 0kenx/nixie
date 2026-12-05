@@ -1,0 +1,5 @@
+(set-logic QF_BV)
+(declare-fun a () (_ BitVec 8))
+(assert (= (bvsdiv a #x00) #x01))
+(assert (bvslt a #x00))
+(check-sat)

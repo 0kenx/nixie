@@ -1,0 +1,8 @@
+(set-logic QF_BV)
+(declare-fun a () (_ BitVec 32))
+(declare-fun b () (_ BitVec 32))
+(assert (= (bvsrem a b) #b00000000000000000000000000000011))
+(assert (= (bvsrem a b) #b00000000000000000000000000000111))
+(assert (bvult b #b00000000000000000000000000001000))
+(assert (bvugt b #b00000000000000000000000000000000))
+(check-sat)
