@@ -1032,11 +1032,11 @@ impl Simplex {
         // visit order (`tableau` order) – hence the store sequence – is the
         // historical one.
         let globals = (self.rows_ver, self.cross_ver, int_vars.len());
-        let all = self.s6_all || self.s6_last_globals != Some(globals);
-        self.s6_all = false;
-        self.s6_last_globals = Some(globals);
+        let all = self.s6.all || self.s6.last_globals != Some(globals);
+        self.s6.all = false;
+        self.s6.last_globals = Some(globals);
         if all {
-            self.s6_mark.clear();
+            self.s6.mark.clear();
         }
         // The scan below walks the whole `tableau` to FIND the marked rows,
         // and a pass that finds none stores nothing: with the global inputs
@@ -1050,8 +1050,8 @@ impl Simplex {
         // (paired instruction counts, 2026-11-26): the walked pass executed
         // 20 thousand instructions at 1,000 rows and 319 thousand at 16,000;
         // the skipped one executes 166 whatever the size.
-        let scan_narrow = all || self.s6_any_marked;
-        self.s6_any_marked = false;
+        let scan_narrow = all || self.s6.any_marked;
+        self.s6.any_marked = false;
         self.s6_count(S6ScanKind::Passes, 1);
         if !scan_narrow {
             debug_assert!(
@@ -1092,11 +1092,11 @@ impl Simplex {
         let mut dir1_cands: Vec<VarId> = Vec::new();
         if scan_narrow {
             for (&var, entry) in self.tableau.iter() {
-                let marked = self.s6_mark.get(var as usize).is_some_and(|&m| m);
+                let marked = self.s6.mark.get(var as usize).is_some_and(|&m| m);
                 if !all && !marked {
                     continue;
                 }
-                if let Some(m) = self.s6_mark.get_mut(var as usize) {
+                if let Some(m) = self.s6.mark.get_mut(var as usize) {
                     *m = false;
                 }
                 if entry.terms_len() <= 8 && (ndir2_all || (pinned_dir2 && pinned_basic(&var))) {

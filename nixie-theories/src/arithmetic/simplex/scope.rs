@@ -40,10 +40,10 @@ impl Simplex {
         self.bound_check_todo.clear();
         self.rows_ver = self.rows_ver.wrapping_add(1);
         self.cross_ver = self.cross_ver.wrapping_add(1);
-        self.s6_mark.clear();
-        self.s6_all = true;
-        self.s6_last_globals = None;
-        self.s6_any_marked = false;
+        self.s6.mark.clear();
+        self.s6.all = true;
+        self.s6.last_globals = None;
+        self.s6.any_marked = false;
     }
 
     /// Current decision-level depth of the bound trail (number of live push

@@ -306,7 +306,7 @@ config-gate:
 fields-gate:
     #!/usr/bin/env bash
     set -uo pipefail
-    python3 scripts/solver_fields.py --fail-over sat=29,solver=35,theory_manager=71,euf=38,bv=39,simplex=44,nlsat=38 --fail-over-super sat=29,solver=32,theory_manager=1,euf=0,bv=0,simplex=1,nlsat=38
+    python3 scripts/solver_fields.py --fail-over sat=29,solver=35,theory_manager=71,euf=38,bv=39,simplex=40,nlsat=38 --fail-over-super sat=29,solver=32,theory_manager=1,euf=0,bv=0,simplex=1,nlsat=38
 
 manifest-gate:
     #!/usr/bin/env bash

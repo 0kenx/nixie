@@ -1082,13 +1082,13 @@ impl Simplex {
     pub(crate) fn s6_any_tableau_row_marked(&self) -> bool {
         self.tableau
             .keys()
-            .any(|var| self.s6_mark.get(*var as usize).is_some_and(|&m| m))
+            .any(|var| self.s6.mark.get(*var as usize).is_some_and(|&m| m))
     }
 
     /// Count one scan event, here and in the process-wide census.
     #[inline]
     pub(crate) fn s6_count(&mut self, kind: S6ScanKind, n: u64) {
-        self.s6_census[kind as usize] += n;
+        self.s6.census[kind as usize] += n;
         s6_scan_trace_add(kind, n);
     }
 
@@ -1097,7 +1097,7 @@ impl Simplex {
     /// tableau rows the skipped walks would have visited.  Resets never.
     #[must_use]
     pub fn s6_scan_census(&self) -> [u64; S6ScanKind::KindCount as usize] {
-        self.s6_census
+        self.s6.census
     }
 
     /// Mark every narrow row whose slice-6 derivation stamp reads `var`'s
@@ -1106,7 +1106,7 @@ impl Simplex {
     /// stamp the bump can change (the column index is the exact set of
     /// narrow rows referencing `var`).
     pub(crate) fn s6_mark_rows_of(&mut self, var: VarId) {
-        let any_marked = &mut self.s6_any_marked;
+        let any_marked = &mut self.s6.any_marked;
         let mut mark = |basic: VarId, marked: &mut Vec<bool>| {
             let bi = basic as usize;
             if bi >= marked.len() {
@@ -1116,11 +1116,11 @@ impl Simplex {
             *any_marked = true;
         };
         if self.tableau.contains_key(&var) {
-            mark(var, &mut self.s6_mark);
+            mark(var, &mut self.s6.mark);
         }
         if let Some(rows) = self.columns.get(&var).cloned() {
             for &basic in rows.iter() {
-                mark(basic, &mut self.s6_mark);
+                mark(basic, &mut self.s6.mark);
             }
         }
     }

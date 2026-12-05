@@ -1690,23 +1690,9 @@ pub struct Simplex {
     /// incremental skip must not suppress a crossing that would re-fire
     /// at unchanged inputs, so its consumption re-arms every row.
     cross_ver: u64,
-    /// Slice-6 candidate bookkeeping (see `propagate_bounds_in`): rows a
-    /// `bound_ver` bump marked (indexed by basic variable), the "every row
-    /// is a candidate" flag (`reset`), and the global derivation inputs as
-    /// last seen by a pass – a change in either makes the next pass visit all.
-    s6_mark: Vec<bool>,
-    s6_all: bool,
-    s6_last_globals: Option<(u64, u64, usize)>,
-    /// Whether any row has been marked since the previous pass consumed
-    /// the marks.  The candidate scan walks the whole `tableau` to FIND the
-    /// marked rows; with the global inputs unchanged and this clear there
-    /// is none to find, and the walk is skipped (see `propagate_bounds_in`).
-    /// Raised by `s6_mark_rows_of` when it marks a row – a bound change on
-    /// a variable no row reads raises nothing, and the next pass skips.
-    s6_any_marked: bool,
-    /// This tableau's candidate-scan census (see [`S6ScanKind`]; the same
-    /// counts as the process-wide [`S6_SCAN_TRACE`], per instance).
-    s6_census: [u64; S6ScanKind::KindCount as usize],
+    /// The slice-6 candidate bookkeeping of `propagate_bounds_in` ([`S6Candidates`]
+    /// – one owner, ADR 0029).
+    s6: S6Candidates,
     /// Number of original variables
     num_vars: usize,
     /// Number of slack variables
@@ -1897,11 +1883,10 @@ impl Simplex {
             bound_check_todo: Vec::new(),
             rows_ver: 0,
             cross_ver: 0,
-            s6_mark: Vec::new(),
-            s6_all: true,
-            s6_last_globals: None,
-            s6_any_marked: false,
-            s6_census: [0; S6ScanKind::KindCount as usize],
+            s6: S6Candidates {
+                all: true,
+                ..S6Candidates::default()
+            },
             assignment: Vec::new(),
             lower: Vec::new(),
             upper: Vec::new(),
@@ -2148,7 +2133,9 @@ mod explain;
 mod pivot;
 mod rows;
 mod scope;
+mod state;
 mod todo;
 
+use state::S6Candidates;
 #[cfg(test)]
 mod tests;
