@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `9c8ebcb4` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `569f16fb` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -50,6 +50,8 @@ what the next session should read first.
 | `02494b51` | #131, #132 | the four inequality assertions: one `assert_bound` over an `Ineq` (−60); counter-identical, 1.0002 |
 | `421c2598` | #131, #132 | `gate_and` / `gate_or` / `gate_xor`: one `gate` over a `Gate`; the bitwise triples in `solver.rs` and `aig_builder.rs`: one body each (−51); counter-identical, also on 53 division cells |
 | `9c8ebcb4` | #131, #132 | `MemberStore`'s three binary propagators: one scaffold over a `BinOp` (−48); counter-identical, 1.0005 |
+| `776e8297` | #133 | the MBQI counterexample evaluator's twelve `eval_*` folds and `Model::eval`'s `Neg` / `fold_div_mod` are the `TermManager` constructors' (a 49 435-check differential found no difference); fixes an out-of-range Real quotient that was divided unchecked (−156) |
+| `569f16fb` | #133 | the model checker's `Rational64` folds are checked, overflow is the constructors' (exact); `Neg` and the four comparisons are the constructors' (−17); fixes a wrap that MBQI's verdict trusted |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -63,6 +65,7 @@ Every commit carries its own measurements; the protocol is below.
 | #130 | **LruCache met** (one implementation, both callers). **Partly met, by design**: the Euclidean `div` / `mod` – the two `nixie-theories` sites read `nixie_math::rational`; `mbqi::counterexample::euclidean_div_rem` stays because `nixie-solver` has no edge to `nixie-math` on the architecture page and `nl_eval`'s i64 fast path stays (a measured 14 % of a QF_NIA profile). **The preludes**: met for four of five crates (`6b188e82`) – `nixie_base::prelude` is public and `nixie-core` re-exports it, so `nixie-theories` reaches it through its one edge; `nixie-math` keeps its own for want of a `nixie-base` edge (the architecture page's call). Two Rust rules met: a glob import does not chain through a glob re-export (re-export by name), and the `vec` macro re-exported by name through a glob is ambiguous against the prelude's (so `Box` / `format` / `String` / `vec` / `Vec` stay each crate's one line). **Open**: nothing on this issue's own list. **Not done, verdict below**: the three `UnionFind`s |
 | #129 | **bucket A swept through seven crates** (opt, proof, theories, math, core, sat, solver): ~26 250 lines of uncalled modules deleted with their tests, every deletion confirmed by the compiler with the whole workspace building under `--all-features` and `--no-default-features` and rustdoc's links resolving; `just audit-pub` ratcheted 5 418 / 108 → 5 129 / 54. **Kept, with the reason in the commit**: `fp/model_finder` (holds `Goal::try_fp_model_sat`), `relation_factor` (two examples), `arith_bounds` / `bvarray2uf` / `lia2card` (registered tactics), `qe/arith/virtual_term` (called), and the modules with a test but no product path – the QE trio and `bv/bitblast_advanced` – for which #138 asks wire-up or delete. **#143** is the follow-up the deletions owe: each deleted module's technique ported into its live sibling and measured; every module reads at `6ffb4339`, the last tree before the sweep. **Bucket B**: 34 modules narrowed; 13 stay `pub` for a caller the script cannot see (a crate's own `tests/`, `benches/`, `examples/`). **The `dead_code` allows**: audited (`8d1e25a3`) – 100 sites outside tests to 3, each remaining one with its reason in the code (`server.rs`'s two `timeout_ms`, #144); `cnf.rs` / `dnf.rs` deleted (`7d955465`). **Open**: the ratchet's items half (5 007, mostly the published surface) – the intra-crate-only `pub` *items*, the next narrowing |
 | #131 | **items 1–4 met, and item 5's deduplicable half**: the division circuit once (`6eeae8f2`), the NLSAT leaf and extraction once (`3a65d99d`), `ania_ground`'s `GroundProblem` (`4a3616e0`), the ground-check walk once (`29638e7c`), the inequality assertions (`02494b51`), the BV gates and bitwise triples (`421c2598`), the set propagators (`9c8ebcb4`). **Deliberately left**: the FP `ground_check.rs` comparison arms (inside a 770-line model-check function, soundness-critical, their own step) and `set/operations.rs` (its three structs share only their signatures – not a dedup) |
+| #133 | **steps 1–2 met**: three of the five evaluators (the term-level ones) fold through the constructors (`776e8297`, `569f16fb`); two unchecked-arithmetic bug classes fixed on the way. **Open**: the three *value-level* combiners (`nixie-core`'s `combine.rs` over `Value`, `model_eval.rs` over `EvalVal`, `model_certify/eval.rs` over `CertValue`) – a precision-policy decision, not a deletion; and the ~211 shared lines between `counterexample.rs` and `integration/mod.rs` (item 3), not yet measured |
 | #133, #134 | not started |
 
 ## Three verdicts against the issue's own proposals
@@ -192,6 +195,30 @@ counter identity.
 commands that followed ran in the primary checkout (`/media/data/proj/nixie`)
 and built its `target/` once. Write `(nohup … &)` on its own and `cd`
 before it.
+
+## What the evaluators taught (#133)
+
+* **`TermManager`'s builders are the one constant folder** – the header of
+  `ast/manager/builder.rs` says so, and it is true: exact `BigInt` /
+  `BigRational`, Euclidean `div` / `mod`, zero divisors symbolic, mixed
+  sorts ordered. An evaluator that folds "manually over a subset, else the
+  builder" *is* the builder; prove it with a differential over exhaustive
+  small domains and random wide ones (the recipe is in `776e8297`'s message),
+  then delete.
+* **Unchecked `Rational64` arithmetic in an evaluator is a soundness bug
+  waiting for a release build**: it panics under `debug-assertions` and wraps
+  silently without them, and MBQI trusts the wrapped value. Grep for `sum +=`,
+  `*= `, `- v` and `x - y` on `Rational64` in anything that evaluates a body;
+  `569f16fb` fixed the model checker's, `776e8297` the get-value path's. The
+  three value-level combiners say they are checked (`combine.rs` reports an
+  error, `model_eval.rs` falls back to an exact big value) – the certifier's
+  (`model_certify/eval.rs`) has not been read with that question yet.
+* **Upstream moved twice during one step** (#125's fifth and sixth blocks):
+  fetch before committing, rebase, rebuild the baseline from the primary
+  checkout (fast-forwardable again) and re-probe. And when `just verify`
+  fails in a file you did not touch, check `git log -1 -- <file>` before
+  believing it is yours – `47d90f50` landed `provecheck.rs` unformatted and
+  the next upstream commit formatted it again.
 
 ## An incident, so it is not repeated
 
