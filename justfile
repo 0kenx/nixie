@@ -299,12 +299,14 @@ config-gate:
 # A continuation file's state is its own (ADR 0029): decision 0012 split the
 # two large `impl Solver` blocks into child files, and each `Solver` stayed
 # one flat struct that every child sees whole. The counts of fields and of
-# `pub(super)` fields on the two structs may only fall, as components with
-# one owner leave them for a struct their file owns.
+# `pub(super)` fields on the two structs – and, since #134, on the five theory
+# god structs (`TheoryManager`, `EufSolver`, `BvSolver`, `Simplex`,
+# `NlsatSolver`) – may only fall, as components with one owner leave them for
+# a struct their file owns.
 fields-gate:
     #!/usr/bin/env bash
     set -uo pipefail
-    python3 scripts/solver_fields.py --fail-over sat=29,solver=35 --fail-over-super sat=29,solver=32
+    python3 scripts/solver_fields.py --fail-over sat=29,solver=35,theory_manager=71,euf=38,bv=51,simplex=44,nlsat=38 --fail-over-super sat=29,solver=32,theory_manager=1,euf=0,bv=0,simplex=1,nlsat=38
 
 manifest-gate:
     #!/usr/bin/env bash

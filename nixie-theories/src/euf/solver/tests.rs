@@ -1159,12 +1159,12 @@ fn a_disequality_listed_twice_on_the_losers_list_is_rewritten_once() {
     s.assert_diseq(x1, x2, TermId::new(10));
     s.merge(x1, x2, TermId::new(11)).expect("x1=x2");
     assert_eq!(
-        s.diseq_watch[x1 as usize],
+        s.diseq_watches.watch[x1 as usize],
         vec![0, 0],
         "once from its own assertion, once from the merged class's list"
     );
     assert_eq!(s.diseqs[0].cached_pair, (x1, x1));
-    assert_eq!(s.diseq_pair_counts.get(&(x1, x1)), Some(&1));
+    assert_eq!(s.diseq_watches.pair_counts.get(&(x1, x1)), Some(&1));
 
     // A class of rank 2, so that x1's class (rank 1) loses the next merge.
     s.merge(y1, y2, TermId::new(12)).expect("y1=y2");
@@ -1173,17 +1173,17 @@ fn a_disequality_listed_twice_on_the_losers_list_is_rewritten_once() {
     s.merge(x1, y1, TermId::new(15)).expect("x1=y1");
     assert_eq!(s.find_immutable(x1), y1, "x1's class lost the merge");
     assert_eq!(
-        s.diseq_watch[y1 as usize],
+        s.diseq_watches.watch[y1 as usize],
         vec![0, 0],
         "both copies migrated"
     );
     assert_eq!(s.diseqs[0].cached_pair, (y1, y1));
     assert_eq!(
-        s.diseq_pair_counts.get(&(y1, y1)),
+        s.diseq_watches.pair_counts.get(&(y1, y1)),
         Some(&1),
         "counted once, not once per copy"
     );
-    assert_eq!(s.diseq_pair_counts.get(&(x1, x1)), None);
+    assert_eq!(s.diseq_watches.pair_counts.get(&(x1, x1)), None);
 
     // The scope trail carries the one rewrite, and the pop replays it once.
     let mut t = EufSolver::new();
@@ -1200,11 +1200,11 @@ fn a_disequality_listed_twice_on_the_losers_list_is_rewritten_once() {
     t.push();
     t.merge(x1, x2, TermId::new(11)).expect("x1=x2");
     t.merge(x1, y1, TermId::new(15)).expect("x1=y1");
-    assert_eq!(t.diseq_pair_counts.get(&(y1, y1)), Some(&1));
+    assert_eq!(t.diseq_watches.pair_counts.get(&(y1, y1)), Some(&1));
     t.pop();
     assert_eq!(t.diseqs[0].cached_pair, (x1, x2));
-    assert_eq!(t.diseq_pair_counts.get(&(x1, x2)), Some(&1));
-    assert_eq!(t.diseq_pair_counts.len(), 1);
+    assert_eq!(t.diseq_watches.pair_counts.get(&(x1, x2)), Some(&1));
+    assert_eq!(t.diseq_watches.pair_counts.len(), 1);
 }
 
 /// `try_explain_diseq` names the witness the search has always seen – the
@@ -1228,8 +1228,8 @@ fn diseq_explanation_keeps_the_first_arguments_witness_through_the_shorter_list(
     assert_eq!(s.find_immutable(b1), b2, "the first argument won the tie");
     // A third disequality hangs off A alone, so A's list is the longer one.
     s.assert_diseq(a1, c, TermId::new(103));
-    assert_eq!(s.diseq_watch[a1 as usize], vec![0, 1, 2]);
-    assert_eq!(s.diseq_watch[b2 as usize], vec![1, 0]);
+    assert_eq!(s.diseq_watches.watch[a1 as usize], vec![0, 1, 2]);
+    assert_eq!(s.diseq_watches.watch[b2 as usize], vec![1, 0]);
 
     let forward = s.try_explain_diseq(a1, b2).expect("a1≠b2");
     assert_eq!(

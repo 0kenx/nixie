@@ -214,7 +214,8 @@ impl EufSolver {
     /// is walked to find it (see [`Self::try_explain_diseq`]).
     fn diseq_witness(&self, ra: u32, rb: u32) -> Option<(u32, u32, TermId)> {
         let list = |root: u32| {
-            self.diseq_watch
+            self.diseq_watches
+                .watch
                 .get(root as usize)
                 .map_or(&[][..], Vec::as_slice)
         };
@@ -341,27 +342,27 @@ impl EufSolver {
             return None;
         }
 
-        if let Some(cached) = self.expl_cache.get(&ordered_pair(a, b)) {
+        if let Some(cached) = self.explain.cache.get(&ordered_pair(a, b)) {
             return Some(cached.clone());
         }
 
         // Take reusable buffers out of self so the shared reads on `self.nodes`,
         // `self.proof_forest` and `self.uf` below do not conflict with them.
-        let mut settled = mem::take(&mut self.explain_visited);
-        let mut seen_gen = mem::take(&mut self.explain_seen_gen);
-        let mut dist = mem::take(&mut self.explain_dist);
-        let mut heap = mem::take(&mut self.explain_heap);
-        let mut parent = mem::take(&mut self.explain_parent);
+        let mut settled = mem::take(&mut self.explain.visited);
+        let mut seen_gen = mem::take(&mut self.explain.seen_gen);
+        let mut dist = mem::take(&mut self.explain.dist);
+        let mut heap = mem::take(&mut self.explain.heap);
+        let mut parent = mem::take(&mut self.explain.parent);
         // Generation stamps never wrap in practice; roll the buffers over
         // defensively so a wrap can never make stale entries look live.
-        if self.explain_generation >= u32::MAX - 1 {
-            self.explain_generation = 0;
+        if self.explain.generation >= u32::MAX - 1 {
+            self.explain.generation = 0;
             settled.iter_mut().for_each(|v| *v = 0);
             seen_gen.iter_mut().for_each(|v| *v = 0);
         }
-        let mut generation = self.explain_generation;
-        let mut todo = mem::take(&mut self.explain_todo);
-        let mut enqueued = mem::take(&mut self.explain_enqueued);
+        let mut generation = self.explain.generation;
+        let mut todo = mem::take(&mut self.explain.todo);
+        let mut enqueued = mem::take(&mut self.explain.enqueued);
 
         todo.clear();
         enqueued.clear();
@@ -541,19 +542,21 @@ impl EufSolver {
 
         // Restore buffers so the next call reuses their capacity – on the failure
         // path too, otherwise a single failure would strand them empty forever.
-        self.explain_generation = generation;
-        self.explain_visited = settled;
-        self.explain_seen_gen = seen_gen;
-        self.explain_dist = dist;
-        self.explain_heap = heap;
-        self.explain_parent = parent;
-        self.explain_todo = todo;
-        self.explain_enqueued = enqueued;
+        self.explain.generation = generation;
+        self.explain.visited = settled;
+        self.explain.seen_gen = seen_gen;
+        self.explain.dist = dist;
+        self.explain.heap = heap;
+        self.explain.parent = parent;
+        self.explain.todo = todo;
+        self.explain.enqueued = enqueued;
 
         if !complete {
             return None;
         }
-        self.expl_cache.insert(ordered_pair(a, b), reasons.clone());
+        self.explain
+            .cache
+            .insert(ordered_pair(a, b), reasons.clone());
         Some(reasons)
     }
 

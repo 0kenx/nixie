@@ -22,6 +22,9 @@ use smallvec::SmallVec;
 
 mod congruence;
 mod explain;
+mod state;
+
+use state::{AtomWatches, DiseqWatches, ExplainState};
 #[cfg(test)]
 mod fuzz_incremental;
 #[cfg(test)]
@@ -359,58 +362,14 @@ pub struct EufSolver {
     /// root cause of missed congruences / spurious sat). Parallel to `nodes`;
     /// truncated in lockstep on `pop`.
     node_sig_key: Vec<Option<(u32, SmallVec<[u32; 4]>)>>,
-    /// Per-representative watch list of disequality indices: `diseq_watch[rep]`
-    /// holds every asserted disequality with an endpoint currently in `rep`'s
-    /// class. On a merge the loser class's watched disequalities are tested
-    /// (both endpoints now equal -> conflict) and copied to the winner, so a
-    /// violation is caught at the merge that causes it and `check_conflicts`
-    /// never scans all disequalities. Mirrors the `use_list` migration + trailing.
-    diseq_watch: Vec<Vec<u32>>,
-    /// Undo trail for `diseq_watch` appends: the rep whose list was extended.
-    diseq_watch_trail: Vec<u32>,
-    /// Scope checkpoints into `diseq_watch_trail`, parallel to `sig_trail_limits`.
-    diseq_watch_trail_limits: Vec<usize>,
-    /// Refcounted map from `ordered_pair(find(lhs), find(rhs))` of every *live*
-    /// asserted disequality to how many disequalities currently share that key.
-    /// Maintained incrementally: `assert_diseq` counts its key in, and every
-    /// merge rewrites the cached keys of the disequalities watched on the
-    /// losing class (a key can only change when one of its endpoint classes
-    /// merges, and the losing class's watch list holds exactly the
-    /// disequalities with an endpoint there – the surviving root keeps its
-    /// id, so a key on the winning side reads the same before and after).
-    /// Lets [`Self::are_proven_disequal`] answer with two root lookups + one
-    /// hash probe instead of walking (and re-finding) the whole per-class
-    /// watch list.
-    diseq_pair_counts: FxHashMap<(u32, u32), u32>,
-    /// Undo trail for `diseq_pair_counts` mutations, replayed LIFO by `pop()`.
-    diseq_pair_trail: Vec<DiseqPairTrailEntry>,
-    /// Scope checkpoints into `diseq_pair_trail`, parallel to `sig_trail_limits`.
-    diseq_pair_trail_limits: Vec<usize>,
-    /// Watch lists for equality atoms, indexed by node id: every registered
-    /// [`EqAtomWatch`] whose endpoint `a` or `b` is currently in this node's
-    /// class.  Migrated on merge exactly like `use_list`, so a merge only
-    /// revisits the atoms whose classes changed – never the whole atom set.
-    atom_watch: Vec<Vec<EqAtomWatch>>,
-    /// Undo trail for `atom_watch` appends: the node whose list was extended.
-    atom_watch_trail: Vec<u32>,
-    /// Scope checkpoints into `atom_watch_trail`, parallel to `sig_trail_limits`.
-    atom_watch_trail_limits: Vec<usize>,
-    /// Atoms whose two endpoints just became equal or proven disequal, awaiting
-    /// the theory manager to turn them into SAT propagations.  Bounded: the
-    /// propagation is search guidance only (any dropped notification is later
-    /// rediscovered by the decision machinery), so a bound costs completeness
-    /// of *propagation*, never of the verdict.
-    forced_eq_queue: Vec<EqAtomWatch>,
-    /// Monotonic epoch, bumped on every `pop()`.  An atom is enqueued at most
-    /// once per epoch (see `atom_enqueued_epoch`): within one epoch – i.e.
-    /// between two backtracks – a delivered notification cannot become more
-    /// true, so re-triggering merges would only rebuild the same entry.  A pop
-    /// changes the epoch, making every atom re-eligible exactly when the SAT
-    /// core may have unassigned it.
-    atom_epoch: u64,
-    /// Epoch at which each variable's atom was last enqueued (indexed by
-    /// `Var::index()`), suppressing duplicate queue churn.
-    atom_enqueued_epoch: Vec<u64>,
+    /// The per-class watch lists of the asserted disequalities, the refcounted
+    /// index of their endpoint pairs, and the two undo trails a pop replays
+    /// ([`DiseqWatches`] – one owner, ADR 0029).
+    diseq_watches: DiseqWatches,
+    /// The per-node watch lists of the equality atoms, the queue of atoms
+    /// awaiting a propagation, and the epoch that bounds re-enqueueing
+    /// ([`AtomWatches`] – one owner, ADR 0029).
+    atom_watches: AtomWatches,
     /// Index (into `diseqs`) of a disequality detected violated during a merge or
     /// at `assert_diseq`, awaiting `check_conflicts` to surface it. None = none.
     pending_diseq_conflict: Option<u32>,
@@ -517,43 +476,9 @@ pub struct EufSolver {
     use_list_trail: Vec<u32>,
     /// Scope checkpoints into use_list_trail, parallel to sig_trail_limits.
     use_list_trail_limits: Vec<usize>,
-    /// Reusable settled markers for try_explain_equality's bottleneck search,
-    /// stamped with `explain_generation` instead of cleared between searches.
-    explain_visited: Vec<u32>,
-    /// Generation stamps marking which `explain_dist`/`explain_parent` entries
-    /// belong to the search currently running.
-    explain_seen_gen: Vec<u32>,
-    /// Monotonic generation counter for the stamped explain buffers.
-    explain_generation: u32,
-    /// Reusable distance table for try_explain_equality. Each entry packs the
-    /// lexicographic cost `(max_edge_stamp << 32) | hop_count` of the best known
-    /// path from the source, so ties on the bottleneck break by shortest path –
-    /// an earliest *and* compact explanation.
-    explain_dist: Vec<u64>,
-    /// Reusable priority queue for try_explain_equality's search, ordered by
-    /// `(packed_cost, node)` ascending.
-    explain_heap: crate::prelude::BinaryHeap<core::cmp::Reverse<(u64, u32)>>,
-    /// Reusable parent-pointer table for explain_equality – parallel to explain_visited.
-    explain_parent: Vec<Option<(u32, usize)>>,
-    /// Reusable worklist of node pairs whose equality still has to be explained.
-    ///
-    /// `explain_equality` discharges the argument sub-goals of a congruence edge
-    /// through this list instead of recursing, so its stack consumption is
-    /// constant no matter how deeply the terms nest.
-    explain_todo: Vec<(u32, u32)>,
-    /// Pairs already scheduled on `explain_todo` during the current explanation,
-    /// normalized via `ordered_pair`. Expanding every pair at most once avoids
-    /// redundant path searches and bounds the worklist loop by the number of
-    /// distinct node pairs.
-    explain_enqueued: FxHashSet<(u32, u32)>,
-    /// Bounded LRU cache for explanation results.
-    ///
-    /// Maps `(a, b)` node-index pairs to the `Vec<TermId>` reason set returned by
-    /// `try_explain_equality`.  Only *complete* explanations are stored.  The
-    /// cache is valid as long as the proof forest is unchanged; it is cleared
-    /// eagerly whenever an edge is added (`propagate`), removed (`pop`), or the
-    /// whole solver is `reset`, so a stale entry can never be observed.
-    expl_cache: nixie_core::lru_cache::LruCache<(u32, u32), Vec<TermId>>,
+    /// The reusable scratch of the explanation searches and the explanation
+    /// cache ([`ExplainState`] – one owner, ADR 0029).
+    explain: ExplainState,
     /// Monotonic counter handing out `MergeEdge::stamp` values in derivation
     /// order. Never rewound on `pop()`: edges re-added after a backtrack are
     /// genuinely derived later, so larger stamps keep the invariant intact.
@@ -589,18 +514,8 @@ impl EufSolver {
             use_list: Vec::new(),
             sig_table: FxHashMap::default(),
             node_sig_key: Vec::new(),
-            diseq_watch: Vec::new(),
-            diseq_watch_trail: Vec::new(),
-            diseq_watch_trail_limits: Vec::new(),
-            diseq_pair_counts: FxHashMap::default(),
-            diseq_pair_trail: Vec::new(),
-            diseq_pair_trail_limits: Vec::new(),
-            atom_watch: Vec::new(),
-            atom_watch_trail: Vec::new(),
-            atom_watch_trail_limits: Vec::new(),
-            forced_eq_queue: Vec::new(),
-            atom_epoch: 1,
-            atom_enqueued_epoch: Vec::new(),
+            diseq_watches: DiseqWatches::default(),
+            atom_watches: AtomWatches::new(),
             pending_diseq_conflict: None,
             pending_trail: Vec::new(),
             pending_trail_limits: Vec::new(),
@@ -624,15 +539,7 @@ impl EufSolver {
             proof_trail_limits: Vec::new(),
             use_list_trail: Vec::new(),
             use_list_trail_limits: Vec::new(),
-            explain_visited: Vec::new(),
-            explain_seen_gen: Vec::new(),
-            explain_generation: 0,
-            explain_dist: Vec::new(),
-            explain_heap: crate::prelude::BinaryHeap::new(),
-            explain_parent: Vec::new(),
-            explain_todo: Vec::new(),
-            explain_enqueued: FxHashSet::default(),
-            expl_cache: nixie_core::lru_cache::LruCache::new(EUF_EXPL_CACHE_CAPACITY),
+            explain: ExplainState::new(EUF_EXPL_CACHE_CAPACITY),
             proof_stamp: 0,
         }
     }
@@ -846,7 +753,7 @@ impl EufSolver {
     pub fn merge(&mut self, a: u32, b: u32, reason: TermId) -> Result<()> {
         // Any pending merge invalidates previously cached explanations because the
         // proof forest will grow new edges that could shorten existing paths.
-        self.expl_cache.clear();
+        self.explain.cache.clear();
         self.pending.push((a, b, MergeReason::Assertion(reason)));
         self.propagate();
         Ok(())
@@ -863,10 +770,15 @@ impl EufSolver {
         let rb = self.uf.find_no_compress(b);
         let cached_pair = ordered_pair(ra, rb);
         // Count the pair into the O(1) proven-disequality index (trailed).
-        let e = self.diseq_pair_counts.entry(cached_pair).or_insert(0);
+        let e = self
+            .diseq_watches
+            .pair_counts
+            .entry(cached_pair)
+            .or_insert(0);
         *e = e.saturating_add(1);
-        if !self.diseq_pair_trail_limits.is_empty() {
-            self.diseq_pair_trail
+        if !self.diseq_watches.pair_trail_limits.is_empty() {
+            self.diseq_watches
+                .pair_trail
                 .push(DiseqPairTrailEntry::Asserted { idx });
         }
         self.diseqs.push(Diseq {
@@ -900,13 +812,17 @@ impl EufSolver {
     /// side-ordering invariant of [`Self::watch_eq_atom`].
     fn wake_atom_watch_on_diseq(&mut self, r1: u32, r2: u32) {
         let (root, other) = {
-            let l1 = self.atom_watch.get(r1 as usize).map_or(0, Vec::len);
-            let l2 = self.atom_watch.get(r2 as usize).map_or(0, Vec::len);
+            let l1 = self.atom_watches.watch.get(r1 as usize).map_or(0, Vec::len);
+            let l2 = self.atom_watches.watch.get(r2 as usize).map_or(0, Vec::len);
             if l1 <= l2 { (r1, r2) } else { (r2, r1) }
         };
-        let len = self.atom_watch.get(root as usize).map_or(0, Vec::len);
+        let len = self
+            .atom_watches
+            .watch
+            .get(root as usize)
+            .map_or(0, Vec::len);
         for i in 0..len {
-            let w = self.atom_watch[root as usize][i];
+            let w = self.atom_watches.watch[root as usize][i];
             if self.uf.find_no_compress(w.b) == other {
                 self.enqueue_forced_atom(w);
             }
@@ -918,18 +834,18 @@ impl EufSolver {
     /// re-triggering merges cannot churn the queue with copies of entries the
     /// manager has already consumed (or that are already assigned).
     fn enqueue_forced_atom(&mut self, w: EqAtomWatch) {
-        if self.forced_eq_queue.len() >= FORCED_EQ_QUEUE_CAP {
+        if self.atom_watches.forced_eq_queue.len() >= FORCED_EQ_QUEUE_CAP {
             return;
         }
         let slot = w.var.index();
-        if slot >= self.atom_enqueued_epoch.len() {
-            self.atom_enqueued_epoch.resize(slot + 1, 0);
+        if slot >= self.atom_watches.enqueued_epoch.len() {
+            self.atom_watches.enqueued_epoch.resize(slot + 1, 0);
         }
-        if self.atom_enqueued_epoch[slot] == self.atom_epoch {
+        if self.atom_watches.enqueued_epoch[slot] == self.atom_watches.epoch {
             return;
         }
-        self.atom_enqueued_epoch[slot] = self.atom_epoch;
-        self.forced_eq_queue.push(w);
+        self.atom_watches.enqueued_epoch[slot] = self.atom_watches.epoch;
+        self.atom_watches.forced_eq_queue.push(w);
     }
 
     /// Register an equality-atom watch on the classes of `a` and `b`.
@@ -971,7 +887,7 @@ impl EufSolver {
     /// an explanation; anything it does not consume is simply dropped (the
     /// atoms stay registered, so a later merge of their classes re-triggers).
     pub fn drain_forced_eq_atoms(&mut self) -> Vec<EqAtomWatch> {
-        core::mem::take(&mut self.forced_eq_queue)
+        core::mem::take(&mut self.atom_watches.forced_eq_queue)
     }
 
     /// Check if two terms are equivalent
@@ -1013,7 +929,10 @@ impl EufSolver {
         let ra = self.uf.find_no_compress(a);
         let rb = self.uf.find_no_compress(b);
         ra != rb
-            && (self.diseq_pair_counts.contains_key(&ordered_pair(ra, rb))
+            && (self
+                .diseq_watches
+                .pair_counts
+                .contains_key(&ordered_pair(ra, rb))
                 || self.roots_value_apart(ra, rb))
     }
 
@@ -1368,12 +1287,15 @@ impl Theory for EufSolver {
         // to pre-existing nodes made during this scope.
         self.use_list_trail_limits.push(self.use_list_trail.len());
         // Disequality watch-list + pending-conflict checkpoints for pop().
-        self.diseq_watch_trail_limits
-            .push(self.diseq_watch_trail.len());
-        self.diseq_pair_trail_limits
-            .push(self.diseq_pair_trail.len());
-        self.atom_watch_trail_limits
-            .push(self.atom_watch_trail.len());
+        self.diseq_watches
+            .watch_trail_limits
+            .push(self.diseq_watches.watch_trail.len());
+        self.diseq_watches
+            .pair_trail_limits
+            .push(self.diseq_watches.pair_trail.len());
+        self.atom_watches
+            .watch_trail_limits
+            .push(self.atom_watches.watch_trail.len());
         self.pending_trail_limits.push(self.pending_trail.len());
         self.pending_trail.push(self.pending_diseq_conflict);
         self.value_conflict_trail_limits
@@ -1391,7 +1313,7 @@ impl Theory for EufSolver {
             // enqueue again (the SAT core may have unassigned it above the
             // rollback point).  Cleared rather than stamped so a pop never has
             // to touch the per-variable vector.
-            self.atom_epoch = self.atom_epoch.wrapping_add(1);
+            self.atom_watches.epoch = self.atom_watches.epoch.wrapping_add(1);
 
             // Every merge is applied to a fixed point before control leaves the
             // e-graph, so this queue is normally empty; clearing it makes that a
@@ -1406,9 +1328,9 @@ impl Theory for EufSolver {
             // LIFO replay of the rewrites restores both the pair counts and
             // each disequality's cached key exactly (a key rewritten twice in
             // the scope is unwound twice, ending at its scope-entry value).
-            if let Some(pair_limit) = self.diseq_pair_trail_limits.pop() {
-                while self.diseq_pair_trail.len() > pair_limit {
-                    match self.diseq_pair_trail.pop() {
+            if let Some(pair_limit) = self.diseq_watches.pair_trail_limits.pop() {
+                while self.diseq_watches.pair_trail.len() > pair_limit {
+                    match self.diseq_watches.pair_trail.pop() {
                         Some(DiseqPairTrailEntry::Asserted { idx }) => {
                             if let Some(d) = self.diseqs.get(idx as usize) {
                                 let key = d.cached_pair;
@@ -1443,8 +1365,8 @@ impl Theory for EufSolver {
             self.use_list.truncate(num_nodes);
             self.proof_forest.truncate(num_nodes);
             self.node_sig_key.truncate(num_nodes);
-            self.diseq_watch.truncate(num_nodes);
-            self.atom_watch.truncate(num_nodes);
+            self.diseq_watches.watch.truncate(num_nodes);
+            self.atom_watches.watch.truncate(num_nodes);
             self.class_value.truncate(num_nodes);
 
             // Rewind use_list_trail: for each append recorded during the popped
@@ -1478,30 +1400,30 @@ impl Theory for EufSolver {
             }
 
             // Any cached explanation may reference edges just removed; drop them.
-            self.expl_cache.clear();
+            self.explain.cache.clear();
 
             // Rewind diseq_watch_trail: for each watch-list append recorded
             // during the popped scope, pop one entry off the recorded rep's list
             // (mirror of use_list_trail above).
-            if let Some(dw_limit) = self.diseq_watch_trail_limits.pop() {
-                while self.diseq_watch_trail.len() > dw_limit {
-                    let Some(rep) = self.diseq_watch_trail.pop() else {
+            if let Some(dw_limit) = self.diseq_watches.watch_trail_limits.pop() {
+                while self.diseq_watches.watch_trail.len() > dw_limit {
+                    let Some(rep) = self.diseq_watches.watch_trail.pop() else {
                         break;
                     };
-                    if (rep as usize) < self.diseq_watch.len() {
-                        self.diseq_watch[rep as usize].pop();
+                    if (rep as usize) < self.diseq_watches.watch.len() {
+                        self.diseq_watches.watch[rep as usize].pop();
                     }
                 }
             }
             // Rewind atom_watch_trail: same LIFO one-append-one-pop discipline
             // for the equality-atom watch lists.
-            if let Some(aw_limit) = self.atom_watch_trail_limits.pop() {
-                while self.atom_watch_trail.len() > aw_limit {
-                    let Some(node) = self.atom_watch_trail.pop() else {
+            if let Some(aw_limit) = self.atom_watches.watch_trail_limits.pop() {
+                while self.atom_watches.watch_trail.len() > aw_limit {
+                    let Some(node) = self.atom_watches.watch_trail.pop() else {
                         break;
                     };
-                    if (node as usize) < self.atom_watch.len() {
-                        self.atom_watch[node as usize].pop();
+                    if (node as usize) < self.atom_watches.watch.len() {
+                        self.atom_watches.watch[node as usize].pop();
                     }
                 }
             }
@@ -1633,18 +1555,18 @@ impl Theory for EufSolver {
         self.value_summary_trail_limits.clear();
         self.sig_table.clear();
         self.node_sig_key.clear();
-        self.diseq_watch.clear();
-        self.diseq_watch_trail.clear();
-        self.diseq_watch_trail_limits.clear();
-        self.diseq_pair_counts.clear();
-        self.diseq_pair_trail.clear();
-        self.diseq_pair_trail_limits.clear();
-        self.atom_watch.clear();
-        self.atom_watch_trail.clear();
-        self.atom_watch_trail_limits.clear();
-        self.forced_eq_queue.clear();
-        self.atom_epoch = self.atom_epoch.wrapping_add(1);
-        self.atom_enqueued_epoch.clear();
+        self.diseq_watches.watch.clear();
+        self.diseq_watches.watch_trail.clear();
+        self.diseq_watches.watch_trail_limits.clear();
+        self.diseq_watches.pair_counts.clear();
+        self.diseq_watches.pair_trail.clear();
+        self.diseq_watches.pair_trail_limits.clear();
+        self.atom_watches.watch.clear();
+        self.atom_watches.watch_trail.clear();
+        self.atom_watches.watch_trail_limits.clear();
+        self.atom_watches.forced_eq_queue.clear();
+        self.atom_watches.epoch = self.atom_watches.epoch.wrapping_add(1);
+        self.atom_watches.enqueued_epoch.clear();
         self.pending_diseq_conflict = None;
         self.pending_trail.clear();
         self.pending_trail_limits.clear();
@@ -1659,9 +1581,9 @@ impl Theory for EufSolver {
         self.proof_trail_limits.clear();
         self.use_list_trail.clear();
         self.use_list_trail_limits.clear();
-        self.explain_todo.clear();
-        self.explain_enqueued.clear();
-        self.expl_cache.clear();
+        self.explain.todo.clear();
+        self.explain.enqueued.clear();
+        self.explain.cache.clear();
         // The proof forest is gone, so derivation order restarts from zero.
         self.proof_stamp = 0;
     }

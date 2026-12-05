@@ -141,12 +141,12 @@ impl EufSolver {
     #[inline]
     pub(super) fn diseq_watch_push(&mut self, rep: u32, diseq_idx: u32) {
         let r = rep as usize;
-        if r >= self.diseq_watch.len() {
-            self.diseq_watch.resize_with(r + 1, Vec::new);
+        if r >= self.diseq_watches.watch.len() {
+            self.diseq_watches.watch.resize_with(r + 1, Vec::new);
         }
-        self.diseq_watch[r].push(diseq_idx);
-        if !self.diseq_watch_trail_limits.is_empty() {
-            self.diseq_watch_trail.push(rep);
+        self.diseq_watches.watch[r].push(diseq_idx);
+        if !self.diseq_watches.watch_trail_limits.is_empty() {
+            self.diseq_watches.watch_trail.push(rep);
         }
     }
 
@@ -156,29 +156,29 @@ impl EufSolver {
     #[inline]
     pub(super) fn atom_watch_push(&mut self, node: u32, w: EqAtomWatch) {
         let n = node as usize;
-        if n >= self.atom_watch.len() {
-            self.atom_watch.resize_with(n + 1, Vec::new);
+        if n >= self.atom_watches.watch.len() {
+            self.atom_watches.watch.resize_with(n + 1, Vec::new);
         }
-        self.atom_watch[n].push(w);
-        if !self.atom_watch_trail_limits.is_empty() {
-            self.atom_watch_trail.push(node);
+        self.atom_watches.watch[n].push(w);
+        if !self.atom_watches.watch_trail_limits.is_empty() {
+            self.atom_watches.watch_trail.push(node);
         }
     }
 
     /// Count `key` into the proven-disequality index.
     #[inline]
     pub(super) fn inc_diseq_pair(&mut self, key: (u32, u32)) {
-        let e = self.diseq_pair_counts.entry(key).or_insert(0);
+        let e = self.diseq_watches.pair_counts.entry(key).or_insert(0);
         *e = e.saturating_add(1);
     }
 
     /// Drop one count of `key` from the proven-disequality index.
     #[inline]
     pub(super) fn dec_diseq_pair(&mut self, key: (u32, u32)) {
-        if let Some(e) = self.diseq_pair_counts.get_mut(&key) {
+        if let Some(e) = self.diseq_watches.pair_counts.get_mut(&key) {
             *e = e.saturating_sub(1);
             if *e == 0 {
-                self.diseq_pair_counts.remove(&key);
+                self.diseq_watches.pair_counts.remove(&key);
             }
         }
     }
@@ -285,7 +285,7 @@ impl EufSolver {
     /// current argument classes, and a shared index would outlive the `pop()` that
     /// retracts them.
     pub(super) fn merge_congruent(&mut self, node: u32, other: u32) {
-        self.expl_cache.clear();
+        self.explain.cache.clear();
         self.pending.push((
             node,
             other,
@@ -349,7 +349,7 @@ impl EufSolver {
             // The forest just grew an edge, so every cached explanation may now be
             // longer than the shortest path.  Drop the cache rather than serve a
             // stale (still sound, but needlessly large) answer.
-            self.expl_cache.clear();
+            self.explain.cache.clear();
 
             // Union the classes
             self.uf.union(root_a, root_b);
@@ -436,11 +436,12 @@ impl EufSolver {
             // with one disequality, visited 32 million winner-list entries
             // whose keys stayed the same.
             let dw_len = self
-                .diseq_watch
+                .diseq_watches
+                .watch
                 .get(other_root as usize)
                 .map_or(0, Vec::len);
             for i in 0..dw_len {
-                let didx = self.diseq_watch[other_root as usize][i];
+                let didx = self.diseq_watches.watch[other_root as usize][i];
                 let old = self.diseqs[didx as usize].cached_pair;
                 if old.0 == other_root || old.1 == other_root {
                     let new = (
@@ -450,8 +451,9 @@ impl EufSolver {
                     self.dec_diseq_pair(old);
                     self.inc_diseq_pair(new);
                     self.diseqs[didx as usize].cached_pair = new;
-                    if !self.diseq_pair_trail_limits.is_empty() {
-                        self.diseq_pair_trail
+                    if !self.diseq_watches.pair_trail_limits.is_empty() {
+                        self.diseq_watches
+                            .pair_trail
                             .push(DiseqPairTrailEntry::Rewrote { idx: didx, old });
                     }
                 }
@@ -486,9 +488,13 @@ impl EufSolver {
             // edges did through the pair index.
             let new_value = self.class_value.get(new_root as usize).copied().flatten();
             for list_root in [new_root, other_root] {
-                let aw_len = self.atom_watch.get(list_root as usize).map_or(0, Vec::len);
+                let aw_len = self
+                    .atom_watches
+                    .watch
+                    .get(list_root as usize)
+                    .map_or(0, Vec::len);
                 for i in 0..aw_len {
-                    let w = self.atom_watch[list_root as usize][i];
+                    let w = self.atom_watches.watch[list_root as usize][i];
                     let far = self.uf.find_no_compress(w.b);
                     // The pair-count probe is gated on the ROOT carrying any
                     // disequality watch at all (array probe): a
@@ -502,13 +508,15 @@ impl EufSolver {
                     // the probe was 62% of gryzzles-as-BV (scan: QF_BV
                     // differential, 2026-11-14).
                     let root_has_diseqs = self
-                        .diseq_watch
+                        .diseq_watches
+                        .watch
                         .get(new_root as usize)
                         .is_some_and(|l| !l.is_empty());
                     if far == new_root
                         || (root_has_diseqs
                             && self
-                                .diseq_pair_counts
+                                .diseq_watches
+                                .pair_counts
                                 .contains_key(&ordered_pair(new_root, far)))
                         || (new_value.is_some()
                             && new_value != self.class_value.get(far as usize).copied().flatten())
@@ -517,9 +525,13 @@ impl EufSolver {
                     }
                 }
             }
-            let aw_len = self.atom_watch.get(other_root as usize).map_or(0, Vec::len);
+            let aw_len = self
+                .atom_watches
+                .watch
+                .get(other_root as usize)
+                .map_or(0, Vec::len);
             for i in 0..aw_len {
-                let w = self.atom_watch[other_root as usize][i];
+                let w = self.atom_watches.watch[other_root as usize][i];
                 self.atom_watch_push(new_root, w);
             }
 
