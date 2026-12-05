@@ -29,27 +29,35 @@ mod guard_points;
 use super::model_completion::CompletedModel;
 use super::{Instantiation, InstantiationReason, QuantifiedFormula};
 
-/// Compute SMT-LIB Euclidean division and remainder for integers.
-///
-/// Returns `(q, r)` such that `a = b*q + r` and `0 <= r < |b|`.  The caller
-/// must ensure `b != 0`.  Rust's truncated `/` and `%` take the sign of the
-/// dividend, so this floor-adjusts to produce a non-negative remainder,
-/// matching SMT-LIB `div`/`mod` (e.g. `(-7) div 2 = -4`, `(-7) mod 2 = 1`).
-fn euclidean_div_rem(a: &BigInt, b: &BigInt) -> (BigInt, BigInt) {
-    use num_traits::Zero;
-    let q_trunc = a / b;
-    let r_trunc = a % b;
-    if r_trunc < BigInt::zero() {
-        // Remainder is negative; shift it into [0, |b|) and adjust the quotient
-        // so the identity a = b*q + r still holds.
-        if *b > BigInt::zero() {
-            (q_trunc - 1, r_trunc + b)
-        } else {
-            (q_trunc + 1, r_trunc - b)
-        }
-    } else {
-        (q_trunc, r_trunc)
-    }
+/// A binary operator of the MBQI evaluator: both operands are evaluated
+/// (left, then right) before [`CounterExampleGenerator::eval_binary`] folds
+/// them.
+enum BinOp {
+    /// `=`.
+    Eq,
+    /// `<`.
+    Lt,
+    /// `<=`.
+    Le,
+    /// `>`.
+    Gt,
+    /// `>=`.
+    Ge,
+    /// `-`.
+    Sub,
+    /// `div`.
+    Div,
+    /// `mod`.
+    Mod,
+}
+
+/// An n-ary arithmetic operator; every operand is evaluated before
+/// folding.
+enum NaryOp {
+    /// `+`.
+    Add,
+    /// `*`.
+    Mul,
 }
 
 /// A counter-example to a quantified formula
@@ -950,36 +958,6 @@ impl CounterExampleGenerator {
         manager: &mut TermManager,
         cache: &mut FxHashMap<TermId, TermId>,
     ) -> TermId {
-        /// A binary operator whose operands are both evaluated (left, then
-        /// right) before folding.
-        enum BinOp {
-            /// `=` – folds via `eval_eq`.
-            Eq,
-            /// `<` – folds via `eval_lt`.
-            Lt,
-            /// `<=` – folds via `eval_le`.
-            Le,
-            /// `>` – folds via `eval_gt`.
-            Gt,
-            /// `>=` – folds via `eval_ge`.
-            Ge,
-            /// `-` – folds via `eval_sub`.
-            Sub,
-            /// `div` – folds via `eval_div`.
-            Div,
-            /// `mod` – folds via `eval_modulo`.
-            Mod,
-        }
-
-        /// An n-ary arithmetic operator; every operand is evaluated before
-        /// folding.
-        enum NaryOp {
-            /// `+` – folds via `eval_add`.
-            Add,
-            /// `*` – folds via `eval_mul`.
-            Mul,
-        }
-
         /// The suspended inline evaluation of one `Exists` term: the
         /// candidate odometer of the old `evaluate_exists_inline`, lifted
         /// into a heap frame so evaluating a candidate body can re-enter the
@@ -1356,7 +1334,7 @@ impl CounterExampleGenerator {
                                 });
                                 stack.push(EvalFrame::Enter(first));
                             } else {
-                                let result = self.eval_add(&[], manager);
+                                let result = manager.mk_add([]);
                                 cache.insert(term, result);
                                 value = result;
                             }
@@ -1372,7 +1350,7 @@ impl CounterExampleGenerator {
                                 });
                                 stack.push(EvalFrame::Enter(first));
                             } else {
-                                let result = self.eval_mul(&[], manager);
+                                let result = manager.mk_mul([]);
                                 cache.insert(term, result);
                                 value = result;
                             }
@@ -1657,16 +1635,7 @@ impl CounterExampleGenerator {
                 }
                 EvalFrame::BinRhs { term, op, lhs_eval } => {
                     let eval_rhs = value;
-                    let result = match op {
-                        BinOp::Eq => self.eval_eq(lhs_eval, eval_rhs, manager),
-                        BinOp::Lt => self.eval_lt(lhs_eval, eval_rhs, manager),
-                        BinOp::Le => self.eval_le(lhs_eval, eval_rhs, manager),
-                        BinOp::Gt => self.eval_gt(lhs_eval, eval_rhs, manager),
-                        BinOp::Ge => self.eval_ge(lhs_eval, eval_rhs, manager),
-                        BinOp::Sub => self.eval_sub(lhs_eval, eval_rhs, manager),
-                        BinOp::Div => self.eval_div(lhs_eval, eval_rhs, manager),
-                        BinOp::Mod => self.eval_modulo(lhs_eval, eval_rhs, manager),
-                    };
+                    let result = Self::eval_binary(op, lhs_eval, eval_rhs, manager);
                     cache.insert(term, result);
                     value = result;
                 }
@@ -1689,15 +1658,15 @@ impl CounterExampleGenerator {
                         stack.push(EvalFrame::Enter(next_arg));
                     } else {
                         let result = match op {
-                            NaryOp::Add => self.eval_add(&evaluated, manager),
-                            NaryOp::Mul => self.eval_mul(&evaluated, manager),
+                            NaryOp::Add => manager.mk_add(evaluated.iter().copied()),
+                            NaryOp::Mul => manager.mk_mul(evaluated.iter().copied()),
                         };
                         cache.insert(term, result);
                         value = result;
                     }
                 }
                 EvalFrame::NegArg { term } => {
-                    let result = self.eval_neg(value, manager);
+                    let result = manager.mk_neg(value);
                     cache.insert(term, result);
                     value = result;
                 }
@@ -1933,224 +1902,22 @@ impl CounterExampleGenerator {
         candidate_lists
     }
 
-    /// Evaluate equality
-    fn eval_eq(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        if lhs == rhs {
-            return manager.mk_true();
+    /// Fold a binary operator over its evaluated operands. The `TermManager`
+    /// builders are the one constant folder (`mk_div` is SMT-LIB's Euclidean
+    /// `div`, zero divisors and open operands stay symbolic) – the private
+    /// `eval_*` copies that used to stand here agreed with them on every
+    /// input they folded and fell through to them everywhere else.
+    fn eval_binary(op: BinOp, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
+        match op {
+            BinOp::Eq => manager.mk_eq(lhs, rhs),
+            BinOp::Lt => manager.mk_lt(lhs, rhs),
+            BinOp::Le => manager.mk_le(lhs, rhs),
+            BinOp::Gt => manager.mk_gt(lhs, rhs),
+            BinOp::Ge => manager.mk_ge(lhs, rhs),
+            BinOp::Sub => manager.mk_sub(lhs, rhs),
+            BinOp::Div => manager.mk_div(lhs, rhs),
+            BinOp::Mod => manager.mk_mod(lhs, rhs),
         }
-
-        let lhs_t = manager.get(lhs);
-        let rhs_t = manager.get(rhs);
-
-        if let (Some(l), Some(r)) = (lhs_t, rhs_t) {
-            match (&l.kind, &r.kind) {
-                (TermKind::IntConst(a), TermKind::IntConst(b)) => {
-                    if a == b {
-                        manager.mk_true()
-                    } else {
-                        manager.mk_false()
-                    }
-                }
-                (TermKind::RealConst(a), TermKind::RealConst(b)) => {
-                    if a == b {
-                        manager.mk_true()
-                    } else {
-                        manager.mk_false()
-                    }
-                }
-                (TermKind::True, TermKind::True) | (TermKind::False, TermKind::False) => {
-                    manager.mk_true()
-                }
-                (TermKind::True, TermKind::False) | (TermKind::False, TermKind::True) => {
-                    manager.mk_false()
-                }
-                _ => manager.mk_eq(lhs, rhs),
-            }
-        } else {
-            manager.mk_eq(lhs, rhs)
-        }
-    }
-
-    /// Evaluate less-than
-    fn eval_lt(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        let lhs_t = manager.get(lhs);
-        let rhs_t = manager.get(rhs);
-
-        if let (Some(l), Some(r)) = (lhs_t, rhs_t) {
-            if let (TermKind::IntConst(a), TermKind::IntConst(b)) = (&l.kind, &r.kind) {
-                if a < b {
-                    return manager.mk_true();
-                } else {
-                    return manager.mk_false();
-                }
-            }
-            if let (TermKind::RealConst(a), TermKind::RealConst(b)) = (&l.kind, &r.kind) {
-                if a < b {
-                    return manager.mk_true();
-                } else {
-                    return manager.mk_false();
-                }
-            }
-        }
-
-        manager.mk_lt(lhs, rhs)
-    }
-
-    /// Evaluate less-than-or-equal
-    fn eval_le(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        let lhs_t = manager.get(lhs);
-        let rhs_t = manager.get(rhs);
-
-        if let (Some(l), Some(r)) = (lhs_t, rhs_t) {
-            if let (TermKind::IntConst(a), TermKind::IntConst(b)) = (&l.kind, &r.kind) {
-                if a <= b {
-                    return manager.mk_true();
-                } else {
-                    return manager.mk_false();
-                }
-            }
-            if let (TermKind::RealConst(a), TermKind::RealConst(b)) = (&l.kind, &r.kind) {
-                if a <= b {
-                    return manager.mk_true();
-                } else {
-                    return manager.mk_false();
-                }
-            }
-        }
-
-        manager.mk_le(lhs, rhs)
-    }
-
-    /// Evaluate greater-than
-    fn eval_gt(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        self.eval_lt(rhs, lhs, manager)
-    }
-
-    /// Evaluate greater-than-or-equal
-    fn eval_ge(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        self.eval_le(rhs, lhs, manager)
-    }
-
-    /// Evaluate addition
-    fn eval_add(&self, args: &[TermId], manager: &mut TermManager) -> TermId {
-        let mut result = BigInt::from(0);
-        let mut all_ints = true;
-
-        for &arg in args {
-            if let Some(arg_t) = manager.get(arg) {
-                if let TermKind::IntConst(val) = &arg_t.kind {
-                    result += val;
-                } else {
-                    all_ints = false;
-                    break;
-                }
-            } else {
-                all_ints = false;
-                break;
-            }
-        }
-
-        if all_ints {
-            manager.mk_int(result)
-        } else {
-            manager.mk_add(args.iter().copied())
-        }
-    }
-
-    /// Evaluate multiplication
-    fn eval_mul(&self, args: &[TermId], manager: &mut TermManager) -> TermId {
-        let mut result = BigInt::from(1);
-        let mut all_ints = true;
-
-        for &arg in args {
-            if let Some(arg_t) = manager.get(arg) {
-                if let TermKind::IntConst(val) = &arg_t.kind {
-                    result *= val;
-                } else {
-                    all_ints = false;
-                    break;
-                }
-            } else {
-                all_ints = false;
-                break;
-            }
-        }
-
-        if all_ints {
-            manager.mk_int(result)
-        } else {
-            manager.mk_mul(args.iter().copied())
-        }
-    }
-
-    /// Evaluate subtraction
-    fn eval_sub(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        let lhs_t = manager.get(lhs);
-        let rhs_t = manager.get(rhs);
-
-        if let (Some(l), Some(r)) = (lhs_t, rhs_t) {
-            if let (TermKind::IntConst(a), TermKind::IntConst(b)) = (&l.kind, &r.kind) {
-                return manager.mk_int(a - b);
-            }
-        }
-
-        manager.mk_sub(lhs, rhs)
-    }
-
-    /// Evaluate integer division using SMT-LIB Euclidean semantics.
-    ///
-    /// SMT-LIB `div` is Euclidean: `(div a b)` is the unique `q` with
-    /// `a = b*q + r` and `0 <= r < |b|`.  This differs from Rust's truncated
-    /// `/` for negative operands (e.g. `(div -7 2) = -4`, not `-3`), so we must
-    /// floor-adjust.  Mirrors the canonical implementation in
-    /// `nixie-core` `rewrite/arith.rs` / `model/evaluator.rs`.  Division by zero
-    /// is left uninterpreted (never folded).
-    fn eval_div(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        let lhs_t = manager.get(lhs);
-        let rhs_t = manager.get(rhs);
-
-        if let (Some(l), Some(r)) = (lhs_t, rhs_t) {
-            if let (TermKind::IntConst(a), TermKind::IntConst(b)) = (&l.kind, &r.kind) {
-                if *b != BigInt::from(0) {
-                    let (q, _r) = euclidean_div_rem(a, b);
-                    return manager.mk_int(q);
-                }
-            }
-        }
-
-        manager.mk_div(lhs, rhs)
-    }
-
-    /// Evaluate modulo using SMT-LIB Euclidean semantics.
-    ///
-    /// SMT-LIB `mod` is Euclidean: `(mod a b)` is always in `[0, |b|)`
-    /// (e.g. `(mod -7 2) = 1`, not `-1`), unlike Rust's `%` which takes the
-    /// sign of the dividend.  Modulo by zero is left uninterpreted.
-    fn eval_modulo(&self, lhs: TermId, rhs: TermId, manager: &mut TermManager) -> TermId {
-        let lhs_t = manager.get(lhs);
-        let rhs_t = manager.get(rhs);
-
-        if let (Some(l), Some(r)) = (lhs_t, rhs_t) {
-            if let (TermKind::IntConst(a), TermKind::IntConst(b)) = (&l.kind, &r.kind) {
-                if *b != BigInt::from(0) {
-                    let (_q, r) = euclidean_div_rem(a, b);
-                    return manager.mk_int(r);
-                }
-            }
-        }
-
-        manager.mk_mod(lhs, rhs)
-    }
-
-    /// Evaluate negation
-    fn eval_neg(&self, arg: TermId, manager: &mut TermManager) -> TermId {
-        if let Some(arg_t) = manager.get(arg) {
-            if let TermKind::IntConst(val) = &arg_t.kind {
-                return manager.mk_int(-val);
-            }
-        }
-
-        manager.mk_neg(arg)
     }
 
     /// Check if an evaluated term is a counterexample.

@@ -159,6 +159,10 @@ fn test_refinement_strategy() {
 // ========  ========
 // Audit regression: Euclidean div/mod (solver-p3b, finding #3)
 // ========  ========
+//
+// The semantics live in the `TermManager` builders the MBQI evaluator folds
+// through (`mk_div` / `mk_mod`); these pin them where the evaluator meets
+// them.
 
 #[test]
 fn test_audit_euclidean_div_rem_helper() {
@@ -172,25 +176,37 @@ fn test_audit_euclidean_div_rem_helper() {
         (-6, 3, -2, 0),
         (0, 5, 0, 0),
     ];
+    let mut manager = TermManager::new();
     for (a, b, eq, er) in cases {
-        let (q, r) = euclidean_div_rem(&BigInt::from(a), &BigInt::from(b));
-        assert_eq!(q, BigInt::from(eq), "div({a},{b})");
-        assert_eq!(r, BigInt::from(er), "mod({a},{b})");
+        let (q, r) = (
+            manager.mk_int(BigInt::from(a)),
+            manager.mk_int(BigInt::from(b)),
+        );
+        let d = manager.mk_div(q, r);
+        let m = manager.mk_mod(q, r);
+        let int_of = |t| match manager.get(t).map(|t| &t.kind) {
+            Some(TermKind::IntConst(v)) => v.clone(),
+            other => panic!("expected IntConst, got {other:?}"),
+        };
+        let (dq, dr) = (int_of(d), int_of(m));
+        assert_eq!(dq, BigInt::from(eq), "div({a},{b})");
+        assert_eq!(dr, BigInt::from(er), "mod({a},{b})");
         // Verify the defining identity and remainder range.
-        assert_eq!(BigInt::from(b) * &q + &r, BigInt::from(a));
-        assert!(r >= BigInt::from(0) && r < BigInt::from(b.abs()));
+        assert_eq!(BigInt::from(b) * &dq + &dr, BigInt::from(a));
+        assert!(dr >= BigInt::from(0) && dr < BigInt::from(b.abs()));
     }
 }
 
 #[test]
 fn test_audit_eval_div_mod_negative_euclidean() {
-    let generator = CounterExampleGenerator::new();
+    // The evaluator's own folds are the builders' (`eval_binary`), so the
+    // audit's case is checked where the two meet.
     let mut manager = TermManager::new();
     let neg7 = manager.mk_int(BigInt::from(-7));
     let two = manager.mk_int(BigInt::from(2));
 
-    let d = generator.eval_div(neg7, two, &mut manager);
-    let m = generator.eval_modulo(neg7, two, &mut manager);
+    let d = CounterExampleGenerator::eval_binary(BinOp::Div, neg7, two, &mut manager);
+    let m = CounterExampleGenerator::eval_binary(BinOp::Mod, neg7, two, &mut manager);
 
     // (div -7 2) = -4 (Euclidean), NOT -3 (truncated).
     assert!(

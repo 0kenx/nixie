@@ -4,7 +4,6 @@ use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_sat::{Lit, RestartStrategy, Var};
 use num_rational::Rational64;
-use num_traits::{CheckedEuclid, Zero};
 use smallvec::SmallVec;
 
 /// Proof step for resolution-based proofs
@@ -1384,20 +1383,13 @@ impl Model {
                         value = v;
                     }
                     EvalFrame::Neg { term } => {
-                        // Arithmetic constant folding; the residual case is a
-                        // *negation* term.  (The recursive version built a
+                        // Arithmetic negation – a numeral folds (that is
+                        // `mk_neg`'s own constant arm), the residual case is
+                        // a *negation* term.  (The recursive version built a
                         // boolean `not` here – a wrong-operator defect that
                         // produced an ill-sorted term for an unassigned
                         // arithmetic operand.)
-                        let folded = match manager.get(value).map(|t| t.kind.clone()) {
-                            Some(TermKind::IntConst(n)) => Some(manager.mk_int(-n)),
-                            Some(TermKind::RealConst(r)) => Some(manager.mk_real(-r)),
-                            _ => None,
-                        };
-                        let v = match folded {
-                            Some(v) => v,
-                            None => manager.mk_neg(value),
-                        };
+                        let v = manager.mk_neg(value);
                         memo.insert(term, v);
                         value = v;
                     }
@@ -1735,41 +1727,19 @@ enum EvalFrame {
     },
 }
 
-/// Fold a constant `div`/`mod` (Euclidean semantics) for `Model::eval`; rebuild
-/// the term structurally when either operand is not a literal constant. Ports
-/// v0.3.2's get-value fix so `(get-value ((div 7 2)))` evaluates to `3` instead
-/// of echoing the term.
+/// Fold a `div` / `mod` for [`Model::eval`]. The operands are simplified
+/// first – a model entry's value may be a compound term, and a divisor
+/// written as an expression (`(mod x (- (* 2 3) 1))`) would otherwise reach
+/// the builder still unfolded – and then the `TermManager` constructor
+/// decides: `mk_div` is SMT-LIB's Euclidean `div` over `Int` numerals and
+/// the exact quotient over `Real` ones (kept as a product by the exact
+/// reciprocal when it is not representable, where the private fold divided
+/// unchecked – a panic in a checked build, a wrapped value in a release
+/// one), and a zero divisor stays symbolic.  Ports v0.3.2's get-value fix so
+/// `(get-value ((div 7 2)))` evaluates to `3` instead of echoing the term.
 fn fold_div_mod(lhs: TermId, rhs: TermId, is_div: bool, manager: &mut TermManager) -> TermId {
-    // `Model::eval`'s own `Add`/`Sub`/`Mul`/`Neg` handling rebuilds a compound
-    // arithmetic operand structurally rather than numerically folding it; a
-    // divisor written as an expression (`(mod x (- (* 2 3) 1))`) would otherwise
-    // reach here still unfolded. Simplifying both operands first closes that.
     let lhs = manager.simplify(lhs);
     let rhs = manager.simplify(rhs);
-    match (
-        manager.get(lhs).map(|t| t.kind.clone()),
-        manager.get(rhs).map(|t| t.kind.clone()),
-    ) {
-        (Some(TermKind::IntConst(a)), Some(TermKind::IntConst(b))) if !b.is_zero() => {
-            let folded = if is_div {
-                a.checked_div_euclid(&b)
-            } else {
-                a.checked_rem_euclid(&b)
-            };
-            match folded {
-                Some(v) => manager.mk_int(v),
-                None => rebuild_div_mod(lhs, rhs, is_div, manager),
-            }
-        }
-        (Some(TermKind::RealConst(a)), Some(TermKind::RealConst(b))) if is_div && !b.is_zero() => {
-            manager.mk_real(a / b)
-        }
-        _ => rebuild_div_mod(lhs, rhs, is_div, manager),
-    }
-}
-
-/// Structural fallback for `fold_div_mod` when the operands are not constant.
-fn rebuild_div_mod(lhs: TermId, rhs: TermId, is_div: bool, manager: &mut TermManager) -> TermId {
     if is_div {
         manager.mk_div(lhs, rhs)
     } else {
@@ -1881,3 +1851,95 @@ impl Default for UnsatCore {
 }
 
 pub use nixie_theories::goal::FpConstraintData;
+
+#[cfg(test)]
+mod div_mod_eval_tests {
+    //! `Model::eval` folds `div` / `mod` through the `TermManager`
+    //! constructors; these pin the two conventions where the evaluator meets
+    //! them.
+
+    use super::Model;
+    use nixie_core::ast::{TermId, TermKind, TermManager};
+    use num_bigint::BigInt;
+    use num_rational::Rational64;
+
+    fn int_of(t: TermId, m: &TermManager) -> BigInt {
+        match m.get(t).map(|n| &n.kind) {
+            Some(TermKind::IntConst(v)) => v.clone(),
+            other => panic!("expected IntConst, got {other:?}"),
+        }
+    }
+
+    /// Int `div` / `mod` are Euclidean on a variable's model value.
+    #[test]
+    fn int_div_mod_euclidean_on_model_values() {
+        let mut m = TermManager::new();
+        let x = m.mk_var("x", m.sorts.int_sort);
+        let two = m.mk_int(2);
+        let mut model = Model::new();
+        model.set(x, m.mk_int(-7));
+        let d = model.eval(m.mk_div(x, two), &mut m);
+        let r = model.eval(m.mk_mod(x, two), &mut m);
+        assert_eq!(int_of(d, &m), BigInt::from(-4));
+        assert_eq!(int_of(r, &m), BigInt::from(1));
+    }
+
+    /// A Real quotient whose exact value is not representable used to be
+    /// divided unchecked here (`Rational64`'s `/` panics in a checked build
+    /// and wraps silently in a release one) – a `(get-value ((/ x y)))`
+    /// crash, or worse, a fabricated value. The constructor keeps the
+    /// division as a sound product by the reciprocal.
+    #[test]
+    fn real_quotient_out_of_range_stays_a_term() {
+        let mut m = TermManager::new();
+        let x = m.mk_var("x", m.sorts.real_sort);
+        let y = m.mk_var("y", m.sorts.real_sort);
+        let mut model = Model::new();
+        model.set(x, m.mk_real(Rational64::new(i64::MAX, 1)));
+        model.set(y, m.mk_real(Rational64::new(3, 2)));
+        let q = model.eval(m.mk_rdiv(x, y), &mut m);
+        assert!(
+            !matches!(m.get(q).map(|n| &n.kind), Some(TermKind::Div(_, _)) | None),
+            "the quotient must fold to a term, got {:?}",
+            m.get(q).map(|n| n.kind.clone())
+        );
+        // Exactly representable quotients still fold to the constant.
+        let z = m.mk_var("z", m.sorts.real_sort);
+        model.set(z, m.mk_real(Rational64::new(7, 1)));
+        let q = model.eval(m.mk_rdiv(z, y), &mut m);
+        assert!(matches!(
+            m.get(q).map(|n| &n.kind),
+            Some(TermKind::RealConst(r)) if *r == Rational64::new(14, 3)
+        ));
+    }
+
+    /// A zero divisor is uninterpreted: the operands take their model
+    /// values and the division itself stays.
+    #[test]
+    fn zero_divisor_stays_symbolic() {
+        let mut m = TermManager::new();
+        let x = m.mk_var("x", m.sorts.int_sort);
+        let r = m.mk_var("r", m.sorts.real_sort);
+        let (zero, seven, three_half) =
+            (m.mk_int(0), m.mk_int(7), m.mk_real(Rational64::new(3, 2)));
+        let mut model = Model::new();
+        model.set(x, seven);
+        model.set(r, m.mk_real(Rational64::new(7, 2)));
+        let kind_of = |t: TermId, m: &mut TermManager| {
+            let v = model.eval(t, m);
+            m.get(v).map(|n| n.kind.clone())
+        };
+        let d = m.mk_div(x, zero);
+        assert!(matches!(kind_of(d, &mut m), Some(TermKind::Div(a, b)) if a == seven && b == zero));
+        let q = m.mk_rdiv(r, zero);
+        let seven_half = m.mk_real(Rational64::new(7, 2));
+        assert!(
+            matches!(kind_of(q, &mut m), Some(TermKind::Div(a, b)) if a == seven_half && b == zero)
+        );
+        // A nonzero divisor on the same values folds.
+        let q = m.mk_rdiv(r, three_half);
+        assert!(
+            matches!(kind_of(q, &mut m), Some(TermKind::RealConst(v)) if v == Rational64::new(7, 3))
+        );
+    }
+}
