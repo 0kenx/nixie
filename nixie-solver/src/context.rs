@@ -2458,6 +2458,12 @@ impl Context {
         self.solver.stats()
     }
 
+    /// The solver's own statistics (the combination pass's counters).
+    #[must_use]
+    pub fn solver_statistics(&self) -> &crate::solver::Statistics {
+        self.solver.solver_statistics()
+    }
+
     /// The incremental bookkeeping across checks with the SAT core's
     /// root-propagation count (the `--stats` line's `incr` field).
     #[must_use]

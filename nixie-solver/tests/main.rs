@@ -254,6 +254,8 @@ mod shrink_tautology_regression;
 mod solver_final_regression;
 #[path = "state_hygiene_audit.rs"]
 mod state_hygiene_audit;
+#[path = "tight_equalities.rs"]
+mod tight_equalities;
 #[path = "trans_delta_icp.rs"]
 mod trans_delta_icp;
 #[path = "uflia_quantified_sat.rs"]

@@ -144,6 +144,7 @@ mod debug_scan;
 mod derived_reasons;
 mod euf_propagate;
 mod registry;
+mod tight_equalities;
 pub(crate) use derived_reasons::DerivedReasons;
 use pin_propagation::PinAtom;
 

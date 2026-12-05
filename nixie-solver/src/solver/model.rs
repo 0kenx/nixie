@@ -149,6 +149,12 @@ impl Solver {
         stats
     }
 
+    /// The solver's own statistics (the combination pass's counters).
+    #[must_use]
+    pub fn solver_statistics(&self) -> &Statistics {
+        &self.statistics
+    }
+
     /// The incremental bookkeeping across checks, with the SAT core's
     /// root-propagation counter (issue #102's `--stats` line).
     #[must_use]

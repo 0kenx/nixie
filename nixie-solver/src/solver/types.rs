@@ -757,6 +757,20 @@ pub struct Statistics {
     pub theory_propagations: u64,
     /// Number of theory conflicts
     pub theory_conflicts: u64,
+    /// Tight graphs built by the combination pass (issue #118).
+    pub tight_graph_builds: u64,
+    /// Active difference edges the tight graphs were built from, summed.
+    pub tight_graph_edges: u64,
+    /// Of those, the edges tight at the point (kept in the graphs), summed.
+    pub tight_graph_tight_edges: u64,
+    /// Nodes on at least one tight edge, summed over the graphs.
+    pub tight_graph_nodes: u64,
+    /// Equalities the tight graphs proved (merged without a simplex probe).
+    pub tight_equalities: u64,
+    /// Atoms in those equalities' explanations, summed.
+    pub tight_explanation_atoms: u64,
+    /// Entailed-equality simplex probes (`entailed_equal_reason`).
+    pub equal_probes: u64,
 }
 
 impl Statistics {

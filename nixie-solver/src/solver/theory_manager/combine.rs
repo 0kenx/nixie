@@ -854,11 +854,24 @@ impl<'a> TheoryManager<'a> {
                     }
                 }
             }
+            // The tight difference constraints prove a class of the
+            // candidate equalities outright – a cycle of `≤` bounds, a
+            // closed tight path – in one graph per round, where the probe
+            // below costs two simplex checks per pair and up to the
+            // candidate cap per round (issue #118).  The graph is rebuilt
+            // from the facts active now, so a popped edge leaves it.
+            let mut tight = self.build_tight_graph();
             let mut merged_any = false;
             for &(x, y) in &candidates {
                 let l_node = self.theories.euf().intern(x);
                 let r_node = self.theories.euf().intern(y);
                 if self.theories.euf().are_equal(l_node, r_node) {
+                    continue;
+                }
+                if let Some(reason) = self.tight_equal_reason(&mut tight, x, y) {
+                    self.derived_reasons.record(x, reason);
+                    let _ = self.theories.euf().merge(l_node, r_node, x);
+                    merged_any = true;
                     continue;
                 }
                 // Cheap sound pre-filter: if the current arithmetic model
@@ -876,6 +889,7 @@ impl<'a> TheoryManager<'a> {
                         continue;
                     }
                 }
+                self.statistics.equal_probes += 1;
                 let Some(reason) = self.theories.arith().entailed_equal_reason(x, y) else {
                     continue;
                 };

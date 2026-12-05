@@ -2244,6 +2244,19 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
                     );
                 }
                 {
+                    let s = ctx.solver_statistics();
+                    eprintln!(
+                        "; stats combine: tight_graphs={} diff_edges={} tight_edges={} nodes={} tight_eq={} tight_atoms={} equal_probes={}",
+                        s.tight_graph_builds,
+                        s.tight_graph_edges,
+                        s.tight_graph_tight_edges,
+                        s.tight_graph_nodes,
+                        s.tight_equalities,
+                        s.tight_explanation_atoms,
+                        s.equal_probes
+                    );
+                }
+                {
                     use nixie_solver::{GRAPH_TRACE, GraphTraceKind};
                     let g = |k: GraphTraceKind| {
                         GRAPH_TRACE[k as usize].load(std::sync::atomic::Ordering::Relaxed)
