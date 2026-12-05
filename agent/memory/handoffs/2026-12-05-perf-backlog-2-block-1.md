@@ -12,9 +12,9 @@ has the context and the findings this block did not reach.
 
 | commit | issue | what |
 |---|---|---|
-| `ad2d8a7a` | #140 | two boxed rows nearly parallel are refuted by their integer combination, before the cuts (`studies/2026-12-05-issue-140-tight-rhombus.md`) |
-| `7347443f` | #139 | the attribution, a knob that does not help, and the profile (`studies/2026-12-05-issue-139-lookup-table-decisions.md`); nothing landed |
-| (this commit) | – | handoff, `BASELINE` re-pinned |
+| `5e59577e` | #140 | two boxed rows nearly parallel are refuted by their integer combination, before the cuts (`studies/2026-12-05-issue-140-tight-rhombus.md`) |
+| `11284780` | #139 | the attribution, a knob that does not help, and the profile (`studies/2026-12-05-issue-139-lookup-table-decisions.md`); nothing landed |
+| (this commit) | – | handoff, `BASELINE` re-pinned to `11284780` |
 
 ## What each measured
 
@@ -38,15 +38,26 @@ the profile puts 62 % of the search in the trail's replay into the
 theories.  That constant, and a nested flattening of tables of tables, are
 what to measure next.
 
-## Gates at the landing
+## Gates at the landing (`11284780`)
 
-* `just verify` green.
+* `just verify` green (the env and config gates had the legend's term
+  switch moved into the knob table, `NIXIE_TRACE_DECISIONS_FULL`, and the
+  environment page regenerated).
 * `just t nixie-theories`: 2 148 passed, the standing timeout;
-  `nixie-solver`: 2 610 passed, the three standing timeouts; `just test`
-  as recorded below.
-* `bench/perf_gate/run_gate.sh` against `a2e8eee3`: PASS (below).
-* The 25 probe cells and the 45 LIA cells: below.
-* The 270-cell differential: below.
+  `nixie-solver`: 2 610 passed, the three standing timeouts.  `just test`
+  on the rebased landing: 11 288 run, 11 284 pass, the four standing
+  load timeouts.
+* `bench/perf_gate/run_gate.sh`, against `a2e8eee3`: conflicts 1.000,
+  decisions 1.000 on all 9 cells, wall 0.98, PASS (one earlier run under
+  the concurrent `just test` load hit a cell's time cap in one arm and
+  reported a verdict mismatch; the quiet rerun and the one before it pass).
+* The 25 probe cells: verdicts and counters identical, instruction geomean
+  1.0010; the 45 LIA cells (QF_LIA / IDL / UFIDL / UFLIA, the list in
+  `/tmp/i125/lia_cells_rel.txt`): 1.0003, worst 1.0029.
+* The 270-cell differential: 184 solved / 184 agree / 0 disagreements on
+  the `5e59577e` tree before the rebases, then 181, 183 and 183 / 183 / 0
+  on the three rebased landings – the count is z3's own timeouts under
+  load; Nixie's verdicts are the same 270.
 
 ## Findings on the way
 
@@ -59,11 +70,11 @@ what to measure next.
 
 ## Artifacts
 
-* `precompile/<pin>/nixie` is the landing binary and the perf gate's
-  `BASELINE` from this landing on.
+* `precompile/11284780/nixie` is the landing binary and the perf gate's
+  `BASELINE` from this landing on (re-pinned from `a2e8eee3`).
 * `/tmp/i125/i139/` holds the NEC traces (`full.log`, the legend with
   terms, the pprof collapses); `/tmp/i125/lia_cells_rel.txt` the 45 LIA
-  probe cells; `/tmp/i125/diff-140/` the differential of `ad2d8a7a`.
+  probe cells; `/tmp/i125/diff-140/` the differential of `5e59577e`.
 
 ## The next block
 
