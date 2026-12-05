@@ -146,6 +146,8 @@ mod get_value_batch_rows;
 mod get_value_scalar_rows;
 #[path = "graph_constraints.rs"]
 mod graph_constraints;
+#[path = "graph_cut_reuse_measurement.rs"]
+mod graph_cut_reuse_measurement;
 #[path = "guarded_quantifier_instantiation.rs"]
 mod guarded_quantifier_instantiation;
 #[path = "injective_repair.rs"]

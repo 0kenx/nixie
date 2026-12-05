@@ -423,5 +423,14 @@ fn main() {
                 g(TraceKind::EmitNoCycle),
             );
         }
+        // The cut verifications' reuse (diagnosis for a crossing-edge
+        // cache): checks, edges scanned, crossing edges, geometries, reuses.
+        {
+            use nixie_theories::graph::cut_reuse_counts;
+            let (checks, edge_tests, crossings, geometries, reuses) = cut_reuse_counts();
+            eprintln!(
+                "c cuts: checks={checks} edge_tests={edge_tests} crossings={crossings} geometries={geometries} reuses={reuses}"
+            );
+        }
     }
 }

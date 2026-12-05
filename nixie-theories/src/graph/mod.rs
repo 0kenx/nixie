@@ -102,7 +102,9 @@ pub mod proof;
 use crate::prelude::*;
 use crate::user_propagator::{Consequence, PropagatorContext, PropagatorResult, UserPropagator};
 use nixie_core::ast::{TermId, TermManager};
-pub use proof::{GraphCertificate, GraphProofError, GraphRule, GraphStatement};
+pub use proof::{CutCache, GraphCertificate, GraphProofError, GraphRule, GraphStatement};
+#[cfg(feature = "std")]
+pub use proof::{cut_reuse_counts, reset_cut_reuse_counts};
 
 /// Invalid graph construction (rejected before installing any constraint).
 #[derive(Debug, Clone, PartialEq, Eq)]

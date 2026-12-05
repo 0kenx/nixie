@@ -30,6 +30,11 @@ pub(super) struct UserState {
     /// alike; the latter are validated against their automaton declarations
     /// at registration).
     pub(super) graph_statements: Vec<nixie_theories::graph::GraphStatement>,
+    /// The cut verifications' crossing edges per geometry, the solver's
+    /// own (a verdict depends on it): a `Cut` check reads them instead of
+    /// scanning every statement edge again for a cut the propagator
+    /// re-emits across pops (see `nixie_theories::graph::CutCache`).
+    cut_cache: nixie_theories::graph::CutCache,
     pub(super) closed: bool,
     pub(super) cp_originals: Vec<nixie_theories::cp::proof::CpStatement>,
     pub(super) unproved_callbacks: usize,
@@ -63,7 +68,11 @@ impl UserState {
         }
     }
 
-    fn certificate_valid(&self, consequence: &Consequence) -> bool {
+    fn certificate_valid(&mut self, consequence: &Consequence) -> bool {
+        self.certificate_valid_in(consequence)
+    }
+
+    fn certificate_valid_in(&mut self, consequence: &Consequence) -> bool {
         consequence
             .table_certificate
             .as_ref()
@@ -93,7 +102,12 @@ impl UserState {
                     let ok = self.graph_statements.iter().any(|original| {
                         certificate.is_for(original)
                             && certificate
-                                .check(original, consequence.term, &consequence.justification)
+                                .check_cached(
+                                    original,
+                                    consequence.term,
+                                    &consequence.justification,
+                                    Some(&mut self.cut_cache),
+                                )
                                 .is_ok()
                     });
                     if !ok
@@ -367,24 +381,30 @@ impl Solver {
         let result = self.user_state.manager.final_check();
         let consequences = self.user_state.manager.get_consequences();
         self.user_state.manager.pop(1);
+        // The certificates first, on the solver's own cut cache (a mutable
+        // borrow of the user state), then the literals' values under the
+        // candidate model (an immutable one).
+        let certificates_ok = consequences
+            .iter()
+            .all(|c| self.user_state.certificate_valid(c));
         result == PropagatorResult::Sat
+            && certificates_ok
             && consequences.iter().all(|c| {
-                self.user_state.certificate_valid(c)
-                    && core::iter::once(&c.term)
-                        .chain(&c.justification)
-                        .all(|&term| {
-                            (term == tm.mk_bool(true)
-                                || term == tm.mk_bool(false)
-                                || self.user_state.literals.contains_key(&term))
-                                && *evaluated.entry(term).or_insert_with(|| {
-                                    // An undetermined/non-Boolean premise fails
-                                    // closed just as a concretely false one does.
-                                    matches!(
-                                        self.eval_in_model_outcome(term, model, tm, 0),
-                                        model_eval::EvalOutcome::Value(EvalVal::Bool(true))
-                                    )
-                                })
-                        })
+                core::iter::once(&c.term)
+                    .chain(&c.justification)
+                    .all(|&term| {
+                        (term == tm.mk_bool(true)
+                            || term == tm.mk_bool(false)
+                            || self.user_state.literals.contains_key(&term))
+                            && *evaluated.entry(term).or_insert_with(|| {
+                                // An undetermined/non-Boolean premise fails
+                                // closed just as a concretely false one does.
+                                matches!(
+                                    self.eval_in_model_outcome(term, model, tm, 0),
+                                    model_eval::EvalOutcome::Value(EvalVal::Bool(true))
+                                )
+                            })
+                    })
             })
     }
 }

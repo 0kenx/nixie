@@ -172,8 +172,157 @@ pub enum GraphRule {
     },
 }
 
+#[cfg(feature = "std")]
+std::thread_local! {
+    // stateless: diagnostic counters of the cut verifications – how many
+    // ran, how many edges they scanned, how many crossing edges they
+    // found, and how many distinct cut geometries (statement, bitmap)
+    // they met – read by the measurement on reusing a cut's crossing
+    // edges (study on issue #107).
+    static CUT_CHECKS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    static CUT_EDGE_TESTS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    static CUT_CROSSINGS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    static CUT_GEOMETRIES: core::cell::RefCell<FxHashSet<(usize, u64)>> =
+        core::cell::RefCell::new(FxHashSet::default());
+    static CUT_REUSES: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
+
+/// The cut verifications of [`GraphRule::Cut`] on this thread so far as
+/// `(checks, edges scanned, crossing edges found, distinct geometries,
+/// reuses of a geometry)` – a geometry being a (statement, closed set)
+/// pair, the thing a crossing-edge cache would key on.  Diagnostic only.
+#[cfg(feature = "std")]
+#[must_use]
+pub fn cut_reuse_counts() -> (u64, u64, u64, usize, u64) {
+    (
+        CUT_CHECKS.with(core::cell::Cell::get),
+        CUT_EDGE_TESTS.with(core::cell::Cell::get),
+        CUT_CROSSINGS.with(core::cell::Cell::get),
+        CUT_GEOMETRIES.with(|g| g.borrow().len()),
+        CUT_REUSES.with(core::cell::Cell::get),
+    )
+}
+
+/// Reset [`cut_reuse_counts`] to zero.
+#[cfg(feature = "std")]
+pub fn reset_cut_reuse_counts() {
+    CUT_CHECKS.with(|c| c.set(0));
+    CUT_EDGE_TESTS.with(|c| c.set(0));
+    CUT_CROSSINGS.with(|c| c.set(0));
+    CUT_GEOMETRIES.with(|g| g.borrow_mut().clear());
+    CUT_REUSES.with(|c| c.set(0));
+}
+
+/// A solver-owned memory of the cut verifications: per cut geometry, the
+/// statement edges that cross the closed set (tail inside, head outside).
+///
+/// A `Cut` check scans every statement edge to find the crossings whose
+/// refutation it must see – and the propagator re-emits the same cut
+/// across the pops of a search: on the FSM synthesis family's worst
+/// instance 6 154 checks scanned 110 M edges to meet 112 geometries, 98 %
+/// of the checks repeating one (the measurement below the counters;
+/// `studies/2026-12-05-issue-107-cut-reuse.md`).  The geometry is keyed by
+/// the identity of the two `Arc`s it is a function of – the statement's
+/// edge list and the closed-set bitmap – and the entry HOLDS clones of
+/// both, so an address cannot be reused by a younger pair while cached:
+/// a hit is the same edges and the same closed set, never a collision.
+/// `NoCycleThrough` keys with its vertex too, since its region is `closed
+/// ∪ {v}`.  Bounded: past `cap` entries the cache is cleared (a run with
+/// more live geometries than the cap pays a scan per new geometry, as
+/// before the cache).
+/// The geometries a default cache holds before it clears.
+const CUT_CACHE_CAP: usize = 4096;
+
+/// The cut geometries a run has verified, with their crossing edges; see
+/// the module documentation above the counters.  Owned by the solver that
+/// verifies, never by the thread.
+#[derive(Debug)]
+pub struct CutCache {
+    entries:
+        FxHashMap<(usize, usize, u32), (Arc<[(u32, u32, TermId, TermId)]>, Arc<[u64]>, Vec<u32>)>,
+    cap: usize,
+}
+
+impl Default for CutCache {
+    fn default() -> Self {
+        Self::with_cap(CUT_CACHE_CAP)
+    }
+}
+
+impl CutCache {
+    /// A cache holding at most `cap` geometries.
+    #[must_use]
+    pub fn with_cap(cap: usize) -> Self {
+        Self {
+            entries: FxHashMap::default(),
+            cap: cap.max(1),
+        }
+    }
+
+    /// The geometries held.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether no geometry is held.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Forget every geometry.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// A geometry's key: the two `Arc`s' data addresses (thin pointers –
+    /// the slices' fat pointers cannot be cast) and the region's vertex.
+    fn key(
+        edges: &Arc<[(u32, u32, TermId, TermId)]>,
+        bits: &Arc<[u64]>,
+        region_vertex: u32,
+    ) -> (usize, usize, u32) {
+        (
+            Arc::as_ptr(edges) as *const u8 as usize,
+            Arc::as_ptr(bits) as *const u8 as usize,
+            region_vertex,
+        )
+    }
+
+    /// The crossing edges of `(edges, bits, region_vertex)`, if held.
+    fn get(
+        &self,
+        edges: &Arc<[(u32, u32, TermId, TermId)]>,
+        bits: &Arc<[u64]>,
+        region_vertex: u32,
+    ) -> Option<&[u32]> {
+        self.entries
+            .get(&Self::key(edges, bits, region_vertex))
+            .map(|(_, _, ids)| ids.as_slice())
+    }
+
+    /// Hold the crossing edges of `(edges, bits, region_vertex)`; the two
+    /// `Arc`s are cloned into the entry so their addresses stay taken.
+    fn insert(
+        &mut self,
+        edges: &Arc<[(u32, u32, TermId, TermId)]>,
+        bits: &Arc<[u64]>,
+        region_vertex: u32,
+        ids: Vec<u32>,
+    ) {
+        if self.entries.len() >= self.cap {
+            self.entries.clear();
+        }
+        self.entries.insert(
+            Self::key(edges, bits, region_vertex),
+            (edges.clone(), bits.clone(), ids),
+        );
+    }
+}
+
 /// A consequence's graph witness: the statement it refers to plus the
-/// rule structure. Constructed by the propagator at emission (from data
+/// rule structure.  Constructed by the propagator at emission (from data
 /// its search already produced) and verified in linear time.
 #[derive(Debug, Clone)]
 pub struct GraphCertificate {
@@ -214,6 +363,19 @@ impl GraphCertificate {
         original: &GraphStatement,
         conclusion: TermId,
         premises: &[TermId],
+    ) -> Result<(), GraphProofError> {
+        self.check_cached(original, conclusion, premises, None)
+    }
+
+    /// [`Self::check`] with a [`CutCache`]: the cut rules' crossing edges
+    /// are read from the cache when the geometry is held and computed by
+    /// the scan otherwise; every other rule is checked as before.
+    pub fn check_cached(
+        &self,
+        original: &GraphStatement,
+        conclusion: TermId,
+        premises: &[TermId],
+        cache: Option<&mut CutCache>,
     ) -> Result<(), GraphProofError> {
         if !self.statement.is_same(original) {
             return Err(GraphProofError("certificate references a different graph"));
@@ -306,18 +468,54 @@ impl GraphCertificate {
                         "cut witness set does not separate the pair",
                     ));
                 }
-                let endpoints = self.statement.endpoints();
-                for (i, &(from_e, to_e)) in endpoints.iter().enumerate() {
-                    // A crossing edge has its tail in the set and its head
-                    // outside; every crossing edge must be premise-refuted.
-                    if bit_get(bits, from_e)
-                        && !bit_get(bits, to_e)
-                        && !premise_set.contains(&self.statement.edges[i].3)
-                    {
+                #[cfg(feature = "std")]
+                {
+                    CUT_CHECKS.with(|c| c.set(c.get() + 1));
+                    CUT_EDGE_TESTS.with(|c| c.set(c.get() + self.statement.edges.len() as u64));
+                    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+                    for &word in bits.iter() {
+                        hash ^= word;
+                        hash = hash.wrapping_mul(0x100_0000_01b3);
+                    }
+                    // The statement's identity is its edge list's address.
+                    let key = (self.statement.edges.as_ptr() as usize, hash);
+                    if !CUT_GEOMETRIES.with(|g| g.borrow_mut().insert(key)) {
+                        CUT_REUSES.with(|c| c.set(c.get() + 1));
+                    }
+                }
+                // The crossing edges – tail in the set, head outside – whose
+                // refutation the check must see: from the cache when the
+                // geometry is held, from one scan of the endpoints otherwise.
+                let cached = cache.as_ref().and_then(|cache| {
+                    cache
+                        .get(&self.statement.edges, bits, u32::MAX)
+                        .map(<[u32]>::to_vec)
+                });
+                let from_cache = cached.is_some();
+                let crossings: Vec<u32> = match cached {
+                    Some(ids) => ids,
+                    None => {
+                        let mut ids = Vec::new();
+                        for (i, &(from_e, to_e)) in self.statement.endpoints().iter().enumerate() {
+                            if bit_get(bits, from_e) && !bit_get(bits, to_e) {
+                                ids.push(i as u32);
+                            }
+                        }
+                        ids
+                    }
+                };
+                #[cfg(feature = "std")]
+                CUT_CROSSINGS.with(|c| c.set(c.get() + crossings.len() as u64));
+                // Every crossing edge must be premise-refuted.
+                for &i in &crossings {
+                    if !premise_set.contains(&self.statement.edges[i as usize].3) {
                         return Err(GraphProofError(
                             "cut witness set is crossed by an unrefuted edge",
                         ));
                     }
+                }
+                if !from_cache && let Some(cache) = cache {
+                    cache.insert(&self.statement.edges, bits, u32::MAX, crossings);
                 }
                 Ok(())
             }
@@ -359,17 +557,35 @@ impl GraphCertificate {
                 }
                 // The region whose leaving edges must be premise-refuted is
                 // `closed ∪ {v}` (the `v` bit is tested inline – no copy of
-                // the shared witness).
-                let endpoints = self.statement.endpoints();
-                for (i, &(from_e, to_e)) in endpoints.iter().enumerate() {
-                    if (bit_get(bits, from_e) || from_e == *v)
-                        && !bit_get(bits, to_e)
-                        && !premise_set.contains(&self.statement.edges[i].3)
-                    {
+                // the shared witness): from the cache when held, from one
+                // scan otherwise.
+                let cached = cache.as_ref().and_then(|cache| {
+                    cache
+                        .get(&self.statement.edges, bits, *v)
+                        .map(<[u32]>::to_vec)
+                });
+                let from_cache = cached.is_some();
+                let leaving: Vec<u32> = match cached {
+                    Some(ids) => ids,
+                    None => {
+                        let mut ids = Vec::new();
+                        for (i, &(from_e, to_e)) in self.statement.endpoints().iter().enumerate() {
+                            if (bit_get(bits, from_e) || from_e == *v) && !bit_get(bits, to_e) {
+                                ids.push(i as u32);
+                            }
+                        }
+                        ids
+                    }
+                };
+                for &i in &leaving {
+                    if !premise_set.contains(&self.statement.edges[i as usize].3) {
                         return Err(GraphProofError(
                             "no-cycle witness is left by an unrefuted edge",
                         ));
                     }
+                }
+                if !from_cache && let Some(cache) = cache {
+                    cache.insert(&self.statement.edges, bits, *v, leaving);
                 }
                 Ok(())
             }

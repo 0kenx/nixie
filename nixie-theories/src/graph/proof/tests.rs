@@ -768,3 +768,359 @@ fn certificate_check_resolves_conclusions_through_the_literal_index() {
     assert_eq!(statement, cloned);
     assert_ne!(statement, other);
 }
+
+// ========  ========
+// The cut cache (`CutCache`): the crossing edges of a cut geometry are
+// computed once and read afterwards; the soundness of the verification
+// rests on a hit being the same edges and the same closed set.
+// ========  ========
+
+/// A statement over the edges given, with one reach pair `(from, to)`:
+/// `(statement, edge atoms, the reach pair's negation)`.
+fn line_statement(
+    tm: &mut TermManager,
+    edges: &[(u32, u32)],
+    from: u32,
+    to: u32,
+    tag: &str,
+) -> (GraphStatement, Vec<TermId>, TermId) {
+    let atoms: Vec<TermId> = edges
+        .iter()
+        .enumerate()
+        .map(|(i, _)| tm.mk_var(&format!("{tag}e{i}"), tm.sorts.bool_sort))
+        .collect();
+    let edge_list = edges
+        .iter()
+        .zip(&atoms)
+        .map(|(&(a, b), &atom)| (a, b, atom, tm.mk_not(atom)))
+        .collect::<Arc<[(u32, u32, TermId, TermId)]>>();
+    let reach = tm.mk_var(&format!("{tag}r"), tm.sorts.bool_sort);
+    let reach_list = vec![(from, to, reach, tm.mk_not(reach))].into();
+    let statement = GraphStatement::new(
+        edges
+            .iter()
+            .map(|&(a, b)| (a.max(b) + 1) as usize)
+            .max()
+            .unwrap_or(1),
+        edge_list,
+        reach_list,
+        None,
+        tm.mk_bool(false),
+    );
+    (statement, atoms, tm.mk_not(reach))
+}
+
+/// The negations of the listed edge atoms.
+fn refuted(tm: &mut TermManager, edges: &[TermId], which: &[usize]) -> Vec<TermId> {
+    which.iter().map(|&i| tm.mk_not(edges[i])).collect()
+}
+
+/// The triangle's cut, checked twice through one cache: the first check
+/// computes the crossing edges, the second reads them; a removed crossing
+/// premise still fails on the second, and the cache holds one geometry.
+#[test]
+fn a_cached_cut_still_requires_every_crossing_premise() {
+    let mut tm = TermManager::new();
+    let (statement, edges, reach, _) = triangle(&mut tm);
+    // Edge indices: e01=0, e12=1, e20=2, e02=3.
+    let not_reach02 = tm.mk_not(reach[0]);
+    let cert = GraphCertificate::new(
+        statement.clone(),
+        GraphRule::Cut {
+            from: 0,
+            to: 2,
+            closed: proof_test_bits(3, &[0, 1]),
+        },
+    );
+    let mut cache = CutCache::with_cap(8);
+    // Crossings of {0,1}: e12 (1→2) and e02 (0→2), both to be refuted.
+    let both = refuted(&mut tm, &edges, &[1, 3]);
+    assert!(
+        cert.check_cached(&statement, not_reach02, &[], Some(&mut cache))
+            .is_err()
+    );
+    assert!(
+        cert.check_cached(&statement, not_reach02, &both, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(cache.len(), 1);
+    // The hit: the same crossing edges, and a missing premise is seen.
+    let one = refuted(&mut tm, &edges, &[1]);
+    assert!(
+        cert.check_cached(&statement, not_reach02, &one, Some(&mut cache))
+            .is_err()
+    );
+    assert!(
+        cert.check_cached(&statement, not_reach02, &both, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(cache.len(), 1, "a reuse adds no entry");
+}
+
+/// A changed endpoint is refused before the cache is consulted; a
+/// certificate over another statement never hits the first's geometry,
+/// even with the same closed set; and another closed set is another
+/// geometry.
+#[test]
+fn the_cache_is_keyed_on_the_statement_and_the_closed_set() {
+    let mut tm = TermManager::new();
+    let (a, a_edges, not_reach_a) = line_statement(&mut tm, &[(0, 1), (1, 2), (0, 2)], 0, 2, "a");
+    let (b, b_edges, not_reach_b) = line_statement(&mut tm, &[(0, 2), (1, 2), (0, 1)], 0, 2, "b");
+    let mut cache = CutCache::with_cap(8);
+    let bits = proof_test_bits(3, &[0, 1]);
+    let cert_a = GraphCertificate::new(
+        a.clone(),
+        GraphRule::Cut {
+            from: 0,
+            to: 2,
+            closed: bits.clone(),
+        },
+    );
+    // Crossings of {0,1} in a: a1 (1→2) and a2 (0→2).
+    let a_refuted = refuted(&mut tm, &a_edges, &[1, 2]);
+    assert!(
+        cert_a
+            .check_cached(&a, not_reach_a, &a_refuted, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(cache.len(), 1);
+    // The same bitmap content over b: crossings b0 (0→2) and b1 (1→2);
+    // b's premises decide them, and a's premises are foreign to b.
+    let cert_b = GraphCertificate::new(
+        b.clone(),
+        GraphRule::Cut {
+            from: 0,
+            to: 2,
+            closed: bits.clone(),
+        },
+    );
+    assert!(
+        cert_b
+            .check_cached(&b, not_reach_b, &a_refuted, Some(&mut cache))
+            .is_err()
+    );
+    let b_refuted = refuted(&mut tm, &b_edges, &[0, 1]);
+    assert!(
+        cert_b
+            .check_cached(&b, not_reach_b, &b_refuted, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(cache.len(), 2);
+    // A changed endpoint: the separation test precedes the cache.
+    let cert_wrong = GraphCertificate::new(
+        a.clone(),
+        GraphRule::Cut {
+            from: 1,
+            to: 2,
+            closed: bits.clone(),
+        },
+    );
+    assert!(
+        cert_wrong
+            .check_cached(&a, not_reach_a, &a_refuted, Some(&mut cache))
+            .is_err()
+    );
+    // Another closed set for the same pair ({0}): crossings a0 (0→1) and
+    // a2 (0→2) – a different geometry, checked on its own terms.
+    let cert_other = GraphCertificate::new(
+        a.clone(),
+        GraphRule::Cut {
+            from: 0,
+            to: 2,
+            closed: proof_test_bits(3, &[0]),
+        },
+    );
+    assert!(
+        cert_other
+            .check_cached(&a, not_reach_a, &a_refuted, Some(&mut cache))
+            .is_err()
+    );
+    let other_refuted = refuted(&mut tm, &a_edges, &[0, 2]);
+    assert!(
+        cert_other
+            .check_cached(&a, not_reach_a, &other_refuted, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(cache.len(), 3);
+}
+
+/// `NoCycleThrough` keys its vertex: the same closed set with another
+/// vertex names another region (`closed ∪ {v}`), with other leaving edges.
+#[test]
+fn a_no_cycle_witness_is_cached_with_its_vertex() {
+    let mut tm = TermManager::new();
+    // Edges e0 1→2, e1 2→1, e2 0→1; self-pair reach atoms for 0 and for 1.
+    let atoms: Vec<TermId> = (0..3)
+        .map(|i| tm.mk_var(&format!("n{i}"), tm.sorts.bool_sort))
+        .collect();
+    let edge_list = [(1, 2), (2, 1), (0, 1)]
+        .iter()
+        .zip(&atoms)
+        .map(|(&(a, b), &atom)| (a, b, atom, tm.mk_not(atom)))
+        .collect::<Arc<[(u32, u32, TermId, TermId)]>>();
+    let reach0 = tm.mk_var("r00", tm.sorts.bool_sort);
+    let reach1 = tm.mk_var("r11", tm.sorts.bool_sort);
+    let reach_list = vec![
+        (1, 1, reach1, tm.mk_not(reach1)),
+        (0, 0, reach0, tm.mk_not(reach0)),
+    ]
+    .into();
+    let statement = GraphStatement::new(3, edge_list, reach_list, None, tm.mk_bool(false));
+    let not_self1 = tm.mk_not(reach1);
+    let not_self0 = tm.mk_not(reach0);
+    let mut cache = CutCache::with_cap(8);
+    // closed = {2}, v = 1: region {1,2}; leaving e1 (2→1, the one-step
+    // return into v) and e2 (0→1, entering the region).
+    let cert_v1 = GraphCertificate::new(
+        statement.clone(),
+        GraphRule::NoCycleThrough {
+            v: 1,
+            closed: proof_test_bits(3, &[2]),
+        },
+    );
+    assert!(
+        cert_v1
+            .check_cached(&statement, not_self1, &[], Some(&mut cache))
+            .is_err()
+    );
+    let v1_refuted = refuted(&mut tm, &atoms, &[1, 2]);
+    assert!(
+        cert_v1
+            .check_cached(&statement, not_self1, &v1_refuted, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(cache.len(), 1);
+    // closed = {2}, v = 0: region {0,2}; leaving e1 (2→1) and e2 (0→1)
+    // – the same edges, a different key: the entry for v = 1 must not
+    // answer before v = 0's own scan, and the two coexist.
+    let cert_v0 = GraphCertificate::new(
+        statement.clone(),
+        GraphRule::NoCycleThrough {
+            v: 0,
+            closed: proof_test_bits(3, &[2]),
+        },
+    );
+    assert!(
+        cert_v0
+            .check_cached(&statement, not_self0, &[], Some(&mut cache))
+            .is_err()
+    );
+    assert!(
+        cert_v0
+            .check_cached(&statement, not_self0, &v1_refuted, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(cache.len(), 2);
+    // closed = {1}, v = 0: region {0,1}: leaving e0 (1→2) only.
+    let cert_w0 = GraphCertificate::new(
+        statement.clone(),
+        GraphRule::NoCycleThrough {
+            v: 0,
+            closed: proof_test_bits(3, &[1]),
+        },
+    );
+    assert!(
+        cert_w0
+            .check_cached(&statement, not_self0, &[], Some(&mut cache))
+            .is_err()
+    );
+    let w0_refuted = refuted(&mut tm, &atoms, &[0]);
+    assert!(
+        cert_w0
+            .check_cached(&statement, not_self0, &w0_refuted, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(
+        cache.len(),
+        3,
+        "v = 1 and v = 0 on one closed set, v = 0 on another"
+    );
+}
+
+/// Guards and their negations as edge aliases: one edge's atom may be
+/// another's negation; the crossing test reads each cited edge's own
+/// negation, cached or not.
+#[test]
+fn guard_aliases_are_classified_per_edge_through_the_cache() {
+    let mut tm = TermManager::new();
+    let g = tm.mk_var("g", tm.sorts.bool_sort);
+    let not_g = tm.mk_not(g);
+    // Two crossing edges of {0}: 0→1 with negation `g`, 0→2 with negation `¬g`.
+    let edge_list = vec![(0, 1, not_g, g), (0, 2, g, not_g)].into();
+    let reach = tm.mk_var("r", tm.sorts.bool_sort);
+    let reach_list = vec![(0, 1, reach, tm.mk_not(reach))].into();
+    let statement = GraphStatement::new(3, edge_list, reach_list, None, tm.mk_bool(false));
+    let not_reach = tm.mk_not(reach);
+    let mut cache = CutCache::with_cap(8);
+    let cert = GraphCertificate::new(
+        statement.clone(),
+        GraphRule::Cut {
+            from: 0,
+            to: 1,
+            closed: proof_test_bits(3, &[0]),
+        },
+    );
+    // Both crossing edges' negations must be premises: `g` and `¬g`.
+    assert!(
+        cert.check_cached(&statement, not_reach, &[g], Some(&mut cache))
+            .is_err()
+    );
+    assert!(
+        cert.check_cached(&statement, not_reach, &[g, not_g], Some(&mut cache))
+            .is_ok()
+    );
+    assert!(
+        cert.check_cached(&statement, not_reach, &[not_g], Some(&mut cache))
+            .is_err()
+    );
+}
+
+/// The cap: past it the cache clears, and the next geometry is computed
+/// again – correctly.
+#[test]
+fn the_cache_clears_past_its_cap() {
+    let mut tm = TermManager::new();
+    // Edges: e0 0→1, e1 0→2, e2 1→2; reach (0,2).
+    let (s, e, not_reach) = line_statement(&mut tm, &[(0, 1), (0, 2), (1, 2)], 0, 2, "c");
+    let mut cache = CutCache::with_cap(1);
+    let cut = |closed: Arc<[u64]>| {
+        GraphCertificate::new(
+            s.clone(),
+            GraphRule::Cut {
+                from: 0,
+                to: 2,
+                closed,
+            },
+        )
+    };
+    // {0,1}: crossings e1 (0→2) and e2 (1→2).
+    let both = refuted(&mut tm, &e, &[1, 2]);
+    assert!(
+        cut(proof_test_bits(3, &[0, 1]))
+            .check_cached(&s, not_reach, &both, Some(&mut cache))
+            .is_ok()
+    );
+    // {0}: crossings e1 (0→2) and e2? (1→2: tail 1 outside) no – e0 is
+    // 0→1, inside? head 1 outside {0}: yes, a crossing.  So e0 and e1.
+    let zero = refuted(&mut tm, &e, &[0, 1]);
+    assert!(
+        cut(proof_test_bits(3, &[0]))
+            .check_cached(&s, not_reach, &zero, Some(&mut cache))
+            .is_ok()
+    );
+    assert_eq!(cache.len(), 1, "the cap evicted the first geometry");
+    // The first geometry again: recomputed, and still exact.
+    let one = refuted(&mut tm, &e, &[1]);
+    assert!(
+        cut(proof_test_bits(3, &[0, 1]))
+            .check_cached(&s, not_reach, &one, Some(&mut cache))
+            .is_err()
+    );
+    assert!(
+        cut(proof_test_bits(3, &[0, 1]))
+            .check_cached(&s, not_reach, &both, Some(&mut cache))
+            .is_ok()
+    );
+    cache.clear();
+    assert_eq!(cache.len(), 0);
+}
