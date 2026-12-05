@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `5ebb9860` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `4db182af` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -54,7 +54,9 @@ what the next session should read first.
 | `569f16fb` | #133 | the model checker's `Rational64` folds are checked, overflow is the constructors' (exact); `Neg` and the four comparisons are the constructors' (−17); fixes a wrap that MBQI's verdict trusted |
 | `5ca744e4` | #133 | model completion's `eval_to_const` folds through the constructors (18 000-tree differential); fixes unchecked `Rational64` sums in the code that writes model values (−31) |
 | `1b27ad68` | #133 | the two odometer enumerators are one; the integration's three `simplify_*` folds are the constructors' (−82) – item 3 met |
-| `5ebb9860` | #132 | the secondary list, first half: `rewrite_and` / `or`, the six FP predicates, the two quantifier constructors, the parser's `expect_*`, the facade's `assert_*` – one body each (−94); counter-identical, 1.0004 |
+| `5ebb9860` | #132 | the secondary list, first half: `rewrite_and` / `or`, the six FP predicates, the two quantifier constructors, the parser's `expect_*`, the facade's `assert_*` – one body each (−94); counter-identical, 1.0004 **Secondary list met** (`5ebb9860`, `c373523c`, `4db182af`), except the `ematching/{trigger,pattern}.rs` walks, which share nothing a deletion can reach (different child lists and containers). |
+| `c373523c` | #132 | `qe_lite`'s two quantifier loops, `cooper.rs`'s copy of `find_var_sort`, the two De Morgan validators – one body each (−36); counter-identical, 1.0003 |
+| `4db182af` | #132 | the four prefix / suffix checks – one body per rewriter over a shared `End` (−5); counter-identical, 1.0000 |
 
 Every commit carries its own measurements; the protocol is below.
 
