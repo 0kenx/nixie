@@ -75,6 +75,7 @@ use nixie_core::interner::Spur;
 use nixie_core::sort::{SortId, SortKind};
 use num_bigint::BigInt;
 use num_rational::Rational64;
+use num_traits::{CheckedAdd, CheckedMul, CheckedSub};
 use num_traits::{One, ToPrimitive, Zero};
 use smallvec::SmallVec;
 
@@ -2244,9 +2245,9 @@ impl<'a> CompletionEval<'a> {
                                         manager.mk_false()
                                     }
                                 } else {
-                                    match compare_numeric(a, b, manager) {
-                                        Some(NumOrder::Eq) => manager.mk_true(),
-                                        Some(_) => manager.mk_false(),
+                                    match numerics_equal(a, b, manager) {
+                                        Some(true) => manager.mk_true(),
+                                        Some(false) => manager.mk_false(),
                                         None => {
                                             // Uninterpreted-sort equality: two
                                             // *ground* universe representatives
@@ -2309,27 +2310,31 @@ impl<'a> CompletionEval<'a> {
                             }
                         }
                         TermKind::Neg(..) => {
-                            let a = evaluated[0];
-                            if let Some(v) = numeric_value(a, manager) {
-                                let is_real = manager
-                                    .get(a)
-                                    .is_some_and(|n| n.sort == manager.sorts.real_sort);
-                                mk_numeric(-v, is_real, manager)
-                                    .unwrap_or_else(|| manager.mk_neg(a))
-                            } else {
-                                rebuild_with(&node.kind, &evaluated, node.sort, manager)?
-                            }
+                            // A numeral negates exactly (the constructor's
+                            // own fold, `-i64::MIN` included); the rest stays.
+                            manager.mk_neg(evaluated[0])
                         }
                         TermKind::Add(..) => {
                             // Fold the numeric constants among the operands
                             // so concrete instantiations resolve chain
-                            // conditions (`(+ f6 c)` vs an entry's value).
+                            // conditions (`(+ f6 c)` vs an entry's value): one
+                            // exact `Rational64` sum over the `Int` and `Real`
+                            // numerals alike (Int is a subsort of Real). A sum
+                            // the rational range cannot hold is the
+                            // constructor's – exact, in `BigInt`.
                             let mut sum = Rational64::zero();
                             let mut rest: Vec<TermId> = Vec::new();
                             let mut is_real = node.sort == manager.sorts.real_sort;
+                            let mut exact = true;
                             for &a in &evaluated {
                                 if let Some(v) = numeric_value(a, manager) {
-                                    sum += v;
+                                    match sum.checked_add(&v) {
+                                        Some(s) => sum = s,
+                                        None => {
+                                            exact = false;
+                                            break;
+                                        }
+                                    }
                                     if manager
                                         .get(a)
                                         .is_some_and(|n| n.sort == manager.sorts.real_sort)
@@ -2340,7 +2345,9 @@ impl<'a> CompletionEval<'a> {
                                     rest.push(a);
                                 }
                             }
-                            if rest.is_empty() {
+                            if !exact {
+                                manager.mk_add(evaluated.clone())
+                            } else if rest.is_empty() {
                                 mk_numeric(sum, is_real, manager)
                                     .unwrap_or_else(|| manager.mk_add(evaluated.clone()))
                             } else if sum != Rational64::zero()
@@ -2355,12 +2362,15 @@ impl<'a> CompletionEval<'a> {
                         }
                         TermKind::Sub(..) => {
                             let (a, b) = two(&evaluated);
+                            let is_real = node.sort == manager.sorts.real_sort;
                             match (numeric_value(a, manager), numeric_value(b, manager)) {
-                                (Some(x), Some(y)) => {
-                                    let is_real = node.sort == manager.sorts.real_sort;
-                                    mk_numeric(x - y, is_real, manager)
-                                        .unwrap_or_else(|| manager.mk_sub(a, b))
-                                }
+                                // Exact in the rational range.
+                                (Some(x), Some(y)) => match x.checked_sub(&y) {
+                                    Some(d) => mk_numeric(d, is_real, manager)
+                                        .unwrap_or_else(|| manager.mk_sub(a, b)),
+                                    // Out of it: the constructor's exact fold.
+                                    None => manager.mk_sub(a, b),
+                                },
                                 _ => rebuild_with(&node.kind, &evaluated, node.sort, manager)?,
                             }
                         }
@@ -2368,9 +2378,16 @@ impl<'a> CompletionEval<'a> {
                             let mut product = Rational64::one();
                             let mut rest: Vec<TermId> = Vec::new();
                             let mut is_real = node.sort == manager.sorts.real_sort;
+                            let mut exact = true;
                             for &a in &evaluated {
                                 if let Some(v) = numeric_value(a, manager) {
-                                    product *= v;
+                                    match product.checked_mul(&v) {
+                                        Some(p) => product = p,
+                                        None => {
+                                            exact = false;
+                                            break;
+                                        }
+                                    }
                                     if manager
                                         .get(a)
                                         .is_some_and(|n| n.sort == manager.sorts.real_sort)
@@ -2381,7 +2398,9 @@ impl<'a> CompletionEval<'a> {
                                     rest.push(a);
                                 }
                             }
-                            if rest.is_empty() {
+                            if !exact {
+                                manager.mk_mul(evaluated.clone())
+                            } else if rest.is_empty() {
                                 mk_numeric(product, is_real, manager)
                                     .unwrap_or_else(|| manager.mk_mul(evaluated.clone()))
                             } else if product != Rational64::one()
@@ -2394,29 +2413,13 @@ impl<'a> CompletionEval<'a> {
                                 manager.mk_mul(rest)
                             }
                         }
-                        TermKind::Lt(..)
-                        | TermKind::Le(..)
-                        | TermKind::Gt(..)
-                        | TermKind::Ge(..) => {
-                            let (a, b) = two(&evaluated);
-                            if a == b {
-                                if matches!(node.kind, TermKind::Le(..) | TermKind::Ge(..)) {
-                                    manager.mk_true()
-                                } else {
-                                    manager.mk_false()
-                                }
-                            } else {
-                                match compare_numeric(a, b, manager)
-                                    .map(|order| order_satisfies(&node.kind, order))
-                                {
-                                    Some(true) => manager.mk_true(),
-                                    Some(false) => manager.mk_false(),
-                                    None => {
-                                        rebuild_with(&node.kind, &evaluated, node.sort, manager)?
-                                    }
-                                }
-                            }
-                        }
+                        // The constructors order numerals exactly, mixed
+                        // `Int` / `Real` included, and decide `x < x` on
+                        // hash-consed identity.
+                        TermKind::Lt(..) => manager.mk_lt(evaluated[0], evaluated[1]),
+                        TermKind::Le(..) => manager.mk_le(evaluated[0], evaluated[1]),
+                        TermKind::Gt(..) => manager.mk_gt(evaluated[0], evaluated[1]),
+                        TermKind::Ge(..) => manager.mk_ge(evaluated[0], evaluated[1]),
                         _ => rebuild_with(&node.kind, &evaluated, node.sort, manager)?,
                     };
                     self.cache.insert(term, result);
@@ -3129,28 +3132,16 @@ fn two(evaluated: &[TermId]) -> (TermId, TermId) {
     (evaluated[0], evaluated[1])
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NumOrder {
-    Lt,
-    Eq,
-    Gt,
-}
-
-/// Exact numeric order between two value terms, when both are numeric
-/// literals (`IntConst`/`RealConst`, mixed allowed).  `None` when not
-/// comparable (non-numeric, or a magnitude that does not fit `i64`
-/// exactly – never truncate: the nested solver decides those).
-fn compare_numeric(a: TermId, b: TermId, manager: &TermManager) -> Option<NumOrder> {
+/// Whether two numeric literals (`IntConst` / `RealConst`, mixed allowed)
+/// are equal. `None` when not comparable (non-numeric, or a magnitude that
+/// does not fit `i64` exactly – never truncate: the nested solver decides
+/// those).
+fn numerics_equal(a: TermId, b: TermId, manager: &TermManager) -> Option<bool> {
     let ra = numeric_value(a, manager)?;
     let rb = numeric_value(b, manager)?;
-    match ra.cmp(&rb) {
-        core::cmp::Ordering::Less => Some(NumOrder::Lt),
-        core::cmp::Ordering::Equal => Some(NumOrder::Eq),
-        core::cmp::Ordering::Greater => Some(NumOrder::Gt),
-    }
+    Some(ra == rb)
 }
 
-/// Exact rational value of a numeric literal term, when representable.
 fn numeric_value(term: TermId, manager: &TermManager) -> Option<Rational64> {
     match manager.get(term).map(|t| &t.kind) {
         Some(TermKind::IntConst(n)) => {
@@ -3217,16 +3208,6 @@ fn value_equal(a: TermId, b: TermId, manager: &TermManager) -> Option<bool> {
 }
 
 /// Whether a comparison kind is satisfied by the given numeric order.
-fn order_satisfies(kind: &TermKind, order: NumOrder) -> bool {
-    match kind {
-        TermKind::Lt(..) => order == NumOrder::Lt,
-        TermKind::Le(..) => order != NumOrder::Gt,
-        TermKind::Gt(..) => order == NumOrder::Gt,
-        TermKind::Ge(..) => order != NumOrder::Lt,
-        _ => false,
-    }
-}
-
 /// Whether an entry's (normalized) arguments match fully concrete evaluated
 /// arguments.
 pub(crate) fn args_match(
