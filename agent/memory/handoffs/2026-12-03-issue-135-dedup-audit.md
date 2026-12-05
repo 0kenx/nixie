@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `a128fa33` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `155a5f7e` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -57,7 +57,8 @@ what the next session should read first.
 | `5ebb9860` | #132 | the secondary list, first half: `rewrite_and` / `or`, the six FP predicates, the two quantifier constructors, the parser's `expect_*`, the facade's `assert_*` – one body each (−94); counter-identical, 1.0004 **Secondary list met** (`5ebb9860`, `c373523c`, `4db182af`), except the `ematching/{trigger,pattern}.rs` walks, which share nothing a deletion can reach (different child lists and containers). |
 | `c373523c` | #132 | `qe_lite`'s two quantifier loops, `cooper.rs`'s copy of `find_var_sort`, the two De Morgan validators – one body each (−36); counter-identical, 1.0003 |
 | `4db182af` | #132 | the four prefix / suffix checks – one body per rewriter over a shared `End` (−5); counter-identical, 1.0000 |
-| `a128fa33` | #134 | **step 1 begun**: the census and the ratchet cover the five theory structs (`theory_manager=71, euf=38, bv=51, simplex=44, nlsat=38`), `EufSolver` is under the ceiling (`a128fa33`). **Open**: `BvSolver` (51; its single-owner fields sit in its own file – group by meaning), `TheoryManager` (71; in #125's active path – combine.rs 10 fields, scope.rs 5), the CLI `Args` (91), the function splits |
+| `a128fa33` | #134 | **three of five under the ceiling**: `EufSolver` 38 (`a128fa33`), `BvSolver` 39 (`155a5f7e`), `NlsatSolver` 38; the census and the ratchet cover all five (`theory_manager=71, euf=38, bv=39, simplex=44, nlsat=38`). **Open**: `Simplex` 44, `TheoryManager` 71 (in #125's active path – combine.rs 10 fields, scope.rs 5), the CLI `Args` 91, the function splits |
+| `155a5f7e` | #134 | `BvSolver` 51 → 39: `Budget`, `Caches`, `GateHashes`, `ExternalBuild`, `ModelSnapshot` in `bv/solver/state.rs`; `just fields-gate` ratchets `bv=39`; counter-identical (25 cells 1.0003, 53 division cells 1.0013) |
 
 Every commit carries its own measurements; the protocol is below.
 
