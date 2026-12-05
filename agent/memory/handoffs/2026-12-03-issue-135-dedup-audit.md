@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `bd45d91f` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `5e45586e` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -57,11 +57,12 @@ what the next session should read first.
 | `5ebb9860` | #132 | the secondary list, first half: `rewrite_and` / `or`, the six FP predicates, the two quantifier constructors, the parser's `expect_*`, the facade's `assert_*` – one body each (−94); counter-identical, 1.0004 **Secondary list met** (`5ebb9860`, `c373523c`, `4db182af`), except the `ematching/{trigger,pattern}.rs` walks, which share nothing a deletion can reach (different child lists and containers). |
 | `c373523c` | #132 | `qe_lite`'s two quantifier loops, `cooper.rs`'s copy of `find_var_sort`, the two De Morgan validators – one body each (−36); counter-identical, 1.0003 |
 | `4db182af` | #132 | the four prefix / suffix checks – one body per rewriter over a shared `End` (−5); counter-identical, 1.0000 |
-| `a128fa33` | #134 | **four of five under the ceiling** (`EufSolver` 38, `BvSolver` 39, `Simplex` 38, `NlsatSolver` 38; `TheoryManager` 69), census + ratchet + **dead-state gate** in `just fields-gate` / `dead-state-gate`; **one function split** (`encode_depth_uncached` 997 → 551). **Open**: `TheoryManager`'s 35-parameter constructor → borrow/config structs (#128 step 2, also the way under the ceiling), the CLI `Args` 91, `synthesize_sort` / #128's loop (context-struct designs), `go_inner` |
+| `a128fa33` | #134 | **four of five under the ceiling** (`EufSolver` 38, `BvSolver` 39, `Simplex` 38, `NlsatSolver` 38), `TheoryManager` 52 with its inputs grouped (`5e45586e`); census + ratchet + dead-state gate; one function split. **Open**: `TheoryManager`'s assignment-trail (9) and processing (8) groups would take it under 40; the CLI `Args` 91; `synthesize_sort` / #128's loop (context-struct designs); `go_inner` |
 | `155a5f7e` | #134 | `BvSolver` 51 → 39: `Budget`, `Caches`, `GateHashes`, `ExternalBuild`, `ModelSnapshot` in `bv/solver/state.rs`; `just fields-gate` ratchets `bv=39`; counter-identical (25 cells 1.0003, 53 division cells 1.0013) |
 | `d6c8af0a` | #134 | `Simplex` 44 → 40: `S6Candidates` in `arithmetic/simplex/state.rs`; ratchet `simplex=40`; counter-identical, 1.0004 |
 | `389f72a5` | #134 | `encode_depth_uncached` 997 → 551 lines: its six large arms are named methods, moved whole; counter-identical (25 cells 1.0003, 53 division cells 1.0007) |
 | `bd45d91f` | #134 | 22 written-never-read fields deleted across five crates (−135); `scripts/dead_state.py` + `just dead-state-gate` in `audit` and `verify`; 7 910 tests, counter-identical, 1.0003 |
+| `5e45586e` | #128, #134 | `TheoryManager::new`'s 35 parameters → `TheoryHandles` / `AtomTables` / `Round` / `Accounting`; 69 → 52 fields; counter-identical, 1.0003 |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -69,7 +70,7 @@ Every commit carries its own measurements; the protocol is below.
 
 | child | state |
 |---|---|
-| #128 | **step 1 met**: `TheoryManager::new` is called from one place (a macro – why, below); the resets go through one method. **step 3 half met** (`f8b6a627`): the prelude before the loop is four phase helpers of 73–353 lines; `check_core_solving` is 1 270 lines, the CDCL(T) loop whole. **Open**: the loop's own split into rounds – its phases share a dozen locals (the theory manager, the MBQI and refinement counters), so each extracted round would take them as parameters or they become a `Rounds` struct; and step 2 (the 35 positional parameters grouped) |
+| #128 | **step 1 met**: `TheoryManager::new` is called from one place (a macro – why, below); the resets go through one method. **step 3 half met** (`f8b6a627`): the prelude before the loop is four phase helpers of 73–353 lines; `check_core_solving` is 1 270 lines, the CDCL(T) loop whole. **Open**: the loop's own split into rounds – its phases share a dozen locals (the theory manager, the MBQI and refinement counters), so each extracted round would take them as parameters or they become a `Rounds` struct; and step 2 (the 35 positional parameters grouped) **Step 2 met** (`5e45586e`): the thirty-five parameters are four named groups. **Open**: the loop's split into rounds (a context-struct design). |
 | #127 | **parts 1–3 met**: `apply.rs::rebuild` has no `TermKind` table; `structurally_equal` and `alpha_equivalent` share one walk; `TermKind::try_visit_children_mut` / `for_each_child` exist and `import::remap` uses them. **Open**: the other child-pushing walkers the issue lists – none is a pure child walk (the bit-blaster's collector skips the string and FP kinds on purpose; the fingerprinter hashes payloads in a variant-specific order), so each is its own verified step – and the iterative stack-machine boilerplate (39 `enum Frame`…) |
 | #132 | **the 13 exact function clones: met** (all thirteen, four commits); **the printer, the wasm term builders and `process_single_file`: met** (`26e143c1`, `c524ae6d`, `50625232`). **Moved**: `cnf.rs` / `dnf.rs` have no caller anywhere, so there is nothing to deduplicate into use – #129's to decide. **Open**: the symmetric operator / rewriter pairs (secondary). **Moved to #129's bucket**: the `cnf.rs` / `dnf.rs` duals (911 lines) have no caller anywhere in the workspace (`to_cnf` / `to_dnf` / `is_cnf` / `is_dnf` / `extract_cnf_clauses` are named by no file outside the two), so they are an uncalled module pair to decide on under ADR 0023, not a dedup – unless the published surface is meant to keep them |
 | #130 | **LruCache met** (one implementation, both callers). **Partly met, by design**: the Euclidean `div` / `mod` – the two `nixie-theories` sites read `nixie_math::rational`; `mbqi::counterexample::euclidean_div_rem` stays because `nixie-solver` has no edge to `nixie-math` on the architecture page and `nl_eval`'s i64 fast path stays (a measured 14 % of a QF_NIA profile). **The preludes**: met for four of five crates (`6b188e82`) – `nixie_base::prelude` is public and `nixie-core` re-exports it, so `nixie-theories` reaches it through its one edge; `nixie-math` keeps its own for want of a `nixie-base` edge (the architecture page's call). Two Rust rules met: a glob import does not chain through a glob re-export (re-export by name), and the `vec` macro re-exported by name through a glob is ambiguous against the prelude's (so `Box` / `format` / `String` / `vec` / `Vec` stay each crate's one line). **Open**: nothing on this issue's own list. **Not done, verdict below**: the three `UnionFind`s |
@@ -251,6 +252,16 @@ change (`atom_epoch: 1`, `s6_all: true`). A new file in `nixie-theories`
 needs `Vec` from the crate prelude under `no_std` only:
 `#[cfg(not(feature = "std"))] use crate::prelude::Vec;` – `just verify`'s
 `no_std` check fails without it and `-D warnings` fails with it under `std`.
+
+## Cutting a field that carries a `#[cfg]` (#128)
+
+`TheoryManager.deadline` had `#[cfg(feature = "std")]` between its doc and
+its name. Cutting the doc and the field left the attribute behind, and it
+attached to the next item: first the struct's next field, then the
+constructor's next initializer – so under `no_std` alone the manager lost
+`assigned_pol_gen`. The `std` build was fine. When a cut removes a field,
+look for an attribute line directly above it; and trust `just verify`'s
+`no_std` check to find the one you miss.
 
 ## Written but never read (#134)
 
