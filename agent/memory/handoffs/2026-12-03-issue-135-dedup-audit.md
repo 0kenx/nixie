@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `5e45586e` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `e8e88460` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -57,12 +57,13 @@ what the next session should read first.
 | `5ebb9860` | #132 | the secondary list, first half: `rewrite_and` / `or`, the six FP predicates, the two quantifier constructors, the parser's `expect_*`, the facade's `assert_*` – one body each (−94); counter-identical, 1.0004 **Secondary list met** (`5ebb9860`, `c373523c`, `4db182af`), except the `ematching/{trigger,pattern}.rs` walks, which share nothing a deletion can reach (different child lists and containers). |
 | `c373523c` | #132 | `qe_lite`'s two quantifier loops, `cooper.rs`'s copy of `find_var_sort`, the two De Morgan validators – one body each (−36); counter-identical, 1.0003 |
 | `4db182af` | #132 | the four prefix / suffix checks – one body per rewriter over a shared `End` (−5); counter-identical, 1.0000 |
-| `a128fa33` | #134 | **four of five under the ceiling** (`EufSolver` 38, `BvSolver` 39, `Simplex` 38, `NlsatSolver` 38), `TheoryManager` 52 with its inputs grouped (`5e45586e`); census + ratchet + dead-state gate; one function split. **Open**: `TheoryManager`'s assignment-trail (9) and processing (8) groups would take it under 40; the CLI `Args` 91; `synthesize_sort` / #128's loop (context-struct designs); `go_inner` |
+| `a128fa33` | #134 | **criterion 1 met – every listed god struct under the ceiling and ratcheted**: `TheoryManager` 37, `EufSolver` 38, `BvSolver` 39, `Simplex` 37, `NlsatSolver` 38 (`a128fa33`, `155a5f7e`, `d6c8af0a`, `5e45586e`, `e8e88460`), with the dead-state gate and one function split (`389f72a5`). **Open**: the CLI `Args` (91; `#[command(flatten)]` sub-structs – in #125's path), the sequential-procedure splits (`synthesize_sort`, `go_inner`, #128's loop: context-struct designs) |
 | `155a5f7e` | #134 | `BvSolver` 51 → 39: `Budget`, `Caches`, `GateHashes`, `ExternalBuild`, `ModelSnapshot` in `bv/solver/state.rs`; `just fields-gate` ratchets `bv=39`; counter-identical (25 cells 1.0003, 53 division cells 1.0013) |
 | `d6c8af0a` | #134 | `Simplex` 44 → 40: `S6Candidates` in `arithmetic/simplex/state.rs`; ratchet `simplex=40`; counter-identical, 1.0004 |
 | `389f72a5` | #134 | `encode_depth_uncached` 997 → 551 lines: its six large arms are named methods, moved whole; counter-identical (25 cells 1.0003, 53 division cells 1.0007) |
 | `bd45d91f` | #134 | 22 written-never-read fields deleted across five crates (−135); `scripts/dead_state.py` + `just dead-state-gate` in `audit` and `verify`; 7 910 tests, counter-identical, 1.0003 |
 | `5e45586e` | #128, #134 | `TheoryManager::new`'s 35 parameters → `TheoryHandles` / `AtomTables` / `Round` / `Accounting`; 69 → 52 fields; counter-identical, 1.0003 |
+| `e8e88460` | #134 | `TheoryManager` 52 → 37: `SatAssignment` and `ScopeMemos`; **all five god structs under the ceiling**; counter-identical, 1.0004 |
 
 Every commit carries its own measurements; the protocol is below.
 
