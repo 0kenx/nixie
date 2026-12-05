@@ -594,156 +594,13 @@ impl Solver {
                 self.sat.add_clause([Lit::neg(var)]);
                 Lit::pos(var)
             }
-            TermKind::Var(_) => {
-                let var = self.get_or_create_var(term);
-                // Bool completion: register Bool-sorted variables so EUF merges
-                // them with the canonical true/false node by SAT value. Two Bool
-                // variables with the same value ARE equal (Bool has two values),
-                // and this is what lets congruence fire over UF applications that
-                // take Bool arguments. Without it, distinct-but-equal Bool terms
-                // stay in separate classes and f(b1)=f(b2) is never derived.
-                if t.sort == manager.sorts.bool_sort {
-                    self.record_constraint(var, Constraint::BoolApp(term));
-                }
-                // Track theory terms for model extraction
-                let is_int = t.sort == manager.sorts.int_sort;
-                let is_real = t.sort == manager.sorts.real_sort;
-
-                if is_int || is_real {
-                    // Track arithmetic terms
-                    if !self.arith_enc.arith_terms.contains(&term) {
-                        self.arith_enc.arith_terms.insert(term);
-                        self.scopes.trail.push(TrailOp::ArithTermAdded { term });
-                        // Register with arithmetic solver; Int-sorted terms
-                        // are integer variables (per-sort integrality).
-                        if is_int {
-                            self.arith.intern_integer(term);
-                        } else {
-                            self.arith.intern(term);
-                        }
-                    }
-                } else if let Some(sort) = manager.sorts.get(t.sort)
-                    && sort.is_bitvec()
-                    && !self.bv_route.bv_terms.contains(&term)
-                {
-                    if matches!(
-                        sort.kind,
-                        nixie_core::SortKind::Set(_) | nixie_core::SortKind::Bag(_)
-                    ) {
-                        self.sets.has_set_or_bag_terms = true;
-                    }
-                    self.bv_route.bv_terms.insert(term);
-                    self.scopes.trail.push(TrailOp::BvTermAdded { term });
-                    // Register with BV solver if not already registered
-                    if let Some(width) = sort.bitvec_width() {
-                        self.bv_new_free_vector(term, width);
-                    }
-                    // Bit-vector content present: fall back to the cadical
-                    // focused-mode VMTF scores (see `Solver::new`'s
-                    // `focused_vmtf` note).  The embedded BV solver has a
-                    // latent, trajectory-dependent hanging-unit defect that a
-                    // changed outer search order can expose as a spurious
-                    // conflict inside its probes
-                    // (`bv_disjunction_requires_concrete_model_eval_unsat`);
-                    // until that is root-caused, keep bit-vector problems on
-                    // the exact search shape they were validated under.
-                    // Non-BV logics (the QF_UF family this switch was measured
-                    // on, 91:45 vs VMTF-focused) keep the VSIDS schedule.
-                    if self.sat.is_focused_vmtf_enabled() {
-                        self.sat.restore_focused_vmtf();
-                    }
-                }
-                Lit::pos(var)
-            }
+            TermKind::Var(_) => self.encode_depth_var(term, &t, manager),
             TermKind::Not(arg) => {
                 let arg_lit = self.encode_depth(*arg, manager, depth + 1);
                 arg_lit.negate()
             }
-            TermKind::And(args) => {
-                let result_var = self.get_or_create_var(term);
-                let result = Lit::pos(result_var);
-
-                let mut arg_lits: Vec<Lit> = Vec::new();
-                for &arg in args {
-                    arg_lits.push(self.encode_depth(arg, manager, depth + 1));
-                }
-
-                // Get polarity for optimization
-                let polarity = if self.atoms.polarity_aware {
-                    self.atoms
-                        .polarities
-                        .get(&term)
-                        .copied()
-                        .unwrap_or(Polarity::Both)
-                } else {
-                    Polarity::Both
-                };
-
-                // result => all args (needed when result is positive)
-                // ~result or arg1, ~result or arg2, ...
-                if polarity != Polarity::Negative {
-                    for &arg in &arg_lits {
-                        self.sat.add_clause([result.negate(), arg]);
-                    }
-                }
-
-                // all args => result (needed when result is negative)
-                // ~arg1 or ~arg2 or ... or result
-                if polarity != Polarity::Positive {
-                    let mut clause: Vec<Lit> = arg_lits.iter().map(|l| l.negate()).collect();
-                    clause.push(result);
-                    self.sat.add_clause(clause);
-                }
-
-                // Record the polarity these clauses were emitted under; a later
-                // occurrence needing the other direction must re-encode (see
-                // `encode_depth`).  An overwriting write (not `or_insert`) so a
-                // widening re-encode upgrades a previously narrower entry.
-                self.memoize_encoding(term, result, polarity);
-
-                result
-            }
-            TermKind::Or(args) => {
-                let result_var = self.get_or_create_var(term);
-                let result = Lit::pos(result_var);
-
-                let mut arg_lits: Vec<Lit> = Vec::new();
-                for &arg in args {
-                    arg_lits.push(self.encode_depth(arg, manager, depth + 1));
-                }
-
-                // Get polarity for optimization
-                let polarity = if self.atoms.polarity_aware {
-                    self.atoms
-                        .polarities
-                        .get(&term)
-                        .copied()
-                        .unwrap_or(Polarity::Both)
-                } else {
-                    Polarity::Both
-                };
-
-                // result => some arg (needed when result is positive)
-                // ~result or arg1 or arg2 or ...
-                if polarity != Polarity::Negative {
-                    let mut clause: Vec<Lit> = vec![result.negate()];
-                    clause.extend(arg_lits.iter().copied());
-                    self.sat.add_clause(clause);
-                }
-
-                // some arg => result (needed when result is negative)
-                // ~arg1 or result, ~arg2 or result, ...
-                if polarity != Polarity::Positive {
-                    for &arg in &arg_lits {
-                        self.sat.add_clause([arg.negate(), result]);
-                    }
-                }
-
-                // Same polarity bookkeeping as the `And` arm above.
-                self.memoize_encoding(term, result, polarity);
-
-                result
-            }
+            TermKind::And(args) => self.encode_depth_and(term, args, manager, depth),
+            TermKind::Or(args) => self.encode_depth_or(term, args, manager, depth),
             TermKind::Xor(lhs, rhs) => {
                 let lhs_lit = self.encode_depth(*lhs, manager, depth + 1);
                 let rhs_lit = self.encode_depth(*rhs, manager, depth + 1);
@@ -809,253 +666,8 @@ impl Solver {
 
                 result
             }
-            TermKind::Eq(lhs, rhs) => {
-                // Check if this is a boolean equality or theory equality
-                // Extract the array domain sort (if any) in a SEPARATE borrow
-                // before `lhs_term`, and immediately pre-create the
-                // extensionality witness terms (mk_var/mk_select) while
-                // `manager` is free – `lhs_term` below will borrow it
-                // immutably for the rest of this arm.
-                let array_domain_sort = manager.get(*lhs).and_then(|t| {
-                    manager.sorts.get(t.sort).and_then(|s| {
-                        if let SortKind::Array { domain, .. } = s.kind {
-                            Some(domain)
-                        } else {
-                            None
-                        }
-                    })
-                });
-                let lhs_is_array = array_domain_sort.is_some();
-                if lhs_is_array {
-                    self.arrays.has_array_ops = true;
-                    if let Some(domain) = array_domain_sort {
-                        let (lo, hi) = if lhs.raw() <= rhs.raw() {
-                            (lhs.raw(), rhs.raw())
-                        } else {
-                            (rhs.raw(), lhs.raw())
-                        };
-                        let k = manager.mk_var(
-                            &format!(
-                                "{}{lo}!{hi}",
-                                nixie_core::reserved::ARRAY_EXT_WITNESS_PREFIX
-                            ),
-                            domain,
-                        );
-                        let sa = manager.mk_select(*lhs, k);
-                        let sb = manager.mk_select(*rhs, k);
-                        self.arrays
-                            .array_theory
-                            .add_ext_witness(*lhs, *rhs, k, sa, sb);
-                    }
-                }
-                let lhs_term = manager.get(*lhs);
-                let is_bool_eq = lhs_term.is_some_and(|t| t.sort == manager.sorts.bool_sort);
-
-                if is_bool_eq {
-                    // Boolean equality: encode as iff
-                    let lhs_lit = self.encode_depth(*lhs, manager, depth + 1);
-                    let rhs_lit = self.encode_depth(*rhs, manager, depth + 1);
-
-                    let result_var = self.get_or_create_var(term);
-                    let result = Lit::pos(result_var);
-
-                    // result <=> (lhs <=> rhs)
-                    // result => (lhs => rhs) and (rhs => lhs)
-                    self.sat
-                        .add_clause([result.negate(), lhs_lit.negate(), rhs_lit]);
-                    self.sat
-                        .add_clause([result.negate(), rhs_lit.negate(), lhs_lit]);
-
-                    // (lhs <=> rhs) => result
-                    self.sat.add_clause([lhs_lit, rhs_lit, result]);
-                    self.sat
-                        .add_clause([lhs_lit.negate(), rhs_lit.negate(), result]);
-
-                    // ALSO register this equality as a theory constraint so EUF
-                    // learns `lhs = rhs` and propagates congruence to Bool-sorted
-                    // function applications. The iff gate handles pure-boolean
-                    // propagation but cannot express congruence: `a = a'` (a Bool
-                    // equality) must force `f(a) = f(a')` for a Bool-returning f.
-                    // Without this EUF never merges the operands, that congruence
-                    // is lost, and QF_UF problems over Bool-sorted UF go false-SAT.
-                    // Both the iff gate and the theory constraint are sound and
-                    // complementary: when `result` is true the iff clauses force
-                    // equal SAT values *and* EUF merges them; when false EUF
-                    // records the disequality.
-                    self.record_constraint(result_var, Constraint::Eq(*lhs, *rhs));
-                    self.track_theory_vars(*lhs, manager);
-                    self.track_theory_vars(*rhs, manager);
-
-                    result
-                } else {
-                    // Theory equality: create a fresh boolean variable
-                    // Store the constraint for theory propagation
-                    let var = self.get_or_create_var(term);
-                    self.record_constraint(var, Constraint::Eq(*lhs, *rhs));
-
-                    // Track theory variables for model extraction
-                    self.track_theory_vars(*lhs, manager);
-                    self.track_theory_vars(*rhs, manager);
-
-                    // Soundness: an equality between array-sorted terms (e.g.
-                    // `(= (store ...) (store ...))` or `(= (store ...) b)`) is
-                    // *not* a free Boolean – it can only be satisfied/discharged
-                    // by the array decision procedure (read-over-write +
-                    // extensionality).  The operands are array terms, so flag
-                    // `has_array_ops` so `check_core`'s lazy array-axiom
-                    // refinement loop actually runs; otherwise the atom is left
-                    // as an unconstrained Boolean and a spurious `sat` is
-                    // reported for an UNSAT goal (observed on the `storecomm`
-                    // family: a disequality of two provably-equal store chains).
-                    // (Extensionality witness was pre-created above, before
-                    // `lhs_term` borrowed `manager` – no action needed here.)
-
-                    // Pre-parse arithmetic equality for ArithSolver
-                    // Only for Int/Real sorts, not BitVec
-                    let is_arith = lhs_term.is_some_and(|t| {
-                        t.sort == manager.sorts.int_sort || t.sort == manager.sorts.real_sort
-                    });
-                    if is_arith {
-                        // Array read-over-write and extensionality introduce
-                        // families of numeric equality guards.  Their natural
-                        // first candidate is the non-aliasing branch (distinct
-                        // indices); letting random polarity/rephasing flip a
-                        // few guards creates mutually inconsistent partial
-                        // tableaux that are expensive to repair.  Preserve the
-                        // ordinary negative phase deterministically once array
-                        // structure is present.  This is not an assignment:
-                        // asserted equalities and lemma propagation still force
-                        // `var` true in the usual way.
-                        if self.arrays.has_array_ops {
-                            self.sat.set_deterministic_phase(var, false);
-                        }
-                        // We use Le type as placeholder since equality will be asserted
-                        // as both Le and Ge
-                        if let Some(mut parsed) = self.parse_arith_comparison(
-                            *lhs,
-                            *rhs,
-                            ArithConstraintType::Le,
-                            term,
-                            manager,
-                        ) {
-                            // Mark the placeholder so the DL bound-propagator
-                            // can skip equality atoms without probing
-                            // `var_to_constraint` per atom.
-                            parsed.eq_placeholder = true;
-                            self.atoms.var_to_parsed_arith.insert(var, parsed);
-                        }
-                        // Lemma-minted atoms only: the assertion spine is
-                        // covered by `ensure_numeric_equality_splits` at the
-                        // top of `check`, and queueing spine atoms here as
-                        // well would only move the identical clauses earlier.
-                        if self.solving && !self.distinct.suppress_numeric_eq_trichotomy {
-                            self.distinct.pending_numeric_eq_splits.push((*lhs, *rhs));
-                        }
-                    }
-
-                    // Non-Bool `ite` in either operand: `(= a (ite c t e))` is
-                    // equivalent to `(c -> a=t) & (~c -> a=e)`. EUF otherwise
-                    // treats the `ite` as an opaque leaf and misses the
-                    // conditional equality, yielding false-SAT on mux-heavy
-                    // benchmarks (e.g. firewire). Add the forward implication
-                    // clauses so that, once the SAT core pins `c`, the
-                    // corresponding `(= a t)` / `(= a e)` atom is forced and EUF
-                    // merges them. Nested `ite`s are handled by recursing through
-                    // `encode_depth` on those atoms.
-                    self.encode_nonbool_ite_equality(var, *lhs, *rhs, manager, depth);
-
-                    Lit::pos(var)
-                }
-            }
-            TermKind::Distinct(args) => {
-                // `distinct` beyond a small arity is *not* one flat constraint but
-                // a family, and the encoding is chosen per shape (Z3's
-                // `euf_internalize.cpp`, `add_distinct_axiom` /
-                // `add_not_distinct_axiom`):
-                //
-                // 1. n ≤ 1: trivially true.
-                // 2. finite argument sort with |S| < n: pigeonhole – the term is
-                //    logically false, so `result` is forced false with one unit
-                //    clause instead of letting SAT rediscover the pigeonhole
-                //    through C(n,2) disequality atoms (Z3 emits the empty clause
-                //    at assertion root; the unit ¬`result` is the Tseitin-honest
-                //    equivalent for a term that may also appear nested).
-                // 3. n ≤ 32: pairwise disequalities – the Tseitin classic.
-                // 4. n > 32 over a sort EUF owns (uninterpreted): the injective
-                //    map encoding – O(n) theory atoms instead of O(n²) – see
-                //    [`Solver::encode_distinct_injective`].
-                // 5. n > 32 over any other sort: pairwise (as before).  Z3 uses
-                //    the injective map here too, but that leans on theory
-                //    combination propagating *every* semantically-derived
-                //    equality between arguments into the e-graph (Z3's th_eq);
-                //    nixie's combination is atom-driven, so an equality that
-                //    holds only through, say, arithmetic bounds would bypass
-                //    congruence and the encoding would be too weak.  Restricting
-                //    case 4 to EUF-owned sorts keeps the O(n) win exactly where
-                //    the blowup actually occurs (QF_UF-style inputs) without
-                //    weakening any non-EUF decision path.
-                if args.len() <= 1 {
-                    // trivially true
-                    let var = self.get_or_create_var(manager.mk_true());
-                    return Lit::pos(var);
-                }
-
-                let result_var = self.get_or_create_var(term);
-                let result = Lit::pos(result_var);
-
-                // (2) Pigeonhole short-circuit on a finite sort too small for
-                // the arity.  Valid for every occurrence position, asserted or
-                // nested, so it needs no polarity information.
-                if let Some(arg_sort) = Self::common_distinct_sort(args, manager)
-                    && let Some(cardinality) = Self::finite_sort_cardinality(arg_sort, manager)
-                    && args.len() as u128 > u128::from(cardinality)
-                {
-                    self.sat.add_clause([result.negate()]);
-                    return result;
-                }
-
-                // (4) Large arity over an EUF-owned or arithmetic sort:
-                // injective map.  Uninterpreted sorts are decided by
-                // congruence alone.  Int/Real lean on the combination layer:
-                // the care graph merges pairs the tableau *pins* to one value
-                // (complete derived reason, congruence conflict), and
-                // [`Solver::refine_colocated_splits`] separates pairs the
-                // tableau merely *co-locates* – the candidate's final checks
-                // propose them, one valid trichotomy clause per pair is
-                // emitted, and CDCL commits the arrangement (see the study
-                // for the full soundness story and the measurements).
-                // Falls back to pairwise if the fresh witnesses could not be
-                // minted unambiguously (name collision with a user symbol).
-                if Self::distinct_takes_injective(args, manager)
-                    && self.encode_distinct_injective(term, result_var, args, manager, depth)
-                {
-                    return result;
-                }
-
-                // (3)/(5) Pairwise disequalities, for every arity Z3 would also
-                // keep pairwise (and, for now, for large non-EUF-owned sorts).
-                // distinct(a,b,c) <=> (a!=b) and (a!=c) and (b!=c)
-                let mut diseq_lits = Vec::new();
-                for i in 0..args.len() {
-                    for j in (i + 1)..args.len() {
-                        let eq = manager.mk_eq(args[i], args[j]);
-                        let eq_lit = self.encode_depth(eq, manager, depth + 1);
-                        diseq_lits.push(eq_lit.negate());
-                    }
-                }
-
-                // result => all disequalities
-                for &diseq in &diseq_lits {
-                    self.sat.add_clause([result.negate(), diseq]);
-                }
-
-                // all disequalities => result
-                let mut clause: Vec<Lit> = diseq_lits.iter().map(|l| l.negate()).collect();
-                clause.push(result);
-                self.sat.add_clause(clause);
-
-                result
-            }
+            TermKind::Eq(lhs, rhs) => self.encode_depth_eq(term, lhs, rhs, manager, depth),
+            TermKind::Distinct(args) => self.encode_depth_distinct(term, args, manager, depth),
             TermKind::Let { bindings, body } => {
                 // For encoding, we can substitute the bindings into the body
                 // This is a simplification - a more sophisticated approach would
@@ -1300,65 +912,7 @@ impl Solver {
                 Lit::pos(var)
             }
             TermKind::Select(_, _) | TermKind::Store(_, _, _) => {
-                // Array operations - theory terms
-                self.arrays.has_array_ops = true;
-                // Stage 1 array-theory bookkeeping (agent/memory/handoffs/2026-09-array-theory-plan.md):
-                // record the read/write structure so the incremental theory
-                // (stages 2–5) can react to it during search.  Pure
-                // bookkeeping; no behaviour change.
-                match &manager.get(term).map(|d| d.kind.clone()) {
-                    Some(TermKind::Select(array, index)) => {
-                        self.arrays.array_select_terms.push((term, *array, *index));
-                        self.arrays.array_theory.add_select(*array, term);
-                        // Pre-create the read-over-write-DIFFERENT target
-                        // `select(base, index)` for a select that reads a store
-                        // directly, so the theory-side propagation can fire
-                        // both RoW cases without `mk_select` mid-search (it
-                        // only holds `&TermManager`).
-                        if let Some(ad) = manager.get(*array) {
-                            if let TermKind::Store(..) = &ad.kind {
-                                // Walk the store chain and index every
-                                // read-over-write level, so a single
-                                // `final_check` pass cascades the RoW axiom
-                                // through `select(store(store(...),i,v), j)` to
-                                // the matching value (or `select(base, j)`),
-                                // not just the outermost link.  Each
-                                // intermediate `select(base_k, j)` is
-                                // pre-created here (the theory holds
-                                // `&TermManager`).
-                                let read_idx = *index;
-                                let mut cur_array = *array;
-                                let mut cur_select = term;
-                                while let Some(ad) = manager.get(cur_array) {
-                                    let TermKind::Store(base, store_idx, store_val) = &ad.kind
-                                    else {
-                                        break;
-                                    };
-                                    let (base, store_idx, store_val) =
-                                        (*base, *store_idx, *store_val);
-                                    let base_read = manager.mk_select(base, read_idx);
-                                    self.arrays.array_theory.add_row_target(
-                                        cur_select, store_idx, read_idx, store_val, base_read,
-                                    );
-                                    // Index `base_read` so the propagation
-                                    // pass visits it and fires its own RoW too.
-                                    self.arrays.array_theory.add_select(base, base_read);
-                                    cur_array = base;
-                                    cur_select = base_read;
-                                }
-                            }
-                        }
-                    }
-                    Some(TermKind::Store(base, index, value)) => {
-                        self.arrays
-                            .array_store_terms
-                            .push((term, *base, *index, *value));
-                        self.arrays.array_theory.add_store(*base, term);
-                    }
-                    _ => {}
-                }
-                let var = self.get_or_create_var(term);
-                Lit::pos(var)
+                self.encode_depth_select_store(term, manager)
             }
             TermKind::Apply { .. } => {
                 // Uninterpreted function application - theory term
@@ -1493,5 +1047,495 @@ impl Solver {
                 Lit::pos(var)
             }
         }
+    }
+
+    /// The `Var` arm of [`Self::encode_depth_uncached`], moved out whole.
+    fn encode_depth_var(
+        &mut self,
+        term: TermId,
+        t: &nixie_core::ast::Term,
+        manager: &mut TermManager,
+    ) -> Lit {
+        let var = self.get_or_create_var(term);
+        // Bool completion: register Bool-sorted variables so EUF merges
+        // them with the canonical true/false node by SAT value. Two Bool
+        // variables with the same value ARE equal (Bool has two values),
+        // and this is what lets congruence fire over UF applications that
+        // take Bool arguments. Without it, distinct-but-equal Bool terms
+        // stay in separate classes and f(b1)=f(b2) is never derived.
+        if t.sort == manager.sorts.bool_sort {
+            self.record_constraint(var, Constraint::BoolApp(term));
+        }
+        // Track theory terms for model extraction
+        let is_int = t.sort == manager.sorts.int_sort;
+        let is_real = t.sort == manager.sorts.real_sort;
+
+        if is_int || is_real {
+            // Track arithmetic terms
+            if !self.arith_enc.arith_terms.contains(&term) {
+                self.arith_enc.arith_terms.insert(term);
+                self.scopes.trail.push(TrailOp::ArithTermAdded { term });
+                // Register with arithmetic solver; Int-sorted terms
+                // are integer variables (per-sort integrality).
+                if is_int {
+                    self.arith.intern_integer(term);
+                } else {
+                    self.arith.intern(term);
+                }
+            }
+        } else if let Some(sort) = manager.sorts.get(t.sort)
+            && sort.is_bitvec()
+            && !self.bv_route.bv_terms.contains(&term)
+        {
+            if matches!(
+                sort.kind,
+                nixie_core::SortKind::Set(_) | nixie_core::SortKind::Bag(_)
+            ) {
+                self.sets.has_set_or_bag_terms = true;
+            }
+            self.bv_route.bv_terms.insert(term);
+            self.scopes.trail.push(TrailOp::BvTermAdded { term });
+            // Register with BV solver if not already registered
+            if let Some(width) = sort.bitvec_width() {
+                self.bv_new_free_vector(term, width);
+            }
+            // Bit-vector content present: fall back to the cadical
+            // focused-mode VMTF scores (see `Solver::new`'s
+            // `focused_vmtf` note).  The embedded BV solver has a
+            // latent, trajectory-dependent hanging-unit defect that a
+            // changed outer search order can expose as a spurious
+            // conflict inside its probes
+            // (`bv_disjunction_requires_concrete_model_eval_unsat`);
+            // until that is root-caused, keep bit-vector problems on
+            // the exact search shape they were validated under.
+            // Non-BV logics (the QF_UF family this switch was measured
+            // on, 91:45 vs VMTF-focused) keep the VSIDS schedule.
+            if self.sat.is_focused_vmtf_enabled() {
+                self.sat.restore_focused_vmtf();
+            }
+        }
+        Lit::pos(var)
+    }
+
+    /// The `and` arm of [`Self::encode_depth_uncached`], moved out whole.
+    fn encode_depth_and(
+        &mut self,
+        term: TermId,
+        args: &[TermId],
+        manager: &mut TermManager,
+        depth: u32,
+    ) -> Lit {
+        let result_var = self.get_or_create_var(term);
+        let result = Lit::pos(result_var);
+
+        let mut arg_lits: Vec<Lit> = Vec::new();
+        for &arg in args {
+            arg_lits.push(self.encode_depth(arg, manager, depth + 1));
+        }
+
+        // Get polarity for optimization
+        let polarity = if self.atoms.polarity_aware {
+            self.atoms
+                .polarities
+                .get(&term)
+                .copied()
+                .unwrap_or(Polarity::Both)
+        } else {
+            Polarity::Both
+        };
+
+        // result => all args (needed when result is positive)
+        // ~result or arg1, ~result or arg2, ...
+        if polarity != Polarity::Negative {
+            for &arg in &arg_lits {
+                self.sat.add_clause([result.negate(), arg]);
+            }
+        }
+
+        // all args => result (needed when result is negative)
+        // ~arg1 or ~arg2 or ... or result
+        if polarity != Polarity::Positive {
+            let mut clause: Vec<Lit> = arg_lits.iter().map(|l| l.negate()).collect();
+            clause.push(result);
+            self.sat.add_clause(clause);
+        }
+
+        // Record the polarity these clauses were emitted under; a later
+        // occurrence needing the other direction must re-encode (see
+        // `encode_depth`).  An overwriting write (not `or_insert`) so a
+        // widening re-encode upgrades a previously narrower entry.
+        self.memoize_encoding(term, result, polarity);
+
+        result
+    }
+
+    /// The `or` arm of [`Self::encode_depth_uncached`], moved out whole.
+    fn encode_depth_or(
+        &mut self,
+        term: TermId,
+        args: &[TermId],
+        manager: &mut TermManager,
+        depth: u32,
+    ) -> Lit {
+        let result_var = self.get_or_create_var(term);
+        let result = Lit::pos(result_var);
+
+        let mut arg_lits: Vec<Lit> = Vec::new();
+        for &arg in args {
+            arg_lits.push(self.encode_depth(arg, manager, depth + 1));
+        }
+
+        // Get polarity for optimization
+        let polarity = if self.atoms.polarity_aware {
+            self.atoms
+                .polarities
+                .get(&term)
+                .copied()
+                .unwrap_or(Polarity::Both)
+        } else {
+            Polarity::Both
+        };
+
+        // result => some arg (needed when result is positive)
+        // ~result or arg1 or arg2 or ...
+        if polarity != Polarity::Negative {
+            let mut clause: Vec<Lit> = vec![result.negate()];
+            clause.extend(arg_lits.iter().copied());
+            self.sat.add_clause(clause);
+        }
+
+        // some arg => result (needed when result is negative)
+        // ~arg1 or result, ~arg2 or result, ...
+        if polarity != Polarity::Positive {
+            for &arg in &arg_lits {
+                self.sat.add_clause([arg.negate(), result]);
+            }
+        }
+
+        // Same polarity bookkeeping as the `And` arm above.
+        self.memoize_encoding(term, result, polarity);
+
+        result
+    }
+
+    /// The `=` arm of [`Self::encode_depth_uncached`], moved out whole.
+    fn encode_depth_eq(
+        &mut self,
+        term: TermId,
+        lhs: &TermId,
+        rhs: &TermId,
+        manager: &mut TermManager,
+        depth: u32,
+    ) -> Lit {
+        // Check if this is a boolean equality or theory equality
+        // Extract the array domain sort (if any) in a SEPARATE borrow
+        // before `lhs_term`, and immediately pre-create the
+        // extensionality witness terms (mk_var/mk_select) while
+        // `manager` is free – `lhs_term` below will borrow it
+        // immutably for the rest of this arm.
+        let array_domain_sort = manager.get(*lhs).and_then(|t| {
+            manager.sorts.get(t.sort).and_then(|s| {
+                if let SortKind::Array { domain, .. } = s.kind {
+                    Some(domain)
+                } else {
+                    None
+                }
+            })
+        });
+        let lhs_is_array = array_domain_sort.is_some();
+        if lhs_is_array {
+            self.arrays.has_array_ops = true;
+            if let Some(domain) = array_domain_sort {
+                let (lo, hi) = if lhs.raw() <= rhs.raw() {
+                    (lhs.raw(), rhs.raw())
+                } else {
+                    (rhs.raw(), lhs.raw())
+                };
+                let k = manager.mk_var(
+                    &format!(
+                        "{}{lo}!{hi}",
+                        nixie_core::reserved::ARRAY_EXT_WITNESS_PREFIX
+                    ),
+                    domain,
+                );
+                let sa = manager.mk_select(*lhs, k);
+                let sb = manager.mk_select(*rhs, k);
+                self.arrays
+                    .array_theory
+                    .add_ext_witness(*lhs, *rhs, k, sa, sb);
+            }
+        }
+        let lhs_term = manager.get(*lhs);
+        let is_bool_eq = lhs_term.is_some_and(|t| t.sort == manager.sorts.bool_sort);
+
+        if is_bool_eq {
+            // Boolean equality: encode as iff
+            let lhs_lit = self.encode_depth(*lhs, manager, depth + 1);
+            let rhs_lit = self.encode_depth(*rhs, manager, depth + 1);
+
+            let result_var = self.get_or_create_var(term);
+            let result = Lit::pos(result_var);
+
+            // result <=> (lhs <=> rhs)
+            // result => (lhs => rhs) and (rhs => lhs)
+            self.sat
+                .add_clause([result.negate(), lhs_lit.negate(), rhs_lit]);
+            self.sat
+                .add_clause([result.negate(), rhs_lit.negate(), lhs_lit]);
+
+            // (lhs <=> rhs) => result
+            self.sat.add_clause([lhs_lit, rhs_lit, result]);
+            self.sat
+                .add_clause([lhs_lit.negate(), rhs_lit.negate(), result]);
+
+            // ALSO register this equality as a theory constraint so EUF
+            // learns `lhs = rhs` and propagates congruence to Bool-sorted
+            // function applications. The iff gate handles pure-boolean
+            // propagation but cannot express congruence: `a = a'` (a Bool
+            // equality) must force `f(a) = f(a')` for a Bool-returning f.
+            // Without this EUF never merges the operands, that congruence
+            // is lost, and QF_UF problems over Bool-sorted UF go false-SAT.
+            // Both the iff gate and the theory constraint are sound and
+            // complementary: when `result` is true the iff clauses force
+            // equal SAT values *and* EUF merges them; when false EUF
+            // records the disequality.
+            self.record_constraint(result_var, Constraint::Eq(*lhs, *rhs));
+            self.track_theory_vars(*lhs, manager);
+            self.track_theory_vars(*rhs, manager);
+
+            result
+        } else {
+            // Theory equality: create a fresh boolean variable
+            // Store the constraint for theory propagation
+            let var = self.get_or_create_var(term);
+            self.record_constraint(var, Constraint::Eq(*lhs, *rhs));
+
+            // Track theory variables for model extraction
+            self.track_theory_vars(*lhs, manager);
+            self.track_theory_vars(*rhs, manager);
+
+            // Soundness: an equality between array-sorted terms (e.g.
+            // `(= (store ...) (store ...))` or `(= (store ...) b)`) is
+            // *not* a free Boolean – it can only be satisfied/discharged
+            // by the array decision procedure (read-over-write +
+            // extensionality).  The operands are array terms, so flag
+            // `has_array_ops` so `check_core`'s lazy array-axiom
+            // refinement loop actually runs; otherwise the atom is left
+            // as an unconstrained Boolean and a spurious `sat` is
+            // reported for an UNSAT goal (observed on the `storecomm`
+            // family: a disequality of two provably-equal store chains).
+            // (Extensionality witness was pre-created above, before
+            // `lhs_term` borrowed `manager` – no action needed here.)
+
+            // Pre-parse arithmetic equality for ArithSolver
+            // Only for Int/Real sorts, not BitVec
+            let is_arith = lhs_term.is_some_and(|t| {
+                t.sort == manager.sorts.int_sort || t.sort == manager.sorts.real_sort
+            });
+            if is_arith {
+                // Array read-over-write and extensionality introduce
+                // families of numeric equality guards.  Their natural
+                // first candidate is the non-aliasing branch (distinct
+                // indices); letting random polarity/rephasing flip a
+                // few guards creates mutually inconsistent partial
+                // tableaux that are expensive to repair.  Preserve the
+                // ordinary negative phase deterministically once array
+                // structure is present.  This is not an assignment:
+                // asserted equalities and lemma propagation still force
+                // `var` true in the usual way.
+                if self.arrays.has_array_ops {
+                    self.sat.set_deterministic_phase(var, false);
+                }
+                // We use Le type as placeholder since equality will be asserted
+                // as both Le and Ge
+                if let Some(mut parsed) =
+                    self.parse_arith_comparison(*lhs, *rhs, ArithConstraintType::Le, term, manager)
+                {
+                    // Mark the placeholder so the DL bound-propagator
+                    // can skip equality atoms without probing
+                    // `var_to_constraint` per atom.
+                    parsed.eq_placeholder = true;
+                    self.atoms.var_to_parsed_arith.insert(var, parsed);
+                }
+                // Lemma-minted atoms only: the assertion spine is
+                // covered by `ensure_numeric_equality_splits` at the
+                // top of `check`, and queueing spine atoms here as
+                // well would only move the identical clauses earlier.
+                if self.solving && !self.distinct.suppress_numeric_eq_trichotomy {
+                    self.distinct.pending_numeric_eq_splits.push((*lhs, *rhs));
+                }
+            }
+
+            // Non-Bool `ite` in either operand: `(= a (ite c t e))` is
+            // equivalent to `(c -> a=t) & (~c -> a=e)`. EUF otherwise
+            // treats the `ite` as an opaque leaf and misses the
+            // conditional equality, yielding false-SAT on mux-heavy
+            // benchmarks (e.g. firewire). Add the forward implication
+            // clauses so that, once the SAT core pins `c`, the
+            // corresponding `(= a t)` / `(= a e)` atom is forced and EUF
+            // merges them. Nested `ite`s are handled by recursing through
+            // `encode_depth` on those atoms.
+            self.encode_nonbool_ite_equality(var, *lhs, *rhs, manager, depth);
+
+            Lit::pos(var)
+        }
+    }
+
+    /// The `distinct` arm of [`Self::encode_depth_uncached`], moved out whole.
+    fn encode_depth_distinct(
+        &mut self,
+        term: TermId,
+        args: &[TermId],
+        manager: &mut TermManager,
+        depth: u32,
+    ) -> Lit {
+        // `distinct` beyond a small arity is *not* one flat constraint but
+        // a family, and the encoding is chosen per shape (Z3's
+        // `euf_internalize.cpp`, `add_distinct_axiom` /
+        // `add_not_distinct_axiom`):
+        //
+        // 1. n ≤ 1: trivially true.
+        // 2. finite argument sort with |S| < n: pigeonhole – the term is
+        //    logically false, so `result` is forced false with one unit
+        //    clause instead of letting SAT rediscover the pigeonhole
+        //    through C(n,2) disequality atoms (Z3 emits the empty clause
+        //    at assertion root; the unit ¬`result` is the Tseitin-honest
+        //    equivalent for a term that may also appear nested).
+        // 3. n ≤ 32: pairwise disequalities – the Tseitin classic.
+        // 4. n > 32 over a sort EUF owns (uninterpreted): the injective
+        //    map encoding – O(n) theory atoms instead of O(n²) – see
+        //    [`Solver::encode_distinct_injective`].
+        // 5. n > 32 over any other sort: pairwise (as before).  Z3 uses
+        //    the injective map here too, but that leans on theory
+        //    combination propagating *every* semantically-derived
+        //    equality between arguments into the e-graph (Z3's th_eq);
+        //    nixie's combination is atom-driven, so an equality that
+        //    holds only through, say, arithmetic bounds would bypass
+        //    congruence and the encoding would be too weak.  Restricting
+        //    case 4 to EUF-owned sorts keeps the O(n) win exactly where
+        //    the blowup actually occurs (QF_UF-style inputs) without
+        //    weakening any non-EUF decision path.
+        if args.len() <= 1 {
+            // trivially true
+            let var = self.get_or_create_var(manager.mk_true());
+            return Lit::pos(var);
+        }
+
+        let result_var = self.get_or_create_var(term);
+        let result = Lit::pos(result_var);
+
+        // (2) Pigeonhole short-circuit on a finite sort too small for
+        // the arity.  Valid for every occurrence position, asserted or
+        // nested, so it needs no polarity information.
+        if let Some(arg_sort) = Self::common_distinct_sort(args, manager)
+            && let Some(cardinality) = Self::finite_sort_cardinality(arg_sort, manager)
+            && args.len() as u128 > u128::from(cardinality)
+        {
+            self.sat.add_clause([result.negate()]);
+            return result;
+        }
+
+        // (4) Large arity over an EUF-owned or arithmetic sort:
+        // injective map.  Uninterpreted sorts are decided by
+        // congruence alone.  Int/Real lean on the combination layer:
+        // the care graph merges pairs the tableau *pins* to one value
+        // (complete derived reason, congruence conflict), and
+        // [`Solver::refine_colocated_splits`] separates pairs the
+        // tableau merely *co-locates* – the candidate's final checks
+        // propose them, one valid trichotomy clause per pair is
+        // emitted, and CDCL commits the arrangement (see the study
+        // for the full soundness story and the measurements).
+        // Falls back to pairwise if the fresh witnesses could not be
+        // minted unambiguously (name collision with a user symbol).
+        if Self::distinct_takes_injective(args, manager)
+            && self.encode_distinct_injective(term, result_var, args, manager, depth)
+        {
+            return result;
+        }
+
+        // (3)/(5) Pairwise disequalities, for every arity Z3 would also
+        // keep pairwise (and, for now, for large non-EUF-owned sorts).
+        // distinct(a,b,c) <=> (a!=b) and (a!=c) and (b!=c)
+        let mut diseq_lits = Vec::new();
+        for i in 0..args.len() {
+            for j in (i + 1)..args.len() {
+                let eq = manager.mk_eq(args[i], args[j]);
+                let eq_lit = self.encode_depth(eq, manager, depth + 1);
+                diseq_lits.push(eq_lit.negate());
+            }
+        }
+
+        // result => all disequalities
+        for &diseq in &diseq_lits {
+            self.sat.add_clause([result.negate(), diseq]);
+        }
+
+        // all disequalities => result
+        let mut clause: Vec<Lit> = diseq_lits.iter().map(|l| l.negate()).collect();
+        clause.push(result);
+        self.sat.add_clause(clause);
+
+        result
+    }
+
+    /// The `select` / `store` arm of [`Self::encode_depth_uncached`], moved out whole.
+    fn encode_depth_select_store(&mut self, term: TermId, manager: &mut TermManager) -> Lit {
+        // Array operations - theory terms
+        self.arrays.has_array_ops = true;
+        // Stage 1 array-theory bookkeeping (agent/memory/handoffs/2026-09-array-theory-plan.md):
+        // record the read/write structure so the incremental theory
+        // (stages 2–5) can react to it during search.  Pure
+        // bookkeeping; no behaviour change.
+        match &manager.get(term).map(|d| d.kind.clone()) {
+            Some(TermKind::Select(array, index)) => {
+                self.arrays.array_select_terms.push((term, *array, *index));
+                self.arrays.array_theory.add_select(*array, term);
+                // Pre-create the read-over-write-DIFFERENT target
+                // `select(base, index)` for a select that reads a store
+                // directly, so the theory-side propagation can fire
+                // both RoW cases without `mk_select` mid-search (it
+                // only holds `&TermManager`).
+                if let Some(ad) = manager.get(*array) {
+                    if let TermKind::Store(..) = &ad.kind {
+                        // Walk the store chain and index every
+                        // read-over-write level, so a single
+                        // `final_check` pass cascades the RoW axiom
+                        // through `select(store(store(...),i,v), j)` to
+                        // the matching value (or `select(base, j)`),
+                        // not just the outermost link.  Each
+                        // intermediate `select(base_k, j)` is
+                        // pre-created here (the theory holds
+                        // `&TermManager`).
+                        let read_idx = *index;
+                        let mut cur_array = *array;
+                        let mut cur_select = term;
+                        while let Some(ad) = manager.get(cur_array) {
+                            let TermKind::Store(base, store_idx, store_val) = &ad.kind else {
+                                break;
+                            };
+                            let (base, store_idx, store_val) = (*base, *store_idx, *store_val);
+                            let base_read = manager.mk_select(base, read_idx);
+                            self.arrays.array_theory.add_row_target(
+                                cur_select, store_idx, read_idx, store_val, base_read,
+                            );
+                            // Index `base_read` so the propagation
+                            // pass visits it and fires its own RoW too.
+                            self.arrays.array_theory.add_select(base, base_read);
+                            cur_array = base;
+                            cur_select = base_read;
+                        }
+                    }
+                }
+            }
+            Some(TermKind::Store(base, index, value)) => {
+                self.arrays
+                    .array_store_terms
+                    .push((term, *base, *index, *value));
+                self.arrays.array_theory.add_store(*base, term);
+            }
+            _ => {}
+        }
+        let var = self.get_or_create_var(term);
+        Lit::pos(var)
     }
 }
