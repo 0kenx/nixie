@@ -65,8 +65,10 @@
 //! A budget exhausted or a query undecided is `Unknown`. The bounded
 //! `--temporal` answer keeps its meaning; this is a different question.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nixie_core::{TermId, TermManager};
 use nixie_solver::{Model, Solver, SolverResult};
@@ -367,7 +369,14 @@ impl Bmc {
         let (facts, constant_values) = (first, constant_values);
 
         // ======== the search ========
-        let Some(walk) = search(&graph, &facts, &lasso.prop, &constant_values)? else {
+        let Some(walk) = search(
+            &graph,
+            &facts,
+            &lasso.prop,
+            &constant_values,
+            &mut self.product_stats,
+        )?
+        else {
             return Ok(Outcome::Proved {
                 states: graph.states.len(),
             });
@@ -1065,7 +1074,7 @@ impl<'a> Temporals<'a> {
 /// assignment the row is indexed by), the tableau's recurrences give the
 /// root's value at this position (`root`) and the nodes' values here
 /// (`prev`, bit `id`); `child` is each node's operand's value here.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Step {
     root: bool,
     prev: u32,
@@ -1074,12 +1083,102 @@ struct Step {
 
 /// The product graph: for every state edge and every assignment of next
 /// values, the step; and the product edges by source position
-/// (`state * nb + bits`).
+/// (`state * nb + bits`).  Edges that observed the property alike share one
+/// row (see `ObsNode`).
 struct Product {
     m: usize,
     /// `fwd[e][next]`.
-    fwd: Vec<Vec<Step>>,
+    fwd: Vec<Arc<[Step]>>,
     succ: Vec<Vec<(usize, u32)>>,
+    /// What the build did, for the measurement behind issue #119.
+    stats: ProductStats,
+}
+
+/// The rows built so far, keyed by the leaf observations their construction
+/// demanded: the root asks nothing, each node asks one leaf not asked
+/// before it on the path, its two branches are the answers, and a node
+/// at which the demands end holds the reference edge's row.
+///
+/// An edge is probed down the trie: each leaf on the path is evaluated on
+/// it (served from the edge's memo when asked again), and the answer picks
+/// the branch.  A probe that reaches a row reuses it; that is sound
+/// because the leaves a walk demands are a function of the tree, the
+/// assignment and the answers given so far, so an edge that answered alike
+/// on every leaf the reference demanded demands exactly those leaves and no
+/// others – the short circuits fall the same way – and computes the same
+/// row.  A leaf on the path that fails to evaluate on the probed edge fails
+/// on its own walk too, at the same point and with the same message: the
+/// path to it is the walk's.  A probe that runs out of path runs the walk
+/// with the demands recorded and inserts the rest.
+struct ObsNode {
+    leaf: Option<KeraRef>,
+    yes: Option<Box<ObsNode>>,
+    no: Option<Box<ObsNode>>,
+    row: Option<Arc<[Step]>>,
+}
+
+impl ObsNode {
+    fn root() -> Self {
+        ObsNode {
+            leaf: None,
+            yes: None,
+            no: None,
+            row: None,
+        }
+    }
+
+    /// Probe an edge, evaluating each leaf on the path through `leaf`: the
+    /// row the path ends at, if it ends at one.
+    fn probe(&self, leaf: &mut dyn FnMut(&KeraRef) -> Res<bool>) -> Res<Option<Arc<[Step]>>> {
+        let mut node = self;
+        loop {
+            if let Some(row) = &node.row {
+                return Ok(Some(row.clone()));
+            }
+            let Some(k) = &node.leaf else {
+                return Ok(None);
+            };
+            let v = leaf(k)?;
+            let next = if v {
+                node.yes.as_deref()
+            } else {
+                node.no.as_deref()
+            };
+            node = match next {
+                Some(n) => n,
+                None => return Ok(None),
+            };
+        }
+    }
+
+    /// Insert `row` under the demands of a walk (leaf, answer), in order:
+    /// a leaf asked before on the path is skipped – its answer is the
+    /// memo's, the one the probe saw – and each new leaf's answer opens the
+    /// branch to the next; the last leaves `row`.  The prefix the probe
+    /// walked already exists; the walk below it is created.
+    fn extend(&mut self, demands: &[(KeraRef, bool)], row: Arc<[Step]>) {
+        let mut node = self;
+        let mut asked: Vec<*const Kera> = Vec::new();
+        for (k, v) in demands {
+            if asked.contains(&Rc::as_ptr(k)) {
+                continue;
+            }
+            asked.push(Rc::as_ptr(k));
+            // A row here would mean a reference edge demanded fewer leaves
+            // while answering alike, which the demand determinism rules out.
+            debug_assert!(
+                node.row.is_none(),
+                "a demand sequence extends a complete one"
+            );
+            if node.leaf.is_none() {
+                node.leaf = Some(Rc::clone(k));
+            }
+            debug_assert!(node.leaf.as_ref().map(Rc::as_ptr) == Some(Rc::as_ptr(k)));
+            let slot = if *v { &mut node.yes } else { &mut node.no };
+            node = slot.get_or_insert_with(|| Box::new(ObsNode::root()));
+        }
+        node.row = Some(row);
+    }
 }
 
 /// Evaluate the tree with the temporal nodes' next values `next`, their
@@ -1103,8 +1202,8 @@ fn local(
         Temporal::Implies(a, b) => {
             !local(a, tp, leaf, next, values)? || local(b, tp, leaf, next, values)?
         }
-        Temporal::Equiv(a, b) => {
-            local(a, tp, leaf, next, values)? == local(b, tp, leaf, next, values)?
+        Temporal::Equiv(a, c) => {
+            local(a, tp, leaf, next, values)? == local(c, tp, leaf, next, values)?
         }
         Temporal::Ite(c, x, y) => {
             if local(c, tp, leaf, next, values)? {
@@ -1130,22 +1229,50 @@ fn local(
     })
 }
 
-/// Build the product: every state edge × every assignment of next values.
+/// What a product build did, for the measurement behind issue #119 (the
+/// share of a product's rows that repeat another edge's row); read back
+/// from the prover as [`super::Bmc::product_stats`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProductStats {
+    /// State edges the product was built over.
+    pub edges: u64,
+    /// The property's temporal nodes, in bits.
+    pub nodes: u64,
+    /// Rows the product stands for (`edges × 2^m`).
+    pub rows: u64,
+    /// Distinct rows among them.
+    pub distinct: u64,
+    /// Leaf evaluations (memo hits excluded).
+    pub leaf_evals: u64,
+    /// Tree walks (`local` calls) the rows' construction made: one set per
+    /// distinct observation, none for a reused row.
+    pub walks: u64,
+}
+
+/// Build the product: every state edge × every assignment of next values,
+/// once per distinct observation of the property (issue #119): on
+/// `fsm`-shaped and counter products 99.99 % of the rows repeat another
+/// edge's (`studies/2026-12-05-issue-119-shared-rows.md`).
 fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -> Res<Product> {
     let m = tp.at.len();
     let nb = 1u32 << m;
+    let leaf_evals = Cell::new(0u64);
+    let walks = Cell::new(0u64);
     let envs: Vec<State> = graph.states.iter().map(|n| env_of(consts, n)).collect();
     let mut ev = nixie_tla::Evaluator::new();
     let mut leaf_memo: HashMap<(*const Kera, usize), bool> = HashMap::new();
-    let mut fwd: Vec<Vec<Step>> = Vec::with_capacity(graph.edges.len());
+    let mut trie = ObsNode::root();
+    let mut fwd: Vec<Arc<[Step]>> = Vec::with_capacity(graph.edges.len());
     for (e, &(s, t)) in graph.edges.iter().enumerate() {
-        let mut row = Vec::with_capacity(nb as usize);
-        for next in 0..nb {
-            let mut leaf = |k: &KeraRef| -> Res<bool> {
-                let key = (Rc::as_ptr(k), e);
-                if let Some(&v) = leaf_memo.get(&key) {
-                    return Ok(v);
-                }
+        // The leaves this edge's walk demands, in order, recorded whether
+        // evaluated or served from the memo.
+        let mut demands: Vec<(KeraRef, bool)> = Vec::new();
+        let mut leaf = |k: &KeraRef, record: bool| -> Res<bool> {
+            let key = (Rc::as_ptr(k), e);
+            let v = if let Some(&v) = leaf_memo.get(&key) {
+                v
+            } else {
+                leaf_evals.set(leaf_evals.get() + 1);
                 let r = if super::mentions_prime(k) {
                     ev.eval_action(k, &envs[s], &envs[t])
                 } else {
@@ -1157,25 +1284,48 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
                     Err(er) => return Err(format!("a leaf could not be evaluated: {er}").into()),
                 };
                 leaf_memo.insert(key, v);
-                Ok(v)
+                v
             };
-            let mut child = 0u32;
-            for id in 0..m {
-                let mut scratch = vec![false; m];
-                if local(tp.operand(id), tp, &mut leaf, next, &mut scratch)? {
-                    child |= 1 << id;
-                }
+            if record {
+                demands.push((Rc::clone(k), v));
             }
-            let mut values = vec![false; m];
-            let root = local(prop, tp, &mut leaf, next, &mut values)?;
-            let mut prev = 0u32;
-            for (id, v) in values.iter().enumerate() {
-                if *v {
-                    prev |= 1 << id;
+            Ok(v)
+        };
+        let row = if let Some(row) = trie.probe(&mut |k| leaf(k, false))? {
+            row
+        } else {
+            let mut row = Vec::with_capacity(nb as usize);
+            for next in 0..nb {
+                let mut child = 0u32;
+                for id in 0..m {
+                    let mut scratch = vec![false; m];
+                    walks.set(walks.get() + 1);
+                    if local(
+                        tp.operand(id),
+                        tp,
+                        &mut |k| leaf(k, true),
+                        next,
+                        &mut scratch,
+                    )? {
+                        child |= 1 << id;
+                    }
                 }
+                let mut values = vec![false; m];
+                walks.set(walks.get() + 1);
+                let root = local(prop, tp, &mut |k| leaf(k, true), next, &mut values)?;
+                let mut prev = 0u32;
+                for (id, v) in values.iter().enumerate() {
+                    if *v {
+                        prev |= 1 << id;
+                    }
+                }
+                row.push(Step { root, prev, child });
             }
-            row.push(Step { root, prev, child });
-        }
+            let row: Arc<[Step]> = row.into();
+            // The demands behind the probed path are this node's to ask.
+            trie.extend(&demands, row.clone());
+            row
+        };
         fwd.push(row);
     }
     let mut succ: Vec<Vec<(usize, u32)>> = vec![Vec::new(); graph.states.len() * nb as usize];
@@ -1185,7 +1335,25 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
             succ[s * nb as usize + step.prev as usize].push((t, next));
         }
     }
-    Ok(Product { m, fwd, succ })
+    let distinct = fwd
+        .iter()
+        .map(|row| row.to_vec())
+        .collect::<HashSet<_>>()
+        .len();
+    let stats = ProductStats {
+        edges: graph.edges.len() as u64,
+        nodes: m as u64,
+        rows: (fwd.len() * nb as usize) as u64,
+        distinct: distinct as u64,
+        leaf_evals: leaf_evals.get(),
+        walks: walks.get(),
+    };
+    Ok(Product {
+        m,
+        fwd,
+        succ,
+        stats,
+    })
 }
 
 /// The product positions reachable from an initial position at which the
@@ -1314,9 +1482,11 @@ fn search(
     facts: &[Facts],
     prop: &Temporal,
     consts: &Constants,
+    stats: &mut Option<ProductStats>,
 ) -> Res<Option<Walk>> {
     let tp = Temporals::new(prop)?;
     let prod = product(graph, prop, &tp, consts)?;
+    *stats = Some(prod.stats);
     let reach = reachable(graph, &prod);
     let nb = 1u32 << prod.m;
     let n = graph.states.len();

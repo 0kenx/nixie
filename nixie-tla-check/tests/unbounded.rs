@@ -9,7 +9,7 @@
 //! yielding `Unknown`.
 
 use nixie_core::TermManager;
-use nixie_tla_check::bmc::{Bmc, Outcome, SpecRoles, Verification};
+use nixie_tla_check::bmc::{Bmc, Outcome, ProductStats, SpecRoles, Verification};
 use nixie_tla_check::temporal::Stuttering;
 
 use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
@@ -397,5 +397,109 @@ fn the_proof_without_the_stuttering_step() {
     assert_eq!(
         bmc.prove(100, &mut tm).expect("proves"),
         Outcome::Proved { states: 2 }
+    );
+}
+
+/// A token over `NPOS` positions whose `Bad` leaf cannot be evaluated (a
+/// function set over `Int` is not ground), behind a disjunction only the
+/// last position's steps need: `<>~AtEnd` is true at every other position
+/// under every assignment of next values, so the tableau's short circuit
+/// never demands `Bad` there.  The product builder computes a row once per
+/// distinct observation of the property (issue #119), asking each edge only
+/// for the leaves a reference edge's construction demanded: a leaf no walk
+/// reaches is never asked for, one a walk reaches fails as before – at the
+/// same edge, with the same message, whichever edge is probed first – and
+/// two edges that observe the state alike but the action differently keep
+/// rows of their own.
+const UNTAKEN: &str = r#"
+----- MODULE Untaken ----
+VARIABLE token
+Init == token = [pos |-> START_POS, q |-> 0, color |-> "w"]
+Next == token' = [token EXCEPT !.pos = (@ + 1) % NPOS]
+Spec == Init /\ [][Next]_token
+Bad == token \in [pos : 0 .. 2, q : Int, color : {"w"}]
+AtEnd == token.pos = 2
+Moves == token.pos' # token.pos
+Good == [](IF AtEnd THEN Bad ELSE TRUE)
+GoodOrMoves == [](IF AtEnd THEN Bad ELSE Moves)
+Guarded == []((<>~AtEnd) \/ Bad)
+====
+"#;
+
+fn untaken(start: usize, modulo: usize, prop: &str) -> Result<(Outcome, Bmc), String> {
+    let src = UNTAKEN
+        .replace("START_POS", &start.to_string())
+        .replace("NPOS", &modulo.to_string());
+    prove(&src, "SPECIFICATION Spec\n", prop, 10_000)
+}
+
+/// Two positions, each with its step and its stuttering step: four edges,
+/// one observation of `Guarded` (the end is never at hand), so one row
+/// serves all four – one leaf evaluation per edge, one row's walks – the
+/// leaf behind the disjunction is never asked for, and the proof is
+/// decided.
+#[test]
+fn a_leaf_no_walk_reaches_is_never_asked_for() {
+    let (found, bmc) = untaken(0, 2, "Guarded").expect("proves");
+    assert_eq!(found, Outcome::Proved { states: 2 });
+    assert_eq!(
+        bmc.product_stats(),
+        Some(ProductStats {
+            edges: 4,
+            nodes: 2,
+            rows: 16,
+            distinct: 1,
+            leaf_evals: 4,
+            walks: 12,
+        }),
+        "one row for the four edges: 4 next values × (2 operands and the root)"
+    );
+}
+
+/// An edge takes the branch: its leaf fails, with the walk's message,
+/// whether that edge is the first the builder meets or a later one whose
+/// probe has to ask for the leaf.  `Good` fails through the evaluator's
+/// own `IF`; `Guarded`, through the tableau's disjunction.
+#[test]
+fn a_leaf_a_walk_reaches_fails_with_the_walks_message() {
+    let why = |r: Result<(Outcome, Bmc), String>| match r.expect("proves").0 {
+        Outcome::Unknown(why) => why,
+        other => panic!("expected Unknown, got {other:?}"),
+    };
+    for prop in ["Good", "Guarded"] {
+        let first = why(untaken(2, 3, prop));
+        assert!(
+            first.starts_with("a leaf could not be evaluated:"),
+            "{prop}: the leaf behind the taken branch: {first}"
+        );
+        // The end position is reached from 1: the edges before it answered
+        // alike, and the probing edge's own walk asks for the leaf and fails.
+        let later = why(untaken(1, 3, prop));
+        assert_eq!(first, later, "{prop}: the same leaf, the same message");
+    }
+}
+
+/// Action leaves are per edge: the step that stays and the step that moves
+/// observe the state alike (`AtEnd` false) and the action differently, and
+/// the row of one never answers for the other.
+#[test]
+fn action_leaves_tell_the_staying_step_from_the_moving_one() {
+    let (found, bmc) = untaken(0, 2, "GoodOrMoves").expect("proves");
+    // The stuttering loop in the first position never moves: the property
+    // is violated there.  The search does not assemble that one-position
+    // cycle today (`Unknown`, "a cycle with one position needs a
+    // self-loop" – the loop is found through a second position, which has
+    // no self-loop at those bits); the rows are right all the same.
+    assert_ne!(found, Outcome::Proved { states: 2 }, "{found:?}");
+    let stats = bmc.product_stats().expect("a product was built");
+    assert_eq!((stats.edges, stats.nodes, stats.rows), (4, 1, 8));
+    assert_eq!(stats.distinct, 2, "the staying and the moving steps' rows");
+    assert_eq!(
+        stats.leaf_evals, 4,
+        "each edge evaluates the action leaf itself"
+    );
+    assert_eq!(
+        stats.walks, 8,
+        "two rows × 2 next values × (operand and root)"
     );
 }

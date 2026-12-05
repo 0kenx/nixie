@@ -416,6 +416,8 @@ pub struct Bmc {
     check_deadlocks: bool,
     /// The step behind the last reported [`Outcome::Deadlock`].
     deadlock_step: Option<u32>,
+    /// What the last unbounded proof's product build did (issue #119).
+    product_stats: Option<ProductStats>,
     /// The names of the **action** invariants – formulas constraining a step
     /// pair `(s_j, s_{j+1})`, checked over pairs rather than single states.
     action_invariant_names: Vec<String>,
@@ -1688,6 +1690,7 @@ impl Bmc {
             verification: None,
             check_deadlocks: true,
             deadlock_step: None,
+            product_stats: None,
             action_invariant_names,
             blocked: Vec::new(),
             violated_invariants: Vec::new(),
@@ -3135,6 +3138,14 @@ impl Bmc {
             || name.starts_with(crate::fairness::AUX_PREFIX)
     }
 
+    /// What the last unbounded proof's product build did: its edges, rows
+    /// and distinct rows, the leaf evaluations and the tree walks; `None`
+    /// before a proof ran.
+    #[must_use]
+    pub fn product_stats(&self) -> Option<ProductStats> {
+        self.product_stats
+    }
+
     /// Whether the last counterexample was confirmed independently.
     #[must_use]
     pub fn verification(&self) -> Option<&Verification> {
@@ -3778,6 +3789,7 @@ fn disjuncts_of(next: &KeraRef) -> Vec<KeraRef> {
 
 mod progress;
 mod prove;
+pub use prove::ProductStats;
 
 #[cfg(test)]
 mod paranoid_tests;
