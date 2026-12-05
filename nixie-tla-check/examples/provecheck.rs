@@ -255,8 +255,16 @@ fn main() {
         if list {
             println!(
                 "{file}\t{line}\tedges={}\tnodes={}\trows={}\tdistinct={}\tleaf_evals={}\twalks={}\tscc={}\tremoved={}\ttried={}\tskipped={}",
-                stats.edges, stats.nodes, stats.rows, stats.distinct, stats.leaf_evals, stats.walks,
-                search.scc_runs, search.vertices_removed, search.masks_tried, search.masks_skipped
+                stats.edges,
+                stats.nodes,
+                stats.rows,
+                stats.distinct,
+                stats.leaf_evals,
+                stats.walks,
+                search.scc_runs,
+                search.vertices_removed,
+                search.masks_tried,
+                search.masks_skipped
             );
         }
     }

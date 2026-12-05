@@ -50,7 +50,9 @@ impl NlaEngine<'_> {
         depth: usize,
     ) -> NodeOutcome {
         self.nodes_used += 1;
-
+        if let Some(cases) = self.divisor_cases(violated) {
+            return self.split(&cases, depth, None);
+        }
         if let Some(x) = self.sign_unfixed_factor(violated) {
             return self.split(&self.sign_cases(x), depth, Some(x));
         }
@@ -58,6 +60,113 @@ impl NlaEngine<'_> {
             return NodeOutcome::Unknown;
         };
         self.split(&self.value_cases(v, k), depth, None)
+    }
+
+    /// The cases of a divisor split (issue #100): a violated monic of two
+    /// genuine, unfixed factors whose product the bounds fix to a nonzero
+    /// integer `c` becomes `x = d ∧ y = c / d` for every divisor `d` of `c`,
+    /// both signs, ascending in `|d|`.  Over `Z` every solution of `x·y = c`
+    /// has `x | c`, so the cases cover the equation's integer points exactly;
+    /// each case fixes both factors, settles that monic, and the search moves
+    /// to the next – where a sign split followed by value splits walks the
+    /// divisors combination by combination, and a product of independent
+    /// equations never finishes.  A product fixed to a nonzero non-integer has
+    /// no integer point, and the empty list of cases refutes it.  `None` when
+    /// no violated monic qualifies: a squared or derived factor, a factor the
+    /// bounds already fix (the sign and value splits serve it), or `c` past
+    /// the cap, where the trial division would cost more than it finds.
+    fn divisor_cases(&self, violated: &[usize]) -> Option<Vec<BranchCase>> {
+        for &index in violated {
+            let monic = self.lin.monics.get(index)?;
+            if monic.factors.len() != 2 || monic.factors.iter().any(|(_, e)| *e != 1) {
+                continue;
+            }
+            let (x, y) = (monic.factors[0].0, monic.factors[1].0);
+            if self.is_product_var(x) || self.is_product_var(y) {
+                continue;
+            }
+            let (fx, fy) = (self.fixed_value(x), self.fixed_value(y));
+            if fx.is_some() && fy.is_some() {
+                continue;
+            }
+            let product = self.solver_var(monic.product)?;
+            let fixed = match (self.lia.bound_lower(product), self.lia.bound_upper(product)) {
+                (Some((lo, _)), Some((hi, _))) if lo == hi => lo,
+                _ => continue,
+            };
+            // A product fixed to a nonzero non-integer has no integer point.
+            if !fixed.is_integer() {
+                return Some(Vec::new());
+            }
+            let c = fixed.to_integer();
+            if c == 0 {
+                continue;
+            }
+            // One factor fixed: the other is the quotient, or there is no
+            // integer point (a zero or non-integral fixed factor, or one that
+            // does not divide `c`).
+            if let Some(f) = fx.or(fy) {
+                let other = if fx.is_some() { y } else { x };
+                if !f.is_integer() {
+                    return Some(Vec::new());
+                }
+                let f = f.to_integer();
+                if f == 0 || c % f != 0 {
+                    return Some(Vec::new());
+                }
+                return Some(vec![BranchCase {
+                    atoms: vec![bound_atom(
+                        other,
+                        LinAtomKind::Eq,
+                        Rational64::from_integer(c / f),
+                    )],
+                    sign: None,
+                }]);
+            }
+            if c.unsigned_abs() > DIVISOR_CAP {
+                continue;
+            }
+            let magnitude = c.unsigned_abs();
+            let mut divisors: Vec<i64> = Vec::new();
+            let mut d: u64 = 1;
+            while d * d <= magnitude {
+                if magnitude % d == 0 {
+                    divisors.push(d as i64);
+                    if d * d != magnitude {
+                        divisors.push((magnitude / d) as i64);
+                    }
+                }
+                d += 1;
+            }
+            divisors.sort_unstable();
+            let mut cases = Vec::with_capacity(2 * divisors.len());
+            for d in divisors {
+                for sign in [1i64, -1] {
+                    let (dx, dy) = (sign * d, sign * (c / d));
+                    cases.push(BranchCase {
+                        atoms: vec![
+                            bound_atom(x, LinAtomKind::Eq, Rational64::from_integer(dx)),
+                            bound_atom(y, LinAtomKind::Eq, Rational64::from_integer(dy)),
+                        ],
+                        sign: None,
+                    });
+                }
+            }
+            return Some(cases);
+        }
+        None
+    }
+
+    /// The value the bounds in scope fix `v` to, if they fix it to one.
+    fn fixed_value(&self, v: VarId) -> Option<Rational64> {
+        let solver_var = self.solver_var(v)?;
+        match (
+            self.lia.bound_lower(solver_var),
+            self.lia.bound_upper(solver_var),
+        ) {
+            (Some((lo, _)), Some((hi, _))) if lo == hi => Some(lo),
+            _ => None,
+        }
     }
 
     /// The three cases of a sign split on `x`, each a conjunction of atoms.
@@ -415,6 +524,11 @@ impl NlaEngine<'_> {
         }
     }
 }
+
+/// The largest product magnitude a divisor split factorises: the trial
+/// division runs to its square root, 31 623 steps, and at most 1 348
+/// positive divisors come out of it.
+const DIVISOR_CAP: u64 = 1_000_000_000;
 
 /// One case of a split: the atoms that define it, plus the sign premise it
 /// establishes (when it establishes one).

@@ -517,3 +517,93 @@ fn a_negative_product_of_two_positives_is_unsat() {
     let c = le(&mut m, p, -1);
     assert_eq!(decide(&[a, b, c], &m), NlaVerdict::Unsat);
 }
+
+// ======== the divisor split (issue #100) ========
+
+/// `x · y = c`.
+fn mul_eq(m: &mut TermManager, x: TermId, y: TermId, c: i64) -> TermId {
+    let p = m.mk_mul(vec![x, y]);
+    eq(m, p, c)
+}
+
+/// Eighty independent equations `x₂ᵢ · x₂ᵢ₊₁ = 2 + (i mod 9)`: every pair
+/// is settled by one divisor split – `x = 1`, `y = c` – and the search
+/// walks the pairs in sequence.  Sign splits and value splits explore the
+/// divisors of each pair combination by combination and never finish.
+#[test]
+fn independent_products_are_settled_pair_by_pair() {
+    let mut m = TermManager::new();
+    let mut assertions = Vec::new();
+    for i in 0..80 {
+        let x = int_var(&mut m, &format!("x{}", 2 * i));
+        let y = int_var(&mut m, &format!("y{}", 2 * i));
+        assertions.push(mul_eq(&mut m, x, y, 2 + i % 9));
+    }
+    assert!(
+        matches!(decide(&assertions, &m), NlaVerdict::Sat(_)),
+        "eighty independent product equations are satisfiable, and decided"
+    );
+}
+
+/// A three-cycle of products with a negative product of constants has no
+/// integer point: `(xyz)² = 2·3·(−5)`.  The cases cover every divisor, so
+/// the refutation is complete.
+#[test]
+fn a_signed_cycle_of_products_is_refuted() {
+    let mut m = TermManager::new();
+    let x = int_var(&mut m, "x");
+    let y = int_var(&mut m, "y");
+    let z = int_var(&mut m, "z");
+    let a = mul_eq(&mut m, x, y, 2);
+    let b = mul_eq(&mut m, y, z, 3);
+    let c = mul_eq(&mut m, z, x, -5);
+    assert_eq!(decide(&[a, b, c], &m), NlaVerdict::Unsat);
+    // A product of constants that is a square has a point: 2·3·6 = 36.
+    let c = mul_eq(&mut m, z, x, 6);
+    assert!(
+        matches!(decide(&[a, b, c], &m), NlaVerdict::Sat(_)),
+        "x·y = 2, y·z = 3, z·x = 6 is satisfiable"
+    );
+}
+
+/// A factor the bounds fix leaves one quotient: `x·y = 12 ∧ x = 3` gives
+/// `y = 4`, which a bound on `y` can rule out.
+#[test]
+fn a_fixed_factor_leaves_one_quotient() {
+    let mut m = TermManager::new();
+    let x = int_var(&mut m, "x");
+    let y = int_var(&mut m, "y");
+    let a = mul_eq(&mut m, x, y, 12);
+    let b = eq(&mut m, x, 3);
+    let lo = ge(&mut m, y, 5);
+    let hi = le(&mut m, y, 10);
+    assert_eq!(
+        decide(&[a, b, lo, hi], &m),
+        NlaVerdict::Unsat,
+        "12 / 3 is not in [5, 10]"
+    );
+    // ... and a fixed factor that does not divide the product leaves none.
+    let b = eq(&mut m, x, 5);
+    assert_eq!(
+        decide(&[a, b], &m),
+        NlaVerdict::Unsat,
+        "12 / 5 is not an integer"
+    );
+}
+
+/// A product fixed to zero is not the divisor split's: `x·y = 0` with both
+/// factors positive is refuted by the zero lemmas as before.
+#[test]
+fn a_zero_product_is_left_to_the_zero_lemmas() {
+    let mut m = TermManager::new();
+    let x = int_var(&mut m, "x");
+    let y = int_var(&mut m, "y");
+    let a = mul_eq(&mut m, x, y, 0);
+    let b = ge(&mut m, x, 1);
+    let c = ge(&mut m, y, 1);
+    assert_eq!(decide(&[a, b, c], &m), NlaVerdict::Unsat);
+    assert!(
+        matches!(decide(&[a, b], &m), NlaVerdict::Sat(_)),
+        "x >= 1 and y = 0 satisfies x·y = 0"
+    );
+}
