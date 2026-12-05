@@ -59,8 +59,8 @@ pub use certification::cp_proof::{CpLemma, CpProof};
 pub use equality_graph::{equality_chordalization_counts, reset_equality_chordalization_counts};
 
 pub use types::{
-    CertificationMode, FpConstraintData, Model, NamedAssertion, Proof, ProofStep, SolverConfig,
-    SolverResult, Statistics, TheoryMode, UnsatCore,
+    CertificationMode, FpConstraintData, IncrementalStats, Model, NamedAssertion, Proof, ProofStep,
+    RebaseReason, SolverConfig, SolverResult, Statistics, TheoryMode, UnsatCore,
 };
 
 use crate::mbqi::{InstantiationReason, MBQIIntegration, MBQIResult};
@@ -685,6 +685,7 @@ impl Solver {
                 context_stack: Vec::new(),
                 trail: Vec::new(),
                 theory_processed_up_to: 0,
+                last_entry_root_literals: 0,
             },
             proof: if proof_enabled {
                 Some(Proof::new())

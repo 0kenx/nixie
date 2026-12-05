@@ -1223,6 +1223,10 @@ pub struct SolverStats {
     pub decisions: u64,
     /// Number of propagations
     pub propagations: u64,
+    /// Propagations dequeued while the trail sits at decision level 0 –
+    /// the root facts' implications, which an incremental session pays
+    /// again at every check that re-derives them (issue #102's counter).
+    pub root_propagations: u64,
     /// Propagations performed *inside inprocessing* (vivification, XOR
     /// reasoning) – kept separate from `propagations` (search BCP) so
     /// cross-solver props/conflict comparisons stay honest: kissat reports

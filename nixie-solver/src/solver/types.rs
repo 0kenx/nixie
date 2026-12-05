@@ -208,6 +208,23 @@ pub(crate) enum Polarity {
     Both,
 }
 
+/// Why the theory solvers were rebuilt from the SAT trail
+/// (`Solver::rebase_theory_state`); the incremental counters are kept per
+/// reason (issue #102).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RebaseReason {
+    /// A `check`'s entry.
+    Entry,
+    /// A user `pop`.
+    Pop,
+    /// A refinement round inside a check.
+    Round,
+    /// A refuted model was blocked.
+    Block,
+    /// A dispatch route change.
+    Dispatch,
+}
+
 /// Result of SMT solving
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolverResult {
@@ -686,9 +703,37 @@ impl SolverConfig {
     }
 }
 
+/// The incremental bookkeeping across `check`s (issue #102): how often the
+/// theory solvers were rebuilt from the SAT trail and why, and how much of
+/// the root trail each check's replay had already seen at the check before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IncrementalStats {
+    /// Checks that reached the search (`check_core_solving`'s rebase seam).
+    pub checks: u64,
+    /// Root-trail literals at the checks' entry, summed.
+    pub entry_root_literals: u64,
+    /// Of those, the ones already on the root trail at the previous
+    /// check's entry (the prefix a retention would not replay).
+    pub entry_old_literals: u64,
+    /// Of those, the ones appended since (what a retention would replay).
+    pub entry_new_literals: u64,
+    /// Full rebuilds at a check's entry.
+    pub rebase_entry: u64,
+    /// Full rebuilds by a user `pop`.
+    pub rebase_pop: u64,
+    /// Full rebuilds at a refinement round (MBQI, arrays, case splits).
+    pub rebase_round: u64,
+    /// Full rebuilds after a refuted model was blocked.
+    pub rebase_block: u64,
+    /// Full rebuilds by a dispatch route.
+    pub rebase_dispatch: u64,
+}
+
 /// Solver statistics
 #[derive(Debug, Clone, Default)]
 pub struct Statistics {
+    /// The incremental bookkeeping across checks.
+    pub incremental: IncrementalStats,
     /// Productive array-refinement rounds in the most recent query.
     pub array_refinement_rounds: u64,
     /// New array lemma instances asserted in the most recent query.

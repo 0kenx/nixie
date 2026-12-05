@@ -466,7 +466,7 @@ impl Solver {
             // `Trail::backtrack_to_with_callback` returns immediately when asked
             // for a level it is already at – in particular it does not disturb
             // the propagation head that `sat.pop()` deliberately rewound.
-            self.rebase_theory_state();
+            self.rebase_theory_state(RebaseReason::Pop);
             #[cfg(feature = "nlsat")]
             if let Some(nlsat) = &mut self.nlsat {
                 nlsat.pop();

@@ -419,9 +419,10 @@ impl super::Solver {
                 },
             scopes:
                 super::state::Scopes {
-                    context_stack: _,          // the scope stack itself
-                    trail: _,                  // the undo journal itself
-                    theory_processed_up_to: _, // INVARIANT: never read
+                    context_stack: _,            // the scope stack itself
+                    trail: _,                    // the undo journal itself
+                    theory_processed_up_to: _,   // INVARIANT: never read
+                    last_entry_root_literals: _, // a counter, never a witness
                 },
             proof: _, // RESULT: emptied in place by `invalidate_results` (the
             // `Option` carries the `:produce-proofs` setting, so it is not taken)

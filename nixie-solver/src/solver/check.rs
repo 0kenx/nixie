@@ -778,7 +778,14 @@ impl Solver {
     /// The reset itself is [`Solver::reset_theories_for_round`]; this adds
     /// the clear of the derived reasons, which the refinement rounds that
     /// keep theirs call the reset alone for.
-    pub(crate) fn rebase_theory_state(&mut self) {
+    pub(crate) fn rebase_theory_state(&mut self, reason: RebaseReason) {
+        match reason {
+            RebaseReason::Entry => self.statistics.incremental.rebase_entry += 1,
+            RebaseReason::Pop => self.statistics.incremental.rebase_pop += 1,
+            RebaseReason::Round => self.statistics.incremental.rebase_round += 1,
+            RebaseReason::Block => self.statistics.incremental.rebase_block += 1,
+            RebaseReason::Dispatch => self.statistics.incremental.rebase_dispatch += 1,
+        }
         self.reset_theories_for_round();
         // The tableau these explanations were read out of is gone, and so are
         // the equalities they justified; keeping them would let a later conflict
@@ -1561,7 +1568,19 @@ impl Solver {
         // than a scope unwind, and for the BV solver's own (older) reason to be
         // reset here: its base-level unit facts are not wired into
         // `Solver::push` / `pop` and would leak across a user scope as well.
-        self.rebase_theory_state();
+        {
+            // The replay that follows covers the whole root trail; count how
+            // much of it the check before had already seen (issue #102).
+            let root = self.sat.trail_size();
+            let incr = &mut self.statistics.incremental;
+            let old = (self.scopes.last_entry_root_literals).min(root);
+            incr.checks += 1;
+            incr.entry_root_literals += root as u64;
+            incr.entry_old_literals += old as u64;
+            incr.entry_new_literals += (root - old) as u64;
+            self.scopes.last_entry_root_literals = root;
+        }
+        self.rebase_theory_state(RebaseReason::Entry);
 
         // z3-style axiom-based arithmetic↔EUF equality sharing: add triangle
         // axioms `(t = c) ⟺ (t ≤ c ∧ t ≥ c)` for the fresh `ite`-result terms
@@ -2024,7 +2043,7 @@ impl Solver {
                             && !theory_manager.unjustified_conflict()
                             && self.config.max_conflicts == 0;
                         if may_branch_round && self.refine_lia_branch_requests(manager) {
-                            self.rebase_theory_state();
+                            self.rebase_theory_state(RebaseReason::Round);
                             theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                             continue;
                         }
@@ -2184,7 +2203,7 @@ impl Solver {
                         // just-refuted candidate model (e.g. a stale
                         // `select = 6`) – including any left in scopes this
                         // round's search never unwound.
-                        self.rebase_theory_state();
+                        self.rebase_theory_state(RebaseReason::Round);
                         // After backtracking to root and resetting the
                         // theory solvers: the SAT-variable <-> term tables
                         // and the Tseitin memo are *not* reset here, so
@@ -2210,7 +2229,7 @@ impl Solver {
                             self.outcome.unsat_core = None;
                             return SolverResult::Unknown;
                         }
-                        self.rebase_theory_state();
+                        self.rebase_theory_state(RebaseReason::Round);
                         theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                         continue;
                     }
@@ -2438,7 +2457,7 @@ impl Solver {
                         // and the argument-pair care-split plus its
                         // trichotomy force the decision.
                         if self.repair_congruence_gap(manager) {
-                            self.rebase_theory_state();
+                            self.rebase_theory_state(RebaseReason::Round);
                             theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                             continue;
                         }
@@ -3035,7 +3054,7 @@ impl Solver {
                     // consequences committed at the root, and the replay below
                     // re-derives the theory state from exactly those.  Nothing is
                     // re-encoded, so no clause is duplicated.
-                    self.rebase_theory_state();
+                    self.rebase_theory_state(RebaseReason::Round);
                     // Interface repair for instantiation lemmas: a compound
                     // *linear* arithmetic term that appears only as a UF
                     // argument (the `(f3 f4 (+ f6 (- f5 f6)))` shape the

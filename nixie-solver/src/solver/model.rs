@@ -149,6 +149,16 @@ impl Solver {
         stats
     }
 
+    /// The incremental bookkeeping across checks, with the SAT core's
+    /// root-propagation counter (issue #102's `--stats` line).
+    #[must_use]
+    pub fn incremental_stats(&self) -> (IncrementalStats, u64) {
+        (
+            self.statistics.incremental,
+            self.sat.stats().root_propagations,
+        )
+    }
+
     /// Absorb final counters from an out-of-band `nixie_sat::Solver` run.
     ///
     /// The CLI's DIMACS fast path solves a dedicated SAT core without this

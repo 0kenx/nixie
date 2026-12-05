@@ -23,6 +23,9 @@ impl Solver {
         if !self.trail.has_pending_propagation() {
             return None;
         }
+        // A session runs at one decision level (propagation never decides),
+        // so the root-level test is read once before the trail is borrowed.
+        let at_root = self.trail.decision_level() == 0;
         let session = self.trail.propagation_session();
         let values = session.values;
         let mut queue = session.queue;
@@ -38,6 +41,9 @@ impl Solver {
         };
         while let Some(lit) = queue.next() {
             self.stats.propagations += 1;
+            if at_root {
+                self.stats.root_propagations += 1;
+            }
             #[cfg(feature = "bcp-work")]
             {
                 self.stats.propagation_work.dequeued += 1;

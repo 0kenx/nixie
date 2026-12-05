@@ -2458,6 +2458,13 @@ impl Context {
         self.solver.stats()
     }
 
+    /// The incremental bookkeeping across checks with the SAT core's
+    /// root-propagation count (the `--stats` line's `incr` field).
+    #[must_use]
+    pub fn incremental_stats(&self) -> (crate::solver::IncrementalStats, u64) {
+        self.solver.incremental_stats()
+    }
+
     /// MBQI rounds consumed so far (for the `STATS` line).
     #[must_use]
     pub fn mbqi_rounds(&self) -> usize {

@@ -188,7 +188,7 @@ impl Solver {
         if !self.block_refuted_model() {
             return false;
         }
-        self.rebase_theory_state();
+        self.rebase_theory_state(super::RebaseReason::Block);
         self.debug_check_invariants("check_core: after model-blocking backtrack");
         true
     }

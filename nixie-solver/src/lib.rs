@@ -134,8 +134,8 @@ pub use solver::{CpLemma, CpProof};
 pub use solver::{equality_chordalization_counts, reset_equality_chordalization_counts};
 
 pub use solver::{
-    CertificationMode, Model, Proof, ProofStep, Solver, SolverConfig, SolverResult, TheoryMode,
-    set_encode_depth_limit,
+    CertificationMode, IncrementalStats, Model, Proof, ProofStep, RebaseReason, Solver,
+    SolverConfig, SolverResult, TheoryMode, set_encode_depth_limit,
 };
 
 // Re-export types from nixie-sat

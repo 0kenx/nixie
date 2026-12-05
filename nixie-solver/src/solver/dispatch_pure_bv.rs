@@ -159,7 +159,7 @@ impl crate::solver::Solver {
         // Fresh theory state: `rebase_theory_state` drops any residue an
         // earlier check or the assert-time pre-passes left in the embedded
         // solver (branch facts, per-probe learned clauses).
-        self.rebase_theory_state();
+        self.rebase_theory_state(super::RebaseReason::Dispatch);
 
         // Rewrite every assertion through the BV normalizer (Z3's `qfbv`
         // preamble: solve-eqs + simplify-with-som before bit-blast) –

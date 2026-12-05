@@ -640,6 +640,7 @@ gitignored inputs of [`corpora.md`](corpora.md); "–" means none.
 | `fsm_perf/` | FSM synthesis, Nixie's FSM constraints against Z3's encoding, at instruction counts | `gen.py`, `run.sh` | – |
 | `graph_differential/` | graph constraints against MonoSAT on random GNF instances | `gen_instance.py`, `run_differential.sh`, `run_instructions.sh` | – |
 | `heap_perf/` | the exact-heap (`HeapSolver`) experiments, preregistered and frozen | `anchor_experiment.py`, `next_experiment.py`, the `analyze_*.py` | – |
+| `incremental/` | the three incremental scripts of issue #72 (growing LIA context, Boolean assumptions, push/pop) with the `--stats incr` counters – the shapes of issue #102 | `gen.py` | – |
 | `lia_perf/` | the private strict chain of issue #101 and its projected form – the projection's ceiling | `gen_chain.py` | – |
 | `migration034/` | the upstream 0.34 migration benchmark: sample, runs, audits, summaries | `prepare.py`, `run.py`, `audit.py`, `summarize.py` | `smt-lib/` |
 | `native_sequences/` | native-sequence fixtures and their comparison against Z3 | `perf.py`, `compare_optimization.py` | – |

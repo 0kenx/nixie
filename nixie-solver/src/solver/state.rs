@@ -69,6 +69,9 @@ pub(crate) struct Scopes {
     pub(crate) trail: Vec<TrailOp>,
     /// Tracking which literals have been processed by theories
     pub(super) theory_processed_up_to: usize,
+    /// The root trail's length at the previous check's entry (issue #102's
+    /// old/new split of the replayed literals).
+    pub(super) last_entry_root_literals: usize,
 }
 
 impl Scopes {
@@ -77,6 +80,7 @@ impl Scopes {
         self.context_stack.clear();
         self.trail.clear();
         self.theory_processed_up_to = 0;
+        self.last_entry_root_literals = 0;
     }
 }
 

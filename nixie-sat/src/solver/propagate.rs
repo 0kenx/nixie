@@ -49,6 +49,9 @@ impl Solver {
         }
         while let Some(lit) = self.trail.next_to_propagate() {
             self.stats.propagations += 1;
+            if self.trail.decision_level() == 0 {
+                self.stats.root_propagations += 1;
+            }
             #[cfg(feature = "bcp-work")]
             {
                 self.stats.propagation_work.dequeued += 1;

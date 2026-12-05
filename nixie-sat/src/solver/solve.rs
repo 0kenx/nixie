@@ -830,6 +830,17 @@ impl Solver {
             // already-assigned literal is a no-op, so it has no semantic effect
             // beyond restoring the facts the pop erased. Mirrors the same rewind
             // in `Solver::restore_to_trail_size`.
+            //
+            // Rewinding the head only to where `push` left it (with `push`
+            // propagating the root level first) was tried for issue #102: it
+            // made the root propagations linear in a session of scoped checks
+            // and moved no instruction count to speak of, but the pass is not
+            // heuristically inert – re-dequeuing the retained literals runs
+            // the lazy hyper-binary resolution and the restart ticks of a
+            // propagation over them, and the next search runs on the clauses
+            // and schedule that leaves behind.  Without it the TLA+ bounded
+            // query of a corpus specification went from 196 conflicts to past
+            // its budget (`tests/unbounded.rs::the_bounded_answer_is_not_the_proof`).
             self.trail.reset_propagation_head();
             self.replay_root_units();
         }

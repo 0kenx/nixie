@@ -2223,6 +2223,27 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
                     stats.theory_propagations
                 );
                 {
+                    let (i, root_props) = ctx.incremental_stats();
+                    eprintln!(
+                        "; stats incr: checks={} root_lit={} old={} new={} rebases={} (entry={} pop={} round={} block={} dispatch={}) root_props={}",
+                        i.checks,
+                        i.entry_root_literals,
+                        i.entry_old_literals,
+                        i.entry_new_literals,
+                        i.rebase_entry
+                            + i.rebase_pop
+                            + i.rebase_round
+                            + i.rebase_block
+                            + i.rebase_dispatch,
+                        i.rebase_entry,
+                        i.rebase_pop,
+                        i.rebase_round,
+                        i.rebase_block,
+                        i.rebase_dispatch,
+                        root_props
+                    );
+                }
+                {
                     use nixie_solver::{GRAPH_TRACE, GraphTraceKind};
                     let g = |k: GraphTraceKind| {
                         GRAPH_TRACE[k as usize].load(std::sync::atomic::Ordering::Relaxed)
