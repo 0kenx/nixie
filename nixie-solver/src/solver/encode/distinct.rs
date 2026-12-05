@@ -177,6 +177,38 @@ impl Solver {
         }
     }
 
+    /// Decision hint for equality-`ite` lookup tables: bump the guards
+    /// `(= index k)` of every table index and prefer them true, so the
+    /// search selects a row of each table before it decides comparisons
+    /// between table results – whose values the row selection determines,
+    /// and which it otherwise decides in their dozens per conflict
+    /// (issue #139: the NEC `int_from_list` and `checkpass_pwd` shapes).
+    pub(crate) fn bump_table_index_guards(&mut self, manager: &mut TermManager) {
+        if !self.config.knobs.table_guard_hint || self.ite.table_index_keys.is_empty() {
+            return;
+        }
+        let indices: Vec<(TermId, Vec<i64>)> = self
+            .ite
+            .table_index_keys
+            .iter()
+            .map(|(&k, v)| (k, v.clone()))
+            .collect();
+        let mut atoms: Vec<nixie_sat::Var> = Vec::new();
+        for (index, keys) in indices {
+            for k in keys {
+                let k_term = manager.mk_int(k);
+                let guard = manager.mk_eq(index, k_term);
+                if let Some(&v) = self.atoms.term_to_var.get(&guard) {
+                    atoms.push(v);
+                    self.sat.set_preferred_phase(v, true);
+                }
+            }
+        }
+        if !atoms.is_empty() {
+            self.sat.bump_decision_hint(&atoms);
+        }
+    }
+
     /// Assert a named term (for unsat core tracking)
     ///
     /// Invalidates the last verdict for the same reason as [`Solver::assert`].

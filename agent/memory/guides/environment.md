@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-167 variables, 175 read sites, 7 knob tables, 43 tracing targets.
+169 variables, 177 read sites, 7 knob tables, 43 tracing targets.
 
 ## The three lists
 
@@ -207,9 +207,11 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_SWEEP_EFFORT` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.kitten_sweep_effort` (u64, default `400`) |
 | `NIXIE_SWEEP_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.kitten_sweep_null` (bool, default `false`) |
 | `NIXIE_SWEEP_RAND` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.kitten_sweep_rand` (bool, default `false`) |
+| `NIXIE_TABLE_GUARD_HINT` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.table_guard_hint` (bool, default `false`) |
 | `NIXIE_THEORY_CONFLICT_DUMP` | diagnostic | `nixie-solver/src/diagnostics.rs` `SolverDiagnostics.theory_conflict_dump_limit` (Option<u32>, default `None`) |
 | `NIXIE_TIERED` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.tiered` (bool, default `false`) |
 | `NIXIE_TIERED_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.tiered_null` (bool, default `false`) |
+| `NIXIE_TRACE_DECISIONS_FULL` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.trace_decisions_full` (bool, default `false`) |
 | `NIXIE_VIVIFY_OTF` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.vivify_otf_disabled` (bool, default `false`) |
 | `NIXIE_VMTF_SCAN` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.vmtf_scan` (bool, default `false`) |
 | `NIXIE_WALK_STRIP_FIXED` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.walk_strip_fixed` (bool, default `false`) |

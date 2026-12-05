@@ -48,6 +48,15 @@ knob_table! {
         /// before the search sees it): on; `NIXIE_ASSERT_FOLD=0` is the
         /// kill-switch.
         pub assert_fold: bool = "NIXIE_ASSERT_FOLD", true, knobs::on_unless_zero;
+        /// Decision hint for equality-`ite` lookup tables: bump every table
+        /// index's guards `(= index k)` and prefer them true, so the search
+        /// selects each table's row before it decides comparisons between
+        /// table results (`NIXIE_TABLE_GUARD_HINT=1`; issue #139).
+        pub table_guard_hint: bool = "NIXIE_TABLE_GUARD_HINT", false, knobs::on_if_nonzero;
+        /// The decision legend prints each variable's term after its kind
+        /// (`NIXIE_TRACE_DECISIONS_FULL=1`, with `nixie_sat::decide` tracing),
+        /// for attributing a search's decisions to the input's own atoms.
+        pub trace_decisions_full: bool = "NIXIE_TRACE_DECISIONS_FULL", false, knobs::on_if_nonzero;
         /// The embedded core's BVE and ELS over the frozen set: on since
         /// the freeze-set study; `NIXIE_FREEZE_COLLAPSE=0` disables.
         pub freeze_collapse: bool = "NIXIE_FREEZE_COLLAPSE", true, knobs::on_unless_zero;

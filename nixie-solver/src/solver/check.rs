@@ -979,12 +979,21 @@ impl Solver {
         if !tracing::enabled!(target: "nixie_sat::decide", tracing::Level::DEBUG) {
             return;
         }
+        // `NIXIE_TRACE_DECISIONS_FULL=1`: the printed term after its kind,
+        // for attributing a search's decisions to the input's own atoms.
+        let full = self.config.knobs.trace_decisions_full;
+        let printer = full.then(|| nixie_core::smtlib::Printer::new(manager));
         for (var_idx, &term) in self.atoms.var_to_term.iter().enumerate() {
             let tag = manager
                 .get(term)
                 .map(|t| Self::term_kind_tag(&t.kind))
                 .unwrap_or("none");
-            tracing::debug!(target: "nixie_sat::decide", "nixie-varlegend\t{var_idx}\t{tag}");
+            if let Some(printer) = &printer {
+                let text = printer.print_term(term);
+                tracing::debug!(target: "nixie_sat::decide", "nixie-varlegend\t{var_idx}\t{tag}\t{text}");
+            } else {
+                tracing::debug!(target: "nixie_sat::decide", "nixie-varlegend\t{var_idx}\t{tag}");
+            }
         }
     }
 
@@ -1624,6 +1633,11 @@ impl Solver {
             > 0;
         if goal_has_eqs {
             self.bump_finite_domain_enumerations(manager);
+        }
+        // The lookup tables' row guards, hinted before the comparisons
+        // between table results (issue #139).
+        if goal_has_eqs {
+            self.bump_table_index_guards(manager);
         }
 
         // Ensure arith trichotomy for ALL numeric equalities/disequalities,
