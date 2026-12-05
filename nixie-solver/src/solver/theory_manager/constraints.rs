@@ -864,7 +864,13 @@ impl TheoryManager<'_> {
         // loop re-checks whenever a re-homing moved something, so a model is
         // never accepted while it hides a re-homed constraint.
         for _round in 0..4 {
-            match self.theories.arith().check() {
+            let outcome = self.theories.arith().check();
+            // The LIA combination pass's work (issue #140), read after the
+            // check that may have run it.
+            let (pairs, refutations) = self.theories.arith_ref().combination_stats();
+            self.accounting.statistics.lia_combination_pairs = pairs;
+            self.accounting.statistics.lia_combination_refutations = refutations;
+            match outcome {
                 Ok(result) => {
                     match result {
                         nixie_theories::TheoryCheckResult::Sat => {

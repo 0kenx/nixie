@@ -256,6 +256,8 @@ mod solver_final_regression;
 mod state_hygiene_audit;
 #[path = "tight_equalities.rs"]
 mod tight_equalities;
+#[path = "tight_rhombus.rs"]
+mod tight_rhombus;
 #[path = "trans_delta_icp.rs"]
 mod trans_delta_icp;
 #[path = "uflia_quantified_sat.rs"]

@@ -754,6 +754,17 @@ impl ArithSolver {
                 self.snapshot_lia_model(&int_vars);
                 return Ok(TheoryResult::Sat);
             }
+            // The tight rhombus (issue #140): two boxed rows, nearly
+            // parallel, resting at their bounds, with no integer point
+            // though every LP vertex is feasible – refuted by their
+            // shortest integer combination, before the cuts and the search
+            // that cannot see it.  Once per call: the rows do not change
+            // within the cut rounds.
+            if round == 0
+                && let Some(terms) = self.two_row_combination_conflict()
+            {
+                return Ok(TheoryResult::Unsat(terms));
+            }
             // Derive cuts from fractional integer basic rows.
             let mut candidates: Vec<VarId> = self
                 .simplex

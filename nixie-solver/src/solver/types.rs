@@ -771,6 +771,10 @@ pub struct Statistics {
     pub tight_explanation_atoms: u64,
     /// Entailed-equality simplex probes (`entailed_equal_reason`).
     pub equal_probes: u64,
+    /// Pairs of boxed rows the LIA combination pass reduced (issue #140),
+    /// and the refutations it returned.
+    pub lia_combination_pairs: u64,
+    pub lia_combination_refutations: u64,
 }
 
 impl Statistics {

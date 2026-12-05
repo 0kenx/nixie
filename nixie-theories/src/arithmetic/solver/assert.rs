@@ -594,16 +594,46 @@ impl ArithSolver {
         // logic never fired it: DL atoms are 2-term).
         let mut n_nonzero = 0usize;
         let mut first: Option<(VarId, Rational64)> = None;
+        let mut second: Option<(VarId, Rational64)> = None;
         for (term, coef) in lhs {
             let var = self.intern(*term);
             if !coef.is_zero() {
                 n_nonzero += 1;
                 if first.is_none() {
                     first = Some((var, *coef));
+                } else if second.is_none() {
+                    second = Some((var, *coef));
                 }
             }
         }
         let single = if n_nonzero == 1 { first } else { None };
+        // A non-strict bound over exactly two integer variables is a row
+        // the two-row combination pass pairs (issue #140); journal it with
+        // the scope.  Strict bounds of integral rows were tightened above;
+        // a rational one, or a coefficient beyond the pass's arithmetic,
+        // is simply not journaled.
+        if !bound.strict()
+            && let (Some((x, cx)), Some((y, cy))) = (first, second)
+            && n_nonzero == 2
+            && *cx.denom() == 1
+            && *cy.denom() == 1
+            && *rhs.denom() == 1
+            && cx.numer().abs() <= (1 << 56)
+            && cy.numer().abs() <= (1 << 56)
+            && rhs.numer().abs() <= (1 << 56)
+            && self.int_vars.contains(&x)
+            && self.int_vars.contains(&y)
+        {
+            self.two_term_bounds.push(TwoTermBound {
+                x,
+                cx: *cx.numer(),
+                y,
+                cy: *cy.numer(),
+                rhs: *rhs.numer(),
+                upper: matches!(bound, Ineq::Le),
+                reason,
+            });
+        }
 
         let reason_id = self.add_reason(reason);
         // One shared, interned row per linear form; the assertion itself is

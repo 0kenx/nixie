@@ -219,6 +219,13 @@ pub struct ArithSolver {
     /// Undo trail for `prop_lower`/`prop_upper`, with a `Scope` marker pushed
     /// at every `push()` and replayed at every `pop()`.
     prop_undo: Vec<PropBoundUndo>,
+    /// The non-strict assertions over two integer variables asserted at the
+    /// live scopes, for the two-row combination pass (`combination.rs`).
+    two_term_bounds: Vec<TwoTermBound>,
+    /// The combination pass's work since `reset`: pairs of boxed rows the
+    /// near-parallel gate let through, and the refutations it returned.
+    combination_pairs: u64,
+    combination_refutations: u64,
     /// Variables known to take integer values in every model: the Int-sorted
     /// terms (all interned terms in LIA mode) plus row slacks whose defining
     /// linear form is integral over integer variables.  Drives Gomory-cut
@@ -409,6 +416,7 @@ struct ContextState {
     num_reasons: usize,
     num_shared_equalities: usize,
     num_int_equalities: usize,
+    num_two_term_bounds: usize,
 }
 
 /// How the tableau treats integrality.  The mirror of Z3's `theory_lra` /
@@ -621,6 +629,9 @@ impl ArithSolver {
             prop_ver: Vec::new(),
             prop_upper: Vec::new(),
             prop_undo: Vec::new(),
+            two_term_bounds: Vec::new(),
+            combination_pairs: 0,
+            combination_refutations: 0,
             int_vars: FxHashSet::default(),
             int_terms: FxHashSet::default(),
             bnb_used_reasons: FxHashSet::default(),
@@ -998,6 +1009,7 @@ impl Theory for ArithSolver {
             num_reasons: self.reasons.len(),
             num_shared_equalities: self.shared_equalities.len(),
             num_int_equalities: self.int_equalities.len(),
+            num_two_term_bounds: self.two_term_bounds.len(),
         });
         self.simplex.push();
         // Propagation-bound scope marker: `pop` replays `prop_undo` back to
@@ -1022,6 +1034,7 @@ impl Theory for ArithSolver {
                 self.int_eq_verdict_cache = None;
             }
             self.int_equalities.truncate(state.num_int_equalities);
+            self.two_term_bounds.truncate(state.num_two_term_bounds);
             // The LIA branch-and-bound model is a snapshot of the *last* check's
             // integral assignment, keyed by VarId. Because VarIds are recycled
             // across this pop, a leftover entry could be misread by `value()`
@@ -1053,6 +1066,8 @@ impl Theory for ArithSolver {
     }
 
     fn reset(&mut self) {
+        self.combination_pairs = 0;
+        self.combination_refutations = 0;
         self.simplex.reset();
         self.term_to_var.clear();
         self.atom_rows.clear();
@@ -1072,6 +1087,7 @@ impl Theory for ArithSolver {
         self.var_to_term.clear();
         self.reason_counter = 0;
         self.reasons.clear();
+        self.two_term_bounds.clear();
         self.context_stack.clear();
         self.shared_equalities.clear();
         self.lia_model.clear();
@@ -1166,7 +1182,10 @@ impl ArithSolver {}
 // The implementation's halves, split out so this file holds the struct, its
 // configuration and construction, and the `Theory` impls (issue #64).
 mod assert;
+mod combination;
 mod diag;
+
+use combination::TwoTermBound;
 mod intern;
 mod lia;
 mod propagate;
