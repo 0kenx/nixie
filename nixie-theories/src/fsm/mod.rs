@@ -685,9 +685,19 @@ impl FsmModel {
             // Independent re-derivation of the expected edge set: matching
             // labeled transitions advance a layer, epsilon stays, identical
             // `(u, v, atom)` duplicates collapse, constant guards resolve
-            // to the asserted-true variable / no edge.
+            // to the asserted-true variable / no edge.  The word's positions
+            // are bucketed by symbol first and the original transitions are
+            // walked in declaration order – one visit per (transition,
+            // position of its symbol) rather than a label test per
+            // (position, transition), and a different walk from the
+            // producer's, which buckets the transitions by label; the
+            // comparison below is order-independent.
             let mut expected: Vec<(u32, u32, TermId)> = Vec::new();
             let mut seen: FxHashSet<(u32, u32, TermId)> = FxHashSet::default();
+            let mut positions_by_symbol: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
+            for (p, &symbol) in word.iter().enumerate() {
+                positions_by_symbol.entry(symbol).or_default().push(p);
+            }
             let mut push =
                 |from: u32, to: u32, t: &TransitionSpec, out: &mut Vec<(u32, u32, TermId)>| {
                     let atom = match t.constant {
@@ -708,9 +718,11 @@ impl FsmModel {
                     }
                 }
             }
-            for (p, &symbol) in word.iter().enumerate() {
-                for t in &spec.transitions {
-                    if t.label == Label::Symbol(symbol) {
+            for t in &spec.transitions {
+                if let Label::Symbol(symbol) = t.label
+                    && let Some(positions) = positions_by_symbol.get(&symbol)
+                {
+                    for &p in positions {
                         push(v(t.from, p), v(t.to, p + 1), t, &mut expected);
                     }
                 }
@@ -860,11 +872,24 @@ fn build_product(
             }
         }
         if outcome.is_ok() {
+            // The transitions by label, in declaration order, so each
+            // position visits the transitions carrying its symbol and no
+            // other: one label test per transition in all, where the
+            // former scan tested every transition at every position
+            // (16 781 312 tests for 2 048 product edges on a word of 2 048
+            // symbols over 2 048 transitions).  The edge sequence is the
+            // declaration order within each position, as before.
+            let mut by_symbol: FxHashMap<u32, Vec<&TransitionSpec>> = FxHashMap::default();
+            for t in &spec.transitions {
+                if let Label::Symbol(symbol) = t.label {
+                    by_symbol.entry(symbol).or_default().push(t);
+                }
+            }
             'words: for (p, &symbol) in word.iter().enumerate() {
-                for t in &spec.transitions {
-                    if t.label != Label::Symbol(symbol) {
-                        continue;
-                    }
+                let Some(transitions) = by_symbol.get(&symbol) else {
+                    continue;
+                };
+                for t in transitions {
                     outcome = add(v(t.from, p), v(t.to, p + 1), t, graph, tm);
                     if outcome.is_err() {
                         break 'words;

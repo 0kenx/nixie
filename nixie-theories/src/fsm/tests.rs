@@ -751,3 +751,131 @@ fn epsilon_only_alphabet() {
             .is_err()
     );
 }
+
+// ========  ========
+// The product's edges come from the transitions bucketed by label, and the
+// independent re-derivation from the word's positions bucketed by symbol:
+// no label test per (position, transition) on either side.
+// ========  ========
+
+/// The producer's edge order is the declaration order within each position,
+/// exactly the sequence the former per-position scan of every transition
+/// laid down – epsilon edges first (every layer, declaration order), then
+/// per position the transitions carrying the position's symbol in
+/// declaration order, constant-`false` guards dead, constant-`true`
+/// guards on the shared true variable, duplicates collapsed.  The
+/// independent re-derivation, walking the transitions against bucketed
+/// positions, must agree (order-independent) on every edge.
+#[test]
+fn product_edges_keep_the_declaration_order_within_each_position() {
+    let mut tm = TermManager::new();
+    let mut model = FsmModel::new(&tm);
+    let a = model.new_automaton(3, 3).unwrap();
+    model.set_initial(a, 0).unwrap();
+    model.add_accepting(a, 2).unwrap();
+    let g = |tm: &mut TermManager, k: usize| tm.mk_var(&format!("g{k}"), tm.sorts.bool_sort);
+    // Declaration order, with labels interleaved so bucketing must keep it.
+    let transitions: Vec<(usize, usize, Label, TermId)> = vec![
+        (0, 1, Label::Symbol(1), g(&mut tm, 0)),
+        (0, 0, Label::Epsilon, g(&mut tm, 1)),
+        (0, 2, Label::Symbol(0), g(&mut tm, 2)),
+        (1, 2, Label::Symbol(0), tm.mk_false()),
+        (0, 1, Label::Symbol(1), g(&mut tm, 0)), // a duplicate, collapsed
+        (1, 1, Label::Symbol(2), tm.mk_true()),
+        (2, 2, Label::Symbol(1), g(&mut tm, 3)),
+        (0, 1, Label::Symbol(2), tm.mk_true()), // same atom as above, distinct edge
+    ];
+    for &(from, to, label, guard) in &transitions {
+        model
+            .add_transition(a, from, to, label, guard, &mut tm)
+            .unwrap();
+    }
+    let word = vec![1, 0, 1, 2, 0];
+    model.accepts(a, &word, &mut tm).unwrap();
+    let true_var = model
+        .registration()
+        .true_var
+        .expect("a constant-true guard minted it");
+    let states = 3u32;
+    let v = |q: usize, p: usize| (q as u32) + (p as u32) * states;
+    // The reference: the former scans, in the former order.
+    let mut expected: Vec<(u32, u32, TermId)> = Vec::new();
+    let mut seen: FxHashSet<(u32, u32, TermId)> = FxHashSet::default();
+    let mut push = |from: u32, to: u32, atom: TermId, out: &mut Vec<(u32, u32, TermId)>| {
+        if seen.insert((from, to, atom)) {
+            out.push((from, to, atom));
+        }
+    };
+    let atom_of = |guard: TermId| match guard == tm.mk_false() {
+        true => None,
+        false => Some(if guard == tm.mk_true() {
+            true_var
+        } else {
+            guard
+        }),
+    };
+    for p in 0..=word.len() {
+        for &(from, to, label, guard) in &transitions {
+            if label == Label::Epsilon
+                && let Some(atom) = atom_of(guard)
+            {
+                push(v(from, p), v(to, p), atom, &mut expected);
+            }
+        }
+    }
+    for (p, &symbol) in word.iter().enumerate() {
+        for &(from, to, label, guard) in &transitions {
+            if label == Label::Symbol(symbol)
+                && let Some(atom) = atom_of(guard)
+            {
+                push(v(from, p), v(to, p + 1), atom, &mut expected);
+            }
+        }
+    }
+    let statements = model
+        .graph_statements(&mut tm)
+        .expect("the re-derivation agrees");
+    assert_eq!(statements.len(), 1);
+    let actual: Vec<(u32, u32, TermId)> = statements[0]
+        .edges()
+        .iter()
+        .map(|&(a, b, g, _)| (a, b, g))
+        .collect();
+    assert_eq!(
+        actual, expected,
+        "edges in the producer's order, as the scan laid them"
+    );
+}
+
+/// The issue's shape at scale: two states, one transition per alphabet
+/// symbol, a word of `L` copies of one symbol over `T` declared
+/// transitions – one product edge per position, validated by the
+/// re-derivation, which no longer tests `T` labels at each of `L`
+/// positions (16 781 312 tests for 2 048 edges at `L = T = 2 048`).
+#[test]
+fn a_word_over_many_transitions_costs_no_label_test_per_pair() {
+    for (t, l) in [(64usize, 64), (2_048, 2_048), (2_048, 1)] {
+        let mut tm = TermManager::new();
+        let mut model = FsmModel::new(&tm);
+        let a = model.new_automaton(2, t).unwrap();
+        model.set_initial(a, 0).unwrap();
+        model.add_accepting(a, 1).unwrap();
+        let guard = tm.mk_var("g", tm.sorts.bool_sort);
+        for symbol in 0..t {
+            model
+                .add_transition(a, 0, 1, Label::Symbol(symbol as u32), guard, &mut tm)
+                .unwrap();
+        }
+        let word = vec![0u32; l];
+        model.accepts(a, &word, &mut tm).unwrap();
+        let statements = model
+            .graph_statements(&mut tm)
+            .expect("the re-derivation agrees");
+        assert_eq!(statements.len(), 1);
+        assert_eq!(
+            statements[0].edges().len(),
+            l,
+            "one edge per position at L = {l}, T = {t}"
+        );
+    }
+}
