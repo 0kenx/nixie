@@ -254,6 +254,15 @@ needs `Vec` from the crate prelude under `no_std` only:
 `#[cfg(not(feature = "std"))] use crate::prelude::Vec;` – `just verify`'s
 `no_std` check fails without it and `-D warnings` fails with it under `std`.
 
+## The CLI `Args`, measured for the next session (#134)
+
+92 fields, ~240 `args.` sites (`main.rs` 142, `processor.rs` 58, `format.rs`
+17, `tptp.rs` 11). The groups are the option-name prefixes (output, solve,
+server, portfolio, proof, checkpoint, cubes, reports); `#[command(flatten)]`
+keeps every option's name and regroups `--help`, which no test snapshots.
+It was #125's most-touched file in the week to Dec 5; take it when that
+session is quiet, fetch before and after.
+
 ## Cutting a field that carries a `#[cfg]` (#128)
 
 `TheoryManager.deadline` had `#[cfg(feature = "std")]` between its doc and
