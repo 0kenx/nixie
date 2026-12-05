@@ -503,3 +503,156 @@ fn action_leaves_tell_the_staying_step_from_the_moving_one() {
         "two rows × 2 next values × (operand and root)"
     );
 }
+
+/// A machine whose initial state enables a strongly fair step that no
+/// cycle ever takes: the state is on the prefix only, so the cycle need not
+/// avoid it – the prefix may pass through a state the pruning removes from
+/// the candidates.  The two-cycle {1, 2} is weakly fair on both its steps;
+/// the stuttering loops are unfair under it or under the strong instance.
+const PREFIX_ENABLE: &str = r"
+----- MODULE PrefixEnable ----
+VARIABLE x
+Init == x = 0
+Once == x = 0 /\ x' = 1
+Go == x = 1 /\ x' = 2
+Back == x = 2 /\ x' = 1
+Next == Once \/ Go \/ Back
+Spec == Init /\ [][Next]_x /\ SF_x(Once) /\ WF_x(Go) /\ WF_x(Back)
+ReachesTwo == []<>(x = 2)
+StuckAtZero == [](x = 0)
+====";
+/// A fair subcycle inside an unfair maximal component: `Leave` is strongly
+/// fair and enabled at 2, and its step leaves for 3, from which there is no
+/// way back – so every cycle through 2 is unfair, the component {0, 1, 2}
+/// has no fair cycle, and {0, 1} is the fair one.  The stuttering loop at
+/// 3, where nothing is enabled, is the other fair cycle; the stuttering
+/// loops at 0, 1 and 2 are unfair under the weak instances.
+const SUBCYCLE: &str = r"
+----- MODULE Subcycle ----
+VARIABLE x
+Init == x = 0
+Go == x = 0 /\ x' = 1
+Back == x = 1 /\ x' = 0
+Up == x = 1 /\ x' = 2
+Down == x = 2 /\ x' = 1
+Leave == x = 2 /\ x' = 3
+Next == Go \/ Back \/ Up \/ Down \/ Leave
+Spec == Init /\ [][Next]_x /\ SF_x(Leave) /\ WF_x(Go) /\ WF_x(Back) /\ WF_x(Up) /\ WF_x(Down)
+Zero == []<>(x = 0)
+Home == []<>(x = 0 \/ x = 3)
+====";
+
+/// Prove `prop` of `src` with the strong-fairness cross-check on: the
+/// restriction search runs beside the pruned one, and a disagreement is
+/// `Unknown` by name.
+fn prove_cross_checked(src: &str, cfg: &str, prop: &str) -> (Outcome, Bmc) {
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("has a root module");
+    let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
+    let BehaviorSpec::Temporal(name) = &config.behavior else {
+        panic!("the configuration names a SPECIFICATION");
+    };
+    let form =
+        nixie_tla_syntax::safety_form(&spec, module, &nixie_tla_syntax::check_spec(&spec), name)
+            .expect("decomposes");
+    let roles = SpecRoles {
+        init: form.init.clone(),
+        next: form.next.clone(),
+        inv: std::slice::from_ref(&prop),
+        constraints: &[],
+        subscript: form
+            .subscript
+            .map(|expr| nixie_tla_syntax::RoleSource::Expr {
+                expr,
+                home: form.home(),
+            }),
+    };
+    let mut tm = TermManager::new();
+    let mut bmc = Bmc::prepare_temporal_spec(
+        &spec,
+        module,
+        roles,
+        prop,
+        &form.fairness,
+        &config,
+        Stuttering::Allowed,
+        &mut tm,
+    )
+    .expect("prepares");
+    bmc.set_check_deadlocks(false);
+    bmc.set_fair_cross_check(true);
+    let outcome = bmc.prove(10_000, &mut tm).expect("proves");
+    (outcome, bmc)
+}
+
+/// The pruning (issue #112) decides which temporal assignments the
+/// restriction search still enumerates; these are its shapes, each with
+/// the restriction search run beside it.
+#[test]
+fn the_pruned_search_agrees_with_the_restriction_search_on_its_shapes() {
+    // The enabling state is on the prefix only: the cycle {1, 2} is fair.
+    let (found, bmc) = prove_cross_checked(PREFIX_ENABLE, "SPECIFICATION Spec\n", "ReachesTwo");
+    assert_eq!(found, Outcome::Proved { states: 3 }, "{found:?}");
+    let s = bmc.search_stats().expect("searched");
+    assert!(
+        s.vertices_removed >= 1,
+        "state 0 left the candidates: {s:?}"
+    );
+    assert!(s.masks_skipped > 0, "{s:?}");
+    // ... and the prefix may pass through it: the lasso for `[](x = 0)`
+    // starts at 0, leaves by the strongly fair step and cycles over
+    // {1, 2} – the shortest fair cycle, since the one at 1 alone is unfair.
+    let (found, bmc) = prove_cross_checked(PREFIX_ENABLE, "SPECIFICATION Spec\n", "StuckAtZero");
+    assert_eq!(found, Outcome::Violation { step: 4 }, "{found:?}");
+    assert!(bmc.counterexample().is_some());
+    // Both fair cycles, {0, 1} and the loop at 3, satisfy `Home`.
+    let (found, bmc) = prove_cross_checked(SUBCYCLE, "SPECIFICATION Spec\n", "Home");
+    assert_eq!(found, Outcome::Proved { states: 4 }, "{found:?}");
+    let removed = bmc.search_stats().map(|s| s.vertices_removed);
+    assert!(
+        removed.is_some_and(|r| r >= 2),
+        "2 leaves the candidates: {removed:?}"
+    );
+    // `Zero` holds of {0, 1} but not of the loop at 3, which the prefix
+    // reaches through 2: the counterexample, found past the pruned state.
+    let (found, bmc) = prove_cross_checked(SUBCYCLE, "SPECIFICATION Spec\n", "Zero");
+    assert_eq!(found, Outcome::Violation { step: 3 }, "{found:?}");
+    assert!(bmc.counterexample().is_some());
+}
+
+/// Seventeen strong-fairness instances: more than the restriction search
+/// enumerates, which declined by name; the pruning alone answers – a proof
+/// on the ring, where every step is witnessed on the only fair cycle, and a
+/// counterexample off it.
+#[test]
+fn seventeen_strong_instances_are_decided_by_the_pruning_alone() {
+    let mut src = String::from("----- MODULE Ring18 ----\nVARIABLE x\nInit == x = 0\n");
+    let mut steps = Vec::new();
+    let mut fairness = Vec::new();
+    for i in 0..18 {
+        src.push_str(&format!("S{i} == x = {i} /\\ x' = {}\n", (i + 1) % 18));
+        steps.push(format!("S{i}"));
+        fairness.push(if i < 17 {
+            format!("SF_x(S{i})")
+        } else {
+            format!("WF_x(S{i})")
+        });
+    }
+    src.push_str(&format!("Next == {}\n", steps.join(" \\/ ")));
+    src.push_str(&format!(
+        "Spec == Init /\\ [][Next]_x /\\ {}\n",
+        fairness.join(" /\\ ")
+    ));
+    src.push_str("Ring == []<>(x = 0)\nElsewhere == []<>(x = 18)\n====\n");
+    let (found, bmc) = prove_cross_checked(&src, "SPECIFICATION Spec\n", "Ring");
+    assert_eq!(found, Outcome::Proved { states: 18 }, "{found:?}");
+    assert_eq!(
+        bmc.search_stats().map(|s| s.masks_tried),
+        Some(0),
+        "no restriction enumerated"
+    );
+    let (found, bmc) = prove_cross_checked(&src, "SPECIFICATION Spec\n", "Elsewhere");
+    assert_eq!(found, Outcome::Violation { step: 35 }, "{found:?}");
+    assert!(bmc.counterexample().is_some());
+}

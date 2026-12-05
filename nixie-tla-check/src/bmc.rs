@@ -418,6 +418,11 @@ pub struct Bmc {
     deadlock_step: Option<u32>,
     /// What the last unbounded proof's product build did (issue #119).
     product_stats: Option<ProductStats>,
+    /// What its lasso search did (issue #112).
+    search_stats: Option<SearchStats>,
+    /// Whether the proof also runs the restriction search the pruning
+    /// replaces and compares the lassos (`set_fair_cross_check`).
+    fair_cross_check: bool,
     /// The names of the **action** invariants – formulas constraining a step
     /// pair `(s_j, s_{j+1})`, checked over pairs rather than single states.
     action_invariant_names: Vec<String>,
@@ -1691,6 +1696,8 @@ impl Bmc {
             check_deadlocks: true,
             deadlock_step: None,
             product_stats: None,
+            search_stats: None,
+            fair_cross_check: false,
             action_invariant_names,
             blocked: Vec::new(),
             violated_invariants: Vec::new(),
@@ -3138,6 +3145,23 @@ impl Bmc {
             || name.starts_with(crate::fairness::AUX_PREFIX)
     }
 
+    /// Run the strong-fairness cross-check on every later proof (issue
+    /// #112): the restriction search over every temporal assignment, as
+    /// before the pruning, and its lasso compared with the one found – a
+    /// disagreement is `Unknown` by name.  For harnesses; a proof never
+    /// rests on it, and the sixteen-instance bound applies to it alone.
+    pub fn set_fair_cross_check(&mut self, on: bool) {
+        self.fair_cross_check = on;
+    }
+
+    /// What the last unbounded proof's lasso search did: its component
+    /// computations, the states the pruning removed, the restrictions
+    /// examined and those it skipped; `None` before a proof ran.
+    #[must_use]
+    pub fn search_stats(&self) -> Option<SearchStats> {
+        self.search_stats
+    }
+
     /// What the last unbounded proof's product build did: its edges, rows
     /// and distinct rows, the leaf evaluations and the tree walks; `None`
     /// before a proof ran.
@@ -3789,7 +3813,7 @@ fn disjuncts_of(next: &KeraRef) -> Vec<KeraRef> {
 
 mod progress;
 mod prove;
-pub use prove::ProductStats;
+pub use prove::{ProductStats, SearchStats};
 
 #[cfg(test)]
 mod paranoid_tests;

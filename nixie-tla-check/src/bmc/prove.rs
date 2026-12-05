@@ -369,14 +369,20 @@ impl Bmc {
         let (facts, constant_values) = (first, constant_values);
 
         // ======== the search ========
-        let Some(walk) = search(
+        let mut search_stats = None;
+        let walked = search(
             &graph,
             &facts,
             &lasso.prop,
             &constant_values,
             &mut self.product_stats,
-        )?
-        else {
+            &mut search_stats,
+        )?;
+        self.search_stats = search_stats;
+        if self.fair_cross_check {
+            Self::cross_check(&graph, &facts, &lasso.prop, &constant_values, &walked)?;
+        }
+        let Some(walk) = walked else {
             return Ok(Outcome::Proved {
                 states: graph.states.len(),
             });
@@ -1476,13 +1482,184 @@ enum Visit {
     Edge(usize),
 }
 
+/// What the lasso search did, for the measurement behind issue #112 (the
+/// strong-fairness restrictions it did not have to enumerate); read back
+/// from the prover as [`super::Bmc::search_stats`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchStats {
+    /// Strongly-connected-component computations.
+    pub scc_runs: u64,
+    /// States the pruning removed from candidate components.
+    pub vertices_removed: u64,
+    /// Restrictions (temporal assignment × fairness mask) the restriction
+    /// search examined.
+    pub masks_tried: u64,
+    /// Restrictions it would have examined without the pruning's verdict.
+    pub masks_skipped: u64,
+}
+
+/// The component's edges, valid at `bits`, both ends inside.
+fn inside_edges(graph: &Graph, prod: &Product, comp: &[usize], bits: u32) -> Vec<usize> {
+    let n = graph.states.len();
+    let mut in_comp = vec![false; n];
+    for &s in comp {
+        in_comp[s] = true;
+    }
+    comp.iter()
+        .flat_map(|&s| graph.out[s].iter().copied())
+        .filter(|&e| {
+            let (_, t) = graph.edges[e];
+            in_comp[t] && prod.fwd[e][bits as usize].prev == bits
+        })
+        .collect()
+}
+
+/// The components that could carry a strong-fair cycle at `bits` (issue
+/// #112): from every maximal component, a strong-fairness instance assumed
+/// in it that has no taken edge inside it must never be enabled on the
+/// cycle, so its enabling states go; what remains is split into components
+/// again, and so on until every instance left has a taken edge inside or
+/// no enabling state there.  A component of the fixpoint has a fair closed
+/// walk through every witness – strong connectivity gives the paths – and
+/// a cycle exists in some restriction iff one survives here.
+fn fair_components(
+    graph: &Graph,
+    prod: &Product,
+    facts: &[Facts],
+    strong: &[usize],
+    bits: u32,
+    stats: &mut SearchStats,
+) -> Vec<Vec<usize>> {
+    let n = graph.states.len();
+    stats.scc_runs += 1;
+    let mut work: Vec<Vec<usize>> = components(graph, prod, &vec![true; n], bits);
+    let mut out = Vec::new();
+    while let Some(comp) = work.pop() {
+        let inside = inside_edges(graph, prod, &comp, bits);
+        if inside.is_empty() {
+            continue;
+        }
+        // The instances assumed anywhere in the component: the guards are
+        // constant-level in a legal specification (a fairness quantifier's
+        // domain is), so one state decides whether the instance is assumed.
+        let mut remove = vec![false; n];
+        for &i in strong {
+            let f = &facts[i];
+            if comp.iter().any(|&s| f.assumed[s]) && !inside.iter().any(|&e| f.taken[e]) {
+                for &s in &comp {
+                    if f.assumed[s] && f.enabled[s] {
+                        remove[s] = true;
+                    }
+                }
+            }
+        }
+        let removed = comp.iter().filter(|&&s| remove[s]).count();
+        stats.vertices_removed += removed as u64;
+        if removed == 0 {
+            out.push(comp);
+            continue;
+        }
+        let allowed: Vec<bool> = (0..n).map(|s| comp.contains(&s) && !remove[s]).collect();
+        stats.scc_runs += 1;
+        work.extend(components(graph, prod, &allowed, bits));
+    }
+    out
+}
+
+/// The entry the cycle starts at: the component's state reachable from a
+/// violating initial position at `bits`, with the shortest prefix; `None`
+/// when none is.
+fn entry(
+    comp: &[usize],
+    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+    prefix_len: &dyn Fn((usize, u32)) -> usize,
+    bits: u32,
+) -> Option<usize> {
+    comp.iter()
+        .copied()
+        .filter(|&s| reach.contains_key(&(s, bits)))
+        .min_by_key(|&s| (prefix_len((s, bits)), s))
+}
+
+/// The canonical fixpoint's visit obligations under a guess: a `[]`
+/// guessed false has its operand false somewhere on the cycle, a `<>`
+/// guessed true has it true somewhere – their witness edges in `inside`,
+/// or `false` when the component has none.
+fn obligations_met(
+    tp: &Temporals,
+    prod: &Product,
+    inside: &[usize],
+    bits: u32,
+    need: &mut Vec<Visit>,
+) -> bool {
+    let mut ok = true;
+    for id in 0..tp.at.len() {
+        let guessed = (bits >> id) & 1 == 1;
+        let wanted = match (tp.is_eventually(id), guessed) {
+            (false, false) => false,
+            (true, true) => true,
+            _ => continue,
+        };
+        match inside
+            .iter()
+            .copied()
+            .find(|e| ((prod.fwd[*e][bits as usize].child >> id) & 1 == 1) == wanted)
+        {
+            Some(e) => need.push(Visit::Edge(e)),
+            None => ok = false,
+        }
+    }
+    ok
+}
+
+/// The weak-fairness visits the cycle owes: an instance assumed at `w`
+/// with a taken edge inside is visited there, or else at a state that does
+/// not enable it; neither, and the component carries no fair cycle.  The
+/// guards are constant-level in a legal specification (a fairness
+/// quantifier's domain is), so one state of the cycle decides whether the
+/// instance is assumed.
+fn weak_fairness_met(
+    facts: &[Facts],
+    comp: &[usize],
+    inside: &[usize],
+    w: usize,
+    need: &mut Vec<Visit>,
+) -> bool {
+    for f in facts.iter().filter(|f| f.kind == Kind::Weak) {
+        if !f.assumed[w] {
+            continue;
+        }
+        match inside.iter().copied().find(|&e| f.taken[e]) {
+            Some(e) => need.push(Visit::Edge(e)),
+            None => match comp.iter().copied().find(|&s| !f.enabled[s]) {
+                Some(s) => need.push(Visit::Node(s)),
+                None => return false,
+            },
+        }
+    }
+    true
+}
+
 /// The search proper: some fair lasso violating the property, or `None`.
+///
+/// Two searches over the same product.  A component pruned to strong
+/// fairness (`fair_components`) is a necessary shape for any restriction's
+/// component – a restriction's component survives the pruning, and the
+/// obligations, the weak fairness and reachability only get harder to meet
+/// on a subset – so a temporal assignment with no pruned component meeting
+/// them carries no lasso, and the restriction search skips it; otherwise
+/// the restriction search runs as before and picks the lasso reported –
+/// the shortest, deterministic – so the pruning changes no witness.  Past
+/// sixteen strong instances the restriction search is not run: the pruned
+/// components are the candidates, and the lasso is one fair witness, not
+/// the shortest.
 fn search(
     graph: &Graph,
     facts: &[Facts],
     prop: &Temporal,
     consts: &Constants,
     stats: &mut Option<ProductStats>,
+    search_stats: &mut Option<SearchStats>,
 ) -> Res<Option<Walk>> {
     let tp = Temporals::new(prop)?;
     let prod = product(graph, prop, &tp, consts)?;
@@ -1498,30 +1675,131 @@ fn search(
         .filter(|(_, f)| f.kind == Kind::Strong && f.assumed.iter().any(|&a| a))
         .map(|(i, _)| i)
         .collect();
-    if strong.len() > 16 {
-        return Err(format!(
-            "{} strong-fairness instances; the search enumerates their restrictions",
-            strong.len()
-        )
-        .into());
-    }
-    // Every qualifying component is a violating lasso; the one reported is
-    // the shortest (prefix, then cycle), so the counterexample a reader gets
-    // is the one nearest the initial states. Deterministic throughout.
+    let mut counted = SearchStats::default();
+    let walked = if strong.len() > 16 {
+        pruned_search(graph, facts, &strong, &prod, &tp, &reach, nb, &mut counted)?
+    } else {
+        // The pruning's verdict per assignment, first.
+        let mut viable = vec![false; nb as usize];
+        for bits in 0..nb {
+            viable[bits as usize] =
+                fair_components(graph, &prod, facts, &strong, bits, &mut counted)
+                    .iter()
+                    .any(|comp| {
+                        let inside = inside_edges(graph, &prod, comp, bits);
+                        let Some(w) = entry(comp, &reach, &|_| 0, bits) else {
+                            return false;
+                        };
+                        let mut need = Vec::new();
+                        obligations_met(&tp, &prod, &inside, bits, &mut need)
+                            && weak_fairness_met(facts, comp, &inside, w, &mut need)
+                    });
+        }
+        counted.masks_skipped =
+            (0..nb as usize).filter(|&b| !viable[b]).count() as u64 * (1u64 << strong.len());
+        restriction_search(
+            graph,
+            facts,
+            &strong,
+            &prod,
+            &tp,
+            &reach,
+            nb,
+            n,
+            &viable,
+            &mut counted,
+        )?
+    };
+    *search_stats = Some(counted);
+    Ok(walked)
+}
+
+/// The pruning alone, for a specification with more strong-fairness
+/// instances than the restriction search enumerates: every pruned
+/// component meeting the obligations, its strong instances with a taken
+/// edge inside visited there; the shortest such lasso.
+fn pruned_search(
+    graph: &Graph,
+    facts: &[Facts],
+    strong: &[usize],
+    prod: &Product,
+    tp: &Temporals,
+    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+    nb: u32,
+    stats: &mut SearchStats,
+) -> Res<Option<Walk>> {
     let prefix_len = |key: (usize, u32)| -> usize {
-        let mut n = 0usize;
+        let mut len = 0usize;
         let mut cur = key;
         while let Some(Some(p)) = reach.get(&cur) {
             cur = *p;
-            n += 1;
+            len += 1;
         }
-        n
+        len
     };
     let mut best: Option<(usize, usize, Walk)> = None;
     for bits in 0..nb {
-        // The canonical fixpoint's visit obligations under this guess: a
-        // `[]` guessed false has its operand false somewhere on the cycle,
-        // a `<>` guessed true has it true somewhere.
+        for comp in fair_components(graph, prod, facts, strong, bits, stats) {
+            let inside = inside_edges(graph, prod, &comp, bits);
+            let Some(w) = entry(&comp, reach, &prefix_len, bits) else {
+                continue;
+            };
+            let mut need = Vec::new();
+            if !obligations_met(tp, prod, &inside, bits, &mut need)
+                || !weak_fairness_met(facts, &comp, &inside, w, &mut need)
+            {
+                continue;
+            }
+            for &i in strong {
+                let f = &facts[i];
+                if f.assumed[w] {
+                    if let Some(e) = inside.iter().copied().find(|&e| f.taken[e]) {
+                        need.push(Visit::Edge(e));
+                    }
+                }
+            }
+            let walk = assemble(graph, reach, &inside, w, bits, &need)?;
+            let key = (walk.cycle_at, walk.positions.len() - walk.cycle_at);
+            if best.as_ref().is_none_or(|(p, c, _)| key < (*p, *c)) {
+                best = Some((key.0, key.1, walk));
+            }
+        }
+    }
+    Ok(best.map(|(_, _, walk)| walk))
+}
+
+/// The restriction search: for every temporal assignment that may carry a
+/// lasso (`viable`), every subset of the strong-fairness instances, the
+/// components of the states enabling none of the subset, and the shortest
+/// fair lasso through one that meets every obligation.  Deterministic
+/// throughout: the lasso reported is the one nearest the initial states.
+fn restriction_search(
+    graph: &Graph,
+    facts: &[Facts],
+    strong: &[usize],
+    prod: &Product,
+    tp: &Temporals,
+    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+    nb: u32,
+    n: usize,
+    viable: &[bool],
+    stats: &mut SearchStats,
+) -> Res<Option<Walk>> {
+    let prefix_len = |key: (usize, u32)| -> usize {
+        let mut len = 0usize;
+        let mut cur = key;
+        while let Some(Some(p)) = reach.get(&cur) {
+            cur = *p;
+            len += 1;
+        }
+        len
+    };
+    let mut best: Option<(usize, usize, Walk)> = None;
+    for bits in 0..nb {
+        if !viable[bits as usize] {
+            continue;
+        }
+        // The canonical fixpoint's visit obligations under this guess.
         let obligations: Vec<(usize, bool)> = (0..tp.at.len())
             .filter_map(|id| {
                 let guessed = (bits >> id) & 1 == 1;
@@ -1533,6 +1811,7 @@ fn search(
             })
             .collect();
         for mask in 0..(1usize << strong.len()) {
+            stats.masks_tried += 1;
             let restricted: Vec<usize> = strong
                 .iter()
                 .enumerate()
@@ -1546,32 +1825,17 @@ fn search(
                         .any(|&i| facts[i].assumed[s] && facts[i].enabled[s])
                 })
                 .collect();
-            for comp in components(graph, &prod, &allowed, bits) {
-                let mut in_comp = vec![false; n];
-                for &s in &comp {
-                    in_comp[s] = true;
-                }
+            stats.scc_runs += 1;
+            for comp in components(graph, prod, &allowed, bits) {
                 // The component's edges, valid at `bits`, both ends inside.
-                let inside: Vec<usize> = comp
-                    .iter()
-                    .flat_map(|&s| graph.out[s].iter().copied())
-                    .filter(|&e| {
-                        let (_, t) = graph.edges[e];
-                        in_comp[t] && prod.fwd[e][bits as usize].prev == bits
-                    })
-                    .collect();
+                let inside = inside_edges(graph, prod, &comp, bits);
                 // A single state is a cycle only by a self-loop.
                 if inside.is_empty() {
                     continue;
                 }
                 // Reachable from a violating initial position: the entry
                 // with the shortest prefix.
-                let Some(w) = comp
-                    .iter()
-                    .copied()
-                    .filter(|&s| reach.contains_key(&(s, bits)))
-                    .min_by_key(|&s| (prefix_len((s, bits)), s))
-                else {
+                let Some(w) = entry(&comp, reach, &prefix_len, bits) else {
                     continue;
                 };
                 let mut need: Vec<Visit> = Vec::new();
@@ -1614,7 +1878,7 @@ fn search(
                 if !ok {
                     continue;
                 }
-                let walk = assemble(graph, &reach, &inside, w, bits, &need)?;
+                let walk = assemble(graph, reach, &inside, w, bits, &need)?;
                 let key = (walk.cycle_at, walk.positions.len() - walk.cycle_at);
                 if best.as_ref().is_none_or(|(p, c, _)| key < (*p, *c)) {
                     best = Some((key.0, key.1, walk));
@@ -1623,6 +1887,53 @@ fn search(
         }
     }
     Ok(best.map(|(_, _, walk)| walk))
+}
+
+impl Bmc {
+    /// The cross-check behind issue #112: with the pruning's verdict set
+    /// aside, the restriction search over every assignment, and the lasso
+    /// it reports compared with the one found – `Unknown` names a
+    /// disagreement, so a harness sees it and a proof never rests on it.
+    fn cross_check(
+        graph: &Graph,
+        facts: &[Facts],
+        prop: &Temporal,
+        consts: &Constants,
+        found: &Option<Walk>,
+    ) -> Res<()> {
+        let tp = Temporals::new(prop)?;
+        let prod = product(graph, prop, &tp, consts)?;
+        let reach = reachable(graph, &prod);
+        let nb = 1u32 << prod.m;
+        let n = graph.states.len();
+        let strong: Vec<usize> = facts
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.kind == Kind::Strong && f.assumed.iter().any(|&a| a))
+            .map(|(i, _)| i)
+            .collect();
+        if strong.len() > 16 {
+            return Ok(());
+        }
+        let viable = vec![true; nb as usize];
+        let mut stats = SearchStats::default();
+        let reference = restriction_search(
+            graph, facts, &strong, &prod, &tp, &reach, nb, n, &viable, &mut stats,
+        )?;
+        let same = match (found, &reference) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.positions == b.positions && a.steps == b.steps && a.cycle_at == b.cycle_at
+            }
+            _ => false,
+        };
+        if !same {
+            return Err(Stop::Unknown(
+                "the lasso search disagrees with the restriction search it prunes".to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Put the walk together: the prefix from a violating initial position to

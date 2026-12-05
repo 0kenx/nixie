@@ -229,6 +229,7 @@ fn main() {
         prepared += 1;
         let outcome = bmc.prove(states, &mut tm);
         let stats = bmc.product_stats().unwrap_or_default();
+        let search = bmc.search_stats().unwrap_or_default();
         builds += 1;
         edges += stats.edges;
         rows += stats.rows;
@@ -253,8 +254,9 @@ fn main() {
         };
         if list {
             println!(
-                "{file}\t{line}\tedges={}\tnodes={}\trows={}\tdistinct={}\tleaf_evals={}\twalks={}",
-                stats.edges, stats.nodes, stats.rows, stats.distinct, stats.leaf_evals, stats.walks
+                "{file}\t{line}\tedges={}\tnodes={}\trows={}\tdistinct={}\tleaf_evals={}\twalks={}\tscc={}\tremoved={}\ttried={}\tskipped={}",
+                stats.edges, stats.nodes, stats.rows, stats.distinct, stats.leaf_evals, stats.walks,
+                search.scc_runs, search.vertices_removed, search.masks_tried, search.masks_skipped
             );
         }
     }
