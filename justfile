@@ -308,7 +308,7 @@ config-gate:
 fields-gate:
     #!/usr/bin/env bash
     set -uo pipefail
-    python3 scripts/solver_fields.py --fail-over sat=29,solver=35,theory_manager=52,euf=38,bv=39,simplex=40,nlsat=38 --fail-over-super sat=29,solver=32,theory_manager=1,euf=0,bv=0,simplex=1,nlsat=38
+    python3 scripts/solver_fields.py --fail-over sat=29,solver=35,theory_manager=37,euf=38,bv=39,simplex=40,nlsat=38 --fail-over-super sat=29,solver=32,theory_manager=1,euf=0,bv=0,simplex=1,nlsat=38
 
 # Fields that are written but never read (issue #134): `dead_code` counts
 # `self.queue.clear()` and `self.counter += 1` as uses, so a vestige of a

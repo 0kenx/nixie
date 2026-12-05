@@ -13,9 +13,9 @@ impl TheoryManager<'_> {
         // `assigned_pol_cur` is constant within a manager (this map is never
         // cleared -- `assigned_level` is the liveness authority), so a stamp
         // equal to `cur` simply means "this var was set at some point".
-        let stamp = *self.assigned_pol_gen.get(idx)?;
-        if stamp == self.assigned_pol_cur {
-            Some(self.assigned_pol_val[idx])
+        let stamp = *self.sat.assigned_pol_gen.get(idx)?;
+        if stamp == self.sat.assigned_pol_cur {
+            Some(self.sat.assigned_pol_val[idx])
         } else {
             None
         }
@@ -25,18 +25,18 @@ impl TheoryManager<'_> {
     #[inline]
     pub(crate) fn set_assigned_polarity(&mut self, var: Var, polarity: bool) {
         let idx = var.index();
-        if idx >= self.assigned_pol_gen.len() {
-            self.assigned_pol_gen.resize(idx + 1, 0);
-            self.assigned_pol_val.resize(idx + 1, false);
+        if idx >= self.sat.assigned_pol_gen.len() {
+            self.sat.assigned_pol_gen.resize(idx + 1, 0);
+            self.sat.assigned_pol_val.resize(idx + 1, false);
         }
-        self.assigned_pol_gen[idx] = self.assigned_pol_cur;
-        self.assigned_pol_val[idx] = polarity;
+        self.sat.assigned_pol_gen[idx] = self.sat.assigned_pol_cur;
+        self.sat.assigned_pol_val[idx] = polarity;
     }
 
     /// Index of `var` in `assignment_trail`, or `None` if it is not on it.
     #[inline]
     pub(crate) fn trail_idx_of(&self, var: Var) -> Option<usize> {
-        match self.trail_index.get(var.index()) {
+        match self.sat.trail_index.get(var.index()) {
             Some(&idx) if idx != u32::MAX => Some(idx as usize),
             _ => None,
         }
@@ -46,17 +46,18 @@ impl TheoryManager<'_> {
     #[inline]
     pub(crate) fn trail_idx_set(&mut self, var: Var, idx: usize) {
         let slot = var.index();
-        if slot >= self.trail_index.len() {
-            self.trail_index.resize(slot + 1, u32::MAX);
+        if slot >= self.sat.trail_index.len() {
+            self.sat.trail_index.resize(slot + 1, u32::MAX);
         }
-        self.trail_index[slot] = idx as u32;
+        self.sat.trail_index[slot] = idx as u32;
     }
 
     /// Whether `var` is currently assigned at some decision level (the
     /// liveness authority for shadow-trail entries and propagations).
     #[inline]
     pub(crate) fn is_level_assigned(&self, var: Var) -> bool {
-        self.assigned_level
+        self.sat
+            .assigned_level
             .get(var.index())
             .is_some_and(|&l| l != 0)
     }
@@ -65,10 +66,10 @@ impl TheoryManager<'_> {
     #[inline]
     pub(crate) fn set_assigned_level(&mut self, var: Var, level: u32) {
         let slot = var.index();
-        if slot >= self.assigned_level.len() {
-            self.assigned_level.resize(slot + 1, 0);
+        if slot >= self.sat.assigned_level.len() {
+            self.sat.assigned_level.resize(slot + 1, 0);
         }
-        self.assigned_level[slot] = level + 1;
+        self.sat.assigned_level[slot] = level + 1;
     }
 
     /// Open one theory scope on the EUF, arithmetic and bit-vector solvers.
@@ -80,11 +81,13 @@ impl TheoryManager<'_> {
     /// CDCL(T) search that ends in `Sat` never backtracks and therefore hands
     /// the next manager solvers that are still several scopes deep.
     pub(crate) fn push_theory_scope(&mut self) {
-        self.level_stack.push(self.processed_count);
-        self.asserted_arith_eq_marks
-            .push(self.asserted_arith_eq_trail.len());
-        self.processed_lit_marks
-            .push(self.processed_lit_trail.len());
+        self.memo.level_stack.push(self.memo.processed_count);
+        self.memo
+            .asserted_arith_eq_marks
+            .push(self.memo.asserted_arith_eq_trail.len());
+        self.memo
+            .processed_lit_marks
+            .push(self.memo.processed_lit_trail.len());
         // Every theory's scope push through the trait: the four built-in
         // slots in their established order, then any registered theory.
         for theory in self.theories.iter_mut() {
@@ -96,26 +99,26 @@ impl TheoryManager<'_> {
     /// Close one theory scope on the EUF, arithmetic and bit-vector solvers,
     /// dropping the derived-equality explanations that belonged to it.
     pub(crate) fn pop_theory_scope(&mut self) {
-        self.level_stack.pop();
+        self.memo.level_stack.pop();
         // Retract the EUF-derived equality rows asserted inside this scope,
         // mirroring the arithmetic solver's own scope pop (which removed the
         // rows themselves).  Without this the memo would keep claiming rows
         // exist after a backtrack removed them, permanently suppressing
         // re-assertion of equalities whose rows are gone.
-        if let Some(mark) = self.asserted_arith_eq_marks.pop() {
-            while self.asserted_arith_eq_trail.len() > mark {
-                if let Some(pair) = self.asserted_arith_eq_trail.pop() {
-                    self.asserted_arith_eqs.remove(&pair);
+        if let Some(mark) = self.memo.asserted_arith_eq_marks.pop() {
+            while self.memo.asserted_arith_eq_trail.len() > mark {
+                if let Some(pair) = self.memo.asserted_arith_eq_trail.pop() {
+                    self.memo.asserted_arith_eqs.remove(&pair);
                 }
             }
         }
         // Same discipline for the per-literal processed guards: the scope pop
         // just rolled the theory solvers back, so literals processed inside
         // it must become processable again.
-        if let Some(mark) = self.processed_lit_marks.pop() {
-            while self.processed_lit_trail.len() > mark {
-                if let Some(lit) = self.processed_lit_trail.pop() {
-                    self.processed_lits.remove(&lit);
+        if let Some(mark) = self.memo.processed_lit_marks.pop() {
+            while self.memo.processed_lit_trail.len() > mark {
+                if let Some(lit) = self.memo.processed_lit_trail.pop() {
+                    self.memo.processed_lits.remove(&lit);
                 }
             }
         }
@@ -238,12 +241,12 @@ impl TheoryManager<'_> {
         // scoped), so the memo that claims they are asserted must go with
         // them; the replay re-asserts each surviving equality against its
         // (still cached) row.
-        self.asserted_arith_eqs.clear();
-        self.asserted_arith_eq_trail.clear();
-        self.asserted_arith_eq_marks = vec![0];
-        self.processed_lits.clear();
-        self.processed_lit_trail.clear();
-        self.processed_lit_marks = vec![0];
+        self.memo.asserted_arith_eqs.clear();
+        self.memo.asserted_arith_eq_trail.clear();
+        self.memo.asserted_arith_eq_marks = vec![0];
+        self.memo.processed_lits.clear();
+        self.memo.processed_lit_trail.clear();
+        self.memo.processed_lit_marks = vec![0];
         if self.eager_interned {
             self.intern_all_euf_terms();
         }
@@ -252,12 +255,12 @@ impl TheoryManager<'_> {
         self.blast_bv_vocabulary_at_base_scope();
 
         // Rebuild the level-scope bookkeeping to match the current level.
-        self.level_stack = vec![0];
-        self.processed_count = 0;
+        self.memo.level_stack = vec![0];
+        self.memo.processed_count = 0;
 
-        let max_level = self.current_level;
+        let max_level = self.sat.current_level;
         // Snapshot the trail so we can call `&mut self` methods while iterating.
-        let trail = self.assignment_trail.clone();
+        let trail = self.sat.assignment_trail.clone();
         let mut first_conflict: Option<TheoryCheckResult> = None;
 
         for lvl in 0..=max_level {
@@ -275,7 +278,7 @@ impl TheoryManager<'_> {
                 let Some(constraint) = self.tables.var_to_constraint.get(&atom.var).cloned() else {
                     continue;
                 };
-                self.processed_count += 1;
+                self.memo.processed_count += 1;
                 let result =
                     self.process_constraint(atom.var, constraint, atom.is_positive, self.manager);
                 if first_conflict.is_none() && matches!(result, TheoryCheckResult::Conflict(_)) {

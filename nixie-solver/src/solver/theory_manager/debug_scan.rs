@@ -73,7 +73,7 @@ impl TheoryManager<'_> {
                              assigned={is_pos} in_guard={} [{}]",
                             parsed.constraint_type,
                             parsed.constant,
-                            self.processed_lits.contains(&(*var, is_pos)),
+                            self.memo.processed_lits.contains(&(*var, is_pos)),
                             self.debug_describe_terms(
                                 &parsed.terms.iter().map(|(t, _)| *t).collect::<Vec<_>>()
                             ),
@@ -91,7 +91,7 @@ impl TheoryManager<'_> {
                                 return Some(format!(
                                     "eq atom var={var:?} arith {l:?}={a:?} vs {r:?}={b:?} \
                                      assigned={is_pos} in_guard={}",
-                                    self.processed_lits.contains(&(*var, is_pos)),
+                                    self.memo.processed_lits.contains(&(*var, is_pos)),
                                 ));
                             }
                         }
@@ -107,7 +107,7 @@ impl TheoryManager<'_> {
                                 return Some(format!(
                                     "eq atom var={var:?} euf-equal={model_eq} assigned={is_pos} \
                                      in_guard={}",
-                                    self.processed_lits.contains(&(*var, is_pos)),
+                                    self.memo.processed_lits.contains(&(*var, is_pos)),
                                 ));
                             }
                         }

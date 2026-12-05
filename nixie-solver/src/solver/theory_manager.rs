@@ -145,6 +145,7 @@ mod tight_equalities;
 pub(crate) use derived_reasons::DerivedReasons;
 use pin_propagation::PinAtom;
 pub(super) use state::{Accounting, AtomTables, Round, TheoryHandles};
+use state::{SatAssignment, ScopeMemos};
 
 /// One entry of the theory manager's own deduplicated assignment trail.
 ///
@@ -338,6 +339,13 @@ struct InternFrame {
 
 /// Theory manager that bridges the SAT solver with theory solvers
 pub(crate) struct TheoryManager<'a> {
+    /// The SAT assignment as the theory layer saw it: the deduplicated
+    /// shadow trail with its levels and index, the polarity map and the
+    /// current decision level ([`SatAssignment`]).
+    sat: SatAssignment,
+    /// What has been processed at the current theory scope, and the scope
+    /// markers that rewind it ([`ScopeMemos`]).
+    memo: ScopeMemos,
     /// How this round is configured (ADR 0029: one owner, [`Round`]).
     round: Round<'a>,
     /// The orchestrator's view of the solver's atoms ([`AtomTables`]).
@@ -360,59 +368,6 @@ pub(crate) struct TheoryManager<'a> {
     /// `var_to_constraint`; used by `final_check` to theory-propagate the `le`/
     /// `ge` atoms when arithmetic fixes an ite-result to a constant.
     ite_const_axioms: FxHashMap<(TermId, i64), (Var, Var)>,
-    /// Current decision level stack for backtracking
-    level_stack: Vec<usize>,
-    /// EUF-derived equalities already asserted into the arithmetic tableau
-    /// at the *current* theory scope.
-    ///
-    /// [`Self::propagate_euf_equalities_to_arith`] re-runs on every Nelson-
-    /// Oppen round and every `final_check`, and without this memo it would
-    /// re-`add_eq` every same-class term pair as *fresh tableau rows* each
-    /// time – the tableau bloated from ~56 rows to 14k+ rows on
-    /// QF_AUFLIA/swap, and every subsequent `Simplex::check`/pivot paid
-    /// O(rows) over duplicated constraints.  A pair asserted at a scope is
-    /// still implied at that scope (its EUF merge is popped by the same
-    /// scope pop that removes the rows), so skipping the re-assertion is
-    /// sound: it removes a redundant restatement of a fact the tableau
-    /// already holds.
-    ///
-    /// Trail discipline: `asserted_arith_eqs` gives O(1) membership; the
-    /// `asserted_arith_eq_trail` vector records insertion order so a scope
-    /// pop can retract exactly the pairs asserted inside it.  Cleared by
-    /// [`Self::resync_theory_state`], which resets the arithmetic solver and
-    /// therefore wipes the rows this memo claims exist.
-    asserted_arith_eqs: FxHashSet<(TermId, TermId)>,
-    /// Constraint literals already processed at the *current* theory scope.
-    ///
-    /// [`Self::process_constraint`] applies each asserted literal to every
-    /// theory solver (EUF merge, tableau rows, DL edges, BV encodings).
-    /// EUF merging is idempotent, but the arithmetic/DL/BV sides are
-    /// *additive*: the SAT core re-sends an already-assigned literal (the
-    /// documented same-polarity idempotent re-send, and propagation
-    /// replays), and every re-send used to add a fresh pair of tableau
-    /// rows for an equality whose rows were still live.  On
-    /// QF_AUFLIA/swap that ballooned a ~100-row tableau past 13,000 rows,
-    /// and every subsequent simplex check/pivot/pop paid for the
-    /// duplicates.
-    ///
-    /// A literal processed at a scope is *still in effect* at that scope
-    /// (the scope pop that removes its rows also removes its guard entry),
-    /// so skipping the re-process is sound: it suppresses a duplicate of
-    /// work whose effect is already present.
-    processed_lit_trail: Vec<(Var, bool)>,
-    /// Scope markers into `processed_lit_trail`, parallel to `level_stack`.
-    processed_lit_marks: Vec<usize>,
-    /// O(1) membership mirror of `processed_lit_trail`.
-    processed_lits: FxHashSet<(Var, bool)>,
-    /// Insertion-ordered trail backing `asserted_arith_eqs`; entry `i` is
-    /// the scope marker (number of live pairs) when the trail had `i`
-    /// entries at `push_theory_scope` time.
-    asserted_arith_eq_trail: Vec<(TermId, TermId)>,
-    /// Scope markers into `asserted_arith_eq_trail`, parallel to
-    /// `level_stack`.
-    asserted_arith_eq_marks: Vec<usize>,
-    /// Number of processed assignments
-    processed_count: usize,
     /// Whether the problem's logic is a family where the derived-reason
     /// bound propagator is armed.  Originally the difference-logic family
     /// only (QF_UFIDL; tracker bounds are single-atom consequences there, so
@@ -592,71 +547,6 @@ pub(crate) struct TheoryManager<'a> {
     /// to decide whether a reset-and-re-solve round may clear the sticky
     /// flags: only a pure abstention may.
     abstention_exhausted: bool,
-    /// Wall-clock deadline for this solve, derived from `timeout_ms`.  `None`
-    /// means no timeout.  Checked in the theory callbacks so a single
-    /// uninterruptible `solve_with_theory` call cannot run past the budget:
-    /// once the deadline passes we set `resource_exhausted` and stop reporting
-    /// conflicts, forcing the search to terminate; the owning `Solver` then
-    /// answers `Unknown`.
-    /// Latest SAT-assignment polarity of each theory-atom variable
-    /// (`true` = atom assigned true, `false` = assigned false).  Recorded in
-    /// `on_assignment` / lazy `final_check` so that `terms_to_conflict_clause`
-    /// can emit, for each reason atom, the literal that is currently *false*
-    /// (the negation of its assignment).  Without this a negatively-assigned
-    /// atom would contribute a currently-*true* literal, violating the
-    /// all-literals-false convention `analyze_theory_conflict` relies on and
-    /// yielding an unsound lemma.
-    ///
-    /// Stored as two generation-stamped `Vec`s indexed by `Var` rather than a
-    /// `HashMap`: `on_assignment` fires per atom-assignment during SAT
-    /// propagation, and the per-access hashing was a measurable cost.  This
-    /// map is deliberately *not* pruned on backtrack (`assigned_level` is the
-    /// liveness authority), so `assigned_pol_cur` never changes within a
-    /// manager's lifetime and the stamp check reduces to "was this var ever
-    /// set" -- identical to the previous `HashMap::get` semantics.  A fresh
-    /// `TheoryManager` per `Solver::check` re-initialises all three.
-    assigned_pol_gen: Vec<u32>,
-    assigned_pol_val: Vec<bool>,
-    assigned_pol_cur: u32,
-    /// Current SAT decision level, mirrored from `on_new_level` / `on_backtrack`.
-    /// Used to stamp shadow-trail entries with the level they hold at.
-    current_level: u32,
-    /// Deduplicated shadow of every theory-relevant SAT assignment, in the
-    /// order asserted.  Each variable appears at most once.  See [`TrailAtom`]
-    /// for why this exists: it lets us detect an in-place polarity flip by the
-    /// SAT core and rebuild theory state soundly rather than trust the stale
-    /// incremental state.
-    assignment_trail: Vec<TrailAtom>,
-    /// Per-entry levels of `assignment_trail` in lockstep (same indices) –
-    /// a parallel u32 array so `on_backtrack`'s "first entry above level"
-    /// scan reads contiguous u32s instead of striding through 12-byte
-    /// atoms.  Measured on the ASP class (duthen-50): 5.7G scan units per
-    /// run made on_backtrack the top theory-layer block (17.7 %).
-    assignment_trail_levels: Vec<u32>,
-    /// Upper bound on the highest level in `assignment_trail` (raised on
-    /// push/refresh, tightened to the prune target on backtrack) so the
-    /// 38 % of backtracks with nothing above the target are O(1).
-    assignment_trail_max_level: u32,
-    /// Map from a theory variable to its index in `assignment_trail`, for O(1)
-    /// flip detection.  Rebuilt whenever the trail is truncated on backtrack.
-    ///
-    /// Stored as a dense `Vec<u32>` indexed by `Var::index()` (sentinel
-    /// `u32::MAX` = absent) rather than a `HashMap`: `on_assignment` fires per
-    /// atom-assignment during SAT propagation and the per-access hashing was a
-    /// measurable cost on QF_UF.  Grown lazily to cover the variable seen.
-    trail_index: Vec<u32>,
-    /// Decision level at which each entry of the polarity map currently
-    /// holds, pruned on backtrack.  Unlike `assignment_trail` this is
-    /// maintained in *both* eager and lazy theory modes, because it backs
-    /// [`Self::full_assignment_conflict_clause`] – the sound fallback used
-    /// when a theory reason cannot be justified.
-    ///
-    /// Dense `Vec<u32>` indexed by `Var::index()` storing `level + 1` (so `0`
-    /// means "unassigned"): same rationale as [`Self::trail_index`].  Pruned
-    /// on backtrack by walking only the shadow-trail entries above the
-    /// rollback level (its key set is exactly the set of trail vars), which is
-    /// O(pruned) instead of a full `HashMap::retain`.
-    assigned_level: Vec<u32>,
     /// Reason terms that are theory *tautologies*: facts the theory layer
     /// injects itself, true in every model and justified by no literal.
     ///
@@ -752,6 +642,8 @@ impl<'a> TheoryManager<'a> {
                 })
             });
         let mut this = Self {
+            sat: SatAssignment::new(),
+            memo: ScopeMemos::new(),
             round: Round {
                 theory_mode,
                 knobs,
@@ -787,17 +679,9 @@ impl<'a> TheoryManager<'a> {
             colocated_split_pairs: Vec::new(),
             manager,
             theories: TheoryRegistry::new(euf, arith, bv, diff, registered_theories),
-            level_stack: vec![0],
             undecided_arith_atoms: None,
             atom_derive_ver: FxHashMap::default(),
             pin_index: None,
-            asserted_arith_eqs: FxHashSet::default(),
-            asserted_arith_eq_trail: Vec::new(),
-            asserted_arith_eq_marks: vec![0],
-            processed_lit_trail: Vec::new(),
-            processed_lit_marks: vec![0],
-            processed_lits: FxHashSet::default(),
-            processed_count: 0,
             arrangement_splits: Vec::new(),
             is_dl_family: logic
                 .map(|l| matches!(l, "QF_UFIDL" | "UFIDL"))
@@ -841,15 +725,6 @@ impl<'a> TheoryManager<'a> {
             unjustified_conflict: false,
             abstention_exhausted: false,
             array_theory,
-            assigned_pol_gen: Vec::new(),
-            assigned_pol_val: Vec::new(),
-            assigned_pol_cur: 1,
-            current_level: 0,
-            assignment_trail: Vec::new(),
-            assignment_trail_levels: Vec::new(),
-            assignment_trail_max_level: 0,
-            trail_index: Vec::new(),
-            assigned_level: Vec::new(),
             tautological_reasons: FxHashSet::default(),
             euf_eq_atoms: var_to_constraint
                 .iter()
@@ -1015,7 +890,7 @@ impl TheoryCallback for TheoryManager<'_> {
         // `distinct` (found via the memory-alias arc; see
         // agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md).
         self.set_assigned_polarity(var, is_positive);
-        self.set_assigned_level(var, self.current_level);
+        self.set_assigned_level(var, self.sat.current_level);
 
         if (self.bv_relevant || self.theories.euf().has_app_nodes())
             && let Some(term) = self.tables.var_to_term.get(var.index()).copied()
@@ -1032,21 +907,21 @@ impl TheoryCallback for TheoryManager<'_> {
                 let atom = TrailAtom {
                     var,
                     is_positive,
-                    level: self.current_level,
+                    level: self.sat.current_level,
                 };
                 match self.trail_idx_of(var) {
                     Some(index) => {
-                        self.assignment_trail[index] = atom;
-                        self.assignment_trail_levels[index] = atom.level;
-                        self.assignment_trail_max_level =
-                            self.assignment_trail_max_level.max(atom.level);
+                        self.sat.assignment_trail[index] = atom;
+                        self.sat.assignment_trail_levels[index] = atom.level;
+                        self.sat.assignment_trail_max_level =
+                            self.sat.assignment_trail_max_level.max(atom.level);
                     }
                     None => {
-                        let index = self.assignment_trail.len();
-                        self.assignment_trail.push(atom);
-                        self.assignment_trail_levels.push(atom.level);
-                        self.assignment_trail_max_level =
-                            self.assignment_trail_max_level.max(atom.level);
+                        let index = self.sat.assignment_trail.len();
+                        self.sat.assignment_trail.push(atom);
+                        self.sat.assignment_trail_levels.push(atom.level);
+                        self.sat.assignment_trail_max_level =
+                            self.sat.assignment_trail_max_level.max(atom.level);
                         self.trail_idx_set(var, index);
                     }
                 }
@@ -1077,25 +952,31 @@ impl TheoryCallback for TheoryManager<'_> {
         if self.round.theory_mode == TheoryMode::Lazy {
             match self.trail_idx_of(var) {
                 Some(idx) => {
-                    self.assignment_trail[idx] = TrailAtom {
+                    self.sat.assignment_trail[idx] = TrailAtom {
                         var,
                         is_positive,
-                        level: self.current_level,
+                        level: self.sat.current_level,
                     };
-                    self.assignment_trail_levels[idx] = self.current_level;
-                    self.assignment_trail_max_level =
-                        self.assignment_trail_max_level.max(self.current_level);
+                    self.sat.assignment_trail_levels[idx] = self.sat.current_level;
+                    self.sat.assignment_trail_max_level = self
+                        .sat
+                        .assignment_trail_max_level
+                        .max(self.sat.current_level);
                 }
                 None => {
-                    let idx = self.assignment_trail.len();
-                    self.assignment_trail.push(TrailAtom {
+                    let idx = self.sat.assignment_trail.len();
+                    self.sat.assignment_trail.push(TrailAtom {
                         var,
                         is_positive,
-                        level: self.current_level,
+                        level: self.sat.current_level,
                     });
-                    self.assignment_trail_levels.push(self.current_level);
-                    self.assignment_trail_max_level =
-                        self.assignment_trail_max_level.max(self.current_level);
+                    self.sat
+                        .assignment_trail_levels
+                        .push(self.sat.current_level);
+                    self.sat.assignment_trail_max_level = self
+                        .sat
+                        .assignment_trail_max_level
+                        .max(self.sat.current_level);
                     self.trail_idx_set(var, idx);
                 }
             }
@@ -1136,18 +1017,20 @@ impl TheoryCallback for TheoryManager<'_> {
             // corrupt its embedded SAT state.  BV problems therefore retain the
             // existing (correct) incremental behaviour.
             Some(idx)
-                if self.assignment_trail[idx].is_positive != is_positive
+                if self.sat.assignment_trail[idx].is_positive != is_positive
                     && self.tables.bv_terms.is_empty() =>
             {
-                self.assignment_trail[idx] = TrailAtom {
+                self.sat.assignment_trail[idx] = TrailAtom {
                     var,
                     is_positive,
-                    level: self.current_level,
+                    level: self.sat.current_level,
                 };
-                self.assignment_trail_levels[idx] = self.current_level;
-                self.assignment_trail_max_level =
-                    self.assignment_trail_max_level.max(self.current_level);
-                self.processed_count += 1;
+                self.sat.assignment_trail_levels[idx] = self.sat.current_level;
+                self.sat.assignment_trail_max_level = self
+                    .sat
+                    .assignment_trail_max_level
+                    .max(self.sat.current_level);
+                self.memo.processed_count += 1;
                 self.accounting.statistics.theory_propagations += 1;
 
                 // Process the flipped literal against the current (stale) state
@@ -1195,20 +1078,24 @@ impl TheoryCallback for TheoryManager<'_> {
                 // through to normal processing, preserving pre-existing behaviour.
             }
             None => {
-                let idx = self.assignment_trail.len();
-                self.assignment_trail.push(TrailAtom {
+                let idx = self.sat.assignment_trail.len();
+                self.sat.assignment_trail.push(TrailAtom {
                     var,
                     is_positive,
-                    level: self.current_level,
+                    level: self.sat.current_level,
                 });
-                self.assignment_trail_levels.push(self.current_level);
-                self.assignment_trail_max_level =
-                    self.assignment_trail_max_level.max(self.current_level);
+                self.sat
+                    .assignment_trail_levels
+                    .push(self.sat.current_level);
+                self.sat.assignment_trail_max_level = self
+                    .sat
+                    .assignment_trail_max_level
+                    .max(self.sat.current_level);
                 self.trail_idx_set(var, idx);
             }
         }
 
-        self.processed_count += 1;
+        self.memo.processed_count += 1;
         self.accounting.statistics.theory_propagations += 1;
 
         let moved_arith = is_positive || !matches!(constraint, Constraint::Eq(..));
@@ -1314,10 +1201,10 @@ impl TheoryCallback for TheoryManager<'_> {
 
     fn on_new_level(&mut self, level: u32) {
         // Track the current SAT decision level for the shadow trail.
-        self.current_level = level;
+        self.sat.current_level = level;
         // Push theory state when a new decision level is created
         // Ensure we have enough levels in the stack
-        while self.level_stack.len() < (level as usize + 1) {
+        while self.memo.level_stack.len() < (level as usize + 1) {
             self.push_theory_scope();
         }
     }
@@ -1329,7 +1216,7 @@ impl TheoryCallback for TheoryManager<'_> {
         // dense var->index map stay exact without re-hashing anything, and
         // clear the corresponding `assigned_level` slots in the same pass
         // (their key set is exactly the set of shadow-trail vars).
-        self.current_level = level;
+        self.sat.current_level = level;
         // O(1) no-op skip: the watermark is an exact upper bound (raised on
         // push/refresh, tightened to the prune target here), so the scan +
         // prune run only when something actually sits above `level`.
@@ -1337,39 +1224,44 @@ impl TheoryCallback for TheoryManager<'_> {
         // no-ops that previously scanned the whole trail, and the scan
         // itself (5.7G units/run over 12-byte atoms) was 99 % of
         // on_backtrack's cost – removals were 39M units.
-        if self.assignment_trail_max_level > level {
+        if self.sat.assignment_trail_max_level > level {
             // First entry above `level` via the contiguous parallel levels
             // array (a bare u32 scan).  The removal loop starts there:
             // [0, start) is provably all <= level, so skipping it is
             // behavior-identical to the historical scan from index 0 –
             // same entries visited beyond `start`, same swap-removals,
             // same resulting arrangement.
-            if let Some(mut i) = self.assignment_trail_levels.iter().position(|&l| l > level) {
-                while i < self.assignment_trail.len() {
+            if let Some(mut i) = self
+                .sat
+                .assignment_trail_levels
+                .iter()
+                .position(|&l| l > level)
+            {
+                while i < self.sat.assignment_trail.len() {
                     debug_assert_eq!(
-                        self.assignment_trail_levels[i], self.assignment_trail[i].level,
+                        self.sat.assignment_trail_levels[i], self.sat.assignment_trail[i].level,
                         "levels array out of lockstep"
                     );
-                    if self.assignment_trail[i].level > level {
-                        let removed_var = self.assignment_trail[i].var;
-                        let last = self.assignment_trail.pop();
-                        let last_level = self.assignment_trail_levels.pop();
+                    if self.sat.assignment_trail[i].level > level {
+                        let removed_var = self.sat.assignment_trail[i].var;
+                        let last = self.sat.assignment_trail.pop();
+                        let last_level = self.sat.assignment_trail_levels.pop();
                         if let (Some(t), Some(tl)) = (last, last_level)
-                            && i < self.assignment_trail.len()
+                            && i < self.sat.assignment_trail.len()
                         {
                             // The popped tail entry moved into slot `i`; fix its
                             // index and its parallel-levels slot.
-                            self.assignment_trail[i] = t;
-                            self.assignment_trail_levels[i] = tl;
+                            self.sat.assignment_trail[i] = t;
+                            self.sat.assignment_trail_levels[i] = tl;
                             self.trail_idx_set(t.var, i);
                         }
                         // Invalidate the removed var's own index unconditionally –
                         // it is stale whether the removed entry was the tail (slot
                         // gone) or was backfilled (slot now belongs to `t`).
-                        if let Some(slot) = self.trail_index.get_mut(removed_var.index()) {
+                        if let Some(slot) = self.sat.trail_index.get_mut(removed_var.index()) {
                             *slot = u32::MAX;
                         }
-                        if let Some(slot) = self.assigned_level.get_mut(removed_var.index()) {
+                        if let Some(slot) = self.sat.assigned_level.get_mut(removed_var.index()) {
                             *slot = 0;
                         }
                     } else {
@@ -1380,7 +1272,7 @@ impl TheoryCallback for TheoryManager<'_> {
             // Everything remaining is <= level by the loop's contract (or
             // the scan found nothing and the watermark was merely
             // conservative), so the watermark tightens exactly.
-            self.assignment_trail_max_level = level;
+            self.sat.assignment_trail_max_level = level;
         }
 
         // Pop EUF, Arith, and BV states if needed.  Each pop also drops the
@@ -1396,11 +1288,11 @@ impl TheoryCallback for TheoryManager<'_> {
         // constants map per backtrack (thousands of entries on
         // symbolic-memory problems, tens of thousands of backtracks).
         let mut popped_any = false;
-        while self.level_stack.len() > (level as usize + 1) {
+        while self.memo.level_stack.len() > (level as usize + 1) {
             self.pop_theory_scope();
             popped_any = true;
         }
-        self.processed_count = *self.level_stack.last().unwrap_or(&0);
+        self.memo.processed_count = *self.memo.level_stack.last().unwrap_or(&0);
 
         if popped_any {
             // Evict stale bit-vector-constant canonicals whose EUF nodes were

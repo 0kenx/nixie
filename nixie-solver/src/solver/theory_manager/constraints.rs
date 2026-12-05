@@ -100,7 +100,7 @@ impl TheoryManager<'_> {
         // / BV encodings.  A literal whose scope WAS popped had its guard
         // entry popped with it and re-processes normally.
         let lit_key = (var, is_positive);
-        if self.processed_lits.contains(&lit_key) {
+        if self.memo.processed_lits.contains(&lit_key) {
             // Same-polarity re-send whose effects are still live (see the
             // comment above): idempotently a no-op.  Skipping here is what
             // keeps the sparse DL engine from re-adding duplicate edges and
@@ -109,7 +109,7 @@ impl TheoryManager<'_> {
             // re-feeds dominating the whole run.
             return TheoryCheckResult::Sat;
         }
-        self.processed_lit_trail.push(lit_key);
+        self.memo.processed_lit_trail.push(lit_key);
         match constraint {
             Constraint::Eq(lhs, rhs) => {
                 if is_positive {

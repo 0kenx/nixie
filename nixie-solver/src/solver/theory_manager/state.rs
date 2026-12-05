@@ -4,6 +4,7 @@
 //! builds it.
 
 use super::super::types::{Constraint, ParsedArithConstraint, Polarity, Statistics, TheoryMode};
+use super::TrailAtom;
 use super::derived_reasons::DerivedReasons;
 use crate::prelude::*;
 use nixie_core::TermId;
@@ -134,4 +135,169 @@ pub(crate) struct Accounting<'a> {
     /// held the previous round's derived equalities.  See
     /// [`DerivedReasons`] for the scope-depth pruning rule.
     pub(crate) derived_reasons: &'a mut DerivedReasons,
+}
+
+/// The SAT assignment as the theory layer saw it: the deduplicated shadow
+/// trail with its levels and index, the polarity map and the current
+/// decision level.
+pub(crate) struct SatAssignment {
+    /// Wall-clock deadline for this solve, derived from `timeout_ms`.  `None`
+    /// means no timeout.  Checked in the theory callbacks so a single
+    /// uninterruptible `solve_with_theory` call cannot run past the budget:
+    /// once the deadline passes we set `resource_exhausted` and stop reporting
+    /// conflicts, forcing the search to terminate; the owning `Solver` then
+    /// answers `Unknown`.
+    /// Latest SAT-assignment polarity of each theory-atom variable
+    /// (`true` = atom assigned true, `false` = assigned false).  Recorded in
+    /// `on_assignment` / lazy `final_check` so that `terms_to_conflict_clause`
+    /// can emit, for each reason atom, the literal that is currently *false*
+    /// (the negation of its assignment).  Without this a negatively-assigned
+    /// atom would contribute a currently-*true* literal, violating the
+    /// all-literals-false convention `analyze_theory_conflict` relies on and
+    /// yielding an unsound lemma.
+    ///
+    /// Stored as two generation-stamped `Vec`s indexed by `Var` rather than a
+    /// `HashMap`: `on_assignment` fires per atom-assignment during SAT
+    /// propagation, and the per-access hashing was a measurable cost.  This
+    /// map is deliberately *not* pruned on backtrack (`assigned_level` is the
+    /// liveness authority), so `assigned_pol_cur` never changes within a
+    /// manager's lifetime and the stamp check reduces to "was this var ever
+    /// set" -- identical to the previous `HashMap::get` semantics.  A fresh
+    /// `TheoryManager` per `Solver::check` re-initialises all three.
+    pub(super) assigned_pol_gen: Vec<u32>,
+    pub(super) assigned_pol_val: Vec<bool>,
+    pub(super) assigned_pol_cur: u32,
+    /// Current SAT decision level, mirrored from `on_new_level` / `on_backtrack`.
+    /// Used to stamp shadow-trail entries with the level they hold at.
+    pub(super) current_level: u32,
+    /// Deduplicated shadow of every theory-relevant SAT assignment, in the
+    /// order asserted.  Each variable appears at most once.  See [`TrailAtom`]
+    /// for why this exists: it lets us detect an in-place polarity flip by the
+    /// SAT core and rebuild theory state soundly rather than trust the stale
+    /// incremental state.
+    pub(super) assignment_trail: Vec<TrailAtom>,
+    /// Per-entry levels of `assignment_trail` in lockstep (same indices) –
+    /// a parallel u32 array so `on_backtrack`'s "first entry above level"
+    /// scan reads contiguous u32s instead of striding through 12-byte
+    /// atoms.  Measured on the ASP class (duthen-50): 5.7G scan units per
+    /// run made on_backtrack the top theory-layer block (17.7 %).
+    pub(super) assignment_trail_levels: Vec<u32>,
+    /// Upper bound on the highest level in `assignment_trail` (raised on
+    /// push/refresh, tightened to the prune target on backtrack) so the
+    /// 38 % of backtracks with nothing above the target are O(1).
+    pub(super) assignment_trail_max_level: u32,
+    /// Map from a theory variable to its index in `assignment_trail`, for O(1)
+    /// flip detection.  Rebuilt whenever the trail is truncated on backtrack.
+    ///
+    /// Stored as a dense `Vec<u32>` indexed by `Var::index()` (sentinel
+    /// `u32::MAX` = absent) rather than a `HashMap`: `on_assignment` fires per
+    /// atom-assignment during SAT propagation and the per-access hashing was a
+    /// measurable cost on QF_UF.  Grown lazily to cover the variable seen.
+    pub(super) trail_index: Vec<u32>,
+    /// Decision level at which each entry of the polarity map currently
+    /// holds, pruned on backtrack.  Unlike `assignment_trail` this is
+    /// maintained in *both* eager and lazy theory modes, because it backs
+    /// [`super::TheoryManager::full_assignment_conflict_clause`] – the sound fallback used
+    /// when a theory reason cannot be justified.
+    ///
+    /// Dense `Vec<u32>` indexed by `Var::index()` storing `level + 1` (so `0`
+    /// means "unassigned"): same rationale as [`Self::trail_index`].  Pruned
+    /// on backtrack by walking only the shadow-trail entries above the
+    /// rollback level (its key set is exactly the set of trail vars), which is
+    /// O(pruned) instead of a full `HashMap::retain`.
+    pub(super) assigned_level: Vec<u32>,
+}
+
+impl SatAssignment {
+    /// Empty, at level 0, its polarity generation at 1 – the values the
+    /// flat manager always started with.
+    pub(super) fn new() -> Self {
+        Self {
+            assigned_pol_gen: Vec::new(),
+            assigned_pol_val: Vec::new(),
+            assigned_pol_cur: 1,
+            current_level: 0,
+            assignment_trail: Vec::new(),
+            assignment_trail_levels: Vec::new(),
+            assignment_trail_max_level: 0,
+            trail_index: Vec::new(),
+            assigned_level: Vec::new(),
+        }
+    }
+}
+
+/// What has been processed at the current theory scope – the constraint
+/// literals, the EUF-derived arithmetic equalities – and the scope markers
+/// that rewind them.
+pub(crate) struct ScopeMemos {
+    /// Current decision level stack for backtracking
+    pub(super) level_stack: Vec<usize>,
+    /// Constraint literals already processed at the *current* theory scope.
+    ///
+    /// [`super::TheoryManager::process_constraint`] applies each asserted literal to every
+    /// theory solver (EUF merge, tableau rows, DL edges, BV encodings).
+    /// EUF merging is idempotent, but the arithmetic/DL/BV sides are
+    /// *additive*: the SAT core re-sends an already-assigned literal (the
+    /// documented same-polarity idempotent re-send, and propagation
+    /// replays), and every re-send used to add a fresh pair of tableau
+    /// rows for an equality whose rows were still live.  On
+    /// QF_AUFLIA/swap that ballooned a ~100-row tableau past 13,000 rows,
+    /// and every subsequent simplex check/pivot/pop paid for the
+    /// duplicates.
+    ///
+    /// A literal processed at a scope is *still in effect* at that scope
+    /// (the scope pop that removes its rows also removes its guard entry),
+    /// so skipping the re-process is sound: it suppresses a duplicate of
+    /// work whose effect is already present.
+    pub(super) processed_lit_trail: Vec<(Var, bool)>,
+    /// Scope markers into `processed_lit_trail`, parallel to `level_stack`.
+    pub(super) processed_lit_marks: Vec<usize>,
+    /// O(1) membership mirror of `processed_lit_trail`.
+    pub(super) processed_lits: FxHashSet<(Var, bool)>,
+    /// Number of processed assignments
+    pub(super) processed_count: usize,
+    /// EUF-derived equalities already asserted into the arithmetic tableau
+    /// at the *current* theory scope.
+    ///
+    /// [`super::TheoryManager::propagate_euf_equalities_to_arith`] re-runs on every Nelson-
+    /// Oppen round and every `final_check`, and without this memo it would
+    /// re-`add_eq` every same-class term pair as *fresh tableau rows* each
+    /// time – the tableau bloated from ~56 rows to 14k+ rows on
+    /// QF_AUFLIA/swap, and every subsequent `Simplex::check`/pivot paid
+    /// O(rows) over duplicated constraints.  A pair asserted at a scope is
+    /// still implied at that scope (its EUF merge is popped by the same
+    /// scope pop that removes the rows), so skipping the re-assertion is
+    /// sound: it removes a redundant restatement of a fact the tableau
+    /// already holds.
+    ///
+    /// Trail discipline: `asserted_arith_eqs` gives O(1) membership; the
+    /// `asserted_arith_eq_trail` vector records insertion order so a scope
+    /// pop can retract exactly the pairs asserted inside it.  Cleared by
+    /// [`Self::resync_theory_state`], which resets the arithmetic solver and
+    /// therefore wipes the rows this memo claims exist.
+    pub(super) asserted_arith_eqs: FxHashSet<(TermId, TermId)>,
+    /// Insertion-ordered trail backing `asserted_arith_eqs`; entry `i` is
+    /// the scope marker (number of live pairs) when the trail had `i`
+    /// entries at `push_theory_scope` time.
+    pub(super) asserted_arith_eq_trail: Vec<(TermId, TermId)>,
+    /// Scope markers into `asserted_arith_eq_trail`, parallel to
+    /// `level_stack`.
+    pub(super) asserted_arith_eq_marks: Vec<usize>,
+}
+
+impl ScopeMemos {
+    /// Empty, with one scope marker each – the values the flat manager
+    /// always started with.
+    pub(super) fn new() -> Self {
+        Self {
+            level_stack: vec![0],
+            processed_lit_trail: Vec::new(),
+            processed_lit_marks: vec![0],
+            processed_lits: FxHashSet::default(),
+            processed_count: 0,
+            asserted_arith_eqs: FxHashSet::default(),
+            asserted_arith_eq_trail: Vec::new(),
+            asserted_arith_eq_marks: vec![0],
+        }
+    }
 }

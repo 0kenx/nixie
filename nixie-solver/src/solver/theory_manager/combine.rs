@@ -210,7 +210,7 @@ impl<'a> TheoryManager<'a> {
     /// batching loses no core minimality).
     pub(crate) fn assert_explained_equality(&mut self, t1: TermId, t2: TermId) {
         let key = if t1 < t2 { (t1, t2) } else { (t2, t1) };
-        if self.asserted_arith_eqs.contains(&key) {
+        if self.memo.asserted_arith_eqs.contains(&key) {
             return;
         }
 
@@ -240,8 +240,8 @@ impl<'a> TheoryManager<'a> {
             Rational64::from_integer(0),
             t1,
         );
-        self.asserted_arith_eqs.insert(key);
-        self.asserted_arith_eq_trail.push(key);
+        self.memo.asserted_arith_eqs.insert(key);
+        self.memo.asserted_arith_eq_trail.push(key);
     }
 
     /// Model-based theory combination.
@@ -1136,8 +1136,8 @@ impl<'a> TheoryManager<'a> {
                 .collect::<Vec<_>>()
         });
         {
-            let stamps = &self.assigned_pol_gen;
-            let cur = self.assigned_pol_cur;
+            let stamps = &self.sat.assigned_pol_gen;
+            let cur = self.sat.assigned_pol_cur;
             worklist.retain(|&(v, _)| stamps.get(v.index()).copied() != Some(cur));
         }
         // Tighten the tableau's variable bounds ONCE (to a fixpoint) so the
@@ -1846,6 +1846,7 @@ impl<'a> TheoryManager<'a> {
         }
         self.dl_pure = false;
         let trail: Vec<(Var, bool)> = self
+            .sat
             .assignment_trail
             .iter()
             .map(|a| (a.var, a.is_positive))
@@ -2178,7 +2179,7 @@ impl<'a> TheoryManager<'a> {
                 // justification's (edges pop in sync with scopes).  A
                 // mismatch means the trail diverged – drop the propagation
                 // rather than risk an invalid reason clause.
-                if self.assignment_trail[idx].is_positive != rpol {
+                if self.sat.assignment_trail[idx].is_positive != rpol {
                     ok = false;
                     break;
                 }
@@ -2210,7 +2211,7 @@ impl<'a> TheoryManager<'a> {
         for &(rkey, rpol) in reason {
             let rvar = Var::new(rkey);
             let idx = self.trail_idx_of(rvar)?;
-            if self.assignment_trail[idx].is_positive != rpol {
+            if self.sat.assignment_trail[idx].is_positive != rpol {
                 return None;
             }
             lits.push(if rpol { Lit::pos(rvar) } else { Lit::neg(rvar) });

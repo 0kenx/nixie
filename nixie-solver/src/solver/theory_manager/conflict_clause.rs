@@ -239,6 +239,7 @@ impl TheoryManager<'_> {
     /// lemma exists, and the caller must abort the conflict rather than refute.
     fn full_assignment_conflict_clause(&self) -> Option<SmallVec<[Lit; 8]>> {
         let mut vars: Vec<Var> = self
+            .sat
             .assigned_level
             .iter()
             .enumerate()

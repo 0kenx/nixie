@@ -116,7 +116,7 @@ fn full_assignment_fallback_is_none_when_nothing_is_assigned() {
     let manager = fixture.manager();
 
     assert!(
-        manager.assigned_level.iter().all(|&l| l == 0),
+        manager.sat.assigned_level.iter().all(|&l| l == 0),
         "fixture precondition: a fresh manager has seen no assignment"
     );
     assert_eq!(
