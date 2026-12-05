@@ -29,7 +29,6 @@ use nixie_core::interner::Spur;
 use nixie_core::sort::SortId;
 use num_bigint::BigInt;
 use num_rational::Rational64;
-use num_traits::ToPrimitive;
 use smallvec::SmallVec;
 
 /// Entry type for function interpretation extraction: (domain_sorts, range_sort, args, result)
@@ -1623,7 +1622,13 @@ impl ModelCompleter {
     /// Evaluate an arithmetic expression to a canonical constant TermId.
     ///
     /// This handles simple arithmetic like `Neg(RealConst(r))` → `RealConst(-r)`,
-    /// `Neg(IntConst(n))` → `IntConst(-n)`, `Add(...)`, `Sub(...)` etc.
+    /// `Neg(IntConst(n))` → `IntConst(-n)`, `Add(...)`, `Sub(...)` etc.,
+    /// folding through the `TermManager` constructors – exact in `BigInt` /
+    /// `BigRational`, where this used to add, subtract and negate `Real`
+    /// numerals in `Rational64` unchecked. As before, only a uniform sum or
+    /// difference (all `Int`, or all `Real`) is a constant; a mixed one is
+    /// left alone, and so is a `Real` result the `Rational64` of a
+    /// `RealConst` cannot hold.
     ///
     /// Returns `None` if the term cannot be reduced to a constant.
     ///
@@ -1638,15 +1643,6 @@ impl ModelCompleter {
     /// right-hand side of a `Sub` whose left side failed is never entered --
     /// while `Add` still folds every operand regardless of earlier failures.
     fn eval_to_const(term: TermId, manager: &mut TermManager) -> Option<TermId> {
-        // Accumulator for an Add fold, mirroring the retired recursion's
-        // locals exactly.
-        struct AddAcc {
-            sum_r: Rational64,
-            sum_i: BigInt,
-            all_real: bool,
-            all_int: bool,
-        }
-
         // Resume states. Each variant owns everything needed to continue,
         // so no frame is ever popped in an impossible state.
         enum Frame {
@@ -1656,13 +1652,13 @@ impl ModelCompleter {
             NegDone {
                 term: TermId,
             },
-            // Add: fold `last` (the result of args[next - 1]) into `acc`,
-            // then evaluate args[next..].
+            // Add: `values` holds the results of args[..next]; evaluate
+            // args[next..].
             AddFold {
                 term: TermId,
                 args: SmallVec<[TermId; 4]>,
                 next: usize,
-                acc: AddAcc,
+                values: Vec<Option<TermId>>,
             },
             // Sub: `last` holds the lhs result; rhs not yet evaluated.
             SubLhsDone {
@@ -1674,6 +1670,23 @@ impl ModelCompleter {
                 term: TermId,
                 lhs_const: TermId,
             },
+        }
+
+        /// A numeric constant – the only values this evaluator produces.
+        fn numeric_const(t: TermId, manager: &TermManager) -> Option<TermId> {
+            matches!(
+                manager.get(t).map(|n| &n.kind),
+                Some(TermKind::IntConst(_)) | Some(TermKind::RealConst(_))
+            )
+            .then_some(t)
+        }
+
+        /// Whether a value of this evaluator is a `Real` numeral.
+        fn is_real_value(t: TermId, manager: &TermManager) -> bool {
+            matches!(
+                manager.get(t).map(|n| &n.kind),
+                Some(TermKind::RealConst(_))
+            )
         }
 
         let mut memo: FxHashMap<TermId, Option<TermId>> = FxHashMap::default();
@@ -1709,22 +1722,16 @@ impl ModelCompleter {
                         }
                         TermKind::Add(args) => {
                             let args: SmallVec<[TermId; 4]> = args.clone();
-                            let acc = AddAcc {
-                                sum_r: Rational64::from_integer(0),
-                                sum_i: BigInt::from(0i64),
-                                all_real: true,
-                                all_int: true,
-                            };
                             if let Some(&first) = args.first() {
                                 stack.push(Frame::AddFold {
                                     term: t_id,
                                     args,
                                     next: 1,
-                                    acc,
+                                    values: Vec::with_capacity(0),
                                 });
                                 stack.push(Frame::Enter(first));
                             } else {
-                                // `all_* && !args.is_empty()` can never hold.
+                                // `(+)` is not a constant here (as before).
                                 memo.insert(t_id, None);
                                 last = None;
                             }
@@ -1741,17 +1748,8 @@ impl ModelCompleter {
                     }
                 }
                 Frame::NegDone { term: t_id } => {
-                    let value = match last {
-                        Some(inner) => match manager.get(inner).map(|it| it.kind.clone()) {
-                            Some(TermKind::IntConst(n)) => {
-                                let neg_n = -n;
-                                Some(manager.mk_int(neg_n))
-                            }
-                            Some(TermKind::RealConst(r)) => Some(manager.mk_real(-r)),
-                            _ => None,
-                        },
-                        None => None,
-                    };
+                    let value =
+                        last.and_then(|inner| numeric_const(manager.mk_neg(inner), manager));
                     memo.insert(t_id, value);
                     last = value;
                 }
@@ -1759,46 +1757,30 @@ impl ModelCompleter {
                     term: t_id,
                     args,
                     next,
-                    mut acc,
+                    mut values,
                 } => {
                     // Fold the result of args[next - 1].
-                    match last {
-                        Some(c) => match manager.get(c).map(|ct| ct.kind.clone()) {
-                            Some(TermKind::RealConst(r)) => {
-                                acc.sum_r += r;
-                                acc.all_int = false;
-                            }
-                            Some(TermKind::IntConst(n)) => {
-                                acc.sum_r += Rational64::from_integer(n.to_i64().unwrap_or(0));
-                                acc.sum_i += n;
-                                acc.all_real = false;
-                            }
-                            _ => {
-                                acc.all_real = false;
-                                acc.all_int = false;
-                            }
-                        },
-                        None => {
-                            acc.all_real = false;
-                            acc.all_int = false;
-                        }
-                    }
+                    values.push(last);
                     if let Some(&next_arg) = args.get(next) {
                         stack.push(Frame::AddFold {
                             term: t_id,
                             args,
                             next: next + 1,
-                            acc,
+                            values,
                         });
                         stack.push(Frame::Enter(next_arg));
                     } else {
-                        // All operands folded (`args` is non-empty here).
-                        let value = if acc.all_int {
-                            Some(manager.mk_int(acc.sum_i))
-                        } else if acc.all_real {
-                            Some(manager.mk_real(acc.sum_r))
-                        } else {
-                            None
+                        // All operands folded (`args` is non-empty here): a
+                        // constant only when every operand is one and they
+                        // are all `Int` or all `Real`.
+                        let value = match values.into_iter().collect::<Option<Vec<_>>>() {
+                            Some(values)
+                                if values.iter().all(|&v| is_real_value(v, manager))
+                                    || values.iter().all(|&v| !is_real_value(v, manager)) =>
+                            {
+                                numeric_const(manager.mk_add(values), manager)
+                            }
+                            _ => None,
                         };
                         memo.insert(t_id, value);
                         last = value;
@@ -1823,22 +1805,9 @@ impl ModelCompleter {
                     term: t_id,
                     lhs_const,
                 } => {
-                    let value = match last {
-                        Some(rhs_const) => {
-                            let lhs_kind = manager.get(lhs_const).map(|t| t.kind.clone());
-                            let rhs_kind = manager.get(rhs_const).map(|t| t.kind.clone());
-                            match (lhs_kind, rhs_kind) {
-                                (Some(TermKind::IntConst(a)), Some(TermKind::IntConst(b))) => {
-                                    Some(manager.mk_int(a - b))
-                                }
-                                (Some(TermKind::RealConst(a)), Some(TermKind::RealConst(b))) => {
-                                    Some(manager.mk_real(a - b))
-                                }
-                                _ => None,
-                            }
-                        }
-                        None => None,
-                    };
+                    let value = last.and_then(|rhs_const| {
+                        numeric_const(manager.mk_sub(lhs_const, rhs_const), manager)
+                    });
                     memo.insert(t_id, value);
                     last = value;
                 }

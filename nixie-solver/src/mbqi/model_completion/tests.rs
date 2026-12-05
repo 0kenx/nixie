@@ -78,6 +78,48 @@ fn eval_to_const_pins_semantics() {
     assert_eq!(ModelCompleter::eval_to_const(x, &mut m), None);
 }
 
+/// `eval_to_const` folds through the constructors, so it is exact past
+/// `i64`. Its `Rational64` accumulators used to add, subtract and negate
+/// unchecked – `(+ i64::MAX i64::MAX)` panicked a checked build (every
+/// `Int` operand went into a `Rational64` side sum, used or not) and a
+/// `Real` sum past the range wrapped in a release one, here in the code
+/// that writes candidate model values. The nodes are built raw: the
+/// constructors would fold them before this evaluator ever saw them.
+#[test]
+fn eval_to_const_is_exact_past_i64() {
+    let mut m = TermManager::new();
+    let (int, real) = (m.sorts.int_sort, m.sorts.real_sort);
+    let (max, min) = (m.mk_int(i64::MAX), m.mk_int(i64::MIN));
+    let sum = m.intern_term(TermKind::Add(smallvec::smallvec![max, max]), int);
+    assert_eq!(
+        ModelCompleter::eval_to_const(sum, &mut m),
+        Some(m.mk_int(BigInt::from(i64::MAX) * 2))
+    );
+    let diff = m.intern_term(TermKind::Sub(min, max), int);
+    assert_eq!(
+        ModelCompleter::eval_to_const(diff, &mut m),
+        Some(m.mk_int(BigInt::from(i64::MIN) - BigInt::from(i64::MAX)))
+    );
+    let neg = m.intern_term(TermKind::Neg(min), int);
+    assert_eq!(
+        ModelCompleter::eval_to_const(neg, &mut m),
+        Some(m.mk_int(BigInt::from(1i128 << 63)))
+    );
+    // A Real sum the `Rational64` of a `RealConst` cannot hold is not a
+    // constant (it used to wrap); one it can, is.
+    let wide = m.mk_real(Rational64::new(4611686018427387904, 1));
+    let real_sum = m.intern_term(TermKind::Add(smallvec::smallvec![wide, wide]), real);
+    assert_eq!(ModelCompleter::eval_to_const(real_sum, &mut m), None);
+    let fits = m.mk_real(Rational64::new(i64::MAX, 2));
+    let real_sum = m.intern_term(TermKind::Add(smallvec::smallvec![fits, fits]), real);
+    assert_eq!(
+        ModelCompleter::eval_to_const(real_sum, &mut m),
+        Some(m.mk_real(Rational64::new(i64::MAX, 1)))
+    );
+    let real_diff = m.intern_term(TermKind::Sub(min, wide), real);
+    assert_eq!(ModelCompleter::eval_to_const(real_diff, &mut m), None);
+}
+
 /// A 12 500-deep Sub chain must evaluate on a 128 KiB stack (the retired
 /// recursion overflowed), both when it folds to a constant and when it
 /// short-circuits on a variable leaf.
