@@ -8,7 +8,6 @@ impl Simplex {
     /// Reset the solver
     pub fn reset(&mut self) {
         self.num_vars = 0;
-        self.num_slack = 0;
         self.assignment.clear();
         self.lower.clear();
         self.upper.clear();
@@ -21,10 +20,8 @@ impl Simplex {
         self.columns.clear();
         self.column_slots.clear();
         self.row_ids.clear();
-        self.row_scope_trail.clear();
         self.row_scope_marks = vec![0];
         self.basic.clear();
-        self.infeasible = None;
         self.propagated.clear();
         self.trail.clear();
         self.trail_limits.clear();
@@ -195,7 +192,6 @@ impl Simplex {
             if moved {
                 self.assignment_current = false;
             }
-            self.infeasible = None;
         }
     }
 

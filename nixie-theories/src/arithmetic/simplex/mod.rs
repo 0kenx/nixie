@@ -1695,8 +1695,6 @@ pub struct Simplex {
     s6: S6Candidates,
     /// Number of original variables
     num_vars: usize,
-    /// Number of slack variables
-    num_slack: usize,
     /// Current assignment (using delta-rationals for strict bounds)
     assignment: Vec<DeltaRational>,
     /// Lower bounds
@@ -1785,13 +1783,6 @@ pub struct Simplex {
     /// tableau.  Rebuild rounds re-assert the same atoms; without this
     /// each round minted a duplicate wide row (item 91).
     wide_row_ids: FxHashMap<BigLinKey, VarId>,
-    /// Rows (slack ids) interned inside the current decision scope, in
-    /// insertion order; `pop` removes them (and, transitively, any surviving
-    /// row that references them) from the tableau, mirroring the old
-    /// `NewSlack` structural undo.  Unlike that undo, VarIds themselves are
-    /// never recycled – only the ROWS die – so term interning, the parallel
-    /// arrays and every cached VarId stay valid forever.
-    row_scope_trail: Vec<VarId>,
     /// Marks into `row_scope_trail`, parallel to `trail_limits`.
     row_scope_marks: Vec<usize>,
     /// Basic variables
@@ -1804,8 +1795,6 @@ pub struct Simplex {
     /// only the key set. Maintained at the four `tableau` membership sites.
     basic_list: Vec<VarId>,
     basic_pos: Vec<u32>,
-    /// Infeasible basic variable (if any)
-    infeasible: Option<VarId>,
     /// Pending propagated bounds
     propagated: Vec<PropagatedBound>,
     /// Trail of undo operations
@@ -1871,7 +1860,6 @@ impl Simplex {
         Self {
             knobs,
             num_vars: 0,
-            num_slack: 0,
             pending_crossing: None,
             bound_ver: Vec::new(),
             aprop_track: false,
@@ -1898,12 +1886,10 @@ impl Simplex {
             column_slots: FxHashMap::default(),
             row_ids: FxHashMap::default(),
             wide_row_ids: FxHashMap::default(),
-            row_scope_trail: Vec::new(),
             row_scope_marks: vec![0],
             basic: Vec::new(),
             basic_list: Vec::new(),
             basic_pos: Vec::new(),
-            infeasible: None,
             propagated: Vec::new(),
             trail: Vec::new(),
             trail_limits: vec![0],
@@ -1997,7 +1983,6 @@ impl Simplex {
     /// Add a slack variable for a constraint
     fn new_slack(&mut self) -> VarId {
         let id = self.assignment.len() as VarId;
-        self.num_slack += 1;
         self.assignment.push(DeltaRational::zero());
         self.lower.push(None);
         self.upper.push(None);

@@ -18,7 +18,6 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
 use rustc_hash::FxHashMap;
-use std::collections::HashMap;
 
 /// Configuration for the evaluator.
 #[derive(Debug, Clone)]
@@ -96,10 +95,6 @@ impl Sign {
 
 /// Polynomial evaluator.
 pub struct Evaluator {
-    /// Cache: polynomial hash + assignment -> value
-    value_cache: HashMap<u64, BigRational>,
-    /// Cache: polynomial hash + assignment -> sign
-    sign_cache: HashMap<u64, Sign>,
     /// Number of evaluations performed.
     num_evaluations: u64,
     /// Number of cache hits.
@@ -115,18 +110,13 @@ impl Evaluator {
     /// Create a new evaluator with the given configuration.
     pub fn with_config(_config: EvaluatorConfig) -> Self {
         Self {
-            value_cache: HashMap::new(),
-            sign_cache: HashMap::new(),
             num_evaluations: 0,
             num_cache_hits: 0,
         }
     }
 
     /// Clear all caches.
-    pub fn clear(&mut self) {
-        self.value_cache.clear();
-        self.sign_cache.clear();
-    }
+    pub fn clear(&mut self) {}
 
     /// Get statistics.
     pub fn stats(&self) -> (u64, u64) {

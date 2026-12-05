@@ -345,10 +345,6 @@ pub struct AdvancedBitBlaster {
     aig: AigCircuit,
     /// Mapping from term to AIG edges (for bitvector terms)
     term_to_aig: FxHashMap<TermId, Vec<AigEdge>>,
-    /// Terms that have been bit-blasted
-    blasted_terms: FxHashSet<TermId>,
-    /// Terms pending lazy bit-blasting
-    pending_terms: VecDeque<TermId>,
     /// Polarity information for terms
     polarities: FxHashMap<TermId, Polarity>,
     /// Cut database for AIG nodes
@@ -374,8 +370,6 @@ impl AdvancedBitBlaster {
             stats: BitBlastStats::default(),
             aig: AigCircuit::new(),
             term_to_aig: FxHashMap::default(),
-            blasted_terms: FxHashSet::default(),
-            pending_terms: VecDeque::new(),
             polarities: FxHashMap::default(),
             cuts: FxHashMap::default(),
             node_to_var: FxHashMap::default(),
@@ -393,8 +387,6 @@ impl AdvancedBitBlaster {
     pub fn reset(&mut self) {
         self.aig = AigCircuit::new();
         self.term_to_aig.clear();
-        self.blasted_terms.clear();
-        self.pending_terms.clear();
         self.polarities.clear();
         self.cuts.clear();
         self.node_to_var.clear();

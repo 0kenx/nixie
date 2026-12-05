@@ -22,7 +22,6 @@ use super::conflict_driven::ConflictScores;
 use super::counterexample::{CounterExampleGenerator, enumerate_combinations};
 use super::heuristics::MBQIBudget;
 use super::instantiation::InstantiationEngine;
-use super::lazy_instantiation::LazyInstantiator;
 use super::model_checker::{MinedFalsifier, ModelCheckOutcome, ModelChecker};
 use super::model_completion::CompletedModel;
 use super::model_completion::ModelCompleter;
@@ -90,8 +89,6 @@ pub struct MBQIIntegration {
     pub(crate) publication_candidate: Option<CompletedModel>,
     /// Instantiation engine
     instantiation_engine: InstantiationEngine,
-    /// Lazy instantiator
-    lazy_instantiator: LazyInstantiator,
     /// Counterexample generator
     cex_generator: CounterExampleGenerator,
     /// Z3-style nested-solver model checker (see `model_checker`)
@@ -198,7 +195,6 @@ impl MBQIIntegration {
             model_completer: ModelCompleter::new(),
             publication_candidate: None,
             instantiation_engine: InstantiationEngine::new(),
-            lazy_instantiator: LazyInstantiator::new(),
 
             cex_generator: CounterExampleGenerator::new(),
             model_checker: ModelChecker::new(),
@@ -1686,7 +1682,6 @@ impl MBQIIntegration {
             self.start_time = None;
         }
         self.instantiation_engine.clear_caches();
-        self.lazy_instantiator.clear();
     }
 
     /// Collect ground terms from a trigger pattern and seed them as MBQI

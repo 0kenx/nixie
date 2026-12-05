@@ -90,8 +90,6 @@ pub struct LearnedClause {
 pub struct ClauseMinimizer {
     /// Seen variables during minimization
     seen: FxHashSet<TermId>,
-    /// Variables to analyze
-    analyze_stack: Vec<TermId>,
 }
 
 /// Configuration for clause learning.
@@ -327,7 +325,6 @@ impl ClauseLearner {
     /// Recursive clause minimization.
     fn recursive_minimize(&mut self, clause: &[TermId]) -> Result<Vec<TermId>, String> {
         self.minimizer.seen.clear();
-        self.minimizer.analyze_stack.clear();
 
         // Mark all clause literals as seen
         for &lit in clause {
@@ -741,7 +738,6 @@ impl ClauseMinimizer {
     pub fn new() -> Self {
         Self {
             seen: FxHashSet::default(),
-            analyze_stack: Vec::new(),
         }
     }
 

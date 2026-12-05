@@ -105,8 +105,6 @@ pub struct LiftingEngine {
     config: LiftingConfig,
     /// Statistics.
     stats: LiftingStats,
-    /// Cache for polynomial evaluations.
-    eval_cache: FxHashMap<(usize, Vec<BigRational>), BigRational>,
     /// Cells at each dimension.
     cells_by_dimension: FxHashMap<usize, Vec<Cell>>,
     /// Next cell index.
@@ -119,7 +117,6 @@ impl LiftingEngine {
         Self {
             config,
             stats: LiftingStats::default(),
-            eval_cache: FxHashMap::default(),
             cells_by_dimension: FxHashMap::default(),
             next_cell_index: 0,
         }
@@ -340,7 +337,6 @@ impl LiftingEngine {
 
     /// Reset engine state.
     pub fn reset(&mut self) {
-        self.eval_cache.clear();
         self.cells_by_dimension.clear();
         self.next_cell_index = 0;
         self.stats = LiftingStats::default();

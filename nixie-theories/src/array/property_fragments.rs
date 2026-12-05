@@ -760,8 +760,6 @@ pub struct QuantifierComplexityAnalyzer {
     max_nesting: usize,
     /// Number of quantifier alternations
     num_alternations: usize,
-    /// Quantified variables by level
-    vars_by_level: Vec<Vec<u32>>,
 }
 
 impl Default for QuantifierComplexityAnalyzer {
@@ -776,7 +774,6 @@ impl QuantifierComplexityAnalyzer {
         Self {
             max_nesting: 0,
             num_alternations: 0,
-            vars_by_level: Vec::new(),
         }
     }
 
@@ -800,7 +797,6 @@ impl QuantifierComplexityAnalyzer {
     pub fn reset(&mut self) {
         self.max_nesting = 0;
         self.num_alternations = 0;
-        self.vars_by_level.clear();
     }
 }
 

@@ -73,6 +73,7 @@ lint:
     just cite-gate
     just config-gate
     just fields-gate
+    just dead-state-gate
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -169,6 +170,7 @@ verify:
     just cite-gate
     just config-gate
     just fields-gate
+    just dead-state-gate
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
@@ -307,6 +309,17 @@ fields-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/solver_fields.py --fail-over sat=29,solver=35,theory_manager=71,euf=38,bv=39,simplex=40,nlsat=38 --fail-over-super sat=29,solver=32,theory_manager=1,euf=0,bv=0,simplex=1,nlsat=38
+
+# Fields that are written but never read (issue #134): `dead_code` counts
+# `self.queue.clear()` and `self.counter += 1` as uses, so a vestige of a
+# removed feature outlives every other gate. `scripts/dead_state.py` reports a
+# field whose only accesses in its crate are `.clear()`, or – in a struct
+# without a `Debug` derive – assignments; alias fields (`&`, `*`) are exempt.
+dead-state-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/dead_state.py
+    echo "dead state: no field is written but never read"
 
 manifest-gate:
     #!/usr/bin/env bash

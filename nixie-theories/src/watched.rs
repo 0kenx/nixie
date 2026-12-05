@@ -122,8 +122,6 @@ pub struct WatchList {
     constraints: FxHashMap<u32, WatchedConstraint>,
     /// Next available constraint ID
     next_id: u32,
-    /// Queue of constraints to check
-    check_queue: VecDeque<u32>,
     /// Statistics
     stats: WatchStats,
 }
@@ -155,7 +153,6 @@ impl WatchList {
             watches: FxHashMap::default(),
             constraints: FxHashMap::default(),
             next_id: 1,
-            check_queue: VecDeque::new(),
             stats: WatchStats::default(),
         }
     }
@@ -282,7 +279,6 @@ impl WatchList {
     pub fn clear(&mut self) {
         self.watches.clear();
         self.constraints.clear();
-        self.check_queue.clear();
         self.next_id = 1;
     }
 

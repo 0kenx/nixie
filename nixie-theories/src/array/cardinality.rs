@@ -380,8 +380,6 @@ pub enum SymmetryPattern {
 pub struct CardinalityReasoner {
     /// Constraint manager
     manager: CardinalityConstraintManager,
-    /// Derived bounds
-    derived_bounds: FxHashMap<u32, CardinalityBound>,
     /// Conflict detection
     conflicts: Vec<CardinalityConflict>,
 }
@@ -408,7 +406,6 @@ impl CardinalityReasoner {
     pub fn new() -> Self {
         Self {
             manager: CardinalityConstraintManager::new(),
-            derived_bounds: FxHashMap::default(),
             conflicts: Vec::new(),
         }
     }
@@ -508,7 +505,6 @@ impl CardinalityReasoner {
     /// Clear all state
     pub fn clear(&mut self) {
         self.manager.clear();
-        self.derived_bounds.clear();
         self.conflicts.clear();
     }
 }

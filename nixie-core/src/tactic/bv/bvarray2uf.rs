@@ -22,12 +22,8 @@
 //! - Bruttomesso et al.: "A Lazy and Layered SMT(BV) Solver"
 
 use crate::error::Result;
-use crate::prelude::*;
 use crate::tactic::core::{Goal, Tactic, TacticResult};
 use core::fmt;
-
-/// Array identifier.
-pub type ArrayId = usize;
 
 /// Uninterpreted function identifier.
 pub type FunctionId = usize;
@@ -70,8 +66,6 @@ pub struct BvArray2UfStats {
 pub struct BvArray2UfTactic {
     /// Configuration.
     config: BvArray2UfConfig,
-    /// Mapping from arrays to uninterpreted functions.
-    array_to_uf: FxHashMap<ArrayId, FunctionId>,
     /// Next function ID.
     next_function_id: FunctionId,
     /// Statistics.
@@ -83,7 +77,6 @@ impl BvArray2UfTactic {
     pub fn new(config: BvArray2UfConfig) -> Self {
         Self {
             config,
-            array_to_uf: FxHashMap::default(),
             next_function_id: 0,
             stats: BvArray2UfStats::default(),
         }
@@ -101,7 +94,6 @@ impl BvArray2UfTactic {
 
     /// Reset tactic state.
     pub fn reset(&mut self) {
-        self.array_to_uf.clear();
         self.next_function_id = 0;
         self.stats = BvArray2UfStats::default();
     }

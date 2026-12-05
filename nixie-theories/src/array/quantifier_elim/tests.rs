@@ -159,11 +159,6 @@ fn test_quantifier_pattern() {
 }
 
 #[test]
-fn test_model_projection() {
-    let _projection = ModelProjection {};
-}
-
-#[test]
 fn test_multiple_trigger_vars() {
     let mut strategy = QuantifierInstantiationStrategy::new();
 

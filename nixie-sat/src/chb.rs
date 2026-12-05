@@ -57,8 +57,6 @@ pub struct CHB {
     heap: BinaryHeap<VarScore>,
     /// Track which variables are in the heap
     in_heap: Vec<bool>,
-    /// Position map for faster updates
-    positions: FxHashMap<Var, usize>,
 }
 
 impl CHB {
@@ -71,7 +69,6 @@ impl CHB {
             min_step_size: 0.06,
             heap: BinaryHeap::new(),
             in_heap: vec![false; num_vars],
-            positions: FxHashMap::default(),
         }
     }
 
@@ -138,7 +135,6 @@ impl CHB {
         self.scores.clear();
         self.heap.clear();
         self.in_heap.clear();
-        self.positions.clear();
         self.step_size = 0.4;
     }
 

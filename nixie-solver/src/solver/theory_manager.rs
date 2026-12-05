@@ -3,10 +3,10 @@
 use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use nixie_sat::{Lit, TheoryCallback, TheoryCheckResult, Var};
+use nixie_theories::Theory;
 use nixie_theories::arithmetic::ArithSolver;
 use nixie_theories::bv::BvSolver;
 use nixie_theories::euf::EufSolver;
-use nixie_theories::{EqualityNotification, Theory};
 use num_rational::Rational64;
 use num_traits::ToPrimitive;
 use smallvec::SmallVec;
@@ -448,10 +448,6 @@ pub(crate) struct TheoryManager<'a> {
     processed_count: usize,
     /// Theory checking mode
     theory_mode: TheoryMode,
-    /// Pending equality notifications for Nelson-Oppen
-    pending_equalities: Vec<EqualityNotification>,
-    /// Processed equalities (to avoid duplicates)
-    processed_equalities: FxHashMap<(TermId, TermId), bool>,
     /// Reference to solver statistics (for tracking)
     statistics: &'a mut Statistics,
     /// Maximum conflicts allowed (0 = unlimited)
@@ -855,8 +851,6 @@ impl<'a> TheoryManager<'a> {
             processed_count: 0,
             theory_mode,
             knobs,
-            pending_equalities: Vec::new(),
-            processed_equalities: FxHashMap::default(),
             statistics,
             max_conflicts,
             has_array_ops,

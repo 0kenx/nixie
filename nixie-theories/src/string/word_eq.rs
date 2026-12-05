@@ -133,8 +133,6 @@ pub struct CaseSplit {
     pub subst: Substitution,
     /// Remaining equations after this split
     pub equations: Vec<WordEquation>,
-    /// Length constraints implied by this case
-    pub length_constraints: Vec<LengthConstraint>,
 }
 
 /// Length constraint
@@ -204,8 +202,6 @@ pub struct WordEqSolver {
     solved: Vec<WordEquation>,
     /// Visited states for loop detection
     visited: FxHashSet<u64>,
-    /// Length constraints
-    length_constraints: Vec<LengthConstraint>,
     /// Current recursion depth
     depth: usize,
     /// Number of splits performed
@@ -240,7 +236,6 @@ impl WordEqSolver {
             pending: VecDeque::new(),
             solved: Vec::new(),
             visited: FxHashSet::default(),
-            length_constraints: Vec::new(),
             depth: 0,
             splits: 0,
             stats: WordEqStats::default(),
@@ -441,12 +436,6 @@ impl WordEqSolver {
                 rhs: subst.apply(&new_rhs),
                 origin: eq.origin,
             }],
-            length_constraints: vec![LengthConstraint {
-                var,
-                coef: 1,
-                rel: Relation::Eq,
-                value: 0,
-            }],
         });
 
         // Case 2: var = first_char + var'
@@ -497,12 +486,6 @@ impl WordEqSolver {
             cases.push(CaseSplit {
                 subst,
                 equations: vec![new_eq],
-                length_constraints: vec![LengthConstraint {
-                    var,
-                    coef: 1,
-                    rel: Relation::Ge,
-                    value: 1,
-                }],
             });
         }
 
@@ -546,12 +529,6 @@ impl WordEqSolver {
                 rhs: subst.apply(&eq.rhs),
                 origin: eq.origin,
             }],
-            length_constraints: vec![LengthConstraint {
-                var: v1,
-                coef: 1,
-                rel: Relation::Eq,
-                value: 0,
-            }],
         });
 
         // Case 2: v2 = ""
@@ -565,12 +542,6 @@ impl WordEqSolver {
                     atoms: eq.rhs.atoms[1..].iter().cloned().collect(),
                 }),
                 origin: eq.origin,
-            }],
-            length_constraints: vec![LengthConstraint {
-                var: v2,
-                coef: 1,
-                rel: Relation::Eq,
-                value: 0,
             }],
         });
 
@@ -588,7 +559,6 @@ impl WordEqSolver {
                 }),
                 origin: eq.origin,
             }],
-            length_constraints: vec![],
         });
 
         NielsenResult::Split(cases)
@@ -666,7 +636,6 @@ impl WordEqSolver {
         self.pending.clear();
         self.solved.clear();
         self.visited.clear();
-        self.length_constraints.clear();
         self.depth = 0;
         self.splits = 0;
     }

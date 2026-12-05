@@ -214,15 +214,7 @@ impl QuantifierEliminationContext {
 pub struct ArrayQuantifierEliminator {
     /// Elimination context
     context: QuantifierEliminationContext,
-    /// Eliminated formulas
-    eliminated_formulas: Vec<TermId>,
-    /// Model-based projection cache
-    mbp_cache: FxHashMap<u32, ModelProjection>,
 }
-
-/// Model-based projection result
-#[derive(Debug, Clone)]
-pub struct ModelProjection {}
 
 impl Default for ArrayQuantifierEliminator {
     fn default() -> Self {
@@ -235,8 +227,6 @@ impl ArrayQuantifierEliminator {
     pub fn new() -> Self {
         Self {
             context: QuantifierEliminationContext::new(),
-            eliminated_formulas: Vec::new(),
-            mbp_cache: FxHashMap::default(),
         }
     }
 
@@ -507,8 +497,6 @@ impl ArrayQuantifierEliminator {
     /// Clear all state
     pub fn clear(&mut self) {
         self.context.clear();
-        self.eliminated_formulas.clear();
-        self.mbp_cache.clear();
     }
 }
 

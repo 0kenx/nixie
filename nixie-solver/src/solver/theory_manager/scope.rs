@@ -231,8 +231,6 @@ impl TheoryManager<'_> {
         self.interned_string_constants.clear();
         self.bool_true_node = None;
         self.bool_false_node = None;
-        self.processed_equalities.clear();
-        self.pending_equalities.clear();
         // The proof forest these explanations were read out of is gone; the
         // equalities they justified are gone from the tableau with it.
         self.derived_reasons.clear();

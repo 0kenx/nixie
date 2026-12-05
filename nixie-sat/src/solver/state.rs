@@ -68,8 +68,6 @@ pub(crate) struct Analysis {
     pub(super) learnt: SmallVec<[Lit; 32]>,
     /// Seen flags for conflict analysis
     pub(crate) seen: Vec<bool>,
-    /// Analyze stack
-    pub(super) analyze_stack: Vec<Lit>,
     /// Level marks for LBD computation
     pub(super) level_marks: Vec<u32>,
     /// Current mark counter for LBD computation

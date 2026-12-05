@@ -881,7 +881,6 @@ impl Solver {
         self.stats = SolverStats::default();
         self.analysis.learnt.clear();
         self.analysis.seen.clear();
-        self.analysis.analyze_stack.clear();
         self.incr.root_units.clear();
         self.lrat_ids.pending_parse_unit_flushes.clear();
         self.assertion_levels.clear();

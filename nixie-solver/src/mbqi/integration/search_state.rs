@@ -135,7 +135,6 @@ impl MBQIIntegration {
             self.start_time = None;
         }
         self.instantiation_engine.clear_caches();
-        self.lazy_instantiator.clear();
         // The persistent structure and the assertion gate's inputs are
         // search state too (see `ModelCompleter::reset_structure`): the
         // structure is derived from one search's ground models, and its

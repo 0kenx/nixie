@@ -1875,7 +1875,6 @@ impl Solver {
                 otfs_analyzed: SmallVec::new(),
                 learnt: SmallVec::new(),
                 seen: Vec::new(),
-                analyze_stack: Vec::new(),
                 level_marks: Vec::new(),
                 lbd_mark: 0,
                 cadical_used: Vec::new(),
