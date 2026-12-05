@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `155a5f7e` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `d6c8af0a` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -57,8 +57,9 @@ what the next session should read first.
 | `5ebb9860` | #132 | the secondary list, first half: `rewrite_and` / `or`, the six FP predicates, the two quantifier constructors, the parser's `expect_*`, the facade's `assert_*` – one body each (−94); counter-identical, 1.0004 **Secondary list met** (`5ebb9860`, `c373523c`, `4db182af`), except the `ematching/{trigger,pattern}.rs` walks, which share nothing a deletion can reach (different child lists and containers). |
 | `c373523c` | #132 | `qe_lite`'s two quantifier loops, `cooper.rs`'s copy of `find_var_sort`, the two De Morgan validators – one body each (−36); counter-identical, 1.0003 |
 | `4db182af` | #132 | the four prefix / suffix checks – one body per rewriter over a shared `End` (−5); counter-identical, 1.0000 |
-| `a128fa33` | #134 | **three of five under the ceiling**: `EufSolver` 38 (`a128fa33`), `BvSolver` 39 (`155a5f7e`), `NlsatSolver` 38; the census and the ratchet cover all five (`theory_manager=71, euf=38, bv=39, simplex=44, nlsat=38`). **Open**: `Simplex` 44, `TheoryManager` 71 (in #125's active path – combine.rs 10 fields, scope.rs 5), the CLI `Args` 91, the function splits |
+| `a128fa33` | #134 | **four of five under the ceiling**: `EufSolver` 38, `BvSolver` 39, `Simplex` 40, `NlsatSolver` 38, each with a `state.rs` and the ratchet (`theory_manager=71, euf=38, bv=39, simplex=40, nlsat=38`). **Open**: `TheoryManager` 71 (combine.rs 10 fields, scope.rs 5 – but in #125's active path), the CLI `Args` 91 (same), the function splits |
 | `155a5f7e` | #134 | `BvSolver` 51 → 39: `Budget`, `Caches`, `GateHashes`, `ExternalBuild`, `ModelSnapshot` in `bv/solver/state.rs`; `just fields-gate` ratchets `bv=39`; counter-identical (25 cells 1.0003, 53 division cells 1.0013) |
+| `d6c8af0a` | #134 | `Simplex` 44 → 40: `S6Candidates` in `arithmetic/simplex/state.rs`; ratchet `simplex=40`; counter-identical, 1.0004 |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -234,6 +235,20 @@ before it.
   failing test alone before believing a regression.
 * **Never put a line count in a title without `git diff --numstat` per file** –
   three titles in a row were off (a two-file stat read as one file's).
+
+## Component extraction, the recipe that works (#134)
+
+`scripts/solver_fields.py` names the single-owner fields per file; a
+component is the group with one concern. The extraction is scripted: cut
+the fields with their docs out of the struct, write them into
+`<solver>/state.rs` as `pub(super)` fields, rewrite `receiver.field` (any
+receiver, whitespace allowed between them – rustfmt splits `self` onto its
+own line) in the module's files only (the FP solver has a `last_sat_model`
+of its own), and check the constructor for values a derived `Default` would
+change (`atom_epoch: 1`, `s6_all: true`). A new file in `nixie-theories`
+needs `Vec` from the crate prelude under `no_std` only:
+`#[cfg(not(feature = "std"))] use crate::prelude::Vec;` – `just verify`'s
+`no_std` check fails without it and `-D warnings` fails with it under `std`.
 
 ## A probe that passed a bug (#132)
 
