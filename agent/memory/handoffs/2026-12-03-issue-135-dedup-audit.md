@@ -1,6 +1,6 @@
 # Handoff – issue #135: the duplication and refactoring audit, wave 1 begun
 
-**Handoff** – 2026-12-03, on `main` after the commit that follows `569f16fb` (the first session started
+**Handoff** – 2026-12-03, on `main` after the commit that follows `1b27ad68` (the first session started
 at `138078f5`, one studies commit after `a158414f`; a second session the
 same day continued from `5ede3faa`). Issue #135 is the
 umbrella of the audit at `9066b186`: eight child issues (#127–#134) in
@@ -50,8 +50,10 @@ what the next session should read first.
 | `02494b51` | #131, #132 | the four inequality assertions: one `assert_bound` over an `Ineq` (−60); counter-identical, 1.0002 |
 | `421c2598` | #131, #132 | `gate_and` / `gate_or` / `gate_xor`: one `gate` over a `Gate`; the bitwise triples in `solver.rs` and `aig_builder.rs`: one body each (−51); counter-identical, also on 53 division cells |
 | `9c8ebcb4` | #131, #132 | `MemberStore`'s three binary propagators: one scaffold over a `BinOp` (−48); counter-identical, 1.0005 |
-| `776e8297` | #133 | the MBQI counterexample evaluator's twelve `eval_*` folds and `Model::eval`'s `Neg` / `fold_div_mod` are the `TermManager` constructors' (a 49 435-check differential found no difference); fixes an out-of-range Real quotient that was divided unchecked (−156) |
+| `776e8297` | #133 | **items 1–3 met as far as they are deletions**: the four term-level evaluators fold through the constructors (`776e8297`, `569f16fb`, `5ca744e4`, `1b27ad68`); three unchecked-arithmetic bug classes fixed on the way. **Open, needs a maintainer decision**: the three value-level combiners (~900 lines over three value types with three precision policies) – the parametric `Numeric` proposal is on the issue; do not start it without the nod |
 | `569f16fb` | #133 | the model checker's `Rational64` folds are checked, overflow is the constructors' (exact); `Neg` and the four comparisons are the constructors' (−17); fixes a wrap that MBQI's verdict trusted |
+| `5ca744e4` | #133 | model completion's `eval_to_const` folds through the constructors (18 000-tree differential); fixes unchecked `Rational64` sums in the code that writes model values (−31) |
+| `1b27ad68` | #133 | the two odometer enumerators are one; the integration's three `simplify_*` folds are the constructors' (−82) – item 3 met |
 
 Every commit carries its own measurements; the protocol is below.
 
@@ -219,6 +221,14 @@ before it.
   fails in a file you did not touch, check `git log -1 -- <file>` before
   believing it is yours – `47d90f50` landed `provecheck.rs` unformatted and
   the next upstream commit formatted it again.
+
+* **Two more load-sensitive tests**: `qfidl_dl_regressions::qfidl_qlock_11_base_is_unsat`
+  and `uflra_quantifier_regressions::set9_family_answers_sat` fail under a full
+  parallel `nixie-solver` run when the 20-core load average is ~25 (the machine
+  is shared); each passes alone in 3.5 s / 38 s and on a quiet rerun. Run the
+  failing test alone before believing a regression.
+* **Never put a line count in a title without `git diff --numstat` per file** –
+  three titles in a row were off (a two-file stat read as one file's).
 
 ## An incident, so it is not repeated
 
