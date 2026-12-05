@@ -19,7 +19,7 @@
 //! let simplified = regex.rewrite(term, &mut ctx, &mut manager)?;
 //! ```
 
-use super::{RewriteContext, RewriteResult, Rewriter};
+use super::{End, RewriteContext, RewriteResult, Rewriter};
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::*;
 
@@ -313,80 +313,51 @@ impl RegexRewriter {
         RewriteResult::Unchanged(term)
     }
 
-    /// Rewrite str.prefixof
-    fn rewrite_str_prefix(
+    /// Rewrite `str.prefixof` or `str.suffixof` (`end`): an empty part
+    /// holds, a string holds of itself, two literals fold, the rest is
+    /// rebuilt.
+    fn rewrite_end(
         &mut self,
-        prefix: TermId,
+        part: TermId,
         s: TermId,
+        end: End,
+        rules: [&'static str; 3],
+        build: fn(&mut TermManager, TermId, TermId) -> TermId,
         ctx: &mut RewriteContext,
         manager: &mut TermManager,
     ) -> RewriteResult {
-        let term = manager.mk_str_prefixof(prefix, s);
+        let [empty, itself, consts] = rules;
+        let lit = |t: &crate::ast::Term| match &t.kind {
+            TermKind::StringLit(s) => Some(s.clone()),
+            _ => None,
+        };
 
         // str.prefixof("", s) -> true
-        if let Some(t) = manager.get(prefix)
-            && let TermKind::StringLit(pre_str) = &t.kind
-            && pre_str.is_empty()
+        if manager
+            .get(part)
+            .and_then(lit)
+            .is_some_and(|p| p.is_empty())
         {
-            ctx.stats_mut().record_rule("regex_prefix_empty");
+            ctx.stats_mut().record_rule(empty);
             return RewriteResult::Rewritten(manager.mk_true());
         }
 
         // str.prefixof(s, s) -> true
-        if prefix == s {
-            ctx.stats_mut().record_rule("regex_prefix_self");
+        if part == s {
+            ctx.stats_mut().record_rule(itself);
             return RewriteResult::Rewritten(manager.mk_true());
         }
 
         // If both are constants, we can evaluate
-        if let (Some(t_pre), Some(t_s)) = (manager.get(prefix), manager.get(s))
-            && let (TermKind::StringLit(pre_str), TermKind::StringLit(s_str)) =
-                (&t_pre.kind, &t_s.kind)
-        {
-            let result = s_str.starts_with(pre_str.as_str());
-            ctx.stats_mut().record_rule("regex_prefix_const");
-            return RewriteResult::Rewritten(manager.mk_bool(result));
+        if let (Some(p), Some(s_lit)) = (
+            manager.get(part).and_then(lit),
+            manager.get(s).and_then(lit),
+        ) {
+            ctx.stats_mut().record_rule(consts);
+            return RewriteResult::Rewritten(manager.mk_bool(end.holds(&s_lit, &p)));
         }
 
-        RewriteResult::Unchanged(term)
-    }
-
-    /// Rewrite str.suffixof
-    fn rewrite_str_suffix(
-        &mut self,
-        suffix: TermId,
-        s: TermId,
-        ctx: &mut RewriteContext,
-        manager: &mut TermManager,
-    ) -> RewriteResult {
-        let term = manager.mk_str_suffixof(suffix, s);
-
-        // str.suffixof("", s) -> true
-        if let Some(t) = manager.get(suffix)
-            && let TermKind::StringLit(suf_str) = &t.kind
-            && suf_str.is_empty()
-        {
-            ctx.stats_mut().record_rule("regex_suffix_empty");
-            return RewriteResult::Rewritten(manager.mk_true());
-        }
-
-        // str.suffixof(s, s) -> true
-        if suffix == s {
-            ctx.stats_mut().record_rule("regex_suffix_self");
-            return RewriteResult::Rewritten(manager.mk_true());
-        }
-
-        // If both are constants, we can evaluate
-        if let (Some(t_suf), Some(t_s)) = (manager.get(suffix), manager.get(s))
-            && let (TermKind::StringLit(suf_str), TermKind::StringLit(s_str)) =
-                (&t_suf.kind, &t_s.kind)
-        {
-            let result = s_str.ends_with(suf_str.as_str());
-            ctx.stats_mut().record_rule("regex_suffix_const");
-            return RewriteResult::Rewritten(manager.mk_bool(result));
-        }
-
-        RewriteResult::Unchanged(term)
+        RewriteResult::Unchanged(build(manager, part, s))
     }
 }
 
@@ -448,9 +419,33 @@ impl Rewriter for RegexRewriter {
                 self.rewrite_str_contains(*s, *substr, ctx, manager)
             }
 
-            TermKind::StrPrefixOf(prefix, s) => self.rewrite_str_prefix(*prefix, *s, ctx, manager),
+            TermKind::StrPrefixOf(prefix, s) => self.rewrite_end(
+                *prefix,
+                *s,
+                End::Prefix,
+                [
+                    "regex_prefix_empty",
+                    "regex_prefix_self",
+                    "regex_prefix_const",
+                ],
+                TermManager::mk_str_prefixof,
+                ctx,
+                manager,
+            ),
 
-            TermKind::StrSuffixOf(suffix, s) => self.rewrite_str_suffix(*suffix, *s, ctx, manager),
+            TermKind::StrSuffixOf(suffix, s) => self.rewrite_end(
+                *suffix,
+                *s,
+                End::Suffix,
+                [
+                    "regex_suffix_empty",
+                    "regex_suffix_self",
+                    "regex_suffix_const",
+                ],
+                TermManager::mk_str_suffixof,
+                ctx,
+                manager,
+            ),
 
             _ => RewriteResult::Unchanged(term),
         }

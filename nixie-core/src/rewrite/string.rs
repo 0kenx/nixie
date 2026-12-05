@@ -8,7 +8,7 @@
 //! - Contains/prefix/suffix simplification
 //! - String-to-int and int-to-string handling
 
-use super::{RewriteContext, RewriteResult, Rewriter};
+use super::{End, RewriteContext, RewriteResult, Rewriter};
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::*;
 use num_bigint::BigInt;
@@ -224,76 +224,42 @@ impl StringRewriter {
         RewriteResult::Unchanged(manager.mk_str_contains(haystack, needle))
     }
 
-    /// Rewrite string prefix check
-    fn rewrite_prefixof(
+    /// Rewrite a prefix or suffix check (`end`): an empty part holds, a
+    /// string holds of itself, two constants fold, the rest is rebuilt.
+    fn rewrite_end(
         &mut self,
-        prefix: TermId,
+        part: TermId,
         str_arg: TermId,
+        end: End,
+        rules: [&'static str; 3],
+        build: fn(&mut TermManager, TermId, TermId) -> TermId,
         ctx: &mut RewriteContext,
         manager: &mut TermManager,
     ) -> RewriteResult {
+        let [empty, itself, consts] = rules;
+
         // prefixof("", s) → true
-        if self.is_empty_str(prefix, manager) {
-            ctx.stats_mut().record_rule("str_prefix_empty");
+        if self.is_empty_str(part, manager) {
+            ctx.stats_mut().record_rule(empty);
             return RewriteResult::Rewritten(manager.mk_true());
         }
 
         // prefixof(s, s) → true
-        if prefix == str_arg {
-            ctx.stats_mut().record_rule("str_prefix_self");
+        if part == str_arg {
+            ctx.stats_mut().record_rule(itself);
             return RewriteResult::Rewritten(manager.mk_true());
         }
 
         // Constant folding
         if let (Some(p), Some(s)) = (
-            self.get_str_const(prefix, manager),
+            self.get_str_const(part, manager),
             self.get_str_const(str_arg, manager),
         ) {
-            ctx.stats_mut().record_rule("str_prefix_const");
-            if s.starts_with(&p) {
-                return RewriteResult::Rewritten(manager.mk_true());
-            } else {
-                return RewriteResult::Rewritten(manager.mk_false());
-            }
+            ctx.stats_mut().record_rule(consts);
+            return RewriteResult::Rewritten(manager.mk_bool(end.holds(&s, &p)));
         }
 
-        RewriteResult::Unchanged(manager.mk_str_prefixof(prefix, str_arg))
-    }
-
-    /// Rewrite string suffix check
-    fn rewrite_suffixof(
-        &mut self,
-        suffix: TermId,
-        str_arg: TermId,
-        ctx: &mut RewriteContext,
-        manager: &mut TermManager,
-    ) -> RewriteResult {
-        // suffixof("", s) → true
-        if self.is_empty_str(suffix, manager) {
-            ctx.stats_mut().record_rule("str_suffix_empty");
-            return RewriteResult::Rewritten(manager.mk_true());
-        }
-
-        // suffixof(s, s) → true
-        if suffix == str_arg {
-            ctx.stats_mut().record_rule("str_suffix_self");
-            return RewriteResult::Rewritten(manager.mk_true());
-        }
-
-        // Constant folding
-        if let (Some(su), Some(s)) = (
-            self.get_str_const(suffix, manager),
-            self.get_str_const(str_arg, manager),
-        ) {
-            ctx.stats_mut().record_rule("str_suffix_const");
-            if s.ends_with(&su) {
-                return RewriteResult::Rewritten(manager.mk_true());
-            } else {
-                return RewriteResult::Rewritten(manager.mk_false());
-            }
-        }
-
-        RewriteResult::Unchanged(manager.mk_str_suffixof(suffix, str_arg))
+        RewriteResult::Unchanged(build(manager, part, str_arg))
     }
 
     /// Rewrite string indexof
@@ -574,8 +540,24 @@ impl Rewriter for StringRewriter {
             TermKind::StrContains(haystack, needle) => {
                 self.rewrite_contains(*haystack, *needle, ctx, manager)
             }
-            TermKind::StrPrefixOf(prefix, s) => self.rewrite_prefixof(*prefix, *s, ctx, manager),
-            TermKind::StrSuffixOf(suffix, s) => self.rewrite_suffixof(*suffix, *s, ctx, manager),
+            TermKind::StrPrefixOf(prefix, s) => self.rewrite_end(
+                *prefix,
+                *s,
+                End::Prefix,
+                ["str_prefix_empty", "str_prefix_self", "str_prefix_const"],
+                TermManager::mk_str_prefixof,
+                ctx,
+                manager,
+            ),
+            TermKind::StrSuffixOf(suffix, s) => self.rewrite_end(
+                *suffix,
+                *s,
+                End::Suffix,
+                ["str_suffix_empty", "str_suffix_self", "str_suffix_const"],
+                TermManager::mk_str_suffixof,
+                ctx,
+                manager,
+            ),
             TermKind::StrIndexOf(haystack, needle, start) => {
                 self.rewrite_indexof(*haystack, *needle, *start, ctx, manager)
             }

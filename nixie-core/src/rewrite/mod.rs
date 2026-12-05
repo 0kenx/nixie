@@ -43,6 +43,24 @@ use crate::ast::{TermId, TermManager};
 use crate::prelude::*;
 use core::fmt::Debug;
 
+/// Which end of a string a `prefixof` / `suffixof` looks at, for the
+/// string and regex rewriters' end checks.
+#[derive(Clone, Copy)]
+pub(crate) enum End {
+    Prefix,
+    Suffix,
+}
+
+impl End {
+    /// Whether `s` has `part` at this end.
+    pub(crate) fn holds(self, s: &str, part: &str) -> bool {
+        match self {
+            End::Prefix => s.starts_with(part),
+            End::Suffix => s.ends_with(part),
+        }
+    }
+}
+
 /// Result of a rewrite operation
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RewriteResult {
