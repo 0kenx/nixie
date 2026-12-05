@@ -134,7 +134,7 @@ fn gb_selection_scan_share_on_dense_quadratics() {
         }
         nixie_math::ff::grobner::reset_gb_selection_counts();
         let mut b = GrobnerBudget::new(budget);
-        let start = std::time::Instant::now();
+        let start = nixie_time::Instant::now();
         let result = grobner_basis(&f, &inputs, &mut b);
         let elapsed = start.elapsed();
         let (keys, selections) = nixie_math::ff::grobner::gb_selection_counts();
