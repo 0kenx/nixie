@@ -178,16 +178,26 @@ impl ArithSolver {
     /// conditions.  Content addressing cannot do that: the row is a pure
     /// definition `slack = form`, and only the caller's own trailed bound
     /// ever constrains it.)
+    /// The slack of the row `lhs ∘ rhs` interned for `reason`: the row the
+    /// atom interned before, when that still defines its slack; else a
+    /// fresh intern.  The cache is probed BEFORE the row is rebuilt: the
+    /// #102 study profiled the re-homing sweep (`rehome_stranded_row_bounds`)
+    /// rebuilding and normalizing the expression on every hit, at every
+    /// final check, for every stranded row.
     pub(crate) fn cached_row_slack(
         &mut self,
-        key: &RowKey,
         lhs: &[(TermId, Rational64)],
         rhs: Rational64,
         dir: SlackDir,
         reason: TermId,
     ) -> VarId {
-        let _ = key;
         let equality = dir == SlackDir::Eq;
+        let cache_key = (self.row_key(lhs, rhs, equality), reason);
+        if let Some(&slack) = self.atom_rows.get(&cache_key)
+            && self.simplex.row_defines_var(slack)
+        {
+            return slack;
+        }
         let vars: Vec<(VarId, Rational64)> = lhs
             .iter()
             .map(|&(term, coef)| (self.intern(term), coef))
@@ -201,12 +211,6 @@ impl ArithSolver {
             self.normalize_ineq_expr(&mut expr);
         }
         let integral = self.is_integral_form(&expr);
-        let cache_key = (self.row_key(lhs, rhs, equality), reason);
-        if let Some(&slack) = self.atom_rows.get(&cache_key)
-            && self.simplex.row_defines_var(slack)
-        {
-            return slack;
-        }
         let (slack, mode) = self.simplex.intern_row_reported(expr);
         if integral && self.intern_keeps_integrality(mode, slack) {
             self.int_vars.insert(slack);
@@ -233,13 +237,17 @@ impl ArithSolver {
     /// `lhs - rhs` as given.
     pub(crate) fn cached_row_slack_strict(
         &mut self,
-        key: &RowKey,
         lhs: &[(TermId, Rational64)],
         rhs: Rational64,
         dir: SlackDir,
         reason: TermId,
     ) -> VarId {
-        let _ = key;
+        let cache_key = (self.row_key_strict(lhs, rhs), reason);
+        if let Some(&slack) = self.atom_rows.get(&cache_key)
+            && self.simplex.row_defines_var(slack)
+        {
+            return slack;
+        }
         let vars: Vec<(VarId, Rational64)> = lhs
             .iter()
             .map(|&(term, coef)| (self.intern(term), coef))
@@ -254,12 +262,6 @@ impl ArithSolver {
         // not applied.
         super::super::simplex::canonicalize_lin_form(&mut expr.terms, &mut expr.constant);
         let integral = self.is_integral_form(&expr);
-        let cache_key = (self.row_key_strict(lhs, rhs), reason);
-        if let Some(&slack) = self.atom_rows.get(&cache_key)
-            && self.simplex.row_defines_var(slack)
-        {
-            return slack;
-        }
         let (slack, mode) = self.simplex.intern_row_reported(expr);
         if integral && self.intern_keeps_integrality(mode, slack) {
             self.int_vars.insert(slack);

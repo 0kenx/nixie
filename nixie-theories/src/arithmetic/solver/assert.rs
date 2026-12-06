@@ -219,18 +219,10 @@ impl ArithSolver {
             } else {
                 match form.dir {
                     SlackDir::Lt | SlackDir::Gt => {
-                        let key = self.row_key(&form.lhs, form.rhs, false);
-                        self.cached_row_slack_strict(
-                            &key,
-                            &form.lhs,
-                            form.rhs,
-                            form.dir,
-                            form.reason,
-                        )
+                        self.cached_row_slack_strict(&form.lhs, form.rhs, form.dir, form.reason)
                     }
                     SlackDir::Le | SlackDir::Ge | SlackDir::Eq => {
-                        let key = self.row_key(&form.lhs, form.rhs, form.dir == SlackDir::Eq);
-                        self.cached_row_slack(&key, &form.lhs, form.rhs, form.dir, form.reason)
+                        self.cached_row_slack(&form.lhs, form.rhs, form.dir, form.reason)
                     }
                 }
             };
@@ -314,11 +306,6 @@ impl ArithSolver {
             self.simplex.set_upper(slack, Rational64::zero(), reason_id);
             return;
         }
-        // Compute the row key up front: the LIA Diophantine bookkeeping below
-        // is only performed for the FIRST assertion of this linear form at
-        // the current scope (re-assertions set the same bounds again and
-        // would otherwise duplicate `int_equalities` entries).
-        let lia_key = self.row_key(lhs, rhs, true);
         // Diophantine bookkeeping: record on every assertion, exactly like
         // the pre-row-cache code (duplicate entries are harmless – the
         // feasibility check is memoized over the list).  Do NOT gate on
@@ -468,7 +455,7 @@ impl ArithSolver {
         // One shared, interned row per linear form; the equality is the two
         // bounds `slack <= 0` and `slack >= 0` on it.
         let reason_id = self.add_reason(reason);
-        let slack = self.cached_row_slack(&lia_key, lhs, rhs, SlackDir::Eq, reason);
+        let slack = self.cached_row_slack(lhs, rhs, SlackDir::Eq, reason);
         // A pin's WEAK side is never written (the item-76 discipline): a
         // live tighter bound on either side means the equality CONFLICTS
         // with it, and the tighter write of the pair has already recorded
@@ -639,11 +626,10 @@ impl ArithSolver {
         // One shared, interned row per linear form; the assertion itself is
         // just the bound `slack ∘ 0` on it (a strict bound interns the strict
         // row).
-        let key = self.row_key(lhs, rhs, false);
         let slack = if bound.strict() {
-            self.cached_row_slack_strict(&key, lhs, rhs, bound.slack_dir(), reason)
+            self.cached_row_slack_strict(lhs, rhs, bound.slack_dir(), reason)
         } else {
-            self.cached_row_slack(&key, lhs, rhs, bound.slack_dir(), reason)
+            self.cached_row_slack(lhs, rhs, bound.slack_dir(), reason)
         };
         self.atom_slack_record(bound.assert_kind(), lhs, rhs, reason, slack, single);
         bound.pin(&mut self.simplex, slack, reason_id);
