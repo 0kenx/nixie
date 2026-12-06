@@ -130,3 +130,34 @@ Inv == 2 \notin S
         Outcome::Violation { step: 1 }
     );
 }
+
+/// A powerset is expanded up to `2^8` subsets, counted over the base's
+/// distinct ground values: `{one, two, 3, three}` has four members, not
+/// however many spellings; a ninth member is refused by name –
+/// `FoldSetInInit.tla`'s `SUBSET (1..10)` grew past 4 GB in the solver's
+/// reduction before the bound existed.
+#[test]
+fn a_powerset_is_expanded_up_to_its_bound() {
+    holds(r"\E S \in SUBSET {1, 2, 3, 1 + 2, 3, 4}: S = {1, 3}");
+    let src = "---- MODULE M ----\nEXTENDS Integers\nA == \\E S \\in SUBSET (1..9): S = {}\n====\n";
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let m = parsed.module;
+    let mut low = nixie_tla::Lowerer::new();
+    low.add_module(&m);
+    let k = low.lower_named(&m, "A").expect("lowers");
+    let mut tm = TermManager::new();
+    let err = match nixie_tla_check::encode::Encoder::new().encode(&k, &mut tm) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("a nine-member powerset is refused"),
+    };
+    assert!(err.contains("SUBSET") && err.contains("9 members"), "{err}");
+}
+
+/// `UNION` of a set whose members are native set terms – `{}` at its sort,
+/// a set built by a comprehension – flattens them as it flattens arena
+/// cells (`TestSets.tla`'s `TestUnion`).
+#[test]
+fn union_flattens_native_members() {
+    holds(r"UNION { {1, 2}, {}, {3} } = {1, 2, 3}");
+    holds(r"UNION { { i \in {1, 2, 3} : i > 1 }, {7} } = {2, 3, 7}");
+}

@@ -133,6 +133,15 @@ enum SetRepr {
 /// into a reported refusal rather than an out-of-memory kill.
 pub(crate) const DEFAULT_MAX_CANDIDATES: usize = 4_096;
 
+/// How many members a `SUBSET`'s base may have for the powerset to be
+/// expanded as a value: `2^8 = 256` subsets. The candidate budget above
+/// would allow `2^12`, but each subset is a structured set the solver's
+/// reduction relates to every other one (a witness per pair, a membership
+/// axiom per set and element), and that product is cubic: `FoldSetInInit
+/// .tla`'s `SUBSET (1..10)` – 1 024 subsets a step – grew past 4 GB and
+/// aborted. A larger base is refused by name, as every blow-up is.
+pub(crate) const POWERSET_BASE_MAX: usize = 8;
+
 /// Encodes kernel terms into a [`TermManager`].
 pub struct Encoder {
     /// Free names given a sort by the caller.
@@ -2540,6 +2549,38 @@ impl Encoder {
             // tested never enumerates at all.
             Kera::Powerset(base) => {
                 let cell = self.set(base, tm)?;
+                // The base's size bounds the expansion (`POWERSET_BASE_MAX`),
+                // counted over the base's **distinct ground values**: an
+                // arena cell keeps its duplicates (`{one, two, 3, three,
+                // three}` in `TestSets.tla`, which the set constructor
+                // "will miss" on purpose), and two candidates that are one
+                // value make one subset, not two.
+                let mut distinct: Vec<Member> = Vec::with_capacity(cell.members.len());
+                for m in &cell.members {
+                    let dup = match &*m.value {
+                        Value::Scalar(t) => distinct.iter().any(|d| match &*d.value {
+                            Value::Scalar(u) => u == t || same_ground_value(*u, *t, tm),
+                            _ => false,
+                        }),
+                        _ => false,
+                    };
+                    if !dup {
+                        distinct.push(Member {
+                            value: Rc::clone(&m.value),
+                            present: m.present,
+                        });
+                    }
+                }
+                if distinct.len() > POWERSET_BASE_MAX {
+                    return Err(EncodeError::Unsupported(format!(
+                        "`SUBSET` of a set with {} members: a powerset is expanded \
+                         up to 2^{} (its subsets are structured sets the solver \
+                         relates pairwise)",
+                        distinct.len(),
+                        POWERSET_BASE_MAX
+                    )));
+                }
+                let cell = SetCell { members: distinct };
                 // Bit-parallel over the candidate list: `out` starts as the
                 // one empty-subset candidate and each base member doubles it.
                 let mut out = vec![Member {
@@ -2583,7 +2624,19 @@ impl Encoder {
                 let outer = self.set(a, tm)?;
                 let mut members = Vec::new();
                 for m in &outer.members {
-                    let Value::Set(inner) = &*m.value else {
+                    // A member that is a native set term (`{}` encodes to
+                    // `set.empty` at its sort; a set this encoder built is a
+                    // union of guarded singletons) is read back into its
+                    // candidates, as a quantifier over it would be.
+                    let inner = match &*m.value {
+                        Value::Set(inner) => Some(inner.clone()),
+                        Value::Scalar(t) => self
+                            .framed_candidates(*t, tm)
+                            .or_else(|| self.candidates_of(*t, 0, tm))
+                            .map(|members| SetCell { members }),
+                        _ => None,
+                    };
+                    let Some(inner) = inner else {
                         return Err(EncodeError::NotEnumerable(
                             "`UNION` of something that is not a set of sets".into(),
                         ));
@@ -4485,6 +4538,18 @@ fn folded_power(
     match ground_int(&term) {
         Some(n) => Ok(tm.mk_int(n)),
         None => refused("the evaluator gives it no value (`0 ^ 0`, or an overflow)"),
+    }
+}
+
+/// Whether two terms are the same ground scalar literal (an integer, a
+/// string; Booleans are singletons): the identity a set constructor does
+/// not apply.
+fn same_ground_value(a: TermId, b: TermId, tm: &TermManager) -> bool {
+    use nixie_core::TermKind;
+    match (tm.get(a).map(|t| &t.kind), tm.get(b).map(|t| &t.kind)) {
+        (Some(TermKind::IntConst(x)), Some(TermKind::IntConst(y))) => x == y,
+        (Some(TermKind::StringLit(x)), Some(TermKind::StringLit(y))) => x == y,
+        _ => false,
     }
 }
 
