@@ -89,14 +89,13 @@ are smaller).
   thread's stack folded) over an unstripped release build
   (`CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=1`,
   a separate target dir), collapsed with `/tmp/i125b/inc.py`.
-* **The tracker's issues are open on GitHub** (the `gh` token on this
-  machine is not valid, so nothing was closed or commented): the queue's
-  25 items each carry their landing comment from blocks 1–6; the five a
-  study closed without a landing are #110 (the selection scan is 1–7 % of
-  the cascade's budget), #101 (the shape is in no corpus), #102 (its two
-  retentions; the findings are this block's two items), #116 (the
-  reproducer is decided in 4–15 M on `main`) and #50 (landed as
-  `4e6205f1`, to verify for closure).
+* **The tracker is closed on GitHub** (after the landing): its 25 issues
+  – 20 landed with their pins, 5 by a study's verdict (#110, #101, #116,
+  and #102's two retentions, each with a closing comment naming its study)
+  – and #120 and #50, verified for closure by their pins in `just test`.
+  The open perf issues after it are #141, #142, #143.  (The `gh` token on
+  this machine is the keyring's; a stale `GITHUB_TOKEN` in the environment
+  overrides it and fails with 401 – run `gh` with the variable unset.)
 
 ## Artifacts
 
