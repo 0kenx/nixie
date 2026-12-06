@@ -207,6 +207,46 @@ impl Simplex {
         Some(self.delta_value(var))
     }
 
+    /// The point value of a variable whose every channel is NARROW – no
+    /// defining wide row, no wide point – as the `DeltaRational` of its
+    /// assignment entry; `None` for a variable on a wide channel or out of
+    /// range, whose honest value is the exact read ([`Self::point_value_exact`]).
+    ///
+    /// This is the fast path for consumers that round or compare in `i64`
+    /// and widen only the result (the #102 study: the LIA final check's
+    /// `BigRational` widening of every integer variable at every check was
+    /// 30 % of the growing script).  A `None` says "take the exact path",
+    /// never "no value": the two reads agree wherever both exist, so a
+    /// consumer that widens what this returns computes what the exact read
+    /// would have.
+    #[inline]
+    #[must_use]
+    pub fn narrow_point_value(&self, var: VarId) -> Option<DeltaRational> {
+        if self.wide_rows.contains_key(&var) || self.wide_points.contains_key(&var) {
+            return None;
+        }
+        self.assignment.get(var as usize).copied()
+    }
+
+    /// Whether `var`'s point value is integral and carries no infinitesimal
+    /// (Z3's `has_inf_int` test): read narrowly where every channel is
+    /// narrow ([`Self::narrow_point_value`]), exactly otherwise; `None` when
+    /// there is no exact value at all, where nothing may be accepted.  The
+    /// two reads agree wherever both exist (the remainder test is the
+    /// reduced form's `is_integer`).
+    #[inline]
+    #[must_use]
+    pub(crate) fn point_is_integral_exact(&self, var: VarId) -> Option<bool> {
+        match self.narrow_point_value(var) {
+            Some(narrow) => {
+                Some(narrow.delta.is_zero() && *narrow.real.numer() % *narrow.real.denom() == 0)
+            }
+            None => self
+                .point_value_exact(var)
+                .map(|exact| exact.real.is_integer() && exact.delta.is_zero()),
+        }
+    }
+
     /// The EXACT point value of `var` (a `BigDeltaRational`): the wide
     /// point store's entry when one exists, the wide row's exact evaluation
     /// for a wide basic, else the (exact) narrow assignment widened.  This

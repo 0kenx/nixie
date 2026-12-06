@@ -223,19 +223,40 @@ impl ArithSolver {
             // where the `k ± 1` tightening could not run).  Otherwise the
             // branch bounds are the exact floor/ceil at any width: the
             // `Underivable` class narrows to "no exact value at all".
-            let branch = match self.simplex.point_value_exact(var) {
-                Some(exact) => {
-                    if exact.real.fract().is_zero() && exact.delta.is_zero() {
+            let branch = match self
+                .simplex
+                .narrow_point_value(var)
+                .and_then(|narrow| narrow_floor_ceil(&narrow.real, &narrow.delta))
+            {
+                // NARROW FIRST (the #102 study: the scan below widens every
+                // integer variable at every B&B node): on the narrow
+                // channels the integrality test and the bounds are `i64`
+                // arithmetic; a resolved variable `continue`s with no
+                // allocation, a fractional one widens only its two bounds.
+                // A `None` – a wide channel, a bound past `i64` – takes the
+                // exact read, which decides the same way.
+                Some(None) => continue,
+                Some(Some((floor, ceil))) => FracVar::Branch {
+                    var,
+                    floor: num_rational::BigRational::from_integer(num_bigint::BigInt::from(floor)),
+                    ceil: num_rational::BigRational::from_integer(num_bigint::BigInt::from(ceil)),
+                },
+                None => match self.simplex.point_value_exact(var) {
+                    Some(exact) => {
+                        if exact.real.fract().is_zero() && exact.delta.is_zero() {
+                            continue;
+                        }
+                        let (floor, ceil) = super::super::simplex::Simplex::floor_ceil_big(
+                            &exact.real,
+                            &exact.delta,
+                        );
+                        FracVar::Branch { var, floor, ceil }
+                    }
+                    None => {
+                        underivable = underivable.or(Some(var));
                         continue;
                     }
-                    let (floor, ceil) =
-                        super::super::simplex::Simplex::floor_ceil_big(&exact.real, &exact.delta);
-                    FracVar::Branch { var, floor, ceil }
-                }
-                None => {
-                    underivable = underivable.or(Some(var));
-                    continue;
-                }
+                },
             };
             let idx = var as usize;
             let lo = self.simplex.lower_real_at(idx);
@@ -443,6 +464,25 @@ impl ArithSolver {
             // where the `k ± 1` tightening cannot run).  A value beyond
             // width is left to the exact publication channel
             // (`value_exact`), never fabricated here.
+            //
+            // NARROW FIRST (the #102 study: this snapshot's `BigRational`
+            // widening of every integer variable – two `BigInt`s and their
+            // gcd each, then `fract`/`ceil`/`floor` and the ± 1 on them –
+            // was 30 % of the growing script, every value a small
+            // integer): a point on the narrow channels rounds in `i64`
+            // ([`narrow_leaf_integer`]) and only the result widens.  A
+            // `None` from it – a wide channel, an unresolved fractional
+            // point, a shift past `i64` – takes the exact path below,
+            // which publishes the same value or declines.
+            if let Some(narrow) = self.simplex.narrow_point_value(var)
+                && let Some(k) = narrow_leaf_integer(&narrow.real, &narrow.delta)
+            {
+                self.lia_model.insert(
+                    var,
+                    num_rational::BigRational::from_integer(num_bigint::BigInt::from(k)),
+                );
+                continue;
+            }
             let Some(exact) = self.simplex.point_value_exact(var) else {
                 continue;
             };
@@ -485,10 +525,37 @@ impl ArithSolver {
         // evaluator refuted the candidate (the J5 residual's real half).
         // Instantiating δ HERE, inside the leaf's scopes, yields the
         // concrete witness the leaf actually rests at.
-        let d0 = self.simplex.delta_instantiation_exact();
+        // δ₀ is computed on first use.  The exact instantiation is an O(k)
+        // pass in `BigRational` over every variable and bound; a leaf whose
+        // reals all rest on no strict bound – every LIA leaf bounded only
+        // by atoms, the growing script's 1 000 checks – never needs it (the
+        // #102 study profiled the pass at 6 % of that script).  `None`
+        // outside: not computed; inside: the instantiation, or its decline.
+        let mut d0: Option<Option<num_rational::BigRational>> = None;
         for var in 0..self.var_to_term.len() as VarId {
             if self.lia_model.contains_key(&var) || self.int_vars.contains(&var) {
                 continue; // integers are snapshotted above (rounded)
+            }
+            // NARROW FIRST, as above: a real on the narrow channels with no
+            // infinitesimal is its assignment entry; one resting at a
+            // strict bound instantiates in `i64` when `δ₀` narrows and the
+            // sum fits.  Any `None` takes the exact path, which computes
+            // the same value or declines.
+            if let Some(narrow) = self.simplex.narrow_point_value(var) {
+                if narrow.delta.is_zero() {
+                    self.lia_model.insert(var, big_from_narrow(&narrow.real));
+                    continue;
+                }
+                let d0_narrow = d0
+                    .get_or_insert_with(|| self.simplex.delta_instantiation_exact())
+                    .as_ref()
+                    .and_then(big_to_narrow);
+                if let Some(dd) = d0_narrow.and_then(|d0| checked_mul_r64(narrow.delta, d0))
+                    && let Some(sum) = checked_add_r64(narrow.real, dd)
+                {
+                    self.lia_model.insert(var, big_from_narrow(&sum));
+                    continue;
+                }
             }
             let Some(exact) = self.simplex.point_value_exact(var) else {
                 continue;
@@ -496,8 +563,8 @@ impl ArithSolver {
             let value = if exact.delta.is_zero() {
                 exact.real
             } else {
-                match &d0 {
-                    Some(d0) => exact.real + exact.delta * d0,
+                match d0.get_or_insert_with(|| self.simplex.delta_instantiation_exact()) {
+                    Some(d0) => exact.real + exact.delta * &*d0,
                     None => continue, // no positive instantiation at the leaf: leave unpublished
                 }
             };
@@ -1513,4 +1580,99 @@ impl ArithSolver {
             }
         }
     }
+}
+
+/// The leaf value of an `Int` variable at the NARROW point `r + δ·d`, in
+/// `i64` arithmetic: [`ArithSolver::snapshot_lia_model`]'s rounding – an
+/// integral `r` shifts by the infinitesimal's sign (`r ± 1`), a fractional
+/// `r` takes `ceil` under a positive infinitesimal and `floor` under a
+/// negative one, with none `r` itself – when the result fits.  `None` when
+/// the point is fractional with no infinitesimal (unresolved: nothing
+/// publishes) or a shift leaves `i64` (the exact path publishes the wide
+/// value); the caller cannot tell the two apart and must not: both take
+/// the exact path, which publishes the same value or declines.  Correct
+/// for an unreduced or sign-unnormalized `Ratio` too: the test is the
+/// remainder, not the denominator.
+pub(super) fn narrow_leaf_integer(real: &Rational64, delta: &Rational64) -> Option<i64> {
+    let (mut n, mut d) = (*real.numer(), *real.denom());
+    if d < 0 {
+        n = n.checked_neg()?;
+        d = d.checked_neg()?;
+    }
+    let q = n.checked_div(d)?;
+    let fractional = n.checked_rem(d)? != 0;
+    if delta.is_positive() {
+        return Some(if fractional && n < 0 {
+            q
+        } else {
+            q.checked_add(1)?
+        });
+    }
+    if delta.is_negative() {
+        return Some(if fractional && n > 0 {
+            q
+        } else {
+            q.checked_sub(1)?
+        });
+    }
+    if fractional { None } else { Some(q) }
+}
+
+/// The branch bounds of the NARROW point `r + δ·d` – `floor_ceil_big` in
+/// `i64`: `Some(None)` for a RESOLVED variable (an integral `r`, no
+/// infinitesimal: nothing to branch on), `Some(Some((floor, ceil)))` for a
+/// fractional one (the bounds are integral and differ: a fractional `r`
+/// floors below its ceiling, an integral one shifts one of them by the
+/// infinitesimal's sign), `None` when the arithmetic leaves `i64` – the
+/// caller takes the exact read, which decides the same way.
+pub(super) fn narrow_floor_ceil(
+    real: &Rational64,
+    delta: &Rational64,
+) -> Option<Option<(i64, i64)>> {
+    let (mut n, mut d) = (*real.numer(), *real.denom());
+    if d < 0 {
+        n = n.checked_neg()?;
+        d = d.checked_neg()?;
+    }
+    let q = n.checked_div(d)?;
+    if n.checked_rem(d)? != 0 {
+        if n < 0 {
+            return Some(Some((q.checked_sub(1)?, q)));
+        }
+        return Some(Some((q, q.checked_add(1)?)));
+    }
+    if delta.is_positive() {
+        Some(Some((q, q.checked_add(1)?)))
+    } else if delta.is_negative() {
+        Some(Some((q.checked_sub(1)?, q)))
+    } else {
+        Some(None)
+    }
+}
+
+/// A narrow rational as a `BigRational` in lowest terms, without the
+/// `BigInt` gcd `BigRational::new` runs: the gcd is taken in `u64` and the
+/// result built raw.  A negative denominator (a `new_raw` site's
+/// unnormalized form) is normalized on the way.
+pub(super) fn big_from_narrow(r: &Rational64) -> num_rational::BigRational {
+    use num_integer::Integer as _;
+    let (n, d) = (*r.numer(), *r.denom());
+    let negative = (n < 0) != (d < 0);
+    let (gn, gd) = (n.unsigned_abs(), d.unsigned_abs());
+    let g = gn.gcd(&gd).max(1);
+    let numer = num_bigint::BigInt::from(gn / g);
+    num_rational::BigRational::new_raw(
+        if negative { -numer } else { numer },
+        num_bigint::BigInt::from(gd / g),
+    )
+}
+
+/// The narrow form of an exact rational whose numerator and denominator fit
+/// `i64`; `None` otherwise.
+pub(super) fn big_to_narrow(r: &num_rational::BigRational) -> Option<Rational64> {
+    use num_traits::ToPrimitive as _;
+    Some(Rational64::new_raw(
+        r.numer().to_i64()?,
+        r.denom().to_i64()?,
+    ))
 }

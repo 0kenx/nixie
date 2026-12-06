@@ -1476,25 +1476,24 @@ impl Simplex {
         // integrality – the false-`sat` class `find_fractional_int_var`'s
         // own comment documents (`(= (+ (* 27670116100584327436 v2) ...)
         // -5)` answered `sat` on a fabricated `v1 = 0`).
+        //
+        // The exact read goes through the NARROW channels first
+        // (`point_is_integral_exact`): this pass widens every integer
+        // column twice at every check (the pre-read and the success read),
+        // and on the #102 study's growing script that was a tenth of the
+        // run for values that were all small integers.
         let int_cols: Vec<VarId> = (0..self.assignment.len())
             .map(|i| i as VarId)
             .filter(|v| is_int(*v))
             .collect();
         let mut frac: Vec<VarId> = Vec::new();
         for v in &int_cols {
-            match self.point_value_exact(*v) {
-                Some(exact) => {
-                    let integral = exact.real.is_integer() && exact.delta.is_zero();
-                    if !integral {
-                        if self.is_basic(*v as usize) {
-                            frac.push(*v);
-                        } else {
-                            // A fractional NONBASIC is unfixable by
-                            // integral moves: the pass cannot succeed.
-                            return false;
-                        }
-                    }
-                }
+            match self.point_is_integral_exact(*v) {
+                Some(true) => {}
+                Some(false) if self.is_basic(*v as usize) => frac.push(*v),
+                // A fractional NONBASIC is unfixable by integral moves: the
+                // pass cannot succeed.
+                Some(false) => return false,
                 // No exact value at all: nothing may be accepted.
                 None => return false,
             }
@@ -1514,14 +1513,11 @@ impl Simplex {
             self.patch_basic_column(*v, is_int);
         }
         // Success = every integer variable (basic or nonbasic) carries an
-        // integral, delta-free value – Z3's `!has_inf_int`.
-        // Success = every integer variable (basic or nonbasic) carries an
         // EXACT integral, delta-free value – Z3's `!has_inf_int`, with the
         // same wide-aware exact read the precheck used.
-        let done = int_cols.iter().all(|v| {
-            self.point_value_exact(*v)
-                .is_some_and(|exact| exact.real.is_integer() && exact.delta.is_zero())
-        });
+        let done = int_cols
+            .iter()
+            .all(|v| self.point_is_integral_exact(*v) == Some(true));
         if !done {
             self.assignment = snapshot;
             self.mark_all_basic_violations();

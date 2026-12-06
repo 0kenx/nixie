@@ -727,3 +727,204 @@ fn test_pr30_entailed_disequal_reason_fires_only_on_disjoint_bounds() {
         "x = 3 lies inside y's range [2, 5], so x != y is NOT entailed"
     );
 }
+
+/// The narrow fast paths of the #102 study round as the exact paths do
+/// (`narrow_leaf_integer`, `narrow_floor_ceil` against the `BigRational`
+/// rounding `snapshot_lia_model` and `floor_ceil_big` apply), over a grid
+/// of points: positive and negative, integral and fractional, under each
+/// sign of the infinitesimal, at the `i64` walls, and in an unreduced or
+/// sign-unnormalized spelling (`new_raw`), which the remainder test must
+/// read the same.
+#[test]
+fn narrow_leaf_rounding_agrees_with_the_exact_rounding() {
+    use super::lia::{narrow_floor_ceil, narrow_leaf_integer};
+    use num_bigint::BigInt;
+    use num_rational::BigRational as BR;
+    use num_traits::ToPrimitive as _;
+
+    let points: &[(i64, i64)] = &[
+        (3, 1),
+        (-3, 1),
+        (5, 2),
+        (-5, 2),
+        (7, -4),
+        (0, 1),
+        (i64::MAX, 1),
+        (i64::MAX - 1, 1),
+        (i64::MAX - 2, 2),
+        (i64::MIN, 1),
+        (i64::MIN + 1, 1),
+        (i64::MIN + 2, 2),
+        (i64::MAX / 2, i64::MAX - 1),
+        (10, 4),
+        (-10, 4),
+    ];
+    let deltas: &[i64] = &[1, -1, 0, 2, -3];
+    for &(n, d) in points {
+        // The same number in a reduced, an unreduced and a sign-unnormalized
+        // spelling (the last two only where they stay inside `i64`).
+        let mut spellings = vec![(n, d)];
+        if let (Some(n3), Some(d3)) = (n.checked_mul(3), d.checked_mul(3)) {
+            spellings.push((n3, d3));
+        }
+        if n != i64::MIN && d != i64::MIN {
+            spellings.push((-n, -d));
+        }
+        for (rn, rd) in spellings {
+            for &dn in deltas {
+                let real = Rational64::new_raw(rn, rd);
+                let delta = Rational64::from_integer(dn);
+                let exact_real = BR::new(BigInt::from(n), BigInt::from(d));
+
+                // `snapshot_lia_model`'s exact branch, verbatim, then the
+                // `i64` narrowing of what it publishes.
+                let one = BR::from_integer(BigInt::from(1));
+                let rounded = if delta.is_positive() {
+                    if exact_real.fract().is_zero() {
+                        exact_real.clone() + one.clone()
+                    } else {
+                        exact_real.ceil()
+                    }
+                } else if delta.is_negative() {
+                    if exact_real.fract().is_zero() {
+                        exact_real.clone() - one.clone()
+                    } else {
+                        exact_real.floor()
+                    }
+                } else {
+                    exact_real.clone()
+                };
+                let want = rounded
+                    .fract()
+                    .is_zero()
+                    .then(|| rounded.to_integer())
+                    .and_then(|k| k.to_i64());
+                // The narrow helper answers where the exact publication
+                // narrows, and declines exactly where that is unresolved
+                // or beyond `i64`.
+                assert_eq!(
+                    narrow_leaf_integer(&real, &delta),
+                    want,
+                    "leaf {real:?} + {delta:?}δ"
+                );
+
+                // `floor_ceil_big`, verbatim.
+                let (mut floor, mut ceil) = (exact_real.floor(), exact_real.ceil());
+                if exact_real.fract().is_zero() {
+                    if delta < Rational64::zero() {
+                        floor -= one.clone();
+                    } else if delta > Rational64::zero() {
+                        ceil += one.clone();
+                    }
+                }
+                let resolved = exact_real.fract().is_zero() && delta.is_zero();
+                let narrow = narrow_floor_ceil(&real, &delta);
+                if resolved {
+                    assert_eq!(narrow, Some(None), "bounds {real:?} + {delta:?}δ");
+                } else if let Some(Some((nf, nc))) = narrow {
+                    assert_eq!(
+                        BR::from_integer(BigInt::from(nf)),
+                        floor,
+                        "{real:?} + {delta:?}δ"
+                    );
+                    assert_eq!(
+                        BR::from_integer(BigInt::from(nc)),
+                        ceil,
+                        "{real:?} + {delta:?}δ"
+                    );
+                    assert!(nf < nc);
+                } else {
+                    // Declined: a bound left `i64`.
+                    assert!(
+                        floor.to_i64().is_none() || ceil.to_i64().is_none(),
+                        "bounds {real:?} + {delta:?}δ declined inside width"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `big_from_narrow` widens in lowest terms whatever the narrow spelling.
+#[test]
+fn big_from_narrow_is_lowest_terms() {
+    use super::lia::big_from_narrow;
+    use num_rational::BigRational as BR;
+    for (n, d) in [
+        (6i64, 4i64),
+        (-6, 4),
+        (6, -4),
+        (-6, -4),
+        (0, 7),
+        (i64::MIN, 1),
+        (i64::MIN, 3),
+        (i64::MAX, 2),
+    ] {
+        let wide = big_from_narrow(&Rational64::new_raw(n, d));
+        let reference = BR::new(num_bigint::BigInt::from(n), num_bigint::BigInt::from(d));
+        assert_eq!(wide, reference, "{n}/{d}");
+        assert!(wide.denom().is_positive());
+    }
+}
+
+/// The LIA check publishes, through the narrow fast paths, a leaf the
+/// exact rounding gives: an integer strictly inside the asserted bounds at
+/// a fractional strict bound, and the one integer a shift past `i64` leaves
+/// (`x > i64::MAX`), published by the exact channel as the wide value.
+#[test]
+fn narrow_leaf_paths_publish_the_exact_leaf_values() {
+    use crate::theory::Theory as _;
+    use num_bigint::BigInt;
+    use num_rational::BigRational as BR;
+    let x = TermId::new(7);
+    let reason = TermId::new(100);
+    let big = |r: &Rational64| BR::new(BigInt::from(*r.numer()), BigInt::from(*r.denom()));
+    // `(strict lower bound, strict upper bound)`: the leaf is an integer
+    // the bounds admit; where they admit one, it is that one.
+    let cases: &[(Option<Rational64>, Option<Rational64>)] = &[
+        (Some(Rational64::new(5, 2)), None),
+        (Some(Rational64::new(-5, 2)), None),
+        (None, Some(Rational64::new(5, 2))),
+        (None, Some(Rational64::new(-5, 2))),
+        (Some(Rational64::from_integer(i64::MAX - 1)), None),
+        // `x > i64::MAX`: the + 1 tightening cannot run (it would wrap);
+        // the leaf is `i64::MAX + δ`, beyond `i64` once rounded.
+        (Some(Rational64::from_integer(i64::MAX)), None),
+        (None, Some(Rational64::from_integer(i64::MIN + 1))),
+        // Both bounds: one integer between them.
+        (Some(Rational64::new(5, 2)), Some(Rational64::new(9, 2))),
+        (Some(Rational64::new(-9, 2)), Some(Rational64::new(-5, 2))),
+    ];
+    for &(lo, hi) in cases {
+        let mut s = ArithSolver::lia();
+        s.intern(x);
+        if let Some(lo) = lo {
+            s.assert_gt(&[(x, Rational64::one())], lo, reason);
+        }
+        if let Some(hi) = hi {
+            s.assert_lt(&[(x, Rational64::one())], hi, reason);
+        }
+        let result = s.check().expect("the LIA check decides");
+        assert!(
+            matches!(result, TheoryResult::Sat),
+            "{lo:?} {hi:?}: {result:?}"
+        );
+        let value = s.value_exact(x).expect("an integral leaf publishes");
+        assert!(value.is_integer(), "{lo:?} {hi:?}: {value}");
+        if let Some(lo) = lo {
+            assert!(big(&lo) < value, "{lo:?}: {value}");
+        }
+        if let Some(hi) = hi {
+            assert!(big(&hi) > value, "{hi:?}: {value}");
+        }
+        if lo == Some(Rational64::from_integer(i64::MAX)) {
+            assert_eq!(
+                value,
+                BR::from_integer(BigInt::from(i64::MAX)) + BR::from_integer(1.into())
+            );
+        }
+        if hi == Some(Rational64::from_integer(i64::MIN + 1)) {
+            assert_eq!(value, BR::from_integer(BigInt::from(i64::MIN)));
+        }
+    }
+}
