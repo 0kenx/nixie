@@ -1961,8 +1961,6 @@ impl Bmc {
                     // variables declared – so a surprising answer can be replayed
                     // in the `nixie` CLI and attached to a solver report.
                     if let Ok(dir) = std::env::var("NIXIE_TLA_DUMP_QUERY") {
-                        use std::io::Write;
-                        let path = format!("{dir}/d{depth}_j{j}.smt2");
                         let mut roots = assumed.clone();
                         roots.push(init);
                         for i in 0..j {
@@ -1972,30 +1970,7 @@ impl Bmc {
                             roots.push(c);
                         }
                         roots.push(violated);
-                        let printer = nixie_core::smtlib::Printer::new(tm);
-                        let mut names: std::collections::BTreeMap<String, nixie_core::SortId> =
-                            std::collections::BTreeMap::new();
-                        for r in &roots {
-                            for v in tm.free_vars(*r) {
-                                if let Some(d) = tm.get(v) {
-                                    names.insert(printer.print_term(v), d.sort);
-                                }
-                            }
-                        }
-                        if let Ok(mut f) = std::fs::File::create(&path) {
-                            let _ = writeln!(f, "(set-logic ALL)");
-                            for (n, sort) in &names {
-                                let _ = writeln!(
-                                    f,
-                                    "(declare-fun {n} () {})",
-                                    printer.print_sort(*sort)
-                                );
-                            }
-                            for r in &roots {
-                                let _ = writeln!(f, "(assert {})", printer.print_term(*r));
-                            }
-                            let _ = writeln!(f, "(check-sat)");
-                        }
+                        dump_query(&format!("{dir}/d{depth}_j{j}.smt2"), &roots, tm);
                     }
                     if answer != SolverResult::Sat {
                         // Pop before any early return: an abandoned scope would leak
@@ -2393,6 +2368,32 @@ impl Bmc {
         self.deadlock_step
     }
 
+    /// The roots the deadlock search asserts at its base scope for the
+    /// prefix through `j` transitions: the assumptions, `Init`, the
+    /// encoder's side constraints, the state constraints at every step of
+    /// the prefix, and the transitions `0..j` – what a dumped successor
+    /// query is replayed with.
+    fn prefix_roots(
+        &mut self,
+        j: u32,
+        tm: &mut TermManager,
+    ) -> core::result::Result<Vec<nixie_core::TermId>, crate::encode::EncodeError> {
+        let mut roots = self.assumed.clone();
+        roots.push(self.encoder.encode_at(&self.init, 0, tm)?);
+        roots.extend(self.encoder.side_constraints().to_vec());
+        for c in &self.state_constraints.clone() {
+            for step in 0..j {
+                if let Ok(t) = self.encoder.encode_at(c, step, tm) {
+                    roots.push(t);
+                }
+            }
+        }
+        for i in 0..j {
+            roots.push(self.encoder.encode_at(&self.next, i, tm)?);
+        }
+        Ok(roots)
+    }
+
     /// The step-j deadlock question, against the persistent solver.
     ///
     /// Assumes the prefix through `j` transitions is already asserted at
@@ -2432,6 +2433,16 @@ impl Bmc {
         };
         solver.push();
         solver.assert(next_j, tm);
+        // `NIXIE_TLA_DUMP_QUERY=<dir>`: the successor query too, under a
+        // name of its own – an undecided deadlock search is replayed in the
+        // CLI the same way an invariant query is.
+        if let Ok(dir) = std::env::var("NIXIE_TLA_DUMP_QUERY")
+            && let Ok(prefix) = self.prefix_roots(j, tm)
+        {
+            let mut roots = prefix;
+            roots.push(next_j);
+            dump_query(&format!("{dir}/dl_j{j}.smt2"), &roots, tm);
+        }
         let with_successor = solver.check(tm);
         solver.pop();
         match with_successor {
@@ -3607,6 +3618,33 @@ fn quantifier_domain_names(roots: &[&KeraRef]) -> Vec<String> {
         stack.extend(t.as_ref().children());
     }
     out.into_iter().collect()
+}
+
+/// Write one query as a standalone SMT-LIB file: the assertions, with their
+/// free variables declared, so a surprising answer can be replayed in the
+/// `nixie` CLI (or another solver) and attached to a report.
+fn dump_query(path: &str, roots: &[nixie_core::TermId], tm: &TermManager) {
+    use std::io::Write;
+    let printer = nixie_core::smtlib::Printer::new(tm);
+    let mut names: std::collections::BTreeMap<String, nixie_core::SortId> =
+        std::collections::BTreeMap::new();
+    for r in roots {
+        for v in tm.free_vars(*r) {
+            if let Some(d) = tm.get(v) {
+                names.insert(printer.print_term(v), d.sort);
+            }
+        }
+    }
+    if let Ok(mut f) = std::fs::File::create(path) {
+        let _ = writeln!(f, "(set-logic ALL)");
+        for (n, sort) in &names {
+            let _ = writeln!(f, "(declare-fun {n} () {})", printer.print_sort(*sort));
+        }
+        for r in roots {
+            let _ = writeln!(f, "(assert {})", printer.print_term(*r));
+        }
+        let _ = writeln!(f, "(check-sat)");
+    }
 }
 
 /// The stuttering step of the specification, as a kernel equality (issue
