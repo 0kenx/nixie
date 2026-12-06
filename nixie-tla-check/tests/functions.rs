@@ -328,7 +328,11 @@ fn an_if_over_sets_keeps_each_sides_members_on_its_side() {
 }
 
 /// `x \in SUBSET Int` holds of every set of integers, and is read as
-/// `TRUE` rather than as a membership in a powerset to enumerate – which
+/// `TRUE` rather than as a membership in a powerset to enumerate. `SUBSET
+/// Nat` is one universal over the members (the encoder states it; the
+/// solver's set reduction does not walk under a binder yet, so a set
+/// *variable* on the left is `Unknown` where a literal is decided –
+/// `studies/2026-12-06-tla-20-30-parity.md`) – which
 /// declined as "`Int` used as a value" (`FunInInfiniteSubset.tla`'s
 /// `TypeOkay == myVariable \in [P -> SUBSET Int]`).
 #[test]

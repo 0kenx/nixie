@@ -479,6 +479,20 @@ impl Encoder {
     /// `TermId` must go through here and gets a named refusal otherwise.
     fn go(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<TermId> {
         let v = self.value(term, tm)?;
+        // An arena set at a node whose inferred sort is known reifies to the
+        // native set it also is: the union of its guarded singletons, at
+        // the element sort inference gave the node. That is what a function
+        // **into** sets needs – `[t \in TxId |-> {}]`, `[f EXCEPT ![t] =
+        // f[t] \cup {k}]` – and what a set-valued record field, tuple
+        // component or `EXCEPT` value needs; before it, every one of them
+        // declined "a set where a single value is needed" (KeyValueStore,
+        // `mis.tla`'s `rem_nbrs` and `msgs`, `TestBags`, `Bug540`).
+        if let Value::Set(cell) = &*v
+            && let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied()
+            && let Some(nixie_core::SortKind::Set(e)) = tm.sorts.get(sort).map(|s| s.kind.clone())
+        {
+            return self.native_set_of(&cell.members, e, tm);
+        }
         self.reify(&v, tm)
     }
 
@@ -497,9 +511,32 @@ impl Encoder {
     fn reify(&mut self, v: &Rc<Value>, tm: &mut TermManager) -> Result<TermId> {
         match &**v {
             Value::Scalar(t) => Ok(*t),
-            Value::Set(_) => Err(EncodeError::Unsupported(
-                "a set where a single value is needed".into(),
-            )),
+            // A set with members that all carry one sort is the native set
+            // of them (guarded singletons); an empty one, or one whose
+            // members are structural with no sort of their own, has no
+            // element sort to build the empty set at, and is refused.
+            Value::Set(cell) => {
+                let e = cell.members.first().and_then(|m| match &*m.value {
+                    Value::Scalar(t) => Some(*t),
+                    _ => None,
+                });
+                match e {
+                    Some(t)
+                        if cell
+                            .members
+                            .iter()
+                            .all(|m| matches!(&*m.value, Value::Scalar(_))) =>
+                    {
+                        let sort = self.sort_of(t, tm)?;
+                        self.native_set_of(&cell.members, sort, tm)
+                    }
+                    _ => Err(EncodeError::Unsupported(
+                        "a set where a single value is needed, with no element sort to build \
+                         it at"
+                            .into(),
+                    )),
+                }
+            }
             Value::Fun { .. } => Err(EncodeError::Unsupported(
                 "a function where a single value is needed".into(),
             )),
@@ -1149,12 +1186,111 @@ impl Encoder {
         match set.as_ref() {
             Kera::Range(..) => Ok(tm.sorts.int_sort),
             Kera::Domain(_) if self.sequence_domain(set, tm)? => Ok(tm.sorts.int_sort),
+            // A comprehension's elements are its base's, a variant filter's
+            // are the tag's payload, a binary set operation's are its
+            // operands'.
+            Kera::Filter { set, .. } => self.symbolic_element_sort(set, tm),
+            Kera::VariantFilter { tag, set } => {
+                let base = self.symbolic_element_sort(set, tm)?;
+                crate::sorts::variant_ctor_payload(base, tag, tm).ok_or_else(|| {
+                    EncodeError::Unsupported(format!(
+                        "`VariantFilter` on a variant row without the tag `{tag}`"
+                    ))
+                })
+            }
+            Kera::SetBin(_, a, b) => self
+                .symbolic_element_sort(a, tm)
+                .or_else(|_| self.symbolic_element_sort(b, tm)),
             _ => match self.set_repr(set, tm)? {
                 SetRepr::Native(t) => self.element_sort_of(t, tm),
                 SetRepr::Arena(_) => Err(EncodeError::Unsupported(
                     "a quantifier domain with no sort".into(),
                 )),
             },
+        }
+    }
+
+    /// `x \in S` for the symbolic route, through the structure of `S` where
+    /// `S` has no native term of its own: a filter is its base and its
+    /// predicate with `x` for the binder (`x \in {v \in B : P} <=> x \in
+    /// B /\ P(x)`), a binary set operation is its operands' memberships, a
+    /// variant filter is "the payload of a same-tag member" as one
+    /// existential over the base. Everything else goes through the ordinary
+    /// `\in` dispatch.
+    ///
+    /// # Errors
+    ///
+    /// A part that does not encode.
+    fn symbolic_membership(
+        &mut self,
+        v: &KeraRef,
+        set: &KeraRef,
+        tm: &mut TermManager,
+    ) -> Result<TermId> {
+        match set.as_ref() {
+            Kera::Filter {
+                var: binder,
+                set: base,
+                pred,
+            } => {
+                let in_base = self.symbolic_membership(v, base, tm)?;
+                let x = self.go(v, tm)?;
+                let p = self.with_bound(binder, Rc::new(Value::Scalar(x)), pred, tm)?;
+                let Value::Scalar(p) = &*p else {
+                    return Err(EncodeError::Unsupported("a set-valued predicate".into()));
+                };
+                Ok(tm.mk_and([in_base, *p]))
+            }
+            Kera::VariantFilter { tag, set: base } => {
+                // `(exists w (and (member w base) (is@tag w) (= x (@vp w))))`
+                let base_sort = self.symbolic_element_sort(base, tm)?;
+                let payload_sort = crate::sorts::variant_ctor_payload(base_sort, tag, tm)
+                    .ok_or_else(|| {
+                        EncodeError::Unsupported(format!(
+                            "`VariantFilter` on a variant row without the tag `{tag}`"
+                        ))
+                    })?;
+                let wname = Name(format!("@@q{}_w", self.fresh));
+                self.fresh = self.fresh.wrapping_add(1);
+                let w = tm.mk_var(wname.as_str(), base_sort);
+                let w_term = Rc::new(Kera::Var(wname.clone()));
+                let saved = self.bound.insert(wname.clone(), Rc::new(Value::Scalar(w)));
+                let in_base = self.symbolic_membership(&w_term, base, tm);
+                match saved {
+                    Some(prev) => {
+                        self.bound.insert(wname.clone(), prev);
+                    }
+                    None => {
+                        self.bound.remove(&wname);
+                    }
+                }
+                let in_base = in_base?;
+                let x = self.go(v, tm)?;
+                let tester = tm.mk_dt_tester(&format!("@v_{tag}"), w);
+                let payload = tm.mk_dt_selector("@vp", w, payload_sort);
+                let same = tm.mk_eq(x, payload);
+                let body = tm.mk_and([in_base, tester, same]);
+                Ok(tm.mk_exists([(wname.as_str(), base_sort)], body))
+            }
+            Kera::SetBin(op, a, b) => {
+                let x = self.symbolic_membership(v, a, tm)?;
+                let y = self.symbolic_membership(v, b, tm)?;
+                Ok(match op {
+                    SetOp::Union => tm.mk_or([x, y]),
+                    SetOp::Intersect => tm.mk_and([x, y]),
+                    SetOp::Difference => {
+                        let not_y = tm.mk_not(y);
+                        tm.mk_and([x, not_y])
+                    }
+                })
+            }
+            _ => {
+                let in_set = self.value(&Kera::In(Rc::clone(v), Rc::clone(set)).rc(), tm)?;
+                match &*in_set {
+                    Value::Scalar(t) => Ok(*t),
+                    _ => Err(EncodeError::Unsupported("a set-valued predicate".into())),
+                }
+            }
         }
     }
 
@@ -1196,9 +1332,10 @@ impl Encoder {
         let x = tm.mk_var(&name.0, elem_sort);
         let v = Rc::new(Kera::Var(var.clone()));
         let saved = self.bound.insert(var.clone(), Rc::new(Value::Scalar(x)));
-        // Membership through the ordinary `\in` dispatch: the native set,
-        // the range and the sequence window each read as they do everywhere.
-        let in_set = self.value(&Kera::In(Rc::clone(&v), Rc::clone(set)).rc(), tm)?;
+        // Membership through the domain's structure: the native set, the
+        // range, the sequence window and a comprehension each read as they
+        // do everywhere.
+        let in_set = self.symbolic_membership(&v, set, tm)?;
         let side_before = self.side.len();
         let b = self.value(body, tm)?;
         // The body's own side constraints mention the bound variable and
@@ -1214,7 +1351,7 @@ impl Encoder {
                 self.bound.remove(var);
             }
         }
-        let (Value::Scalar(in_set), Value::Scalar(b)) = (&*in_set, &*b) else {
+        let Value::Scalar(b) = &*b else {
             return Err(EncodeError::Unsupported("a set-valued predicate".into()));
         };
         let b = if sides.is_empty() {
@@ -1224,11 +1361,11 @@ impl Encoder {
             tm.mk_and([*b, sides])
         };
         let q = if universal {
-            let not_in = tm.mk_not(*in_set);
+            let not_in = tm.mk_not(in_set);
             let guarded = tm.mk_or([not_in, b]);
             tm.mk_forall([(name.0.as_str(), elem_sort)], guarded)
         } else {
-            let guarded = tm.mk_and([*in_set, b]);
+            let guarded = tm.mk_and([in_set, b]);
             tm.mk_exists([(name.0.as_str(), elem_sort)], guarded)
         };
         scalar(q)
@@ -2024,31 +2161,68 @@ impl Encoder {
                     return Err(EncodeError::Unsupported("SUBSET".into()));
                 };
                 let elem = self.go(a, tm)?;
-                let inner = match self.set_repr(base, tm)? {
-                    SetRepr::Native(t) => t,
-                    SetRepr::Arena(cell) => {
-                        // The base's element sort is the sort of its members;
-                        // when there are none, the element being tested is a
-                        // set whose element sort is the one to use (a subset
-                        // of the empty set is `{}` at that sort). Anything
-                        // else has no sort to build the empty base at, and is
-                        // declined rather than guessed.
-                        let e = match cell.members.first().map(|m| &*m.value) {
-                            Some(Value::Scalar(k)) => self.sort_of(*k, tm)?,
+                let inner = match standard_set(base) {
+                    // `x \\subseteq Nat` has no native set to test against
+                    // (the standard infinite sets are not values), and it
+                    // says "every member of `x` is a natural": one universal
+                    // over the element sort, its body the membership reading
+                    // `\\in Nat` already has. `{1} \\in SUBSET Nat` was
+                    // refused here for want of a term for `Nat`.
+                    Some(kind) => {
+                        let sort = self.sort_of(elem, tm)?;
+                        let Some(nixie_core::SortKind::Set(el)) =
+                            tm.sorts.get(sort).map(|x| x.kind.clone())
+                        else {
+                            return Err(EncodeError::Unsupported(
+                                "SUBSET of a base with no element sort".into(),
+                            ));
+                        };
+                        let e_name = format!("@@q{}_e", self.fresh);
+                        self.fresh = self.fresh.wrapping_add(1);
+                        let e = tm.mk_var(&e_name, el);
+                        let member = tm.mk_set_member(e, elem);
+                        let in_base = match (kind, el) {
+                            ("Int", _) if el == tm.sorts.int_sort => tm.mk_bool(true),
+                            ("Nat", _) if el == tm.sorts.int_sort => {
+                                let zero = tm.mk_int(num_bigint::BigInt::from(0));
+                                tm.mk_ge(e, zero)
+                            }
                             _ => {
-                                let s = self.sort_of(elem, tm)?;
-                                match tm.sorts.get(s).map(|x| x.kind.clone()) {
-                                    Some(nixie_core::SortKind::Set(el)) => el,
-                                    _ => {
-                                        return Err(EncodeError::Unsupported(
-                                            "SUBSET of a base with no element sort".into(),
-                                        ));
-                                    }
-                                }
+                                return Err(EncodeError::Unsupported(format!(
+                                    "`{kind}` as a base with no membership reading"
+                                )));
                             }
                         };
-                        self.native_set_of(&cell.members, e, tm)?
+                        let not_member = tm.mk_not(member);
+                        let guarded = tm.mk_or([not_member, in_base]);
+                        tm.mk_forall([(e_name.as_str(), el)], guarded)
                     }
+                    None => match self.set_repr(base, tm)? {
+                        SetRepr::Native(t) => t,
+                        SetRepr::Arena(cell) => {
+                            // The base's element sort is the sort of its members;
+                            // when there are none, the element being tested is a
+                            // set whose element sort is the one to use (a subset
+                            // of the empty set is `{}` at that sort). Anything
+                            // else has no sort to build the empty base at, and is
+                            // declined rather than guessed.
+                            let e = match cell.members.first().map(|m| &*m.value) {
+                                Some(Value::Scalar(k)) => self.sort_of(*k, tm)?,
+                                _ => {
+                                    let s = self.sort_of(elem, tm)?;
+                                    match tm.sorts.get(s).map(|x| x.kind.clone()) {
+                                        Some(nixie_core::SortKind::Set(el)) => el,
+                                        _ => {
+                                            return Err(EncodeError::Unsupported(
+                                                "SUBSET of a base with no element sort".into(),
+                                            ));
+                                        }
+                                    }
+                                }
+                            };
+                            self.native_set_of(&cell.members, e, tm)?
+                        }
+                    },
                 };
                 scalar(tm.mk_set_subset(elem, inner))
             }

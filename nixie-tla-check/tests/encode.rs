@@ -237,19 +237,12 @@ fn a_ground_power_is_folded_to_the_evaluators_literal() {
     assert!(err.to_string().contains("folding budget"), "{err}");
 }
 
-/// `x \in SUBSET Int` holds of every set of integers, and is read as
-/// `TRUE` rather than as a membership in a powerset to enumerate – which
-/// declined as "`Int` used as a value" (`FunInInfiniteSubset.tla`'s
-/// `TypeOkay == myVariable \in [P -> SUBSET Int]`). `SUBSET Nat` is not read
-/// this way: a member must also be non-negative, and there is no "every
-/// member" to say it with.
+/// `x \in SUBSET Int` and `x \in SUBSET Nat` are never enumerated: the
+/// first is `TRUE`, the second one universal over the element ("every
+/// member is a natural") – `functions.rs` pins both. Here: a powerset of a
+/// base with no reading at all still declines, by name.
 #[test]
 fn membership_in_the_powerset_of_the_integers_holds() {
-    // Still refused – `SUBSET Nat` is not read as `TRUE`; which refusal
-    // depends on the level (the checker's says "`Nat` used as a value").
-    assert!(
-        encode_err("{1} \\in SUBSET Nat")
-            .to_string()
-            .contains("set")
-    );
+    let err = encode_err("{1} \\in SUBSET (1..n)").to_string();
+    assert!(err.contains("literal") || err.contains("set"), "{err}");
 }
