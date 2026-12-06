@@ -220,7 +220,7 @@ impl Solver {
     }
 
     /// Whether the congruence closure holds `x` and `y` in one class.
-    fn euf_merged(&self, x: TermId, y: TermId) -> bool {
+    pub(super) fn euf_merged(&self, x: TermId, y: TermId) -> bool {
         if x == y {
             return true;
         }

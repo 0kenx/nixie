@@ -44,6 +44,20 @@ impl Solver {
         // Collect before encoding anything: installing a lemma can backtrack
         // the candidate, whose membership assignment must remain one snapshot.
         let mut candidates = Vec::new();
+        // Pairs the congruence closure does **not** merge in this candidate.
+        // The lemma `x = y => (x in S <=> y in S)` can only refute a model in
+        // which `x` and `y` are one value, and every theory-derived equality
+        // reaches the closure before a candidate stands: a pair it keeps
+        // apart is consistent as it is, and the model builder gives the two
+        // elements distinct values (its value-collision repair, `set_model`).
+        // A later candidate that merges them gets the lemma then – the
+        // refinement runs at every candidate. Skipping the unmerged pairs is
+        // what keeps this scan off its budget: the extensionality witnesses
+        // of a BMC unrolling are free constants by the dozen, and every
+        // positive-negative pair of them was a lemma the search then had to
+        // decide false one by one – 3 120 for one set of a three-element
+        // powerset, 20 000 in all, and `Unknown` on a satisfiable query
+        // (issue #50's shape).
         for (
             _,
             MembershipPartition {
@@ -56,6 +70,9 @@ impl Solver {
             negative.sort_unstable();
             for &(x, mx) in &positive {
                 for &(y, my) in &negative {
+                    if x != y && !self.euf_merged(x, y) {
+                        continue;
+                    }
                     if candidates.len() >= 20_000 {
                         return Err(());
                     }
