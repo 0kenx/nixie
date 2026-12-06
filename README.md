@@ -15,7 +15,7 @@ cargo nextest run --workspace --all-features   # the test suite
 just verify                                   # build, clippy, fmt, docs, the gates, no_std and wasm checks
 ```
 
-Rust 1.88 or later, edition 2024. A bare `cargo build` builds the library
+A bare `cargo build` builds the library
 stack, the meta-crate and the `nixie` binary; the solver's client crates,
 the front end, the wasm `cdylib` and the tooling are built on request.
 `Cargo.lock` is committed. There is no CI configuration:
