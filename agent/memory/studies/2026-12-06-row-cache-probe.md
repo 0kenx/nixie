@@ -69,4 +69,4 @@ it is an ordering of the same reads and writes.
 ## Gates
 
 In the handoff
-([`../handoffs/2026-12-06-perf-backlog-125-block-7.md`](../handoffs/2026-12-06-perf-backlog-125-block-7.md)).
+([`../handoffs/2026-12-06-perf-backlog-125-block-7b.md`](2026-12-06-perf-backlog-125-block-7b.md)).
