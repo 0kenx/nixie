@@ -50,6 +50,27 @@ use std::rc::Rc;
 use nixie_tla::kera::{Kera, KeraRef};
 use nixie_tla::lower::subst_term;
 
+/// The binders in scope at a node of the walk, for a binder that is **not**
+/// instantiated per candidate because its values are sets or functions: the
+/// domain of `\E X \in SUBSET S` has `2^|S|` members, and instantiating the
+/// body over the *elements* of `S` (the reading an element binder gets)
+/// would take `X` for one of them – `S' = X` then offers a string where a
+/// set is expected, the assignment reads as unreadable, and the variable is
+/// left unframed (`Fix365_ExistsSubset.tla`). What the analysis needs of
+/// such a binder is one fact: every member `X` may have is a member of `S`.
+#[derive(Debug, Clone)]
+pub(crate) enum Bound {
+    /// A set-valued binder over `SUBSET base`: its members are among the
+    /// base's.
+    Subset(KeraRef),
+    /// A function-valued binder over `[set -> T]`: its keys are among the
+    /// set's.
+    Keys(KeraRef),
+}
+
+/// The binders in scope, by name (issue #20).
+pub(crate) type Scope = HashMap<String, Bound>;
+
 /// The analysis result: for each framable set-valued variable, its candidate
 /// universe as kernel terms (state reads left symbolic – the solver ties
 /// them; only *binder* variables are instantiated, and only over enumerable
@@ -147,6 +168,7 @@ pub fn analyze(input: &Input<'_>) -> Frames {
             input.init,
             false,
             &state,
+            &HashMap::new(),
             &kinds,
             &mut grown,
             input.max_candidates,
@@ -156,6 +178,7 @@ pub fn analyze(input: &Input<'_>) -> Frames {
             input.next,
             true,
             &state,
+            &HashMap::new(),
             &kinds,
             &mut grown,
             input.max_candidates,
@@ -260,6 +283,7 @@ fn collect_assignments(
     t: &KeraRef,
     next_state: bool,
     state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    scope: &Scope,
     kinds: &dyn Fn(&str) -> VarKind,
     out: &mut HashMap<String, Vec<KeraRef>>,
     max_candidates: usize,
@@ -276,23 +300,53 @@ fn collect_assignments(
             // structurally, and any assignment under it that does not depend
             // on the binder is still collected (the symbolic reads stay
             // symbolic; presence is solver-mediated either way).
+            //
+            // A binder whose values are sets or functions is never
+            // instantiated – `SUBSET S` has `2^|S|` members and `[S -> T]`
+            // more – but is kept in [`Scope`] as one fact about its members
+            // ([`Bound`]), so `S' = X` under `\E X \in SUBSET S` reads as
+            // "the members of `S`", which is the cover the universe needs.
             Kera::Exists { var, set, body } | Kera::Forall { var, set, body } => {
-                match elements(set, state, max_candidates) {
-                    Some(dom) if dom.len() <= max_candidates => {
-                        for d in dom {
-                            let instantiated = subst_term(body, var, &d);
-                            collect_assignments(
-                                &instantiated,
-                                next_state,
-                                state,
-                                kinds,
-                                out,
-                                max_candidates,
-                                unreadable,
-                            );
-                        }
+                let bound = match set.as_ref() {
+                    Kera::Powerset(base) => elements(base, state, scope, max_candidates)
+                        .map(|_| Bound::Subset(Rc::clone(base))),
+                    Kera::FunSet { set: keys, .. } => elements(keys, state, scope, max_candidates)
+                        .map(|_| Bound::Keys(Rc::clone(keys))),
+                    _ => None,
+                };
+                match bound {
+                    Some(b) => {
+                        let mut inner = scope.clone();
+                        inner.insert(var.as_str().to_string(), b);
+                        collect_assignments(
+                            body,
+                            next_state,
+                            state,
+                            &inner,
+                            kinds,
+                            out,
+                            max_candidates,
+                            unreadable,
+                        );
                     }
-                    _ => work.push(body),
+                    None => match elements(set, state, scope, max_candidates) {
+                        Some(dom) if dom.len() <= max_candidates => {
+                            for d in dom {
+                                let instantiated = subst_term(body, var, &d);
+                                collect_assignments(
+                                    &instantiated,
+                                    next_state,
+                                    state,
+                                    scope,
+                                    kinds,
+                                    out,
+                                    max_candidates,
+                                    unreadable,
+                                );
+                            }
+                        }
+                        _ => work.push(body),
+                    },
                 }
             }
             // Both branches of an `IF` are behaviours; their assignments are
@@ -308,6 +362,7 @@ fn collect_assignments(
                     rhs,
                     next_state,
                     state,
+                    scope,
                     kinds,
                     out,
                     max_candidates,
@@ -318,6 +373,7 @@ fn collect_assignments(
                     lhs,
                     next_state,
                     state,
+                    scope,
                     kinds,
                     out,
                     max_candidates,
@@ -335,9 +391,26 @@ fn collect_assignments(
                         _ => set,
                     };
                     if kinds(&v) == VarKind::Set {
-                        offer_in_set_of_sets(&v, rhs, state, out, max_candidates, unreadable);
+                        offer_in_set_of_sets(
+                            &v,
+                            rhs,
+                            state,
+                            scope,
+                            out,
+                            max_candidates,
+                            unreadable,
+                        );
                     } else {
-                        offer(&v, rhs, state, kinds, out, max_candidates, unreadable);
+                        offer(
+                            &v,
+                            rhs,
+                            state,
+                            scope,
+                            kinds,
+                            out,
+                            max_candidates,
+                            unreadable,
+                        );
                     }
                 }
             }
@@ -354,6 +427,7 @@ fn collect_eq(
     rhs: &KeraRef,
     next_state: bool,
     state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    scope: &Scope,
     kinds: &dyn Fn(&str) -> VarKind,
     out: &mut HashMap<String, Vec<KeraRef>>,
     max_candidates: usize,
@@ -363,7 +437,7 @@ fn collect_eq(
         return;
     };
     match vs.as_slice() {
-        [(v, None)] => offer(v, rhs, state, kinds, out, max_candidates, unreadable),
+        [(v, None)] => offer(v, rhs, state, scope, kinds, out, max_candidates, unreadable),
         // A tuple assignment `<<a', b'>> = <<e1, e2>>`: elementwise, when
         // the right side is a tuple of the same arity.
         _ => {
@@ -371,7 +445,16 @@ fn collect_eq(
                 && items.len() == vs.len()
             {
                 for ((v, _), item) in vs.iter().zip(items.iter()) {
-                    offer(v, item, state, kinds, out, max_candidates, unreadable);
+                    offer(
+                        v,
+                        item,
+                        state,
+                        scope,
+                        kinds,
+                        out,
+                        max_candidates,
+                        unreadable,
+                    );
                 }
             }
         }
@@ -425,6 +508,7 @@ fn offer(
     v: &str,
     rhs: &KeraRef,
     state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    scope: &Scope,
     kinds: &dyn Fn(&str) -> VarKind,
     out: &mut HashMap<String, Vec<KeraRef>>,
     max_candidates: usize,
@@ -435,8 +519,8 @@ fn offer(
         return;
     }
     let elems = match kinds(v) {
-        VarKind::Set => elements(rhs, state, max_candidates),
-        VarKind::Fun => dom_keys(rhs, state, max_candidates),
+        VarKind::Set => elements(rhs, state, scope, max_candidates),
+        VarKind::Fun => dom_keys(rhs, state, scope, max_candidates),
     };
     // A right-hand side with no certain-superset reading: whatever this
     // assignment may add is unknown, so no universe of `v` can be sound –
@@ -486,6 +570,7 @@ struct Members {
 fn members_of_sets(
     t: &KeraRef,
     state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    scope: &Scope,
     max_candidates: usize,
 ) -> Option<Members> {
     let mut out = Members::default();
@@ -512,7 +597,7 @@ fn members_of_sets(
                 _ => return None,
             },
             // The keys of a function whose keys are sets.
-            Kera::Domain(f) => out.sets.extend(dom_keys(f, state, max_candidates)?),
+            Kera::Domain(f) => out.sets.extend(dom_keys(f, state, scope, max_candidates)?),
             Kera::Filter { set, .. } => work.push(set),
             Kera::Ite(_, a, b) => {
                 work.push(a);
@@ -524,7 +609,7 @@ fn members_of_sets(
             // cover on `S`'s members says nothing certain about the shape of
             // *their* members, so it is refused.
             Kera::BigUnion(s) => {
-                let inner = members_of_sets(s, state, max_candidates)?;
+                let inner = members_of_sets(s, state, scope, max_candidates)?;
                 if !inner.covers.is_empty() {
                     return None;
                 }
@@ -532,13 +617,13 @@ fn members_of_sets(
                     return None;
                 }
                 for m in &inner.sets {
-                    out.sets.extend(elements(m, state, max_candidates)?);
+                    out.sets.extend(elements(m, state, scope, max_candidates)?);
                 }
             }
             // The image of a map: the mapped body per candidate of the
             // domain, instantiated.
             Kera::Map { var, set, expr } => {
-                let dom = elements(set, state, max_candidates)?;
+                let dom = elements(set, state, scope, max_candidates)?;
                 if dom.len() > max_candidates {
                     return None;
                 }
@@ -565,6 +650,7 @@ fn offer_in_set_of_sets(
     v: &str,
     rhs: &KeraRef,
     state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    scope: &Scope,
     out: &mut HashMap<String, Vec<KeraRef>>,
     max_candidates: usize,
     unreadable: &mut std::collections::HashSet<String>,
@@ -573,13 +659,13 @@ fn offer_in_set_of_sets(
     if !state.contains_key(v) {
         return;
     }
-    let Some(members) = members_of_sets(rhs, state, max_candidates) else {
+    let Some(members) = members_of_sets(rhs, state, scope, max_candidates) else {
         unreadable.insert(v.to_string());
         return;
     };
     let mut elems = Vec::new();
     for s in members.sets.iter().chain(members.covers.iter()) {
-        match elements(s, state, max_candidates) {
+        match elements(s, state, scope, max_candidates) {
             Some(es) => elems.extend(es),
             None => {
                 unreadable.insert(v.to_string());
@@ -604,7 +690,7 @@ fn offer_in_set_of_sets(
 /// reading. The fairness domain of a quantified clause (issue #47) is read
 /// through this: its members must be known before any state exists.
 pub(crate) fn closed_elements(t: &KeraRef, max_candidates: usize) -> Option<Vec<KeraRef>> {
-    elements(t, &HashMap::new(), max_candidates)
+    elements(t, &HashMap::new(), &HashMap::new(), max_candidates)
 }
 
 /// The candidate elements of a set-valued kernel term, or `None` when the
@@ -618,6 +704,7 @@ pub(crate) fn closed_elements(t: &KeraRef, max_candidates: usize) -> Option<Vec<
 fn elements(
     t: &KeraRef,
     state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    scope: &Scope,
     max_candidates: usize,
 ) -> Option<Vec<KeraRef>> {
     let mut out: Vec<KeraRef> = Vec::new();
@@ -637,11 +724,15 @@ fn elements(
                     SetOp::Intersect | SetOp::Difference => work.push(a),
                 }
             }
-            // A set-valued variable read: its own universe (a variable whose
-            // universe is not (yet) derivable offers none, which propagates
-            // the refusal honestly).
-            Kera::Var(n) => match state.get(n.as_str()) {
-                Some(Ok(u)) => out.extend(u.iter().map(Rc::clone)),
+            // A set-valued variable read: a binder in scope first (its
+            // members are covered by its domain's, [`Bound`]), then its own
+            // universe (a variable whose universe is not (yet) derivable
+            // offers none, which propagates the refusal honestly).
+            Kera::Var(n) => match (scope.get(n.as_str()), state.get(n.as_str())) {
+                (Some(Bound::Subset(base)), _) => {
+                    out.extend(elements(base, state, scope, max_candidates)?)
+                }
+                (_, Some(Ok(u))) => out.extend(u.iter().map(Rc::clone)),
                 _ => return None,
             },
             // `DOMAIN f` in a set position: the function's domain keys –
@@ -649,7 +740,7 @@ fn elements(
             // `v' = v \cup DOMAIN b` and `b' = [x \in DOMAIN b |-> ..]`
             // read one table.
             Kera::Domain(f) => {
-                let keys = dom_keys(f, state, max_candidates)?;
+                let keys = dom_keys(f, state, scope, max_candidates)?;
                 out.extend(keys);
             }
             // A filter keeps a subset of its base; the base's candidates
@@ -670,10 +761,60 @@ fn elements(
             // `v \in UNION S`: the members of `S`'s members, each of which
             // must itself be a readable set.
             Kera::BigUnion(s) => {
-                let parts = elements(s, state, max_candidates)?;
+                let parts = elements(s, state, scope, max_candidates)?;
                 for p in parts {
-                    out.extend(elements(&p, state, max_candidates)?);
+                    out.extend(elements(&p, state, scope, max_candidates)?);
                 }
+            }
+            // `A \X B \X …`: every tuple, one component per set – the
+            // product, bounded by the candidate budget. `mis.tla`'s
+            // `Nb \in SUBSET (Nodes \X Nodes)` is the shape: the cover is
+            // the product, and a product with no reading here left `Nb`
+            // unframed.
+            Kera::Times(parts) => {
+                let mut combos: Vec<KeraRef> = vec![Kera::Tuple(Vec::new()).rc()];
+                for part in parts {
+                    let es = elements(part, state, scope, max_candidates)?;
+                    let mut next = Vec::with_capacity(combos.len().saturating_mul(es.len()));
+                    for c in &combos {
+                        let Kera::Tuple(prefix) = c.as_ref() else {
+                            return None;
+                        };
+                        for e in &es {
+                            let mut items = prefix.clone();
+                            items.push(Rc::clone(e));
+                            next.push(Kera::Tuple(items).rc());
+                        }
+                    }
+                    combos = next;
+                    if combos.len() > max_candidates {
+                        return None;
+                    }
+                }
+                out.extend(combos);
+            }
+            // `[a: A, b: B]`: every record, one value per field set.
+            Kera::RecordSet(fields) => {
+                let mut combos: Vec<KeraRef> = vec![Kera::Record(Vec::new()).rc()];
+                for (name, set) in fields {
+                    let es = elements(set, state, scope, max_candidates)?;
+                    let mut next = Vec::with_capacity(combos.len().saturating_mul(es.len()));
+                    for c in &combos {
+                        let Kera::Record(prefix) = c.as_ref() else {
+                            return None;
+                        };
+                        for e in &es {
+                            let mut items = prefix.clone();
+                            items.push((name.clone(), Rc::clone(e)));
+                            next.push(Kera::Record(items).rc());
+                        }
+                    }
+                    combos = next;
+                    if combos.len() > max_candidates {
+                        return None;
+                    }
+                }
+                out.extend(combos);
             }
             // A variant filter (issue #17) keeps the payloads of one tag.
             // The binder it feeds ranges over **payloads**, so each
@@ -687,7 +828,7 @@ fn elements(
             // The tag a `Variant` candidate carries is exactly the tag the
             // filter keeps, so selecting on it is exact, not a guess.
             Kera::VariantFilter { tag, set } => {
-                let base = elements(set, state, max_candidates)?;
+                let base = elements(set, state, scope, max_candidates)?;
                 if base.len() > max_candidates {
                     return None;
                 }
@@ -710,7 +851,7 @@ fn elements(
             // domain – instantiated, so the body's reads become concrete
             // where the binder made them symbolic.
             Kera::Map { var, set, expr } => {
-                let dom = elements(set, state, max_candidates)?;
+                let dom = elements(set, state, scope, max_candidates)?;
                 if dom.len() > max_candidates {
                     return None;
                 }
@@ -808,6 +949,7 @@ pub fn framed_vars(frames: &Frames) -> Vec<String> {
 fn dom_keys(
     t: &KeraRef,
     state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    scope: &Scope,
     max_candidates: usize,
 ) -> Option<Vec<KeraRef>> {
     let mut out: Vec<KeraRef> = Vec::new();
@@ -817,24 +959,29 @@ fn dom_keys(
             // `[x \in S |-> e]` (and a recursive function over `S`): the
             // domain is exactly `S`.
             Kera::FunDef { set, .. } | Kera::RecFun { set, .. } => {
-                let dom = elements(set, state, max_candidates)?;
+                let dom = elements(set, state, scope, max_candidates)?;
                 out.extend(dom);
             }
             // `f \in [S -> T]` pins the domain to exactly `S`.
             Kera::FunSet { set, .. } => {
-                let dom = elements(set, state, max_candidates)?;
+                let dom = elements(set, state, scope, max_candidates)?;
                 out.extend(dom);
             }
             // `[f EXCEPT ![k] = v]`: the domain inherits `f`'s keys and adds
             // `k` (a store extends, never shrinks).
             Kera::Except { fun, index, .. } => {
-                let base = dom_keys(fun, state, max_candidates)?;
+                let base = dom_keys(fun, state, scope, max_candidates)?;
                 out.extend(base);
                 out.push(Rc::clone(index));
             }
-            // A function-valued variable read: its own key universe.
-            Kera::Var(n) => match state.get(n.as_str()) {
-                Some(Ok(u)) => out.extend(u.iter().map(Rc::clone)),
+            // A function-valued variable read: a binder in scope first (its
+            // keys are covered by its domain's, [`Bound::Keys`]), then its
+            // own key universe.
+            Kera::Var(n) => match (scope.get(n.as_str()), state.get(n.as_str())) {
+                (Some(Bound::Keys(keys)), _) => {
+                    out.extend(elements(keys, state, scope, max_candidates)?)
+                }
+                (_, Some(Ok(u))) => out.extend(u.iter().map(Rc::clone)),
                 _ => return None,
             },
             // `DOMAIN (DOMAIN f)` is not a TLA+ shape a function value has;
