@@ -666,42 +666,59 @@ impl Encoder {
             // genuinely opaque one – a set variable – has none.
             Value::Scalar(t) => {
                 let t = *t;
-                if let Some(members) = self.known_domains.get(&t) {
-                    return Ok(SetCell {
-                        members: members.clone(),
-                    });
-                }
-                // A framed set-valued variable (issue #20): its candidate
-                // universe, encoded at this step, guarded by membership in
-                // the **real** variable – the frame never decides presence,
-                // the set theory does.
-                if let Some((name, step)) = self.var_of.get(&t).cloned()
-                    && self.frames.universe.contains_key(&name)
-                    && let Some(members) = self.frame_members(&name, step, t, tm)
+                match self
+                    .framed_candidates(t, tm)
+                    .or_else(|| self.candidates_of(t, 0, tm))
                 {
-                    return Ok(SetCell { members });
-                }
-                // A function-sorted state variable's domain term: its
-                // **key** universe (issue #20, step 5), guarded by
-                // membership in the real domain variable – the same
-                // solver-mediated presence the set frames use.
-                if let Some((name, step)) = self.dom_of.get(&t).cloned()
-                    && self.frames.fun_universe.contains_key(&name)
-                    && let Some(members) = self.fun_frame_members(&name, step, t, tm)
-                {
-                    return Ok(SetCell { members });
-                }
-                match self.candidates_of(t, 0, tm) {
                     Some(members) => Ok(SetCell { members }),
-                    None => Err(EncodeError::NotEnumerable(
-                        "a set-valued term with no candidate list to enumerate".to_string(),
-                    )),
+                    None => {
+                        // `NIXIE_TLA_DEBUG_DROPS=1` names the term: which
+                        // constructor the encoder could not read back is the
+                        // first question every cell of this class asks.
+                        if std::env::var_os("NIXIE_TLA_DEBUG_DROPS").is_some() {
+                            eprintln!(
+                                "[no candidate list] {}",
+                                nixie_core::ast::pp::to_smt2(tm, t)
+                            );
+                        }
+                        Err(EncodeError::NotEnumerable(
+                            "a set-valued term with no candidate list to enumerate".to_string(),
+                        ))
+                    }
                 }
             }
             Value::Tuple(_) | Value::Record(_) | Value::Fun { .. } => Err(
                 EncodeError::NotEnumerable("a value used as a set".to_string()),
             ),
         }
+    }
+
+    /// The candidate list of a set-sorted term that is a **frame's own
+    /// term**: a domain this encoder recorded, a framed set-valued variable
+    /// at its step (issue #20), or the domain term of a function-valued
+    /// variable with a key universe (issue #20, step 5). The frame never
+    /// decides presence – every member is guarded by membership in the
+    /// **real** variable – the set theory does.
+    ///
+    /// Read here, and not only in [`Self::set`], because the term reaches
+    /// `set()` under structure too: `f @@ g` is defined over `DOMAIN f
+    /// \cup DOMAIN g`, and a union whose left side is a domain term is
+    /// read back through [`Self::candidates_of`], whose leaves are these.
+    fn framed_candidates(&mut self, t: TermId, tm: &mut TermManager) -> Option<Vec<Member>> {
+        if let Some(members) = self.known_domains.get(&t) {
+            return Some(members.clone());
+        }
+        if let Some((name, step)) = self.var_of.get(&t).cloned()
+            && self.frames.universe.contains_key(&name)
+        {
+            return self.frame_members(&name, step, t, tm);
+        }
+        if let Some((name, step)) = self.dom_of.get(&t).cloned()
+            && self.frames.fun_universe.contains_key(&name)
+        {
+            return self.fun_frame_members(&name, step, t, tm);
+        }
+        None
     }
 
     /// The universe's elements with the steps to read them at, for a
@@ -1098,8 +1115,123 @@ impl Encoder {
                 }
                 (out.len() <= self.max_candidates).then_some(out)
             }
-            _ => None,
+            // A leaf the structure was built over: a frame's own term, read
+            // through its frame.
+            _ => self.framed_candidates(set, tm),
         }
+    }
+
+    /// Whether `s` is `DOMAIN f` for a sequence-typed `f`, by the type
+    /// inference gave the node.
+    fn sequence_domain(&mut self, s: &KeraRef, tm: &mut TermManager) -> Result<bool> {
+        match s.as_ref() {
+            Kera::Domain(f) => {
+                let v = self.value(f, tm)?;
+                Ok(match &*v {
+                    Value::Scalar(t) => {
+                        crate::sorts::seq_element(self.sort_of(*t, tm)?, tm).is_some()
+                    }
+                    _ => false,
+                })
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// The element sort of a domain that has no candidate list, for the
+    /// variable a symbolic quantifier binds.
+    ///
+    /// # Errors
+    ///
+    /// A domain that is neither a range, a sequence's nor a native set: no
+    /// sort to quantify over, so the binder declines as before.
+    fn symbolic_element_sort(&mut self, set: &KeraRef, tm: &mut TermManager) -> Result<SortId> {
+        match set.as_ref() {
+            Kera::Range(..) => Ok(tm.sorts.int_sort),
+            Kera::Domain(_) if self.sequence_domain(set, tm)? => Ok(tm.sorts.int_sort),
+            _ => match self.set_repr(set, tm)? {
+                SetRepr::Native(t) => self.element_sort_of(t, tm),
+                SetRepr::Arena(_) => Err(EncodeError::Unsupported(
+                    "a quantifier domain with no sort".into(),
+                )),
+            },
+        }
+    }
+
+    /// A bounded quantifier over a domain with **no candidate list**, as a
+    /// quantifier of the solver's own: the binder becomes one SMT variable,
+    /// the domain a membership atom on it, and the body is encoded once with
+    /// the variable bound – so every `\`in`, select and side constraint the
+    /// body produces is the same term it would be under instantiation.
+    ///
+    /// `\A x \in S : P` is `(forall ((x T)) (=> (member x S) P))` and `\E`
+    /// its dual. For the questions a bounded check asks this is exact where
+    /// instantiation would have been: a violated invariant's `\E` is
+    /// skolemized and a model is a model, a refuted one is refuted; a `\A`
+    /// asserted in `Init`/`Next` is decided by the solver's quantifier
+    /// machinery, and when it cannot certify a model the verdict is its own
+    /// `Unknown` – never a guess. Before this, such a binder declined: the
+    /// domain of a sequence, `1..n` for a symbolic `n`, a native set reached
+    /// through a select (`unchecked[self]` in `Test1425.tla`).
+    ///
+    /// # Errors
+    ///
+    /// The domain has no sort, or the body encodes to a non-Boolean.
+    fn quantify_symbolic(
+        &mut self,
+        universal: bool,
+        var: &Name,
+        set: &KeraRef,
+        body: &KeraRef,
+        why: &str,
+        tm: &mut TermManager,
+    ) -> Result<Rc<Value>> {
+        let elem_sort = self
+            .symbolic_element_sort(set, tm)
+            .map_err(|_| EncodeError::NotEnumerable(why.to_string()))?;
+        // A name no state variable or witness can carry: the reserved
+        // prefix keeps the two apart in the decoder.
+        let name = Name(format!("@@q{}_{}", self.fresh, var.0));
+        self.fresh = self.fresh.wrapping_add(1);
+        let x = tm.mk_var(&name.0, elem_sort);
+        let v = Rc::new(Kera::Var(var.clone()));
+        let saved = self.bound.insert(var.clone(), Rc::new(Value::Scalar(x)));
+        // Membership through the ordinary `\in` dispatch: the native set,
+        // the range and the sequence window each read as they do everywhere.
+        let in_set = self.value(&Kera::In(Rc::clone(&v), Rc::clone(set)).rc(), tm)?;
+        let side_before = self.side.len();
+        let b = self.value(body, tm)?;
+        // The body's own side constraints mention the bound variable and
+        // belong inside the quantifier; asserted at the top, the variable
+        // would be a free constant and the constraint a statement about
+        // that one value.
+        let sides = self.side.split_off(side_before);
+        match saved {
+            Some(prev) => {
+                self.bound.insert(var.clone(), prev);
+            }
+            None => {
+                self.bound.remove(var);
+            }
+        }
+        let (Value::Scalar(in_set), Value::Scalar(b)) = (&*in_set, &*b) else {
+            return Err(EncodeError::Unsupported("a set-valued predicate".into()));
+        };
+        let b = if sides.is_empty() {
+            *b
+        } else {
+            let sides = tm.mk_and(sides);
+            tm.mk_and([*b, sides])
+        };
+        let q = if universal {
+            let not_in = tm.mk_not(*in_set);
+            let guarded = tm.mk_or([not_in, b]);
+            tm.mk_forall([(name.0.as_str(), elem_sort)], guarded)
+        } else {
+            let guarded = tm.mk_and([*in_set, b]);
+            tm.mk_exists([(name.0.as_str(), elem_sort)], guarded)
+        };
+        scalar(q)
     }
 
     /// Strengthen each candidate by membership (or non-membership) in `other`.
@@ -1143,6 +1275,20 @@ impl Encoder {
         }
         let out = self.go_inner(term, tm);
         self.depth -= 1;
+        if let Err(e) = &out
+            && std::env::var_os("NIXIE_TLA_DEBUG_DROPS").is_some()
+            && matches!(
+                e,
+                EncodeError::NotEnumerable(_) | EncodeError::Unsupported(_)
+            )
+        {
+            let text = format!("{term:?}");
+            eprintln!(
+                "[encode error at depth {}] {e}: {}",
+                self.depth,
+                &text[text.len().saturating_sub(700)..]
+            );
+        }
         out
     }
 
@@ -1958,6 +2104,27 @@ impl Encoder {
                 };
                 scalar(combined)
             }
+            // `i \in DOMAIN s` for a sequence `s` is `1 <= i <= Len(s)`:
+            // the window's domain, as two comparisons – the same reading
+            // `x \in a..b` gets, and for the same reason (no literal
+            // length to enumerate).
+            Kera::In(a, s)
+                if matches!(s.as_ref(), Kera::Domain(_)) && self.sequence_domain(s, tm)? =>
+            {
+                let Kera::Domain(f) = s.as_ref() else {
+                    return Err(EncodeError::Unsupported("`DOMAIN`".into()));
+                };
+                let seq = match &*self.value(f, tm)? {
+                    Value::Scalar(t) => *t,
+                    _ => return Err(EncodeError::ShapeClash),
+                };
+                let i = self.go(a, tm)?;
+                let len = self.seq_len(seq, tm);
+                let one = tm.mk_int(num_bigint::BigInt::from(1));
+                let ge = tm.mk_ge(i, one);
+                let le = tm.mk_le(i, len);
+                scalar(tm.mk_and([ge, le]))
+            }
             // Membership follows the *set's* representation, not the mode.
             // `x \in 1..3` in native mode reaches an arena candidate list,
             // because `..` has no native form; dispatching on the mode
@@ -2499,8 +2666,20 @@ impl Encoder {
 
             // ======== binders over a set ========
             // Instantiated, not quantified: one copy of the body per candidate.
+            // A domain with no candidate list – a native set the solver
+            // owns, `1..n` for a symbolic `n`, the domain of a sequence –
+            // is quantified instead ([`Self::quantify_symbolic`]): exact for
+            // the satisfiability questions a violation asks, and the
+            // solver's own `Unknown` where a model of a universal cannot be
+            // certified. Declining was the only alternative.
             Kera::Forall { var, set, body } => {
-                let base = self.set_as_arena(set, tm)?;
+                let base = match self.set_as_arena(set, tm) {
+                    Ok(cell) => cell,
+                    Err(EncodeError::NotEnumerable(why)) => {
+                        return self.quantify_symbolic(true, var, set, body, &why, tm);
+                    }
+                    Err(e) => return Err(e),
+                };
                 let mut conj = Vec::with_capacity(base.members.len());
                 for m in &base.members {
                     let b = self.with_bound(var, Rc::clone(&m.value), body, tm)?;
@@ -2513,7 +2692,13 @@ impl Encoder {
                 scalar(tm.mk_and(conj))
             }
             Kera::Exists { var, set, body } => {
-                let base = self.set_as_arena(set, tm)?;
+                let base = match self.set_as_arena(set, tm) {
+                    Ok(cell) => cell,
+                    Err(EncodeError::NotEnumerable(why)) => {
+                        return self.quantify_symbolic(false, var, set, body, &why, tm);
+                    }
+                    Err(e) => return Err(e),
+                };
                 let mut disj = Vec::with_capacity(base.members.len());
                 for m in &base.members {
                     let b = self.with_bound(var, Rc::clone(&m.value), body, tm)?;
@@ -2961,6 +3146,23 @@ impl Encoder {
                     }
                     // Exact, which is the whole point of carrying a domain.
                     Value::Fun { domain, .. } => scalar(*domain),
+                    // A **sequence's** domain is `1..Len(s)`, a length this
+                    // encoder has no literal for: as a candidate list it has
+                    // no members to offer. Read through the datatype's
+                    // fields instead, it became `{1, 2, 3}` – one candidate
+                    // per selector, unguarded – and `PizzaOrder.tla`'s
+                    // `\A i, j \in DOMAIN delivered[c]` was asked about
+                    // three indices whatever the sequence's length (a
+                    // violation the replay refused, so `Unknown`). A
+                    // quantifier over it takes the symbolic route
+                    // ([`Self::quantify_symbolic`]); as a value it declines.
+                    Value::Scalar(t)
+                        if crate::sorts::seq_element(self.sort_of(*t, tm)?, tm).is_some() =>
+                    {
+                        Err(EncodeError::NotEnumerable(
+                            "`DOMAIN` of a sequence whose length is not a literal".to_string(),
+                        ))
+                    }
                     // A reified tuple or record still knows its own domain:
                     // the field names are in the datatype declaration.
                     Value::Scalar(t)

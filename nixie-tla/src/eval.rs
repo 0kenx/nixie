@@ -1457,6 +1457,17 @@ fn value_in_set(
             });
         }
     }
+    // `x \in a..b` is a comparison, never a materialised set: `Counter.tla`
+    // ranges over `3000..1000000`, and a replay that built the set refused
+    // it at the element limit – a correct counterexample came back
+    // `Unknown`. The encoder reads the same membership as two comparisons.
+    if let Kera::Range(lo, hi) = set.as_ref()
+        && let Value::Int(i) = &v
+    {
+        let lo = this.integer(lo, env)?;
+        let hi = this.integer(hi, env)?;
+        return Ok(lo <= *i && *i <= hi);
+    }
     Ok(this.set_of(set, env)?.contains(&v))
 }
 

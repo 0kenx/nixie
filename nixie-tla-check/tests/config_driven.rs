@@ -441,7 +441,11 @@ Inv  == x = "n1"
 /// harder question still has an answer – `x \in Nodes` holds for every
 /// `Nodes` – so the test uses a construct that genuinely needs the members: a
 /// quantifier is instantiated per candidate, and an opaque set has no
-/// candidates to instantiate over.
+/// candidates to instantiate over. Such a binder is now a quantifier of the
+/// solver's own (`Encoder::quantify_symbolic`), so the outcome is whatever the
+/// solver decides and the replay confirms – `Unknown` here, since a `Nodes`
+/// that holds `"z"` has no decodable trace – and never a verdict neither the
+/// members nor the solver established.
 #[test]
 fn without_a_const_init_the_members_are_not_known() {
     let src = r#"
@@ -470,7 +474,7 @@ Inv  == \A n \in Nodes : n # "z"
     let outcome = Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm)
         .map(|mut b| b.check(2, &mut tm));
     assert!(
-        matches!(&outcome, Err(_) | Ok(Err(_))),
+        matches!(&outcome, Err(_) | Ok(Err(_)) | Ok(Ok(Outcome::Unknown(_)))),
         "an arbitrary `Nodes` has no members to quantify over, got {outcome:?}"
     );
 }
