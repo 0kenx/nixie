@@ -36,6 +36,7 @@
 
 use super::reading::{ConstText, ConstantReading, GoalReading};
 use super::*;
+use crate::goal_scan::Scan;
 use crate::prelude::{FxHashMap, FxHashSet};
 
 /// One printed function table: its entries in the order the printed `ite`
@@ -200,20 +201,37 @@ impl Context {
     /// quantifier (decision (67)).  Assumptions of a `check-sat-assuming`
     /// count too.
     pub(in crate::context) fn goal_is_quantified(&self) -> bool {
-        let mut stack: Vec<TermId> = self.certified_goal();
-        let mut visited: FxHashSet<TermId> = FxHashSet::default();
+        // Kept from call to call (`reading.rs`): the survey is a pure
+        // function of terms and of the root list, so a root list that
+        // extends the kept one is scanned at its new roots only – the #102
+        // study measured the unkept walk over the whole goal at every
+        // check and every declaration.
+        let mut quantified = self.reading.quantified.borrow_mut();
+        if quantified.found {
+            return true;
+        }
+        let roots = self.certified_goal();
+        let mut stack = match quantified.scan.new_roots(&roots) {
+            Scan::Continue(new) => new.to_vec(),
+            Scan::Rebuild => {
+                quantified.found = false;
+                roots.clone()
+            }
+        };
         while let Some(current) = stack.pop() {
-            if !visited.insert(current) {
+            if !quantified.scan.visited().insert(current) {
                 continue;
             }
             let Some(data) = self.terms.get(current) else {
                 continue;
             };
             if matches!(data.kind, TermKind::Forall { .. } | TermKind::Exists { .. }) {
+                quantified.found = true;
                 return true;
             }
             stack.extend(nixie_core::ast::traversal::get_children(&data.kind));
         }
+        quantified.scan.done(&roots);
         false
     }
 

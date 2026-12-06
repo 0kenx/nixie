@@ -372,7 +372,9 @@ impl super::Solver {
                     // next search reads it (the case-split lemmas are SAT-scoped and
                     // retracted by `pop`; the dedup set must not outlive them).
                     case_split_rounds: _, // PER-SEARCH: same lifetime as `case_split_terms`
-                    lia_branch_atoms: _,  // PER-SEARCH: the minted atoms are SAT-database
+                    int_uf_args: _, // INVARIANT: a pure function of terms and of the root list;
+                    // a root list that does not extend the kept one rebuilds
+                    lia_branch_atoms: _, // PER-SEARCH: the minted atoms are SAT-database
                     lia_branch_rounds: _, // PER-SEARCH: same lifetime as the memo
                 },
             outcome:

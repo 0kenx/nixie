@@ -591,11 +591,16 @@ impl Context {
         &self,
         decl: &super::DeclaredConst,
         solver_model: &crate::solver::Model,
-        class_values: &class_values::ClassValues,
+        class_values: &core::cell::OnceCell<class_values::ClassValues>,
     ) -> Option<String> {
         debug_assert!(
-            self.array_model_value(decl.term, decl.sort, solver_model, class_values)
-                .is_none(),
+            self.array_model_value(
+                decl.term,
+                decl.sort,
+                solver_model,
+                class_values.get_or_init(|| self.build_class_values(solver_model)),
+            )
+            .is_none(),
             "the array renderer answered for the non-array constant {}",
             decl.name
         );

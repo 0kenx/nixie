@@ -208,13 +208,17 @@ impl Context {
     ///
     /// `None` when the sort is not a datatype, its declaration is not in scope,
     /// or no constructor can be chosen; the caller then falls back exactly as
-    /// before.
+    /// before.  The class map is built on the first field that reads one:
+    /// a row of any other sort declines before it, and the walk over every
+    /// declared constant that the map costs is not paid for it (the #102
+    /// study: at every `declare-const` of the growing script the new
+    /// constant's row, which has no model value yet, reached this arm).
     pub(super) fn datatype_class_value(
         &self,
         term: TermId,
         sort: SortId,
         model: &crate::solver::Model,
-        class_values: &ClassValues,
+        class_values: &core::cell::OnceCell<ClassValues>,
     ) -> Option<String> {
         let dt_name = self.terms.sorts.datatype_name(sort)?.to_string();
         let def = self.terms.sorts.get_datatype(&dt_name)?;
@@ -235,7 +239,12 @@ impl Context {
             let read = self
                 .selector_application(term, selector)
                 .and_then(|application| {
-                    self.field_value(application, field_sort, model, class_values)
+                    self.field_value(
+                        application,
+                        field_sort,
+                        model,
+                        class_values.get_or_init(|| self.build_class_values(model)),
+                    )
                 });
             informed |= read.is_some();
             fields.push(read.unwrap_or_else(|| self.default_value(field_sort)));

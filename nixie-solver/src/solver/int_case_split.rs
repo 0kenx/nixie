@@ -63,6 +63,7 @@
 //! non-convex LIA theory combination (Barrett et al., "Decision Procedures",
 //! ch. 10).
 
+use crate::goal_scan::Scan;
 use crate::prelude::*;
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};
@@ -73,6 +74,17 @@ use smallvec::SmallVec;
 
 use super::Solver;
 use super::types::{ArithConstraintType, Constraint};
+
+/// `Solver::collect_int_uf_args`'s kept state: the scan over the assertion
+/// roots and the ground instances, the arguments seen and the list it
+/// answers.  A scan that rebuilds (the root list shrank or changed) clears
+/// the two with it.
+#[derive(Debug, Default)]
+pub(super) struct IntUfArgsScan {
+    pub(super) scan: crate::goal_scan::KeptDagScan,
+    pub(super) seen: FxHashSet<TermId>,
+    pub(super) out: Vec<TermId>,
+}
 
 /// Maximum integer range `hi - lo` for which we emit an explicit case split.
 /// Kept modest: a wider disjunction both enlarges the CDCL search and (for the
@@ -336,16 +348,31 @@ impl Solver {
     /// `f(fmt1 + 1)` is already represented by its fresh abstraction proxy,
     /// which is exactly the plain variable EUF/Arith share – the right thing
     /// to split.
-    fn collect_int_uf_args(&self, manager: &TermManager) -> Vec<TermId> {
+    ///
+    /// Kept from call to call (`ArithEncoding::int_uf_args`,
+    /// `crate::goal_scan`): a term does not change, so the roots scanned
+    /// at the check before contribute what they contributed then; a root
+    /// list that extends the kept one is scanned at its new roots only, in
+    /// order, over the kept `visited` set, and the answer is the list the
+    /// unkept scan built.  The #102 study measured the unkept scan at every
+    /// check as the largest hash-set term of the growing script after the
+    /// final check's snapshot.
+    fn collect_int_uf_args(&mut self, manager: &TermManager) -> Vec<TermId> {
         let int_sort = manager.sorts.int_sort;
-        let mut seen: FxHashSet<TermId> = FxHashSet::default();
-        let mut out: Vec<TermId> = Vec::new();
         let mut roots = self.asserted.assertions.clone();
         let mut instances: Vec<_> = self.quant.ground_instance_roots.iter().copied().collect();
         instances.sort_unstable();
         roots.extend(instances);
-        let mut visited = FxHashSet::default();
-        for root in roots {
+        let scan = &mut self.arith_enc.int_uf_args;
+        let new_roots = match scan.scan.new_roots(&roots) {
+            Scan::Continue(new) => new.to_vec(),
+            Scan::Rebuild => {
+                scan.seen.clear();
+                scan.out.clear();
+                roots.clone()
+            }
+        };
+        for root in new_roots {
             let mut stack = vec![(root, false)];
             while let Some((st, finish)) = stack.pop() {
                 let Some(t) = manager.get(st) else {
@@ -356,7 +383,7 @@ impl Solver {
                 }
                 let children = nixie_core::ast::get_children(&t.kind);
                 if !finish {
-                    if !visited.insert(st) {
+                    if !scan.scan.visited().insert(st) {
                         continue;
                     }
                     stack.push((st, true));
@@ -370,13 +397,15 @@ impl Solver {
                     continue;
                 }
                 for arg in children {
-                    if manager.get(arg).is_some_and(|a| a.sort == int_sort) && seen.insert(arg) {
-                        out.push(arg);
+                    if manager.get(arg).is_some_and(|a| a.sort == int_sort) && scan.seen.insert(arg)
+                    {
+                        scan.out.push(arg);
                     }
                 }
             }
         }
-        out
+        scan.scan.done(&roots);
+        scan.out.clone()
     }
 
     /// Compute sound inclusive integer bounds `[lo, hi]` for arithmetic terms

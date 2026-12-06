@@ -715,6 +715,7 @@ impl Solver {
                 lia_branch_atoms: FxHashSet::default(),
                 lia_branch_rounds: 0,
                 case_split_rounds: 0,
+                int_uf_args: int_case_split::IntUfArgsScan::default(),
             },
             ite: state::IteTables {
                 ite_result_terms: FxHashSet::default(),

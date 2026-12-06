@@ -695,6 +695,11 @@ pub(crate) struct ArithEncoding {
     /// case-splitting within the current `check`.  Capped by
     /// [`MAX_CASE_SPLIT_ROUNDS`] in `int_case_split`.
     pub(super) case_split_rounds: u32,
+    /// `collect_int_uf_args`'s kept scan (see `int_case_split`): the roots
+    /// visited and the answer they gave.  A pure function of terms and of
+    /// the root list, so it is never rolled back: a root list that does not
+    /// extend the kept one rebuilds.
+    pub(super) int_uf_args: super::int_case_split::IntUfArgsScan,
 }
 
 impl ArithEncoding {
@@ -712,6 +717,9 @@ impl ArithEncoding {
         self.entailed_int_consts_upto = 0;
         self.case_split_terms.clear();
         self.case_split_rounds = 0;
+        self.int_uf_args.scan.clear();
+        self.int_uf_args.seen.clear();
+        self.int_uf_args.out.clear();
     }
 }
 

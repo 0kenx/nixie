@@ -113,6 +113,7 @@ const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded"
 extern crate alloc;
 
 pub(crate) mod diagnostics;
+pub(crate) mod goal_scan;
 pub mod knobs;
 mod prelude;
 

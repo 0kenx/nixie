@@ -88,6 +88,21 @@ pub(in crate::context) struct Reading {
     pub functions: Option<PrintedFunctions>,
     pub witnesses: Vec<TermId>,
     pub environment: Option<(u64, u32)>,
+    /// The quantifier survey's kept state (`Context::goal_is_quantified`):
+    /// the roots visited so far, and whether one of them held a quantifier.
+    /// Behind a `RefCell` because the survey is read through `&self`
+    /// (`format_model` and its callers), like `Context::bound_scan`.
+    pub quantified: core::cell::RefCell<QuantifiedScan>,
+}
+
+/// [`Context::goal_is_quantified`]'s scan, kept from call to call: the
+/// terms visited over the root list scanned, and whether a quantifier was
+/// found among them.  A root list that extends the kept one is scanned at
+/// its new roots only.
+#[derive(Debug, Default)]
+pub(in crate::context) struct QuantifiedScan {
+    pub scan: crate::goal_scan::KeptDagScan,
+    pub found: bool,
 }
 
 /// One declared constant's row of the printed model: reused from the last
@@ -215,7 +230,7 @@ impl Context {
             self.format_value_at(*value, decl.term)
         } else if let Some(val) = solver_model.get(decl.term) {
             self.format_value_at(val, decl.term)
-        } else if let Some(chain) = self.removed_array_arm(decl, solver_model, classes()) {
+        } else if let Some(chain) = self.removed_array_arm(decl, solver_model, class_values) {
             chain
         } else if let Some(witness) = self
             .is_uninterpreted_sort(decl.sort)
@@ -224,7 +239,7 @@ impl Context {
         {
             witness.to_string()
         } else if let Some(value) =
-            self.datatype_class_value(decl.term, decl.sort, solver_model, classes())
+            self.datatype_class_value(decl.term, decl.sort, solver_model, class_values)
         {
             value
         } else {
