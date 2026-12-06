@@ -10,6 +10,7 @@ WebAssembly binding and a TLA+ front end.
 ```sh
 cargo build --release                          # the solver: target/release/nixie
 cargo build --release -p nixie-tla-check       # the TLA+ model checker: target/release/nixie-tla
+cargo build --release -p nixie-tla-check --features server   # ... with `nixie-tla server` (Apalache's gRPC command executor)
 just wasm                                     # the WebAssembly package (wasm-pack)
 cargo nextest run --workspace --all-features   # the test suite
 just verify                                   # build, clippy, fmt, docs, the gates, no_std and wasm checks

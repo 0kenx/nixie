@@ -248,9 +248,8 @@ fn parse_args() -> Result<Args, String> {
                 .to_string());
         }
         "server" => {
-            return Err("error: `server` mode is not supported; it is the Quint \\
-                     integration path (deferred, see the tracking issue)"
-                .to_string());
+            // Intercepted in `main` before option parsing, like `parse`.
+            return Err(USAGE.to_string());
         }
         "config" | "test" | "trace" => {
             return Err(format!(
@@ -447,6 +446,61 @@ fn parse_args() -> Result<Args, String> {
     Ok(a)
 }
 
+/// `server [--port=N] [--address=A]`: Apalache's command executor over
+/// gRPC (issue #30), on the default port 8822 as `apalache-mc server`.
+/// The exit code is 255 when the port cannot be bound.
+#[cfg(feature = "server")]
+fn server_mode(args: Vec<String>) -> u8 {
+    let mut config = nixie_tla_check::server::ServerConfig::default();
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--port" | "--address" => {
+                let Some(value) = it.next() else {
+                    eprintln!("error: `{arg}` needs a value: `{arg}=…`");
+                    return EXIT_SYSTEM;
+                };
+                if arg == "--port" {
+                    config.port = value.parse().unwrap_or(8822);
+                } else {
+                    config.address = value;
+                }
+            }
+            _ if arg.starts_with("--port=") => {
+                config.port = arg["--port=".len()..].parse().unwrap_or(8822);
+            }
+            _ if arg.starts_with("--address=") => {
+                config.address = arg["--address=".len()..].to_string();
+            }
+            "--help" | "-h" => {
+                eprintln!("usage: nixie-tla server [--port=N] [--address=A]");
+                return EXIT_OK;
+            }
+            other => {
+                eprintln!("error: unknown option `{other}` for `server`");
+                return EXIT_SYSTEM;
+            }
+        }
+    }
+    if let Err(e) = nixie_tla_check::server::serve(config) {
+        eprintln!("Error while starting the nixie-tla server: {e}");
+        return EXIT_SYSTEM;
+    }
+    EXIT_OK
+}
+
+/// Without the `server` feature the mode is refused by name, with the build
+/// that has it: the gRPC stack is opt-in, and the CLI's drop-in path needs
+/// none of it.
+#[cfg(not(feature = "server"))]
+fn server_mode(_args: Vec<String>) -> u8 {
+    eprintln!(
+        "error: this build of nixie-tla has no `server` mode; build it with \
+         `cargo build --release -p nixie-tla-check --features server`"
+    );
+    EXIT_SYSTEM
+}
+
 /// `parse` and `typecheck`: the loader and the inferencer, alone.
 ///
 /// Apalache has these as their own subcommands, and a ported script uses
@@ -559,6 +613,9 @@ fn main() -> ExitCode {
         rest.reverse();
         let mut it = rest.into_iter();
         return ExitCode::from(front_end_mode(&mode, &mut it));
+    }
+    if mode == "server" {
+        return ExitCode::from(server_mode(argv.collect()));
     }
     let args = match parse_args() {
         Ok(a) => a,

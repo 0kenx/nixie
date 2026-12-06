@@ -1252,7 +1252,6 @@ fn unsupported_subcommands_refuse_with_reasons() {
     let dir = scratch("refuse");
     let spec = write_spec(&dir, "Counter", COUNTER);
     for (mode, needle) in [
-        ("server", "Quint"),
         ("transpile", "intermediate-format"),
         ("config", "not supported"),
     ] {
@@ -1260,6 +1259,16 @@ fn unsupported_subcommands_refuse_with_reasons() {
         assert_eq!(r.code, 255, "{mode}: stdout: {}\nstderr: {}", r.out, r.err);
         assert!(r.err.contains(needle), "{mode}: {}", r.err);
     }
+    // `server` takes no specification (issue #30): a build with the gRPC
+    // stack says the argument is unknown, one without says how to get the
+    // mode – and neither starts serving on a stray argument.
+    let r = run(&["server", spec.to_str().expect("a path")]);
+    assert_eq!(r.code, 255, "server: stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.err.contains("unknown option") || r.err.contains("--features server"),
+        "server: {}",
+        r.err
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

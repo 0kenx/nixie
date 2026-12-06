@@ -129,6 +129,25 @@ rather than slipping through a catch-all.
     `Unknown`, and the bounded `--temporal` search or `--prove` finds its
     counterexample.
 
+11. **The server** (`nixie-tla server [--port=N] [--address=A]`, built with
+    the crate's `server` feature): Apalache's command executor,
+    `shai.cmdExecutor.CmdExecutor` over gRPC, on port 8822 by default, with
+    the gRPC reflection service a client discovers it by (Quint's does).
+    `run(CmdRequest { cmd, config })` takes a JSON configuration whose
+    source is **in memory** (`input.source = { type: "string", format,
+    content }`); a configuration that names a file is refused with
+    `INVALID_ARGUMENT`, as Apalache refuses it. `PARSE`, `TYPECHECK`, `TLA`
+    and `CHECK` act on **TLA+ text**: `CHECK` is a bounded check of the
+    configuration's `checker` roles with the CLI's outcomes, and a
+    violation is a `PASS_FAILURE` whose data is `{ pass_name:
+    "BoundedChecker", error_data: { checking_result, counterexamples,
+    nerrors } }` with the ITF traces – replayed, as every trace is. `TLA`
+    returns the text that parsed. Quint source (`format: "qnt"`) is
+    refused by name: the Quint front end is a separate piece of work, and
+    a translation this server does not have shall not be guessed at. A
+    command that cannot decide reports `Unknown` in the failure's data,
+    never a verdict.
+
 ## 5. The encoding
 
 1. Sets, functions, sequences, tuples, records, the standard operators and
