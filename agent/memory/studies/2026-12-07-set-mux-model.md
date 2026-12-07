@@ -178,13 +178,16 @@ does not replay (`Unknown`).
 
 ## The full corpus, twice
 
-All 253 cells under the harness, two concurrent capped runs each time.
+All cells under the harness, two concurrent capped runs each time, counted per
+cell: the corpus lists 253 entries under 251 ids (two ids appear twice), and
+the harness runs such an id in both shards, so counting *lines* adds two
+agreements twice – which the first version of this table did (99/28).
 
 | binary | Agree-Ok | Agree-Viol. | Declined | Inconclusive | MISMATCH |
 |---|---:|---:|---:|---:|---:|
-| the baseline (`5cfdc494`) | 76 | 24 | 45 | 35 | 0 |
-| `e00e6d1b` (the solver's fix) | 98 | 27 | 38 | 19 | 0 |
-| `0e3853b9` (the generator, one spelling per set) | **99** | **28** | 32 | 23 | **0** |
+| the baseline (`5cfdc494`) | 75 | 24 | 45 | 34 | 0 |
+| `e00e6d1b` (the solver's fix) | 95 | 26 | 38 | 19 | 0 |
+| `0e3853b9` = `aac05fae` (the generator, one spelling per set; the carried library, the sequence window) | **96** | **27** | 32 | 23 | **0** |
 
 (The other classes – Stuttering 8, Refused 9, OracleDefect 12, OracleFailed
 44 – did not move.) No agreement lost against the baseline in either run;
