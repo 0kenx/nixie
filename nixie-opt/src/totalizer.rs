@@ -158,6 +158,17 @@ impl Totalizer {
         self.next_var
     }
 
+    /// Move the fresh-variable counter forward to `next_var` (never back).
+    ///
+    /// A caller that interleaves several totalizers (or other fresh
+    /// variables) must call this before extending one with
+    /// [`Self::ensure_bound`]: the counter is the totalizer's own, so an
+    /// extension otherwise allocates from where *this* totalizer last
+    /// stopped – variables another encoding has since taken.
+    pub fn advance_next_var(&mut self, next_var: u32) {
+        self.next_var = self.next_var.max(next_var);
+    }
+
     /// Ensure the totalizer is encoded up to bound k.
     ///
     /// This generates clauses for "at least k" constraints lazily.

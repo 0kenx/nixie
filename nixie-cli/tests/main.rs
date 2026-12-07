@@ -32,6 +32,8 @@ mod cli_integration;
 mod dashboard_perf;
 #[path = "max_models_enumeration.rs"]
 mod max_models_enumeration;
+#[path = "maxsat_timeout.rs"]
+mod maxsat_timeout;
 #[path = "smtlib_benchmarks.rs"]
 mod smtlib_benchmarks;
 

@@ -1,0 +1,287 @@
+//! `tests`: the RC2 engine against brute-force enumeration (issue #175),
+//! kept in a file of their own so the production module holds no test code
+//! (issue #64).
+
+use super::super::{
+    MaxSatAlgorithm, MaxSatConfig, MaxSatError, MaxSatResult, MaxSatSolver, Rc2Options, Weight,
+};
+use nixie_sat::{Lit, Var};
+use num_bigint::BigInt;
+use num_rational::BigRational;
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// One instance: `(num_vars, hard, soft with weights)`.
+struct Instance {
+    n: u32,
+    hard: Vec<Vec<Lit>>,
+    soft: Vec<(Vec<Lit>, Weight)>,
+}
+
+fn random_clause(rng: &mut Rng, n: u32, max_len: u64) -> Vec<Lit> {
+    let len = rng.below(max_len + 1) as usize;
+    (0..len)
+        .map(|_| {
+            let v = Var(rng.below(u64::from(n)) as u32);
+            if rng.below(2) == 0 {
+                Lit::pos(v)
+            } else {
+                Lit::neg(v)
+            }
+        })
+        .collect()
+}
+
+fn random_weight(rng: &mut Rng, family: u64) -> Weight {
+    match family {
+        0 => Weight::Int(BigInt::from(1)),
+        1 => Weight::Int(BigInt::from(1 + rng.below(9))),
+        2 => Weight::Int(BigInt::from(10_000 + rng.below(1_000_000_000_000))),
+        3 => Weight::Rational(BigRational::new(
+            BigInt::from(1 + rng.below(20)),
+            BigInt::from(1 + rng.below(6)),
+        )),
+        _ => {
+            // A few weight classes far apart: what stratification is for.
+            let class = [1u64, 7, 100, 5_000][rng.below(4) as usize];
+            Weight::Int(BigInt::from(class * (1 + rng.below(3))))
+        }
+    }
+}
+
+fn random_instance(seed: u64) -> Instance {
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let n = 1 + rng.below(9) as u32;
+    let family = rng.below(5);
+    let mut hard = Vec::new();
+    for _ in 0..rng.below(2 * u64::from(n) + 1) {
+        let c = random_clause(&mut rng, n, 3);
+        // An empty hard clause now and then: the unsatisfiable verdict.
+        if !c.is_empty() || rng.below(40) == 0 {
+            hard.push(c);
+        }
+    }
+    let soft = (0..1 + rng.below(3 * u64::from(n) + 2))
+        .map(|_| {
+            let max_len = if rng.below(2) == 0 { 1 } else { 3 };
+            (
+                random_clause(&mut rng, n, max_len),
+                random_weight(&mut rng, family),
+            )
+        })
+        .collect();
+    Instance { n, hard, soft }
+}
+
+fn holds(assign: u32, lit: Lit) -> bool {
+    let v = (assign >> lit.var().0) & 1 == 1;
+    if lit.is_pos() { v } else { !v }
+}
+
+/// The optimum by enumeration, `None` when the hard clauses are unsatisfiable.
+fn brute_force(inst: &Instance) -> Option<BigRational> {
+    let mut best: Option<BigRational> = None;
+    for assign in 0..(1u32 << inst.n) {
+        if !inst
+            .hard
+            .iter()
+            .all(|c| c.iter().any(|&l| holds(assign, l)))
+        {
+            continue;
+        }
+        let mut cost = BigRational::from_integer(BigInt::from(0));
+        for (c, w) in &inst.soft {
+            if !c.iter().any(|&l| holds(assign, l)) {
+                cost += w.to_rational().expect("finite weight");
+            }
+        }
+        if best.as_ref().is_none_or(|b| cost < *b) {
+            best = Some(cost);
+        }
+    }
+    best
+}
+
+fn solve(
+    inst: &Instance,
+    config: MaxSatConfig,
+) -> (Result<MaxSatResult, MaxSatError>, MaxSatSolver) {
+    let mut solver = MaxSatSolver::with_config(config);
+    for c in &inst.hard {
+        solver.add_hard(c.iter().copied());
+    }
+    for (c, w) in &inst.soft {
+        solver.add_soft_weighted(c.iter().copied(), w.clone());
+    }
+    let r = solver.solve();
+    (r, solver)
+}
+
+/// Every switch combination worth telling apart.
+fn configs() -> Vec<MaxSatConfig> {
+    let mut out = Vec::new();
+    for mask in 0u32..32 {
+        let mut c = MaxSatConfig {
+            algorithm: MaxSatAlgorithm::Rc2,
+            stratified: mask & 1 != 0,
+            core_minimization: mask & 2 != 0,
+            rc2: Rc2Options {
+                harden: mask & 4 != 0,
+                exhaust: mask & 8 != 0,
+                trim: if mask & 16 != 0 { 5 } else { 0 },
+                initial_model_budget: if mask & 1 != 0 { 10_000 } else { 0 },
+                verify_cores: true,
+                ..Rc2Options::default()
+            },
+            ..MaxSatConfig::default()
+        };
+        // Tiny budgets also exercise the "probe ran out" arms.
+        if mask == 31 {
+            c.rc2.minimize_budget = 1;
+            c.rc2.exhaust_budget = 1;
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn check(inst: &Instance, seed: u64, config: MaxSatConfig) {
+    let expected = brute_force(inst);
+    let (result, solver) = solve(inst, config.clone());
+    match expected {
+        None => assert!(
+            matches!(result, Err(MaxSatError::Unsatisfiable)),
+            "seed {seed}: hard clauses unsatisfiable, got {result:?} ({config:?})"
+        ),
+        Some(opt) => {
+            assert_eq!(
+                result.as_ref().ok(),
+                Some(&MaxSatResult::Optimal),
+                "seed {seed}: expected optimal {opt} ({config:?})"
+            );
+            assert_eq!(
+                solver.cost().to_rational(),
+                Some(opt.clone()),
+                "seed {seed}: wrong optimum ({config:?})"
+            );
+            // The model has the reported cost and satisfies the hard clauses.
+            let model = solver.best_model().expect("model");
+            let value = |l: Lit| {
+                let v = model.get(l.var().index()).is_some_and(|b| b.is_true());
+                if l.is_pos() { v } else { !v }
+            };
+            assert!(inst.hard.iter().all(|c| c.iter().any(|&l| value(l))));
+            let mut cost = BigRational::from_integer(BigInt::from(0));
+            for (c, w) in &inst.soft {
+                if !c.iter().any(|&l| value(l)) {
+                    cost += w.to_rational().expect("finite");
+                }
+            }
+            assert_eq!(
+                cost, opt,
+                "seed {seed}: model cost differs from the optimum"
+            );
+            assert_eq!(solver.lower_bound(), solver.upper_bound());
+        }
+    }
+}
+
+#[test]
+fn rc2_matches_brute_force_under_every_switch_combination() {
+    let configs = configs();
+    for seed in 0..400u64 {
+        let inst = random_instance(seed);
+        for config in &configs {
+            check(&inst, seed, config.clone());
+        }
+    }
+}
+
+#[test]
+fn rc2_matches_brute_force_with_default_switches() {
+    let config = MaxSatConfig {
+        rc2: Rc2Options {
+            verify_cores: true,
+            ..Rc2Options::default()
+        },
+        ..MaxSatConfig::default()
+    };
+    for seed in 1000..4000u64 {
+        check(&random_instance(seed), seed, config.clone());
+    }
+}
+
+/// The case that sank the old incremental Fu-Malik loop
+/// (`OPT-FUMALIK-HARDONLY`): at least 3 of 5 true, each preferred false.
+#[test]
+fn rc2_at_least_three_of_five() {
+    let n = 5u32;
+    let mut hard = Vec::new();
+    // At most 2 false: every 3 variables contain a true one.
+    for a in 0..n {
+        for b in a + 1..n {
+            for c in b + 1..n {
+                hard.push(vec![Lit::pos(Var(a)), Lit::pos(Var(b)), Lit::pos(Var(c))]);
+            }
+        }
+    }
+    let soft = (0..n)
+        .map(|v| (vec![Lit::neg(Var(v))], Weight::Int(BigInt::from(1))))
+        .collect();
+    let inst = Instance { n, hard, soft };
+    for config in configs() {
+        check(&inst, 0, config);
+    }
+}
+
+/// Weights far past the old route's 200 000-copy cap.
+#[test]
+fn rc2_solves_huge_weights() {
+    let mut rng = Rng(77);
+    let n = 14u32;
+    let hard = (0..20)
+        .map(|_| random_clause(&mut rng, n, 3))
+        .filter(|c| !c.is_empty())
+        .collect();
+    let soft = (0..n)
+        .map(|v| {
+            (
+                vec![if rng.below(2) == 0 {
+                    Lit::pos(Var(v))
+                } else {
+                    Lit::neg(Var(v))
+                }],
+                Weight::Int(BigInt::from(1u64 << 40) * BigInt::from(1 + rng.below(1000))),
+            )
+        })
+        .collect();
+    let inst = Instance { n, hard, soft };
+    check(&inst, 77, MaxSatConfig::default());
+}
+
+/// A deadline already past: no `Optimal` claim without the proof.
+#[test]
+fn rc2_deadline_never_claims_optimality_it_did_not_prove() {
+    let inst = random_instance(5);
+    let config = MaxSatConfig {
+        deadline: Some(nixie_time::Instant::now()),
+        ..MaxSatConfig::default()
+    };
+    let (result, solver) = solve(&inst, config);
+    if let Ok(MaxSatResult::Optimal) = result {
+        // Only acceptable when the instance was settled without search.
+        assert_eq!(solver.lower_bound(), solver.upper_bound());
+    }
+}

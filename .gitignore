@@ -50,6 +50,8 @@ fuzz/artifacts/
 /satlib/
 /satcomp2024/
 /satcomp2025/
+# bench/maxsat's pinned MaxSAT Evaluation sample (python3 -I bench/maxsat/fetch.py).
+/bench/maxsat/instances/
 
 # No file over 1 MB is tracked (issue #70). A large test fixture is stored
 # xz-compressed and read through nixie-testcorpus; a benchmark input a script
