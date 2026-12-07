@@ -61,6 +61,12 @@ concurrent runs once shared `/tmp/parity_tla_lines`, and the later one
 truncated it under the earlier one's `read` loop, which stopped after 40
 cells).
 
+**Nixie's arm runs under a memory cap** (`ulimit -v`, 6 GB of address
+space; `NIXIE_MEM_KB` overrides): an encoding that grows without bound
+ends as `Exit134` – a `MISMATCH`, as a crash should be – instead of
+taking the machine's memory with it. The oracle's arm is cached and is
+not capped.
+
 **In a worktree, link the store first**: `precompile/` is not tracked, so
 a fresh worktree has none, and the harness would take the oracle's arm as
 uncached and re-run it on every cell. It refuses to when the store holds

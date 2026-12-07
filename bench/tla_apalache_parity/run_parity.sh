@@ -83,7 +83,13 @@ fi
 run_cell () {  # $1 arm-binary  $2 out-dir  rest: argv
   local bin="$1"; shift; local out="$1"; shift
   mkdir -p "$out"
-  ( cd "$WORK" && taskset -c 0-7 timeout 300 "$bin" "$@" >"$out/stdout" 2>"$out/stderr"; echo "$?" >"$out/code" ) || echo 124 >"$out/code"
+  # Nixie's arm runs under a memory cap (6 GB of address space unless
+  # `NIXIE_MEM_KB` says otherwise): a cell whose encoding grows without
+  # bound must die as `Exit134`, not take the machine with it – on
+  # 2026-12-06 `FoldSetInInit.tla`'s `SUBSET (1..10)` did, before the
+  # powerset bound. The oracle's arm is cached and is not capped.
+  ( if [ "$bin" = "$NIXIE_TLA" ]; then ulimit -v "${NIXIE_MEM_KB:-6000000}"; fi
+    cd "$WORK" && taskset -c 0-7 timeout 300 "$bin" "$@" >"$out/stdout" 2>"$out/stderr"; echo "$?" >"$out/code" ) || echo 124 >"$out/code"
 }
 
 n=0; agree_ok=0; agree_viol=0; agree_shorter=0; agree_stutter=0; defect_stutter=0; agree_dl=0; agree_ref=0; mismatch=0; inconclusive=0; declined=0; oracle_failed=0
