@@ -1688,6 +1688,48 @@ impl Encoder {
     /// `element` is passed rather than read off the first candidate because an
     /// empty domain has no candidate to read it from, and guessing there would
     /// build the empty set at the wrong sort – a different value.
+    /// The candidate list of a binary set operation over a left list, a
+    /// right list and the right term: the same three rules the arena uses for
+    /// `\cup`, `\cap` and `\` – an intersection keeps the left candidates
+    /// guarded by membership in the right term, a difference by its
+    /// negation, a union keeps both lists (the caller merges the
+    /// duplicates, as the arena's union does). A structural member is
+    /// reified first: its membership is a term's.
+    ///
+    /// # Errors
+    ///
+    /// A structural member that does not reify.
+    fn bin_members(
+        &mut self,
+        op: SetOp,
+        xs: Vec<Member>,
+        ys: &[Member],
+        right: TermId,
+        tm: &mut TermManager,
+    ) -> Result<Vec<Member>> {
+        let mut members = Vec::new();
+        match op {
+            SetOp::Union => {
+                members.extend(xs);
+                members.extend(ys.iter().cloned());
+            }
+            SetOp::Intersect | SetOp::Difference => {
+                for m in xs {
+                    let e = self.reify(&m.value, tm)?;
+                    let mut inside = tm.mk_set_member(e, right);
+                    if matches!(op, SetOp::Difference) {
+                        inside = tm.mk_not(inside);
+                    }
+                    members.push(Member {
+                        present: tm.mk_and([m.present, inside]),
+                        value: m.value,
+                    });
+                }
+            }
+        }
+        Ok(members)
+    }
+
     fn native_set_of(
         &mut self,
         members: &[Member],
@@ -1696,7 +1738,13 @@ impl Encoder {
     ) -> Result<TermId> {
         let set_sort = tm.sorts.set(element);
         let empty = tm.mk_set_empty_at(set_sort);
-        let mut acc = empty;
+        // The members in one canonical order, by their terms: a set spelled
+        // two ways – `{2, 6} \cup {3}` and `{2, 6, 3}` – is one term then,
+        // and an equality between a guess of one and a membership in the
+        // other is decided rather than left to an equality atom nobody
+        // relates (`TestSets.tla`'s `Guess` of a filter over a set of sets).
+        // Hash-consing makes the order a function of the members alone.
+        let mut keys = Vec::with_capacity(members.len());
         for m in members {
             let k = match &*m.value {
                 Value::Scalar(k) => *k,
@@ -1714,6 +1762,11 @@ impl Encoder {
                     "a function domain whose members do not share one sort".into(),
                 ));
             }
+            keys.push((k, m.present));
+        }
+        keys.sort_by_key(|(k, _)| *k);
+        let mut acc = empty;
+        for (k, present) in keys {
             let single = tm.mk_set_singleton(k);
             // A candidate that may not be present contributes conditionally.
             // `ite` at a set sort is decided by the set theory, so this needs
@@ -1721,11 +1774,11 @@ impl Encoder {
             // folded away: the theories reason about `a ∪ b` far better than
             // about `ite(true, a, {}) ∪ b`, and `CHOOSE x \in S : TRUE`'s
             // filter is the motivating all-true case.
-            let piece = if matches!(m.present, t if matches!(tm.get(t).map(|d| d.kind.clone()), Some(nixie_core::TermKind::True)))
+            let piece = if matches!(present, t if matches!(tm.get(t).map(|d| d.kind.clone()), Some(nixie_core::TermKind::True)))
             {
                 single
             } else {
-                tm.mk_ite(m.present, single, empty)
+                tm.mk_ite(present, single, empty)
             };
             acc = tm.mk_set_union(acc, piece);
         }
@@ -2426,11 +2479,31 @@ impl Encoder {
                 }
             },
             Kera::SetBin(op, a, b) => match self.set_pair(a, b, tm)? {
-                (SetRepr::Native(x), SetRepr::Native(y)) => scalar(match op {
-                    SetOp::Union => tm.mk_set_union(x, y),
-                    SetOp::Intersect => tm.mk_set_inter(x, y),
-                    SetOp::Difference => tm.mk_set_minus(x, y),
-                }),
+                // Two native terms with candidate lists are rebuilt over
+                // their candidates, in the canonical order – as the arena
+                // arm below does – so that `{2, 6} \cup {3}` and `{2, 6, 3}`
+                // are one term. A term with no candidates (a set variable) is
+                // combined as it stands.
+                (SetRepr::Native(x), SetRepr::Native(y)) => {
+                    let rebuilt = match (self.candidates_of(x, 0, tm), self.candidates_of(y, 0, tm))
+                    {
+                        (Some(xs), Some(ys)) => {
+                            let members = self.bin_members(*op, xs, &ys, y, tm)?;
+                            let members = self.merge_members(members, tm);
+                            let elem = self.element_sort_of(x, tm)?;
+                            Some(self.native_set_of(&members, elem, tm)?)
+                        }
+                        _ => None,
+                    };
+                    scalar(match rebuilt {
+                        Some(t) => t,
+                        None => match op {
+                            SetOp::Union => tm.mk_set_union(x, y),
+                            SetOp::Intersect => tm.mk_set_inter(x, y),
+                            SetOp::Difference => tm.mk_set_minus(x, y),
+                        },
+                    })
+                }
                 (SetRepr::Arena(x), SetRepr::Arena(y)) => {
                     let mut members = Vec::new();
                     match op {
@@ -2477,10 +2550,16 @@ impl Encoder {
             // Native: a set literal is a union of singletons, which is also
             // the normal form CVC5 uses for a set constant.
             Kera::SetEnum(xs) if self.set_encoding == SetEncoding::Native => {
-                let mut acc: Option<TermId> = None;
+                // One canonical order (see [`Self::native_set_of`]): the
+                // same elements spelled in another order are the same term.
+                let mut singles: Vec<TermId> = Vec::with_capacity(xs.len());
                 for x in xs {
                     let e = self.go(x, tm)?;
-                    let single = tm.mk_set_singleton(e);
+                    singles.push(tm.mk_set_singleton(e));
+                }
+                singles.sort_unstable();
+                let mut acc: Option<TermId> = None;
+                for single in singles {
                     acc = Some(match acc {
                         None => single,
                         Some(prev) => tm.mk_set_union(prev, single),
@@ -4094,6 +4173,45 @@ impl Encoder {
                     })?;
                 self.gen_value(sort, bound, tm)
             }
+            // `Guess(S)`: Apalache's nondeterministic pick – a fresh member
+            // of `S`; when `S` is empty, the *default value* of the element
+            // sort (`DefaultValueFactory`: `0`, `FALSE`, the string `None`,
+            // the empty set, the empty function), so that two occurrences
+            // of one empty guess agree as Apalache's do (`TestGuessEmpty`:
+            // `x <= 0 \/ x > 0` with `x == Guess({})`). Not its
+            // `Apalache.tla` body, a `CHOOSE`: that fixes one member, and an
+            // invariant that fails for another would hold for the fixed one.
+            // A sort with no default (a record, a sequence) leaves the empty
+            // case free: more behaviours than Apalache's, and a violation
+            // found through one does not replay.
+            Kera::Opaque(name, args) if name.as_str() == "Guess" && args.len() == 1 => {
+                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                    return Err(EncodeError::Unsupported(
+                        "`Guess` with no sort from the type inference".into(),
+                    ));
+                };
+                let set_term = match self.set_repr(&args[0], tm)? {
+                    SetRepr::Native(t) => t,
+                    SetRepr::Arena(cell) => self.native_set_of(&cell.members, sort, tm)?,
+                };
+                let n = self.fresh;
+                self.fresh = self.fresh.wrapping_add(1);
+                let guess = tm.mk_var(&format!("@guess_{n}_at{}", self.step), sort);
+                let member = tm.mk_set_member(guess, set_term);
+                let otherwise = match default_value(sort, tm) {
+                    Some(d) => {
+                        let set_sort = tm.sorts.set(sort);
+                        let empty = tm.mk_set_empty_at(set_sort);
+                        let is_empty = tm.mk_eq(set_term, empty);
+                        let is_default = tm.mk_eq(guess, d);
+                        tm.mk_and([is_empty, is_default])
+                    }
+                    None => tm.mk_true(),
+                };
+                let either = tm.mk_or([member, otherwise]);
+                self.side.push(either);
+                scalar(guess)
+            }
             // `$CaseNoMatch`: what Sany puts in a `CASE` with no `OTHER`
             // arm. TLA+ leaves the expression undefined there; Apalache
             // reads it as one fixed, unknown value of the arm's sort, and so
@@ -4684,6 +4802,28 @@ fn folded_power(
     match ground_int(&term) {
         Some(n) => Ok(tm.mk_int(n)),
         None => refused("the evaluator gives it no value (`0 ^ 0`, or an overflow)"),
+    }
+}
+
+/// The default value of a sort, as Apalache's `DefaultValueFactory` makes
+/// it: `0`, `FALSE`, the string `None`, the empty set, the empty function.
+/// `None` for a sort it has no default for (a datatype, a record, a
+/// sequence): nothing is guessed in its place.
+fn default_value(sort: SortId, tm: &mut TermManager) -> Option<TermId> {
+    use nixie_core::SortKind;
+    match tm.sorts.get(sort).map(|s| s.kind.clone()) {
+        Some(SortKind::Int) => Some(tm.mk_int(num_bigint::BigInt::from(0))),
+        Some(SortKind::Bool) => Some(tm.mk_bool(false)),
+        Some(SortKind::String) => Some(tm.mk_string_lit("None")),
+        Some(SortKind::Set(e)) => {
+            let set_sort = tm.sorts.set(e);
+            Some(tm.mk_set_empty_at(set_sort))
+        }
+        Some(SortKind::Array { domain, range }) => {
+            let array_sort = tm.sorts.array(domain, range);
+            Some(crate::arena::fun_base(array_sort, tm))
+        }
+        _ => None,
     }
 }
 

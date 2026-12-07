@@ -246,34 +246,40 @@ fn mk_seq_builds_the_sequence() {
 
 /// `Guess` must NOT lower from its module body: it is a `CHOOSE`
 /// (deterministic – *fewer* behaviours than Apalache's nondeterministic
-/// pick, which hides violations). A spec using it declines by name instead.
-/// (`Gen` is below: it is encoded as Apalache's generator, never lowered
-/// from its `{}` body.)
+/// pick, which hides violations). It lowers to its own kernel operator,
+/// which the encoder reads as the pick; a spec using it never sees the
+/// body. (`Gen` is the same, and below it is encoded as Apalache's
+/// generator.)
 #[test]
-fn guess_declines_rather_than_lower() {
-    for body in ["Guess({1, 2})", "Guess()"] {
-        let src = format!(
-            r#"
+fn guess_lowers_to_its_own_operator() {
+    let src = r#"
 ---- MODULE G ----
 EXTENDS Integers, Apalache
 VARIABLE x
 Init == x = 0
 Next == UNCHANGED <<x>>
-Inv  == {body} # x
+Inv  == LET y == Guess({1, 2}) IN y > 0
 ====
-"#
-        );
-        let parsed = nixie_tla_syntax::parse_file(&src).expect("parses");
-        let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
-        let module = spec.root_module().expect("has a root module");
-        let mut tm = TermManager::new();
-        let mut bmc =
-            Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
-        assert!(
-            bmc.check(0, &mut tm).is_err(),
-            "`{body}` must decline, not lower from its body"
-        );
+"#;
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let module = &parsed.module;
+    let mut lower = nixie_tla::Lowerer::new();
+    lower.add_module(module);
+    let inv = lower.lower_named(module, "Inv").expect("lowers");
+    let mut names: Vec<String> = Vec::new();
+    let mut stack = vec![inv];
+    while let Some(t) = stack.pop() {
+        match &*t {
+            nixie_tla::Kera::Opaque(n, args) => {
+                names.push(n.as_str().to_string());
+                stack.extend(args.iter().cloned());
+            }
+            nixie_tla::Kera::Choose { .. } => names.push("CHOOSE".into()),
+            other => stack.extend(other.children().into_iter().cloned()),
+        }
     }
+    assert!(names.contains(&"Guess".to_string()), "{names:?}");
+    assert!(!names.contains(&"CHOOSE".to_string()), "{names:?}");
 }
 
 // ======== FunAsSeq ========
@@ -488,5 +494,51 @@ Inv == x \in {{0, 1, 2, 5}}
     assert!(
         matches!(module_outcome(&src("x = 5"), 1), Outcome::Unknown(_)),
         "the unmatched arm's value is no TLA+ behaviour, so the trace does not replay"
+    );
+}
+
+/// `Guess(S)` is a fresh member of `S` (`TestSets.tla`'s own tests): a
+/// singleton's guess is its member, a filter's guess is in the filter, and
+/// a guess of the empty set is Apalache's default value of the type, the
+/// same at every occurrence – `x <= 0 \/ x > 0` with `x == Guess({})` holds
+/// for `0`, and would fail for two different arbitrary values.
+#[test]
+fn guess_is_a_fresh_member_or_the_default() {
+    holds("", r"LET x == Guess({ 3 }) IN x = 3");
+    holds("", r"LET x == Guess({1, 2}) IN x \in {1, 2}");
+    holds(
+        "",
+        r#"LET S == Guess({ T \in { {2, 6, 3}, {1, 3, 5, 7} }: 3 \in T })
+           IN S \in { {2, 6, 3}, {1, 3, 5, 7} }
+           \* a member of the filter's spelling is a member of the literal's"#,
+    );
+    // An empty filter has the type's default at every occurrence.
+    holds(
+        "",
+        r"LET x == Guess({ i \in {1, 2}: i = 3 }) IN x <= 0 \/ x > 0",
+    );
+    holds("", r"LET x == Guess({ i \in {1, 2}: i = 3 }) IN x = 0");
+    // A guess is *some* member: an assertion that pins it to one of two is
+    // violated by the other – and that candidate does not replay, since the
+    // replay's pick is the smallest member: `Unknown`, never a false `Error`.
+    assert!(matches!(
+        claim("", r"LET x == Guess({1, 2}) IN x = 1"),
+        Outcome::Unknown(_)
+    ));
+}
+
+/// Two spellings of one set are one term: `{2, 6} \cup {3}`, `{2, 6, 3}`
+/// and `{3, 2, 6}` build the same union in one canonical order, so a set
+/// variable pinned to one and asked about the other is decided, not left to
+/// an equality atom nothing relates.
+#[test]
+fn a_set_has_one_spelling() {
+    holds(
+        "",
+        r"LET s == {2, 6} \cup {3} IN s = {2, 6, 3} /\ s = {3, 2, 6} /\ 2 \in s /\ 6 \in s /\ 3 \in s",
+    );
+    holds(
+        "",
+        r"LET s == {<<1, 2>>, <<3, 4>>} IN s \ {<<1, 2>>} = {<<3, 4>>}",
     );
 }

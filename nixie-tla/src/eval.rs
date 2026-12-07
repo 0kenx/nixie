@@ -261,6 +261,37 @@ impl Evaluator {
                 }
                 Ok(Value::Tuple(out))
             }
+            // `Guess(S)`: in the replay, the smallest member of `S` – the
+            // reading `CHOOSE x \in S : TRUE` has here, and one of the picks
+            // Apalache's rule allows; of an empty `S`, Apalache's default
+            // value of the element type is the only one, and only the scalar
+            // defaults can be named here (`0`, `FALSE`, the empty set). A
+            // trace whose replay hinges on another pick fails replay honestly.
+            Kera::Opaque(n, args) if n.as_str() == "Guess" && args.len() == 1 => {
+                let set = self.set_of(&args[0], env)?;
+                set.into_iter()
+                    .next()
+                    .or_else(|| {
+                        // An empty set of sets has the empty set for its default;
+                        // any other empty set, `0` – the integer default. A
+                        // Boolean guess of the empty set has no name here.
+                        match self.go(&args[0], env) {
+                            Ok(Value::Set(members))
+                                if members.iter().all(|v| matches!(v, Value::Set(_)))
+                                    && !members.is_empty() =>
+                            {
+                                Some(Value::Set(Default::default()))
+                            }
+                            _ => Some(Value::Int(0)),
+                        }
+                    })
+                    .ok_or_else(|| {
+                        EvalErrorKind::Unsupported(
+                            "`Guess` of the empty set (its default value is not one to name)"
+                                .into(),
+                        )
+                    })
+            }
             Kera::Opaque(n, args) => {
                 let mut vals = Vec::with_capacity(args.len());
                 for a in args {

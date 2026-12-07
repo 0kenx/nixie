@@ -3580,7 +3580,7 @@ fn collect_unsortable(root: &KeraRef, out: &mut Vec<KeraRef>) {
         if matches!(
             t.as_ref(),
             Kera::Opaque(n, _)
-                if matches!(n.as_str(), "Gen" | "$CaseNoMatch")
+                if matches!(n.as_str(), "Gen" | "$CaseNoMatch" | "Guess")
         ) {
             out.push(t.clone());
         }
