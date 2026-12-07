@@ -150,6 +150,9 @@ impl MaxSatSolver {
         self.stats.exhausted += st.exhausted;
         self.stats.am1s += st.am1s;
         self.stats.am1_selectors += st.am1_selectors;
+        self.stats.lsu_started += st.lsu_started;
+        self.stats.lsu_clauses += st.lsu_clauses;
+        self.stats.lsu_models += st.lsu_models;
 
         let unscale = |v: u128| normalize_weight(BigRational::new(BigInt::from(v), scale.clone()));
         if let Some((cost, model)) = &answer.best {

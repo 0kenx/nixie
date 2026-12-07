@@ -37,8 +37,11 @@ solver.
    and at-most-one detection among the soft selectors (unit propagation
    from each selector, `nixie_sat::Solver::implied_literals`), each behind
    its own switch (`MaxSatConfig::stratified`, `core_minimization`,
-   `Rc2Options`). Weight-aware core extraction (`Rc2Options::wce`) is
-   implemented and off by default. The other names (`FuMalik`, `Oll`, `Msu3`, `WMax`,
+   `Rc2Options`). Weight-aware core extraction (`Rc2Options::wce`) and
+   core-boosted linear search (`Rc2Options::lsu_after`: after a conflict
+   budget, a solution-improving search bounds the exact reformulated
+   objective with a generalized totalizer, issue #181) are implemented
+   and off by default. The other names (`FuMalik`, `Oll`, `Msu3`, `WMax`,
    `Pmres`) select the implementations that preceded it; on a weighted
    instance each of them is the exact cardinality search, which copies
    each soft clause by its weight and refuses an instance past 200 000

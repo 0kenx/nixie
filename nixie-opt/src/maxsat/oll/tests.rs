@@ -132,7 +132,7 @@ fn solve(
 /// Every switch combination worth telling apart.
 fn configs() -> Vec<MaxSatConfig> {
     let mut out = Vec::new();
-    for mask in 0u32..128 {
+    for mask in 0u32..256 {
         let mut c = MaxSatConfig {
             algorithm: MaxSatAlgorithm::Rc2,
             stratified: mask & 1 != 0,
@@ -144,6 +144,11 @@ fn configs() -> Vec<MaxSatConfig> {
                 initial_model_budget: if mask & 1 != 0 { 10_000 } else { 0 },
                 am1: mask & 32 != 0,
                 wce: mask & 64 != 0,
+                // Linear search from the first model, or after a few cores.
+                lsu_after: (mask & 128 != 0).then_some(if mask & 1 != 0 { 0 } else { 20 }),
+                // Small: the large weighted encodings exercise the
+                // fallback, and the matrix stays fast.
+                lsu_max_clauses: 2_000,
                 verify_cores: true,
                 ..Rc2Options::default()
             },
@@ -157,6 +162,10 @@ fn configs() -> Vec<MaxSatConfig> {
         // A detection cut short keeps what it found.
         if mask % 64 == 62 {
             c.rc2.am1_budget = 3;
+        }
+        // An encoding past its limit: the core phase carries on.
+        if mask == 255 {
+            c.rc2.lsu_max_clauses = 4;
         }
         out.push(c);
     }
@@ -293,6 +302,88 @@ fn rc2_at_most_one_detection_matches_brute_force() {
         found += solver.stats().am1s;
     }
     assert!(found > 100, "detection found {found} groups");
+}
+
+/// Linear search from the first model: it must start on most instances,
+/// find models, and still prove every optimum (by refutation) or carry on
+/// with the cores when its encoding is too large.
+#[test]
+fn rc2_linear_search_proves_optimality() {
+    let config = MaxSatConfig {
+        rc2: Rc2Options {
+            lsu_after: Some(0),
+            verify_cores: true,
+            ..Rc2Options::default()
+        },
+        ..MaxSatConfig::default()
+    };
+    let (mut started, mut models) = (0u32, 0u32);
+    for seed in 5000..6500u64 {
+        let inst = if seed % 2 == 0 {
+            random_instance(seed)
+        } else {
+            independent_set_instance(seed)
+        };
+        check(&inst, seed, config.clone());
+        let (_, solver) = solve(&inst, config.clone());
+        started += solver.stats().lsu_started;
+        models += solver.stats().lsu_models;
+    }
+    assert!(started > 300, "linear search started {started} times");
+    assert!(models > 100, "linear search found {models} models");
+}
+
+/// "At least `k` of `n` true, each preferred false", weighted: cores of up
+/// to `n − k + 1` members whose violation counts run far above 2, so the
+/// linear search must charge the totalizer levels the core phase has not
+/// introduced yet (a model charged only for the live selectors can cost
+/// more than the bound it was asked to beat).
+#[test]
+fn rc2_linear_search_charges_every_totalizer_level() {
+    let mut rng = Rng(0x5eed);
+    for n in 4u32..=9 {
+        for k in 2..n {
+            let mut hard = Vec::new();
+            // Every `n − k + 1` variables contain a true one.
+            let m = n - k + 1;
+            for mask in 0u32..(1 << n) {
+                if mask.count_ones() == m {
+                    hard.push(
+                        (0..n)
+                            .filter(|v| mask >> v & 1 == 1)
+                            .map(|v| Lit::pos(Var(v)))
+                            .collect(),
+                    );
+                }
+            }
+            let soft = (0..n)
+                .map(|v| {
+                    let w = if rng.below(2) == 0 {
+                        1
+                    } else {
+                        1 + rng.below(4)
+                    };
+                    (vec![Lit::neg(Var(v))], Weight::Int(BigInt::from(w)))
+                })
+                .collect();
+            let inst = Instance { n, hard, soft };
+            for after in [0u64, 1, 3, 10, 30] {
+                for stratified in [false, true] {
+                    let config = MaxSatConfig {
+                        stratified,
+                        rc2: Rc2Options {
+                            lsu_after: Some(after),
+                            am1: false,
+                            verify_cores: true,
+                            ..Rc2Options::default()
+                        },
+                        ..MaxSatConfig::default()
+                    };
+                    check(&inst, u64::from(n * 100 + k), config);
+                }
+            }
+        }
+    }
 }
 
 /// The case that sank the old incremental Fu-Malik loop

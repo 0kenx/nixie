@@ -41,6 +41,24 @@ more: on two `simNo_*` instances it reports costs that no sum of the instance's
 weights can make. Settle a disagreement through `wcnf2smt.py`, which hands z3's
 SMT-LIB optimizer the same instance with exact integer weights.
 
+## The cost at the cap
+
+`summarize.py` scores proofs. `score.py` scores the anytime answer: the cost a run
+reaches before the cap, with the MaxSAT Evaluation's incomplete-track score.
+
+```bash
+python3 -I bench/maxsat/score.py base.tsv cand.tsv [more.tsv …]
+```
+
+An instance scores `(best + 1) / (cost + 1)` in a run, where `best` is the cheapest
+cost any of the given runs found, and 0 if the run found no model. For each run it
+prints:
+
+- the sum of that score over every instance;
+- the same sum over the *open* instances, those not every run proved optimal;
+- the number of instances where it found a cheaper or a dearer model than the first
+  run.
+
 ## Seed sweeps
 
 `sweep.sh` measures each RC2 switch on its own. It runs the candidate with
