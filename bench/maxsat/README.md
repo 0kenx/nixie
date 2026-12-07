@@ -40,3 +40,30 @@ z3 is the one in error. Its WCNF reader gives wrong costs when weights have 13 d
 more: on two `simNo_*` instances it reports costs that no sum of the instance's
 weights can make. Settle a disagreement through `wcnf2smt.py`, which hands z3's
 SMT-LIB optimizer the same instance with exact integer weights.
+
+## Seed sweeps
+
+`sweep.sh` measures each RC2 switch on its own. It runs the candidate with
+the defaults and with each switch flipped, under ten seeds:
+
+- each refinement off: AM1, stratification, minimization, hardening, exhaustion,
+  trim, the initial model;
+- WCE on.
+
+```bash
+bench/maxsat/sweep.sh target/release/nixie sweep-out   # 9 arms × 10 seeds
+python3 -I bench/maxsat/sweep_summary.py sweep-out
+```
+
+The instance set is `sweep_instances.txt`: the 86 instances the first RC2 build
+proved optimal in under 20 s. Every arm finishes them well inside the cap, so the
+paired instructions compare the same proofs.
+
+`sweep_summary.py` gives, for each arm against the defaults:
+
+- the optimal count per seed;
+- the paired instruction geomean per seed, with its median, range and pooled value
+  across seeds;
+- the noise floor, which is the defaults against themselves under the other seeds.
+
+An arm whose geomeans sit inside the noise floor has no measured effect.
