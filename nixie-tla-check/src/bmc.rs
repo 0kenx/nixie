@@ -3574,6 +3574,16 @@ fn collect_unsortable(root: &KeraRef, out: &mut Vec<KeraRef>) {
         if matches!(t.as_ref(), Kera::Opaque(n, _) if n.as_str() == "FunAsSeq") {
             out.push(t.clone());
         }
+        // `Gen(n)` and `$CaseNoMatch` have a sort only inference knows: the
+        // generator's result unifies with what it is equated to, and the
+        // unmatched arm's value with the `CASE` it closes.
+        if matches!(
+            t.as_ref(),
+            Kera::Opaque(n, _)
+                if matches!(n.as_str(), "Gen" | "$CaseNoMatch")
+        ) {
+            out.push(t.clone());
+        }
         if matches!(t.as_ref(), Kera::SetEnum(xs) | Kera::Tuple(xs) if xs.is_empty())
             || matches!(
                 t.as_ref(),

@@ -343,6 +343,25 @@ impl Evaluator {
                 }
             }
 
+            // `v = Gen(n)` (and `Gen(n) = v`): Apalache's generator denotes
+            // *some* value of its type, and the concrete `v` a candidate
+            // trace carries is one, so the equality holds for it – the replay
+            // asks whether a behaviour exists, and here it does. The other
+            // uses of a generator (`Gen(2) + 1`) name no one value and stay
+            // unevaluated: a trace whose replay hinges on one is `Unknown`,
+            // not confirmed.
+            Kera::Eq(a, b)
+                if matches!(a.as_ref(), Kera::Opaque(n, _) if n.as_str() == "Gen")
+                    || matches!(b.as_ref(), Kera::Opaque(n, _) if n.as_str() == "Gen") =>
+            {
+                let other = if matches!(a.as_ref(), Kera::Opaque(n, _) if n.as_str() == "Gen") {
+                    b
+                } else {
+                    a
+                };
+                self.go(other, env)?;
+                Ok(Value::Bool(true))
+            }
             Kera::Eq(a, b) => Ok(Value::Bool(self.go(a, env)? == self.go(b, env)?)),
             // `x \in Nat` is decidable even though `Nat` is not a value this
             // evaluator can build. The standard infinite sets have no finite

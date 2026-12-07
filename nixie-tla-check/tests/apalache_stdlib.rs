@@ -2,9 +2,10 @@
 //!
 //! `Apalache.tla`'s operators that lower exactly, per `StandardLibrary`
 //! and the `__rewire_*` modules; a user's own definition of the same name
-//! still wins. `Guess` and `Gen` are deliberately absent – their module
-//! bodies are `CHOOSE`- and `{} `-based, and lowering either would change
-//! the semantics silently (see the issue's soundness notes).
+//! still wins. `Guess` is deliberately absent – its module body is a
+//! `CHOOSE`, and lowering it would change the semantics silently (see the
+//! issue's soundness notes). `Gen` is the generator Apalache's rule makes of
+//! it, never its `{}` body (below).
 
 use nixie_core::TermManager;
 use nixie_tla_check::bmc::{Bmc, Outcome};
@@ -243,13 +244,14 @@ fn mk_seq_builds_the_sequence() {
 
 // ======== the never-lowered operators ========
 
-/// `Guess` and `Gen` must NOT lower from their module bodies: `Guess`'s body
-/// is a `CHOOSE` (deterministic – *fewer* behaviours than Apalache's
-/// nondeterministic pick, which hides violations), and `Gen`'s is `{}`. A
-/// spec using them declines by name instead.
+/// `Guess` must NOT lower from its module body: it is a `CHOOSE`
+/// (deterministic – *fewer* behaviours than Apalache's nondeterministic
+/// pick, which hides violations). A spec using it declines by name instead.
+/// (`Gen` is below: it is encoded as Apalache's generator, never lowered
+/// from its `{}` body.)
 #[test]
-fn guess_and_gen_decline_rather_than_lower() {
-    for body in ["Gen(3)", "Guess()"] {
+fn guess_declines_rather_than_lower() {
+    for body in ["Guess({1, 2})", "Guess()"] {
         let src = format!(
             r#"
 ---- MODULE G ----
@@ -328,4 +330,163 @@ fn the_community_folds_rewire_with_their_argument_order() {
     );
     // A wrong total is a violation, not a decline.
     fails("", r#"FoldSet(LAMBDA x, acc: x + acc, 0, {1, 2, 3}) = 5"#);
+}
+
+// ======== `Gen` and `$CaseNoMatch` ========
+
+/// One module checked from `Init` to `Inv` at `depth`, as the three
+/// generator tests need their own variables.
+fn module_outcome(src: &str, depth: u32) -> Outcome {
+    module_check(src, depth).expect("checks")
+}
+
+/// The same check, with a decline kept as the error it is.
+fn module_check(src: &str, depth: u32) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("has a root module");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    Ok(bmc.check(depth, &mut tm)?)
+}
+
+/// `Gen(n)` is an arbitrary value of its type, a different one per
+/// occurrence (`Bug2973.tla`): `a = Gen(1)`, `b = Gen(1)`, `a /= b` is
+/// satisfiable, so the check has nothing to find.
+#[test]
+fn gen_is_a_fresh_value_per_occurrence() {
+    let out = module_outcome(
+        r#"
+---- MODULE M ----
+EXTENDS Integers, Apalache
+\* @type: Int;
+VARIABLE a,
+\* @type: Int;
+        b
+Init == /\ a = Gen(1)
+        /\ b = Gen(1)
+        /\ a /= b
+Next == UNCHANGED <<a, b>>
+Inv == a /= b
+====
+"#,
+        1,
+    );
+    assert_eq!(out, Outcome::NoViolationWithin(1));
+}
+
+/// A set from `Gen(n)` has at most `n` members: `Cardinality(s) <= n` holds
+/// and `s = {1, 2, 3}` with `n = 2` is refuted – by the bound, not by a
+/// decline.
+#[test]
+fn gen_of_a_set_respects_its_bound() {
+    let src = |bound: usize, inv: &str| {
+        format!(
+            r#"
+---- MODULE M ----
+EXTENDS Integers, FiniteSets, Apalache
+\* @type: Set(Int);
+VARIABLE s
+Init == s = Gen({bound})
+Next == UNCHANGED s
+Inv == {inv}
+====
+"#
+        )
+    };
+    assert_eq!(
+        module_outcome(&src(2, r"Cardinality(s) <= 2"), 0),
+        Outcome::NoViolationWithin(0)
+    );
+    assert_eq!(
+        module_outcome(&src(2, r"s = {1, 2, 3}"), 0),
+        Outcome::Violation { step: 0 },
+        "three members are not a two-wide generator's set"
+    );
+    // A generator over a variable the inference left unannotated has an
+    // open type: no values to generate, and a decline that says so.
+    let unannotated = module_check(
+        r#"
+---- MODULE M ----
+EXTENDS Integers, FiniteSets, Apalache
+VARIABLE s
+Init == s = Gen(3)
+Next == UNCHANGED s
+Inv == s = {}
+====
+"#,
+        0,
+    )
+    .expect_err("an open type has no generator");
+    assert!(
+        unannotated.to_string().contains("annotate"),
+        "{unannotated}"
+    );
+    // And the empty set is among a generator's sets of width 3, so the
+    // invariant that it is empty holds.
+    // The empty set is not the only set a generator makes: `s = {}` as an
+    // invariant is violated by any non-empty one.
+    assert_eq!(
+        module_outcome(&src(3, r"s = {}"), 0),
+        Outcome::Violation { step: 0 }
+    );
+    assert_eq!(
+        module_outcome(&src(3, r"Cardinality(s) <= 3"), 0),
+        Outcome::NoViolationWithin(0)
+    );
+}
+
+/// A function from `Gen(n)` has at most `n` points, and the empty function
+/// is among them (`Bug3158.tla`): `DOMAIN fun /= {}` fails at step 0, with a
+/// trace that replays – the generator is some value, and the trace's is one.
+#[test]
+fn gen_of_a_function_may_be_empty() {
+    let out = module_outcome(
+        r#"
+---- MODULE M ----
+EXTENDS Integers, Apalache
+\* @type: Int -> Int;
+VARIABLE fun
+Init == fun = Gen(4)
+Next == UNCHANGED fun
+Inv == DOMAIN fun /= {}
+====
+"#,
+        0,
+    );
+    assert_eq!(out, Outcome::Violation { step: 0 });
+}
+
+/// A `CASE` with no `OTHER` closes with `$CaseNoMatch` (Sany's own
+/// spelling): one unknown value of the arms' sort. Where no state reaches
+/// the unmatched arm (`CaseNoOther.tla`) the check is the oracle's `NoError`;
+/// where one does, the step is undefined in TLA+, and the replay says so.
+#[test]
+fn a_case_without_other_is_one_unknown_value() {
+    let src = |init: &str| {
+        format!(
+            r#"
+---- MODULE M ----
+EXTENDS Integers
+VARIABLE x
+Init == {init}
+Next == x' = CASE x = 0 -> 1
+               [] x = 1 -> 2
+               [] x = 2 -> 0
+Inv == x \in {{0, 1, 2, 5}}
+====
+"#
+        )
+    };
+    assert_eq!(
+        module_outcome(&src("x \\in {0, 1, 2}"), 10),
+        Outcome::NoViolationWithin(10)
+    );
+    // The step out of the arms is undefined in TLA+: the solver's candidate
+    // (`x'` anything) is read back, and the replay cannot evaluate it.
+    assert!(
+        matches!(module_outcome(&src("x = 5"), 1), Outcome::Unknown(_)),
+        "the unmatched arm's value is no TLA+ behaviour, so the trace does not replay"
+    );
 }

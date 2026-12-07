@@ -1734,6 +1734,81 @@ impl Encoder {
 
     /// The shared base array every function graph is built on; see
     /// [`crate::arena::fun_base`] for why it is shared.
+    /// A `Gen(n)` value of `sort` (see the encoder's arm): a fresh scalar,
+    /// a set of at most `bound` guarded fresh members, or a function of at
+    /// most `bound` guarded fresh points.
+    ///
+    /// # Errors
+    ///
+    /// A sort the generator does not build – a set of sets, a function into
+    /// sets, a datatype – is declined by name: an arbitrary value of those is
+    /// not one term, and guessing a shape would check a smaller
+    /// specification than the one written.
+    fn gen_value(&mut self, sort: SortId, bound: usize, tm: &mut TermManager) -> Result<Rc<Value>> {
+        use nixie_core::SortKind;
+        let mut fresh_var = |name: &str, sort: SortId, tm: &mut TermManager| {
+            let n = self.fresh;
+            self.fresh = self.fresh.wrapping_add(1);
+            tm.mk_var(&format!("@gen_{name}_{n}_at{}", self.step), sort)
+        };
+        // An uninterpreted sort is excluded: an open type variable
+        // (`TlaOpaque*`) or a declared type has values the read-back cannot
+        // name, so a trace carrying a generator's fresh one would not
+        // replay. `s = Gen(3)` with `s` unannotated is the case – annotate
+        // the variable, and the generator has a sort to build at.
+        let is_scalar = |s: SortId, tm: &TermManager| {
+            matches!(
+                tm.sorts.get(s).map(|s| &s.kind),
+                Some(SortKind::Bool | SortKind::Int | SortKind::Real | SortKind::String)
+            )
+        };
+        match tm.sorts.get(sort).map(|s| s.kind.clone()) {
+            Some(_) if is_scalar(sort, tm) => scalar(fresh_var("", sort, tm)),
+            Some(SortKind::Set(elem)) if is_scalar(elem, tm) => {
+                let mut members = Vec::with_capacity(bound);
+                for _ in 0..bound {
+                    let e = fresh_var("e", elem, tm);
+                    members.push(Member {
+                        value: scalar(e)?,
+                        present: fresh_var("b", tm.sorts.bool_sort, tm),
+                    });
+                }
+                self.mk_set(members)
+            }
+            Some(SortKind::Array { domain, range })
+                if is_scalar(domain, tm) && is_scalar(range, tm) =>
+            {
+                let mut members = Vec::with_capacity(bound);
+                let mut entries = Vec::with_capacity(bound);
+                for _ in 0..bound {
+                    let k = fresh_var("k", domain, tm);
+                    let v = fresh_var("v", range, tm);
+                    let present = fresh_var("b", tm.sorts.bool_sort, tm);
+                    members.push(Member {
+                        value: scalar(k)?,
+                        present,
+                    });
+                    entries.push((k, v, present));
+                }
+                let domain_set = self.native_set_of(&members, domain, tm)?;
+                let array_sort = tm.sorts.array(domain, range);
+                let mut array = self.fun_base(array_sort, tm);
+                for (k, v, present) in entries {
+                    let old = tm.mk_select(array, k);
+                    let chosen = tm.mk_ite(present, v, old);
+                    array = tm.mk_store(array, k, chosen);
+                }
+                Ok(Rc::new(Value::Fun {
+                    domain: domain_set,
+                    array,
+                }))
+            }
+            _ => Err(EncodeError::Unsupported(
+                "`Gen` of a value that is not a scalar, a set of scalars or a function between scalars (a variable of an open or uninterpreted type has no values to generate – annotate it)".into(),
+            )),
+        }
+    }
+
     fn fun_base(&mut self, array_sort: SortId, tm: &mut TermManager) -> TermId {
         crate::arena::fun_base(array_sort, tm)
     }
@@ -3992,6 +4067,49 @@ impl Encoder {
             // function value, whose domain is carried. Kept as an operator
             // rather than desugared in the lowerer because the evaluator
             // answers it totally (`IsABag(42)` is FALSE, not an error).
+            // `Gen(n)`: Apalache's generator of a value of the type the
+            // inference gives the node – an arbitrary scalar, a set of at
+            // most `n` arbitrary members, a function of at most `n` arbitrary
+            // points – "under-constrained, so the model is the largest one
+            // the bound admits". One fresh value per occurrence (`Bug2973.tla`:
+            // `a = Gen(1), b = Gen(1), a /= b` is satisfiable), one per step
+            // when it is written under a prime-bearing formula, like a
+            // skolem witness. The bound is structural: each candidate is
+            // guarded by a fresh Boolean, so the set's cardinality and the
+            // function's domain are at most `n` by construction, and no
+            // cardinality reasoning is needed to see it.
+            Kera::Opaque(name, args) if name.as_str() == "Gen" && args.len() == 1 => {
+                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                    return Err(EncodeError::Unsupported(
+                        "`Gen` with no sort from the type inference".into(),
+                    ));
+                };
+                let bound = ground_int(&args[0])
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&n| n <= 64)
+                    .ok_or_else(|| {
+                        EncodeError::Unsupported(
+                            "`Gen` of a bound that is not a small literal".into(),
+                        )
+                    })?;
+                self.gen_value(sort, bound, tm)
+            }
+            // `$CaseNoMatch`: what Sany puts in a `CASE` with no `OTHER`
+            // arm. TLA+ leaves the expression undefined there; Apalache
+            // reads it as one fixed, unknown value of the arm's sort, and so
+            // does this – a rigid constant, the same wherever it is written.
+            // A behaviour through an unmatched arm is one TLA+ does not
+            // have, so a violation found through it is replayed as the
+            // undefined step it is (`Unknown`), and a proof over the larger
+            // set of behaviours is a proof.
+            Kera::Opaque(name, args) if name.as_str() == "$CaseNoMatch" && args.is_empty() => {
+                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                    return Err(EncodeError::Unsupported(
+                        "`$CaseNoMatch` with no sort from the type inference".into(),
+                    ));
+                };
+                scalar(tm.mk_var(&format!("@case_no_match_{}", sort.0), sort))
+            }
             Kera::Opaque(name, args) if matches!((name.as_str(), args.len()), ("IsABag", 1)) => {
                 let f = self.value(&args[0], tm)?;
                 let Value::Fun { domain, array } = &*f else {
