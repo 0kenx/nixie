@@ -331,7 +331,32 @@ impl Solver {
         // Eliminate non-Bool `ite` (mux) subterms into fresh constants plus
         // conditional side-conditions, so EUF sees the selected-branch equality
         // in every position (direct equality operand, nested in an app arg, …).
-        let term = self.eliminate_nonbool_ite(term, manager);
+        let set_ites_before = self.ite.set_ites_eliminated;
+        let mut term = self.eliminate_nonbool_ite(term, manager);
+        // A set-sorted `ite` became a variable with two conditional
+        // equalities, `(=> c (= v t))` and `(=> (not c) (= v e))` – atoms
+        // the set reduction never saw, since it ran before this pass. EUF
+        // decides them, but `set.member` is no congruence-closed symbol, so
+        // nothing tied them to the memberships: with `c` true, `(= v {1})`
+        // was forced and `(= v ∅)` stayed free; the model builder read both
+        // as committed class merges and declined the sort (`unknown` on
+        // `f @@ g`'s domain, the shape the TLA+ encoder writes for every
+        // function update). The reduction is re-run on the muxed assertion
+        // so the two new equalities get their membership agreement.
+        if self.ite.set_ites_eliminated != set_ites_before && self.sets.has_set_or_bag_terms {
+            let mut roots = self.asserted.assertions.clone();
+            roots.push(term);
+            let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
+            if reduction.incomplete {
+                self.sets.set_terms_unconstrained = true;
+            }
+            if !reduction.axioms.is_empty() {
+                let mut parts = Vec::with_capacity(reduction.axioms.len() + 1);
+                parts.push(term);
+                parts.extend(reduction.axioms);
+                term = manager.mk_and(parts);
+            }
+        }
         // Abstract compound Bool subterms used as UF arguments into fresh Bool
         // vars + defining equalities, so Bool completion can merge equal-valued
         // arguments and congruence over the application can fire.

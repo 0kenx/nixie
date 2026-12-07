@@ -1954,12 +1954,12 @@ impl Bmc {
                             solver.assert(*b, tm);
                         }
                     }
-                    let answer = solver.check(tm);
-                    times.lap(&format!("step {j}: invariant query -> {answer:?}"));
                     // `NIXIE_TLA_DUMP_QUERY=<dir>`: every depth's query as a
                     // standalone SMT-LIB file – the assertions, with their free
                     // variables declared – so a surprising answer can be replayed
                     // in the `nixie` CLI and attached to a solver report.
+                    // Written *before* the check: a query that does not come
+                    // back is the one most worth having.
                     if let Ok(dir) = std::env::var("NIXIE_TLA_DUMP_QUERY") {
                         let mut roots = assumed.clone();
                         roots.push(init);
@@ -1972,6 +1972,8 @@ impl Bmc {
                         roots.push(violated);
                         dump_query(&format!("{dir}/d{depth}_j{j}.smt2"), &roots, tm);
                     }
+                    let answer = solver.check(tm);
+                    times.lap(&format!("step {j}: invariant query -> {answer:?}"));
                     if answer != SolverResult::Sat {
                         // Pop before any early return: an abandoned scope would leak
                         // its assertions into the *next* `check` call on this `Bmc`

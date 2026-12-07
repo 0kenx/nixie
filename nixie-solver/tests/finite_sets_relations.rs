@@ -410,9 +410,11 @@ fn product_value_prints_pairs() {
         .expect("script executes");
     let joined = out.join("\n");
     assert!(joined.contains("sat"), "{joined}");
+    // Exactly the one pair: a bare singleton is the canonical value of a
+    // one-member set (the disequality witnesses' 26 extra spellings are
+    // gone with the implicit pairs, see `join_value_prints`).
     assert!(
-        joined.contains("((rel.product a b) (set.union")
-            && joined.contains("(set.singleton (tuple 1 2))"),
+        joined.contains("((rel.product a b) (set.singleton (tuple 1 2)))"),
         "the product must print its pairs: {joined}"
     );
     assert!(
@@ -492,9 +494,14 @@ fn join_value_prints() {
         joined.contains("sat"),
         "the verdict must stay sat: {joined}"
     );
+    // The composed value is exactly the connectable pair. It used to be a
+    // 26-member union: every pair the disequality witnesses of `r` and `s`
+    // against each singleton of the problem could spell, minted because the
+    // implicit pairs related the two variables to each constructor term.
+    // A variable merges with nothing but through an equality atom, so those
+    // pairs are gone and the join folds to its one member.
     assert!(
-        joined.contains("((rel.join r s) (set.union")
-            && joined.contains("(set.singleton (tuple 1 3))"),
+        joined.contains("((rel.join r s) (set.singleton (tuple 1 3)))"),
         "the join value must fold to its composed members: {joined}"
     );
     // The composed value is verified before it is published: the

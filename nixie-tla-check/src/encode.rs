@@ -1102,6 +1102,32 @@ impl Encoder {
 
     /// Read an arena candidate list back off a set-sorted term.
     ///
+    /// A candidate list with each ground value named once, its presence
+    /// the disjunction of the presences it had.
+    ///
+    /// Sound because membership is a disjunction over the candidates, and
+    /// worth it because a union of a frame's members with a literal's leaves
+    /// the same value twice – `f @@ g` over `DOMAIN f \cup DOMAIN g`, with
+    /// `f`'s frame holding `2` under `2 \in DOMAIN f` and `g`'s domain
+    /// holding `2` outright: merged, the guard is `true`, and the function
+    /// constructor's store and the domain's singleton lose their `ite`
+    /// (`Test951.tla`'s `myfun @@ [e \in 2..4 |-> 42]`: seven guarded
+    /// stores a step, four after, three of them plain).
+    fn merge_members(&mut self, xs: Vec<Member>, tm: &mut TermManager) -> Vec<Member> {
+        let mut out: Vec<Member> = Vec::with_capacity(xs.len());
+        for m in xs {
+            let same = out.iter_mut().find(|kept| match (&*kept.value, &*m.value) {
+                (Value::Scalar(a), Value::Scalar(b)) => a == b || same_ground_value(*a, *b, tm),
+                _ => false,
+            });
+            match same {
+                Some(kept) => kept.present = tm.mk_or([kept.present, m.present]),
+                None => out.push(m),
+            }
+        }
+        out
+    }
+
     /// The inverse of [`Encoder::native_set_of`], and the reason the hybrid
     /// works at all: a bounded quantifier is *instantiated* per candidate, so
     /// `\A i \in DOMAIN f : P(i)` needs a candidate list for a domain that
@@ -1134,6 +1160,7 @@ impl Encoder {
             TermKind::SetUnion(a, b) => {
                 let mut xs = self.candidates_of(a, depth + 1, tm)?;
                 xs.extend(self.candidates_of(b, depth + 1, tm)?);
+                let xs = self.merge_members(xs, tm);
                 (xs.len() <= self.max_candidates).then_some(xs)
             }
             // The same three rules the arena uses for `\cup`, `\cap` and
@@ -2340,6 +2367,7 @@ impl Encoder {
                         SetOp::Union => {
                             members.extend(x.members.iter().cloned());
                             members.extend(y.members.iter().cloned());
+                            members = self.merge_members(members, tm);
                         }
                         SetOp::Intersect => {
                             for m in &x.members {

@@ -236,12 +236,19 @@ impl Solver {
                 continue;
             };
             if matches!(t.kind, TermKind::Ite(..)) && needs_ite_elimination(t.sort, manager) {
+                let is_set = matches!(
+                    manager.sorts.get(t.sort).map(|s| &s.kind),
+                    Some(nixie_core::SortKind::Set(_))
+                );
                 let v = manager.mk_var(
                     &nixie_core::reserved::reserved_name("ite", &st.0.to_string()),
                     t.sort,
                 );
                 self.ite.ite_result_terms.insert(v);
                 map.insert(st, v);
+                if is_set {
+                    self.ite.set_ites_eliminated += 1;
+                }
             }
         }
         if map.is_empty() {

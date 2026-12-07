@@ -157,7 +157,7 @@ pub(super) fn needs_ite_elimination(sort: SortId, manager: &TermManager) -> bool
 ///
 /// Order is a stable pre-order (children pushed in reverse so they pop
 /// left-to-right), matching this crate's other explicit-stack term walks.
-pub(super) fn collect_ground_subterms(term: TermId, manager: &TermManager) -> Vec<TermId> {
+pub(crate) fn collect_ground_subterms(term: TermId, manager: &TermManager) -> Vec<TermId> {
     use crate::prelude::FxHashSet;
     let mut out = Vec::new();
     let mut seen: FxHashSet<TermId> = FxHashSet::default();

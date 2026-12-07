@@ -272,6 +272,53 @@ impl Context {
     /// Withhold every declared constant and function of the model, with
     /// `reason` as the error `(get-model)` answers.
     fn withhold_every_symbol(&mut self, reason: &str) {
+        if std::env::var_os("NIXIE_MODEL_UNCERTIFIED_DUMP").is_some() {
+            let printer = nixie_core::smtlib::Printer::new(&self.terms);
+            for (term, reading) in &self.reading.constants {
+                eprintln!(
+                    "[uncertified model] {} = {}",
+                    printer.print_term(*term),
+                    reading.text
+                );
+            }
+            if let Some(model) = self.model_under_publication() {
+                let mut sets: Vec<TermId> = Vec::new();
+                for assertion in self.certified_goal() {
+                    for t in crate::solver::encode::collect_ground_subterms(assertion, &self.terms)
+                    {
+                        if matches!(
+                            self.terms
+                                .get(t)
+                                .and_then(|d| self.terms.sorts.get(d.sort))
+                                .map(|s| &s.kind),
+                            Some(nixie_core::SortKind::Set(_))
+                        ) && !sets.contains(&t)
+                        {
+                            sets.push(t);
+                        }
+                    }
+                }
+                for t in sets {
+                    let printed = match model.get(t) {
+                        Some(v) => printer.print_term(v),
+                        None => "<unassigned>".to_string(),
+                    };
+                    eprintln!("[uncertified set] {} = {printed}", printer.print_term(t));
+                }
+            }
+            for (term, var) in self.solver.atoms.term_to_var.iter() {
+                if matches!(
+                    self.terms.get(*term).map(|d| &d.kind),
+                    Some(nixie_core::TermKind::SetMember(..) | nixie_core::TermKind::Var(_))
+                ) {
+                    eprintln!(
+                        "[uncertified atom] {} = {:?}",
+                        printer.print_term(*term),
+                        self.solver.sat.model_value(*var)
+                    );
+                }
+            }
+        }
         self.published.uncertified = Some(format!("model not certified: {reason}"));
         self.published.uncertified_arrays =
             self.declared_consts.iter().map(|decl| decl.term).collect();

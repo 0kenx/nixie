@@ -719,6 +719,7 @@ impl Solver {
             },
             ite: state::IteTables {
                 ite_result_terms: FxHashSet::default(),
+                set_ites_eliminated: 0,
                 ite_defs: FxHashMap::default(),
                 table_index_terms: FxHashSet::default(),
                 table_index_domain_eqs: FxHashMap::default(),

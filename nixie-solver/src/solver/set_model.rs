@@ -694,6 +694,13 @@ impl Solver {
     }
 
     pub(super) fn extract_set_model(&mut self, model: &mut Model, manager: &mut TermManager) {
+        if std::env::var_os("NIXIE_SET_MODEL_DEBUG").is_some() {
+            eprintln!(
+                "[set-model] extract: unconstrained={} assertions={}",
+                self.sets.set_terms_unconstrained,
+                self.asserted.assertions.len()
+            );
+        }
         if self.sets.set_terms_unconstrained {
             // The honesty gate will discard this model; nothing here can
             // make a cardinality resting on unreduced terms faithful.
@@ -1393,16 +1400,19 @@ impl Solver {
             .copied()
             .filter(|&t| !is_rel_shaped(t, manager))
             .collect();
-        order.sort_by_key(|&t| term_depth(t, manager));
+        // Compounds first, shallow before deep; an opaque term **last**. An
+        // opaque term that has no value yet is one whose class holds a
+        // compound (pass one skipped it), and its value is that compound's –
+        // so the compound has to be folded first. By depth alone the
+        // variable (depth 0) came first, read a peer value that did not
+        // exist yet, and stayed unassigned: a domain pinned to a union
+        // through a mux (`dom@0 = (ite c {1} {}) \cup {2}`) printed as
+        // `set.empty` while its membership atoms said `{1, 2}`, and the
+        // honesty net refused every model of the shape the TLA+ encoder
+        // writes for each function update.
+        order.sort_by_key(|&t| (is_opaque_set(t, manager), term_depth(t, manager)));
         for &t in &order {
-            structural_value(
-                t,
-                &mut values,
-                &peers_of(t, &peers),
-                &elem_values,
-                &ite_branch,
-                manager,
-            );
+            structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
         }
 
         // ======== intersection-sharing repair ========
@@ -1498,14 +1508,7 @@ impl Solver {
                 values.remove(&t);
             }
             for &t in &order {
-                structural_value(
-                    t,
-                    &mut values,
-                    &peers_of(t, &peers),
-                    &elem_values,
-                    &ite_branch,
-                    manager,
-                );
+                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
             }
         }
 
@@ -2055,14 +2058,7 @@ impl Solver {
                 }
             }
             for &t in &order {
-                structural_value(
-                    t,
-                    &mut values,
-                    &peers_of(t, &peers),
-                    &elem_values,
-                    &ite_branch,
-                    manager,
-                );
+                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
             }
         }
 
@@ -2079,6 +2075,43 @@ impl Solver {
 
         // ======== publish: opaque terms only (compounds fold structurally) ========
         let mut installed: Vec<TermId> = Vec::new();
+        let debug = std::env::var_os("NIXIE_SET_MODEL_DEBUG").is_some();
+        if debug {
+            let eq_atoms: Vec<TermId> = eq_true.iter().map(|&(a, b)| manager.mk_eq(a, b)).collect();
+            let printer = nixie_core::smtlib::Printer::new(manager);
+            for &t in sets {
+                eprintln!(
+                    "[set-model] candidate {} opaque={} value={:?} peers={:?}",
+                    printer.print_term(t),
+                    is_opaque_set(t, manager),
+                    values
+                        .get(&t)
+                        .cloned()
+                        .flatten()
+                        .map(|v| v.iter().map(|e| printer.print_term(*e)).collect::<Vec<_>>()),
+                    peers_of(t, &peers)
+                        .iter()
+                        .map(|p| printer.print_term(*p))
+                        .collect::<Vec<_>>()
+                );
+            }
+            for (&(a, b), atom) in eq_true.iter().zip(&eq_atoms) {
+                let atom = *atom;
+                let sat_value = self
+                    .atoms
+                    .term_to_var
+                    .get(&atom)
+                    .map(|var| (var, self.sat.model_value(*var)));
+                eprintln!(
+                    "[set-model] eq true: {} = {} | atom model entry: {:?} (defaulted {}) sat {:?}",
+                    printer.print_term(a),
+                    printer.print_term(b),
+                    model.get(atom).map(|v| printer.print_term(v)),
+                    model.get(atom).is_some_and(|_| model.is_defaulted(atom)),
+                    sat_value
+                );
+            }
+        }
         for &t in sets {
             if !is_opaque_set(t, manager) {
                 continue;
@@ -2146,11 +2179,19 @@ impl Solver {
             .filter_map(|t| target.get(t).map(|c| (*t, *c)))
             .collect();
 
+        let printer = nixie_core::smtlib::Printer::new(manager);
         let ok = {
             let mut view = SetView::new(model, manager);
             let mut ok = true;
             for &(t, want) in &target_checks {
                 if view.card(t) != Some(want) {
+                    if debug {
+                        eprintln!(
+                            "[set-model] declined: |{}| = {:?}, target {want}",
+                            printer.print_term(t),
+                            view.card(t)
+                        );
+                    }
                     ok = false;
                     break;
                 }
@@ -2158,6 +2199,15 @@ impl Solver {
             if ok {
                 for &(a, b) in &eq_checks {
                     if view.set_eq(a, b) == Some(false) {
+                        if debug {
+                            eprintln!(
+                                "[set-model] declined: {} = {} is committed, values {:?} / {:?}",
+                                printer.print_term(a),
+                                printer.print_term(b),
+                                view.elements(a),
+                                view.elements(b)
+                            );
+                        }
                         ok = false;
                         break;
                     }
@@ -2166,6 +2216,13 @@ impl Solver {
             if ok {
                 for &(a, b) in &subset_checks {
                     if view.subset(a, b) == Some(false) {
+                        if debug {
+                            eprintln!(
+                                "[set-model] declined: committed subset {} ⊆ {} fails",
+                                printer.print_term(a),
+                                printer.print_term(b)
+                            );
+                        }
                         ok = false;
                         break;
                     }
@@ -2174,6 +2231,14 @@ impl Solver {
             if ok {
                 for &(e, t, committed) in &member_checks {
                     if view.member(e, t) == Some(!committed) {
+                        if debug {
+                            eprintln!(
+                                "[set-model] declined: {} ∈ {} is committed {committed}, value {:?}",
+                                printer.print_term(e),
+                                printer.print_term(t),
+                                view.elements(t)
+                            );
+                        }
                         ok = false;
                         break;
                     }
@@ -2182,6 +2247,13 @@ impl Solver {
             if ok {
                 for &(choose, set, committed) in &choose_checks {
                     if view.member(choose, set) == Some(!committed) {
+                        if debug {
+                            eprintln!(
+                                "[set-model] declined: choose {} ∈ {} is committed {committed}",
+                                printer.print_term(choose),
+                                printer.print_term(set)
+                            );
+                        }
                         ok = false;
                         break;
                     }
@@ -2191,9 +2263,25 @@ impl Solver {
         };
 
         if !ok {
+            if debug {
+                eprintln!(
+                    "[set-model] sort {elem_sort:?} rolled back, {} entries",
+                    installed.len()
+                );
+            }
             for t in &installed {
                 model.remove(*t);
             }
+        } else if debug {
+            eprintln!(
+                "[set-model] sort {elem_sort:?} installed {} of {} sets: {:?}",
+                installed.len(),
+                sets.len(),
+                installed
+                    .iter()
+                    .map(|t| printer.print_term(*t))
+                    .collect::<Vec<_>>()
+            );
         }
     }
 
@@ -2663,7 +2751,7 @@ impl Solver {
 fn structural_value(
     t: TermId,
     values: &mut FxHashMap<TermId, Option<Vec<TermId>>>,
-    peers: &[TermId],
+    peers: &FxHashMap<TermId, Vec<TermId>>,
     elem_values: &FxHashMap<TermId, Option<TermId>>,
     ite_branch: &FxHashMap<TermId, TermId>,
     manager: &mut TermManager,
@@ -2671,6 +2759,14 @@ fn structural_value(
     if values.contains_key(&t) {
         return;
     }
+    // The class peers of any one term: the list that contains it.
+    let peers_of = |cur: TermId| -> Vec<TermId> {
+        peers
+            .values()
+            .find(|v| v.contains(&cur))
+            .cloned()
+            .unwrap_or_else(|| vec![cur])
+    };
     enum Frame {
         Open(TermId),
         Combine(TermId, usize),
@@ -2726,10 +2822,14 @@ fn structural_value(
                         frames.push(Frame::Combine(cur, base));
                         frames.push(Frame::Open(inner));
                     }
-                    // Opaque: any peer's value (a compound member of the
-                    // same class may have landed one already).
+                    // Opaque: any **peer's** value – of `cur`, not of the
+                    // term the walk started at. A union's operand is a mux
+                    // variable whose class holds a singleton, and reading the
+                    // union's own peers there (a domain variable and the
+                    // union itself, neither valued yet) left the operand, and
+                    // with it the union and the domain, unassigned.
                     _ => {
-                        let peer_value = peers
+                        let peer_value = peers_of(cur)
                             .iter()
                             .filter_map(|p| values.get(p).cloned())
                             .find(Option::is_some)

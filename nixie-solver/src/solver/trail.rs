@@ -432,6 +432,9 @@ impl super::Solver {
             statistics: _, // INVARIANT: cumulative counters
             ite:
                 super::state::IteTables {
+                    // A count over the solver's life; the assertion path
+                    // compares it before and after one mux pass.
+                    set_ites_eliminated: _,
                     ite_result_terms: _, // accumulates ite-result vars across `assert`s;
                     // a stale entry after `pop` only makes `axiomatize_arith_constant_
                     // equalities` re-emit a *valid* (redundant) triangle axiom, so it is

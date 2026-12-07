@@ -734,6 +734,12 @@ pub(crate) struct IteTables {
     /// z3-style triangle axiomatization can target exactly them, keeping the
     /// added boolean structure small.
     pub(crate) ite_result_terms: FxHashSet<TermId>,
+    /// How many set-sorted `ite`s `eliminate_nonbool_ite` has turned into
+    /// a variable with two conditional equalities, over the solver's life.
+    /// Those equalities are new atoms the set reduction never saw (it runs
+    /// before the mux pass), so the assertion path re-runs the reduction
+    /// when this moves ([`super::encode::assert`]`::` the second survey).
+    pub(crate) set_ites_eliminated: usize,
     /// Definitions of those same fresh `__nixie_ite_*` constants (recorded
     /// by `eliminate_nonbool_ite`): variable → `(cond, then-branch,
     /// else-branch)`, branches already substituted.  Consumed by

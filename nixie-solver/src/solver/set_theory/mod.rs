@@ -277,8 +277,22 @@ fn support_with(
 /// final check refuted, two literals at a time. With the pins read, the same
 /// query is a handful of propagations (measured in
 /// `agent/memory/studies/2026-11-27-set-pinned-pairs.md`).
-fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> Pins {
+///
+/// Returns the pins and the **upper bounds**: for a set `a` with an asserted
+/// top-level `(set.subset a c)` whose `c` is confined, the list `c` is
+/// confined to. `a`'s own members are not known – it may be a next-state
+/// variable under a disjunction of transitions – but each of them is in that
+/// list, which is what a disequality witness for a pair `(a, b)` needs:
+/// `a \ b` lies in `a`'s bound and `b \ a` in `b`'s support, so a witness
+/// drawn from the two is a witness (`Bug1682.tla`: 45 transitions each
+/// assert `messages' = messages \cup {m}` under a disjunction, and every one
+/// of the 45 pairs minted a fresh element – `messages'` is pinned by none of
+/// them, but `messages' \subseteq Message` holds throughout).
+fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) {
     let mut eqs: Vec<(TermId, TermId)> = Vec::new();
+    let mut subsets: Vec<(TermId, TermId)> = Vec::new();
+    // One arm of a mux over sets: `(=> c (= v t))`, `v` a set-sorted variable.
+    let mut mux_arms: Vec<(TermId, TermId, TermId)> = Vec::new();
     let mut seen: FxHashSet<TermId> = FxHashSet::default();
     let mut stack: Vec<TermId> = roots.to_vec();
     while let Some(t) = stack.pop() {
@@ -295,10 +309,47 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> Pins {
             {
                 eqs.push((*a, *b));
             }
+            TermKind::SetSubset(a, c)
+                if is_set_sorted(*a, manager) && is_set_sorted(*c, manager) && a != c =>
+            {
+                subsets.push((*a, *c));
+            }
+            TermKind::Implies(c, body) => {
+                if let Some(d) = manager.get(*body)
+                    && let TermKind::Eq(x, y) = d.kind
+                {
+                    for (v, t) in [(x, y), (y, x)] {
+                        if matches!(manager.get(v).map(|d| &d.kind), Some(TermKind::Var(_)))
+                            && is_set_sorted(v, manager)
+                            && is_set_sorted(t, manager)
+                        {
+                            mux_arms.push((*c, v, t));
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
+    // The mux the non-Bool `ite` elimination writes: `(=> c (= v t))` and
+    // `(=> (not c) (= v e))` beside each other. `v` is `t` or `e` in every
+    // model, so a pair of confined branches confines it – and with it, every
+    // opaque set asserted equal to a union through it. Without this the
+    // variable broke the pin of each domain built over a guarded candidate
+    // (`f @@ g` over `DOMAIN f \cup DOMAIN g`: `dom' = (ite (2 \in dom f)
+    // {1} {}) \cup {2} \cup {3}`), and every pair of those domains minted a
+    // fresh witness, each an element every set then needed an axiom against
+    // – `Test951.tla`'s domains, 54 witnesses and 7 492 axioms at depth 3,
+    // the query growing 2.4x a step.
+    let mut muxes: Vec<(TermId, TermId, TermId)> = Vec::new();
+    for &(c, v, t) in &mux_arms {
+        let not_c = manager.mk_not(c);
+        if let Some(&(_, _, e)) = mux_arms.iter().find(|(c2, v2, _)| *c2 == not_c && *v2 == v) {
+            muxes.push((v, t, e));
+        }
+    }
     let mut pins: Pins = Pins::default();
+    let mut uppers: Pins = Pins::default();
     loop {
         let mut changed = false;
         for &(a, b) in &eqs {
@@ -312,11 +363,36 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> Pins {
                 }
             }
         }
+        for &(v, t, e) in &muxes {
+            if pins.contains_key(&v) {
+                continue;
+            }
+            if let (Some(mut xs), Some(ys)) = (
+                support_with(t, manager, 0, &pins),
+                support_with(e, manager, 0, &pins),
+            ) {
+                xs.extend(ys);
+                pins.insert(v, xs);
+                changed = true;
+            }
+        }
+        for &(a, c) in &subsets {
+            if uppers.contains_key(&a) {
+                continue;
+            }
+            // The bound's own support, or its bound (a subset of a subset).
+            if let Some(list) =
+                support_with(c, manager, 0, &pins).or_else(|| uppers.get(&c).cloned())
+            {
+                uppers.insert(a, list);
+                changed = true;
+            }
+        }
         if !changed {
             break;
         }
     }
-    pins
+    (pins, uppers)
 }
 
 /// How a related pair of sets states that it differs, when it differs.
@@ -754,7 +830,38 @@ pub(crate) fn reduce(
     // What the stack pins opaque sets to, read once per reduction; the
     // witness loop below decides, per pair, between a fresh element and
     // the pair's own candidates with it.
-    let pins = pinned_supports(roots, manager);
+    let (pins, uppers) = pinned_supports(roots, manager);
+    if std::env::var_os("NIXIE_SET_REDUCTION_DUMP").is_some() {
+        let printer = nixie_core::smtlib::Printer::new(manager);
+        let mut names: Vec<String> = pins
+            .iter()
+            .map(|(t, xs)| format!("{}:{}", printer.print_term(*t), xs.len()))
+            .collect();
+        names.sort();
+        eprintln!("[set-pins] {names:?}");
+        let mut names: Vec<String> = uppers
+            .iter()
+            .map(|(t, xs)| format!("{}:{}", printer.print_term(*t), xs.len()))
+            .collect();
+        names.sort();
+        eprintln!("[set-uppers] {names:?}");
+        let mut top: Vec<String> = Vec::new();
+        let mut seen = FxHashSet::default();
+        let mut stack: Vec<TermId> = roots.to_vec();
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            let Some(d) = manager.get(t) else { continue };
+            match &d.kind {
+                TermKind::And(args) => stack.extend(args.iter().copied()),
+                TermKind::Eq(a, b) if is_set_sorted(*a, manager) => top.push(printer.print_term(t)),
+                _ => {}
+            }
+        }
+        top.sort();
+        eprintln!("[set-top-eqs] {top:?}");
+    }
     // The witness is named after **the pair it witnesses**, not by a counter.
     //
     // `reduce` runs once per `assert`, over the whole assertion stack, and a
@@ -873,10 +980,13 @@ pub(crate) fn reduce(
         // A pair both of whose sides are confined to known lists differs
         // at an element of those lists, if it differs at all (see
         // [`pinned_supports`]): stated over the elements, minting nothing.
-        let confined = match (
-            support_with(a, manager, 0, &pins),
-            support_with(b, manager, 0, &pins),
-        ) {
+        // A side with no support but an upper bound (an asserted subset
+        // of a confined set) contributes that bound: its members are all in
+        // it, so a difference lies within the two lists.
+        let mut side = |x: TermId| -> Option<Vec<TermId>> {
+            support_with(x, manager, 0, &pins).or_else(|| uppers.get(&x).cloned())
+        };
+        let confined = match (side(a), side(b)) {
             (Some(xs), Some(ys)) => {
                 // De-duplicated by term: a support list may repeat an
                 // element, and one disjunct per element is the clause.
@@ -2029,6 +2139,46 @@ pub(crate) fn reduce(
         );
     }
 
+    if std::env::var_os("NIXIE_SET_REDUCTION_DUMP").is_some() {
+        let printer = nixie_core::smtlib::Printer::new(manager);
+        for (i, axiom) in axioms.iter().enumerate() {
+            eprintln!("[set-axiom {i}] {}", printer.print_term(*axiom));
+        }
+    }
+    if std::env::var_os("NIXIE_SET_REDUCTION_SUMMARY").is_some() {
+        let fresh = witnesses
+            .iter()
+            .filter(|(_, _, w)| matches!(w, DiseqWitness::Fresh(..)))
+            .count();
+        for (a, b, w) in &witnesses {
+            if matches!(w, DiseqWitness::Fresh(..)) {
+                eprintln!(
+                    "[set-reduction] fresh pair: {:?} {} | {:?} {}",
+                    shape_of(*a, manager),
+                    nixie_core::smtlib::Printer::new(manager).print_term(*a),
+                    shape_of(*b, manager),
+                    nixie_core::smtlib::Printer::new(manager).print_term(*b)
+                );
+            }
+        }
+        let elements: Vec<String> = s
+            .elements
+            .iter()
+            .map(|(sort, es)| format!("{sort:?}:{}", es.len()))
+            .collect();
+        eprintln!(
+            "[set-reduction] sets={} elements=[{}] eqs={} subsets={} relations={} witnesses={} (fresh {fresh}) axioms={} incomplete={incomplete} (pair_budget={pair_budget_exceeded} rel={rel_incomplete} congruence={congruence_budget_exceeded} card={})",
+            s.sets.len(),
+            elements.join(", "),
+            s.set_equalities.len(),
+            s.subsets.len(),
+            relations.len(),
+            witnesses.len(),
+            axioms.len(),
+            card.incomplete,
+        );
+    }
+
     Reduction { axioms, incomplete }
 }
 
@@ -2074,11 +2224,27 @@ fn implicit_pairs(
             Shape::Opaque | Shape::Empty | Shape::Singleton(_) | Shape::Univ
         )
     };
+    // An opaque term whose value another theory decides: a `select`, an
+    // uninterpreted application, a datatype selector. A plain variable is
+    // not one. Congruence merges two *applications* when their arguments
+    // merge (`(select a i)` with `(select b i)` under `a = b`), and nothing
+    // but an equality atom – one the survey sees – ever merges a variable
+    // with anything. Pairs whose opaque sides are all variables were pure
+    // insurance, and costly insurance: each minted a witness element that
+    // every set then needed a membership axiom against, and its `(= x {e})`
+    // atom, free in the search, was read by the model builder as a committed
+    // class merge whenever the completion happened to phase it true
+    // (`Bug1682.tla`: 170 witnesses, 114 000 axioms, the pair budget gone at
+    // depth 1 – a spec whose `messages` variable has no equality at all).
+    let opaque_application = |t: TermId| {
+        shape_of(t, manager) == Shape::Opaque
+            && !matches!(manager.get(t).map(|d| &d.kind), Some(TermKind::Var(_)))
+    };
     'pairs: for group in by_sort.values() {
         for (i, a) in group.iter().enumerate() {
-            let a_opaque = shape_of(*a, manager) == Shape::Opaque;
+            let a_opaque = opaque_application(*a);
             for b in group.iter().skip(i + 1) {
-                if !a_opaque && shape_of(*b, manager) != Shape::Opaque {
+                if !a_opaque && !opaque_application(*b) {
                     continue;
                 }
                 if !pair_eligible(*a) || !pair_eligible(*b) {
