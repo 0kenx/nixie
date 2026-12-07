@@ -134,6 +134,16 @@ timed out on `main` too, under this machine's load); the set, model,
 cardinality, relation, `issue*`, ite and mux tests: 873 pass. The three TLA
 crates: 779 pass.
 
+## The full corpus, with the solver's fix
+
+All 253 cells under the harness (two concurrent capped runs): Agree-Ok 98,
+Agree-Violation 27, Agree-Violation-Stuttering 8, Agree-Refused 9,
+OracleDefect-Stuttering 12, Declined 38, Inconclusive 19, OracleFailed 44,
+MISMATCH 0 – against the baseline's 76 / 24 / 8 / 9 / 12 / 45 / 35 / 44 / 0.
+No agreement lost; every move to the oracle's own verdict. The generator
+(`Gen`, `$CaseNoMatch`; the handoff has the table) then moved 5 of the 38
+declines.
+
 ## Diagnostics this leaves
 
 The solver's diagnostics are `tracing` targets (ADR 0028), read through
