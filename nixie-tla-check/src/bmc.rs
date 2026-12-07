@@ -3637,8 +3637,22 @@ fn dump_query(path: &str, roots: &[nixie_core::TermId], tm: &TermManager) {
             }
         }
     }
+    // The datatypes the variables' sorts name, declared – a record or a
+    // variant the encoder built has a simple name now, and with its
+    // declaration the file replays in the CLI as written.
+    let mut datatypes: Vec<String> = Vec::new();
+    for sort in names.values() {
+        for decl in crate::sorts::datatype_declarations(*sort, tm) {
+            if !datatypes.contains(&decl) {
+                datatypes.push(decl);
+            }
+        }
+    }
     if let Ok(mut f) = std::fs::File::create(path) {
         let _ = writeln!(f, "(set-logic ALL)");
+        for decl in &datatypes {
+            let _ = writeln!(f, "{decl}");
+        }
         for (n, sort) in &names {
             let _ = writeln!(f, "(declare-fun {n} () {})", printer.print_sort(*sort));
         }

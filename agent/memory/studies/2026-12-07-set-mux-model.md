@@ -149,12 +149,14 @@ crates: 779 pass.
 * `examples/qprofile`: one script, its answers, the time and the statistics.
 * `NIXIE_TLA_DUMP_QUERY` writes the invariant query before its check.
 
-A dumped query with variant or record datatypes does not replay in the
-CLI: the TLA+ encoder's datatype names (`@tlav{RequestVote:…}`,
-`|@tla{@ffrom:Str,@fterm:Int}|`) contain bars and braces and have no
-SMT-LIB spelling; `conv.py` in the scratch of this session renamed them and
-added the declarations by hand. Naming those sorts with simple symbols is a
-small encoder change that would make every dump replayable.
+A dumped query with variant or record datatypes did not replay in the
+CLI until this session's end: the TLA+ encoder's datatype names
+(`@tlav{RequestVote:…}`, `|@tla{@ffrom:Str,@fterm:Int}|`) contained bars
+and braces and had no SMT-LIB spelling. They are simple symbols now
+(`sorts::quote_structural`: the structure kept whole and quoted, so no two
+structures share a name), and `dump_query` writes the datatypes the
+variables' sorts name (`sorts::datatype_declarations`) – `Bug1682.tla`'s
+depth-0 query replays as written.
 
 ## What remains, with its reproducer
 

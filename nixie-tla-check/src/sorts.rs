@@ -317,7 +317,8 @@ pub(crate) fn variant_ctor_payload(sort: SortId, tag: &str, tm: &TermManager) ->
     Some(*ps)
 }
 
-/// The canonical name of a variant datatype over these tags.
+/// The canonical name of a variant datatype over these tags: a simple
+/// SMT-LIB symbol, so a dumped query that names it replays in the CLI.
 #[must_use]
 pub(crate) fn variant_name(ctors: &[(String, SortId)], tm: &TermManager) -> String {
     let mut out = String::from("@tlav{");
@@ -330,6 +331,31 @@ pub(crate) fn variant_name(ctors: &[(String, SortId)], tm: &TermManager) -> Stri
         out.push_str(&render_sort(*ps, tm));
     }
     out.push('}');
+    quote_structural(&out)
+}
+
+/// A structural name as a simple SMT-LIB symbol.
+///
+/// The structure is the name – two records with the same fields at the same
+/// sorts are one datatype, two with a field apart are two – so it is kept
+/// whole and quoted, not hashed or numbered: `_` becomes `__`, every other
+/// character outside `A–Za–z0–9@` becomes `_x` and its code point in hex.
+/// Reversible (every `_` starts an escape), so no two structures share a
+/// name. The bars and braces of the raw spelling had no SMT-LIB spelling at
+/// all, which kept every dumped query with a record or a variant from
+/// replaying in the CLI.
+#[must_use]
+pub(crate) fn quote_structural(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for c in raw.chars() {
+        if c == '_' {
+            out.push_str("__");
+        } else if c.is_ascii_alphanumeric() || c == '@' {
+            out.push(c);
+        } else {
+            out.push_str(&format!("_x{:02X}", u32::from(c)));
+        }
+    }
     out
 }
 
@@ -348,7 +374,8 @@ pub(crate) fn struct_fields(sort: SortId, tm: &TermManager) -> Option<Vec<(Strin
     )
 }
 
-/// The canonical name of a single-constructor datatype over these fields.
+/// The canonical name of a single-constructor datatype over these fields:
+/// a simple SMT-LIB symbol ([`quote_structural`]).
 pub(crate) fn struct_name(fields: &[(String, SortId)], tm: &TermManager) -> String {
     let mut out = String::from("@tla{");
     for (i, (f, s)) in fields.iter().enumerate() {
@@ -360,6 +387,90 @@ pub(crate) fn struct_name(fields: &[(String, SortId)], tm: &TermManager) -> Stri
         out.push_str(&render_sort(*s, tm));
     }
     out.push('}');
+    quote_structural(&out)
+}
+
+/// The `declare-datatype` commands a dump needs for a sort: the datatype
+/// itself and, first, every datatype its constructors mention – a record a
+/// variant's payload is, a tuple a record's field is.
+///
+/// # Panics
+///
+/// Never: a datatype's constructor names are interned in the sort manager
+/// by `declare_datatype`, and the walk follows declared sorts only.
+#[must_use]
+pub(crate) fn datatype_declarations(root: SortId, tm: &TermManager) -> Vec<String> {
+    use nixie_core::SortKind;
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // Explicit stack: a sort is a finite tree, and a datatype may name
+    // itself (a recursive list); `seen` is set on the way down so a cycle
+    // emits one declaration.
+    let mut stack = vec![root];
+    while let Some(sort) = stack.pop() {
+        let Some(kind) = tm.sorts.get(sort).map(|s| s.kind.clone()) else {
+            continue;
+        };
+        match kind {
+            SortKind::Datatype(_) => {
+                if !seen.insert(sort) {
+                    continue;
+                }
+                let Some(name) = tm.sorts.datatype_name(sort) else {
+                    continue;
+                };
+                let Some(def) = tm.sorts.get_datatype(name) else {
+                    continue;
+                };
+                // A recursive datatype's constructor mentions the sort
+                // itself: declared first, so the self-reference resolves.
+                for c in &def.constructors {
+                    stack.extend(c.selectors.iter().map(|(_, s)| *s));
+                }
+                let printer = nixie_core::smtlib::Printer::new(tm);
+                let ctors: Vec<String> = def
+                    .constructors
+                    .iter()
+                    .map(|c| {
+                        let sels: Vec<String> = c
+                            .selectors
+                            .iter()
+                            .map(|(f, s)| {
+                                format!(
+                                    "({} {})",
+                                    nixie_core::smtlib::format_symbol(tm.sorts.resolve_spur(*f)),
+                                    printer.print_sort(*s)
+                                )
+                            })
+                            .collect();
+                        if sels.is_empty() {
+                            nixie_core::smtlib::format_symbol(tm.sorts.resolve_spur(c.name))
+                        } else {
+                            format!(
+                                "({} {})",
+                                nixie_core::smtlib::format_symbol(tm.sorts.resolve_spur(c.name)),
+                                sels.join(" ")
+                            )
+                        }
+                    })
+                    .collect();
+                out.push(format!(
+                    "(declare-datatype {} ({}))",
+                    nixie_core::smtlib::format_symbol(name),
+                    ctors.join(" ")
+                ));
+            }
+            SortKind::Set(e) | SortKind::Bag(e) | SortKind::Seq(e) => stack.push(e),
+            SortKind::Array { domain, range } => {
+                stack.push(domain);
+                stack.push(range);
+            }
+            _ => {}
+        }
+    }
+    // Dependencies first: the walk emits a datatype before the sorts it
+    // mentions are walked, so the list is reversed.
+    out.reverse();
     out
 }
 
