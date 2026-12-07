@@ -157,6 +157,18 @@ literal, a reified candidate list and a set operation over candidate lists
 are built in one canonical order of their members, so the same elements are
 the same term wherever written (`668d452b`).
 
+**The remedy over-reached, and the full run said so.** Rebuilding every
+native `\cup`, `\cap` and `\` over its candidates wrote a frame's whole
+universe out with its guards – `s \cup {x}` for a framed `s`, one union
+term before, a hundred guarded singletons after: `SetSndRcv.tla`,
+`Invariants.tla` and `TestReqAckVariants.tla` grew past the harness's 5 GB
+cap (`Exit134`, a `MISMATCH`), and four agreeing cells timed out. Only two
+literals are rebuilt now (`members_all_present`), which is all the canonical
+order was for; a guarded side is combined as it stood, and the eight cells
+are at the previous full run's verdicts. The lesson is the frames' own: a
+candidate list is a *superset* of a set's members, and writing one out is
+not the same as naming the set.
+
 `Guess` itself follows `ChooseOrGuessRule`: a fresh member, and for an
 empty `S` the type's default value (`DefaultValueFactory`: `0`, `FALSE`,
 `None`, `{}`, the empty function) – the same at every occurrence, which is
@@ -164,15 +176,26 @@ what `TestGuessEmpty`'s `x <= 0 \ / x > 0` with `x == Guess({})` needs.
 The replay's pick is the smallest member; a violation through another pick
 does not replay (`Unknown`).
 
-## The full corpus, with the solver's fix
+## The full corpus, twice
 
-All 253 cells under the harness (two concurrent capped runs): Agree-Ok 98,
-Agree-Violation 27, Agree-Violation-Stuttering 8, Agree-Refused 9,
-OracleDefect-Stuttering 12, Declined 38, Inconclusive 19, OracleFailed 44,
-MISMATCH 0 – against the baseline's 76 / 24 / 8 / 9 / 12 / 45 / 35 / 44 / 0.
-No agreement lost; every move to the oracle's own verdict. The generator
-(`Gen`, `$CaseNoMatch`; the handoff has the table) then moved 5 of the 38
-declines.
+All 253 cells under the harness, two concurrent capped runs each time.
+
+| binary | Agree-Ok | Agree-Viol. | Declined | Inconclusive | MISMATCH |
+|---|---:|---:|---:|---:|---:|
+| the baseline (`5cfdc494`) | 76 | 24 | 45 | 35 | 0 |
+| `e00e6d1b` (the solver's fix) | 98 | 27 | 38 | 19 | 0 |
+| `0e3853b9` (the generator, one spelling per set) | **99** | **28** | 32 | 23 | **0** |
+
+(The other classes – Stuttering 8, Refused 9, OracleDefect 12, OracleFailed
+44 – did not move.) No agreement lost against the baseline in either run;
+every move to the oracle's own verdict. Between the two runs the generator
+moved five declines to agreements, and three cells that agreed at
+`e00e6d1b` timed out at 300 s in the second run, under a load average of 80
+from another project's builds: alone they answer `NoError` in 157–295 s
+(`Fix365_ExistsSubset3.tla` took 168 s in the first run's conditions). The
+second run also contains the over-reach of the canonical spelling and its
+repair: with the first version, three cells died past the cap and four
+timed out; with the repair, the cells above.
 
 ## Diagnostics this leaves
 
