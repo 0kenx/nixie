@@ -774,3 +774,57 @@ fn gate_structural_hashing_opt_out_allocates() {
     let g2 = s.gate_and(Sig::Var(b), Sig::Var(a));
     assert_ne!(g1, g2);
 }
+
+/// Issue #173: `reset` rebuilds the embedded SAT instance from variable 0,
+/// so every table that names its variables has to go with it – and the IR
+/// mode's deferred definitions (`var → node`) did not.  A definition left
+/// pending (blasted, never checked) then attached to whichever bit was next
+/// given that index.
+///
+/// Here the first generation leaves `nx_i ↦ ¬x_i` pending; after the reset
+/// two *free* vectors take the same indices, and the stale entries read as
+/// `z_i ⇔ ¬y_i`: `y = z = 1111` came back `Unsat`.  The eager QF_BV dispatch
+/// hits the shape whenever its preprocessor rewrites the assertion the
+/// assert-time blast saw (`(not (bvule c x))` under an `ite`), because the
+/// second blast then allocates in a different order.
+#[test]
+fn reset_drops_the_ir_definitions_of_the_var_space_it_discards() {
+    use nixie_core::ast::TermId;
+    let knobs = crate::Knobs {
+        bv_ir: true,
+        ..crate::Knobs::default()
+    };
+    let mut bv = BvSolver::with_config(BvConfig {
+        knobs,
+        ..BvConfig::default()
+    });
+
+    let (x, nx) = (TermId::new(1), TermId::new(2));
+    bv.new_bv(x, 4);
+    assert!(bv.bv_not(nx, x));
+    assert!(
+        !bv.ir_defs.is_empty(),
+        "the first generation must leave definitions pending, or this test pins nothing"
+    );
+
+    Theory::reset(&mut bv);
+    assert!(
+        bv.ir_defs.is_empty() && bv.ir_defs_journal.is_empty(),
+        "a deferred definition outlived the variables it names"
+    );
+
+    let (y, z) = (TermId::new(3), TermId::new(4));
+    bv.new_bv(y, 4);
+    bv.new_bv(z, 4);
+    let yb = bv.get_bv(y).expect("y is blasted").clone();
+    let zb = bv.get_bv(z).expect("z is blasted").clone();
+    for i in 0..4 {
+        bv.pin_for_test(yb.bits[i], true);
+        bv.pin_for_test(zb.bits[i], true);
+    }
+    assert_eq!(
+        bv.check_embedded_for_test(),
+        nixie_sat::SolverResult::Sat,
+        "two free vectors are independent"
+    );
+}

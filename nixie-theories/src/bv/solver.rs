@@ -532,6 +532,7 @@ impl BvSolver {
         self.model.adopted.clear();
         self.external.external_const = None;
         self.clear_gate_sh();
+        self.clear_ir_state();
     }
 
     /// Drop every gate-sharing memo entry.  The entries name output
@@ -542,6 +543,34 @@ impl BvSolver {
         self.gates.and_.clear();
         self.gates.xor_.clear();
         self.gates.or_.clear();
+    }
+
+    /// Drop the IR mode's var-space-carrying state: the expression DAG
+    /// (its leaves are `Var`s), the deferred definitions (`var → node`) and
+    /// the per-operation constant pins.
+    ///
+    /// All three name variables of the SAT instance they were built over.
+    /// A deferred definition that outlives that var space attaches to
+    /// whichever variable is next given its index: `sig` then reads a free
+    /// term bit as the old circuit, and `materialize_ir` links the two with
+    /// clauses.  That was issue #173: an assert-time blast left four
+    /// definitions pending, the eager dispatch rebuilt the embedded instance
+    /// from variable 0 and blasted the *preprocessed* assertion – a different
+    /// allocation order – and `x <u c` came back `unsat`.
+    ///
+    /// Called wherever the var space changes under the tables – entering
+    /// and leaving a unified generation, and `reset` (through
+    /// [`Self::exit_unified`]) – beside [`Self::clear_gate_sh`], whose
+    /// entries die for the same reason.  The circuits the dropped
+    /// definitions belonged to are unreachable by then (the term tables are
+    /// wiped at the same sites), so nothing still read loses its definition.
+    fn clear_ir_state(&mut self) {
+        if let Some(ir) = self.ir.as_mut() {
+            *ir = crate::bv::bool_ir::BoolIr::new();
+        }
+        self.ir_defs.clear();
+        self.ir_defs_journal.clear();
+        self.const_pinned.clear();
     }
 
     /// End a unified generation and **wipe every var-space-carrying table**.
@@ -556,6 +585,7 @@ impl BvSolver {
     /// into the embedded instance if it is not itself unified.
     pub fn exit_unified(&mut self) {
         self.unified = false;
+        self.clear_ir_state();
         self.slb_clear();
         self.caches.ult.clear();
         self.caches.eq.clear();

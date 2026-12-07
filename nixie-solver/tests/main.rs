@@ -66,6 +66,8 @@ mod bv_eager_fragment_regressions;
 mod bv_elim_uncnstr_regressions;
 #[path = "bv_euf_combination.rs"]
 mod bv_euf_combination;
+#[path = "bv_ir_dispatch_regressions.rs"]
+mod bv_ir_dispatch_regressions;
 #[path = "bv_mul_hoist_regressions.rs"]
 mod bv_mul_hoist_regressions;
 #[path = "bv_odd_width_blast_differential.rs"]
