@@ -230,6 +230,12 @@ pub struct MaxSatStats {
     pub am1s: u32,
     /// Soft selectors those groups covered
     pub am1_selectors: u32,
+    /// The linear-search phase ran (RC2): 0 or 1
+    pub lsu_started: u32,
+    /// Clauses of its generalized totalizer
+    pub lsu_clauses: u32,
+    /// Models it found (each one cheaper than the last)
+    pub lsu_models: u32,
 }
 
 /// MaxSAT solver

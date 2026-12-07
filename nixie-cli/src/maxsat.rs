@@ -57,6 +57,10 @@ pub fn solve_wcnf(reader: impl Read, with_model: bool) -> Result<MaxSatOutcome, 
 ///   `NIXIE_MAXSAT_TRIM=<n>`, `NIXIE_MAXSAT_INITIAL_BUDGET=<conflicts>`
 ///   (0: no initial model) – each RC2 refinement on its own;
 /// * `NIXIE_MAXSAT_WCE=1` – weight-aware core extraction (off by default);
+/// * `NIXIE_MAXSAT_LSU_AFTER=<conflicts>` – core-boosted linear search
+///   after that many conflicts (off by default);
+/// * `NIXIE_MAXSAT_MINIMIZE_BUDGET=<conflicts>` – one minimization probe's
+///   conflict budget;
 /// * `NIXIE_MAXSAT_VERIFY_CORES=1` – re-check every core with a fresh solver;
 /// * `NIXIE_MAXSAT_STATS=1` – the solver's counters on stderr (`c maxsat …`).
 #[must_use]
@@ -80,6 +84,16 @@ pub fn config_from_env(deadline: Option<std::time::Instant>) -> MaxSatConfig {
     config.rc2.exhaust &= !on("NIXIE_MAXSAT_NO_EXHAUST");
     config.rc2.am1 &= !on("NIXIE_MAXSAT_NO_AM1");
     config.rc2.wce |= on("NIXIE_MAXSAT_WCE");
+    if let Ok(after) = std::env::var("NIXIE_MAXSAT_LSU_AFTER")
+        && let Ok(after) = after.trim().parse::<u64>()
+    {
+        config.rc2.lsu_after = Some(after);
+    }
+    if let Ok(budget) = std::env::var("NIXIE_MAXSAT_MINIMIZE_BUDGET")
+        && let Ok(budget) = budget.trim().parse::<u64>()
+    {
+        config.rc2.minimize_budget = budget;
+    }
     config.rc2.verify_cores |= on("NIXIE_MAXSAT_VERIFY_CORES");
     if let Ok(budget) = std::env::var("NIXIE_MAXSAT_INITIAL_BUDGET")
         && let Ok(budget) = budget.trim().parse::<u64>()
@@ -122,7 +136,8 @@ pub fn solve_wcnf_with(
         let st = solver.stats();
         eprintln!(
             "c maxsat sat_calls={} conflicts={} cores={} core_lits={} min_removed={} \
-             hardened={} exhausted={} am1s={} am1_selectors={} selectors={}",
+             hardened={} exhausted={} am1s={} am1_selectors={} selectors={} \
+             lsu_started={} lsu_clauses={} lsu_models={}",
             st.sat_calls,
             st.sat_conflicts,
             st.cores_extracted,
@@ -132,7 +147,10 @@ pub fn solve_wcnf_with(
             st.exhausted,
             st.am1s,
             st.am1_selectors,
-            st.relax_vars_added
+            st.relax_vars_added,
+            st.lsu_started,
+            st.lsu_clauses,
+            st.lsu_models
         );
     }
     let verdict = match result {

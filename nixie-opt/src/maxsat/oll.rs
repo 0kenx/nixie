@@ -13,11 +13,16 @@
 //!   "at least 2 of them are violated" becomes a new selector of weight `m`
 //!   (and, when that selector is itself in a later core, "at least 3", …).
 //!
-//! The reformulation is exact – for every assignment `x` of the instance's
-//! variables, with the totalizer outputs set to the true counts, the
-//! original cost of `x` is `lower_bound + Σ weight(s)·[s is violated]` – so
-//! a model that satisfies every selector of positive weight has cost equal
-//! to the lower bound and is optimal (Morgado, Dodaro & Marques-Silva,
+//! The levels are introduced lazily: "at least 3" exists only once "at least
+//! 2" has been in a core, and its weight grows as the level below is split.
+//! So for an assignment `x` (totalizer outputs at the true counts) the live
+//! selectors charge `lower_bound + Σ weight(s)·[s is violated]`, which is
+//! at most the cost of `x` – the exact cost charges each sum selector
+//! "at least `i`" of weight `w` for every level above it as well,
+//! `w·(count − i + 1)` ([`OllEngine::linear_search`] uses that form). The
+//! two agree when every selector holds: a model that satisfies every
+//! selector of positive weight has cost equal to the lower bound and is
+//! optimal (Morgado, Dodaro & Marques-Silva,
 //! "Core-guided MaxSAT with soft cardinality constraints", CP 2014;
 //! Ignatiev, Morgado & Marques-Silva, "RC2: an efficient MaxSAT solver",
 //! JSAT 11, 2019; z3 `opt/maxcore.cpp` `max_resolve_rc2`).
@@ -48,7 +53,14 @@
 //!   members whose weight reached zero leave the assumptions, so the next
 //!   cores avoid them, and every waiting core is relaxed together (Berg &
 //!   Järvisalo, "Weight-aware core extraction in SAT-based MaxSAT
-//!   solving", CP 2017).
+//!   solving", CP 2017);
+//! * **core-boosted linear search** (off by default) – after a conflict
+//!   budget, the core phase stops and a solution-improving search takes
+//!   over on the reformulated objective: the live selectors' violations,
+//!   bounded below `upper − lower` by a generalized totalizer ([`gte`]);
+//!   each model lowers the bound, and the first refutation proves the best
+//!   model optimal (Berg, Demirović & Stuckey, "Core-boosted linear search
+//!   for incomplete MaxSAT", CPAIOR 2019).
 //!
 //! Every call goes through `solve_with_assumptions`, which never runs the
 //! SAT core's destructive inprocessing, so a variable the engine mentions
@@ -64,6 +76,8 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::totalizer::Totalizer;
+
+mod gte;
 
 /// The RC2 engine's switches (stratification and core minimization are
 /// [`super::MaxSatConfig::stratified`] and
@@ -91,6 +105,12 @@ pub struct Rc2Options {
     pub am1: bool,
     /// Delay each core's totalizer to the next satisfiable call (WCE).
     pub wce: bool,
+    /// Switch to linear search once the SAT core has spent this many
+    /// conflicts (and a model exists); `None`: never.
+    pub lsu_after: Option<u64>,
+    /// The largest generalized totalizer the linear search builds; past it
+    /// the core phase simply continues.
+    pub lsu_max_clauses: usize,
     /// Work limit of the at-most-one detection: the total number of
     /// literals its propagations may derive. Detection stops, keeping what
     /// it found, when the next probe would exceed it.
@@ -111,6 +131,8 @@ impl Default for Rc2Options {
             initial_model_budget: 10_000,
             am1: true,
             wce: false,
+            lsu_after: None,
+            lsu_max_clauses: 1_000_000,
             am1_budget: 50_000_000,
             verify_cores: false,
         }
@@ -145,6 +167,10 @@ pub(super) struct OllStats {
     /// At-most-one constraints found and the selectors they replaced.
     pub am1s: u32,
     pub am1_selectors: u32,
+    /// Linear-search phase: started (0/1), its clauses, its models.
+    pub lsu_started: u32,
+    pub lsu_clauses: u32,
+    pub lsu_models: u32,
     pub conflicts: u64,
 }
 
@@ -166,6 +192,8 @@ struct Selector {
     kind: SelKind,
     /// Asserted as a unit clause: never assumed again.
     hard: bool,
+    /// Asserted *false* (a one-member core): violated in every model.
+    refuted: bool,
 }
 
 /// One soft input clause, scaled: kept to price models in the instance's
@@ -222,6 +250,8 @@ pub(super) struct OllEngine<'a> {
     log: Option<Vec<Vec<Lit>>>,
     /// Cores paid for but not yet relaxed (WCE), with their weight.
     pending: Vec<(Vec<Lit>, u128)>,
+    /// The linear-search phase was tried (it is tried once).
+    lsu_tried: bool,
 }
 
 impl<'a> OllEngine<'a> {
@@ -269,6 +299,7 @@ impl<'a> OllEngine<'a> {
             stats: OllStats::default(),
             log: run.opts.verify_cores.then(Vec::new),
             pending: Vec::new(),
+            lsu_tried: false,
         }
     }
 
@@ -288,6 +319,24 @@ impl<'a> OllEngine<'a> {
     /// Register `weight` on selector `lit` (merging with an existing one).
     fn add_selector(&mut self, lit: Lit, weight: u128, kind: SelKind) {
         if let Some(&slot) = self.slot_of.get(&lit) {
+            if self.selectors[slot].refuted {
+                // Violated in every model: the weight is paid at once, and
+                // a sum's next level takes it, as for a one-member core.
+                self.lower += weight;
+                if let SelKind::Sum { tot, bound } = self.selectors[slot].kind
+                    && let Some(out) = self.totalizer_output(tot, bound + 2)
+                {
+                    self.add_selector(
+                        out.negate(),
+                        weight,
+                        SelKind::Sum {
+                            tot,
+                            bound: bound + 1,
+                        },
+                    );
+                }
+                return;
+            }
             self.selectors[slot].weight += weight;
             return;
         }
@@ -297,6 +346,7 @@ impl<'a> OllEngine<'a> {
             weight,
             kind,
             hard: false,
+            refuted: false,
         });
         self.stats.selectors += 1;
     }
@@ -559,6 +609,7 @@ impl<'a> OllEngine<'a> {
             self.add_clause(&[only.negate()]);
             let slot = self.slot_of[only];
             self.selectors[slot].hard = true;
+            self.selectors[slot].refuted = true;
             return Ok(());
         }
         if self.opts.wce {
@@ -756,6 +807,154 @@ impl<'a> OllEngine<'a> {
         }
     }
 
+    /// Core-boosted linear search: bound the reformulated objective below
+    /// the gap and tighten it with each model. `None` when it does not
+    /// start (no model yet, or the encoding is past its limit): the core
+    /// phase continues.
+    ///
+    /// Sound and complete for the same reason the core phase is: for every
+    /// assignment, with the totalizer outputs at the true counts, the cost
+    /// is `lower + Σ w(s)·[s violated]`, and in any model it is at most
+    /// that. So "the sum is below `upper − lower`" is satisfiable exactly
+    /// when a cheaper model exists.
+    fn linear_search(&mut self) -> Option<OllAnswer> {
+        self.lsu_tried = true;
+        // Exactness needs every paid core relaxed.
+        for (core, minw) in std::mem::take(&mut self.pending) {
+            self.relax_core(&core, minw);
+        }
+        let ub = self.best.as_ref()?.0;
+        if ub <= self.lower {
+            return Some(self.answer(OllOutcome::Optimal));
+        }
+        let live = self.exact_objective()?;
+        // Common factor out: unit-weight instances become a plain totalizer.
+        let g = live.iter().fold(0u128, |g, &(_, w)| gcd(g, w)).max(1);
+        let inputs: Vec<(Lit, u128)> = live.iter().map(|&(l, w)| (l, w / g)).collect();
+        // A sum of at least `⌈gap / g⌉` units is a cost of at least `upper`.
+        let cap = (ub - self.lower).div_ceil(g);
+        let mut next_var = self.next_var;
+        let enc = gte::build(&inputs, cap, self.opts.lsu_max_clauses, &mut next_var)?;
+        self.next_var = next_var;
+        self.stats.lsu_started = 1;
+        self.stats.lsu_clauses = enc.clauses.len() as u32;
+        for c in &enc.clauses {
+            self.add_clause(c);
+        }
+        loop {
+            let ub = self.best.as_ref().map_or(u128::MAX, |(c, _)| *c);
+            if ub <= self.lower {
+                return Some(self.answer(OllOutcome::Optimal));
+            }
+            let k = (ub - self.lower).div_ceil(g);
+            // The root outputs are ordered (a larger sum implies every
+            // smaller output), so the least output of value ≥ `k` false
+            // forbids every sum of at least `k`.
+            let assumptions: Vec<Lit> = enc
+                .outputs
+                .iter()
+                .find(|&&(v, _)| v >= k)
+                .map(|&(_, o)| o.negate())
+                .into_iter()
+                .collect();
+            match self.sat_call(&assumptions) {
+                (SolverResult::Sat, _) => {
+                    self.stats.lsu_models += 1;
+                    #[cfg(debug_assertions)]
+                    {
+                        // The objective bounds the model's cost from above,
+                        // so the model is cheaper than `ub`.
+                        let model = self.sat.model();
+                        let holds = |l: Lit| {
+                            model.get(l.var().index()).is_some_and(|v| {
+                                if l.is_pos() {
+                                    v.is_true()
+                                } else {
+                                    v.is_false()
+                                }
+                            })
+                        };
+                        let charged: u128 = live
+                            .iter()
+                            .filter(|&&(l, _)| holds(l))
+                            .map(|&(_, w)| w)
+                            .sum();
+                        let cost = self.model_cost(model);
+                        debug_assert!(
+                            cost <= self.lower + charged && cost < ub,
+                            "linear search: cost {cost}, lower {} + charged {charged}, upper {ub}",
+                            self.lower
+                        );
+                    }
+                    self.on_model();
+                }
+                (SolverResult::Unsat, _) => {
+                    // No model is cheaper than the best one.
+                    self.lower = ub;
+                    return Some(self.answer(OllOutcome::Optimal));
+                }
+                (SolverResult::Unknown, _) => return Some(self.out_of_budget()),
+            }
+        }
+    }
+
+    /// The reformulated objective in exact form, as weighted literals whose
+    /// truth is charged: a soft selector's violation at its weight, and for
+    /// a sum selector "at most `b` of totalizer `t` violated" of weight `w`
+    /// every output "at least `j`", `j > b`, at `w` – the levels the core
+    /// phase has not introduced yet. Each totalizer is extended to its full
+    /// size for it. `None` when that would exceed the clause limit.
+    fn exact_objective(&mut self) -> Option<Vec<(Lit, u128)>> {
+        let mut levels: Vec<(usize, usize, u128)> = Vec::new();
+        let mut soft: Vec<(Lit, u128)> = Vec::new();
+        for s in self.selectors.iter().filter(|s| !s.hard && s.weight > 0) {
+            match s.kind {
+                SelKind::Soft => soft.push((s.lit.negate(), s.weight)),
+                SelKind::Sum { tot, bound } => levels.push((tot, bound, s.weight)),
+            }
+        }
+        // A hardened level caps its totalizer: the outputs above it are
+        // false, and need not be encoded. (A refuted level is the opposite:
+        // asserted violated, no cap.)
+        let mut cap: FxHashMap<usize, usize> = FxHashMap::default();
+        for s in self.selectors.iter().filter(|s| s.hard && !s.refuted) {
+            if let SelKind::Sum { tot, bound } = s.kind {
+                let c = cap.entry(tot).or_insert(usize::MAX);
+                *c = (*c).min(bound);
+            }
+        }
+        let top = |t: usize, this: &Self| {
+            this.totalizers[t]
+                .size()
+                .min(cap.get(&t).copied().unwrap_or(usize::MAX))
+        };
+        // A full totalizer over `n` inputs has about `n²/2` clauses.
+        let mut tots: Vec<usize> = levels.iter().map(|&(t, _, _)| t).collect();
+        tots.sort_unstable();
+        tots.dedup();
+        let estimate: usize = tots
+            .iter()
+            .map(|&t| top(t, self).saturating_mul(top(t, self)) / 2)
+            .fold(0usize, usize::saturating_add);
+        if estimate > self.opts.lsu_max_clauses {
+            return None;
+        }
+        let mut weight: FxHashMap<Lit, u128> = FxHashMap::default();
+        for (l, w) in soft {
+            *weight.entry(l).or_insert(0) += w;
+        }
+        for (tot, bound, w) in levels {
+            for j in bound + 1..=top(tot, self) {
+                if let Some(out) = self.totalizer_output(tot, j) {
+                    *weight.entry(out).or_insert(0) += w;
+                }
+            }
+        }
+        let mut out: Vec<(Lit, u128)> = weight.into_iter().collect();
+        out.sort_unstable_by_key(|&(l, _)| l.to_dimacs());
+        Some(out)
+    }
+
     fn answer(&self, outcome: OllOutcome) -> OllAnswer {
         let mut stats = self.stats.clone();
         stats.conflicts = self.sat.stats().conflicts;
@@ -812,6 +1011,14 @@ impl<'a> OllEngine<'a> {
                 && *ub == self.lower
             {
                 return Ok(self.answer(OllOutcome::Optimal));
+            }
+            if let Some(after) = self.opts.lsu_after
+                && !self.lsu_tried
+                && self.best.is_some()
+                && self.sat.stats().conflicts >= after
+                && let Some(answer) = self.linear_search()
+            {
+                return Ok(answer);
             }
             let assumptions = self.assumptions(threshold);
             match self.sat_call(&assumptions) {
@@ -873,6 +1080,10 @@ impl<'a> OllEngine<'a> {
         }
         Ok(self.out_of_budget())
     }
+}
+
+fn gcd(a: u128, b: u128) -> u128 {
+    if b == 0 { a } else { gcd(b, a % b) }
 }
 
 #[cfg(test)]
