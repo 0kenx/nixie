@@ -134,6 +134,36 @@ timed out on `main` too, under this machine's load); the set, model,
 cardinality, relation, `issue*`, ite and mux tests: 873 pass. The three TLA
 crates: 779 pass.
 
+## One set, two spellings
+
+`Guess(S)` (`TestSets.tla`: `S == Guess({T \in {SetEmpty, Set263, Set1357} :
+3 \in T})`, `S \in {Set263, Set1357}`) produced a spurious violation that
+the honesty net published and the replay refused. The filter's member
+`Set263` – `{2, 6} \cup {3}` on the native path – was the term
+`(set.union (set.union {2} {6}) {3})`, and the literal's `Set263` on the
+arena's path, reified through `native_set_of`, the same elements in a
+sorted order. Two terms for one set, no equality atom between them, and the
+reduction relates no pair of *structured* terms: the guess equaled one and
+was asked for membership in the other.
+
+The net did not refuse the model: the SAT assignment held `(= g t1')` true
+and `(= g t1)` false with `t1'` and `t1` extensionally equal, the model
+builder gave `g` the canonical value, and the printed-model check read the
+membership through that value – consistent as printed, false to the
+assertion only through the two terms' identity, which the check has no
+reasoning for. A structured pair's equality is left to the search in this
+design; the encoder's remedy is to never produce two spellings: a set
+literal, a reified candidate list and a set operation over candidate lists
+are built in one canonical order of their members, so the same elements are
+the same term wherever written (`668d452b`).
+
+`Guess` itself follows `ChooseOrGuessRule`: a fresh member, and for an
+empty `S` the type's default value (`DefaultValueFactory`: `0`, `FALSE`,
+`None`, `{}`, the empty function) – the same at every occurrence, which is
+what `TestGuessEmpty`'s `x <= 0 \ / x > 0` with `x == Guess({})` needs.
+The replay's pick is the smallest member; a violation through another pick
+does not replay (`Unknown`).
+
 ## The full corpus, with the solver's fix
 
 All 253 cells under the harness (two concurrent capped runs): Agree-Ok 98,

@@ -2479,15 +2479,22 @@ impl Encoder {
                 }
             },
             Kera::SetBin(op, a, b) => match self.set_pair(a, b, tm)? {
-                // Two native terms with candidate lists are rebuilt over
-                // their candidates, in the canonical order – as the arena
-                // arm below does – so that `{2, 6} \cup {3}` and `{2, 6, 3}`
-                // are one term. A term with no candidates (a set variable) is
-                // combined as it stands.
+                // Two native terms whose candidates are all *present* – two
+                // literals, `{2, 6} \cup {3}` – are rebuilt over them, in
+                // the canonical order, so that they and `{2, 6, 3}` are one
+                // term. A candidate list with guarded members is a frame's or
+                // a filter's: rebuilding it would write every member of the
+                // universe out with its guard (`s \cup {x}` for a framed `s`
+                // is one union term, not a hundred guarded singletons – the
+                // memory and time of `SetSndRcv.tla`, `Invariants.tla` and
+                // `MC3_TwoPhaseTyped.tla` went up by that), so such a side
+                // is combined as it stands, as before.
                 (SetRepr::Native(x), SetRepr::Native(y)) => {
                     let rebuilt = match (self.candidates_of(x, 0, tm), self.candidates_of(y, 0, tm))
                     {
-                        (Some(xs), Some(ys)) => {
+                        (Some(xs), Some(ys))
+                            if members_all_present(&xs, tm) && members_all_present(&ys, tm) =>
+                        {
                             let members = self.bin_members(*op, xs, &ys, y, tm)?;
                             let members = self.merge_members(members, tm);
                             let elem = self.element_sort_of(x, tm)?;
@@ -4803,6 +4810,17 @@ fn folded_power(
         Some(n) => Ok(tm.mk_int(n)),
         None => refused("the evaluator gives it no value (`0 ^ 0`, or an overflow)"),
     }
+}
+
+/// Whether every candidate's presence guard is literally `true`: a literal's
+/// candidates, as a frame's or a filter's are not.
+fn members_all_present(ms: &[Member], tm: &TermManager) -> bool {
+    ms.iter().all(|m| {
+        matches!(
+            tm.get(m.present).map(|d| d.kind.clone()),
+            Some(nixie_core::TermKind::True)
+        )
+    })
 }
 
 /// The default value of a sort, as Apalache's `DefaultValueFactory` makes
