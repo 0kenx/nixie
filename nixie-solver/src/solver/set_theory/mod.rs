@@ -831,20 +831,20 @@ pub(crate) fn reduce(
     // witness loop below decides, per pair, between a fresh element and
     // the pair's own candidates with it.
     let (pins, uppers) = pinned_supports(roots, manager);
-    if std::env::var_os("NIXIE_SET_REDUCTION_DUMP").is_some() {
+    if tracing::enabled!(target: "nixie_solver::sets", tracing::Level::TRACE) {
         let printer = nixie_core::smtlib::Printer::new(manager);
         let mut names: Vec<String> = pins
             .iter()
             .map(|(t, xs)| format!("{}:{}", printer.print_term(*t), xs.len()))
             .collect();
         names.sort();
-        eprintln!("[set-pins] {names:?}");
+        tracing::trace!(target: "nixie_solver::sets", "[set-pins] {names:?}");
         let mut names: Vec<String> = uppers
             .iter()
             .map(|(t, xs)| format!("{}:{}", printer.print_term(*t), xs.len()))
             .collect();
         names.sort();
-        eprintln!("[set-uppers] {names:?}");
+        tracing::trace!(target: "nixie_solver::sets", "[set-uppers] {names:?}");
         let mut top: Vec<String> = Vec::new();
         let mut seen = FxHashSet::default();
         let mut stack: Vec<TermId> = roots.to_vec();
@@ -860,7 +860,7 @@ pub(crate) fn reduce(
             }
         }
         top.sort();
-        eprintln!("[set-top-eqs] {top:?}");
+        tracing::trace!(target: "nixie_solver::sets", "[set-top-eqs] {top:?}");
     }
     // The witness is named after **the pair it witnesses**, not by a counter.
     //
@@ -2139,20 +2139,20 @@ pub(crate) fn reduce(
         );
     }
 
-    if std::env::var_os("NIXIE_SET_REDUCTION_DUMP").is_some() {
+    if tracing::enabled!(target: "nixie_solver::sets", tracing::Level::TRACE) {
         let printer = nixie_core::smtlib::Printer::new(manager);
         for (i, axiom) in axioms.iter().enumerate() {
-            eprintln!("[set-axiom {i}] {}", printer.print_term(*axiom));
+            tracing::trace!(target: "nixie_solver::sets", "[set-axiom {i}] {}", printer.print_term(*axiom));
         }
     }
-    if std::env::var_os("NIXIE_SET_REDUCTION_SUMMARY").is_some() {
+    if tracing::enabled!(target: "nixie_solver::sets", tracing::Level::DEBUG) {
         let fresh = witnesses
             .iter()
             .filter(|(_, _, w)| matches!(w, DiseqWitness::Fresh(..)))
             .count();
         for (a, b, w) in &witnesses {
             if matches!(w, DiseqWitness::Fresh(..)) {
-                eprintln!(
+                tracing::debug!(target: "nixie_solver::sets",
                     "[set-reduction] fresh pair: {:?} {} | {:?} {}",
                     shape_of(*a, manager),
                     nixie_core::smtlib::Printer::new(manager).print_term(*a),
@@ -2166,7 +2166,7 @@ pub(crate) fn reduce(
             .iter()
             .map(|(sort, es)| format!("{sort:?}:{}", es.len()))
             .collect();
-        eprintln!(
+        tracing::debug!(target: "nixie_solver::sets",
             "[set-reduction] sets={} elements=[{}] eqs={} subsets={} relations={} witnesses={} (fresh {fresh}) axioms={} incomplete={incomplete} (pair_budget={pair_budget_exceeded} rel={rel_incomplete} congruence={congruence_budget_exceeded} card={})",
             s.sets.len(),
             elements.join(", "),

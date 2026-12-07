@@ -2012,6 +2012,7 @@ dependencies = [
  "rustc-hash",
  "smallvec",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2093,6 +2094,8 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-reflection",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

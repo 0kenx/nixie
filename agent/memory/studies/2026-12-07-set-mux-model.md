@@ -136,27 +136,22 @@ crates: 779 pass.
 
 ## Diagnostics this leaves
 
-* `NIXIE_SET_REDUCTION_SUMMARY=1`: per reduction, the sets, elements per
-  sort, equalities, relations, witnesses (fresh and confined), axioms, and
-  which budget fired.
-* `NIXIE_SET_REDUCTION_DUMP=1`: the pins, the upper bounds, the top-level
-  set equalities, and every axiom.
-* `NIXIE_SET_MODEL_DEBUG=1`: what the model builder read – each set's
+The solver's diagnostics are `tracing` targets (ADR 0028), read through
+`RUST_LOG` by a binary that installs a subscriber – `nixie-tla` and
+`examples/qprofile` both do when `RUST_LOG` names a target:
+
+* `nixie_solver::sets=debug`: per reduction, the sets, elements per sort,
+  equalities, relations, witnesses (fresh and confined), axioms, and which
+  budget fired, and the time of each reduction over the assertion stack;
+  at `trace`, the pins, the upper bounds, the top-level set equalities and
+  every axiom.
+* `nixie_solver::model=debug`: what the model builder read – each set's
   candidates, peers and value, the committed equalities with their SAT
-  variable and value, each declined check, each rollback.
-* `NIXIE_MODEL_UNCERTIFIED_DUMP=1`: the model the honesty net refused,
-  with every membership atom's SAT value.
+  variable and value, each declined check, each rollback; the time of the
+  model build and of its set pass; the model the honesty net refused, with
+  every membership atom's SAT value.
 * `examples/qprofile`: one script, its answers, the time and the statistics.
 * `NIXIE_TLA_DUMP_QUERY` writes the invariant query before its check.
-
-A dumped query with variant or record datatypes did not replay in the
-CLI until this session's end: the TLA+ encoder's datatype names
-(`@tlav{RequestVote:…}`, `|@tla{@ffrom:Str,@fterm:Int}|`) contained bars
-and braces and had no SMT-LIB spelling. They are simple symbols now
-(`sorts::quote_structural`: the structure kept whole and quoted, so no two
-structures share a name), and `dump_query` writes the datatypes the
-variables' sorts name (`sorts::datatype_declarations`) – `Bug1682.tla`'s
-depth-0 query replays as written.
 
 ## `pr.tla`: the same shape under a disjunction, and why it is different
 
@@ -184,7 +179,7 @@ the disequality is **asserted** – the theory solver this reduction's module
 doc says the design has no consumer for. The encoder's share is smaller:
 `solver.assert` of the transitions took 0.14 s, 3.3 s, 11.9 s at steps 0,
 1, 2 – the reduction above, re-surveying the whole stack each time
-(`NIXIE_SET_REDUCTION_TIMES=1` names it).
+(`nixie_solver::sets=debug` names it).
 
 ## What remains, with its reproducer
 

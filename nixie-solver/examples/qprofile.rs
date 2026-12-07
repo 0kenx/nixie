@@ -7,9 +7,21 @@
 //! answers each `check-sat` on stdout, and on stderr gives the wall-clock
 //! time and the solver's statistics (`decisions`, `conflicts`,
 //! `theory_propagations`, …) – which layer a slow query spends its time
-//! in. The solver's diagnostic environment variables
-//! (`NIXIE_SET_REDUCTION_SUMMARY`, `NIXIE_DUMP_CNF`, …) apply as usual.
+//! in. The solver's diagnostics apply as usual: the `tracing` targets through
+//! `RUST_LOG` (`nixie_solver::sets=debug,nixie_solver::model=debug` for a
+//! set reduction's survey and the model builder's readings), the dump
+//! paths through their `NIXIE_*` variables (`NIXIE_DUMP_CNF`, …).
 fn main() {
+    if let Ok(directives) = std::env::var("RUST_LOG")
+        && !directives.trim().is_empty()
+    {
+        let subscriber = tracing_subscriber::FmtSubscriber::builder()
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .with_env_filter(tracing_subscriber::EnvFilter::new(directives))
+            .finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    }
     let path = std::env::args().nth(1).unwrap_or_else(|| {
         eprintln!("usage: qprofile <script.smt2>");
         std::process::exit(2);

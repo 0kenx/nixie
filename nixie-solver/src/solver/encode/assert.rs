@@ -216,15 +216,14 @@ impl Solver {
             // removes it removes them too and the state stays scope-consistent.
             let mut roots = self.asserted.assertions.clone();
             roots.push(term);
-            // `NIXIE_SET_REDUCTION_TIMES=1`: the wall-clock time of each
-            // reduction, on stderr – the survey walks the whole assertion
-            // stack, so this is the quadratic term of a deep unrolling.
-            let started = std::env::var_os("NIXIE_SET_REDUCTION_TIMES")
-                .is_some()
+            // `nixie_solver::sets=debug`: the wall-clock time of each
+            // reduction – the survey walks the whole assertion stack, so
+            // this is the quadratic term of a deep unrolling.
+            let started = tracing::enabled!(target: "nixie_solver::sets", tracing::Level::DEBUG)
                 .then(std::time::Instant::now);
             let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
             if let Some(t) = started {
-                eprintln!(
+                tracing::debug!(target: "nixie_solver::sets",
                     "[set-reduction time] {:?} over {} assertions, {} axioms",
                     t.elapsed(),
                     roots.len(),

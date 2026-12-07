@@ -60,6 +60,8 @@ profiling = [
 ]
 
 [dev-dependencies]
+# `examples/qprofile` reads the diagnostics the `RUST_LOG` targets name.
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 nixie-testcorpus = { path = "../nixie-testcorpus" }
 proptest = { workspace = true }
 criterion = { workspace = true }

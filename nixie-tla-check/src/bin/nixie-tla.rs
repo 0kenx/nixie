@@ -599,7 +599,30 @@ fn front_end_mode(mode: &str, it: &mut impl Iterator<Item = String>) -> u8 {
     }
 }
 
+/// The solver's diagnostics are `tracing` targets, and a target the
+/// subscriber leaves off evaluates nothing: `RUST_LOG` names the targets
+/// to read (`RUST_LOG=nixie_solver::sets=debug,nixie_solver::model=debug`
+/// for a set reduction's survey and the model builder's readings), and
+/// with it unset nothing is installed and nothing is evaluated.
+fn install_tracing() {
+    let Ok(directives) = std::env::var("RUST_LOG") else {
+        return;
+    };
+    if directives.trim().is_empty() {
+        return;
+    }
+    let subscriber = tracing_subscriber::FmtSubscriber::builder()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_env_filter(tracing_subscriber::EnvFilter::new(directives))
+        .finish();
+    if let Err(e) = tracing::subscriber::set_global_default(subscriber) {
+        eprintln!("nixie-tla: no tracing subscriber installed: {e}");
+    }
+}
+
 fn main() -> ExitCode {
+    install_tracing();
     // `parse`/`typecheck` exit with their own codes (150/120), which the
     // `Result<String, _>` plumbing of the option parser cannot carry; they
     // are intercepted here, before option parsing proper.

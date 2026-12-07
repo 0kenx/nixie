@@ -272,10 +272,10 @@ impl Context {
     /// Withhold every declared constant and function of the model, with
     /// `reason` as the error `(get-model)` answers.
     fn withhold_every_symbol(&mut self, reason: &str) {
-        if std::env::var_os("NIXIE_MODEL_UNCERTIFIED_DUMP").is_some() {
+        if tracing::enabled!(target: "nixie_solver::model", tracing::Level::DEBUG) {
             let printer = nixie_core::smtlib::Printer::new(&self.terms);
             for (term, reading) in &self.reading.constants {
-                eprintln!(
+                tracing::debug!(target: "nixie_solver::model",
                     "[uncertified model] {} = {}",
                     printer.print_term(*term),
                     reading.text
@@ -303,7 +303,7 @@ impl Context {
                         Some(v) => printer.print_term(v),
                         None => "<unassigned>".to_string(),
                     };
-                    eprintln!("[uncertified set] {} = {printed}", printer.print_term(t));
+                    tracing::debug!(target: "nixie_solver::model", "[uncertified set] {} = {printed}", printer.print_term(t));
                 }
             }
             for (term, var) in self.solver.atoms.term_to_var.iter() {
@@ -311,7 +311,7 @@ impl Context {
                     self.terms.get(*term).map(|d| &d.kind),
                     Some(nixie_core::TermKind::SetMember(..) | nixie_core::TermKind::Var(_))
                 ) {
-                    eprintln!(
+                    tracing::debug!(target: "nixie_solver::model",
                         "[uncertified atom] {} = {:?}",
                         printer.print_term(*term),
                         self.solver.sat.model_value(*var)

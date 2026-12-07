@@ -694,8 +694,8 @@ impl Solver {
     }
 
     pub(super) fn extract_set_model(&mut self, model: &mut Model, manager: &mut TermManager) {
-        if std::env::var_os("NIXIE_SET_MODEL_DEBUG").is_some() {
-            eprintln!(
+        if tracing::enabled!(target: "nixie_solver::model", tracing::Level::DEBUG) {
+            tracing::debug!(target: "nixie_solver::model",
                 "[set-model] extract: unconstrained={} assertions={}",
                 self.sets.set_terms_unconstrained,
                 self.asserted.assertions.len()
@@ -2075,12 +2075,12 @@ impl Solver {
 
         // ======== publish: opaque terms only (compounds fold structurally) ========
         let mut installed: Vec<TermId> = Vec::new();
-        let debug = std::env::var_os("NIXIE_SET_MODEL_DEBUG").is_some();
+        let debug = tracing::enabled!(target: "nixie_solver::model", tracing::Level::DEBUG);
         if debug {
             let eq_atoms: Vec<TermId> = eq_true.iter().map(|&(a, b)| manager.mk_eq(a, b)).collect();
             let printer = nixie_core::smtlib::Printer::new(manager);
             for &t in sets {
-                eprintln!(
+                tracing::debug!(target: "nixie_solver::model",
                     "[set-model] candidate {} opaque={} value={:?} peers={:?}",
                     printer.print_term(t),
                     is_opaque_set(t, manager),
@@ -2102,7 +2102,7 @@ impl Solver {
                     .term_to_var
                     .get(&atom)
                     .map(|var| (var, self.sat.model_value(*var)));
-                eprintln!(
+                tracing::debug!(target: "nixie_solver::model",
                     "[set-model] eq true: {} = {} | atom model entry: {:?} (defaulted {}) sat {:?}",
                     printer.print_term(a),
                     printer.print_term(b),
@@ -2186,7 +2186,7 @@ impl Solver {
             for &(t, want) in &target_checks {
                 if view.card(t) != Some(want) {
                     if debug {
-                        eprintln!(
+                        tracing::debug!(target: "nixie_solver::model",
                             "[set-model] declined: |{}| = {:?}, target {want}",
                             printer.print_term(t),
                             view.card(t)
@@ -2200,7 +2200,7 @@ impl Solver {
                 for &(a, b) in &eq_checks {
                     if view.set_eq(a, b) == Some(false) {
                         if debug {
-                            eprintln!(
+                            tracing::debug!(target: "nixie_solver::model",
                                 "[set-model] declined: {} = {} is committed, values {:?} / {:?}",
                                 printer.print_term(a),
                                 printer.print_term(b),
@@ -2217,7 +2217,7 @@ impl Solver {
                 for &(a, b) in &subset_checks {
                     if view.subset(a, b) == Some(false) {
                         if debug {
-                            eprintln!(
+                            tracing::debug!(target: "nixie_solver::model",
                                 "[set-model] declined: committed subset {} ⊆ {} fails",
                                 printer.print_term(a),
                                 printer.print_term(b)
@@ -2232,7 +2232,7 @@ impl Solver {
                 for &(e, t, committed) in &member_checks {
                     if view.member(e, t) == Some(!committed) {
                         if debug {
-                            eprintln!(
+                            tracing::debug!(target: "nixie_solver::model",
                                 "[set-model] declined: {} ∈ {} is committed {committed}, value {:?}",
                                 printer.print_term(e),
                                 printer.print_term(t),
@@ -2248,7 +2248,7 @@ impl Solver {
                 for &(choose, set, committed) in &choose_checks {
                     if view.member(choose, set) == Some(!committed) {
                         if debug {
-                            eprintln!(
+                            tracing::debug!(target: "nixie_solver::model",
                                 "[set-model] declined: choose {} ∈ {} is committed {committed}",
                                 printer.print_term(choose),
                                 printer.print_term(set)
@@ -2264,7 +2264,7 @@ impl Solver {
 
         if !ok {
             if debug {
-                eprintln!(
+                tracing::debug!(target: "nixie_solver::model",
                     "[set-model] sort {elem_sort:?} rolled back, {} entries",
                     installed.len()
                 );
@@ -2273,7 +2273,7 @@ impl Solver {
                 model.remove(*t);
             }
         } else if debug {
-            eprintln!(
+            tracing::debug!(target: "nixie_solver::model",
                 "[set-model] sort {elem_sort:?} installed {} of {} sets: {:?}",
                 installed.len(),
                 sets.len(),
