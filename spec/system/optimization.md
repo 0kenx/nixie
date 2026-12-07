@@ -33,14 +33,15 @@ solver.
    from the solver's assumption interface, weight splitting, and a
    totalizer over each core's violations whose outputs become new soft
    constraints – with stratification, hardening, core trimming,
-   deletion-based core minimization, core exhaustion, an initial model
-   and at-most-one detection among the soft selectors (unit propagation
-   from each selector, `nixie_sat::Solver::implied_literals`), each behind
-   its own switch (`MaxSatConfig::stratified`, `core_minimization`,
-   `Rc2Options`). Weight-aware core extraction (`Rc2Options::wce`) and
-   core-boosted linear search (`Rc2Options::lsu_after`: after a conflict
+   deletion-based core minimization, core exhaustion, an initial model,
+   at-most-one detection among the soft selectors (unit propagation
+   from each selector, `nixie_sat::Solver::implied_literals`) and
+   weight-aware core extraction (each core's totalizer waits for the next
+   satisfiable call, `Rc2Options::wce`), each behind its own switch
+   (`MaxSatConfig::stratified`, `core_minimization`, `Rc2Options`).
+   Core-boosted linear search (`Rc2Options::lsu_after`: after a conflict
    budget, a solution-improving search bounds the exact reformulated
-   objective with a generalized totalizer, issue #181) are implemented
+   objective with a generalized totalizer, issue #181) is implemented
    and off by default. The other names (`FuMalik`, `Oll`, `Msu3`, `WMax`,
    `Pmres`) select the implementations that preceded it; on a weighted
    instance each of them is the exact cardinality search, which copies

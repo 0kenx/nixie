@@ -127,3 +127,13 @@ running the probes at all, not of their budget.
   `scp46_weighted`) the generalized totalizer passes its limit, so linear search
   never starts. Loandra's varying resolution, which rounds the weights to a
   coarser grid and refines it, is the known remedy.
+
+## Follow-up: WCE on by default
+
+WCE is now on by default (`Rc2Options::wce: true`); `NIXIE_MAXSAT_NO_WCE=1`
+turns it off, and the sweep's `wce` arm became `no_wce`. The basis is the
+measurements above: a higher cost-at-cap score in every seed at neutral
+instructions. Its proved-optimal count was not re-confirmed on a quieter
+machine; the next sweep's `no_wce` arm does that. Checks: the `nixie-opt` and
+`nixie-cli` tests (350, every switch combination against brute force) and
+`nixie-z3-parity --maxsat 300` with 0 mismatches.

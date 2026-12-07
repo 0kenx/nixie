@@ -62,11 +62,8 @@ prints:
 ## Seed sweeps
 
 `sweep.sh` measures each RC2 switch on its own. It runs the candidate with
-the defaults and with each switch flipped, under ten seeds:
-
-- each refinement off: AM1, stratification, minimization, hardening, exhaustion,
-  trim, the initial model;
-- WCE on.
+the defaults and with each refinement turned off, under ten seeds: AM1, WCE,
+stratification, minimization, hardening, exhaustion, trim, the initial model.
 
 ```bash
 bench/maxsat/sweep.sh target/release/nixie sweep-out   # 9 arms × 10 seeds
