@@ -148,6 +148,8 @@ impl MaxSatSolver {
         self.stats.sat_conflicts += st.conflicts;
         self.stats.hardened += st.hardened;
         self.stats.exhausted += st.exhausted;
+        self.stats.am1s += st.am1s;
+        self.stats.am1_selectors += st.am1_selectors;
 
         let unscale = |v: u128| normalize_weight(BigRational::new(BigInt::from(v), scale.clone()));
         if let Some((cost, model)) = &answer.best {

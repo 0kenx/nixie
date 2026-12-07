@@ -33,9 +33,12 @@ solver.
    from the solver's assumption interface, weight splitting, and a
    totalizer over each core's violations whose outputs become new soft
    constraints – with stratification, hardening, core trimming,
-   deletion-based core minimization and core exhaustion, each behind its
-   own switch (`MaxSatConfig::stratified`, `core_minimization`,
-   `Rc2Options`). The other names (`FuMalik`, `Oll`, `Msu3`, `WMax`,
+   deletion-based core minimization, core exhaustion, an initial model
+   and at-most-one detection among the soft selectors (unit propagation
+   from each selector, `nixie_sat::Solver::implied_literals`), each behind
+   its own switch (`MaxSatConfig::stratified`, `core_minimization`,
+   `Rc2Options`). Weight-aware core extraction (`Rc2Options::wce`) is
+   implemented and off by default. The other names (`FuMalik`, `Oll`, `Msu3`, `WMax`,
    `Pmres`) select the implementations that preceded it; on a weighted
    instance each of them is the exact cardinality search, which copies
    each soft clause by its weight and refuses an instance past 200 000

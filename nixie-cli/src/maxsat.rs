@@ -53,9 +53,10 @@ pub fn solve_wcnf(reader: impl Read, with_model: bool) -> Result<MaxSatOutcome, 
 /// * `NIXIE_MAXSAT_ALGO=legacy` – the exact cardinality search the RC2
 ///   engine replaced (paired comparisons inside one binary);
 /// * `NIXIE_MAXSAT_NO_STRATIFY`, `NIXIE_MAXSAT_NO_HARDEN`,
-///   `NIXIE_MAXSAT_NO_MINIMIZE`, `NIXIE_MAXSAT_NO_EXHAUST`,
+///   `NIXIE_MAXSAT_NO_MINIMIZE`, `NIXIE_MAXSAT_NO_EXHAUST`, `NIXIE_MAXSAT_NO_AM1`,
 ///   `NIXIE_MAXSAT_TRIM=<n>`, `NIXIE_MAXSAT_INITIAL_BUDGET=<conflicts>`
 ///   (0: no initial model) – each RC2 refinement on its own;
+/// * `NIXIE_MAXSAT_WCE=1` – weight-aware core extraction (off by default);
 /// * `NIXIE_MAXSAT_VERIFY_CORES=1` – re-check every core with a fresh solver;
 /// * `NIXIE_MAXSAT_STATS=1` – the solver's counters on stderr (`c maxsat …`).
 #[must_use]
@@ -77,6 +78,8 @@ pub fn config_from_env(deadline: Option<std::time::Instant>) -> MaxSatConfig {
     config.core_minimization &= !on("NIXIE_MAXSAT_NO_MINIMIZE");
     config.rc2.harden &= !on("NIXIE_MAXSAT_NO_HARDEN");
     config.rc2.exhaust &= !on("NIXIE_MAXSAT_NO_EXHAUST");
+    config.rc2.am1 &= !on("NIXIE_MAXSAT_NO_AM1");
+    config.rc2.wce |= on("NIXIE_MAXSAT_WCE");
     config.rc2.verify_cores |= on("NIXIE_MAXSAT_VERIFY_CORES");
     if let Ok(budget) = std::env::var("NIXIE_MAXSAT_INITIAL_BUDGET")
         && let Ok(budget) = budget.trim().parse::<u64>()
@@ -119,7 +122,7 @@ pub fn solve_wcnf_with(
         let st = solver.stats();
         eprintln!(
             "c maxsat sat_calls={} conflicts={} cores={} core_lits={} min_removed={} \
-             hardened={} exhausted={} selectors={}",
+             hardened={} exhausted={} am1s={} am1_selectors={} selectors={}",
             st.sat_calls,
             st.sat_conflicts,
             st.cores_extracted,
@@ -127,6 +130,8 @@ pub fn solve_wcnf_with(
             st.core_min_lits_removed,
             st.hardened,
             st.exhausted,
+            st.am1s,
+            st.am1_selectors,
             st.relax_vars_added
         );
     }

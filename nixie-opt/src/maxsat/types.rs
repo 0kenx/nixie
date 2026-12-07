@@ -226,6 +226,10 @@ pub struct MaxSatStats {
     pub hardened: u32,
     /// Lower-bound steps found by core exhaustion (RC2)
     pub exhausted: u32,
+    /// At-most-one groups found among the soft selectors (RC2)
+    pub am1s: u32,
+    /// Soft selectors those groups covered
+    pub am1_selectors: u32,
 }
 
 /// MaxSAT solver

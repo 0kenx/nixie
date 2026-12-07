@@ -132,7 +132,7 @@ fn solve(
 /// Every switch combination worth telling apart.
 fn configs() -> Vec<MaxSatConfig> {
     let mut out = Vec::new();
-    for mask in 0u32..32 {
+    for mask in 0u32..128 {
         let mut c = MaxSatConfig {
             algorithm: MaxSatAlgorithm::Rc2,
             stratified: mask & 1 != 0,
@@ -142,15 +142,21 @@ fn configs() -> Vec<MaxSatConfig> {
                 exhaust: mask & 8 != 0,
                 trim: if mask & 16 != 0 { 5 } else { 0 },
                 initial_model_budget: if mask & 1 != 0 { 10_000 } else { 0 },
+                am1: mask & 32 != 0,
+                wce: mask & 64 != 0,
                 verify_cores: true,
                 ..Rc2Options::default()
             },
             ..MaxSatConfig::default()
         };
         // Tiny budgets also exercise the "probe ran out" arms.
-        if mask == 31 {
+        if mask % 32 == 31 {
             c.rc2.minimize_budget = 1;
             c.rc2.exhaust_budget = 1;
+        }
+        // A detection cut short keeps what it found.
+        if mask % 64 == 62 {
+            c.rc2.am1_budget = 3;
         }
         out.push(c);
     }
@@ -221,6 +227,72 @@ fn rc2_matches_brute_force_with_default_switches() {
     for seed in 1000..4000u64 {
         check(&random_instance(seed), seed, config.clone());
     }
+}
+
+/// A weighted independent set on a random graph, with a few random
+/// clauses on top: the structure at-most-one detection is for (every edge
+/// `¬a ∨ ¬b` excludes two soft selectors). Some soft literals are negated
+/// and some softs are wider than one literal, so the selectors include
+/// fresh variables whose exclusions only propagation through the soft
+/// clause's definition shows.
+fn independent_set_instance(seed: u64) -> Instance {
+    let mut rng = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+    let n = 3 + rng.below(8) as u32;
+    let family = rng.below(5);
+    let mut hard = Vec::new();
+    for a in 0..n {
+        for b in a + 1..n {
+            if rng.below(100) < 45 {
+                hard.push(vec![Lit::neg(Var(a)), Lit::neg(Var(b))]);
+            }
+        }
+    }
+    for _ in 0..rng.below(3) {
+        let c = random_clause(&mut rng, n, 3);
+        if !c.is_empty() {
+            hard.push(c);
+        }
+    }
+    let mut soft: Vec<(Vec<Lit>, Weight)> = (0..n)
+        .map(|v| {
+            let lit = if rng.below(8) == 0 {
+                Lit::neg(Var(v))
+            } else {
+                Lit::pos(Var(v))
+            };
+            (vec![lit], random_weight(&mut rng, family))
+        })
+        .collect();
+    // Now and then both polarities soft: an exclusion without propagation.
+    for v in 0..n {
+        if rng.below(6) == 0 {
+            soft.push((vec![Lit::neg(Var(v))], random_weight(&mut rng, family)));
+        }
+    }
+    for _ in 0..rng.below(3) {
+        let a = Var(rng.below(u64::from(n)) as u32);
+        let b = Var(rng.below(u64::from(n)) as u32);
+        soft.push((
+            vec![Lit::pos(a), Lit::pos(b)],
+            random_weight(&mut rng, family),
+        ));
+    }
+    Instance { n, hard, soft }
+}
+
+#[test]
+fn rc2_at_most_one_detection_matches_brute_force() {
+    let configs = configs();
+    let mut found = 0u32;
+    for seed in 0..300u64 {
+        let inst = independent_set_instance(seed);
+        for config in &configs {
+            check(&inst, seed, config.clone());
+        }
+        let (_, solver) = solve(&inst, MaxSatConfig::default());
+        found += solver.stats().am1s;
+    }
+    assert!(found > 100, "detection found {found} groups");
 }
 
 /// The case that sank the old incremental Fu-Malik loop

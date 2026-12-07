@@ -333,4 +333,40 @@ impl Solver {
         }
         self.propagate().is_none()
     }
+
+    /// The literals unit propagation derives from `lit` under the current
+    /// clause database, without a search; `None` when propagation refutes
+    /// `lit` (or the database itself).
+    ///
+    /// The probe of failed-literal probing (`probe_conflicts`), made
+    /// public and reporting what it derived: the root level is propagated
+    /// first, so the list holds only `lit`'s own consequences, then `lit` is
+    /// decided at level 1, propagated and undone. The clause database is
+    /// untouched (nothing is learned), and the solver is left at level 0.
+    /// A MaxSAT engine reads at-most-one constraints among its selectors
+    /// from these lists (RC2's AM1 detection).
+    pub fn implied_literals(&mut self, lit: Lit) -> Option<Vec<Lit>> {
+        if self.trivially_unsat {
+            return None;
+        }
+        self.backtrack_with_phase_saving(0);
+        if self.propagate().is_some() {
+            // A root conflict: every literal is refuted. Rewind so the next
+            // solve re-derives it rather than resuming past it.
+            self.trail.reset_propagation_head();
+            return None;
+        }
+        match self.trail.lit_value(lit) {
+            LBool::True => return Some(Vec::new()),
+            LBool::False => return None,
+            LBool::Undef => {}
+        }
+        let start = self.trail.size();
+        self.trail.new_decision_level();
+        self.trail.assign_decision(lit);
+        let conflict = self.propagate().is_some();
+        let implied = (!conflict).then(|| self.trail.assignments()[start + 1..].to_vec());
+        self.backtrack_with_phase_saving(0);
+        implied
+    }
 }

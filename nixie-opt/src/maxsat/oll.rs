@@ -35,7 +35,20 @@
 //! * **core exhaustion** – after a core of `k` members, raise its new
 //!   bound while "at most `b` violated" is refuted on its own;
 //! * **an initial model** – the hard clauses solved alone, under a conflict
-//!   budget, before the first core: the first upper bound.
+//!   budget, before the first core: the first upper bound;
+//! * **at-most-one detection** – before the first core, unit propagation
+//!   from each soft selector finds the pairs that exclude each other; a
+//!   clique of `k` such selectors is an at-most-one constraint, so `k − 1`
+//!   of its members are violated in every model. The clique is paid for at
+//!   once and replaced by one selector, "one member holds" (RC2's
+//!   `adapt_am1`). On a maximum-clique or independent-set encoding the
+//!   cores this saves are most of the search;
+//! * **weight-aware core extraction** (off by default) – a core's weight is
+//!   paid at once but its totalizer waits for the next satisfiable call:
+//!   members whose weight reached zero leave the assumptions, so the next
+//!   cores avoid them, and every waiting core is relaxed together (Berg &
+//!   Järvisalo, "Weight-aware core extraction in SAT-based MaxSAT
+//!   solving", CP 2017).
 //!
 //! Every call goes through `solve_with_assumptions`, which never runs the
 //! SAT core's destructive inprocessing, so a variable the engine mentions
@@ -73,6 +86,15 @@ pub struct Rc2Options {
     /// core loop (0: none). Its model is the first upper bound: an early
     /// `sat <cost>` answer and the gap hardening needs.
     pub initial_model_budget: u64,
+    /// Find at-most-one constraints among the soft selectors before the
+    /// first core.
+    pub am1: bool,
+    /// Delay each core's totalizer to the next satisfiable call (WCE).
+    pub wce: bool,
+    /// Work limit of the at-most-one detection: the total number of
+    /// literals its propagations may derive. Detection stops, keeping what
+    /// it found, when the next probe would exceed it.
+    pub am1_budget: u64,
     /// Re-check every core with a fresh solver (it must be unsatisfiable
     /// with every clause added so far). For tests and benchmark audits.
     pub verify_cores: bool,
@@ -87,6 +109,9 @@ impl Default for Rc2Options {
             exhaust: true,
             exhaust_budget: 1000,
             initial_model_budget: 10_000,
+            am1: true,
+            wce: false,
+            am1_budget: 50_000_000,
             verify_cores: false,
         }
     }
@@ -117,13 +142,17 @@ pub(super) struct OllStats {
     pub totalizers: u32,
     pub hardened: u32,
     pub exhausted: u32,
+    /// At-most-one constraints found and the selectors they replaced.
+    pub am1s: u32,
+    pub am1_selectors: u32,
     pub conflicts: u64,
 }
 
 /// A selector: an assumption literal and what violating it means.
 #[derive(Debug, Clone, Copy)]
 enum SelKind {
-    /// Violating it violates soft input clause(s).
+    /// Violating it violates soft input clause(s) (or, for the selector of
+    /// an at-most-one group, means no member holds).
     Soft,
     /// `¬out_{bound+1}` of totalizer `tot`: violating it means more than
     /// `bound` of that totalizer's inputs are violated.
@@ -191,6 +220,8 @@ pub(super) struct OllEngine<'a> {
     stats: OllStats,
     /// Every clause given to `sat`, when cores are re-checked.
     log: Option<Vec<Vec<Lit>>>,
+    /// Cores paid for but not yet relaxed (WCE), with their weight.
+    pending: Vec<(Vec<Lit>, u128)>,
 }
 
 impl<'a> OllEngine<'a> {
@@ -237,6 +268,7 @@ impl<'a> OllEngine<'a> {
             best: None,
             stats: OllStats::default(),
             log: run.opts.verify_cores.then(Vec::new),
+            pending: Vec::new(),
         }
     }
 
@@ -269,19 +301,21 @@ impl<'a> OllEngine<'a> {
         self.stats.selectors += 1;
     }
 
+    /// The interrupt flag is set or the deadline has passed.
+    fn out_of_time(&self) -> bool {
+        self.interrupt
+            .as_ref()
+            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+            || self
+                .deadline
+                .is_some_and(|d| nixie_time::Instant::now() >= d)
+    }
+
     fn sat_call(&mut self, assumptions: &[Lit]) -> (SolverResult, Option<Vec<Lit>>) {
         // The SAT core polls the clock once per 256 search steps, so each
         // call past the deadline would still run a while; the engine makes
         // several (probes, exhaustion, the main loop) before it returns.
-        let interrupted = self
-            .interrupt
-            .as_ref()
-            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
-        if interrupted
-            || self
-                .deadline
-                .is_some_and(|d| nixie_time::Instant::now() >= d)
-        {
+        if self.out_of_time() {
             return (SolverResult::Unknown, None);
         }
         self.stats.sat_calls += 1;
@@ -527,6 +561,17 @@ impl<'a> OllEngine<'a> {
             self.selectors[slot].hard = true;
             return Ok(());
         }
+        if self.opts.wce {
+            self.pending.push((core.to_vec(), minw));
+            return Ok(());
+        }
+        self.relax_core(core, minw);
+        Ok(())
+    }
+
+    /// The totalizer of a paid core: "more than one member violated" (or
+    /// more, after exhaustion) becomes a selector of the core's weight.
+    fn relax_core(&mut self, core: &[Lit], minw: u128) {
         let violations: Vec<Lit> = core.iter().map(|l| l.negate()).collect();
         let tot = self.totalizers.len();
         self.totalizers
@@ -534,7 +579,7 @@ impl<'a> OllEngine<'a> {
         self.stats.totalizers += 1;
         let mut bound = 1usize;
         let Some(mut out) = self.totalizer_output(tot, 2) else {
-            return Ok(());
+            return;
         };
         if self.opts.exhaust {
             loop {
@@ -552,12 +597,130 @@ impl<'a> OllEngine<'a> {
                 bound += 1;
                 match self.totalizer_output(tot, bound + 1) {
                     Some(o) => out = o,
-                    None => return Ok(()),
+                    None => return,
                 }
             }
         }
         self.add_selector(out.negate(), minw, SelKind::Sum { tot, bound });
+    }
+
+    /// RC2's `adapt_am1`: find cliques of soft selectors that exclude each
+    /// other pairwise under unit propagation, and pay for each at once.
+    ///
+    /// A selector whose propagation conflicts is a core on its own. The
+    /// greedy clique search takes the selector with the most exclusions,
+    /// then its neighbours by descending degree while each still excludes
+    /// every member chosen so far, removes the clique from the graph and
+    /// repeats.
+    fn detect_am1(&mut self) -> Result<(), String> {
+        let slots: Vec<usize> = (0..self.selectors.len())
+            .filter(|&i| {
+                let s = &self.selectors[i];
+                !s.hard && s.weight > 0 && matches!(s.kind, SelKind::Soft)
+            })
+            .collect();
+        if slots.len() < 2 {
+            return Ok(());
+        }
+        let pos: FxHashMap<Lit, usize> = slots
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| (self.selectors[i].lit, k))
+            .collect();
+        let mut adj: Vec<rustc_hash::FxHashSet<usize>> =
+            vec![rustc_hash::FxHashSet::default(); slots.len()];
+        // `x` and `¬x` both soft: excluded without propagation (the probe's
+        // list holds only what its decision implies, not the decision).
+        for (k, &i) in slots.iter().enumerate() {
+            if let Some(&j) = pos.get(&self.selectors[i].lit.negate()) {
+                adj[k].insert(j);
+            }
+        }
+        let mut refuted = Vec::new();
+        let mut work = 0u64;
+        for (k, &i) in slots.iter().enumerate() {
+            if work >= self.opts.am1_budget || self.out_of_time() {
+                break;
+            }
+            match self.sat.implied_literals(self.selectors[i].lit) {
+                None => refuted.push(i),
+                Some(implied) => {
+                    work += implied.len() as u64 + 1;
+                    for l in implied {
+                        if let Some(&j) = pos.get(&l.negate())
+                            && j != k
+                        {
+                            adj[k].insert(j);
+                            adj[j].insert(k);
+                        }
+                    }
+                }
+            }
+        }
+        for &i in &refuted {
+            let lit = self.selectors[i].lit;
+            self.process_core(&[lit])?;
+            let k = pos[&lit];
+            for j in std::mem::take(&mut adj[k]) {
+                adj[j].remove(&k);
+            }
+        }
+        // Degrees only fall, so a max-heap with stale entries skipped on
+        // pop finds the most-connected selector without rescanning.
+        let mut heap: std::collections::BinaryHeap<(usize, std::cmp::Reverse<usize>)> = adj
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| !a.is_empty())
+            .map(|(k, a)| (a.len(), std::cmp::Reverse(k)))
+            .collect();
+        while let Some((deg, std::cmp::Reverse(top))) = heap.pop() {
+            if deg == 0 || deg != adj[top].len() {
+                continue;
+            }
+            let mut nbrs: Vec<usize> = adj[top].iter().copied().collect();
+            nbrs.sort_by_key(|&k| (std::cmp::Reverse(adj[k].len()), k));
+            let mut clique = vec![top];
+            for n in nbrs {
+                if clique[1..].iter().all(|&m| adj[n].contains(&m)) {
+                    clique.push(n);
+                }
+            }
+            for &k in &clique {
+                for j in std::mem::take(&mut adj[k]) {
+                    if adj[j].remove(&k) && !adj[j].is_empty() {
+                        heap.push((adj[j].len(), std::cmp::Reverse(j)));
+                    }
+                }
+            }
+            let members: Vec<usize> = clique.iter().map(|&k| slots[k]).collect();
+            self.process_am1(&members);
+        }
         Ok(())
+    }
+
+    /// Pay for an at-most-one group: `k − 1` members are violated in every
+    /// model, at the group's smallest weight `m` each; the members keep
+    /// their weight above `m`, and a new selector of weight `m` stands for
+    /// "some member holds" – the one violation more when none does.
+    fn process_am1(&mut self, members: &[usize]) {
+        let minw = members
+            .iter()
+            .map(|&i| self.selectors[i].weight)
+            .min()
+            .unwrap_or(0);
+        let k = members.len() as u128;
+        self.lower += (k - 1) * minw;
+        let mut clause: Vec<Lit> = Vec::with_capacity(members.len() + 1);
+        for &i in members {
+            self.selectors[i].weight -= minw;
+            clause.push(self.selectors[i].lit);
+        }
+        let b = self.fresh_var();
+        clause.push(Lit::neg(b));
+        self.add_clause(&clause);
+        self.add_selector(Lit::pos(b), minw, SelKind::Soft);
+        self.stats.am1s += 1;
+        self.stats.am1_selectors += members.len() as u32;
     }
 
     /// Keep the solver's current model if it is the cheapest so far.
@@ -624,6 +787,9 @@ impl<'a> OllEngine<'a> {
 
     fn search(&mut self) -> Result<OllAnswer, String> {
         self.encode();
+        if self.opts.am1 {
+            self.detect_am1()?;
+        }
         if self.opts.initial_model_budget > 0 {
             match self.sat_call_budget(&[], self.opts.initial_model_budget) {
                 (SolverResult::Sat, _) => self.on_model(),
@@ -651,6 +817,15 @@ impl<'a> OllEngine<'a> {
             match self.sat_call(&assumptions) {
                 (SolverResult::Sat, _) => {
                     self.on_model();
+                    if !self.pending.is_empty() {
+                        // WCE: the model satisfies every selector still
+                        // assumed; relax the waiting cores and re-solve at
+                        // the same band.
+                        for (core, minw) in std::mem::take(&mut self.pending) {
+                            self.relax_core(&core, minw);
+                        }
+                        continue;
+                    }
                     match self.next_threshold(threshold) {
                         Some(t) => threshold = t,
                         None => {
