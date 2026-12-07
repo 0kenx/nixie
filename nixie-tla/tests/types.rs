@@ -332,6 +332,37 @@ fn empty_sequence_can_still_be_indexed() {
     assert_eq!(free_ty(&src, "A", "s"), Type::Seq(Box::new(Type::Int)));
 }
 
+/// A tuple literal meeting a sequence becomes a **sequence**, whichever side
+/// is seen first.
+///
+/// Regression for issue #182: the tuple used to survive, so `q = <<7>>` with
+/// `q = <<>>` typed `q` as a 1-tuple, every other length of `q` was
+/// unrepresentable, and the encoder read `q = <<>>` as `FALSE`.
+#[test]
+fn a_tuple_meeting_a_sequence_is_a_sequence() {
+    let seq_int = Type::Seq(Box::new(Type::Int));
+    for body in [
+        "VARIABLE q\nA == q = <<7>> \\/ q = <<>>",
+        "VARIABLE q\nA == q = <<>> \\/ q = <<7>>",
+        "VARIABLE q\nA == q = <<7, 8>> /\\ Len(q) = 2",
+        "VARIABLE q\nA == Append(q, 1) = <<1>>",
+    ] {
+        let src = module(body);
+        assert_eq!(free_ty(&src, "A", "q"), seq_int, "{body}");
+    }
+}
+
+/// A tuple that never meets a sequence keeps its arity and its
+/// heterogeneous components.
+#[test]
+fn a_tuple_that_meets_no_sequence_stays_a_tuple() {
+    let src = module("VARIABLE p\nA == p = <<1, \"a\">>");
+    assert_eq!(
+        free_ty(&src, "A", "p"),
+        Type::Tuple(vec![Type::Int, Type::Str])
+    );
+}
+
 /// Two tuple literals of different arity are **sequences**, not a conflict.
 ///
 /// Regression for a corpus finding: TLA+ has no separate sequence syntax, so a

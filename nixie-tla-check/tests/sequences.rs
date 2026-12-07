@@ -15,7 +15,7 @@
 //! that.
 
 use nixie_core::TermManager;
-use nixie_tla_check::bmc::{Bmc, Outcome};
+use nixie_tla_check::bmc::{Bmc, Outcome, Roles};
 
 fn claim(vars: &str, init: &str, body: &str) -> Outcome {
     let src = format!(
@@ -446,4 +446,117 @@ fn a_sequence_fold_starts_in_the_accumulator_shape() {
         "q = <<>>",
         r"ApaFoldSeqLeft(LAMBDA a, b: Append(a, b), <<>>, <<1, 2, 3>>) = <<1, 2, 3>>",
     );
+}
+
+// ======== a sequence variable is never a tuple (issue #182) ========
+
+/// Runs a whole specification – `Init`, `Next` and, if it has one, `Inv` – to
+/// `depth` with deadlock checking as given.
+fn spec_outcome(src: &str, depth: u32, deadlocks: bool) -> Outcome {
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("has a root module");
+    let mut tm = TermManager::new();
+    let invs: &[&str] = if src.contains("Inv ==") {
+        &["Inv"]
+    } else {
+        &[]
+    };
+    let mut bmc = Bmc::prepare_with_config(
+        &spec,
+        module,
+        Roles {
+            init: "Init",
+            next: "Next",
+            inv: invs,
+            constraints: &[],
+        },
+        &nixie_tla_syntax::TlcConfig::default(),
+        &mut tm,
+    )
+    .expect("prepares");
+    bmc.set_check_deadlocks(deadlocks);
+    bmc.check(depth, &mut tm).expect("checks")
+}
+
+/// `q = <<7>>` and `q' = <<>>` are two lengths of one sequence variable.
+///
+/// Regression for issue #182: inference kept the 1-tuple when `<<7>>` met the
+/// sequence `<<>>`, so `q` was declared at a 1-tuple sort, `q' = <<>>` was
+/// encoded as `FALSE`, and `B` – the only action that breaks `Inv` – dropped
+/// out of the transition relation. The answer was `NoError` where TLC and
+/// Apalache report the violation at step 1. With and without the annotation:
+/// `<<>>` alone makes `q` a sequence.
+#[test]
+fn a_shorter_assignment_to_a_sequence_variable_is_not_false() {
+    for annotation in ["\\* @type: Seq(Int);", ""] {
+        let src = format!(
+            r"
+---- MODULE SeqLen ----
+EXTENDS Naturals, Sequences
+VARIABLES
+  x,
+  {annotation}
+  q
+Init == x = 0 /\ q = <<7>>
+A == x < 3 /\ x' = x + 1 /\ q' = q
+B == x' = 100 /\ q' = <<>>
+Next == A \/ B
+Inv == x < 50
+====
+"
+        );
+        assert_eq!(
+            spec_outcome(&src, 3, false),
+            Outcome::Violation { step: 1 },
+            "annotation `{annotation}`"
+        );
+    }
+}
+
+/// The deadlock half of the same bug. `B` can never fire (`x` is never 5),
+/// but its `<<1, 2>>` and `Init`'s `<<>>` used to type `q` as a 2-tuple, so
+/// `Init` was `FALSE`, no behaviour existed, and the deadlock at step 1 – the
+/// answer with `Next == A` alone – became `NoError`. Adding a dead branch must
+/// not change the verdict.
+#[test]
+fn a_dead_branch_with_a_longer_literal_keeps_the_deadlock() {
+    let src = r"
+---- MODULE SeqDead ----
+EXTENDS Naturals, Sequences
+VARIABLES
+  \* @type: Int;
+  x,
+  \* @type: Seq(Int);
+  q
+Init == x = 0 /\ q = <<>>
+A == x = 0 /\ x' = 1 /\ q' = <<>>
+B == x = 5 /\ x' = 6 /\ q' = <<1, 2>>
+Next == A \/ B
+====
+";
+    assert_eq!(spec_outcome(src, 3, true), Outcome::Deadlock { step: 1 });
+}
+
+/// A sequence variable takes values of several lengths over one behaviour,
+/// and every one of them is reachable: `Len(q) = 2` is violated at step 2.
+/// Before issue #182's fix this declined – `Len` applied to something that
+/// is not a sequence – because `<<5>>` kept `q` a tuple until `<<1, 2, 3>>`
+/// met it.
+#[test]
+fn a_sequence_variable_holds_every_length_it_is_given() {
+    let src = r"
+---- MODULE SeqGrow ----
+EXTENDS Naturals, Sequences
+VARIABLES
+  \* @type: Seq(Int);
+  q
+Init == q = <<5>>
+Next == \/ (Len(q) = 1 /\ q' = <<1, 2, 3>>)
+        \/ (Len(q) = 3 /\ q' = <<1, 2>>)
+        \/ UNCHANGED q
+Inv == Len(q) # 2
+====
+";
+    assert_eq!(spec_outcome(src, 3, false), Outcome::Violation { step: 2 });
 }

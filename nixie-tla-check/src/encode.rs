@@ -655,6 +655,62 @@ impl Encoder {
         }))
     }
 
+    /// A value as a single SMT term **at a sort the caller already knows**.
+    ///
+    /// [`Self::reify`] has to read every sort off the value itself, and an
+    /// empty set has none to read: `[In |-> {1}, Out |-> {}]` declined as "a
+    /// set where a single value is needed". The sort is usually known to the
+    /// caller – the element sort of the sequence a literal builds, the field
+    /// sorts of the datatype that sort names – so it is passed down, and a set
+    /// is built at the element sort it gives. Where the value and the sort
+    /// disagree in shape, that is a shape clash, never a coercion.
+    fn reify_at(&mut self, v: &Rc<Value>, sort: SortId, tm: &mut TermManager) -> Result<TermId> {
+        let built = match &**v {
+            Value::Set(cell) => match tm.sorts.get(sort).map(|s| s.kind.clone()) {
+                Some(nixie_core::SortKind::Set(e)) => self.native_set_of(&cell.members, e, tm)?,
+                _ => return Err(EncodeError::ShapeClash),
+            },
+            Value::Tuple(_) | Value::Record(_) => {
+                let Some(fields) = self.struct_fields(sort, tm) else {
+                    return Err(EncodeError::ShapeClash);
+                };
+                let parts: Vec<(String, Rc<Value>)> = match &**v {
+                    Value::Tuple(parts) => parts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (crate::sorts::tuple_field(i), Rc::clone(p)))
+                        .collect(),
+                    Value::Record(entries) => entries
+                        .iter()
+                        .map(|(k, p)| (crate::sorts::record_field(k), Rc::clone(p)))
+                        .collect(),
+                    _ => unreachable!("matched above"),
+                };
+                if parts.len() != fields.len() {
+                    return Err(EncodeError::ShapeClash);
+                }
+                let mut args = Vec::with_capacity(parts.len());
+                for ((name, p), (field, fs)) in parts.iter().zip(fields.iter()) {
+                    if name != field {
+                        return Err(EncodeError::ShapeClash);
+                    }
+                    args.push(self.reify_at(p, *fs, tm)?);
+                }
+                let name = tm
+                    .sorts
+                    .datatype_name(sort)
+                    .ok_or(EncodeError::ShapeClash)?
+                    .to_string();
+                tm.mk_dt_constructor(&name, args, sort)
+            }
+            Value::Scalar(_) | Value::Fun { .. } => self.reify(v, tm)?,
+        };
+        if self.sort_of(built, tm)? != sort {
+            return Err(EncodeError::ShapeClash);
+        }
+        Ok(built)
+    }
+
     /// Build the datatype term for a structural value.
     ///
     /// The constructor's name is a function of the field names and their
@@ -1836,7 +1892,7 @@ impl Encoder {
         };
         let mut built = self.empty_seq(sort, elem, tm)?;
         for item in items.clone() {
-            let e = self.reify(&item, tm)?;
+            let e = self.reify_at(&item, elem, tm)?;
             built = self.seq_append(built, e, sort, tm)?;
         }
         Ok(Some(if flipped { (seq, built) } else { (built, seq) }))
@@ -3311,7 +3367,8 @@ impl Encoder {
                 };
                 let mut seq = self.empty_seq(sort, elem, tm)?;
                 for x in xs {
-                    let v = self.go(x, tm)?;
+                    let v = self.value(x, tm)?;
+                    let v = self.reify_at(&v, elem, tm)?;
                     seq = self.seq_append(seq, v, sort, tm)?;
                 }
                 scalar(seq)
@@ -3803,6 +3860,19 @@ impl Encoder {
                 Ok(me)
             }
             Kera::FunApp(f, i) => {
+                // `<<a, b>>[1]` is `a`, whichever shape the literal's sort
+                // gave it. Taken apart structurally, the component keeps its
+                // own representation – an arena set stays an arena set –
+                // rather than being reified into the sequence's element sort
+                // and read back out of the graph (issue #182: a literal that
+                // meets a sequence is sequence-sorted now).
+                if let Kera::Tuple(xs) = f.as_ref()
+                    && let Some(n) = ground_int(i)
+                    && let Some(k) = usize::try_from(&n).ok().filter(|k| *k >= 1)
+                    && let Some(x) = xs.get(k - 1)
+                {
+                    return self.value(x, tm);
+                }
                 let target = self.value(f, tm)?;
                 let target = self.normalize_fun(target, tm)?;
                 // A **sequence** is indexed through its window: `s[i]` is

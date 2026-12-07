@@ -30,8 +30,12 @@
 //!   apart.** In TLA+ `<<a, b>>` genuinely *is* a function with domain
 //!   `{1, 2}`; `Len(<<1, 2>>)` is not a coercion, it is the same value viewed
 //!   through a different operator. So `Tuple` unifies with `Seq` and with
-//!   `Fun(Int, _)` by equating the components, and the more specific shape
-//!   survives. Apalache keeps them distinct and requires an annotation to
+//!   `Fun(Int, _)` by equating the components. Against `Seq` the **sequence**
+//!   survives: a tuple's arity is a fact about one value, a sequence type is a
+//!   claim about every value the name may hold, and only the second is still
+//!   true when `q = <<7>>` meets `q' = <<>>` (issue #182). Against `Fun` the
+//!   tuple survives, since it carries the arity the encoder needs. Apalache
+//!   keeps them distinct and requires an annotation to
 //!   cross over; that is a reasonable choice for a tool that already demands
 //!   annotations, but it rejects specifications that are perfectly well typed
 //!   under the language's own semantics.
@@ -631,31 +635,31 @@ impl Inference {
             }
 
             // A TLA+ tuple *is* a function on `1..n`, so these meet by
-            // equating components. The tuple survives: it carries the arity,
-            // which the encoder needs and the other two do not have.
+            // equating components – and the **sequence** survives. A tuple
+            // type pins every value of the name to one arity; a sequence type
+            // says only that the values are finite sequences of one element
+            // type. When a name meets both, it is because some value of it is
+            // used as a sequence (`Append`, `Len`, an annotation, or `<<>>`,
+            // which is inferred as one), and keeping the tuple would make
+            // every other length unrepresentable: `q = <<7>>` with
+            // `q' = <<>>` typed `q` as a 1-tuple, the encoder read
+            // `q' = <<>>` as `FALSE`, and the disjunct that held it vanished
+            // from the transition relation – `NoError` on a violated
+            // specification (issue #182). The tuple literal loses nothing by
+            // it: the encoder builds a `<<…>>` whose node is sequence-sorted
+            // as a sequence of the same elements.
             (Ty::Tuple(xs), Ty::Seq(e)) => {
                 for p in xs {
                     work.push((*p, *e));
                 }
-                // The tuple survives *except* when it is empty: a 0-tuple
-                // constrains nothing, so keeping it would discard the only
-                // informative shape of the two.
-                if xs.is_empty() {
-                    self.set_slot(rx, Slot::Link(ry));
-                } else {
-                    self.set_slot(ry, Slot::Link(rx));
-                }
+                self.set_slot(rx, Slot::Link(ry));
                 Ok(())
             }
             (Ty::Seq(e), Ty::Tuple(xs)) => {
                 for p in xs {
                     work.push((*p, *e));
                 }
-                if xs.is_empty() {
-                    self.set_slot(ry, Slot::Link(rx));
-                } else {
-                    self.set_slot(rx, Slot::Link(ry));
-                }
+                self.set_slot(ry, Slot::Link(rx));
                 Ok(())
             }
             // The tuple survives, as the more precise shape of a literal –

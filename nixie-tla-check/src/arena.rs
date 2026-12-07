@@ -274,10 +274,41 @@ pub fn eq_values(a: &Value, b: &Value, tm: &mut TermManager) -> Option<TermId> {
         // here, because reifying needs the encoder's sort machinery and this
         // module deliberately holds none of it. A single-constructor datatype
         // has no other shape to be, so taking it apart loses nothing.
+        //
+        // An arity mismatch here is a **shape clash**, not `FALSE`. Unlike two
+        // structural tuples, whose lengths are facts about two values, the
+        // datatype's arity was fixed by inference for *every* value of the
+        // term's sort; a literal of another length means the type and the
+        // specification disagree. Answering `FALSE` let `q' = <<>>` against a
+        // 1-tuple-sorted `q` silently delete the disjunct carrying it
+        // (issue #182).
+        //
+        // A sequence-sorted term is no tuple at all: its selectors are a
+        // window and a graph, not components. Against it a structural tuple
+        // is compared by TLA+'s own definition of sequence equality – the
+        // same length, and the same element at every index of the window –
+        // which is exact whatever the window's offset or the graph outside it.
         (Value::Tuple(xs), Value::Scalar(t)) | (Value::Scalar(t), Value::Tuple(xs)) => {
+            let sort = tm.get(*t)?.sort;
+            if let Some(elem) = crate::sorts::seq_element(sort, tm) {
+                let int = tm.sorts.int_sort;
+                let arr = tm.sorts.array(int, elem);
+                let len = tm.mk_dt_selector(crate::sorts::SEQ_LEN, *t, int);
+                let off = tm.mk_dt_selector(crate::sorts::SEQ_OFF, *t, int);
+                let fun = tm.mk_dt_selector(crate::sorts::SEQ_FUN, *t, arr);
+                let n = tm.mk_int(i64::try_from(xs.len()).ok()?);
+                let mut conj = vec![tm.mk_eq(len, n)];
+                for (i, x) in xs.iter().enumerate() {
+                    let k = tm.mk_int(i64::try_from(i + 1).ok()?);
+                    let at = tm.mk_add([off, k]);
+                    let read = tm.mk_select(fun, at);
+                    conj.push(eq_values(x, &Value::Scalar(read), tm)?);
+                }
+                return Some(tm.mk_and(conj));
+            }
             let fields = struct_fields(*t, tm)?;
             if fields.len() != xs.len() {
-                return Some(tm.mk_bool(false));
+                return None;
             }
             let mut conj = Vec::with_capacity(xs.len());
             for (x, (f, fs)) in xs.iter().zip(fields.iter()) {
