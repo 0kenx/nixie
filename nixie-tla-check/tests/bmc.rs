@@ -567,10 +567,12 @@ Inv  == f[k] = 0
 
 /// What is still unmodelled, and must still say so: a function reached
 /// *through* an application. `f[a]` is a select, and its result is a bare
-/// array – the range sort carries no domain of its own – so `f[a][b]` leaves
-/// TLA+'s undefinedness outside that inner domain unrepresented.
+/// A function whose range is a function – `f[a][b]` – carries the inner
+/// domain too now that a function's range is the `@fun` datatype (a domain
+/// and a graph under one constructor), so the inner read is a read of a
+/// function with a domain, not of a bare array.
 #[test]
-fn a_nested_function_still_reports_an_unmodelled_domain() {
+fn a_nested_function_carries_its_domain() {
     let src = r"
 ---- MODULE Nested ----
 EXTENDS Integers
@@ -592,8 +594,9 @@ Inv  == f[k][k] = 0
         Outcome::NoViolationWithin(3)
     );
     assert!(
-        bmc.encoder().domain_unmodelled(),
-        "the inner function of `f[a][b]` is a bare array and has no domain"
+        !bmc.encoder().domain_unmodelled(),
+        "the inner function of `f[a][b]` carries its domain: a function's range \
+         is the `@fun` datatype"
     );
 }
 

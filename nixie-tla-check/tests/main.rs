@@ -46,6 +46,8 @@ mod fairness;
 mod folds;
 #[path = "frames.rs"]
 mod frames;
+#[path = "function_values.rs"]
+mod function_values;
 #[path = "functions.rs"]
 mod functions;
 #[path = "ground_bounds.rs"]

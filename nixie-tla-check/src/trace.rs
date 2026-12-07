@@ -181,6 +181,19 @@ fn decode_at(
                 )),
             }
         }
+        // A **function value** – a domain set and a graph under one
+        // constructor – before a record, by its reserved selectors. It
+        // decodes as the array it carries, with the domain read from the
+        // constructor's own set field.
+        SortKind::Datatype(_) if crate::sorts::fun_sorts(sort, tm).is_some() => {
+            let (d, r) = crate::sorts::fun_sorts(sort, tm)
+                .ok_or_else(|| DecodeError::Unsupported("a function sort with no sorts".into()))?;
+            let dom_sort = tm.sorts.set(d);
+            let arr_sort = tm.sorts.array(d, r);
+            let dom = tm.mk_dt_selector(crate::sorts::FUN_DOM, term, dom_sort);
+            let arr = tm.mk_dt_selector(crate::sorts::FUN_ARR, term, arr_sort);
+            decode_at(arr, arr_sort, Some(dom), model, tm, depth + 1)
+        }
         // A **sequence** before a record, because a sequence is a datatype
         // too – a length and an array – and `@sl`/`@sf` are reserved so the
         // two cannot be confused. It decodes to a TLA+ tuple, which is what a
@@ -348,7 +361,8 @@ fn decode_at(
         SortKind::Set(elem) => {
             let v = model.eval(term, tm);
             let mut out = BTreeSet::new();
-            collect_set(v, elem, model, tm, depth, &mut out)?;
+            let mut terms = Vec::new();
+            collect_set(v, elem, model, tm, depth, &mut out, &mut terms)?;
             Ok(Value::Set(out))
         }
         // An SMT array is a graph and nothing else, so the domain has to come
@@ -363,7 +377,8 @@ fn decode_at(
             };
             let dv = model.eval(dterm, tm);
             let mut points = BTreeSet::new();
-            collect_set(dv, dom, model, tm, depth, &mut points)?;
+            let mut point_terms = Vec::new();
+            collect_set(dv, dom, model, tm, depth, &mut points, &mut point_terms)?;
             // What the query decided about the graph is the `select` terms it
             // built, exactly as what it decided about a set is the membership
             // atoms. They are gathered first: these are terms the model
@@ -401,7 +416,13 @@ fn decode_at(
                 if graph.contains_key(&p) {
                     continue;
                 }
-                let idx = encode_index(&p, dom, tm)?;
+                // A point the query never selected: its term, when the
+                // domain was read off singletons and memberships; else the
+                // rebuilt index for a ground sort.
+                let idx = match point_terms.iter().find(|(v, _)| *v == p) {
+                    Some((_, t)) => *t,
+                    None => encode_index(&p, dom, tm)?,
+                };
                 let at = tm.mk_select(term, idx);
                 // A point the query never selected at is completed FROM THE
                 // MODEL, not invented: `decode_at` runs the minted select
@@ -470,6 +491,10 @@ fn collect_set(
     tm: &mut TermManager,
     depth: usize,
     out: &mut BTreeSet<Value>,
+    // Each member with the term it was read from: a domain point of a sort
+    // `encode_index` cannot rebuild (a set, a tuple, a function) is selected
+    // through that term instead.
+    terms: &mut Vec<(Value, TermId)>,
 ) -> Result<(), DecodeError> {
     if depth > MAX_DEPTH {
         return Err(DecodeError::Unsupported(format!(
@@ -486,7 +511,9 @@ fn collect_set(
         match tm.get(t).map(|x| x.kind.clone()) {
             Some(TermKind::SetEmpty(_)) => {}
             Some(TermKind::SetSingleton(e)) => {
-                out.insert(decode_at(e, elem, None, model, tm, d + 1)?);
+                let v = decode_at(e, elem, None, model, tm, d + 1)?;
+                terms.push((v.clone(), e));
+                out.insert(v);
             }
             Some(TermKind::SetUnion(a, b)) => {
                 stack.push((a, d + 1));
@@ -497,7 +524,7 @@ fn collect_set(
             // in the solver: the finite-set theory is a ground *reduction*,
             // so what the query decided about a set is exactly the membership
             // atoms it built. Those are what the value is recovered from.
-            _ => membership_of(t, elem, model, tm, d, out)?,
+            _ => membership_of(t, elem, model, tm, d, out, terms)?,
         }
     }
     Ok(())
@@ -524,6 +551,7 @@ fn membership_of(
     tm: &mut TermManager,
     depth: usize,
     out: &mut BTreeSet<Value>,
+    terms: &mut Vec<(Value, TermId)>,
 ) -> Result<(), DecodeError> {
     // Snapshot the bound first: `Model::eval` interns terms of its own, and a
     // scan that chased its own tail would never finish.
@@ -561,7 +589,9 @@ fn membership_of(
         let v = model.eval(atom, tm);
         match tm.get(v).map(|t| t.kind.clone()) {
             Some(TermKind::True) => {
-                out.insert(decode_at(e, elem, None, model, tm, depth + 1)?);
+                let v = decode_at(e, elem, None, model, tm, depth + 1)?;
+                terms.push((v.clone(), e));
+                out.insert(v);
             }
             Some(TermKind::False) => {}
             _ => {

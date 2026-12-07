@@ -60,8 +60,14 @@ pub fn sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
         // needs a statically known candidate list, and `s@1` has nowhere to
         // get one from. The theory carries membership, the binary operations,
         // extensional equality and cardinality itself.
+        // A function **as a member** of a set, a tuple, a record or a
+        // sequence is the `@fun` datatype (domain and graph under one
+        // constructor): a set's members must have one sort, and a function
+        // variable's pair – a graph variable and a domain variable – is not
+        // one term. A function in its own right (a variable, a constructor's
+        // result) stays the pair, which is the exact form for its operators.
         Type::Set(e) => {
-            let elem = sort_of(e, tm)?;
+            let elem = member_sort_of(e, tm)?;
             Ok(tm.sorts.set(elem))
         }
         // A sequence is a **length and a graph**: a datatype holding an `Int`
@@ -81,7 +87,7 @@ pub fn sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
         // sequences apart, which manufactures a counterexample and cannot hide
         // one.
         Type::Seq(e) => {
-            let elem = sort_of(e, tm)?;
+            let elem = member_sort_of(e, tm)?;
             Ok(seq_sort(elem, tm))
         }
         // A TLA+ function maps onto an SMT array, which is a theory the solver
@@ -104,8 +110,14 @@ pub fn sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
         // That is the same asymmetry as a dropped assumption, and it is the
         // right way round. `Encoder::domain_unmodelled` surfaces it.
         Type::Fun(d, r) => {
-            let dom = sort_of(d, tm)?;
-            let rng = sort_of(r, tm)?;
+            // The domain's elements and the range's values are each one
+            // term of the array, so a function among them is the `@fun`
+            // datatype there too (a function **of** functions,
+            // `Test1226.tla`): the domain variable's sort must agree with
+            // the sort the keys reify to, or no equality between the
+            // variable and a constructor can be stated.
+            let dom = member_sort_of(d, tm)?;
+            let rng = member_sort_of(r, tm)?;
             Ok(tm.sorts.array(dom, rng))
         }
         // A tuple and a record are **single-constructor datatypes**. The
@@ -122,7 +134,7 @@ pub fn sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
         Type::Tuple(components) => {
             let mut fields = Vec::with_capacity(components.len());
             for (i, c) in components.iter().enumerate() {
-                fields.push((tuple_field(i), sort_of(c, tm)?));
+                fields.push((tuple_field(i), member_sort_of(c, tm)?));
             }
             Ok(declare_struct(&fields, tm))
         }
@@ -158,10 +170,25 @@ pub fn sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
             // built – two records written in a different order are one sort.
             let mut fields = Vec::with_capacity(known.len());
             for (name, t) in known {
-                fields.push((record_field(name), sort_of(t, tm)?));
+                fields.push((record_field(name), member_sort_of(t, tm)?));
             }
             Ok(declare_struct(&fields, tm))
         }
+    }
+}
+
+/// The sort of a value in a **member** position – a set's element, a
+/// tuple's component, a record's field, a sequence's element: as
+/// [`sort_of`], except that a function is the `@fun` datatype here (see the
+/// note on `Type::Set`).
+fn member_sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
+    match ty {
+        Type::Fun(d, r) => {
+            let dom = sort_of(d, tm)?;
+            let rng = sort_of(r, tm)?;
+            Ok(fun_sort(dom, rng, tm))
+        }
+        other => sort_of(other, tm),
     }
 }
 
@@ -211,6 +238,52 @@ pub(crate) fn seq_element(sort: SortId, tm: &TermManager) -> Option<SortId> {
     }
     match tm.sorts.get(*arr).map(|s| &s.kind) {
         Some(nixie_core::SortKind::Array { range, .. }) => Some(*range),
+        _ => None,
+    }
+}
+
+/// The selector holding a function's domain, as a set.
+pub(crate) const FUN_DOM: &str = "@ad";
+/// The selector holding a function's graph, as an array.
+pub(crate) const FUN_ARR: &str = "@aa";
+
+/// The datatype sort of a **function as a value**: its domain and its graph
+/// under one constructor.
+///
+/// A function is carried through the encoder as a domain term and an array
+/// – the pair every operator reads – and becomes this single term only where
+/// one term is needed: a member of a set of functions, a record field, a
+/// tuple component. The pair is exact for equality at the top level; under a
+/// constructor the comparison is the datatype's, which decomposes into the
+/// two equalities again – and the solver pairs set terms that sit under
+/// another theory's term so that the domain's is extensional
+/// (`nixie-solver`'s `set_under_datatype`).
+pub(crate) fn fun_sort(dom_elem: SortId, rng: SortId, tm: &mut TermManager) -> SortId {
+    let dom = tm.sorts.set(dom_elem);
+    let arr = tm.sorts.array(dom_elem, rng);
+    declare_struct(
+        &[(FUN_DOM.to_string(), dom), (FUN_ARR.to_string(), arr)],
+        tm,
+    )
+}
+
+/// The element sort of a function value's domain and its range, if this is
+/// a function sort – recognised by its reserved selectors, as a sequence is.
+#[must_use]
+pub(crate) fn fun_sorts(sort: SortId, tm: &TermManager) -> Option<(SortId, SortId)> {
+    let fields = struct_fields(sort, tm)?;
+    let [(a, dom), (b, arr)] = fields.as_slice() else {
+        return None;
+    };
+    if a != FUN_DOM || b != FUN_ARR {
+        return None;
+    }
+    let d = match tm.sorts.get(*dom).map(|s| &s.kind) {
+        Some(nixie_core::SortKind::Set(d)) => *d,
+        _ => return None,
+    };
+    match tm.sorts.get(*arr).map(|s| &s.kind) {
+        Some(nixie_core::SortKind::Array { domain, range }) if *domain == d => Some((d, *range)),
         _ => None,
     }
 }

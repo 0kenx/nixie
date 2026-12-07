@@ -1225,7 +1225,7 @@ fn run(args: &Args) -> u8 {
 
     let mut found = 0usize;
     let mut undecided: Vec<String> = Vec::new();
-    let mut deadlock: Option<u32> = None;
+    let mut deadlock: Option<(u32, bool)> = None;
     // The property passes proved for every behaviour (issue #48), with the
     // states each exhausted: the run's outcome line says so.
     let mut proved: Vec<(String, Proof)> = Vec::new();
@@ -1234,8 +1234,8 @@ fn run(args: &Args) -> u8 {
             println!("checking {}", pass.what(ctx.roles.inv));
         }
         match run_pass(&ctx, *pass, &mut tm, &mut found) {
-            Ok(PassEnd::Deadlock(step)) => {
-                deadlock = Some(step);
+            Ok(PassEnd::Deadlock(step, empty_init)) => {
+                deadlock = Some((step, empty_init));
                 break;
             }
             Ok(PassEnd::Unknown(why)) => undecided.push(why),
@@ -1254,8 +1254,16 @@ fn run(args: &Args) -> u8 {
         }
     }
 
-    if deadlock.is_some() {
-        println!("The outcome is: Deadlock");
+    if let Some((step, empty_init)) = deadlock {
+        if ctx.multi {
+            println!("The outcome is: Deadlock");
+        }
+        if empty_init {
+            println!(
+                "No initial state is enabled: `Init` is unsatisfiable. Apalache reports a \
+                 deadlock at state {step} for this as well; the exit code is its 12."
+            );
+        }
         println!("EXITCODE: ERROR ({EXIT_COUNTEREXAMPLE})");
         return EXIT_COUNTEREXAMPLE;
     }
@@ -1360,8 +1368,8 @@ enum PassEnd {
     /// Every behaviour stopped short of the bound.
     TooShort,
     /// A reachable state has no successor: the run stops there, as it
-    /// always did.
-    Deadlock(u32),
+    /// always did. The flag: no initial state was enabled at all.
+    Deadlock(u32, bool),
     /// The search could not decide.
     Unknown(String),
     /// The property was proved for every behaviour (issues #48, #29): the
@@ -1525,11 +1533,19 @@ fn run_pass(
                 if !ctx.multi {
                     println!("The outcome is: Deadlock");
                 }
-                println!(
-                    "{indent}a reachable state after {step} step(s) has no successor; the \
-                     no-successor claim is a proved `Unsat`, not a sample"
-                );
-                return Ok(PassEnd::Deadlock(step));
+                let empty_init = step == 0 && bmc.init_is_empty();
+                if empty_init {
+                    println!(
+                        "{indent}no initial state is enabled: `Init` is unsatisfiable (Apalache \
+                         reports this as a deadlock too)"
+                    );
+                } else {
+                    println!(
+                        "{indent}a reachable state after {step} step(s) has no successor; the \
+                         no-successor claim is a proved `Unsat`, not a sample"
+                    );
+                }
+                return Ok(PassEnd::Deadlock(step, empty_init));
             }
             // Every behaviour stopped short of the bound. Exit 0 – Apalache's
             // code – with the outcome line saying what actually happened,

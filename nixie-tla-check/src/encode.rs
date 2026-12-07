@@ -546,9 +546,37 @@ impl Encoder {
                     )),
                 }
             }
-            Value::Fun { .. } => Err(EncodeError::Unsupported(
-                "a function where a single value is needed".into(),
-            )),
+            // A function becomes one term – its domain and its graph under
+            // one constructor – wherever a single value is needed: a member
+            // of a set of functions (`SetAsFun`'s domain in `Test1226.tla`),
+            // a record field (`Bug540.tla`'s `clients`), a tuple component.
+            // Read back with `normalize_fun`, which every operator that
+            // needs the pair calls first.
+            Value::Fun { domain, array } => {
+                let (domain, array) = (*domain, *array);
+                let dom_sort = self.sort_of(domain, tm)?;
+                let arr_sort = self.sort_of(array, tm)?;
+                let (Some(nixie_core::SortKind::Set(d)), arr) = (
+                    tm.sorts.get(dom_sort).map(|s| s.kind.clone()),
+                    tm.sorts.get(arr_sort).map(|s| s.kind.clone()),
+                ) else {
+                    return Err(EncodeError::ShapeClash);
+                };
+                match arr {
+                    Some(nixie_core::SortKind::Array { domain: key, range }) if key == d => {
+                        let sort = crate::sorts::fun_sort(d, range, tm);
+                        let name = tm
+                            .sorts
+                            .datatype_name(sort)
+                            .ok_or(EncodeError::ShapeClash)?
+                            .to_string();
+                        Ok(tm.mk_dt_constructor(&name, [domain, array], sort))
+                    }
+                    _ => Err(EncodeError::Unsupported(
+                        "a function whose domain and graph do not share one key sort".into(),
+                    )),
+                }
+            }
             Value::Tuple(parts) => {
                 let mut fields = Vec::with_capacity(parts.len());
                 for (i, p) in parts.iter().enumerate() {
@@ -564,6 +592,45 @@ impl Encoder {
                 self.reify_struct(&fields, tm)
             }
         }
+    }
+
+    /// A function value in the pair form, whatever form it arrived in: a
+    /// function read out of a set, a record or a tuple is the datatype term
+    /// `reify` built, and its domain and graph are the constructor's two
+    /// fields. Anything else is returned as it came.
+    ///
+    /// The two fields are *named* as they are read: a fresh set variable is
+    /// equated with the domain's selector, so the domain is a term the set
+    /// reduction surveys and pairs with every literal it may be compared to –
+    /// a selector the formula never mentions would be decided by EUF alone.
+    fn normalize_fun(&mut self, v: Rc<Value>, tm: &mut TermManager) -> Result<Rc<Value>> {
+        let Value::Scalar(t) = &*v else {
+            return Ok(v);
+        };
+        let Ok(sort) = self.sort_of(*t, tm) else {
+            return Ok(v);
+        };
+        let Some((d, _)) = crate::sorts::fun_sorts(sort, tm) else {
+            return Ok(v);
+        };
+        let t = *t;
+        let dom_sort = tm.sorts.set(d);
+        let arr_sort = tm.sorts.array(
+            d,
+            crate::sorts::fun_sorts(sort, tm)
+                .map(|(_, r)| r)
+                .unwrap_or(d),
+        );
+        let dom = tm.mk_dt_selector(crate::sorts::FUN_DOM, t, dom_sort);
+        let arr = tm.mk_dt_selector(crate::sorts::FUN_ARR, t, arr_sort);
+        let n = self.fresh;
+        self.fresh = self.fresh.wrapping_add(1);
+        let named = tm.mk_var(&format!("@fun_dom_{n}"), dom_sort);
+        self.side.push(tm.mk_eq(named, dom));
+        Ok(Rc::new(Value::Fun {
+            domain: named,
+            array: arr,
+        }))
     }
 
     /// Build the datatype term for a structural value.
@@ -2286,8 +2353,13 @@ impl Encoder {
             // shape clash, which is an honest refusal of a perfectly ordinary
             // equality.
             Kera::Eq(a, b) => {
+                // A function read out of a set, a record or a tuple is the
+                // datatype term; compared with the pair form elsewhere, it
+                // is unpacked first, and the equality is the pair's.
                 let x = self.value(a, tm)?;
+                let x = self.normalize_fun(x, tm)?;
                 let y = self.value(b, tm)?;
+                let y = self.normalize_fun(y, tm)?;
                 let mixed = matches!(
                     (&*x, &*y),
                     (Value::Set(_), Value::Scalar(_)) | (Value::Scalar(_), Value::Set(_))
@@ -2322,7 +2394,21 @@ impl Encoder {
                 {
                     return scalar(self.seq_eq(*p, *q, tm)?);
                 }
-                let t = self.shape(eq_values(&x, &y, tm))?;
+                let t = match eq_values(&x, &y, tm) {
+                    Some(t) => t,
+                    // Two values of one sort in two shapes – a record
+                    // variable against a record literal whose field is a
+                    // function, a tuple against a reified tuple: reified,
+                    // the datatype's equality is the componentwise one.
+                    None => {
+                        let p = self.reify(&x, tm)?;
+                        let q = self.reify(&y, tm)?;
+                        if self.sort_of(p, tm)? != self.sort_of(q, tm)? {
+                            return Err(EncodeError::ShapeClash);
+                        }
+                        tm.mk_eq(p, q)
+                    }
+                };
                 scalar(t)
             }
             // The standard *infinite* sets are not sets this encoding can
@@ -2346,6 +2432,7 @@ impl Encoder {
                     return Err(EncodeError::Unsupported("a function set".into()));
                 };
                 let value = self.value(f, tm)?;
+                let value = self.normalize_fun(value, tm)?;
                 let Value::Fun { domain, array } = &*value else {
                     return Err(EncodeError::Unsupported(
                         "`\\in [S -> T]` applied to something that is not a function".into(),
@@ -2375,6 +2462,128 @@ impl Encoder {
                     conj.push(tm.mk_or([absent, inside]));
                 }
                 scalar(tm.mk_and(conj))
+            }
+            // `[S -> T]` as a **value** – `w = [{1, 2, 3} -> {1, 2, 3}]` in
+            // `test1.tla`, `[{} -> {}] = {EmptyFun}` in `EmptyFunctionSet.tla`
+            // – is the set of the functions from `S` to `T`, enumerated when
+            // both are literals and there are at most 64 of them: one member
+            // per choice of values, the domain term shared, each graph a
+            // store chain over the shared base. Anything larger, or over a
+            // set that is not a literal, has no list worth writing, and
+            // declines by name.
+            Kera::FunSet { set, cod } => {
+                const MAX_FUNCTIONS: usize = 64;
+                let base = self.set_as_arena(set, tm)?;
+                let cod_cell = self.set_as_arena(cod, tm)?;
+                if !members_all_present(&base.members, tm)
+                    || !members_all_present(&cod_cell.members, tm)
+                {
+                    return Err(EncodeError::NotEnumerable(
+                        "a function set `[S -> T]` over a domain or codomain that is not a \
+                         literal"
+                            .into(),
+                    ));
+                }
+                let count: Option<usize> = if cod_cell.members.is_empty() {
+                    Some(if base.members.is_empty() { 1 } else { 0 })
+                } else {
+                    cod_cell
+                        .members
+                        .len()
+                        .checked_pow(u32::try_from(base.members.len().max(1)).unwrap_or(u32::MAX))
+                };
+                if count.is_none_or(|n| n > MAX_FUNCTIONS) {
+                    return Err(EncodeError::TooManyCandidates {
+                        limit: MAX_FUNCTIONS,
+                    });
+                }
+                // The domain's element sort and the range's: from the
+                // members when there are any, else from the sort inference
+                // gave the term (`Set(Fun(d, r))`).
+                let node = self
+                    .node_sorts
+                    .get(&Rc::as_ptr(term))
+                    .copied()
+                    .and_then(|s| match tm.sorts.get(s).map(|k| k.kind.clone()) {
+                        // A function as a set member is the `@fun` datatype
+                        // (`sorts::member_sort_of`); read its two sorts back.
+                        Some(nixie_core::SortKind::Set(f)) => {
+                            match tm.sorts.get(f).map(|k| k.kind.clone()) {
+                                Some(nixie_core::SortKind::Array { domain, range }) => {
+                                    Some((domain, range))
+                                }
+                                _ => crate::sorts::fun_sorts(f, tm),
+                            }
+                        }
+                        _ => None,
+                    });
+                let mut keys = Vec::with_capacity(base.members.len());
+                for m in &base.members {
+                    let Value::Scalar(k) = &*m.value else {
+                        return Err(EncodeError::Unsupported(
+                            "a function set whose domain members have no SMT sort".into(),
+                        ));
+                    };
+                    keys.push(*k);
+                }
+                let dom_elem = match keys.first() {
+                    Some(k) => Some(self.sort_of(*k, tm)?),
+                    None => node.map(|(d, _)| d),
+                };
+                let mut values = Vec::with_capacity(cod_cell.members.len());
+                for m in &cod_cell.members {
+                    values.push(self.reify(&m.value, tm)?);
+                }
+                let rng = match values.first() {
+                    Some(v) => Some(self.sort_of(*v, tm)?),
+                    None => node.map(|(_, r)| r),
+                };
+                let (Some(dom_elem), Some(rng)) = (dom_elem, rng) else {
+                    return Err(EncodeError::Unsupported(
+                        "a function set over an empty domain or codomain, with no sorts to \
+                         build the functions at"
+                            .into(),
+                    ));
+                };
+                let dom = self.native_set_of(&base.members, dom_elem, tm)?;
+                let array_sort = tm.sorts.array(dom_elem, rng);
+                // Every choice of a value per key: the graphs, over the base.
+                let mut members: Vec<Member> = Vec::with_capacity(count.unwrap_or(0));
+                if count == Some(0) {
+                    // `[S -> {}]` with `S` non-empty: no function at all.
+                } else if base.members.is_empty() {
+                    let array = self.fun_base(array_sort, tm);
+                    members.push(Member {
+                        value: Rc::new(Value::Fun { domain: dom, array }),
+                        present: tm.mk_bool(true),
+                    });
+                } else {
+                    let mut choice = vec![0usize; keys.len()];
+                    loop {
+                        let mut array = self.fun_base(array_sort, tm);
+                        for (k, &c) in keys.iter().zip(choice.iter()) {
+                            array = tm.mk_store(array, *k, values[c]);
+                        }
+                        members.push(Member {
+                            value: Rc::new(Value::Fun { domain: dom, array }),
+                            present: tm.mk_bool(true),
+                        });
+                        // Next choice, odometer style.
+                        let mut i = 0;
+                        while i < choice.len() {
+                            choice[i] += 1;
+                            if choice[i] < values.len() {
+                                break;
+                            }
+                            choice[i] = 0;
+                            i += 1;
+                        }
+                        if i == choice.len() {
+                            break;
+                        }
+                    }
+                }
+                self.mk_set(members)
             }
             Kera::In(a, s) if standard_set(s).is_some() => {
                 let Some(name) = standard_set(s) else {
@@ -3549,6 +3758,7 @@ impl Encoder {
             }
             Kera::FunApp(f, i) => {
                 let target = self.value(f, tm)?;
+                let target = self.normalize_fun(target, tm)?;
                 // A **sequence** is indexed through its window: `s[i]` is
                 // `fun[off + i]`, and the index need not be a literal – which
                 // is the point, since `events[Len(events)]` is how a
@@ -3676,6 +3886,7 @@ impl Encoder {
             }
             Kera::Except { fun, index, value } => {
                 let target = self.value(fun, tm)?;
+                let target = self.normalize_fun(target, tm)?;
                 match &*target {
                     Value::Tuple(parts) => {
                         let Some(n) = ground_int(index) else {
@@ -3786,6 +3997,7 @@ impl Encoder {
             // than answered with something plausible.
             Kera::Domain(f) => {
                 let target = self.value(f, tm)?;
+                let target = self.normalize_fun(target, tm)?;
                 let yes = tm.mk_bool(true);
                 match &*target {
                     Value::Tuple(parts) => {
@@ -4271,6 +4483,7 @@ impl Encoder {
                 // an operator that only understood the datatype would decline
                 // `Len(<<"a", "b">>)`, which is how this came up.
                 let mut value = self.value(&args[0], tm)?;
+                value = self.normalize_fun(value, tm)?;
                 // `SubSeq(literal, m, n)` with a symbolic bound: the literal
                 // as the sequence datatype it also is, so that the window
                 // arithmetic below applies – offset `m - 1`, length
@@ -4766,6 +4979,7 @@ impl Encoder {
             }
             Kera::Opaque(name, args) if matches!((name.as_str(), args.len()), ("IsABag", 1)) => {
                 let f = self.value(&args[0], tm)?;
+                let f = self.normalize_fun(f, tm)?;
                 let Value::Fun { domain, array } = &*f else {
                     return Err(EncodeError::Unsupported(
                         "`IsABag` of something that is not a function".into(),
@@ -4828,8 +5042,9 @@ impl Encoder {
                     _ => scalar(tm.mk_bool(true)),
                 }
             }
+            // Every other construct has an arm: a new one fails to compile
+            // here rather than declining unnamed.
             Kera::Opaque(_, _) => Err(EncodeError::Unsupported(describe(term.as_ref()))),
-            other => Err(EncodeError::Unsupported(describe(other))),
         }
     }
 }

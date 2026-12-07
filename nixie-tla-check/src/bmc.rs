@@ -416,6 +416,11 @@ pub struct Bmc {
     check_deadlocks: bool,
     /// The step behind the last reported [`Outcome::Deadlock`].
     deadlock_step: Option<u32>,
+    /// Set when the deadlock search found **no initial state at all**: `Init`
+    /// is unsatisfiable. Apalache reports that as a deadlock too (its state 0
+    /// has no successor because it has no state), and so does this, with the
+    /// reason said out loud.
+    empty_init: bool,
     /// What the last unbounded proof's product build did (issue #119).
     product_stats: Option<ProductStats>,
     /// What its lasso search did (issue #112).
@@ -1715,6 +1720,7 @@ impl Bmc {
             verification: None,
             check_deadlocks: true,
             deadlock_step: None,
+            empty_init: false,
             product_stats: None,
             search_stats: None,
             fair_cross_check: false,
@@ -2297,6 +2303,12 @@ impl Bmc {
         Ok(Outcome::NoViolationWithin(depth))
     }
 
+    /// Whether the last deadlock search found no initial state.
+    #[must_use]
+    pub fn init_is_empty(&self) -> bool {
+        self.empty_init
+    }
+
     /// Turn the frame containment probes on (`--paranoid`).
     pub fn set_paranoid(&mut self, on: bool) {
         self.paranoid = on;
@@ -2477,6 +2489,15 @@ impl Bmc {
                 solver.pop();
                 match reachable {
                     SolverResult::Sat => DeadlockSearch::Found(j),
+                    // Nothing exists at step 0 at all: `Init` is
+                    // unsatisfiable. Apalache reports a deadlock here
+                    // ("State 0: deadlock"), and a reader of its outcome
+                    // learns the one thing worth knowing: the specification
+                    // has no initial state.
+                    SolverResult::Unsat if j == 0 => {
+                        self.empty_init = true;
+                        DeadlockSearch::Found(0)
+                    }
                     SolverResult::Unsat => DeadlockSearch::None,
                     SolverResult::Unknown => DeadlockSearch::Unknown(format!(
                         "the solver could not decide whether a reachable state remains at step {j}"
@@ -3592,6 +3613,12 @@ fn collect_unsortable(root: &KeraRef, out: &mut Vec<KeraRef>) {
             out.push(t.clone());
         }
         if matches!(t.as_ref(), Kera::Opaque(n, _) if n.as_str() == "FunAsSeq") {
+            out.push(t.clone());
+        }
+        // A function set as a **value** (`w = [S -> T]`) has its element's
+        // sorts only from inference when `S` or `T` is empty: there is no
+        // key or value to take them from.
+        if matches!(t.as_ref(), Kera::FunSet { .. }) {
             out.push(t.clone());
         }
         // `Gen(n)` and `$CaseNoMatch` have a sort only inference knows: the

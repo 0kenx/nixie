@@ -208,6 +208,41 @@ impl Solver {
             return false;
         }
 
+        // ======== Phase 1.2: aliases another theory derived ========
+        // A read `select(a, i)` whose array is neither a syntactic store nor
+        // an *asserted* alias may still be one store in the live equality
+        // state: the datatype theory merges a record's field selector with
+        // the constructor's array when the record is equated with a
+        // constructor term (`r = (@r (@f (store (store b 1 7) 2 8)))`), and
+        // nothing in the formula states `(@f r) = store(...)`. Reading at the
+        // inner store's index then went `unknown`: one level of read-over-
+        // write is decided by the syntactic check, the chain never is. The
+        // merge is recorded as an alias – a *guarded* one, never an asserted
+        // fact, since a merge in the current branch need not survive the
+        // search – and the alias path below unfolds the chain under its guard.
+        {
+            let selects: Vec<(TermId, TermId, TermId)> = collected.selects.clone();
+            for (_, array, _) in selects {
+                if as_store(array, manager).is_some() || collected.aliases.contains_key(&array) {
+                    continue;
+                }
+                let Some(na) = self.euf.term_to_node(array) else {
+                    continue;
+                };
+                for &store in &collected.store_apps {
+                    if store == array {
+                        continue;
+                    }
+                    if let Some(nb) = self.euf.term_to_node(store)
+                        && self.euf.are_equal_immutable(na, nb)
+                    {
+                        collected.aliases.entry(array).or_default().push(store);
+                        break;
+                    }
+                }
+            }
+        }
+
         // ======== Phase 1.5: array-pair separation (the Z3 `new_diseq_eh`
         // analogue) ========
         // A pair of arrays needs an extensionality witness exactly when they

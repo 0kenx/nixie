@@ -131,19 +131,17 @@ fn unencodable_constructs_are_declined_by_name() {
     // `2 ^ 3` no longer belongs here – a ground exponent is an unfolded
     // product since issue #24 – so the `^` refusal is pinned by a symbolic
     // exponent instead.
-    for (body, want) in [
-        ("CHOOSE v \\in {1} : v # 2 ^ v", "^"),
-        ("[x \\in {1} |-> x]", "function"),
-    ] {
-        let e = encode_err(body);
-        let EncodeError::Unsupported(what) = &e else {
-            panic!("expected Unsupported for `{body}`, got {e:?}");
-        };
-        assert!(
-            what.contains(want),
-            "for `{body}`: expected a message naming {want}, got {what}"
-        );
-    }
+    // `[x \in {1} |-> x]` no longer belongs here: a function is a value
+    // now, its domain and graph under one constructor (`sorts::fun_sort`).
+    let body = "CHOOSE v \\in {1} : v # 2 ^ v";
+    let e = encode_err(body);
+    let EncodeError::Unsupported(what) = &e else {
+        panic!("expected Unsupported for `{body}`, got {e:?}");
+    };
+    assert!(
+        what.contains("^"),
+        "for `{body}`: expected a message naming ^, got {what}"
+    );
 }
 
 /// A tuple and a record reify into a datatype term rather than being refused.

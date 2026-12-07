@@ -752,6 +752,57 @@ fn elements(
                 work.push(a);
                 work.push(b);
             }
+            // `w = [S -> T]`: every function from `S` to `T`, one per choice
+            // of a value per key, bounded as the encoder's own enumeration is
+            // (`Encoder`'s `MAX_FUNCTIONS`). Each is spelled as a function
+            // constructor on `S` whose body picks the chosen value by the
+            // key, which the encoder evaluates into the same graph it builds
+            // for the set itself. More than the bound: no reading, and the
+            // variable stays unframed as before.
+            Kera::FunSet { set, cod } => {
+                let keys = elements(set, state, scope, max_candidates)?;
+                let values = elements(cod, state, scope, max_candidates)?;
+                const MAX_FUNCTIONS: usize = 64;
+                let count = if values.is_empty() {
+                    if keys.is_empty() { 1 } else { 0 }
+                } else {
+                    values
+                        .len()
+                        .checked_pow(u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX))
+                        .unwrap_or(usize::MAX)
+                };
+                if count > MAX_FUNCTIONS {
+                    return None;
+                }
+                let domain = Kera::SetEnum(keys.iter().map(Rc::clone).collect()).rc();
+                let mut choice = vec![0usize; keys.len()];
+                for n in 0..count {
+                    let var = nixie_tla::kera::Name(format!("@fs_{n}"));
+                    // `ite(x = k1, v1, ite(x = k2, v2, … x))`, built from the end.
+                    let mut body = Kera::Var(var.clone()).rc();
+                    for (k, c) in keys.iter().zip(choice.iter()).rev() {
+                        let eq = Kera::Eq(Kera::Var(var.clone()).rc(), Rc::clone(k)).rc();
+                        body = Kera::Ite(eq, Rc::clone(&values[*c]), body).rc();
+                    }
+                    out.push(
+                        Kera::FunDef {
+                            var,
+                            set: Rc::clone(&domain),
+                            body,
+                        }
+                        .rc(),
+                    );
+                    let mut i = 0;
+                    while i < choice.len() {
+                        choice[i] += 1;
+                        if choice[i] < values.len() {
+                            break;
+                        }
+                        choice[i] = 0;
+                        i += 1;
+                    }
+                }
+            }
             // `v \in SUBSET T` says `v`'s members are among `T`'s: the base
             // is the superset. (Read as "unreadable", this poisoned
             // `chosen` in `MCConsensus.tla` – `chosen \in SUBSET {"a", "b",
