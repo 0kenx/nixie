@@ -67,6 +67,16 @@ ends as `Exit134` – a `MISMATCH`, as a crash should be – instead of
 taking the machine's memory with it. The oracle's arm is cached and is
 not capped.
 
+**A cell's own queries**: `NIXIE_TLA_DUMP_QUERY=<dir>` on Nixie's arm writes
+every query of a check as SMT-LIB (`d<depth>_j<step>.smt2`, the invariant
+queries, written before their check; `dl_j<step>.smt2`, the deadlock
+search's), with their free variables declared. One that names the TLA+
+encoder's record or variant datatypes does not replay as written – those
+sort names have no SMT-LIB spelling – so `tools/replay_dump.py <in>
+<out>` renames them and adds the declarations, and
+`target/release/examples/qprofile <out>` answers it with the time and the
+solver's statistics.
+
 **In a worktree, link the store first**: `precompile/` is not tracked, so
 a fresh worktree has none, and the harness would take the oracle's arm as
 uncached and re-run it on every cell. It refuses to when the store holds
