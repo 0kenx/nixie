@@ -220,7 +220,7 @@ impl Solver {
             // reduction – the survey walks the whole assertion stack, so
             // this is the quadratic term of a deep unrolling.
             let started = tracing::enabled!(target: "nixie_solver::sets", tracing::Level::DEBUG)
-                .then(std::time::Instant::now);
+                .then(nixie_time::Instant::now);
             let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
             if let Some(t) = started {
                 tracing::debug!(target: "nixie_solver::sets",

@@ -123,7 +123,7 @@ impl Solver {
         // and of its set pass – which of the two a slow `sat` spends its
         // time in.
         let times = tracing::enabled!(target: "nixie_solver::model", tracing::Level::DEBUG);
-        let started = std::time::Instant::now();
+        let started = nixie_time::Instant::now();
         let mut model = Model::new();
         let sat_model = self.sat.model();
 
@@ -816,7 +816,7 @@ impl Solver {
         // passes above pinned (arithmetic, bit-vector, string, datatype)
         // and the Boolean atoms the first pass recorded, and it verifies
         // itself before publishing (see `set_model`).
-        let before_sets = std::time::Instant::now();
+        let before_sets = nixie_time::Instant::now();
         self.extract_set_model(&mut model, manager);
         if times {
             tracing::debug!(target: "nixie_solver::model",

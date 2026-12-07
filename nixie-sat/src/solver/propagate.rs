@@ -673,26 +673,27 @@ impl Solver {
 
     #[inline]
     fn use_watch_kernel(&self, bcp_stats: bool) -> bool {
-        if bcp_stats {
-            return false;
-        }
+        // Each probe that needs the per-literal loop turns the kernel off;
+        // the probes exist only under their `cfg`, so the answer is
+        // accumulated rather than returned early from a chain of `if`s.
+        let mut kernel = !bcp_stats;
         #[cfg(test)]
-        if self.probes.propagate_legacy_oracle {
-            return false;
+        {
+            kernel &= !self.probes.propagate_legacy_oracle;
         }
         #[cfg(feature = "bcp-groups")]
-        if self.probes.watch_group_stats.is_some() {
-            return false;
+        {
+            kernel &= self.probes.watch_group_stats.is_none();
         }
         #[cfg(feature = "bcp-regions")]
-        if self.probes.region_stats.is_some() {
-            return false;
+        {
+            kernel &= self.probes.region_stats.is_none();
         }
         #[cfg(feature = "clause-traffic")]
-        if self.probes.clause_traffic.is_some() {
-            return false;
+        {
+            kernel &= self.probes.clause_traffic.is_none();
         }
-        true
+        kernel
     }
 
     /// A fixed session excludes every path that can invoke a Solver callback
