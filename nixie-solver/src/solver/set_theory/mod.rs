@@ -677,6 +677,15 @@ struct Survey {
     cardinalities: Vec<(TermId, TermId)>,
     /// `set.choose(s)` terms seen, paired with their argument.
     chooses: Vec<(TermId, TermId)>,
+    /// Set-sorted terms that sit as an **argument of another theory's term**
+    /// – a field of a datatype constructor, a value stored in an array. Such
+    /// a term is merged with another by *that* theory's congruence (two
+    /// constructor applications made equal decompose into an equality of
+    /// their set fields), an equality no formula states and this survey
+    /// would never see: `(= (@p {1} ∪ {2}) (@p {2} ∪ {1}))` was answered
+    /// `sat` for the negation, EUF being free to keep two spellings of one
+    /// set apart. Pairing them restores extensionality where it is needed.
+    exposed: FxHashSet<TermId>,
 }
 
 impl Survey {
@@ -751,6 +760,18 @@ fn survey(roots: &[TermId], manager: &TermManager) -> Survey {
                 // to see it.
                 if let Some(es) = element_sort(*s, manager) {
                     out.add_element(t, es);
+                }
+            }
+            TermKind::DtConstructor { args, .. } => {
+                for a in args.iter() {
+                    if is_set_sorted(*a, manager) {
+                        out.exposed.insert(*a);
+                    }
+                }
+            }
+            TermKind::Store(_, _, v) => {
+                if is_set_sorted(*v, manager) {
+                    out.exposed.insert(*v);
                 }
             }
             TermKind::SetSubset(a, b) => out.subsets.push((t, *a, *b)),
@@ -2240,14 +2261,19 @@ fn implicit_pairs(
         shape_of(t, manager) == Shape::Opaque
             && !matches!(manager.get(t).map(|d| &d.kind), Some(TermKind::Var(_)))
     };
+    // A set term another theory's term exposes as an argument (see
+    // `Survey::exposed`) pairs like an opaque application does, and
+    // whatever its shape: its equality with another exposed term is
+    // decided by that theory's congruence, not by a formula atom.
+    let exposed = |t: TermId| s.exposed.contains(&t);
     'pairs: for group in by_sort.values() {
         for (i, a) in group.iter().enumerate() {
-            let a_opaque = opaque_application(*a);
+            let a_opaque = opaque_application(*a) || exposed(*a);
             for b in group.iter().skip(i + 1) {
-                if !a_opaque && !opaque_application(*b) {
+                if !a_opaque && !opaque_application(*b) && !exposed(*b) {
                     continue;
                 }
-                if !pair_eligible(*a) || !pair_eligible(*b) {
+                if (!pair_eligible(*a) && !exposed(*a)) || (!pair_eligible(*b) && !exposed(*b)) {
                     continue;
                 }
                 if start_len + pairs.len() >= budget {

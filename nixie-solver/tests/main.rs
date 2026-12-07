@@ -251,6 +251,7 @@ mod set_element_witness_storm;
 mod set_mux_model;
 #[path = "set_tuple_reconstruction.rs"]
 mod set_tuple_reconstruction;
+mod set_under_datatype;
 #[path = "shrink_tautology_regression.rs"]
 mod shrink_tautology_regression;
 #[path = "solver_final_regression.rs"]
