@@ -101,6 +101,41 @@ operators that stop them:
 | `[S -> T]` as a value | `Injection`, `Surjection`, `Bijection`, `kSubset` (powerset) |
 | `^` with a symbolic exponent | `ProductBag` |
 
-The next one to take is `DOMAIN s` for the sequence datatype with a literal
-length read off its constructor (`1..Len(s)` as a candidate list), which
-unlocks the largest row.
+## Then: `DOMAIN`, `SubSeq`, and equality over the window (`aac05fae`)
+
+* `DOMAIN s` of the sequence datatype is `1..len` as a candidate list when the
+  constructor carries a literal length (`Reverse(<<1, 2, 3>>)`, `SubSeq(s, 1,
+  3)`, `__ApalacheMkSeq(3, F)`), and declines as before at a symbolic one.
+  `ToSet(<<>>)`, `SubSeqs`, `IndexFirstSubSeq` answer.
+* `SubSeq(literal, m, n)` with a symbolic bound is the literal as the
+  datatype sequence it also is, so the window arithmetic applies.
+* **Equality of two sequences with literal lengths is pointwise over their
+  windows.** The datatype's structural equality compares the graphs and the
+  offsets, which is not TLA+'s: `SubSeq(<<1, 2, 3>>, m, 3) = <<2, 3>>` has
+  another graph than the literal's and was reported unequal for every `m` – a
+  counterexample the replay refused (`Unknown` where `NoError` is right:
+  `TestIsStrictPrefix3`, `TestIndexFirstSubSeq1` were exactly that). With a
+  symbolic length the structural equality stands: exact for two whole
+  sequences over the shared base array, which is every assignment to a state
+  variable (`h' = Append(h, e)`), stricter than TLA+ only for a window against
+  a fresh literal, and that counterexample the replay refuses. The quantified
+  pointwise form (`∀i ∈ 1..len: funₚ[offₚ + i] = fun_q[off_q + i]`) was tried
+  there and the solver cannot instantiate it: a growing queue's first step
+  went from decided to undecided, and the model could not be read back. Not
+  used; it is the honest shape when a solver can carry it.
+
+The stoppers that remain in `TestSequencesExt.tla`:
+
+| stopper | tests |
+|---|---|
+| a set of windowed sequences against a set of literals (`SubSeqs`, `Prefixes`, `CommonPrefixes`) – symbolic lengths in a set | ~12 |
+| `1..n` with a non-ground `n` (a symbolic `Len`) | `Zip` ×9, `IsSuffix` ×4, `InsertAt` ×4 |
+| a non-AC `ApaFoldSet` (Apalache folds in *some* order) | `SetToSortSeq` ×4, `SetToSeq` ×2 |
+| `\o` of a non-literal right side (`FlattenSeq`) | ~4 |
+| `FunAsSeq` of an `Int -> Int` function as a value | `ToSet6-9` |
+
+The next one to take is the non-AC fold: Apalache's semantics is "some
+order" (an arbitrary enumeration of the set), which is a fold over a
+*permutation* the solver chooses – an existential over orders, sound for
+`NoError` (every order checked), reporting a violation under some order as
+Apalache does.
