@@ -1547,6 +1547,63 @@ impl Encoder {
         }
     }
 
+    /// Equality of two sequences in the datatype shape: same length, and
+    /// the same element at every index – `fun[off + i]` on each side. The
+    /// datatype's own equality compares the graphs and the offsets, which is
+    /// not TLA+'s: `SubSeq(<<1, 2, 3>>, m, 3) = <<2, 3>>` has a different
+    /// graph from the literal's, and was reported unequal for every `m` (a
+    /// counterexample the replay refused). With a literal length the
+    /// comparison is unrolled; with a symbolic one the datatype's structural
+    /// equality stands, as it did before – see the note inside.
+    fn seq_eq(&mut self, p: TermId, q: TermId, tm: &mut TermManager) -> Result<TermId> {
+        let sort = self.sort_of(p, tm)?;
+        let Some(elem) = crate::sorts::seq_element(sort, tm) else {
+            return Err(EncodeError::ShapeClash);
+        };
+        let (off_p, off_q) = (self.seq_off(p, tm), self.seq_off(q, tm));
+        let (len_p, len_q) = (self.seq_len(p, tm), self.seq_len(q, tm));
+        let (fun_p, fun_q) = (self.seq_fun(p, elem, tm), self.seq_fun(q, elem, tm));
+        let literal = |t: TermId| match tm.get(t).map(|d| d.kind.clone()) {
+            Some(nixie_core::TermKind::IntConst(n)) => Some(n),
+            _ => None,
+        };
+        let pointwise = |i: TermId, tm: &mut TermManager| {
+            let at_p = tm.mk_add([off_p, i]);
+            let at_q = tm.mk_add([off_q, i]);
+            let read_p = tm.mk_select(fun_p, at_p);
+            let read_q = tm.mk_select(fun_q, at_q);
+            tm.mk_eq(read_p, read_q)
+        };
+        // A literal length on both sides: unrolled, exact. Otherwise the
+        // datatype's structural equality, as before this existed – exact
+        // for two whole sequences built over the shared base array, which
+        // is every sequence a state variable is assigned (`h' = Append(h,
+        // e)`), stricter than TLA+ only for a window against a fresh
+        // literal, and that counterexample the replay refuses (`Unknown`,
+        // never a false `Error`). The quantified pointwise form was tried
+        // here and the solver cannot instantiate it: a growing queue's
+        // first step went from decided to undecided.
+        match (literal(len_p), literal(len_q)) {
+            (Some(a), Some(b)) => {
+                if a != b {
+                    return Ok(tm.mk_bool(false));
+                }
+                let n = usize::try_from(&a).map_err(|_| EncodeError::ShapeClash)?;
+                let mut conj = Vec::with_capacity(n);
+                for i in 1..=n {
+                    let i = tm.mk_int(num_bigint::BigInt::from(i as u64));
+                    conj.push(pointwise(i, tm));
+                }
+                Ok(if conj.is_empty() {
+                    tm.mk_bool(true)
+                } else {
+                    tm.mk_and(conj)
+                })
+            }
+            _ => Ok(tm.mk_eq(p, q)),
+        }
+    }
+
     /// Two values as sequence terms, when exactly one of them is a structural
     /// tuple and the other is a sequence.
     ///
@@ -2140,7 +2197,19 @@ impl Encoder {
                 // Promoted rather than declined, the same way a mixed pair of
                 // set representations is.
                 if let Some((p, q)) = self.seq_pair(&x, &y, tm)? {
-                    return scalar(tm.mk_eq(p, q));
+                    return scalar(self.seq_eq(p, q, tm)?);
+                }
+                // Two sequences in the datatype shape: pointwise over their
+                // windows, not the datatype's structural equality.
+                if let (Value::Scalar(p), Value::Scalar(q)) = (&*x, &*y)
+                    && self
+                        .sort_of(*p, tm)
+                        .is_ok_and(|s| crate::sorts::seq_element(s, tm).is_some())
+                    && self
+                        .sort_of(*q, tm)
+                        .is_ok_and(|s| crate::sorts::seq_element(s, tm).is_some())
+                {
+                    return scalar(self.seq_eq(*p, *q, tm)?);
                 }
                 let t = self.shape(eq_values(&x, &y, tm))?;
                 scalar(t)
@@ -3632,9 +3701,48 @@ impl Encoder {
                     Value::Scalar(t)
                         if crate::sorts::seq_element(self.sort_of(*t, tm)?, tm).is_some() =>
                     {
-                        Err(EncodeError::NotEnumerable(
-                            "`DOMAIN` of a sequence whose length is not a literal".to_string(),
-                        ))
+                        // A sequence *built here* with a literal length on
+                        // its constructor – `SubSeq(s, 1, 3)` of a literal,
+                        // `__ApalacheMkSeq(3, F)`, `Reverse(<<1, 2, 3>>)` –
+                        // has the domain `1..len` as a candidate list: the
+                        // window is `1..len` wherever it starts in the graph.
+                        // One built at a symbolic length has no list to
+                        // offer, and declines as before.
+                        let literal_len = match tm.get(*t).map(|d| d.kind.clone()) {
+                            Some(nixie_core::TermKind::DtConstructor { args, .. })
+                                if args.len() == 3 =>
+                            {
+                                match tm.get(args[1]).map(|d| d.kind.clone()) {
+                                    Some(nixie_core::TermKind::IntConst(n)) => Some(n),
+                                    _ => None,
+                                }
+                            }
+                            _ => None,
+                        };
+                        match literal_len {
+                            Some(n) if n >= num_bigint::BigInt::from(0) => {
+                                let count = usize::try_from(&n).map_err(|_| {
+                                    EncodeError::Unsupported("a sequence longer than usize".into())
+                                })?;
+                                if count > self.max_candidates {
+                                    return Err(EncodeError::TooManyCandidates {
+                                        limit: self.max_candidates,
+                                    });
+                                }
+                                let members = (1..=count)
+                                    .map(|i| Member {
+                                        value: Rc::new(Value::Scalar(
+                                            tm.mk_int(num_bigint::BigInt::from(i as u64)),
+                                        )),
+                                        present: yes,
+                                    })
+                                    .collect();
+                                self.mk_set(members)
+                            }
+                            _ => Err(EncodeError::NotEnumerable(
+                                "`DOMAIN` of a sequence whose length is not a literal".to_string(),
+                            )),
+                        }
                     }
                     // A reified tuple or record still knows its own domain:
                     // the field names are in the datatype declaration.
@@ -3941,7 +4049,51 @@ impl Encoder {
                 // encoded to depends on the sort inference gave the literal;
                 // an operator that only understood the datatype would decline
                 // `Len(<<"a", "b">>)`, which is how this came up.
-                let value = self.value(&args[0], tm)?;
+                let mut value = self.value(&args[0], tm)?;
+                // `SubSeq(literal, m, n)` with a symbolic bound: the literal
+                // as the sequence datatype it also is, so that the window
+                // arithmetic below applies – offset `m - 1`, length
+                // `n - m + 1`, nothing copied. The element sort is the
+                // literal's when inference gave it a sequence, else the one
+                // sort every component has.
+                if name.as_str() == "SubSeq"
+                    && let Value::Tuple(parts) = &*value
+                    && (ground_int(&args[1]).is_none() || ground_int(&args[2]).is_none())
+                {
+                    let mut items = Vec::with_capacity(parts.len());
+                    for item in parts.clone() {
+                        items.push(self.reify(&item, tm)?);
+                    }
+                    let elem = match self
+                        .node_sorts
+                        .get(&Rc::as_ptr(&args[0]))
+                        .copied()
+                        .and_then(|s| crate::sorts::seq_element(s, tm))
+                    {
+                        Some(e) => Some(e),
+                        None => match items.first() {
+                            None => None,
+                            Some(first) => {
+                                let e = self.sort_of(*first, tm)?;
+                                let all = items
+                                    .iter()
+                                    .all(|t| self.sort_of(*t, tm).is_ok_and(|s| s == e));
+                                all.then_some(e)
+                            }
+                        },
+                    };
+                    let Some(elem) = elem else {
+                        return Err(EncodeError::Unsupported(
+                            "`SubSeq` of a heterogeneous tuple with a symbolic bound".into(),
+                        ));
+                    };
+                    let sort = crate::sorts::seq_sort(elem, tm);
+                    let mut built = self.empty_seq(sort, elem, tm)?;
+                    for e in items {
+                        built = self.seq_append(built, e, sort, tm)?;
+                    }
+                    value = Rc::new(Value::Scalar(built));
+                }
                 if let Value::Tuple(items) = &*value {
                     let items = items.clone();
                     return match name.as_str() {

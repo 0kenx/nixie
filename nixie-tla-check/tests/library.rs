@@ -206,6 +206,13 @@ TestReverse1 == Reverse(<<1, 2, 3>>) = <<3, 2, 1>>
 TestReverse2 == Reverse(<<>>) = <<>>
 TestReplaceAll == ReplaceAll(<<1, 2, 1>>, 1, 9) = <<9, 2, 9>>
 TestRemove == Remove(<<1, 2, 3>>, 2) = <<1, 3>>
+\* `DOMAIN` of a sequence built at a literal length is `1..len`.
+TestDomainOfReverse == DOMAIN Reverse(<<1, 2, 3>>) = 1..3
+TestToSetOfReverse == ToSet(Reverse(<<1, 2, 3>>)) = { 1, 2, 3 }
+TestDomainOfSubSeq == DOMAIN SubSeq(<<1, 2, 3>>, 2, 3) = 1..2
+\* `SubSeq` of a literal at a symbolic bound: a window, nothing copied.
+TestSubSeqSymbolic == \E m \in 1..3: SubSeq(<<1, 2, 3>>, m, 3) = <<2, 3>>
+TestSubSeqLengths == \A m \in 1..3: Len(SubSeq(<<1, 2, 3>>, m, 3)) = 4 - m
 ====
 "#;
     for inv in [
@@ -213,6 +220,11 @@ TestRemove == Remove(<<1, 2, 3>>, 2) = <<1, 3>>
         "TestReverse2",
         "TestReplaceAll",
         "TestRemove",
+        "TestDomainOfReverse",
+        "TestToSetOfReverse",
+        "TestDomainOfSubSeq",
+        "TestSubSeqSymbolic",
+        "TestSubSeqLengths",
     ] {
         assert_eq!(
             check("UsesReverse", src, inv),
