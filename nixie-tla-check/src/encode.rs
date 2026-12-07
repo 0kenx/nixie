@@ -2472,6 +2472,30 @@ impl Encoder {
             // set that is not a literal, has no list worth writing, and
             // declines by name.
             Kera::FunSet { set, cod } => {
+                // A domain that is a conditional is two function sets under
+                // the condition – `[IF empty THEN {} ELSE {1} -> {}]` is
+                // `{EmptyFun}` or `{}` by `empty` (`EmptyFunctionSet.tla`) –
+                // and the set of functions over a *symbolic* domain has no
+                // list to write.
+                if let Kera::Ite(c, a, b) = set.as_ref() {
+                    let cond = self.go(c, tm)?;
+                    let branch = |this: &mut Self, dom: &KeraRef, tm: &mut TermManager| {
+                        let node: KeraRef = Rc::new(Kera::FunSet {
+                            set: Rc::clone(dom),
+                            cod: Rc::clone(cod),
+                        });
+                        if let Some(sort) = this.node_sorts.get(&Rc::as_ptr(term)).copied() {
+                            this.node_sorts.insert(Rc::as_ptr(&node), sort);
+                        }
+                        this.value(&node, tm)
+                    };
+                    let va = branch(self, a, tm)?;
+                    let vb = branch(self, b, tm)?;
+                    return match ite_values(cond, &va, &vb, tm) {
+                        Some(v) => Ok(Rc::new(v)),
+                        None => Err(EncodeError::ShapeClash),
+                    };
+                }
                 const MAX_FUNCTIONS: usize = 64;
                 let base = self.set_as_arena(set, tm)?;
                 let cod_cell = self.set_as_arena(cod, tm)?;

@@ -75,6 +75,20 @@ fn a_set_of_functions_is_a_value() {
     );
 }
 
+/// A domain that is a conditional is two function sets under the condition
+/// (`EmptyFunctionSet.tla`): `[IF e THEN {} ELSE {1} -> {}]` is `{EmptyFun}`
+/// or `{}`.
+#[test]
+fn a_function_set_over_a_conditional_domain() {
+    let vars = concat!("x, y,\n", r"\* @type: Set(Int -> Int);", "\n", "fs");
+    holds(
+        vars,
+        r"Domain(x) == IF x THEN {} ELSE {1}",
+        r"x \in BOOLEAN /\ fs = [Domain(x) -> {}]",
+        r"[{} -> {1}] = { [z \in {} |-> 1] } /\ (fs = IF x THEN { [z \in {} |-> 1] } ELSE {})",
+    );
+}
+
 /// The same set, read back: a violation whose state *is* a set of functions
 /// decodes into TLA+ functions and replays.
 #[test]
