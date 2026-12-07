@@ -216,7 +216,21 @@ impl Solver {
             // removes it removes them too and the state stays scope-consistent.
             let mut roots = self.asserted.assertions.clone();
             roots.push(term);
+            // `NIXIE_SET_REDUCTION_TIMES=1`: the wall-clock time of each
+            // reduction, on stderr – the survey walks the whole assertion
+            // stack, so this is the quadratic term of a deep unrolling.
+            let started = std::env::var_os("NIXIE_SET_REDUCTION_TIMES")
+                .is_some()
+                .then(std::time::Instant::now);
             let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
+            if let Some(t) = started {
+                eprintln!(
+                    "[set-reduction time] {:?} over {} assertions, {} axioms",
+                    t.elapsed(),
+                    roots.len(),
+                    reduction.axioms.len()
+                );
+            }
             if reduction.incomplete {
                 // `set.card` is not reduced here; keep the honesty gate up so
                 // a `Sat` resting on it degrades to `Unknown`.

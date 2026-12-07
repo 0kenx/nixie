@@ -158,6 +158,34 @@ structures share a name), and `dump_query` writes the datatypes the
 variables' sorts name (`sorts::datatype_declarations`) – `Bug1682.tla`'s
 depth-0 query replays as written.
 
+## `pr.tla`: the same shape under a disjunction, and why it is different
+
+`pr.tla` updates three functions **into sets** per node under `\E Active
+\in SUBSET Sinks` (`out' = [u \in Nodes |-> IF u \in Active THEN rev[u]
+ELSE out[u] \ {s \in Active : u \in rev[s]}]`, and `in'`, `to_rev'`
+likewise): 16 candidates for `Active`, 4 keys, 3 functions – 192 set-valued
+`ite`s a step, each under the disjunction rather than at the top level.
+The mux variables are pinned by nothing there (the pins and the upper
+bounds of finding 4 read *top-level* conjuncts), so every one of their
+conditional equalities is a relation with a **fresh** witness:
+
+| reduction over | sets | elements | set equalities | fresh witnesses | axioms |
+|---:|---:|---:|---:|---:|---:|
+| `Init` | 50 | 6 | 3 | 46 | 6 765 |
+| the first transition | 282 | 128 → 213 | 169 → 428 | 207 → 291 | 199 427 → 673 862 |
+| the second transition | | | | | 1 005 710 |
+
+and the pair budget fires (`incomplete`), so the honesty gate makes the
+cell `Unknown` whatever the search would find. The witness cannot be
+guarded by the mux's condition: when the condition is false the equality is
+free, and a model in which the variable equals the *other* branch still
+differs from this one. What would make it cheap is the witness minted when
+the disequality is **asserted** – the theory solver this reduction's module
+doc says the design has no consumer for. The encoder's share is smaller:
+`solver.assert` of the transitions took 0.14 s, 3.3 s, 11.9 s at steps 0,
+1, 2 – the reduction above, re-surveying the whole stack each time
+(`NIXIE_SET_REDUCTION_TIMES=1` names it).
+
 ## What remains, with its reproducer
 
 1. The witness under a disjunction without an asserted bound

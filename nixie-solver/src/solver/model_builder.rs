@@ -119,6 +119,11 @@ impl Solver {
     }
 
     pub(super) fn build_model(&mut self, manager: &mut TermManager) {
+        // `NIXIE_MODEL_TIMES=1`: the wall-clock time of the model build and
+        // of its set pass, on stderr – which of the two a slow `sat` spends
+        // its time in.
+        let times = std::env::var_os("NIXIE_MODEL_TIMES").is_some();
+        let started = std::time::Instant::now();
         let mut model = Model::new();
         let sat_model = self.sat.model();
 
@@ -811,7 +816,15 @@ impl Solver {
         // passes above pinned (arithmetic, bit-vector, string, datatype)
         // and the Boolean atoms the first pass recorded, and it verifies
         // itself before publishing (see `set_model`).
+        let before_sets = std::time::Instant::now();
         self.extract_set_model(&mut model, manager);
+        if times {
+            eprintln!(
+                "[model time] sets: {:?} (total so far {:?})",
+                before_sets.elapsed(),
+                started.elapsed()
+            );
+        }
 
         // Finite bags, after the set pass: the values are fully
         // determined by the arithmetic counts, and installing them is
@@ -821,6 +834,9 @@ impl Solver {
         self.publish_array_reads(&mut model, manager);
         dereference_array_aliases(&mut model, manager);
         self.outcome.model = Some(model);
+        if times {
+            eprintln!("[model time] total: {:?}", started.elapsed());
+        }
     }
 
     /// Read the value of every free `RoundingMode` constant out of the SAT
