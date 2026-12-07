@@ -673,26 +673,19 @@ impl Solver {
 
     #[inline]
     fn use_watch_kernel(&self, bcp_stats: bool) -> bool {
-        // Each probe that needs the per-literal loop turns the kernel off;
-        // the probes exist only under their `cfg`, so the answer is
-        // accumulated rather than returned early from a chain of `if`s.
-        let mut kernel = !bcp_stats;
+        // Each probe that needs the per-literal loop turns the kernel off.
+        // The probes exist only under their `cfg`, so the answer is
+        // rebound per probe – no `mut` (unused without the features) and no
+        // chain of early returns (`clippy::needless_bool` with them).
+        let kernel = !bcp_stats;
         #[cfg(test)]
-        {
-            kernel &= !self.probes.propagate_legacy_oracle;
-        }
+        let kernel = kernel && !self.probes.propagate_legacy_oracle;
         #[cfg(feature = "bcp-groups")]
-        {
-            kernel &= self.probes.watch_group_stats.is_none();
-        }
+        let kernel = kernel && self.probes.watch_group_stats.is_none();
         #[cfg(feature = "bcp-regions")]
-        {
-            kernel &= self.probes.region_stats.is_none();
-        }
+        let kernel = kernel && self.probes.region_stats.is_none();
         #[cfg(feature = "clause-traffic")]
-        {
-            kernel &= self.probes.clause_traffic.is_none();
-        }
+        let kernel = kernel && self.probes.clause_traffic.is_none();
         kernel
     }
 
