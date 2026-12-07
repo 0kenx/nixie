@@ -1604,6 +1604,117 @@ impl Encoder {
         }
     }
 
+    /// Membership of `e` in `set` when the two are spelled in the two
+    /// sequence shapes: `e` a sequence datatype and the set's members tuple
+    /// datatypes, or `e` a tuple and the members sequences. `None` when the
+    /// sorts already agree or the crossing does not apply.
+    fn seq_cross_membership(
+        &mut self,
+        e: TermId,
+        set: TermId,
+        tm: &mut TermManager,
+    ) -> Result<Option<TermId>> {
+        let e_sort = self.sort_of(e, tm)?;
+        let Ok(elem) = self.element_sort_of(set, tm) else {
+            return Ok(None);
+        };
+        if e_sort == elem {
+            return Ok(None);
+        }
+        let is_seq = |s: SortId| crate::sorts::seq_element(s, tm).is_some();
+        let is_tuple = |s: SortId| {
+            tm.sorts.is_datatype(s)
+                && crate::sorts::struct_fields(s, tm).is_some_and(|fs| {
+                    fs.iter()
+                        .enumerate()
+                        .all(|(i, (f, _))| *f == crate::sorts::tuple_field(i))
+                })
+        };
+        match (is_seq(e_sort), is_seq(elem)) {
+            (true, true) => {
+                // Both sequences at different element sorts, or two
+                // sequence datatypes: not this crossing's business.
+                let _ = is_tuple;
+                Ok(None)
+            }
+            (true, false) if is_tuple(elem) => {
+                // The members as sequences, at `e`'s element sort when every
+                // component shares it.
+                let members = self.candidates_of(set, 0, tm).ok_or_else(|| {
+                    EncodeError::NotEnumerable("a set of tuples crossed with a sequence".into())
+                })?;
+                let mut out = Vec::with_capacity(members.len());
+                for m in members {
+                    let Value::Scalar(t) = &*m.value else {
+                        return Ok(None);
+                    };
+                    let as_seq = self.tuple_datatype_as_seq(*t, elem, tm)?;
+                    out.push(Member {
+                        value: Rc::new(Value::Scalar(as_seq)),
+                        present: m.present,
+                    });
+                }
+                let seq_sort = crate::sorts::seq_sort(
+                    crate::sorts::seq_element(e_sort, tm).ok_or(EncodeError::ShapeClash)?,
+                    tm,
+                );
+                let rebuilt = self.native_set_of(&out, seq_sort, tm)?;
+                Ok(Some(tm.mk_set_member(e, rebuilt)))
+            }
+            (false, true) if is_tuple(e_sort) => {
+                let as_seq = self.tuple_datatype_as_seq(e, e_sort, tm)?;
+                Ok(Some(tm.mk_set_member(as_seq, set)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// A tuple-datatype term as the sequence it also is: `<<t[1], …, t[n]>>`
+    /// over the shared base array, at the one sort every field has.
+    fn tuple_datatype_as_seq(
+        &mut self,
+        t: TermId,
+        sort: SortId,
+        tm: &mut TermManager,
+    ) -> Result<TermId> {
+        let fields = self
+            .struct_fields(sort, tm)
+            .ok_or(EncodeError::ShapeClash)?;
+        let mut items = Vec::with_capacity(fields.len());
+        for (name, field_sort) in &fields {
+            let sel = tm.mk_dt_selector(name, t, *field_sort);
+            items.push(sel);
+        }
+        let elem = match items.first() {
+            None => {
+                return Err(EncodeError::Unsupported(
+                    "an empty tuple crossed with a sequence: no element sort".into(),
+                ));
+            }
+            Some(first) => {
+                let e = self.sort_of(*first, tm)?;
+                let same = items
+                    .iter()
+                    .map(|i| self.sort_of(*i, tm))
+                    .collect::<Result<Vec<_>>>()?
+                    .iter()
+                    .all(|s| *s == e);
+                if !same {
+                    return Err(EncodeError::Unsupported(
+                        "a heterogeneous tuple crossed with a sequence".into(),
+                    ));
+                }
+                e
+            }
+        };
+        let seq_sort = crate::sorts::seq_sort(elem, tm);
+        let mut built = self.empty_seq(seq_sort, elem, tm)?;
+        for i in items {
+            built = self.seq_append(built, i, seq_sort, tm)?;
+        }
+        Ok(built)
+    }
+
     /// Two values as sequence terms, when exactly one of them is a structural
     /// tuple and the other is a sequence.
     ///
@@ -2539,6 +2650,16 @@ impl Encoder {
             Kera::In(a, s) => match self.set_repr(s, tm)? {
                 SetRepr::Native(set) => {
                     let e = self.go(a, tm)?;
+                    // A sequence datatype against a set of tuple datatypes,
+                    // or the reverse – the same crossing `=` makes
+                    // (`seq_pair`), for membership: `ApaFoldSet(Append, <<>>,
+                    // {1, 2, 3}) \in { <<1, 2, 3>>, … }` has the fold's
+                    // result as a sequence and the literal's members as
+                    // tuples, and a membership across two sorts is nothing
+                    // the solver can decide.
+                    if let Some(t) = self.seq_cross_membership(e, set, tm)? {
+                        return scalar(t);
+                    }
                     scalar(tm.mk_set_member(e, set))
                 }
                 SetRepr::Arena(cell) => {
@@ -3815,23 +3936,21 @@ impl Encoder {
                         // `F(a, b) == a * b + a` – the encoder answered `8`
                         // and the replay expected `9`.
                         //
-                        // The operator is therefore classified before the
-                        // set is folded, and one whose composition is not
-                        // provably order-independent **declines** unless the
-                        // set has at most one member (where every order is the
-                        // same order). Declining is exit 75, not a guess.
-                        if !set_fold_order_independent(body, acc, elem, collection)
-                            && !at_most_one_element(collection)
-                        {
-                            return Err(EncodeError::Unsupported(
-                                "an `ApaFoldSet` whose operator is not \
-                                 associative and commutative; TLA+ specifies no \
-                                 fold order for a set, so folding it in \
-                                 candidate order would not be a property of \
-                                 the specification"
-                                    .into(),
-                            ));
-                        }
+                        // So the operator is classified first. An order-
+                        // independent one folds in candidate order. Any
+                        // other folds in **some** order – which is Apalache's
+                        // semantics: `FoldSetRule` enumerates the set by an
+                        // unknown bijection and lets the solver pick it, so
+                        // a violation reachable under some order is reported
+                        // and `NoError` means every order. Here the orders
+                        // are the permutations of a small literal set, the
+                        // result an `ite` over them under a fresh index: the
+                        // same existential, written out. A set that is not a
+                        // small fully-present candidate list has too many
+                        // orders to write, and declines as before.
+                        let order_independent =
+                            set_fold_order_independent(body, acc, elem, collection)
+                                || at_most_one_element(collection);
                         // A fold needs a candidate list, exactly as a bounded
                         // quantifier does, so it goes through the same
                         // coercion: a set-sorted term this encoder built is a
@@ -3855,27 +3974,129 @@ impl Encoder {
                             let seq_sort = crate::sorts::seq_sort(elem_sort, tm);
                             a = Rc::new(Value::Scalar(self.empty_seq(seq_sort, elem_sort, tm)?));
                         }
-                        for (i, m) in cell.members.iter().enumerate() {
-                            let mut counts = vec![m.present];
-                            for earlier in &cell.members[..i] {
-                                let same = self.shape(eq_values(&m.value, &earlier.value, tm))?;
-                                let dup = tm.mk_and([earlier.present, same]);
-                                counts.push(tm.mk_not(dup));
+                        // One fold, in the order the members are given: a step
+                        // takes effect only when the candidate is present
+                        // **and** is not a duplicate of an earlier present
+                        // one – the guard `cardinality` uses and the one
+                        // Apalache builds in `SetOps.dedup`. Without the
+                        // second half, `ApaFoldSet(+, 0, {x, y})` would answer
+                        // `x + y` when `x = y`.
+                        fn fold_in_order(
+                            this: &mut Encoder,
+                            members: &[Member],
+                            mut a: Rc<Value>,
+                            acc: &Name,
+                            elem: &Name,
+                            body: &KeraRef,
+                            tm: &mut TermManager,
+                        ) -> Result<Rc<Value>> {
+                            for (i, m) in members.iter().enumerate() {
+                                let mut counts = vec![m.present];
+                                for earlier in &members[..i] {
+                                    let same =
+                                        this.shape(eq_values(&m.value, &earlier.value, tm))?;
+                                    let dup = tm.mk_and([earlier.present, same]);
+                                    counts.push(tm.mk_not(dup));
+                                }
+                                let counts = tm.mk_and(counts);
+                                let stepped = this.with_two_bound(
+                                    acc,
+                                    Rc::clone(&a),
+                                    elem,
+                                    Rc::clone(&m.value),
+                                    body,
+                                    tm,
+                                )?;
+                                let picked = ite_values(counts, &stepped, &a, tm)
+                                    .ok_or(EncodeError::ShapeClash)?;
+                                a = Rc::new(picked);
                             }
-                            let counts = tm.mk_and(counts);
-                            let stepped = self.with_two_bound(
-                                acc,
-                                Rc::clone(&a),
-                                elem,
-                                Rc::clone(&m.value),
-                                body,
-                                tm,
-                            )?;
-                            let picked = ite_values(counts, &stepped, &a, tm)
-                                .ok_or(EncodeError::ShapeClash)?;
-                            a = Rc::new(picked);
+                            Ok(a)
+                        }
+                        if order_independent {
+                            a = fold_in_order(self, &cell.members, a, acc, elem, body, tm)?;
+                        } else {
+                            const MAX_ORDERED_MEMBERS: usize = 6;
+                            if !members_all_present(&cell.members, tm)
+                                || cell.members.len() > MAX_ORDERED_MEMBERS
+                            {
+                                return Err(EncodeError::Unsupported(
+                                    "an `ApaFoldSet` whose operator is not associative and \
+                                     commutative, over a set that is not a literal of at most 6 \
+                                     members: TLA+ specifies no fold order for a set, and every \
+                                     order would have to be written out"
+                                        .into(),
+                                ));
+                            }
+                            let n = cell.members.len();
+                            let results = permutations(n)
+                                .into_iter()
+                                .map(|p| {
+                                    let members: Vec<Member> =
+                                        p.iter().map(|&i| cell.members[i].clone()).collect();
+                                    fold_in_order(
+                                        self,
+                                        &members,
+                                        Rc::clone(&a),
+                                        acc,
+                                        elem,
+                                        body,
+                                        tm,
+                                    )
+                                })
+                                .collect::<Result<Vec<_>>>()?;
+                            // A fresh result, constrained to be one of
+                            // the orders' results – a disjunction of
+                            // equalities, which the solver decides, where a
+                            // 720-way `ite` over datatype terms it did not.
+                            // The solver picks the order, as Apalache's
+                            // bijection does. A function's result is a
+                            // domain and a graph, so the fresh value is a
+                            // pair of them.
+                            if results.iter().all(|r| matches!(&**r, Value::Fun { .. })) {
+                                let (dom_sort, arr_sort) = match &*results[0] {
+                                    Value::Fun { domain, array } => {
+                                        (self.sort_of(*domain, tm)?, self.sort_of(*array, tm)?)
+                                    }
+                                    _ => unreachable!("all results are functions"),
+                                };
+                                let n = self.fresh;
+                                self.fresh = self.fresh.wrapping_add(1);
+                                let dom = tm.mk_var(&format!("@@fold_order_dom_{n}"), dom_sort);
+                                let arr = tm.mk_var(&format!("@@fold_order_arr_{n}"), arr_sort);
+                                let mut same = Vec::with_capacity(results.len());
+                                for r in &results {
+                                    let Value::Fun { domain, array } = &**r else {
+                                        unreachable!("all results are functions");
+                                    };
+                                    let d = tm.mk_eq(dom, *domain);
+                                    let g = tm.mk_eq(arr, *array);
+                                    same.push(tm.mk_and([d, g]));
+                                }
+                                self.side.push(tm.mk_or(same));
+                                a = Rc::new(Value::Fun {
+                                    domain: dom,
+                                    array: arr,
+                                });
+                            } else {
+                                let mut terms = Vec::with_capacity(results.len());
+                                for r in &results {
+                                    terms.push(self.reify(r, tm)?);
+                                }
+                                let sort = self.sort_of(terms[0], tm)?;
+                                let name = format!("@@fold_order_{}", self.fresh);
+                                self.fresh = self.fresh.wrapping_add(1);
+                                let picked = tm.mk_var(&name, sort);
+                                let same = terms
+                                    .iter()
+                                    .map(|t| tm.mk_eq(picked, *t))
+                                    .collect::<Vec<_>>();
+                                self.side.push(tm.mk_or(same));
+                                a = Rc::new(Value::Scalar(picked));
+                            }
                         }
                     }
+
                     // A sequence has neither problem: every element is there,
                     // once, in order. It does have to *be* a sequence – a
                     // literal tuple, which is what a TLA+ sequence is – and a
@@ -5051,6 +5272,28 @@ fn mentions(term: &KeraRef, name: &Name) -> bool {
 /// `{}` or `{e}`. Every other shape – a longer literal, a range, anything
 /// symbolic – has either more members or members not known at encode time,
 /// both of which need the operator audit above.
+/// Every permutation of `0..n`, by Heap's algorithm.
+fn permutations(n: usize) -> Vec<Vec<usize>> {
+    let mut out = Vec::new();
+    let mut a: Vec<usize> = (0..n).collect();
+    let mut c = vec![0usize; n];
+    out.push(a.clone());
+    let mut i = 1;
+    while i < n {
+        if c[i] < i {
+            let j = if i % 2 == 0 { 0 } else { c[i] };
+            a.swap(j, i);
+            out.push(a.clone());
+            c[i] += 1;
+            i = 1;
+        } else {
+            c[i] = 0;
+            i += 1;
+        }
+    }
+    out
+}
+
 fn at_most_one_element(t: &KeraRef) -> bool {
     matches!(t.as_ref(), Kera::SetEnum(xs) if xs.len() <= 1)
 }

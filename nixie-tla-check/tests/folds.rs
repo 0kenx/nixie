@@ -256,21 +256,77 @@ fn a_fold_reads_the_state() {
 // encoder folded in candidate order while the evaluator folded in sorted
 // order, and `F(a, b) == (a + 1) * (b + 1)` over `{3, 2}` answered `15` on
 // one side and `16` on the other – a replay disagreement that was surfaced as
-// "possibly spurious" rather than refused. The audit declines the fold
-// outright; these tests pin both sides of that.
+// "possibly spurious" rather than refused. The audit then declined the fold
+// outright; now a non-AC operator over a small literal set folds in **some**
+// order (every permutation, the solver's pick – Apalache's semantics), and
+// only a set with too many orders to write declines.
 
 /// The reproducer: an operator whose composition is order-dependent –
-/// `F(a, b) == (a + 1) * (b + 1)` folds `{2, 3}` to `16` in ascending order
-/// and `{3, 2}` to `15` in written order. Before the audit the encoder
-/// answered with the written order and the replay expected the sorted one.
-/// It must be **declined**, never answered.
+/// `F(a, b) == (a + 1) * (b + 1)` folds `{3, 2}` to `16` in ascending order
+/// and to `15` in written order. Before the audit the encoder answered with
+/// the written order and the replay expected the sorted one. Now the fold is
+/// **some** order, as Apalache's `FoldSetRule` has it (an unknown enumeration
+/// the solver picks): a claim that holds under every order is `NoError`, one
+/// violated under the sorted order (which the replay reads) is `Violation`,
+/// and one violated only under another order is a counterexample the replay
+/// cannot confirm – `Unknown`, never a false `Error`.
 #[test]
-fn a_non_ac_operator_over_a_set_declines() {
+fn a_non_ac_operator_folds_in_some_order() {
+    // Both orders of `{2, 3}` under `a + b * b` give `13`: `NoError`.
+    holds(
+        "x",
+        "F(a, b) == a + b * b",
+        "x = 0",
+        "ApaFoldSet(F, 0, {3, 2}) = 13",
+    );
+    // The sorted order gives `15`: a violation the replay confirms.
+    assert_eq!(
+        claim(
+            "x",
+            "F(a, b) == (a + 1) * (b + 1)",
+            "x = 0",
+            "ApaFoldSet(F, 0, {3, 2}) = 15",
+        ),
+        Outcome::Violation { step: 0 }
+    );
+    // The other order gives `15` too, so `= 16` is violated under it: the
+    // solver finds it, the replay (sorted) does not.
+    assert!(matches!(
+        claim(
+            "x",
+            "F(a, b) == (a + 1) * (b + 1)",
+            "x = 0",
+            "ApaFoldSet(F, 0, {3, 2}) = 16",
+        ),
+        Outcome::Unknown(_)
+    ));
+}
+
+/// Subtraction is not commutative, but `{1, 2}` folds to `-3` under both
+/// orders: `NoError` by the existential reading, decided.
+#[test]
+fn a_non_commutative_operator_over_two_elements() {
+    holds("x", SUB, "x = 0", "ApaFoldSet(Sub, 0, {1, 2}) = -3");
+    // `0 - 1 - 2` and `0 - 2 - 1` differ from `-2`: violated under every order.
+    assert_eq!(
+        claim("x", SUB, "x = 0", "ApaFoldSet(Sub, 0, {1, 2}) = -2"),
+        Outcome::Violation { step: 0 }
+    );
+}
+
+/// A set that is not a small literal has too many orders to write out: the
+/// fold declines by name, as every non-AC fold did before.
+#[test]
+fn a_non_ac_operator_over_a_large_or_symbolic_set_declines() {
+    let big = (1..=7)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
     let src = spec(
         "x",
         "F(a, b) == (a + 1) * (b + 1)",
         "x = 0",
-        "ApaFoldSet(F, 0, {3, 2}) = 16",
+        &format!("ApaFoldSet(F, 0, {{{big}}}) = 16"),
     );
     let parsed = nixie_tla_syntax::parse_file(&src).expect("parses");
     let loaded = nixie_tla_syntax::LoadedSpec::single(parsed);
@@ -288,20 +344,6 @@ fn a_non_ac_operator_over_a_set_declines() {
     );
 }
 
-/// Subtraction is not commutative, so a two-element set declines too – every
-/// order-sensitivity argument starts at two members.
-#[test]
-fn a_non_commutative_operator_declines_over_two_elements() {
-    let src = spec("x", SUB, "x = 0", "ApaFoldSet(Sub, 0, {1, 2}) = -3");
-    let parsed = nixie_tla_syntax::parse_file(&src).expect("parses");
-    let loaded = nixie_tla_syntax::LoadedSpec::single(parsed);
-    let module = loaded.root_module().expect("has a root module");
-    let mut tm = TermManager::new();
-    let mut bmc =
-        Bmc::prepare(&loaded, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
-    assert!(bmc.check(0, &mut tm).is_err());
-}
-
 /// A singleton has one order, so the audit does not refuse it: any operator
 /// folds a one-member set to exactly one value.
 #[test]
@@ -310,22 +352,39 @@ fn a_singleton_set_folds_any_operator() {
 }
 
 /// An accumulator mentioned twice does not commute even under `+`:
-/// `A(a, b) == a + a + b` composes to `2·(…)+b`, and the orders disagree.
+/// `A(a, b) == a + a + b` composes to `2·(…)+b`, and the orders disagree:
+/// `{1, 2}` folds to `4` ascending and `5` the other way. A claim false
+/// under every order is a violation; one false only under the other order
+/// is the replay's `Unknown`.
 #[test]
-fn an_accumulator_twice_in_an_add_chain_declines() {
-    let src = spec(
-        "x",
-        "A(a, b) == a + a + b",
-        "x = 0",
-        "ApaFoldSet(A, 0, {1, 2}) = 6",
+fn an_accumulator_twice_in_an_add_chain_folds_in_some_order() {
+    assert_eq!(
+        claim(
+            "x",
+            "A(a, b) == a + a + b",
+            "x = 0",
+            "ApaFoldSet(A, 0, {1, 2}) = 6",
+        ),
+        Outcome::Violation { step: 0 }
     );
-    let parsed = nixie_tla_syntax::parse_file(&src).expect("parses");
-    let loaded = nixie_tla_syntax::LoadedSpec::single(parsed);
-    let module = loaded.root_module().expect("has a root module");
-    let mut tm = TermManager::new();
-    let mut bmc =
-        Bmc::prepare(&loaded, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
-    assert!(bmc.check(0, &mut tm).is_err());
+    assert!(matches!(
+        claim(
+            "x",
+            "A(a, b) == a + a + b",
+            "x = 0",
+            "ApaFoldSet(A, 0, {1, 2}) = 4",
+        ),
+        Outcome::Unknown(_)
+    ));
+    assert_eq!(
+        claim(
+            "x",
+            "A(a, b) == a + a + b",
+            "x = 0",
+            "ApaFoldSet(A, 0, {1, 2}) = 5",
+        ),
+        Outcome::Violation { step: 0 }
+    );
 }
 
 /// `Max`- and `Min`-shaped conditionals are associative, commutative and
@@ -360,9 +419,12 @@ fn the_function_update_idiom_folds() {
     );
 }
 
-/// An update whose value reads the whole accumulator does not commute.
+/// An update whose value reads the whole accumulator does not commute, but
+/// here every order writes `2` at both keys: a violation under every order,
+/// which the replay confirms (the function result is a domain and a graph,
+/// each picked from the orders' results).
 #[test]
-fn a_function_update_reading_the_whole_accumulator_declines() {
+fn a_function_update_reading_the_whole_accumulator_folds_in_some_order() {
     let src = spec(
         "x",
         "A(p, q) == [p EXCEPT ![q] = Cardinality(DOMAIN p)]\nf == [v \\in {\"a\", \"b\"} |-> 0]",
@@ -375,7 +437,10 @@ fn a_function_update_reading_the_whole_accumulator_declines() {
     let mut tm = TermManager::new();
     let mut bmc =
         Bmc::prepare(&loaded, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
-    assert!(bmc.check(0, &mut tm).is_err());
+    assert_eq!(
+        bmc.check(0, &mut tm).expect("checks"),
+        Outcome::Violation { step: 0 }
+    );
 }
 
 /// A fold that rebuilds a set – `FoldSetSet.tla`'s shape, and `RemakeSet`
@@ -422,11 +487,10 @@ fn a_fold_whose_step_writes_the_elements_own_key_is_order_free() {
     let mut tm = TermManager::new();
     let mut bmc =
         Bmc::prepare(&loaded, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
-    let err = bmc
-        .check(0, &mut tm)
-        .expect_err("a non-injective key declines");
-    assert!(
-        err.to_string().contains("associative and commutative"),
-        "{err}"
+    // A non-injective key: every order writes `1` at `[1][1]`, so the fold
+    // is not `x` under any order – a violation the replay confirms.
+    assert_eq!(
+        bmc.check(0, &mut tm).expect("checks"),
+        Outcome::Violation { step: 0 }
     );
 }
