@@ -1279,6 +1279,21 @@ pub(crate) enum Frame<'a> {
         /// The fold's element name.
         elem: Name,
     },
+    /// Rebuild a one-argument application as `Opaque(name, arg)`: the names
+    /// Apalache binds in its own right, whose carried text is a dummy
+    /// (`__ApalacheSeqCapacity`, `__NotSupportedByModelChecker`).
+    OpaqueAs {
+        /// The kernel name.
+        name: Name,
+    },
+    /// Build `__ApalacheMkSeq(N, F)`: `<<F(1), …, F(N)>>` as the function
+    /// `[i \in 1..N |-> F(i)]`. The bound `N` is on the stack below the
+    /// operator's body, lowered with its parameter bound to `var` – a term
+    /// rather than a literal, so the encoder says where it is not enumerable.
+    BuildMkSeqOver {
+        /// The bound variable's fresh name.
+        var: Name,
+    },
     /// Build `sym(x, y)` for a built-in operator symbol passed as an
     /// argument: two values on the stack, one infix table lookup.
     BuildBuiltinOp {
@@ -2133,14 +2148,18 @@ impl core::fmt::Display for DescribeKind<'_> {
 
 /// The fold an operator name denotes, if it is one of Apalache's.
 ///
-/// Only the two whose signatures `Apalache.tla` pins down. The community
-/// modules' `FoldSet` / `FoldLeft` take their operator differently, and reading
-/// one signature as another would fold the wrong argument silently, so they are
-/// deliberately not guessed at here.
+/// Only the two whose signatures `Apalache.tla` pins down, under either name:
+/// `ApaFoldSet` is what a specification writes, and `__ApalacheFoldSet` is
+/// what Apalache's rewired community modules (`SequencesExt`, `Functions`,
+/// `FiniteSetsExt`, `Bags`) call – their text on the search path carries a
+/// dummy body for it (`__v`), which inlined would fold to nothing. The
+/// community modules' `FoldSet` / `FoldLeft` take their operator differently,
+/// and reading one signature as another would fold the wrong argument
+/// silently, so they are deliberately not guessed at here.
 fn fold_kind(name: &str, argc: usize) -> Option<FoldOver> {
     match (name, argc) {
-        ("ApaFoldSet", 3) => Some(FoldOver::Set),
-        ("ApaFoldSeqLeft", 3) => Some(FoldOver::SeqLeft),
+        ("ApaFoldSet" | "__ApalacheFoldSet", 3) => Some(FoldOver::Set),
+        ("ApaFoldSeqLeft" | "__ApalacheFoldSeq", 3) => Some(FoldOver::SeqLeft),
         _ => None,
     }
 }

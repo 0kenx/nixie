@@ -3232,6 +3232,19 @@ impl Encoder {
                         };
                         match tm.sorts.get(sort).map(|s| s.kind.clone()) {
                             Some(nixie_core::SortKind::Array { domain, range }) => (domain, range),
+                            _ if crate::sorts::seq_element(sort, tm).is_some() => {
+                                // `[i \in 1..n |-> e]` handed to a sequence
+                                // operator is typed `Seq(e)` – a sequence
+                                // *is* a function on `1..n`, and the empty one
+                                // is the function on `Int` at `e` (the
+                                // operators take the cast; the comparison with
+                                // a tuple crosses the shapes in `eq_values`).
+                                (
+                                    tm.sorts.int_sort,
+                                    crate::sorts::seq_element(sort, tm)
+                                        .ok_or(EncodeError::ShapeClash)?,
+                                )
+                            }
                             _ => {
                                 return Err(EncodeError::Unsupported(
                                     "a function whose declared sort is not an array".into(),
@@ -3366,9 +3379,53 @@ impl Encoder {
                     // refused rather than approximated.
                     Value::Tuple(parts) => {
                         let Some(n) = ground_int(i) else {
-                            return Err(EncodeError::Unsupported(
-                                "a tuple indexed by a non-literal".into(),
-                            ));
+                            // A *sequence* literal read at a symbolic index –
+                            // `s[i]` inside `{ s[i] : i \in DOMAIN s }`, the
+                            // community `ToSet` – is a window read: the tuple
+                            // as the sequence datatype it also is, at the
+                            // element sort inference gave the literal. A
+                            // heterogeneous tuple has no such reading and is
+                            // refused, as before.
+                            // At the sort inference gave the literal when
+                            // that is a sequence; else at the one sort every
+                            // component has – a homogeneous tuple is a
+                            // sequence of that element type, which is also
+                            // what the TLA+ `<<1, 2, 3>>` literal denotes.
+                            let mut items = Vec::with_capacity(parts.len());
+                            for item in parts.clone() {
+                                items.push(self.reify(&item, tm)?);
+                            }
+                            let elem = match self
+                                .node_sorts
+                                .get(&Rc::as_ptr(f))
+                                .copied()
+                                .and_then(|s| crate::sorts::seq_element(s, tm))
+                            {
+                                Some(e) => Some(e),
+                                None => match items.first() {
+                                    None => None,
+                                    Some(first) => {
+                                        let e = self.sort_of(*first, tm)?;
+                                        let all = items
+                                            .iter()
+                                            .all(|t| self.sort_of(*t, tm).is_ok_and(|s| s == e));
+                                        all.then_some(e)
+                                    }
+                                },
+                            };
+                            let Some(elem) = elem else {
+                                return Err(EncodeError::Unsupported(
+                                    "a tuple indexed by a non-literal".into(),
+                                ));
+                            };
+                            let sort = crate::sorts::seq_sort(elem, tm);
+                            let mut built = self.empty_seq(sort, elem, tm)?;
+                            for e in items {
+                                built = self.seq_append(built, e, sort, tm)?;
+                            }
+                            let index = self.go(i, tm)?;
+                            let at = self.seq_at(built, index, sort, tm)?;
+                            return scalar(at);
                         };
                         let idx = usize::try_from(&n).ok().filter(|k| *k >= 1);
                         let Some(v) = idx.and_then(|k| parts.get(k - 1)) else {
@@ -3676,6 +3733,20 @@ impl Encoder {
                         // be the shape of the bug Apalache fixed for infinite
                         // sets (their issue 1691), and the same wrong answer.
                         let cell = self.set(collection, tm)?;
+                        // The base `<<>>` starts the accumulator in the
+                        // *sequence* shape when the elements are scalar, for
+                        // the reason the sequence branch below gives: a step
+                        // that appends yields a one-element sequence, and an
+                        // `ite` between that and the empty tuple has no one
+                        // shape to be (`SequencesExt!SetToSeq`).
+                        if let Value::Tuple(parts) = &*a
+                            && parts.is_empty()
+                            && let Some(Value::Scalar(f)) = cell.members.first().map(|m| &*m.value)
+                            && let Ok(elem_sort) = self.sort_of(*f, tm)
+                        {
+                            let seq_sort = crate::sorts::seq_sort(elem_sort, tm);
+                            a = Rc::new(Value::Scalar(self.empty_seq(seq_sort, elem_sort, tm)?));
+                        }
                         for (i, m) in cell.members.iter().enumerate() {
                             let mut counts = vec![m.present];
                             for earlier in &cell.members[..i] {
@@ -3853,6 +3924,9 @@ impl Encoder {
                 if matches!(
                     (name.as_str(), args.len()),
                     ("Len", 1)
+                        // Apalache's sequence capacity, the length here (see
+                        // the lowerer): the carried modules' one use of it.
+                        | ("__ApalacheSeqCapacity", 1)
                         | ("Append", 2)
                         | ("Head", 1)
                         | ("Tail", 1)
@@ -3871,7 +3945,7 @@ impl Encoder {
                 if let Value::Tuple(items) = &*value {
                     let items = items.clone();
                     return match name.as_str() {
-                        "Len" => {
+                        "Len" | "__ApalacheSeqCapacity" => {
                             let n = i64::try_from(items.len()).map_err(|_| {
                                 EncodeError::Unsupported("a sequence longer than i64".into())
                             })?;
@@ -3968,7 +4042,71 @@ impl Encoder {
                         .to_string();
                     return scalar(tm.mk_dt_constructor(&ctor, [zero, len, array], seq_sort));
                 }
-                let Value::Scalar(target) = &*value else {
+                // A function on a finite, fully present domain is the
+                // sequence of its values – `__ApalacheMkSeq`'s result, which
+                // the carried modules hand to `SubSeq` – read here as the
+                // `FunAsSeq` cast at the domain's size. The element sort is
+                // the array's range, which must agree with the one inference
+                // gave the term.
+                let seq_value: Rc<Value> = match &*value {
+                    Value::Fun { domain, array } => {
+                        let members = self.candidates_of(*domain, 0, tm).ok_or_else(|| {
+                            EncodeError::NotEnumerable(
+                                "a function over a domain with no candidate list, read as a \
+                                 sequence"
+                                    .into(),
+                            )
+                        })?;
+                        if !members_all_present(&members, tm) {
+                            return Err(EncodeError::Unsupported(
+                                "a function over a guarded domain, read as a sequence".into(),
+                            ));
+                        }
+                        let n = i64::try_from(members.len()).map_err(|_| {
+                            EncodeError::Unsupported("a sequence longer than i64".into())
+                        })?;
+                        let array_sort = self.sort_of(*array, tm)?;
+                        let Some(nixie_core::SortKind::Array {
+                            domain,
+                            range: elem,
+                        }) = tm.sorts.get(array_sort).map(|s| s.kind.clone())
+                        else {
+                            return Err(EncodeError::Unsupported(
+                                "a function read as a sequence whose graph is not an array".into(),
+                            ));
+                        };
+                        if domain != tm.sorts.int_sort {
+                            return Err(EncodeError::Unsupported(
+                                "a function read as a sequence whose array is not Int-keyed".into(),
+                            ));
+                        }
+                        // When inference gave the term a sort, it is this one.
+                        if let Some(given) = self.node_sorts.get(&Rc::as_ptr(term)).copied()
+                            && crate::sorts::seq_element(given, tm) != Some(elem)
+                        {
+                            return Err(EncodeError::Unsupported(
+                                "a function read as a sequence at another element sort than its \
+                                 graph's"
+                                    .into(),
+                            ));
+                        }
+                        let sort = crate::sorts::seq_sort(elem, tm);
+                        let ctor = tm
+                            .sorts
+                            .datatype_name(sort)
+                            .ok_or(EncodeError::ShapeClash)?
+                            .to_string();
+                        let zero = tm.mk_int(num_bigint::BigInt::from(0));
+                        let len = tm.mk_int(num_bigint::BigInt::from(n));
+                        Rc::new(Value::Scalar(tm.mk_dt_constructor(
+                            &ctor,
+                            [zero, len, *array],
+                            sort,
+                        )))
+                    }
+                    _ => Rc::clone(&value),
+                };
+                let Value::Scalar(target) = &*seq_value else {
                     return Err(EncodeError::Unsupported(format!(
                         "`{name}` applied to something that is not a sequence"
                     )));
@@ -3981,7 +4119,7 @@ impl Encoder {
                     )));
                 };
                 match name.as_str() {
-                    "Len" => scalar(self.seq_len(target, tm)),
+                    "Len" | "__ApalacheSeqCapacity" => scalar(self.seq_len(target, tm)),
                     "Append" => {
                         let v = self.value(&args[1], tm)?;
                         let e = self.reify(&v, tm)?;
@@ -4234,6 +4372,24 @@ impl Encoder {
                     ));
                 };
                 scalar(tm.mk_var(&format!("@case_no_match_{}", sort.0), sort))
+            }
+            // Apalache's own refusal, by its own message: the carried
+            // community modules name the operators it does not support
+            // this way (`MapThenFoldSet`, `FoldBag`, `TupleOf`, …), and the
+            // checker fails at rewriting time when one is reached. Refused
+            // here when reached, for the same reason and with the same words.
+            Kera::Opaque(name, args)
+                if name.as_str() == "__NotSupportedByModelChecker" && args.len() == 1 =>
+            {
+                let Kera::Str(what) = args[0].as_ref() else {
+                    return Err(EncodeError::Unsupported(
+                        "`__NotSupportedByModelChecker` with a non-literal message".into(),
+                    ));
+                };
+                let what = what.clone();
+                Err(EncodeError::Unsupported(format!(
+                    "an operator Apalache's own modules refuse by the model checker: {what}"
+                )))
             }
             Kera::Opaque(name, args) if matches!((name.as_str(), args.len()), ("IsABag", 1)) => {
                 let f = self.value(&args[0], tm)?;

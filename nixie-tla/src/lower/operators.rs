@@ -130,6 +130,25 @@ impl<'a> Lowerer<'a> {
                 }
                 .rc(),
             )),
+            // `__ApalacheSeqCapacity(s)`: Apalache's sequences are arrays
+            // of a fixed capacity, and this is their capacity. Every carried
+            // community module (`library/`) uses it one way – build
+            // `__ApalacheMkSeq(Capacity(s) (+ 1), F)` and trim the result to
+            // the length it wants with `SubSeq` – so any capacity of at least
+            // `Len(s)` gives the same answer, and the length is the least one.
+            // The sequences this checker builds have no spare room and no
+            // other reader of a capacity.
+            ("__ApalacheSeqCapacity", 1) => {
+                Ok(Some(Kera::Opaque(Name("Len".into()), vec![k(0)]).rc()))
+            }
+            // `__NotSupportedByModelChecker(msg)`: Apalache's way of naming
+            // an operator it refuses in its own rewires. Carried as an
+            // opaque node, which the encoder refuses *by that message* where
+            // it is reached – a definition nobody calls costs nothing, as in
+            // Apalache, whose error comes at rewriting time.
+            ("__NotSupportedByModelChecker", 1) => Ok(Some(
+                Kera::Opaque(Name("__NotSupportedByModelChecker".into()), vec![k(0)]).rc(),
+            )),
             // Apalache's assignment `x := e` is **equality**. `Apalache.tla`
             // defines it for TLC as `__x := __e == __x = __e`; Apalache reads
             // it as `ApalacheOper.assign`, typed `(a, a) => Bool`

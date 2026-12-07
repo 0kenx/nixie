@@ -540,7 +540,8 @@ fn front_end_mode(mode: &str, it: &mut impl Iterator<Item = String>) -> u8 {
         println!("EXITCODE: ERROR ({EXIT_SYSTEM})");
         return EXIT_SYSTEM;
     }
-    let mut loader = nixie_tla_syntax::Loader::new();
+    let mut loader =
+        nixie_tla_syntax::Loader::new().with_library(nixie_tla_check::library::apalache());
     if let Some(dir) = spec.parent().filter(|d| !d.as_os_str().is_empty()) {
         loader = loader.with_search_path(dir);
     }
@@ -782,7 +783,8 @@ fn run(args: &Args) -> u8 {
         return EXIT_SYSTEM;
     }
 
-    let mut loader = nixie_tla_syntax::Loader::new();
+    let mut loader =
+        nixie_tla_syntax::Loader::new().with_library(nixie_tla_check::library::apalache());
     // The specification's own directory, so `EXTENDS` of a sibling module
     // resolves the way it does for every other TLA+ tool.
     if let Some(dir) = args.spec.parent().filter(|d| !d.as_os_str().is_empty()) {

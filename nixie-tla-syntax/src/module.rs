@@ -159,6 +159,12 @@ impl LoadedSpec {
 #[derive(Debug, Default, Clone)]
 pub struct Loader {
     search_paths: Vec<PathBuf>,
+    /// Modules whose text is carried in the binary rather than on disk, by
+    /// name: consulted before any directory, as a file of the same name
+    /// would be. A tool that ships a library its specs extend without
+    /// installing it anywhere (as Apalache carries the rewired community
+    /// modules in its jar) registers them here.
+    embedded: BTreeMap<&'static str, &'static str>,
 }
 
 impl Loader {
@@ -166,6 +172,23 @@ impl Loader {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Carry a module's text in the loader, under its module name.
+    #[must_use]
+    pub fn with_embedded(mut self, name: &'static str, text: &'static str) -> Self {
+        self.embedded.insert(name, text);
+        self
+    }
+
+    /// Carry a whole library: `(name, text)` pairs, as [`Loader::with_embedded`].
+    #[must_use]
+    pub fn with_library<I>(mut self, library: I) -> Self
+    where
+        I: IntoIterator<Item = (&'static str, &'static str)>,
+    {
+        self.embedded.extend(library);
+        self
     }
 
     /// Add a directory to search for `.tla` files.
@@ -330,6 +353,12 @@ impl Loader {
     }
 
     fn find_and_parse(&self, name: &str, dirs: &[PathBuf]) -> Option<Module> {
+        if let Some(src) = self.embedded.get(name) {
+            // A carried module that does not parse is a defect of the tool,
+            // not of the spec: it is reported as missing all the same, which
+            // is the honest reading of "no text found".
+            return crate::parser::parse_file(src).ok().map(|p| p.module);
+        }
         for dir in dirs {
             let candidate = dir.join(format!("{name}.tla"));
             if !candidate.is_file() {

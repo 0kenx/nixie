@@ -350,6 +350,9 @@ pub struct Inference {
     roots: Vec<KeraRef>,
     budget: usize,
     spent: usize,
+    /// The node whose `build` was running when the walk stopped – the
+    /// innermost expression a type error is about, for the diagnostic.
+    building: Option<KeraRef>,
 }
 
 impl Default for Inference {
@@ -372,6 +375,7 @@ impl Inference {
             roots: Vec::new(),
             budget: DEFAULT_BUDGET,
             spent: 0,
+            building: None,
         }
     }
 
@@ -654,9 +658,19 @@ impl Inference {
                 }
                 Ok(())
             }
+            // The tuple survives, as the more precise shape of a literal –
+            // except the *empty* one, which has no component to be precise
+            // about: `[i \in 1..0 |-> e] = <<>>` must not leave the
+            // function typed as a 0-field datatype, which has no element
+            // sort to build it at (the community `Reverse(<<>>)`). The
+            // function survives that one, its domain pinned to `Int`.
             (Ty::Tuple(xs), Ty::Fun(d, r)) => {
                 let int = self.int_ty()?;
                 work.push((*d, int));
+                if xs.is_empty() {
+                    self.set_slot(rx, Slot::Link(ry));
+                    return Ok(());
+                }
                 for p in xs {
                     work.push((*p, *r));
                 }
@@ -666,6 +680,10 @@ impl Inference {
             (Ty::Fun(d, r), Ty::Tuple(xs)) => {
                 let int = self.int_ty()?;
                 work.push((*d, int));
+                if xs.is_empty() {
+                    self.set_slot(ry, Slot::Link(rx));
+                    return Ok(());
+                }
                 for p in xs {
                     work.push((*p, *r));
                 }
@@ -1108,6 +1126,7 @@ impl Inference {
                     if self.memo.contains_key(&Rc::as_ptr(node)) {
                         continue;
                     }
+                    self.building = Some(Rc::clone(node));
                     let t = self.build(node)?;
                     self.memo.insert(Rc::as_ptr(node), t);
                 }
@@ -1120,6 +1139,14 @@ impl Inference {
             .ok_or(TypeError::BudgetExhausted { limit: self.budget })?;
         self.solve_deferred()?;
         Ok(root)
+    }
+
+    /// The expression a type error is nearest to: the innermost node whose
+    /// type was being built when the walk stopped, rendered shallowly (an
+    /// inlined definition prints as its name, not as the body).
+    #[must_use]
+    pub fn where_(&self) -> Option<String> {
+        self.building.as_ref().map(|n| render_kera(n))
     }
 
     /// The type already computed for a child.
@@ -1668,11 +1695,30 @@ impl Inference {
                 self.unify(args[1], bag_in)?;
                 self.mk(Ty::Fun(b, int))?
             }
-            ("Len", 1) => {
+            ("Len", 1) | ("__ApalacheSeqCapacity", 1) => {
                 let e = a(self)?;
                 let seq = self.mk(Ty::Seq(e))?;
                 self.unify(args[0], seq)?;
                 self.int_ty()?
+            }
+            // `__ApalacheMkSeq : (Int, a => b) => (Int -> b)`: the function on
+            // `1..N` it lowers to and is read as (a sequence *is* such a
+            // function; `SubSeq` takes the cast). `__NotSupportedByModelChecker
+            // : Str => a`, refused by its message where it is reached.
+            ("__ApalacheMkSeq", 2) => {
+                let x = a(self)?;
+                let y = a(self)?;
+                let int = self.int_ty()?;
+                self.unify(args[0], int)?;
+                let f = self.mk(Ty::Fun(x, y))?;
+                self.unify(args[1], f)?;
+                let int = self.int_ty()?;
+                self.mk(Ty::Fun(int, y))?
+            }
+            ("__NotSupportedByModelChecker", 1) => {
+                let str = self.str_ty()?;
+                self.unify(args[0], str)?;
+                a(self)?
             }
             ("Head", 1) => {
                 let e = a(self)?;
@@ -1913,14 +1959,14 @@ impl Inference {
             // definition, an operator argument the lowerer could not
             // inline): `((a, b) => a, a, Set(b)) => a` over a set, the same
             // over a sequence (`ToEtcExpr.scala:882-894`).
-            ("ApaFoldSet", 3) | ("__ApalacheFoldSet", 3) | ("ApaFoldSeqLeft", 3) => {
+            ("ApaFoldSet" | "__ApalacheFoldSet" | "ApaFoldSeqLeft" | "__ApalacheFoldSeq", 3) => {
                 let x = a(self)?;
                 let y = a(self)?;
                 let step = self.mk(Ty::Fun(y, x))?;
                 let op = self.mk(Ty::Fun(x, step))?;
                 self.unify(args[0], op)?;
                 self.unify(args[1], x)?;
-                let elems = if name == "ApaFoldSeqLeft" {
+                let elems = if matches!(name, "ApaFoldSeqLeft" | "__ApalacheFoldSeq") {
                     self.mk(Ty::Seq(y))?
                 } else {
                     self.set_of(y)?
@@ -2029,6 +2075,27 @@ fn head_of_kera(node: &Kera) -> String {
         Kera::Opaque(n, _) => n.0.clone(),
         Kera::FunApp(f, _) => format!("{}[...]", head_of(f)),
         Kera::Prime(a) => format!("{}'", head_of(a)),
-        _ => "...".to_string(),
+        Kera::FunDef { var, .. } => format!("[{var} \\in ... |-> ...]"),
+        Kera::RecFun { name, .. } => name.0.clone(),
+        Kera::Except { fun, .. } => format!("[{} EXCEPT ...]", head_of(fun)),
+        Kera::Filter { var, .. } => format!("{{{var} \\in ... : ...}}"),
+        Kera::Map { var, .. } => format!("{{{var} \\in ... |-> ...}}"),
+        Kera::Forall { .. } => "\\A ...".to_string(),
+        Kera::Exists { .. } => "\\E ...".to_string(),
+        Kera::Choose { var, .. } => format!("CHOOSE {var} \\in ..."),
+        Kera::Eq(..) => "=".to_string(),
+        Kera::In(..) => "\\in".to_string(),
+        Kera::And(..) => "/\\".to_string(),
+        Kera::Or(..) => "\\/".to_string(),
+        Kera::Arith(op, _, _) => format!("{op:?}"),
+        Kera::Cmp(op, _, _) => format!("{op:?}"),
+        Kera::SetBin(op, _, _) => format!("{op:?}"),
+        Kera::SetEnum(..) => "{...}".to_string(),
+        Kera::Tuple(..) => "<<...>>".to_string(),
+        Kera::Record(..) => "[... |-> ...]".to_string(),
+        Kera::Range(..) => "a..b".to_string(),
+        Kera::Ite(..) => "IF ... THEN ... ELSE ...".to_string(),
+        Kera::Domain(..) => "DOMAIN ...".to_string(),
+        other => format!("{other:?}").chars().take(24).collect(),
     }
 }

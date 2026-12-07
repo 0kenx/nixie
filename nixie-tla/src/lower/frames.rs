@@ -541,6 +541,33 @@ impl<'a> Lowerer<'a> {
                         .rc(),
                     );
                 }
+                Frame::OpaqueAs { name } => {
+                    let Some(arg) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            name.as_str(),
+                            "internal: missing child",
+                            root_span,
+                        ));
+                    };
+                    values.push(Kera::Opaque(name, vec![arg]).rc());
+                }
+                Frame::BuildMkSeqOver { var } => {
+                    let (Some(body), Some(n)) = (values.pop(), values.pop()) else {
+                        return Err(LowerError::unsupported(
+                            "__ApalacheMkSeq",
+                            "internal: missing children",
+                            root_span,
+                        ));
+                    };
+                    values.push(
+                        Kera::FunDef {
+                            var,
+                            set: Kera::Range(Kera::Int("1".into()).rc(), n).rc(),
+                            body,
+                        }
+                        .rc(),
+                    );
+                }
                 Frame::BuildFold { over, acc, elem } => {
                     let (Some(body), Some(collection), Some(base)) =
                         (values.pop(), values.pop(), values.pop())
@@ -1609,6 +1636,75 @@ impl<'a> Lowerer<'a> {
                         }
                         _ => {}
                     }
+                }
+                // `__ApalacheMkSeq(N, F(_))`: the sequence `<<F(1), …,
+                // F(N)>>`, as the function on `1..N` it is in TLA+ (a
+                // sequence *is* a function on `1..n`). Apalache binds the
+                // name to `ApalacheOper.mkSeq`; its text here is a dummy
+                // (`<<>>`), never what a caller meant. A local definition of
+                // the same name still wins, exactly as for the folds.
+                // `__ApalacheSeqCapacity(s)` and `__NotSupportedByModelChecker(msg)`:
+                // bound by Apalache to operators of its own, whose carried
+                // text is a dummy (`0`, `CHOOSE x \in {}: TRUE` – the latter
+                // is what a fold the checker does not support lowers to when
+                // the dummy wins). Read as the kernel names before any
+                // definition is inlined; a local definition of the same name
+                // still wins.
+                if !head.is_qualified()
+                    && matches!(
+                        (id.name.as_str(), args.len()),
+                        ("__ApalacheSeqCapacity", 1) | ("__NotSupportedByModelChecker", 1)
+                    )
+                    && self.lookup(&id.name).is_none()
+                {
+                    stack.push(Frame::OpaqueAs {
+                        name: Name(id.name.clone()),
+                    });
+                    stack.push(Frame::Expand(&args[0]));
+                    return Ok(());
+                }
+                if !head.is_qualified()
+                    && id.name == "__ApalacheMkSeq"
+                    && args.len() == 2
+                    && self.lookup("__ApalacheMkSeq").is_none()
+                {
+                    let [n, f] = args.as_slice() else {
+                        return Err(LowerError::unsupported(
+                            "__ApalacheMkSeq",
+                            "internal: wrong argument count",
+                            span,
+                        ));
+                    };
+                    let Some(Binding::Op { params, body }) = self.as_operator(f) else {
+                        return Err(LowerError::unsupported(
+                            "__ApalacheMkSeq",
+                            "its second argument must be an operator: pass a defined \
+                             operator name or a `LAMBDA`",
+                            f.span,
+                        ));
+                    };
+                    if params.len() != 1 {
+                        return Err(LowerError::new(
+                            LowerErrorKind::Arity {
+                                name: "__ApalacheMkSeq's operator".into(),
+                                expected: 1,
+                                found: params.len(),
+                            },
+                            f.span,
+                        ));
+                    }
+                    let var = self.fresh_name("mkseq_i");
+                    let mut fscope = HashMap::new();
+                    fscope.insert(
+                        params[0].0.clone(),
+                        Binding::Value(Kera::Var(var.clone()).rc()),
+                    );
+                    stack.push(Frame::BuildMkSeqOver { var });
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(body));
+                    stack.push(Frame::PushScope(fscope));
+                    stack.push(Frame::Expand(n));
+                    return Ok(());
                 }
                 if !head.is_qualified()
                     && id.name == "BagOfAll"

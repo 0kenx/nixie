@@ -789,3 +789,52 @@ Inv == Move(<<1, 2>>, <<3, 4>>)
         "{err}"
     );
 }
+
+// ======== an operator parameter in parentheses, and where an error is ========
+
+/// `(a => Bool)` – an operator parameter written with its parentheses, as
+/// `FiniteSetsExt.tla` annotates `Quantify(S, P(_))`: `(Set(a), (a => Bool)) => Int`.
+/// The bare spelling `a => Bool` parsed; the parenthesised one was refused as
+/// "an operator signature this checker has no type for yet", and with it every
+/// specification extending the module.
+#[test]
+fn a_parenthesised_operator_parameter() {
+    let src = r#"
+---- MODULE QuantParen ----
+EXTENDS Integers
+\* @type: (Set(a), (a => Bool)) => Int;
+Quant(S, P(_)) ==
+    LET \* @type: (Int, Int) => Int;
+        Count(acc, e) == acc + IF P(e) THEN 1 ELSE 0 IN
+    ApaFoldSet(Count, 0, S)
+VARIABLE x
+Init == x = 0
+Next == x' = x
+Inv == Quant({ 1, 2, 3, 4 }, LAMBDA n: n % 2 = 0) = 2
+====
+"#;
+    assert_eq!(claim(src, "Inv"), Outcome::NoViolationWithin(0));
+    // The annotation is checked against the body: a body that counts the
+    // elements whatever `P` says is a string where an Int is wanted.
+    let wrong = src.replace("IF P(e) THEN 1 ELSE 0", "IF P(e) THEN \"one\" ELSE 0");
+    let err = types_err(&wrong, "Inv");
+    assert!(err.contains("Int") && err.contains("Str"), "{err}");
+}
+
+/// A type error names the expression it is nearest to. `Str and Int cannot be
+/// the same type` alone sent the reader hunting through a module; the
+/// innermost node whose type was being built is where the conflict is.
+#[test]
+fn a_type_error_says_where() {
+    let src = r#"
+---- MODULE Where ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x' = x
+Inv == { 1, 2 } \union { "three" }
+====
+"#;
+    let err = types_err(src, "Inv");
+    assert!(err.contains("near `"), "{err}");
+}

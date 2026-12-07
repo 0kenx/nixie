@@ -52,7 +52,11 @@ pub struct ParsedSignature {
 /// meant to be one and does not parse.
 pub fn parse_signature1(src: &str) -> Result<Option<ParsedSignature>, AnnotationError> {
     let toks = tokenize(src)?;
-    let mut p = Parser { toks, at: 0 };
+    let mut p = Parser {
+        toks,
+        at: 0,
+        sig: true,
+    };
     let params = if p.peek() == Some(&Tok::LParen) {
         p.at += 1;
         // `()` is the empty parameter list, Apalache's `operatorArgs` first
@@ -116,7 +120,11 @@ fn parse_sig_param(p: &mut Parser) -> Result<Type, AnnotationError> {
 /// kernel does not have.
 pub fn parse_type1(src: &str) -> Result<ParsedType, AnnotationError> {
     let toks = tokenize(src)?;
-    let mut p = Parser { toks, at: 0 };
+    let mut p = Parser {
+        toks,
+        at: 0,
+        sig: false,
+    };
     let ty = p.parse_fun()?;
     let ty = if p.toks.get(p.at) == Some(&Tok::Pipe) {
         // A top-level `|` alternation continues a **variant row** whose
@@ -310,6 +318,11 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, AnnotationError> {
 struct Parser {
     toks: Vec<Tok>,
     at: usize,
+    /// Parsing an operator **signature**: a parenthesised operator parameter,
+    /// `(a => Bool)`, is one of its parameter types (`Quantify(S, P(_))`'s
+    /// annotation is `(Set(a), (a => Bool)) => Int`). Outside a signature the
+    /// same group is refused, as an operator type is not a value's.
+    sig: bool,
 }
 
 impl Parser {
@@ -446,6 +459,15 @@ impl Parser {
                     });
                 }
                 let mut inner = self.parse_fun()?;
+                // An operator parameter in a signature, `(a => Bool)`: the
+                // parameter's type is a function type, as the bare spelling
+                // `a => Bool` makes it in `parse_sig_param`.
+                if self.sig && self.peek() == Some(&Tok::BigArrow) {
+                    self.at += 1;
+                    let result = self.parse_fun()?;
+                    self.expect(&Tok::RParen, "to close the operator parameter")?;
+                    return Ok(Type::Fun(Box::new(inner), Box::new(result)));
+                }
                 while self.peek() == Some(&Tok::Comma) {
                     // A parameter list: `(A, B) => C`. The parameters are
                     // parsed (so the message can quote the real shape) and

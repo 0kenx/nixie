@@ -11,6 +11,7 @@ pub mod encode;
 pub mod fairness;
 pub mod frames;
 pub mod itf;
+pub mod library;
 /// The `server` mode: Apalache's command executor over gRPC (issue #30).
 #[cfg(feature = "server")]
 pub mod server;

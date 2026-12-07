@@ -987,7 +987,9 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
 
     match (name, args.len()) {
         // ======== Sequences ========
-        ("Len", 1) => Ok(Value::Int(as_seq(arg(0)?)?.len() as i128)),
+        // Apalache's sequence capacity is the length here (the lowerer's
+        // reading of `__ApalacheSeqCapacity`).
+        ("Len", 1) | ("__ApalacheSeqCapacity", 1) => Ok(Value::Int(as_seq(arg(0)?)?.len() as i128)),
         ("Head", 1) => as_seq(arg(0)?)?
             .first()
             .cloned()

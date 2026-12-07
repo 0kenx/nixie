@@ -1350,8 +1350,23 @@ impl Bmc {
             // The anchor the attach pass chose is the *definition* this
             // signature belongs to – a module-level operator or a `LET`
             // definition inside a body, whichever the comment precedes.
+            // Offsets are per file: the signature is read in the module
+            // that wrote it. In the root module's text, that offset is some
+            // other operator's – `TestSequencesExt.tla` reported
+            // `SequencesExt.tla`'s `Reverse(__s)` as "takes 1 parameter but
+            // the operator takes 0", the zero-ary definition at that offset
+            // of its own text.
+            let owner = if ann.module == spec.root {
+                module
+            } else {
+                spec.modules
+                    .iter()
+                    .find(|(name, _)| *name == ann.module)
+                    .map(|(_, m)| m)
+                    .unwrap_or(module)
+            };
             let Some((params, body)) =
-                nixie_tla_syntax::module::operator_at(module, ann.decl_offset)
+                nixie_tla_syntax::module::operator_at(owner, ann.decl_offset)
             else {
                 // The annotated operator is not one this module defines –
                 // an `INSTANCE` member substituted by `WITH`, annotated in
@@ -1475,7 +1490,12 @@ impl Bmc {
             .chain(state_constraints.iter())
             .chain(action_constraints.iter())
         {
-            inf.infer(t).map_err(|e| SetupError::Types(e.to_string()))?;
+            inf.infer(t).map_err(|e| {
+                SetupError::Types(match inf.where_() {
+                    Some(at) => format!("{e}, near `{at}`"),
+                    None => e.to_string(),
+                })
+            })?;
         }
         // `Init`, `Next` and the invariant must be **Boolean**. TLA+'s level
         // rules above do not catch this: `Inv == (100 - 10) + 5` is a
