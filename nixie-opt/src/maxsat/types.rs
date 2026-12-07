@@ -1,6 +1,7 @@
 //! Types for MaxSAT solving: errors, results, configuration, and the solver struct.
 
 use super::core::{SoftClause, SoftId, Weight};
+use super::oll::Rc2Options;
 use nixie_sat::{LBool, Lit};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -55,6 +56,16 @@ pub struct MaxSatConfig {
     pub algorithm: MaxSatAlgorithm,
     /// Enable core minimization (reduce core size after extraction)
     pub core_minimization: bool,
+    /// The [`MaxSatAlgorithm::Rc2`] engine's own switches.
+    pub rc2: Rc2Options,
+    /// Seed of the SAT core's random choices (`None`: its default).
+    pub sat_seed: Option<u64>,
+    /// Wall-clock deadline: past it the solver answers with the best model
+    /// found (`Satisfiable`) or `Unknown`.
+    pub deadline: Option<nixie_time::Instant>,
+    /// Cooperative stop flag, read at every SAT search step (the deadline is
+    /// read once per 256): a caller's timer sets it to stop promptly.
+    pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for MaxSatConfig {
@@ -62,8 +73,12 @@ impl Default for MaxSatConfig {
         Self {
             max_iterations: 100000,
             stratified: true,
-            algorithm: MaxSatAlgorithm::FuMalik,
+            algorithm: MaxSatAlgorithm::Rc2,
             core_minimization: true,
+            rc2: Rc2Options::default(),
+            sat_seed: None,
+            deadline: None,
+            interrupt: None,
         }
     }
 }
@@ -82,15 +97,24 @@ pub struct MaxSatConfigBuilder {
     stratified: bool,
     algorithm: MaxSatAlgorithm,
     core_minimization: bool,
+    rc2: Rc2Options,
+    sat_seed: Option<u64>,
+    deadline: Option<nixie_time::Instant>,
+    interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for MaxSatConfigBuilder {
     fn default() -> Self {
+        let d = MaxSatConfig::default();
         Self {
-            max_iterations: 100000,
-            stratified: true,
-            algorithm: MaxSatAlgorithm::FuMalik,
-            core_minimization: true,
+            max_iterations: d.max_iterations,
+            stratified: d.stratified,
+            algorithm: d.algorithm,
+            core_minimization: d.core_minimization,
+            rc2: d.rc2,
+            sat_seed: d.sat_seed,
+            deadline: d.deadline,
+            interrupt: d.interrupt,
         }
     }
 }
@@ -121,12 +145,43 @@ impl MaxSatConfigBuilder {
     }
 
     /// Build the configuration
+    /// Set the [`MaxSatAlgorithm::Rc2`] engine's switches.
+    pub fn rc2(mut self, rc2: Rc2Options) -> Self {
+        self.rc2 = rc2;
+        self
+    }
+
+    /// Seed the SAT core's random choices.
+    pub fn sat_seed(mut self, seed: Option<u64>) -> Self {
+        self.sat_seed = seed;
+        self
+    }
+
+    /// Stop at a wall-clock deadline with the best model found.
+    pub fn deadline(mut self, deadline: Option<nixie_time::Instant>) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
+    /// Stop when `flag` is set (checked at every SAT search step).
+    pub fn interrupt(
+        mut self,
+        flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Self {
+        self.interrupt = flag;
+        self
+    }
+
     pub fn build(self) -> MaxSatConfig {
         MaxSatConfig {
             max_iterations: self.max_iterations,
             stratified: self.stratified,
             algorithm: self.algorithm,
             core_minimization: self.core_minimization,
+            rc2: self.rc2,
+            sat_seed: self.sat_seed,
+            deadline: self.deadline,
+            interrupt: self.interrupt,
         }
     }
 }
@@ -134,6 +189,10 @@ impl MaxSatConfigBuilder {
 /// MaxSAT algorithm selection
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaxSatAlgorithm {
+    /// RC2: OLL on one incremental SAT solver with stratification,
+    /// hardening, core trimming, minimization and exhaustion (the default;
+    /// issue #175).
+    Rc2,
     /// Fu-Malik core-guided algorithm
     FuMalik,
     /// Opportunistic Literal Learning
@@ -161,6 +220,16 @@ pub struct MaxSatStats {
     pub cores_minimized: u32,
     /// Total literals removed by core minimization
     pub core_min_lits_removed: u32,
+    /// Conflicts of the SAT core (the RC2 engine's one solver)
+    pub sat_conflicts: u64,
+    /// Selectors hardened into unit clauses (RC2)
+    pub hardened: u32,
+    /// Lower-bound steps found by core exhaustion (RC2)
+    pub exhausted: u32,
+    /// At-most-one groups found among the soft selectors (RC2)
+    pub am1s: u32,
+    /// Soft selectors those groups covered
+    pub am1_selectors: u32,
 }
 
 /// MaxSAT solver

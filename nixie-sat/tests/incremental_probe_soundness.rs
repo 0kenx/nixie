@@ -342,3 +342,60 @@ fn test_repeated_assumption_probes_keep_total_models() {
         );
     }
 }
+
+/// `implied_literals` reports exactly a literal's unit consequences, refutes
+/// a failed literal, ignores root facts, and leaves the solver as it found
+/// it: a solve afterwards (and between probes) is unaffected.
+#[test]
+fn implied_literals_reports_consequences_and_leaves_the_solver_clean() {
+    let l = |v: i32| {
+        if v > 0 {
+            Lit::pos(Var((v - 1) as u32))
+        } else {
+            Lit::neg(Var((-v - 1) as u32))
+        }
+    };
+    let mut solver = Solver::new();
+    for c in [
+        vec![-1, -2],
+        vec![-1, 3],
+        vec![-3, 4, 5],
+        vec![-1, -5],
+        vec![-6, 7],
+        vec![-6, -7],
+        vec![8],
+    ] {
+        solver.add_clause(c.into_iter().map(l));
+    }
+    let mut implied = solver.implied_literals(l(1)).expect("1 is not refuted");
+    implied.sort_by_key(|x| x.to_dimacs());
+    let mut expected = vec![l(-2), l(3), l(4), l(-5)];
+    expected.sort_by_key(|x| x.to_dimacs());
+    assert_eq!(implied, expected, "the root fact 8 is not 1's consequence");
+    assert_eq!(
+        solver.implied_literals(l(6)),
+        None,
+        "6 propagates to a conflict"
+    );
+    assert_eq!(
+        solver.implied_literals(l(-8)),
+        None,
+        "¬8 contradicts a root fact"
+    );
+    assert_eq!(solver.implied_literals(l(8)), Some(Vec::new()));
+
+    let (r, _) = solver.solve_with_assumptions(&[l(1)]);
+    assert_eq!(r, SolverResult::Sat);
+    assert_eq!(solver.model_value(Var(3)), LBool::True);
+    // After a model: the probe still starts from the root.
+    let again = solver.implied_literals(l(2)).expect("2 is not refuted");
+    assert!(again.contains(&l(-1)));
+    let (r, core) = solver.solve_with_assumptions(&[l(1), l(2)]);
+    assert_eq!(r, SolverResult::Unsat);
+    assert!(core.is_some_and(|c| !c.is_empty()));
+    assert_eq!(
+        solver.solve_with_assumptions(&[l(6)]).0,
+        SolverResult::Unsat
+    );
+    assert_eq!(solver.solve_with_assumptions(&[]).0, SolverResult::Sat);
+}

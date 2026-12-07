@@ -628,7 +628,15 @@ fn process_single_file(
         || (args.optimize && use_dimacs);
     if use_maxsat {
         // A MaxSAT answer carries its model, as a DIMACS solver prints it.
-        return crate::maxsat::solve_wcnf_file(file, true)
+        // Under the timeout supervisor the child's `args.timeout` is zero; the
+        // limit the parent enforces is kept for the solvers that can stop
+        // early with an answer.
+        let timeout = if args.timeout > 0 {
+            args.timeout
+        } else {
+            crate::SUPERVISED_TIMEOUT_SECS.load(std::sync::atomic::Ordering::Relaxed)
+        };
+        return crate::maxsat::solve_wcnf_file(file, true, timeout)
             .map(|out| SolverResult {
                 file: Some(file.display().to_string()),
                 result: match &out.model {

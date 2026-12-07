@@ -3,7 +3,9 @@
 //! MaxSAT: weighted and partial MaxSAT over CNF, with the core-guided,
 //! hitting-set, cardinality-encoding and local-search algorithms the field
 //! runs on. The shipped path is `nixie --maxsat FILE.wcnf` (`nixie-cli`),
-//! which reads a WCNF instance and hands it to `MaxSatSolver`.
+//! which reads a WCNF instance and hands it to `MaxSatSolver` – the RC2
+//! engine (`MaxSatAlgorithm::Rc2`, `maxsat/oll.rs`) unless another
+//! algorithm is configured.
 //!
 //! This crate is the MaxSAT stack and only that (issue #66): optimization
 //! over SMT formulas – the SMT-LIB `minimize`/`maximize` commands, the
@@ -17,7 +19,9 @@
 //!
 //! ## Features
 //!
-//! - **MaxSAT**: Core-guided algorithms (Fu-Malik, OLL, MSU3, WMax, RC2)
+//! - **MaxSAT**: the RC2 engine (OLL with stratification, hardening and core
+//!   reduction) by default; the earlier implementations under the names
+//!   Fu-Malik, OLL, MSU3, WMax and PMRES
 //! - **Advanced**: MaxHS, IHS, SortMax, PMRES, totalizer and cardinality
 //!   networks
 //! - **Hybrid**: SLS with exact solvers, LNS
@@ -137,7 +141,7 @@ pub use lns::{
 pub use maxhs::{MaxHsConfig, MaxHsError, MaxHsSolver, MaxHsStats};
 pub use maxsat::{
     Core, MaxSatAlgorithm, MaxSatConfig, MaxSatConfigBuilder, MaxSatError, MaxSatResult,
-    MaxSatSolver, MaxSatStats, SoftClause, SoftId, Weight,
+    MaxSatSolver, MaxSatStats, Rc2Options, SoftClause, SoftId, Weight,
 };
 pub use pmres::{PmresConfig, PmresSolver, PmresStats};
 pub use preprocess::{PreprocessConfig, PreprocessStats, Preprocessor};

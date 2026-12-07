@@ -912,6 +912,7 @@ async fn cli_main() {
         // merely sleeps -- it does not compete for CPU with the solve -- and
         // guarantees an orphan eventually terminates instead of leaking a core.
         let backstop = args.timeout.saturating_mul(4).saturating_add(30);
+        SUPERVISED_TIMEOUT_SECS.store(args.timeout, std::sync::atomic::Ordering::Relaxed);
         args.timeout = 0;
         let _ = std::thread::Builder::new()
             .name("nixie-orphan-guard".to_string())
@@ -1325,6 +1326,12 @@ const TIMEOUT_EXIT_CODE: i32 = 124;
 /// the wall-clock deadline, so the child must solve directly (in process, with
 /// no timeout of its own) rather than recursively re-supervising.
 const TIMEOUT_SUPERVISOR_GUARD: &str = "NIXIE_TIMEOUT_SUPERVISED";
+
+/// In a supervised child, the `--timeout` the parent enforces (the child's
+/// own `args.timeout` is zeroed). A solver that can answer usefully before
+/// the kill – MaxSAT's best model as `sat <cost>` – reads its deadline here.
+pub(crate) static SUPERVISED_TIMEOUT_SECS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// Enforce a hard wall-clock `--timeout` from a thin *supervisor* process.
 ///

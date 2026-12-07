@@ -28,12 +28,25 @@ solver.
 
 ### 1.2 Algorithms
 
-1. `MaxSatAlgorithm` names the core-guided and hitting-set stacks the
-   `MaxSatSolver` runs: `FuMalik`, `Oll`, `Msu3`, `WMax`, `Pmres`. The
-   crate also ships the dedicated solvers `Rc2Solver`, `MaxHsSolver`,
-   `IhsSolver`, `PmresSolver` and its enhanced variants, `SortMaxSolver`
-   (sorting networks), `SlsSolver` (stochastic local search), and the
-   `HybridSolver` that composes them.
+1. `MaxSatSolver` runs `MaxSatAlgorithm::Rc2` by default (issue #175):
+   OLL on one incremental SAT solver – a selector per soft clause, cores
+   from the solver's assumption interface, weight splitting, and a
+   totalizer over each core's violations whose outputs become new soft
+   constraints – with stratification, hardening, core trimming,
+   deletion-based core minimization, core exhaustion, an initial model
+   and at-most-one detection among the soft selectors (unit propagation
+   from each selector, `nixie_sat::Solver::implied_literals`), each behind
+   its own switch (`MaxSatConfig::stratified`, `core_minimization`,
+   `Rc2Options`). Weight-aware core extraction (`Rc2Options::wce`) is
+   implemented and off by default. The other names (`FuMalik`, `Oll`, `Msu3`, `WMax`,
+   `Pmres`) select the implementations that preceded it; on a weighted
+   instance each of them is the exact cardinality search, which copies
+   each soft clause by its weight and refuses an instance past 200 000
+   copies. The crate also ships the dedicated solvers
+   `Rc2Solver`, `MaxHsSolver`, `IhsSolver`, `PmresSolver`,
+   `SortMaxSolver` (sorting networks), `SlsSolver` (stochastic local
+   search) and the `HybridSolver` that composes them; `nixie --maxsat`
+   reaches none of them.
 2. Every algorithm is sound in the same sense: a model it reports
    satisfies the hard clauses and the soft clauses it counts; the cost it
    reports is their exact sum; an `optimal` answer's lower bound was
@@ -49,10 +62,13 @@ solver.
 
 `nixie --maxsat FILE.wcnf` (a `.wcnf` suffix selects the path on its own),
 `nixie --optimize` with DIMACS or WCNF input, and the library
-`nixie_opt::maxsat::MaxSatSolver`. The parity suite has a MaxSAT family
-that runs generated instances through the shipped path and compares the
-optimum with Z3 on the SMT-LIB encoding of the same instance
-([`tooling.md`](tooling.md) §3).
+`nixie_opt::maxsat::MaxSatSolver`. `--timeout` is the run's deadline: a
+model found before it is reported as `sat <cost>`. The parity suite has a
+MaxSAT family that runs generated instances through the shipped path and
+compares the optimum with Z3 on the SMT-LIB encoding of the same instance
+([`tooling.md`](tooling.md) §3); `bench/maxsat` is the performance sample
+(MaxSAT Evaluation 2021, complete track, run against the pinned baseline
+and z3).
 
 ## 2. Optimization modulo theories: `Optimizer`
 

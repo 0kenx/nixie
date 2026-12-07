@@ -59,6 +59,10 @@ impl MaxSatSolver {
             return self.check_hard_satisfiable();
         }
 
+        if self.config.algorithm == MaxSatAlgorithm::Rc2 {
+            return self.solve_rc2();
+        }
+
         // Use stratified solving if enabled and weights differ
         if self.config.stratified && self.has_different_weights() {
             return self.solve_weighted_core_guided();
@@ -66,11 +70,102 @@ impl MaxSatSolver {
 
         // Use the configured algorithm
         match self.config.algorithm {
+            MaxSatAlgorithm::Rc2 => unreachable!("dispatched above"),
             MaxSatAlgorithm::FuMalik => self.solve_fu_malik(),
             MaxSatAlgorithm::Oll => self.solve_oll(),
             MaxSatAlgorithm::Msu3 => self.solve_msu3(),
             MaxSatAlgorithm::WMax => self.solve_wmax(),
             MaxSatAlgorithm::Pmres => self.solve_pmres(),
+        }
+    }
+
+    /// The RC2 engine (`oll.rs`, issue #175): one incremental SAT solver,
+    /// cores from assumptions, totalizers as new soft constraints.
+    ///
+    /// Weights are scaled to integers by the least common multiple of their
+    /// denominators; an instance whose scaled weights do not fit `u128`
+    /// (or whose sum overflows it) goes to the exact cardinality search
+    /// instead, which reports such an instance `Unknown` itself.
+    pub(super) fn solve_rc2(&mut self) -> Result<MaxSatResult, MaxSatError> {
+        use super::oll::{OllEngine, OllOutcome, OllRun, ScaledSoft};
+
+        let mut scale = BigInt::from(1);
+        for clause in &self.soft_clauses {
+            if let Weight::Rational(r) = &clause.weight {
+                scale = bigint_lcm(&scale, r.denom());
+            }
+        }
+        let mut hard: Vec<SmallVec<[Lit; 4]>> = self.hard_clauses.clone();
+        let mut softs: Vec<ScaledSoft> = Vec::with_capacity(self.soft_clauses.len());
+        let mut total: u128 = 0;
+        for clause in &self.soft_clauses {
+            let scaled = match &clause.weight {
+                Weight::Infinite => {
+                    hard.push(clause.lits.clone());
+                    continue;
+                }
+                Weight::Int(n) => n * &scale,
+                Weight::Rational(r) => r.numer() * (&scale / r.denom()),
+            };
+            if scaled < BigInt::zero() {
+                return Err(MaxSatError::SolverError(
+                    "negative soft-clause weight".to_string(),
+                ));
+            }
+            let Some(w) = scaled.to_u128() else {
+                return self.solve_weighted_core_guided();
+            };
+            let Some(t) = total.checked_add(w) else {
+                return self.solve_weighted_core_guided();
+            };
+            total = t;
+            softs.push(ScaledSoft {
+                lits: clause.lits.clone(),
+                weight: w,
+            });
+        }
+
+        let run = OllRun {
+            opts: self.config.rc2.clone(),
+            stratify: self.config.stratified,
+            minimize: self.config.core_minimization,
+            max_iterations: self.config.max_iterations,
+            sat_seed: self.config.sat_seed,
+            deadline: self.config.deadline,
+            interrupt: self.config.interrupt.clone(),
+        };
+        let answer = OllEngine::new(&hard, &softs, &run)
+            .run()
+            .map_err(MaxSatError::SolverError)?;
+
+        let st = &answer.stats;
+        self.stats.sat_calls += st.sat_calls;
+        self.stats.cores_extracted += st.cores;
+        self.stats.total_core_size += st.total_core_size;
+        self.stats.relax_vars_added += st.selectors;
+        self.stats.cores_minimized += st.cores_minimized;
+        self.stats.core_min_lits_removed += st.core_lits_removed;
+        self.stats.sat_conflicts += st.conflicts;
+        self.stats.hardened += st.hardened;
+        self.stats.exhausted += st.exhausted;
+        self.stats.am1s += st.am1s;
+        self.stats.am1_selectors += st.am1_selectors;
+
+        let unscale = |v: u128| normalize_weight(BigRational::new(BigInt::from(v), scale.clone()));
+        if let Some((cost, model)) = &answer.best {
+            self.best_model = Some(model.clone());
+            self.update_soft_values();
+            self.upper_bound = unscale(*cost);
+        }
+        self.lower_bound = unscale(answer.lower);
+        match answer.outcome {
+            OllOutcome::Optimal => {
+                self.lower_bound = self.upper_bound.clone();
+                Ok(MaxSatResult::Optimal)
+            }
+            OllOutcome::Satisfiable => Ok(MaxSatResult::Satisfiable),
+            OllOutcome::Unsatisfiable => Err(MaxSatError::Unsatisfiable),
+            OllOutcome::Unknown => Ok(MaxSatResult::Unknown),
         }
     }
 
