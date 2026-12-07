@@ -30,7 +30,7 @@ fn main() {
         eprintln!("cannot read {path}: {e}");
         std::process::exit(2);
     });
-    let t = std::time::Instant::now();
+    let t = nixie_time::Instant::now();
     let mut ctx = nixie_solver::Context::new();
     for line in ctx
         .execute_script(&script)
