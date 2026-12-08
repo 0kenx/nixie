@@ -125,6 +125,49 @@ TestSymDiff == SymDiff({ 1, 2 }, { 2, 3 }) = { 1, 3 }
     }
 }
 
+/// `FiniteSetsExt!kSubset` – a **set of sets** as a value: a filter over
+/// `SUBSET S` whose members are sets, compared with a literal of sets, read
+/// as an element by an empty set, and quantified over (`TestFiniteSetsExt`'s
+/// `TestKSubset*`). A member is the native set it is; the empty subset,
+/// which a filter keeps under a false guard, takes its sort from a sibling.
+#[test]
+fn the_carried_k_subset_is_a_set_of_sets() {
+    let src = r#"
+---- MODULE UsesKSubset ----
+EXTENDS Integers, FiniteSetsExt
+Init == TRUE
+Next == TRUE
+TestKSubset1 == LET T == {1, 2, 3} IN kSubset(1, T) = {{1}, {2}, {3}}
+TestKSubset2 ==
+    LET T == {1, 2, 3} IN
+    /\ kSubset(2, T) = {{1, 2}, {1, 3}, {2, 3}}
+    /\ kSubset(3, T) = {T}
+    /\ kSubset(0, T) = {{}}
+    /\ kSubset(4, T) = {}
+TestKSubset3 == {} \notin kSubset(1, {1, 2, 3}) /\ {1} \in kSubset(1, {1, 2, 3})
+TestKSubset4 ==
+    \A e \in { ss \in SUBSET {1, 2, 3} : Cardinality(ss) = 2 }: e \in kSubset(2, {1, 2, 3})
+TestKSubsetBad == LET T == {1, 2, 3} IN kSubset(2, T) = {{1, 2}, {1, 3}}
+====
+"#;
+    for inv in [
+        "TestKSubset1",
+        "TestKSubset2",
+        "TestKSubset3",
+        "TestKSubset4",
+    ] {
+        assert_eq!(
+            check("UsesKSubset", src, inv),
+            Ok(Outcome::NoViolationWithin(0)),
+            "{inv}"
+        );
+    }
+    assert_eq!(
+        check("UsesKSubset", src, "TestKSubsetBad"),
+        Ok(Outcome::Violation { step: 0 })
+    );
+}
+
 /// `BagsExt!BagAdd`, `BagRemove`, `SumBag`: a bag is a function to `Int`,
 /// and the carried text reads and writes it as one.
 #[test]

@@ -632,6 +632,21 @@ impl Encoder {
         self.reify(&v, tm)
     }
 
+    /// A term whose value is a set, as one term at a sort the caller knows:
+    /// [`Self::reify_at`] for a set-valued term, [`Self::go`] for the rest.
+    fn value_at_sort(
+        &mut self,
+        term: &KeraRef,
+        sort: SortId,
+        tm: &mut TermManager,
+    ) -> Result<TermId> {
+        let value = self.value(term, tm)?;
+        match &*value {
+            Value::Set(_) => self.reify_at(&value, sort, tm),
+            _ => self.go(term, tm),
+        }
+    }
+
     /// A value as a single SMT term.
     ///
     /// A tuple and a record reify into a **single-constructor datatype**, one
@@ -666,9 +681,51 @@ impl Encoder {
                         let sort = self.sort_of(t, tm)?;
                         self.native_set_of(&cell.members, sort, tm)
                     }
+                    // A set of **sets** – `FiniteSetsExt`'s `KSubset(S, k)`,
+                    // a filter over `SUBSET S` whose members are sets – is
+                    // the native set of them, each member reified as the
+                    // set it is, at the one element sort they share. An
+                    // empty member takes that sort from a non-empty one;
+                    // all empty is refused, as no sort can be read off.
+                    _ if cell
+                        .members
+                        .iter()
+                        .all(|m| matches!(&*m.value, Value::Set(_)))
+                        && !cell.members.is_empty() =>
+                    {
+                        let mut element = None;
+                        for m in &cell.members {
+                            let Value::Set(inner) = &*m.value else {
+                                continue;
+                            };
+                            if let Some(Value::Scalar(t)) = inner.members.first().map(|n| &*n.value)
+                                && let Ok(s) = self.sort_of(*t, tm)
+                            {
+                                element = Some(s);
+                                break;
+                            }
+                        }
+                        let Some(element) = element else {
+                            return Err(EncodeError::Unsupported(
+                                "a set of empty sets, where a single value is needed: no \
+                                 element sort to build the empty sets at"
+                                    .into(),
+                            ));
+                        };
+                        let set_sort = tm.sorts.set(element);
+                        let mut reified = Vec::with_capacity(cell.members.len());
+                        for m in &cell.members {
+                            let t = self.reify_at(&m.value, set_sort, tm)?;
+                            reified.push(Member {
+                                value: Rc::new(Value::Scalar(t)),
+                                present: m.present,
+                            });
+                        }
+                        self.native_set_of(&reified, set_sort, tm)
+                    }
                     _ => Err(EncodeError::Unsupported(
                         "a set where a single value is needed, with no element sort to build \
-                         it at"
+                             it at"
                             .into(),
                     )),
                 }
@@ -1546,7 +1603,17 @@ impl Encoder {
                 pred,
             } => {
                 let in_base = self.symbolic_membership(v, base, tm)?;
-                let x = self.go(v, tm)?;
+                // The element as a term at the base's element sort: an
+                // empty set written as the element (`{} \notin {s \in SUBSET
+                // S : Cardinality(s) = k}`) has no sort of its own to be
+                // reified at.
+                let x = match self.symbolic_element_sort(base, tm) {
+                    Ok(sort) => self.value_at_sort(v, sort, tm)?,
+                    Err(e) => {
+                        let _ = e;
+                        self.go(v, tm)?
+                    }
+                };
                 let p = self.with_bound(binder, Rc::new(Value::Scalar(x)), pred, tm)?;
                 let Value::Scalar(p) = &*p else {
                     return Err(EncodeError::Unsupported("a set-valued predicate".into()));
@@ -3091,7 +3158,13 @@ impl Encoder {
             // declined it.
             Kera::In(a, s) => match self.set_repr(s, tm)? {
                 SetRepr::Native(set) => {
-                    let e = self.go(a, tm)?;
+                    // An element that is a set is a term at the set's
+                    // element sort: an empty `{}` written as the element has
+                    // no sort of its own to be reified at.
+                    let e = match self.element_sort_of(set, tm) {
+                        Ok(sort) => self.value_at_sort(a, sort, tm)?,
+                        Err(_) => self.go(a, tm)?,
+                    };
                     // A sequence datatype against a set of tuple datatypes,
                     // or the reverse – the same crossing `=` makes
                     // (`seq_pair`), for membership: `ApaFoldSet(Append, <<>>,
@@ -3106,6 +3179,48 @@ impl Encoder {
                 }
                 SetRepr::Arena(cell) => {
                     let v = self.value(a, tm)?;
+                    // A **set as an element** – `{} \\notin kSubset(1, {1, 2,
+                    // 3})` (`FiniteSetsExt`) – has no structural equality
+                    // against a candidate that is a set: both are terms,
+                    // reified at the one element sort, and membership is
+                    // their equality under each candidate's guard.
+                    if matches!(&*v, Value::Set(_))
+                        || cell
+                            .members
+                            .iter()
+                            .any(|m| matches!(&*m.value, Value::Set(_)))
+                    {
+                        if cell.members.is_empty() {
+                            return scalar(tm.mk_false());
+                        }
+                        // The element sort is read off the first member that
+                        // has one: a filter keeps every candidate of its base
+                        // under a guard, the empty subset included.
+                        let mut element = None;
+                        for m in &cell.members {
+                            if let Ok(t) = self.reify(&m.value, tm)
+                                && let Ok(s) = self.sort_of(t, tm)
+                            {
+                                element = Some(s);
+                                break;
+                            }
+                        }
+                        let Some(element) = element else {
+                            return Err(EncodeError::Unsupported(
+                                "a set of empty sets, where a single value is needed: no \
+                                 element sort to build the empty sets at"
+                                    .into(),
+                            ));
+                        };
+                        let e = self.reify_at(&v, element, tm)?;
+                        let mut disj = Vec::with_capacity(cell.members.len());
+                        for m in &cell.members {
+                            let mt = self.reify_at(&m.value, element, tm)?;
+                            let same = tm.mk_eq(e, mt);
+                            disj.push(tm.mk_and([m.present, same]));
+                        }
+                        return scalar(tm.mk_or(disj));
+                    }
                     let t = self.shape(member_of(&v, &cell, tm))?;
                     scalar(t)
                 }
