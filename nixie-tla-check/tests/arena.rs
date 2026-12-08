@@ -333,12 +333,15 @@ fn sets_of_tuples_work_as_relations() {
 }
 
 /// A non-literal index into a heterogeneous tuple has no well-sorted answer
-/// and is refused rather than approximated.
+/// and is refused rather than approximated. A bound variable read at each of
+/// its candidates is a literal at each (issue #20, `hist[Len(hist)]`): that
+/// one is answered, component by component.
 #[test]
 fn a_non_literal_tuple_index_is_refused() {
-    let e = encode_err("\\A i \\in 1..2 : <<1, \"a\">>[i] = 1");
+    let e = encode_err("\\E n \\in Int : <<1, \"a\">>[n] = 1");
     assert!(
         matches!(e, EncodeError::Unsupported(_) | EncodeError::ShapeClash),
         "got {e:?}"
     );
+    agrees("\\A i \\in 1..1 : <<1, \"a\">>[i] = 1");
 }

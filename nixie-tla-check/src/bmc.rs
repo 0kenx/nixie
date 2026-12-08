@@ -431,6 +431,11 @@ pub struct Bmc {
     /// The names of the **action** invariants – formulas constraining a step
     /// pair `(s_j, s_{j+1})`, checked over pairs rather than single states.
     action_invariant_names: Vec<String>,
+    /// The trace invariants, by name: the parameter each binds to the
+    /// trace so far (`Bmc::trace_history`).
+    trace_params: std::collections::HashMap<String, Name>,
+    /// The state variables, in the record's field order.
+    state_vars: Vec<String>,
     /// Clauses ruling out counterexamples already reported.
     ///
     /// Asserted on every subsequent query, which is how a *second*
@@ -983,6 +988,7 @@ impl Bmc {
         }
 
         let mut lasso_box: Option<crate::temporal::Lasso> = None;
+        let mut trace_params: std::collections::HashMap<String, Name> = Default::default();
         // The stuttering step (issue #51): `UNCHANGED v` for the formula's
         // `[Next]_v` subscript, read where the formula was written; under
         // `INIT`/`NEXT`, where TLC reads the two names as
@@ -1071,6 +1077,38 @@ impl Bmc {
                 );
                 invs.push(((*inv).to_string(), Rc::clone(&lasso.invariant)));
                 lasso_box = Some(lasso);
+            } else if let Some(def) = nixie_tla_syntax::visible_definition(spec, module, inv)
+                .filter(|d| d.params.len() == 1)
+            {
+                // A **trace invariant** (Apalache's third kind): an operator
+                // of one parameter, a constant-level predicate of the trace
+                // so far. Apalache binds the parameter to
+                // `<<[v |-> s_0.v, …], [v |-> s_1.v, …], …>>` at every state
+                // it checks. The body is kept with its parameter free, and
+                // the check binds it at each step to the states so far as a
+                // structural tuple of records (`Bmc::trace_history`): a read
+                // `hist[1].In` is then the very term of `In` at step 1, with
+                // the candidates and frames that term already has.
+                let name = (*inv).to_string();
+                let level = role_level(spec, module, &reports, &name);
+                if level != Some(nixie_tla_syntax::Level::Constant) {
+                    return Err(SetupError::Level {
+                        name: name.clone(),
+                        role: "a trace invariant",
+                        found: level
+                            .map(|l| format!("{l}"))
+                            .unwrap_or_else(|| "an unresolved level".into()),
+                        wanted: "a constant-level formula over its one parameter".into(),
+                    });
+                }
+                let body = low
+                    .lower_named_in(def.module, def.module, &name)
+                    .map_err(|e| SetupError::Lower {
+                        name: name.clone(),
+                        why: e.to_string(),
+                    })?;
+                trace_params.insert(name.clone(), Name(def.params[0].name.name.clone()));
+                invs.push((name, body));
             } else {
                 invs.push((
                     (*inv).to_string(),
@@ -1087,6 +1125,7 @@ impl Bmc {
             Some(l) => (l.init, l.next),
             None => (init_k, next_k),
         };
+
         // Positive existentials over the standard infinite sets – and, per
         // issue #20 step 4, over **symbolic set names the frame analysis
         // could not derive a universe for** – are skolemized before anything
@@ -1533,6 +1572,38 @@ impl Bmc {
                 });
             }
         }
+        let state_vars = all_state_variables(spec);
+        // A trace invariant's parameter is a sequence of records over the
+        // state variables, as Apalache's `assertTraceInvType` requires; the
+        // body's own reading of it may leave the record open (`hist[1].In`
+        // names one field), so the known fields are what is checked.
+        for (name, param) in &trace_params {
+            // The annotation is the authority, as `traceInv.typeTag` is in
+            // Apalache; the inferred type stands in for an unannotated one.
+            let annotated = signatures
+                .iter()
+                .find(|(ann, _, _)| ann.name == *name)
+                .and_then(|(_, sig, _)| sig.params.first().cloned());
+            let id = inf
+                .free_names()
+                .find(|(n, _)| *n == param.0)
+                .map(|(_, id)| id);
+            let typed = match annotated {
+                Some(ty) => Some(ty),
+                None => id.and_then(|id| inf.to_type(id).ok()),
+            };
+            let is_trace = matches!(
+                typed,
+                Some(nixie_tla::Type::Seq(inner))
+                    if matches!(&*inner, nixie_tla::Type::Rec { fields, .. } if fields.keys().all(|f| state_vars.iter().any(|v| v == f)))
+            );
+            if !is_trace {
+                return Err(SetupError::Types(format!(
+                    "expected the trace invariant `{name}` to be a predicate of a sequence of \
+                     records over the names of state variables"
+                )));
+            }
+        }
         // Names reachable from the specification proper. These *must* get a
         // sort: a checker that quietly skipped one would be checking a
         // different specification. Names that only an assumption mentions are
@@ -1559,10 +1630,11 @@ impl Bmc {
         // node variables at every step. Declared rigid (as a `CONSTANT`
         // would be) they would be one value for the whole trace, the loop
         // would never close, and every temporal property would "hold".
-        let mut state = all_state_variables(spec);
+        let mut state = state_vars.clone();
         if let Some(l) = &lasso_kept {
             state.extend(l.aux_variables.iter().cloned());
         }
+
         // Native sets, not the arena. A set-valued **state variable** has no
         // statically knowable candidate list – `s@1` holds whatever the
         // transition relation puts there – so the arena cannot represent one
@@ -1581,6 +1653,9 @@ impl Bmc {
         // every `SortId` and `TermId` in the problem depend on the run – and a
         // corpus measurement that is not reproducible is not a measurement.
         names.sort();
+        // A trace invariant's parameter is no name to declare: it is bound,
+        // per step, to the trace so far, a value with its own sort.
+        names.retain(|(n, _)| !trace_params.values().any(|p| p.0 == *n));
         for (name, id) in names {
             let ty = inf
                 .to_type(id)
@@ -1725,6 +1800,8 @@ impl Bmc {
             search_stats: None,
             fair_cross_check: false,
             action_invariant_names,
+            trace_params,
+            state_vars,
             blocked: Vec::new(),
             violated_invariants: Vec::new(),
             fairness: fairness_instances,
@@ -1930,16 +2007,16 @@ impl Bmc {
             // satisfies any negated action invariant – a counterexample the
             // specification cannot produce. They get their own query below,
             // with the transition asserted.
-            let state_invs: Vec<&(String, KeraRef)> = self
+            let state_invs: Vec<(String, KeraRef)> = self
                 .invs
                 .iter()
                 .filter(|(n, _)| !self.action_invariant_names.contains(n))
+                .map(|(n, t)| (n.clone(), Rc::clone(t)))
                 .collect();
             let mut negated = Vec::with_capacity(state_invs.len());
             for (name, inv) in &state_invs {
                 let t = self
-                    .encoder
-                    .encode_at(inv, j, tm)
+                    .encode_invariant_at(name, inv, j, tm)
                     .map_err(|e| named(name, &e))?;
                 negated.push(tm.mk_not(t));
             }
@@ -2625,14 +2702,14 @@ impl Bmc {
             .encode_at(&self.init, 0, tm)
             .map_err(|e| named("Init", &e))?;
         let mut inv_terms: Vec<(String, TermId, u32)> = Vec::new();
+        let invs: Vec<(String, KeraRef)> = self.invs.to_vec();
         for j in 0..=depth {
-            for (name, inv) in &self.invs {
+            for (name, inv) in &invs {
                 if self.action_invariant_names.contains(name) {
                     continue;
                 }
                 let t = self
-                    .encoder
-                    .encode_at(inv, j, tm)
+                    .encode_invariant_at(name, inv, j, tm)
                     .map_err(|e| named(name, &e))?;
                 inv_terms.push((name.clone(), t, j));
             }
@@ -3378,7 +3455,14 @@ impl Bmc {
         // reads its `'` at step `j+1`, and the replay reads the same pair.
         let mut violated = Vec::new();
         for (name, inv) in &self.invs {
-            let result = if self.action_invariant_names.contains(name) {
+            let result = if let Some(param) = self.trace_params.get(name) {
+                // The trace so far as the parameter's value, over the states
+                // the model read back; the last state's own variables are
+                // the env, as for any state invariant.
+                let mut env = last.clone();
+                env.insert(param.0.clone(), self.trace_history(trace));
+                ev.eval_state(inv, &env).map_err(|e| e.to_string())
+            } else if self.action_invariant_names.contains(name) {
                 match trace.states.windows(2).next_back() {
                     Some([a, b]) => ev.eval_action(inv, a, b).map_err(|e| e.to_string()),
                     _ => Err("the trace has no step pair to read an action invariant over".into()),
@@ -3404,6 +3488,48 @@ impl Bmc {
         }
         self.violated_invariants = violated;
         Ok(())
+    }
+
+    /// One invariant at step `j`: an ordinary state invariant as it
+    /// stands, a trace invariant with its parameter bound to the trace so
+    /// far.
+    fn encode_invariant_at(
+        &mut self,
+        name: &str,
+        inv: &KeraRef,
+        j: u32,
+        tm: &mut TermManager,
+    ) -> core::result::Result<TermId, EncodeError> {
+        match self.trace_params.get(name) {
+            None => self.encoder.encode_at(inv, j, tm),
+            Some(param) => {
+                let mut history = Vec::with_capacity(j as usize + 1);
+                for k in 0..=j {
+                    let mut record = std::collections::BTreeMap::new();
+                    for v in &self.state_vars {
+                        let value = self.encoder.state_value_at(v, k, tm)?;
+                        record.insert(v.clone(), value);
+                    }
+                    history.push(Rc::new(crate::arena::Value::Record(record)));
+                }
+                let history = Rc::new(crate::arena::Value::Tuple(history));
+                self.encoder.encode_at_with(inv, param, history, j, tm)
+            }
+        }
+    }
+
+    /// The trace so far as the value of a trace invariant's parameter: a
+    /// tuple with one record over the state variables per state.
+    fn trace_history(&self, trace: &Trace) -> nixie_tla::Value {
+        let states = trace.states.iter().map(|state| {
+            nixie_tla::Value::Record(
+                self.state_vars
+                    .iter()
+                    .filter_map(|v| state.get(v).map(|x| (v.clone(), x.clone())))
+                    .collect(),
+            )
+        });
+        nixie_tla::Value::Tuple(states.collect())
     }
 
     /// How many `ASSUME`s were dropped because they could not be lowered,

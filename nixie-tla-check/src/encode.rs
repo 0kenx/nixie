@@ -442,6 +442,50 @@ impl Encoder {
         self.sorts.insert(name, sort);
     }
 
+    /// The value of a state variable at a step, as the encoder sees it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Encoder::encode`], for a variable the encoder has not declared.
+    pub fn state_value_at(
+        &mut self,
+        var: &str,
+        step: u32,
+        tm: &mut TermManager,
+    ) -> Result<Rc<Value>> {
+        self.step = step;
+        let out = self.value(&Kera::Var(Name(var.to_string())).rc(), tm);
+        self.step = 0;
+        out
+    }
+
+    /// [`Self::encode_at`] with a name bound to a value for the duration: a
+    /// trace invariant's parameter, bound to the trace so far.
+    ///
+    /// # Errors
+    ///
+    /// As [`Encoder::encode`].
+    pub fn encode_at_with(
+        &mut self,
+        term: &KeraRef,
+        name: &Name,
+        value: Rc<Value>,
+        step: u32,
+        tm: &mut TermManager,
+    ) -> Result<TermId> {
+        let saved = self.bound.insert(name.clone(), value);
+        let out = self.encode_at(term, step, tm);
+        match saved {
+            Some(v) => {
+                self.bound.insert(name.clone(), v);
+            }
+            None => {
+                self.bound.remove(name);
+            }
+        }
+        out
+    }
+
     /// Encode a term as read in state `step`.
     ///
     /// # Errors
@@ -4003,7 +4047,17 @@ impl Encoder {
                     // heterogeneous tuple has no well-sorted answer, and is
                     // refused rather than approximated.
                     Value::Tuple(parts) => {
-                        let Some(n) = ground_int(i) else {
+                        // The index as the encoder reads it, too: `hist[Len(hist)]`
+                        // on a bound tuple is `Len` of a structural tuple, a
+                        // literal once encoded – and a window read through the
+                        // reified sequence would hide the component from the
+                        // set reduction (a trace invariant's `hist[Len(hist)].In`
+                        // went `Unknown` behind `select(store …)`).
+                        let literal = match ground_int(i) {
+                            Some(n) => Some(n),
+                            None => int_lit(self.go(i, tm)?, tm),
+                        };
+                        let Some(n) = literal else {
                             // A *sequence* literal read at a symbolic index –
                             // `s[i]` inside `{ s[i] : i \in DOMAIN s }`, the
                             // community `ToSet` – is a window read: the tuple

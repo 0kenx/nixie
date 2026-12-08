@@ -1140,9 +1140,23 @@ fn run(args: &Args) -> u8 {
     // definition of a module it extends – the model-file shape, where
     // `MC.tla` EXTENDS the specification and every role lives there.
     for name in &inv {
-        if !names_visible_zero_arg(&spec, module, name) {
-            eprintln!("error: the module has no zero-argument definition named `{name}`");
-            return EXIT_EVAL;
+        match nixie_tla_syntax::visible_definition(&spec, module, name) {
+            None => {
+                eprintln!("error: the module has no zero-argument definition named `{name}`");
+                return EXIT_EVAL;
+            }
+            // A trace invariant: one parameter, the trace so far (Apalache's
+            // third kind of invariant; `Bmc::prepare` binds it).
+            Some(d) if d.params.len() == 1 => {}
+            Some(d) if !d.params.is_empty() => {
+                eprintln!(
+                    "error: expected a state/action invariant `{name}` (0 parameters) or a trace \
+                     invariant (1 parameter), found {} parameters",
+                    d.params.len()
+                );
+                return EXIT_EVAL;
+            }
+            Some(_) => {}
         }
     }
 

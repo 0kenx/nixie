@@ -580,9 +580,11 @@ fn membership_of(
         // Dropping it is not assumed to be harmless. The trace is replayed
         // afterwards, so a set that came out wrong is caught there and the
         // answer is `Unknown` rather than a counterexample nobody can check.
+        // The solver's own witnesses carry its own prefix (`\nixie.set-ext!…`,
+        // printed as a quoted symbol) where the encoder's carry `@`.
         let named = model.eval(e, tm);
         if let Some(TermKind::Var(sym)) = tm.get(named).map(|t| t.kind.clone())
-            && tm.resolve_str(sym).starts_with('@')
+            && is_scaffolding(tm.resolve_str(sym))
         {
             continue;
         }
@@ -602,6 +604,14 @@ fn membership_of(
         }
     }
     Ok(())
+}
+
+/// Whether a name is the solver's or the encoder's own scaffolding – an
+/// extensionality witness, a freshness name – and not a TLA+ value: `@`
+/// cannot appear in a TLA+ identifier, which is why both reserve it, and the
+/// solver's witnesses carry its own quoted prefix.
+fn is_scaffolding(name: &str) -> bool {
+    name.starts_with('@') || name.starts_with("\\nixie.")
 }
 
 /// Rebuild the SMT term for a decoded domain point, so it can index the graph.

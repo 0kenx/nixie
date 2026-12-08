@@ -76,6 +76,8 @@ mod stuttering;
 mod temporal_props;
 #[path = "tlc_operators.rs"]
 mod tlc_operators;
+#[path = "trace_invariants.rs"]
+mod trace_invariants;
 #[path = "traces.rs"]
 mod traces;
 #[path = "unbounded.rs"]
