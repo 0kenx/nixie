@@ -28,6 +28,8 @@ mod array_adjacent_swap;
 mod array_arith_combination;
 #[path = "array_axiom_instantiation.rs"]
 mod array_axiom_instantiation;
+#[path = "array_field_of_datatype.rs"]
+mod array_field_of_datatype;
 #[path = "array_index_entailed_equal.rs"]
 mod array_index_entailed_equal;
 #[path = "array_model_chain_walk.rs"]

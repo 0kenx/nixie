@@ -474,6 +474,32 @@ impl Context {
         // handed to `array_class_read`, which has no class for a term the
         // congruence closure never interned.
         let array = self.resolve_array_branch(array, model)?;
+        // An array the model pins to an installed value is read from that
+        // value, as `(get-model)` prints it (`Context::array_model_value`
+        // prefers the same entry over the class). The class reading does not
+        // carry points across a cycle of `store`s, and a sequence's field the
+        // model builder resolved through one (issue #187) answered `0` here
+        // beside a printed `(store … 1 5)`.
+        if let Some(installed) = model.get(array)
+            && crate::solver::array_completion_certify::is_array_value(installed, &self.terms)
+        {
+            let mut current = installed;
+            loop {
+                match self.terms.get(current)?.kind {
+                    TermKind::Store(inner, at, value) => {
+                        if at == index_value {
+                            return Some(self.format_value(value));
+                        }
+                        current = inner;
+                    }
+                    _ => {
+                        let default =
+                            crate::solver::array_axioms::const_array_default(current, &self.terms)?;
+                        return Some(self.format_value(default));
+                    }
+                }
+            }
+        }
         let mut visiting: Vec<TermId> = Vec::new();
         // No class for this array term is *not* "the array is the sort
         // default": it is "this reading cannot answer", and the caller then

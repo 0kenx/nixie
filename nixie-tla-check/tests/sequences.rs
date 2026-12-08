@@ -560,3 +560,49 @@ Inv == Len(q) # 2
 ";
     assert_eq!(spec_outcome(src, 3, false), Outcome::Violation { step: 2 });
 }
+
+/// A sequence variable that starts empty and grows by `Append`: the violation
+/// at step 2 is found *and read back*.
+///
+/// Regression for issue #187: every literal is built over one shared free
+/// base array, and the model gave the empty sequence the value `(mk 0 0 (sf
+/// q))` – its array field an alias of itself – so the counterexample could
+/// not be read back ("an integer the model did not decide") and the run
+/// ended `Unknown`. TLC and Apalache report the violation.
+#[test]
+fn an_appended_sequence_is_read_back() {
+    let src = r"
+---- MODULE SeqAppend ----
+EXTENDS Naturals, Sequences
+VARIABLES
+  \* @type: Seq(Int);
+  q
+Init == q = <<>>
+Next == \/ (Len(q) < 2 /\ q' = Append(q, 5))
+        \/ (Len(q) = 1 /\ q' = <<>>)
+        \/ UNCHANGED q
+Inv == Len(q) # 2
+====
+";
+    assert_eq!(spec_outcome(src, 3, false), Outcome::Violation { step: 2 });
+}
+
+/// The same over a queue of records extended with `\o`, the shape of an
+/// event queue: the elements are datatype values, read back field by field.
+#[test]
+fn a_queue_of_records_is_read_back() {
+    let src = r#"
+---- MODULE RecQueue ----
+EXTENDS Naturals, Sequences
+VARIABLES
+  \* @type: Seq({ type: Str });
+  q
+Init == q = <<>>
+Next == \/ (Len(q) < 3 /\ q' = q \o <<[type |-> "A"]>>)
+        \/ (Len(q) < 3 /\ q' = q \o <<[type |-> "B"]>>)
+        \/ UNCHANGED q
+Inv == Len(q) # 2
+====
+"#;
+    assert_eq!(spec_outcome(src, 3, false), Outcome::Violation { step: 2 });
+}

@@ -1017,7 +1017,16 @@ impl Solver {
             }
         }
 
+        self.refine_array_fields(&scan.members, &equal_adjacency, model, manager);
+
         self.separate_disequal_dt_values(&decls, dt_field_hints, injectivity_pairs, model, manager);
+        for (sort, terms) in &scan.members {
+            for &term in terms {
+                if let Some(value) = model.get(term) {
+                    self.record_array_fields(term, value, *sort, &decls, model, manager);
+                }
+            }
+        }
         debug_verify_dt_model(&self.asserted.assertions, model, manager);
     }
 
@@ -1699,6 +1708,197 @@ impl Solver {
     /// free – could then "falsify" `(= (head nil) 42)` and downgrade a correct
     /// `sat` to `unknown`.  A datatype value is inert for that gate (see
     /// [`Solver::extract_datatype_model`]), so memoising one is always safe.
+    /// The second phase of the datatype values (issue #187): every
+    /// array-sorted field – at any depth – read again from its class, now
+    /// that every datatype value is built.
+    ///
+    /// The first phase builds the values one term at a time, and an array
+    /// field's class may depend on values not built yet: the sequence
+    /// encoding writes `(store (sf q1) (+ (so q1) (+ (sl q1) 1)) 5)`, whose
+    /// index is only readable through `q1`'s value, while the search may have
+    /// put that `store` in the class of `q0`'s field (`b = store(store(b, 1,
+    /// 5), 2, 5)` for the shared base). The integer fields never depend on an
+    /// array, so after the first phase every index reads; a round that
+    /// changes a value may make another readable, so the rounds run to a
+    /// fixpoint, bounded.
+    fn refine_array_fields(
+        &self,
+        members: &[(SortId, Vec<TermId>)],
+        equal_adjacency: &FxHashMap<TermId, Vec<TermId>>,
+        model: &mut Model,
+        manager: &mut TermManager,
+    ) {
+        const MAX_ROUNDS: usize = 4;
+        let terms: Vec<(SortId, TermId)> = {
+            let mut all: Vec<(SortId, TermId)> = members
+                .iter()
+                .flat_map(|(sort, terms)| terms.iter().map(move |t| (*sort, *t)))
+                .collect();
+            all.sort_unstable_by_key(|(_, t)| *t);
+            all
+        };
+        for _ in 0..MAX_ROUNDS {
+            let mut changed = false;
+            for &(sort, term) in &terms {
+                let Some(value) = model.get(term) else {
+                    continue;
+                };
+                let refined = self.refine_value(value, term, sort, &*model, manager, 0);
+                if refined == value {
+                    continue;
+                }
+                changed = true;
+                for member in equality_class(term, equal_adjacency) {
+                    if model.get(member) == Some(value) {
+                        model.set(member, refined);
+                    }
+                }
+                if model.get(term) == Some(value) {
+                    model.set(term, refined);
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// `value`, the constructor application built for `source`, with each
+    /// array field read again from the class of `source`'s field and each
+    /// datatype field refined the same way – the field's source is the
+    /// selector over `source`, folded when `source` is a constructor literal.
+    fn refine_value(
+        &self,
+        value: TermId,
+        source: TermId,
+        sort: SortId,
+        model: &Model,
+        manager: &mut TermManager,
+        depth: u32,
+    ) -> TermId {
+        const MAX_DEPTH: u32 = 16;
+        if depth > MAX_DEPTH {
+            return value;
+        }
+        let Some(TermKind::DtConstructor { constructor, args }) =
+            manager.get(value).map(|d| d.kind.clone())
+        else {
+            return value;
+        };
+        let name = manager.resolve_str(constructor).to_string();
+        let Some(def) = manager
+            .sorts
+            .datatype_name(sort)
+            .and_then(|dt| manager.sorts.get_datatype(dt))
+        else {
+            return value;
+        };
+        let Some(fields) = def
+            .constructors
+            .iter()
+            .find(|c| manager.sorts.resolve_spur(c.name) == name)
+            .map(|c| {
+                c.selectors
+                    .iter()
+                    .map(|(sel, s)| (manager.sorts.resolve_spur(*sel).to_string(), *s))
+                    .collect::<Vec<_>>()
+            })
+        else {
+            return value;
+        };
+        if fields.len() != args.len() {
+            return value;
+        }
+        let mut refined = args.to_vec();
+        for (j, (selector, field_sort)) in fields.into_iter().enumerate() {
+            let field_source = manager.mk_dt_selector(&selector, source, field_sort);
+            if is_array_sorted_sort(manager, field_sort) {
+                if let Some(array) =
+                    self.array_field_value(field_source, field_sort, model, manager)
+                {
+                    refined[j] = array;
+                }
+            } else if manager.sorts.is_datatype(field_sort) {
+                refined[j] =
+                    self.refine_value(args[j], field_source, field_sort, model, manager, depth + 1);
+            }
+        }
+        if refined == args.to_vec() {
+            return value;
+        }
+        manager.mk_dt_constructor(&name, refined, sort)
+    }
+
+    /// Give each ARRAY-sorted field read of `term` – `(sf q)` – the array
+    /// value `term`'s value holds in that field (issue #187).
+    ///
+    /// The read may carry an entry of its own already: the raw `store` term
+    /// a committed equality `(sf q2) = (store (sf q1) i 5)` recorded, or an
+    /// alias. The evaluator reads an entry and stops, so `(select (sf q2) 1)`
+    /// was evaluated through that chain – over the other members' raw
+    /// entries, which may alias in a cycle – and could answer an element
+    /// the printed `q2` contradicts. The field value is the class's reading
+    /// ([`Self::array_field_value`]), so the entry it replaces denotes the
+    /// same array; this only makes the two readings one. Only where `term`'s
+    /// value is `value` (the recording is first-wins), and only for a read
+    /// that is a selector application – a constructor literal's selector
+    /// folds to its argument, a term of the formula left as it is.
+    fn record_array_fields(
+        &self,
+        term: TermId,
+        value: TermId,
+        sort: SortId,
+        decls: &FxHashMap<SortId, DeclInfo>,
+        model: &mut Model,
+        manager: &mut TermManager,
+    ) {
+        if model.get(term) != Some(value) {
+            return;
+        }
+        let Some(TermKind::DtConstructor { constructor, args }) =
+            manager.get(value).map(|d| d.kind.clone())
+        else {
+            return;
+        };
+        let Some(decl) = decls.get(&sort) else {
+            return;
+        };
+        let name = manager.resolve_str(constructor).to_string();
+        let Some(ctor) = decl.constructors.iter().find(|c| c.name == name) else {
+            return;
+        };
+        let fields: Vec<(String, SortId)> = ctor
+            .fields
+            .iter()
+            .map(|f| (f.selector.clone(), f.sort))
+            .collect();
+        for ((selector, field_sort), arg) in fields.into_iter().zip(args.iter().copied()) {
+            if !is_array_sorted_sort(manager, field_sort) || !is_array_model_value(arg, manager) {
+                continue;
+            }
+            let read = manager.mk_dt_selector(&selector, term, field_sort);
+            if manager
+                .get(read)
+                .is_some_and(|d| matches!(d.kind, TermKind::DtSelector { .. }))
+            {
+                model.set(read, arg);
+            }
+            // The read's named class members – a declared array (the shared
+            // base a literal was built over) or another field read – are the
+            // same array: they print and evaluate as this value, where the
+            // class printer, which does not carry points across a cycle of
+            // `store`s, would print another.
+            for member in self.euf_class_terms(read) {
+                if manager.get(member).is_some_and(|d| {
+                    d.sort == field_sort
+                        && matches!(d.kind, TermKind::Var(_) | TermKind::DtSelector { .. })
+                }) {
+                    model.set(member, arg);
+                }
+            }
+        }
+    }
+
     fn record_dt_value(term: TermId, value: TermId, model: &mut Model) {
         if model.get(term).is_none() {
             model.set(term, value);
@@ -1968,7 +2168,18 @@ impl Solver {
                     blind,
                 };
             }
-            let value = match self.scalar_value(source, field_sort, &*model, manager) {
+            // An array-sorted field is resolved to an array *value* on its
+            // own path: the generic reading returns a model entry unchecked,
+            // and an array's entry may be an alias to a read of the very
+            // datatype term being built – `(mk (sf q))` for `q = (mk b)`
+            // with `b -> (sf q)` – a value that refers to itself and that no
+            // reader can take a `select` through (issue #187).
+            let resolved = if is_array_sorted_sort(manager, field_sort) {
+                self.array_field_value(source, field_sort, &*model, manager)
+            } else {
+                self.scalar_value(source, field_sort, &*model, manager)
+            };
+            let value = match resolved {
                 Some(value) => value,
                 None => match ground_default_term(manager, field_sort) {
                     Some(value) => value,
@@ -2052,6 +2263,353 @@ impl Solver {
             .map(|index| (index, informed))
     }
 
+    /// `term` with every datatype term it applies a selector to replaced by
+    /// that term's value where the model already holds one (a constructor
+    /// application), and the selectors folded over it; `None` when nothing
+    /// was replaced.
+    fn read_through_dt_values(
+        term: TermId,
+        model: &Model,
+        manager: &mut TermManager,
+    ) -> Option<TermId> {
+        /// A field term is a term of the formula; past this many sub-terms it
+        /// is not worth a walk.
+        const BUDGET: usize = 4096;
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
+        let mut stack = vec![term];
+        let mut children: Vec<TermId> = Vec::new();
+        let mut subst: FxHashMap<TermId, TermId> = FxHashMap::default();
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            if seen.len() > BUDGET {
+                return None;
+            }
+            let Some(node) = manager.get(t) else {
+                continue;
+            };
+            if let TermKind::DtSelector { arg, .. } = node.kind
+                && let Some(value) = model.get(arg)
+                && value != arg
+                && manager
+                    .get(value)
+                    .is_some_and(|d| matches!(d.kind, TermKind::DtConstructor { .. }))
+            {
+                subst.insert(arg, value);
+                continue;
+            }
+            children.clear();
+            super::term_walk::collect_structural_children(&node.kind, &mut children);
+            stack.extend(children.iter().copied());
+        }
+        if subst.is_empty() {
+            return None;
+        }
+        let replaced = manager.substitute(term, &subst);
+        let folded = manager.fold_constructor_accessors(replaced);
+        (folded != term).then_some(folded)
+    }
+
+    /// `term` with every arithmetic leaf the model has no entry for, and the
+    /// arithmetic solver an exact value for, replaced by that value; `None`
+    /// when nothing was replaced.
+    fn read_through_arith_leaves(
+        &self,
+        term: TermId,
+        model: &Model,
+        manager: &mut TermManager,
+    ) -> Option<TermId> {
+        const BUDGET: usize = 4096;
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
+        let mut stack = vec![term];
+        let mut children: Vec<TermId> = Vec::new();
+        let mut subst: FxHashMap<TermId, TermId> = FxHashMap::default();
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            if seen.len() > BUDGET {
+                return None;
+            }
+            let Some(node) = manager.get(t) else {
+                continue;
+            };
+            let numeric =
+                node.sort == manager.sorts.int_sort || node.sort == manager.sorts.real_sort;
+            let leaf = matches!(
+                node.kind,
+                TermKind::Var(_)
+                    | TermKind::Apply { .. }
+                    | TermKind::DtSelector { .. }
+                    | TermKind::Select(..)
+            );
+            if numeric && leaf {
+                if model.get(t).is_none()
+                    && let Some(value) = self.arith.value_exact(t)
+                {
+                    let replacement = if node.sort == manager.sorts.int_sort {
+                        if !value.is_integer() {
+                            return None;
+                        }
+                        manager.mk_int(value.to_integer())
+                    } else {
+                        let n = manager.mk_int(value.numer().clone());
+                        let d = manager.mk_int(value.denom().clone());
+                        manager.mk_rdiv(n, d)
+                    };
+                    subst.insert(t, replacement);
+                }
+                continue;
+            }
+            children.clear();
+            super::term_walk::collect_structural_children(&node.kind, &mut children);
+            stack.extend(children.iter().copied());
+        }
+        if subst.is_empty() {
+            return None;
+        }
+        Some(manager.substitute(term, &subst))
+    }
+
+    /// The value of an ARRAY-sorted constructor field: a closed array value
+    /// – a `store` chain over a constant array, every index and element a
+    /// value – or `None` when none can be read (the caller then takes the
+    /// sort's default, as for any field the model leaves open).
+    ///
+    /// Issue #187: a sequence is the datatype `(off, len, fun)` with `fun` an
+    /// array, and `q = (mk 0 0 b)` over a free array `b` committed the
+    /// injectivity equality `b = (sf q)`, which the model records as the
+    /// alias `b -> (sf q)`. The generic field reading returned that entry
+    /// as it stood, so `q`'s value was `(mk 0 0 (sf q))`: a term about
+    /// itself, which the printed-model check could not read back (the
+    /// verdict became `unknown`) and the TLA+ trace decoder could not take a
+    /// `select` through ("an integer the model did not decide"). z3 answers
+    /// `sat` with a model at once.
+    ///
+    /// The field is read from its congruence class instead: a member's
+    /// model entry that is already an array value (one
+    /// `array_completion_certify` installed), or else the standard array
+    /// model of the class – see [`Self::array_value_of_class`]. The datatype
+    /// values are built one at a time, and a class's `store` indices may read
+    /// values not built yet, so [`Self::refine_array_fields`] reads every
+    /// array field again once all are built, and
+    /// [`Self::record_array_fields`] then gives the class's named members
+    /// the same value, so the printer and the evaluator read one array.
+    fn array_field_value(
+        &self,
+        source: TermId,
+        sort: SortId,
+        model: &Model,
+        manager: &mut TermManager,
+    ) -> Option<TermId> {
+        let mut visiting: FxHashSet<TermId> = FxHashSet::default();
+        self.array_value_of(source, sort, model, manager, &mut visiting, 0)
+    }
+
+    fn array_value_of(
+        &self,
+        term: TermId,
+        sort: SortId,
+        model: &Model,
+        manager: &mut TermManager,
+        visiting: &mut FxHashSet<TermId>,
+        depth: u32,
+    ) -> Option<TermId> {
+        /// Arrays of arrays nest as deep as the declared sorts; past this the
+        /// field is left to the caller's default.
+        const MAX_DEPTH: u32 = 32;
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        if is_array_model_value(term, manager) {
+            return Some(term);
+        }
+        if !visiting.insert(term) {
+            return None;
+        }
+        let found = self.array_value_of_class(term, sort, model, manager, visiting, depth);
+        visiting.remove(&term);
+        found
+    }
+
+    fn array_value_of_class(
+        &self,
+        term: TermId,
+        sort: SortId,
+        model: &Model,
+        manager: &mut TermManager,
+        visiting: &mut FxHashSet<TermId>,
+        depth: u32,
+    ) -> Option<TermId> {
+        /// Rounds of point propagation; each round moves at least one point
+        /// or ends the loop, so this bounds a pathological component only.
+        const MAX_ROUNDS: usize = 256;
+        let key = |t: TermId| -> u64 {
+            match self.euf_class_representative(t) {
+                Some(rep) => (1u64 << 32) | u64::from(rep),
+                None => u64::from(t.0),
+            }
+        };
+        // (1) A member whose entry is already an array value – one
+        // `array_completion_certify` installed after certifying it.
+        let mut members = self.euf_class_terms(term);
+        if !members.contains(&term) {
+            members.push(term);
+        }
+        members.sort_unstable();
+        for &m in &members {
+            if let Some(value) = model.get(m)
+                && is_array_model_value(value, manager)
+                && manager.get(m).is_some_and(|d| d.sort == sort)
+            {
+                return Some(value);
+            }
+        }
+        // (2) The standard array model: the classes `store` links to this
+        // one, each with the points its `store`s write and its `select`s
+        // read, and every point carried across `C = store(X, i, v)` at every
+        // index but `i`, both ways, to a fixpoint. A committed cycle –
+        // `b = store(store(b, 1, 5), 2, 5)`, which the search may decide for
+        // a sequence's shared base – is then `b[1] = 5 /\ b[2] = 5`, not a
+        // value read off one member.
+        let (domain, range) = array_domain_range(manager, sort)?;
+        let interned = self.euf_interned_terms();
+        let mut stores: Vec<(u64, u64, TermId, TermId)> = Vec::new();
+        let mut selects: Vec<(TermId, TermId, TermId)> = Vec::new();
+        for &t in &interned {
+            match manager.get(t).map(|d| (d.sort, d.kind.clone())) {
+                Some((s, TermKind::Store(base, index, element))) if s == sort => {
+                    stores.push((key(t), key(base), index, element));
+                }
+                Some((_, TermKind::Select(array, index)))
+                    if manager.get(array).is_some_and(|d| d.sort == sort) =>
+                {
+                    selects.push((t, array, index));
+                }
+                _ => {}
+            }
+        }
+        let mut component: FxHashSet<u64> = FxHashSet::default();
+        component.insert(key(term));
+        loop {
+            let before = component.len();
+            for &(written, base, _, _) in &stores {
+                if component.contains(&written) || component.contains(&base) {
+                    component.insert(written);
+                    component.insert(base);
+                }
+            }
+            if component.len() == before {
+                break;
+            }
+        }
+        let mut points: FxHashMap<u64, Vec<(TermId, TermId)>> = FxHashMap::default();
+        let add = |points: &mut FxHashMap<u64, Vec<(TermId, TermId)>>,
+                   class: u64,
+                   index: TermId,
+                   value: TermId|
+         -> Option<bool> {
+            let list = points.entry(class).or_default();
+            match list.iter().find(|(i, _)| *i == index) {
+                // One class, one index, two elements: not one array.
+                Some((_, v)) if *v != value => None,
+                Some(_) => Some(false),
+                None => {
+                    list.push((index, value));
+                    Some(true)
+                }
+            }
+        };
+        let mut edges: Vec<(u64, u64, TermId)> = Vec::new();
+        for &(written, base, index, element) in &stores {
+            if !component.contains(&written) {
+                continue;
+            }
+            // A `store` whose index or element has no value yet contributes
+            // nothing: a point the chain then lacks is a model the
+            // publication check refuses (`unknown`), never a wrong `sat`,
+            // while failing the whole field would leave the datatype term
+            // with no value at all.
+            let Some(index) = self.element_value(index, domain, model, manager, visiting, depth)
+            else {
+                continue;
+            };
+            let Some(element) = self.element_value(element, range, model, manager, visiting, depth)
+            else {
+                continue;
+            };
+            add(&mut points, written, index, element)?;
+            edges.push((written, base, index));
+        }
+        for &(read, array, index) in &selects {
+            let class = key(array);
+            if !component.contains(&class) {
+                continue;
+            }
+            let Some(index) = self.element_value(index, domain, model, manager, visiting, depth)
+            else {
+                continue;
+            };
+            let Some(element) = self.element_value(read, range, model, manager, visiting, depth)
+            else {
+                continue;
+            };
+            add(&mut points, class, index, element)?;
+        }
+        for _ in 0..MAX_ROUNDS {
+            let mut moved = false;
+            for &(written, base, at) in &edges {
+                for (from, to) in [(base, written), (written, base)] {
+                    let carried: Vec<(TermId, TermId)> = points
+                        .get(&from)
+                        .map(|list| list.iter().copied().filter(|(i, _)| *i != at).collect())
+                        .unwrap_or_default();
+                    for (index, value) in carried {
+                        moved |= add(&mut points, to, index, value)?;
+                    }
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        let default = ground_default_term(manager, range)?;
+        let mut chain = super::array_completion_certify::const_array(sort, default, manager);
+        let mut own = points.remove(&key(term)).unwrap_or_default();
+        own.sort_unstable();
+        for (index, value) in own {
+            chain = manager.mk_store(chain, index, value);
+        }
+        Some(chain)
+    }
+
+    /// An index or an element of an array value: a value term as it stands,
+    /// an array by [`Self::array_value_of`], anything else by the field
+    /// reading every scalar field takes – and only when that is a value.
+    fn element_value(
+        &self,
+        term: TermId,
+        sort: SortId,
+        model: &Model,
+        manager: &mut TermManager,
+        visiting: &mut FxHashSet<TermId>,
+        depth: u32,
+    ) -> Option<TermId> {
+        if is_closed_value(term, manager) {
+            return Some(term);
+        }
+        if is_array_sorted_sort(manager, sort) {
+            return self.array_value_of(term, sort, model, manager, visiting, depth + 1);
+        }
+        let value = self
+            .scalar_value(term, sort, model, manager)
+            .or_else(|| model.get(term))?;
+        is_closed_value(value, manager).then_some(value)
+    }
+
+    /// The model value of a non-datatype field, taken from the same theory that
+    /// owns it in [`Solver::build_model`], or `None` when nothing constrains it.
     /// The model value of a non-datatype field, taken from the same theory that
     /// owns it in [`Solver::build_model`], or `None` when nothing constrains it.
     fn scalar_value(
@@ -2071,6 +2629,30 @@ impl Solver {
         // from candidate leaves before considering a cached compound entry;
         // this also keeps wide Real/BV values exact and typed.
         if let Some(value) = self.model_value_in(term, model, manager)
+            && manager.get(value).is_some_and(|node| node.sort == sort)
+        {
+            return Some(value);
+        }
+        // A field term that reads a datatype term whose value is already
+        // built is read through that value (issue #187): `(+ (sl q0) 1)`, an
+        // argument of the literal `q1` is equal to, where `q0 = (mk 0 0 b)` was
+        // rebuilt first. The accessor `(sl q0)` need not have a model entry of
+        // its own, and without one the field fell to the sort default – a
+        // value the assertion `q1 = (mk … (+ (sl q0) 1) …)` reads false.
+        if let Some(read) = Self::read_through_dt_values(term, model, manager)
+            && let Some(value) = self.model_value_in(read, model, manager)
+            && manager.get(value).is_some_and(|node| node.sort == sort)
+        {
+            return Some(value);
+        }
+        // ...and a compound arithmetic term whose leaves the arithmetic
+        // solver values but the model does not record yet – `(sl q0)` before
+        // `q0` is rebuilt – is read with those leaves, so a value does not
+        // depend on the order the datatype terms are rebuilt in (issue #187:
+        // the index of a `store` in a sequence's array class).
+        if (sort == manager.sorts.int_sort || sort == manager.sorts.real_sort)
+            && let Some(read) = self.read_through_arith_leaves(term, model, manager)
+            && let Some(value) = self.model_value_in(read, model, manager)
             && manager.get(value).is_some_and(|node| node.sort == sort)
         {
             return Some(value);
@@ -2851,6 +3433,82 @@ pub(crate) fn ground_default_term(manager: &mut TermManager, sort: SortId) -> Op
 }
 
 /// Whether a term has an array sort.
+fn is_array_sorted_sort(manager: &TermManager, sort: SortId) -> bool {
+    matches!(
+        manager.sorts.get(sort).map(|s| &s.kind),
+        Some(nixie_core::SortKind::Array { .. })
+    )
+}
+
+fn array_domain_range(manager: &TermManager, sort: SortId) -> Option<(SortId, SortId)> {
+    match manager.sorts.get(sort).map(|s| &s.kind) {
+        Some(nixie_core::SortKind::Array { domain, range }) => Some((*domain, *range)),
+        _ => None,
+    }
+}
+
+/// Whether `term` is a closed array value: a constant array over a value, or
+/// a `store` chain over one whose every index and element is a value – an
+/// element may itself be an array value, or any value term
+/// ([`is_value_term`]: strings and constructor applications included, which
+/// `array_completion_certify::is_array_value`'s scalar literals are not).
+fn is_array_model_value(term: TermId, manager: &TermManager) -> bool {
+    let mut current = term;
+    loop {
+        let Some(data) = manager.get(current) else {
+            return false;
+        };
+        match &data.kind {
+            TermKind::Store(inner, index, element) => {
+                if !is_closed_value(*index, manager) || !is_closed_value(*element, manager) {
+                    return false;
+                }
+                current = *inner;
+            }
+            _ => {
+                return super::array_axioms::const_array_default(current, manager)
+                    .is_some_and(|default| is_closed_value(default, manager));
+            }
+        }
+    }
+}
+
+/// Whether `term` is a value with nothing left to evaluate: a literal, an
+/// array value, or a constructor application whose every argument is one.
+/// [`is_value_term`] accepts any constructor application – the
+/// reconstruction's frames rebuild the arguments of a literal it starts from
+/// – but an array element `(rec (sel x))` would leave a reader of its field
+/// with a term, not a value ("a string the model did not decide").
+fn is_closed_value(term: TermId, manager: &TermManager) -> bool {
+    /// Values nest as deep as the declared sorts.
+    const MAX_DEPTH: usize = 64;
+    let mut stack = vec![(term, 0usize)];
+    while let Some((t, depth)) = stack.pop() {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        let Some(data) = manager.get(t) else {
+            return false;
+        };
+        match &data.kind {
+            TermKind::DtConstructor { args, .. } => {
+                stack.extend(args.iter().map(|a| (*a, depth + 1)));
+            }
+            TermKind::Store(..) | TermKind::Apply { .. } => {
+                if !is_array_model_value(t, manager) {
+                    return false;
+                }
+            }
+            _ => {
+                if !is_value_term(t, manager) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 fn is_array_sorted(manager: &TermManager, t: TermId) -> bool {
     manager.get(t).is_some_and(|d| {
         matches!(
