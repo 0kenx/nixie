@@ -796,6 +796,11 @@ pub(crate) struct Reduction {
     /// Whether a construct outside this reduction was seen, so the caller
     /// must keep the honesty gate raised.
     pub incomplete: bool,
+    /// The reduction stopped at the axiom budget. The caller then mints no
+    /// more set axioms for this solver: every later pass would re-mint the
+    /// same hundreds of thousands onto every new assertion, and the verdict
+    /// is `Unknown` (or a trusted `Unsat` on fewer axioms) either way.
+    pub axiom_budget: bool,
 }
 
 /// Generate the defining axioms for every set constraint in `roots`.
@@ -841,6 +846,7 @@ pub(crate) fn reduce(
         return Reduction {
             axioms,
             incomplete: !s.cardinalities.is_empty(),
+            axiom_budget: false,
         };
     }
 
@@ -1316,6 +1322,33 @@ pub(crate) fn reduce(
     let mut definition_sets: Vec<TermId> = s.sets.clone();
     definition_sets.extend(card.extra_sets.iter().copied());
 
+    // **The axiom budget.** Past it the reduction stops and reports itself
+    // incomplete: the query is `Unknown` either way (the honesty gate
+    // refuses a reduction this incomplete), and minting on is what runs out
+    // of memory – `MC_LamportMutexTyped.tla` reached 300 sets and 280
+    // elements and witnesses, 550 000 axioms, and a 512 MB allocation that
+    // failed before the gate could say so. Checked at the pass boundaries.
+    macro_rules! axiom_budget {
+        ($after:expr) => {
+            if axioms.len() > knobs.set_axiom_budget {
+                crate::solver::caps::report_fired(
+                    "set_axiom_budget",
+                    axioms.len(),
+                    knobs.set_axiom_budget,
+                );
+                if tracing::enabled!(target: "nixie_solver::sets", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::sets",
+                        "[set] incomplete: axiom_budget={} after {} (over {}), sets={}",
+                        axioms.len(), $after, knobs.set_axiom_budget, s.sets.len());
+                }
+                return Reduction {
+                    axioms,
+                    incomplete: true,
+                    axiom_budget: true,
+                };
+            }
+        };
+    }
     // Define every membership atom, for every element of the matching sort.
     // `pre_defs_len` marks where the definitions (and everything after:
     // witnesses, subsets, choose congruence) begin – the membership-
@@ -1520,6 +1553,7 @@ pub(crate) fn reduce(
             }
         }
     }
+    axiom_budget!("the membership definitions");
 
     // **Membership is a function of the element**, so two elements the solver
     // makes equal are in exactly the same sets.
@@ -1553,6 +1587,7 @@ pub(crate) fn reduce(
     // sets are overwhelmingly literals, ranges and unions of those, whose
     // membership is *defined* above. Checking first is what keeps the cost on
     // the specifications that actually have an opaque set in them.
+    axiom_budget!("the relations");
     // ======== the join compose rule (CVC5's `computeMembersForBinOpRel`) ========
     //
     // `u \in r1 ∧ v \in r2 ∧ last(u) = first(v)  =>  concat(u, v) \in J`:
@@ -1861,6 +1896,7 @@ pub(crate) fn reduce(
         }
     }
 
+    axiom_budget!("the join compose rule and the choose congruence");
     // ======== membership congruence ========
     //
     // Runs **last**: the equalities it feeds on are minted by the passes
@@ -2200,7 +2236,11 @@ pub(crate) fn reduce(
         );
     }
 
-    Reduction { axioms, incomplete }
+    Reduction {
+        axioms,
+        incomplete,
+        axiom_budget: false,
+    }
 }
 
 /// The implicit opaque/constructor pairs: every pair of same-sorted set
@@ -2277,12 +2317,21 @@ fn implicit_pairs(
                     continue;
                 }
                 if start_len + pairs.len() >= budget {
+                    // Over the budget the query is `Unknown` whatever this
+                    // mints (the honesty gate refuses a reduction this
+                    // incomplete), and what it mints is the expensive part:
+                    // one witness per pair, an axiom per set per witness –
+                    // `MC_LamportMutexTyped.tla` reached 450 pairs over 390
+                    // sets, a million axioms, and died past the memory cap
+                    // before the gate could say so. Nothing is minted for
+                    // the implicit pairs, then: the same `Unknown`, cheap.
                     overflowed = true;
                     crate::solver::caps::report_fired(
                         "set_pair_budget",
                         start_len + pairs.len() + 1,
                         budget,
                     );
+                    pairs.clear();
                     break 'pairs;
                 }
                 // Canonical order (by term id): the survey's discovery

@@ -301,6 +301,9 @@ impl super::Solver {
                     has_set_or_bag_terms: _, // NOT trailed: monotonic survey gate; a
                     // stale `true` after pop only keeps the slow, exact path.
                     set_terms_unconstrained: _, // SNAPSHOT
+                    // NOT trailed: monotonic – once the axiom budget fired,
+                    // minting again is what ran out of memory.
+                    set_axiom_budget_fired: _,
                     // PERSISTED: minted-atom suppression entries survive pops –
                     // they only ever suppress witnesses, a re-asserted equality
                     // is user-written and exempt, so a stale entry cannot change

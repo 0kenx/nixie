@@ -1868,10 +1868,19 @@ impl Bmc {
         // asserted already: encoding step j can introduce new ones (a
         // recursive function reached at that step), and facts are asserted
         // once, outside the push.
+        // In **one** conjunction: the set reduction re-runs over the
+        // assertions after each one, and a spec with a hundred definitional
+        // sides (`@fun_dom` names, recursive functions) paid a hundred
+        // reductions before the first query – `MC_LamportMutexTyped.tla`
+        // minted 50 000 axioms per pass and ran out of memory on the
+        // passes alone.
         let mut side_sent = 0usize;
-        for c in self.encoder.side_constraints().to_vec() {
-            solver.assert(c, tm);
-            side_sent += 1;
+        {
+            let sides = self.encoder.side_constraints().to_vec();
+            if !sides.is_empty() {
+                solver.assert(tm.mk_and(sides), tm);
+                side_sent = self.encoder.side_constraints().len();
+            }
         }
 
         for j in 0..=depth {
@@ -1904,9 +1913,9 @@ impl Bmc {
             }
             // New definitional facts since the last depth.
             let sides = self.encoder.side_constraints().to_vec();
-            while side_sent < sides.len() {
-                solver.assert(sides[side_sent], tm);
-                side_sent += 1;
+            if side_sent < sides.len() {
+                solver.assert(tm.mk_and(sides[side_sent..].to_vec()), tm);
+                side_sent = sides.len();
             }
             times.lap(&format!("step {j}: transitions, constraints"));
 
@@ -1939,9 +1948,9 @@ impl Bmc {
             // so drain again, before the query is asked rather than at the
             // next depth: one depth late is a different formula.
             let sides = self.encoder.side_constraints().to_vec();
-            while side_sent < sides.len() {
-                solver.assert(sides[side_sent], tm);
-                side_sent += 1;
+            if side_sent < sides.len() {
+                solver.assert(tm.mk_and(sides[side_sent..].to_vec()), tm);
+                side_sent = sides.len();
             }
             times.lap(&format!("step {j}: encode invariants"));
             // The frame containment obligation (issue #20, step 6), behind

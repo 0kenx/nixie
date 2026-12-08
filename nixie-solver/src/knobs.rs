@@ -140,6 +140,10 @@ knob_table! {
         pub set_derived_elements: usize = "NIXIE_CAPS", 24, |v: Value<'_>| cap_of(v, "set_derived_elements");
         /// Set pairs examined per reduction.
         pub set_pair_budget: usize = "NIXIE_CAPS", 256, |v: Value<'_>| cap_of(v, "set_pair_budget");
+        /// Axioms a reduction mints before it declines as incomplete
+        /// instead: past it the query is `Unknown` either way, and minting
+        /// on is what runs out of memory.
+        pub set_axiom_budget: usize = "NIXIE_CAPS", 200_000, |v: Value<'_>| cap_of(v, "set_axiom_budget");
         /// Sets per cone in the cardinality reduction.
         pub set_cone_sets: usize = "NIXIE_CAPS", 40, |v: Value<'_>| cap_of(v, "set_cone_sets");
         /// Elements per count in the cardinality reduction.

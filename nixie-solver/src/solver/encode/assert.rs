@@ -221,7 +221,15 @@ impl Solver {
             // this is the quadratic term of a deep unrolling.
             let started = tracing::enabled!(target: "nixie_solver::sets", tracing::Level::DEBUG)
                 .then(nixie_time::Instant::now);
-            let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
+            let reduction = if self.sets.set_axiom_budget_fired {
+                super::super::set_theory::Reduction {
+                    axioms: Vec::new(),
+                    incomplete: true,
+                    axiom_budget: true,
+                }
+            } else {
+                super::super::set_theory::reduce(&roots, manager, &self.config.knobs)
+            };
             if let Some(t) = started {
                 tracing::debug!(target: "nixie_solver::sets",
                     "[set-reduction time] {:?} over {} assertions, {} axioms",
@@ -234,6 +242,9 @@ impl Solver {
                 // `set.card` is not reduced here; keep the honesty gate up so
                 // a `Sat` resting on it degrades to `Unknown`.
                 self.sets.set_terms_unconstrained = true;
+            }
+            if reduction.axiom_budget {
+                self.sets.set_axiom_budget_fired = true;
             }
             let mut parts = Vec::with_capacity(reduction.axioms.len() + 1);
             parts.push(term);
@@ -356,12 +367,18 @@ impl Solver {
         // `f @@ g`'s domain, the shape the TLA+ encoder writes for every
         // function update). The reduction is re-run on the muxed assertion
         // so the two new equalities get their membership agreement.
-        if self.ite.set_ites_eliminated != set_ites_before && self.sets.has_set_or_bag_terms {
+        if self.ite.set_ites_eliminated != set_ites_before
+            && self.sets.has_set_or_bag_terms
+            && !self.sets.set_axiom_budget_fired
+        {
             let mut roots = self.asserted.assertions.clone();
             roots.push(term);
             let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
             if reduction.incomplete {
                 self.sets.set_terms_unconstrained = true;
+            }
+            if reduction.axiom_budget {
+                self.sets.set_axiom_budget_fired = true;
             }
             if !reduction.axioms.is_empty() {
                 let mut parts = Vec::with_capacity(reduction.axioms.len() + 1);

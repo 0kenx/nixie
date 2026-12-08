@@ -1005,6 +1005,10 @@ pub(crate) struct SetBagState {
     /// on an assignment no set satisfies, which is a wrong answer. This flag
     /// degrades exactly that case to `Unknown`.
     pub(super) set_terms_unconstrained: bool,
+    /// The set reduction stopped at its axiom budget once in this solver:
+    /// no more set axioms are minted (see `Reduction::axiom_budget`).
+    /// Monotonic, like `has_set_or_bag_terms` – a `pop` does not un-fire it.
+    pub(super) set_axiom_budget_fired: bool,
     /// Monotonic "a set- or bag-sorted term was encoded at least once".
     /// Gates the per-assertion set/bag re-survey (which walks the whole
     /// assertion stack); with no such term anywhere the reductions are

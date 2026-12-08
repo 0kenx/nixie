@@ -214,6 +214,9 @@ pub struct Encoder {
     /// `TestHash2.tla` shape (`ConstInit` pins `hash` with `[S -> T]`, and
     /// `IsInjective` quantifies over `DOMAIN hash`).
     known_domains: HashMap<TermId, Vec<Member>>,
+    /// The set variable named for a function value's domain selector, one per
+    /// selector term (`normalize_fun`).
+    fun_doms: HashMap<TermId, TermId>,
     /// Candidate universes for set-valued state variables (issue #20), by
     /// variable name: the frame analysis's derivation, consulted when an
     /// opaque set-sorted variable needs a candidate list.
@@ -270,6 +273,7 @@ impl Encoder {
             recfuns: HashMap::new(),
             unbounded_chooses: HashMap::new(),
             known_domains: HashMap::new(),
+            fun_doms: HashMap::new(),
             frames: crate::frames::Frames::default(),
             framing: std::collections::HashSet::new(),
             var_of: HashMap::new(),
@@ -623,10 +627,28 @@ impl Encoder {
         );
         let dom = tm.mk_dt_selector(crate::sorts::FUN_DOM, t, dom_sort);
         let arr = tm.mk_dt_selector(crate::sorts::FUN_ARR, t, arr_sort);
-        let n = self.fresh;
-        self.fresh = self.fresh.wrapping_add(1);
-        let named = tm.mk_var(&format!("@fun_dom_{n}"), dom_sort);
-        self.side.push(tm.mk_eq(named, dom));
+        // One name per *selector term*, not per call: a nested function is
+        // unpacked at every read (`network[x]` for each `x`, each step), and
+        // a fresh set variable per read is a fresh opaque term the set
+        // reduction pairs with every other – 236 of them took
+        // `MC_LamportMutexTyped.tla` to 900 000 axioms and past the memory
+        // cap.
+        let named = match self.fun_doms.get(&dom) {
+            Some(n) => *n,
+            None => {
+                let n = self.fresh;
+                self.fresh = self.fresh.wrapping_add(1);
+                let named = tm.mk_var(&format!("@fun_dom_{n}"), dom_sort);
+                self.side.push(tm.mk_eq(named, dom));
+                // A function *variable* unpacked: its domain's frame is the
+                // variable's key universe, as for a pair-encoded one.
+                if let Some((name, step)) = self.var_of.get(&t).cloned() {
+                    self.dom_of.insert(named, (name, step));
+                }
+                self.fun_doms.insert(dom, named);
+                named
+            }
+        };
         Ok(Rc::new(Value::Fun {
             domain: named,
             array: arr,

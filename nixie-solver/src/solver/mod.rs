@@ -654,6 +654,7 @@ impl Solver {
                 bag_declined_folds: FxHashMap::default(),
                 bag_fun_defs: FxHashMap::default(),
                 set_terms_unconstrained: false,
+                set_axiom_budget_fired: false,
                 has_set_or_bag_terms: false,
             },
             outcome: state::Outcome {
