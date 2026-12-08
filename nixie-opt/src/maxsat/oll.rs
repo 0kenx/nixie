@@ -130,7 +130,7 @@ impl Default for Rc2Options {
             exhaust_budget: 1000,
             initial_model_budget: 10_000,
             am1: true,
-            wce: false,
+            wce: true,
             lsu_after: None,
             lsu_max_clauses: 1_000_000,
             am1_budget: 50_000_000,
