@@ -1527,6 +1527,26 @@ impl Encoder {
         }
     }
 
+    /// The candidate list of a native **subset witness** – `base \cap f`
+    /// with `f` a skolem witness, what the skolemizing pass writes a
+    /// positive `\E b \in SUBSET base` as (issue #185) – when its base has
+    /// one: the base's candidates, each guarded by membership in `f`. `None`
+    /// for any other term, and for a base with no candidate list.
+    fn subset_witness_candidates(
+        &mut self,
+        set: TermId,
+        tm: &mut TermManager,
+    ) -> Option<Vec<Member>> {
+        let nixie_core::TermKind::SetInter(_, f) = tm.get(set)?.kind.clone() else {
+            return None;
+        };
+        let (name, _) = self.var_of.get(&f)?;
+        if !nixie_tla::lower::is_skolem_witness(name) {
+            return None;
+        }
+        self.candidates_of(set, 0, tm)
+    }
+
     /// Whether `s` is `DOMAIN f` for a sequence-typed `f`, by the type
     /// inference gave the node.
     fn sequence_domain(&mut self, s: &KeraRef, tm: &mut TermManager) -> Result<bool> {
@@ -3284,6 +3304,39 @@ impl Encoder {
                     scalar(t)
                 }
             },
+            // A **subset witness** (issue #185): the skolemizing pass
+            // writes `\E b \in SUBSET S : P(b)` as `P(S \cap f)`, `f` a
+            // fresh set. Over a base with a candidate list of its own –
+            // `{x \in 1..4 : x \notin s}`, a filter of a literal – the
+            // witness keeps that list, each member guarded by its
+            // membership in `f`: one free Boolean per member, Apalache's
+            // cherry-pick over `SUBSET`. Whatever reads it (a cardinality,
+            // an equality, a quantifier) then reads a structured set, as it
+            // read each enumerated subset; promoted to one native term like
+            // any other mixed pair, its `Cardinality` is the theory's own
+            // `set.card`, which a query as small as "three of these five"
+            // came back undecided on. Over a native base – a set variable –
+            // the intersection is the native term below, which is the
+            // point of the rewrite.
+            Kera::SetBin(SetOp::Intersect, a, b)
+                if matches!(b.as_ref(), Kera::Var(n)
+                    if !self.bound.contains_key(n)
+                        && nixie_tla::lower::is_skolem_witness(n.as_str()))
+                    && matches!(self.value(a, tm).as_deref(), Ok(Value::Set(_))) =>
+            {
+                let cell = self.set(a, tm)?;
+                let witness = self.go(b, tm)?;
+                let mut members = Vec::with_capacity(cell.members.len());
+                for m in &cell.members {
+                    let e = self.reify(&m.value, tm)?;
+                    let chosen = tm.mk_set_member(e, witness);
+                    members.push(Member {
+                        value: Rc::clone(&m.value),
+                        present: tm.mk_and([m.present, chosen]),
+                    });
+                }
+                self.mk_set(members)
+            }
             Kera::SetBin(op, a, b) => match self.set_pair(a, b, tm)? {
                 // Two native terms whose candidates are all *present* – two
                 // literals, `{2, 6} \cup {3}` – are rebuilt over them, in
@@ -5513,7 +5566,22 @@ impl Encoder {
                 }
                 let repr = self.set_repr(&args[0], tm)?;
                 match (name.as_str(), repr) {
-                    ("Cardinality", SetRepr::Native(set)) => scalar(tm.mk_set_card(set)),
+                    // A subset witness over a set variable is a native
+                    // intersection (issue #185), and its cardinality is
+                    // counted over its base's candidates, as each
+                    // enumerated subset's was: the theory's `set.card` is
+                    // the weaker reading, and `Fix365_ExistsSubset.tla` –
+                    // `\E X \in SUBSET S : Cardinality(X) >= 2 /\ S' = X`
+                    // – came back undecided on it.
+                    ("Cardinality", SetRepr::Native(set)) => {
+                        match self.subset_witness_candidates(set, tm) {
+                            Some(members) => {
+                                let t = self.shape(cardinality(&SetCell { members }, tm))?;
+                                scalar(t)
+                            }
+                            None => scalar(tm.mk_set_card(set)),
+                        }
+                    }
                     ("Cardinality", SetRepr::Arena(cell)) => {
                         let t = self.shape(cardinality(&cell, tm))?;
                         scalar(t)

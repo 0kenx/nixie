@@ -180,19 +180,44 @@ pub(crate) struct Def<'a> {
 /// `\\E x \\in Nat : P(x)`, in a position the solver is asked to *satisfy*,
 /// becomes a fresh constant `c` with `c \\in Nat /\\ P(c)` – Apalache's
 /// `QuantRule.skolemExists` for the one domain family that needs it, since
-/// the alternative is enumerating an infinite set. Only the standard
-/// infinite sets are touched: a finite set's existential is already served
-/// exactly by the arena's candidate instantiation, and skolemizing it would
-/// *lose* precision for no gain.
+/// the alternative is enumerating an infinite set. A finite set's
+/// existential is already served exactly by the arena's candidate
+/// instantiation, and skolemizing it would *lose* precision for no gain –
+/// with one exception, the powerset below.
+///
+/// **A positive existential over the powerset of a set that is not a
+/// literal** (issue #185): `\\E b \\in SUBSET S : P(b)` becomes `P(S
+/// \\cap f)`, `f` a fresh set – every subset of `S` is `S \\cap f` for
+/// some `f`, and every `S \\cap f` is a subset of `S`, so the two are the
+/// same claim. The witness is a subset **by construction**: no membership
+/// conjunct to assert, and every reader of a set – the frame analysis, the
+/// encoder's candidate lists – already reads an intersection through its
+/// left side. This is Apalache's cherry-pick over `SUBSET` (one free
+/// Boolean per member of `S`) in the native set theory, and what it
+/// replaces is the `2^|S|` instantiation of `P` (`witness_for` has the
+/// boundary).
 ///
 /// **Polarity is soundness here.** An existential under an odd number of
 /// negations is a universal claim (`\\A x \\in Nat : ...` is `~\\E x \\in
 /// Nat : ~...`), and skolemizing that answers a different question; the
-/// walk tracks polarity through `Not` and `Implies` arms, and the
-/// both-polarity positions (`Equiv` arms, `Ite` conditions) are never
-/// rewritten. A negative-position `\\A` over an infinite set becomes, by
-/// the same reading, a positive `\\E` and **is** skolemized – after
+/// walk tracks polarity (`Polarity`) through `Not`, `And`, `Or` and the
+/// arms of an `IF`. A negative-position `\\A` over an infinite set becomes,
+/// by the same reading, a positive `\\E` and **is** skolemized – after
 /// rewriting `~\\A x : P` to `\\E x : ~P` by hand, which keeps one rule.
+///
+/// **And so is the position.** One witness stands for one choice, so a
+/// quantifier is rewritten only where one choice is what it asks for:
+///
+/// * not under a **universal** binder (a positive `\\A`, a negative `\\E`):
+///   `\\A i \\in {1, 2} : \\E k \\in Nat : k = i` needs a `k` per `i`, and
+///   one witness for both read it as unsatisfiable;
+/// * not in a **term position** – the operand of `=`, a set filter's
+///   predicate, a function's body, an `IF`'s condition: `x' = (\\E k \\in
+///   Nat : k > 5)` is `x' = TRUE`, and a witness there lets the solver pick
+///   `k = 0` for `x' = FALSE`.
+///
+/// Both are `Polarity::Both`, where nothing is rewritten: the quantifier
+/// keeps its enumeration (or its refusal, over an infinite set).
 ///
 /// **The root polarity is the caller's to know.** `Init`, `Next` and the
 /// constraint definitions are asserted as they stand – polarity true. An
@@ -210,7 +235,33 @@ pub(crate) struct Def<'a> {
 /// are.
 pub fn skolemize_infinite_existentials_at(root: &KeraRef, root_positive: bool) -> KeraRef {
     let counter = std::cell::RefCell::new(0usize);
-    skolemize_walk(root, root_positive, &counter, &Syms::new())
+    skolemize_walk(root, Polarity::of(root_positive), &counter, &Syms::new())
+}
+
+/// Where a subformula stands in the formula the solver is asked to satisfy.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Polarity {
+    /// Asserted: under an even number of negations, and under no binder
+    /// that makes it one instance of many.
+    Pos,
+    /// Denied: under an odd number of negations.
+    Neg,
+    /// Neither alone – a term position, or the body of a universal binder.
+    /// Nothing below is rewritten.
+    Both,
+}
+
+impl Polarity {
+    fn of(positive: bool) -> Self {
+        if positive { Self::Pos } else { Self::Neg }
+    }
+    fn flip(self) -> Self {
+        match self {
+            Self::Pos => Self::Neg,
+            Self::Neg => Self::Pos,
+            Self::Both => Self::Both,
+        }
+    }
 }
 
 /// What marks a skolem witness's name: `x!skolem3` is the witness the
@@ -269,7 +320,7 @@ impl Syms {
 /// as one over the infinite sets does.
 pub fn skolemize_with_syms_at(root: &KeraRef, root_positive: bool, syms: &Syms) -> KeraRef {
     let counter = std::cell::RefCell::new(0usize);
-    skolemize_walk(root, root_positive, &counter, syms)
+    skolemize_walk(root, Polarity::of(root_positive), &counter, syms)
 }
 
 /// The walk proper, sharing one name counter with everything it spawns.
@@ -281,29 +332,29 @@ pub fn skolemize_with_syms_at(root: &KeraRef, root_positive: bool, syms: &Syms) 
 /// read as one.
 fn skolemize_walk(
     root: &KeraRef,
-    root_positive: bool,
+    root_polarity: Polarity,
     counter: &std::cell::RefCell<usize>,
     syms: &Syms,
 ) -> KeraRef {
     /// What a frame still owes.
     pub(crate) enum Frame<'a> {
         /// Visit a term at a polarity.
-        Visit(&'a KeraRef, bool),
+        Visit(&'a KeraRef, Polarity),
         /// All children visited; rebuild this node from the `n` rewritten
         /// children sitting on the value stack, which must be exactly the
         /// `base` entries the frame recorded plus those `n` – one value per
         /// child, nothing left below disturbed.
-        Rebuild(&'a KeraRef, bool, usize, usize),
+        Rebuild(&'a KeraRef, Polarity, usize, usize),
     }
 
-    let mut seen: std::collections::HashMap<(*const Kera, bool), KeraRef> =
+    let mut seen: std::collections::HashMap<(*const Kera, Polarity), KeraRef> =
         std::collections::HashMap::new();
-    let mut stack: Vec<Frame> = vec![Frame::Visit(root, root_positive)];
+    let mut stack: Vec<Frame> = vec![Frame::Visit(root, root_polarity)];
     let mut values: Vec<KeraRef> = Vec::new();
 
     while let Some(frame) = stack.pop() {
         match frame {
-            Frame::Visit(t, pos) => {
+            Frame::Visit(t, pol) => {
                 // A lowered tree is a shared DAG: the same subterm can sit
                 // under many parents. Visiting it once per parent would redo
                 // (and re-copy) any rewrite inside it once per occurrence –
@@ -311,63 +362,78 @@ fn skolemize_walk(
                 // binder-uniqueness invariant exists to refuse. One result
                 // per (node, polarity), shared by pointer, is both the fix
                 // and the cheaper walk.
-                if let Some(hit) = seen.get(&(Rc::as_ptr(t), pos)) {
+                if let Some(hit) = seen.get(&(Rc::as_ptr(t), pol)) {
                     values.push(Rc::clone(hit));
                     continue;
                 }
-                // The rewrite: a positive `\\E x \\in S : P` (or a negative
-                // `\\A`) with `S` a standard infinite set.
-                if pos
-                    && let Kera::Exists { var, set, body } = t.as_ref()
-                    && skolemizable_domain(set, syms)
+                // The rewrite: a positive `\\E x \\in S : P`, or a negative
+                // `\\A x \\in S : P` read as `~\\E x \\in S : ~P`, with `S`
+                // a domain a witness serves ([`witness_for`]).
+                let existential = match (pol, t.as_ref()) {
+                    (Polarity::Pos, Kera::Exists { var, set, body }) => {
+                        Some((var, set, Rc::clone(body), false))
+                    }
+                    (Polarity::Neg, Kera::Forall { var, set, body }) => {
+                        Some((var, set, Kera::Not(Rc::clone(body)).rc(), true))
+                    }
+                    _ => None,
+                };
+                if let Some((var, set, body, negated)) = existential
+                    && let Some(witness) = witness_for(var, set, &body, syms)
                 {
                     let mut c = counter.borrow_mut();
                     *c += 1;
                     let fresh = Name(format!("{var}{SKOLEM_MARK}{}", *c));
                     drop(c);
-                    let member = Kera::In(Kera::Var(fresh.clone()).rc(), Rc::clone(set)).rc();
-                    let renamed = alpha_refresh_binders(&rename_var(body, var, &fresh), counter);
+                    let (member, witnessed) = match witness {
+                        // `c \\in S /\\ P(c)`.
+                        Witness::Member => (
+                            Some(Kera::In(Kera::Var(fresh.clone()).rc(), Rc::clone(set)).rc()),
+                            rename_var(&body, var, &fresh),
+                        ),
+                        // `P(S \\cap f)`: a subset by construction, so
+                        // there is no membership to assert.
+                        Witness::Subset(base) => {
+                            let subset = Kera::SetBin(
+                                SetOp::Intersect,
+                                Rc::clone(base),
+                                Kera::Var(fresh.clone()).rc(),
+                            )
+                            .rc();
+                            (None, subst_term(&body, var, &subset))
+                        }
+                    };
+                    let refreshed = alpha_refresh_binders(&witnessed, counter);
                     let body = skolemize_infinite_existentials_cached(
-                        &renamed, &mut seen, counter, syms, true,
+                        &refreshed, &mut seen, counter, syms,
                     );
-                    let out = Kera::And(vec![member, body]).rc();
-                    seen.insert((Rc::as_ptr(t), pos), Rc::clone(&out));
-                    values.push(out);
-                    continue;
-                }
-                if !pos
-                    && let Kera::Forall { var, set, body } = t.as_ref()
-                    && skolemizable_domain(set, syms)
-                {
-                    // `~\\A x \\in S : P` is `\\E x \\in S : ~P`.
-                    let mut c = counter.borrow_mut();
-                    *c += 1;
-                    let fresh = Name(format!("{var}{SKOLEM_MARK}{}", *c));
-                    drop(c);
-                    let member = Kera::In(Kera::Var(fresh.clone()).rc(), Rc::clone(set)).rc();
-                    let neg_body = Kera::Not(Rc::clone(body)).rc();
-                    let renamed =
-                        alpha_refresh_binders(&rename_var(&neg_body, var, &fresh), counter);
-                    let body = skolemize_infinite_existentials_cached(
-                        &renamed, &mut seen, counter, syms, true,
-                    );
-                    let out = Kera::Not(Kera::And(vec![member, body]).rc()).rc();
-                    seen.insert((Rc::as_ptr(t), pos), Rc::clone(&out));
+                    let inner = match member {
+                        Some(member) => Kera::And(vec![member, body]).rc(),
+                        None => body,
+                    };
+                    let out = if negated {
+                        Kera::Not(inner).rc()
+                    } else {
+                        inner
+                    };
+                    seen.insert((Rc::as_ptr(t), pol), Rc::clone(&out));
                     values.push(out);
                     continue;
                 }
                 // No rewrite: descend with the polarity each child carries.
+                // Nothing below a both-polarity position is rewritten, so
+                // the subtree is returned as it is.
                 let n = t.as_ref().children().len();
-                if n == 0 {
+                if n == 0 || pol == Polarity::Both {
                     values.push(Rc::clone(t));
                     continue;
                 }
-                stack.push(Frame::Rebuild(t, pos, n, values.len()));
-                for (child, polarity) in children_with_polarity(t, pos).into_iter().rev() {
+                stack.push(Frame::Rebuild(t, pol, n, values.len()));
+                for (child, polarity) in children_with_polarity(t, pol).into_iter().rev() {
                     stack.push(Frame::Visit(child, polarity));
                 }
             }
-            Frame::Rebuild(t, pos, n, base) => {
+            Frame::Rebuild(t, pol, n, base) => {
                 // The stack discipline: every child of this node – whether
                 // it was a leaf, a memo hit, a rewrite, or a descent of its
                 // own – pushed exactly one value, and nothing below `base`
@@ -399,9 +465,9 @@ fn skolemize_walk(
                 let rebuilt = if unchanged {
                     Rc::clone(t)
                 } else {
-                    refresh_own_binders(rebuild(t, pos, &kids), counter)
+                    refresh_own_binders(rebuild(t, true, &kids), counter)
                 };
-                seen.insert((Rc::as_ptr(t), pos), Rc::clone(&rebuilt));
+                seen.insert((Rc::as_ptr(t), pol), Rc::clone(&rebuilt));
                 values.push(rebuilt);
             }
         }
@@ -415,23 +481,23 @@ pub fn skolemize_infinite_existentials(root: &KeraRef) -> KeraRef {
     skolemize_infinite_existentials_at(root, true)
 }
 
-/// The cached recursive form used inside a rewrite (the rewritten body of a
-/// skolemized existential is itself walked at positive polarity).
+/// The cached recursive form used inside a rewrite: the witnessed body of a
+/// skolemized existential is itself walked, at positive polarity – it is
+/// asserted where the existential stood (a negative `\\A` was turned into
+/// the existential of its negated body first).
 fn skolemize_infinite_existentials_cached(
     t: &KeraRef,
-    seen: &mut std::collections::HashMap<(*const Kera, bool), KeraRef>,
+    seen: &mut std::collections::HashMap<(*const Kera, Polarity), KeraRef>,
     counter: &std::cell::RefCell<usize>,
     syms: &Syms,
-    pos: bool,
 ) -> KeraRef {
     // Cheap outer reuse: a body already rewritten at this polarity is the
     // same term. (The full driver above does its own memoism by identity.)
-    if let Some(hit) = seen.get(&(Rc::as_ptr(t), pos)) {
+    if let Some(hit) = seen.get(&(Rc::as_ptr(t), Polarity::Pos)) {
         return Rc::clone(hit);
     }
-    let _ = pos;
-    let out = skolemize_walk(t, true, counter, syms);
-    seen.insert((Rc::as_ptr(t), pos), Rc::clone(&out));
+    let out = skolemize_walk(t, Polarity::Pos, counter, syms);
+    seen.insert((Rc::as_ptr(t), Polarity::Pos), Rc::clone(&out));
     out
 }
 
@@ -989,17 +1055,54 @@ fn polymorphic_body(body: &Expr) -> bool {
     false
 }
 
-/// Whether a quantifier's domain may be skolemized at this position: the
-/// standard infinite sets always (enumerating them is impossible), and a
-/// **named symbolic set** the caller marked (issue #20 step 4 – a set the
-/// frame analysis could not derive a universe for, whose enumeration the
-/// arena would decline). Everything else keeps its enumeration, which is
-/// stronger per witness.
-fn skolemizable_domain(set: &KeraRef, syms: &Syms) -> bool {
-    if infinite_set_of(set).is_some() {
-        return true;
+/// How a skolemized existential's bound variable is witnessed.
+enum Witness<'a> {
+    /// A fresh name `c`, constrained by `c \\in S`.
+    Member,
+    /// `base \\cap f` for a fresh set `f`: the binder ranged over `SUBSET
+    /// base`, and this is a subset of it by construction.
+    Subset(&'a KeraRef),
+}
+
+/// The witness an existential `\\E var \\in set : body` is skolemized with
+/// at a position where it may be, or `None` when it keeps its enumeration.
+///
+/// * The standard infinite sets always (enumerating them is impossible),
+///   and a **named symbolic set** the caller marked (issue #20 step 4 – a
+///   set the frame analysis could not derive a universe for, whose
+///   enumeration the arena would decline): a constrained name.
+/// * `SUBSET base` (issue #185): the intersection of `base` with a fresh
+///   set, where `base` **names something** – a set variable, a symbolic
+///   constant, a binder: its enumeration is over the subsets of a candidate
+///   universe, each member's presence the solver's to decide, at every
+///   step. A **closed** base (`SUBSET (1..5)`) keeps its enumeration: its
+///   subsets are literals, the body folds over each when it is encoded,
+///   and that is the stronger form per witness – `Invariants.tla`, whose
+///   `Init` picks `S \\in SUBSET (1..5)`, takes 2.3 times as long at
+///   length 10 with a witness as with its sixteen literal sets. Not over a
+///   standard infinite `base` either – `Int \\cap f` has no encoding, where
+///   `x \\in SUBSET Int` has one – and not when the body primes the bound
+///   variable: `b'` is `b`, and the prime of `base \\cap f` would read
+///   `base` in the next state.
+///
+/// Everything else keeps its enumeration, which is stronger per witness.
+fn witness_for<'a>(
+    var: &Name,
+    set: &'a KeraRef,
+    body: &KeraRef,
+    syms: &Syms,
+) -> Option<Witness<'a>> {
+    if let Kera::Powerset(base) = set.as_ref() {
+        let infinite = infinite_set_of(base).is_some()
+            || matches!(base.as_ref(), Kera::SetBin(_, x, y)
+                if infinite_set_of(x).is_some() || infinite_set_of(y).is_some());
+        return (!infinite && names_something(base) && !primes_var(body, var))
+            .then_some(Witness::Subset(base));
     }
-    match set.as_ref() {
+    if infinite_set_of(set).is_some() {
+        return Some(Witness::Member);
+    }
+    let member = match set.as_ref() {
         Kera::Var(n) => syms.contains(n.as_str()),
         // A set operation over a standard infinite set – `Nat \ {0}`, the
         // idiom `FoldExcept.tla` bounds a delay with. It cannot be
@@ -1009,7 +1112,47 @@ fn skolemizable_domain(set: &KeraRef, syms: &Syms) -> bool {
         // {0}` declined as "`Nat` used as a value".
         Kera::SetBin(_, x, y) => infinite_set_of(x).is_some() || infinite_set_of(y).is_some(),
         _ => false,
+    };
+    member.then_some(Witness::Member)
+}
+
+/// Whether `t` mentions a free name – a variable, a constant, a nullary
+/// operator the lowerer left standing – so that its value is not a literal
+/// of the specification's text. A binder's own variable counts: the term
+/// is read once per instance. Walked with an explicit stack,
+/// pointer-deduplicated.
+fn names_something(t: &KeraRef) -> bool {
+    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut stack: Vec<&KeraRef> = vec![t];
+    while let Some(x) = stack.pop() {
+        if !seen.insert(Rc::as_ptr(x)) {
+            continue;
+        }
+        match x.as_ref() {
+            Kera::Var(_) | Kera::Prime(_) => return true,
+            Kera::Opaque(_, args) if args.is_empty() => return true,
+            other => stack.extend(other.children()),
+        }
     }
+    false
+}
+
+/// Whether `t` reads the variable `var` under a prime. Walked with an
+/// explicit stack, pointer-deduplicated per priming context.
+fn primes_var(t: &KeraRef, var: &Name) -> bool {
+    let mut seen: std::collections::HashSet<(*const Kera, bool)> = std::collections::HashSet::new();
+    let mut stack: Vec<(&KeraRef, bool)> = vec![(t, false)];
+    while let Some((x, primed)) = stack.pop() {
+        if !seen.insert((Rc::as_ptr(x), primed)) {
+            continue;
+        }
+        match x.as_ref() {
+            Kera::Var(n) if primed && n == var => return true,
+            Kera::Prime(inner) => stack.push((inner, true)),
+            other => stack.extend(other.children().into_iter().map(|c| (c, primed))),
+        }
+    }
+    false
 }
 
 /// The standard infinite sets, as membership domains a skolem can be
@@ -1031,29 +1174,48 @@ fn infinite_set_of(set: &KeraRef) -> Option<&'static str> {
     }
 }
 
-/// Each child of `t` with the polarity it inherits at `pos`.
-fn children_with_polarity(t: &KeraRef, pos: bool) -> Vec<(&KeraRef, bool)> {
+/// Each child of `t` with the polarity it inherits at `pol`, which is
+/// [`Polarity::Pos`] or [`Polarity::Neg`]: a both-polarity node is not
+/// descended into.
+///
+/// Only the connectives pass a polarity on. Every other node is a term over
+/// its children – `=`, `\\in`, a set constructor, an application – and a
+/// formula below one is read at both truth values.
+fn children_with_polarity(t: &KeraRef, pol: Polarity) -> Vec<(&KeraRef, Polarity)> {
     let kids = t.as_ref().children();
     match t.as_ref() {
-        // `Not` flips.
-        Kera::Not(_) => kids.into_iter().map(|k| (k, !pos)).collect(),
-        // The kernel spells `a => b` as `~a \/ b`, so an `Or` containing a
-        // `Not`-headed disjunct is implication-shaped: the `Not` arm flips.
-        // (Lowering builds exactly this shape for `=>`.)
-        Kera::Or(_) => kids
-            .into_iter()
-            .map(|k| {
-                let polarity = match k.as_ref() {
-                    Kera::Not(_) => !pos,
-                    _ => pos,
-                };
-                (k, polarity)
-            })
-            .collect(),
+        // `Not` flips. The kernel spells `a => b` as `~a \/ b`, so this is
+        // also what reads an implication's antecedent at the opposite
+        // polarity – once: the `Or` arm that flipped a `Not`-headed
+        // disjunct as well flipped it back, and `(\E k \in Nat : k > 5) =>
+        // x = 1` was skolemized as if its antecedent were asserted.
+        Kera::Not(_) => kids.into_iter().map(|k| (k, pol.flip())).collect(),
+        Kera::And(_) | Kera::Or(_) => kids.into_iter().map(|k| (k, pol)).collect(),
         // An `Ite` condition holds at *both* polarities: never rewritten,
         // never trusted. The arms inherit the position's polarity.
-        Kera::Ite(c, a, b) => vec![(c, false), (a, pos), (b, pos)],
-        _ => kids.into_iter().map(|k| (k, pos)).collect(),
+        Kera::Ite(c, a, b) => vec![(c, Polarity::Both), (a, pol), (b, pol)],
+        // A quantifier that was not rewritten is instantiated per candidate
+        // of its domain. Where that is a disjunction – a positive `\E`, a
+        // negative `\A` – one witness below serves whichever disjunct holds,
+        // and the body keeps the polarity. Where it is a conjunction, each
+        // instance needs its own witness, which one name is not.
+        Kera::Exists { set, body, .. } => {
+            let inner = if pol == Polarity::Pos {
+                pol
+            } else {
+                Polarity::Both
+            };
+            vec![(set, Polarity::Both), (body, inner)]
+        }
+        Kera::Forall { set, body, .. } => {
+            let inner = if pol == Polarity::Neg {
+                pol
+            } else {
+                Polarity::Both
+            };
+            vec![(set, Polarity::Both), (body, inner)]
+        }
+        _ => kids.into_iter().map(|k| (k, Polarity::Both)).collect(),
     }
 }
 

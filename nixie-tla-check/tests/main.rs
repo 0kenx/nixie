@@ -60,6 +60,8 @@ mod lexical_scope;
 mod library;
 #[path = "powers.rs"]
 mod powers;
+#[path = "powerset_witness.rs"]
+mod powerset_witness;
 #[path = "ranges.rs"]
 mod ranges;
 #[path = "ranking.rs"]

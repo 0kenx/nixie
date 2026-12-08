@@ -3398,13 +3398,19 @@ impl Bmc {
                 let d = self.encoder.domain_at(n, step);
                 let v = match crate::trace::decode(t, d, model, tm) {
                     Ok(v) => v,
-                    // A skolem witness gets one variable per step, and the
-                    // last state's unprimed one belongs to the transition
-                    // **out of** it, which the trace does not include: the
-                    // query never constrained it, so the model leaves it
-                    // undecided, and there is nothing to read. Elsewhere an
-                    // undecided value is the honest refusal it always was.
-                    Err(_) if step == steps && nixie_tla::lower::is_skolem_witness(n) => {
+                    // A skolem witness gets one variable per step, and not
+                    // every step's is part of the query that was answered:
+                    // the last state's belongs to the transition **out of**
+                    // it, which the trace does not include, and an
+                    // invariant's witness at an earlier step belongs to
+                    // that step's own query, long retracted. The model
+                    // leaves such a variable undecided – a set-valued one
+                    // has no default to read (issue #185) – and there is
+                    // nothing to read: the state goes without it, and a
+                    // replay that does need the value fails by name instead
+                    // of passing. For a `VARIABLE` an undecided value is the
+                    // honest refusal it always was.
+                    Err(_) if nixie_tla::lower::is_skolem_witness(n) => {
                         continue;
                     }
                     Err(e) => return Err(format!("`{n}` in state {step}: {e}")),
