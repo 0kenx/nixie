@@ -250,12 +250,15 @@ mod scaled_row_canonicalization;
 mod scope_leak_hazard;
 #[path = "scope_rebase_adversarial.rs"]
 mod scope_rebase_adversarial;
+#[path = "set_axiom_budget.rs"]
 mod set_axiom_budget;
 #[path = "set_element_witness_storm.rs"]
 mod set_element_witness_storm;
+#[path = "set_mux_model.rs"]
 mod set_mux_model;
 #[path = "set_tuple_reconstruction.rs"]
 mod set_tuple_reconstruction;
+#[path = "set_under_datatype.rs"]
 mod set_under_datatype;
 #[path = "shared_selector_name.rs"]
 mod shared_selector_name;
