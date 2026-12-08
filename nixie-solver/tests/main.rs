@@ -36,8 +36,12 @@ mod array_index_entailed_equal;
 mod array_model_chain_walk;
 #[path = "array_read_index.rs"]
 mod array_read_index;
+#[path = "array_read_through_merged_class.rs"]
+mod array_read_through_merged_class;
 #[path = "array_store_extensionality.rs"]
 mod array_store_extensionality;
+#[path = "array_witness_demand.rs"]
+mod array_witness_demand;
 #[path = "audit_model_default_depth.rs"]
 mod audit_model_default_depth;
 #[path = "audit_solver_cmd_wiring.rs"]

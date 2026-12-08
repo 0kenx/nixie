@@ -252,8 +252,11 @@ impl super::Solver {
                     array_witness_mints: _,    // recomputed (per-check counter)
                     array_witness_budget_exhausted: _, // recomputed (per-check flag)
                     array_ite_definitions: _,  // TRAIL: ArrayIteDefined
-                    array_free_memo: _,        // INVARIANT: ditto, terms proven free of
-                                               // array operations.
+                    class_row_guards: _,       // MONOTONE: only narrows which lemma-borne
+                    // pairs the refinement takes up; a stale entry after `pop` can
+                    // cost a lemma, never soundness; cleared by `reset`.
+                    array_free_memo: _, // INVARIANT: ditto, terms proven free of
+                                        // array operations.
                 },
             bv_route:
                 super::state::BvRouting {

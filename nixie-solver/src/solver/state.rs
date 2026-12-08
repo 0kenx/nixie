@@ -916,6 +916,13 @@ pub(crate) struct ArrayState {
     pub(super) array_witness_budget_exhausted: bool,
     /// Ground array ITE branch definitions installed in the current scopes.
     pub(super) array_ite_definitions: FxHashSet<TermId>,
+    /// The `(array, store)` and `(array, const)` pairs whose equality guards a
+    /// read lemma across a merged class (`array_axioms`, Phases 2.4 and 2.45). The guard is
+    /// a fact the search already holds, not an array equality the formula
+    /// asks about, so the refinement does not take it up as one: read
+    /// congruence and extensionality over every guard multiplied reads until
+    /// a lasso query stalled. A pair the input states keeps its families.
+    pub(super) class_row_guards: FxHashSet<(TermId, TermId)>,
 }
 
 impl ArrayState {
@@ -928,6 +935,7 @@ impl ArrayState {
         self.array_theory.reset();
         self.array_axiom_instances.clear();
         self.array_ite_definitions.clear();
+        self.class_row_guards.clear();
     }
 }
 

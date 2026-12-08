@@ -200,6 +200,17 @@ impl Solver {
             );
         }
 
+        // A class read-over-write guard (Phase 2.45) is not an equality the
+        // formula asks about; see `ArrayState::class_row_guards`.
+        if !self.arrays.class_row_guards.is_empty() {
+            let guards = &self.arrays.class_row_guards;
+            let input = &collected.input_eq_pairs;
+            collected.eq_pairs.retain(|&(a, b)| {
+                let key = unordered_pair(a, b);
+                input.contains(&key) || !guards.contains(&key)
+            });
+        }
+
         // A `store` alone still has its self-read `select(store(a, i, v), i) =
         // v` to give: two stores that meet only through another theory –
         // `b = (mk (store X 1 "x"))` and `b = (mk (store X 1 "y"))`, whose
@@ -291,11 +302,34 @@ impl Solver {
                 i += 1;
             }
         }
+        // The pairs a separation can be *demanded* for: an equality atom
+        // the input states, an interface pair, or the base of a store a
+        // variable is asserted equal to. An equality atom that only a lemma
+        // carries – the `(= S1 S2)` of a store-congruence instance between two
+        // links of two store chains – is not one: the search may assign it
+        // false in the branch that just finished, and a witness minted for
+        // every such pair unfolds both chains at a fresh index, per pair of
+        // links, per round – the n^2 witnesses and n^3 reads that made two
+        // twelve-store chains over one base a minute of search (z3: 17 ms).
+        // Such an atom is either forced true by its lemma (then no witness is
+        // wanted) or free (then the input constrains nothing through it, and
+        // the input's own pairs carry every consequence). Z3's `new_diseq_eh`
+        // fires on the atoms the core asserts and on `mk_interface_eqs`
+        // pairs, on nothing else.
+        let aliased_stores: FxHashSet<TermId> =
+            collected.aliases.values().flatten().copied().collect();
+        let mut demanded: FxHashSet<(TermId, TermId)> = collected.input_eq_pairs.clone();
+        demanded.extend(interface_pairs.iter().map(|&(a, b)| unordered_pair(a, b)));
+        for &(base, result) in &collected.store_base_pairs {
+            if aliased_stores.contains(&result) {
+                demanded.insert(unordered_pair(base, result));
+            }
+        }
         let mut separated_pairs: FxHashSet<(TermId, TermId)> =
             collected.asserted_diseq_pairs.clone();
-        for &(a, b) in collected.eq_pairs.iter().chain(interface_pairs.iter()) {
+        for &(a, b) in collected.eq_pairs.iter().chain(demanded.iter()) {
             let key = unordered_pair(a, b);
-            if separated_pairs.contains(&key) {
+            if separated_pairs.contains(&key) || !demanded.contains(&key) {
                 continue;
             }
             if self.array_pair_separation(a, b, manager) != PairSeparation::None {
@@ -404,13 +438,117 @@ impl Solver {
         // the lazy-lemma equivalent).  Reads of a variable EQUAL to a const
         // array chain through the eq-pair select-congruence lemmas, and
         // store-over-const bases through the read-over-write family.
+        //
+        // A read of an array the search merged with a constant array – by a
+        // chain of variable equalities (`c = store(a, 1, 5)`, `c = b`,
+        // `b = K 0`) or through another theory (a record field) – is a read
+        // of the constant too: Z3's array theory asserts the axiom for every
+        // `select` parent of a class that holds a `const` (`add_parent_select`
+        // / `instantiate_select_const_axiom`). The eq-pair congruence above
+        // never carried the read that far: a level-0 alias skips it, and a
+        // pair with no read of its own has no index to copy. The read then
+        // contradicted nothing, the search kept `select(store(a,1,5), 1) = 5`
+        // beside `store(a,1,5) = K 0`, and the model check answered `unknown`.
+        // The lemma is guarded by the equality, so it holds in every branch;
+        // the guard is a class read-over-write guard (Phase 2.45).
+        let const_nodes: Vec<(TermId, TermId, _)> = {
+            let mut v: Vec<(TermId, TermId)> = collected
+                .const_arrays
+                .iter()
+                .map(|(&k, &val)| (k, val))
+                .collect();
+            v.sort_by_key(|&(k, _)| k.raw());
+            v.into_iter()
+                .filter_map(|(k, val)| self.euf.term_to_node(k).map(|n| (k, val, n)))
+                .collect()
+        };
         for &(sel_term, array, _index) in &collected.selects {
-            let Some(&value) = collected.const_arrays.get(&array) else {
+            if let Some(&value) = collected.const_arrays.get(&array) {
+                candidates.push(manager.mk_eq(sel_term, value));
+                continue;
+            }
+            let Some(na) = self.euf.term_to_node(array) else {
                 continue;
             };
-            let lemma = manager.mk_eq(sel_term, value);
-            candidates.push(lemma);
+            if let Some(&(konst, value, _)) = const_nodes
+                .iter()
+                .find(|&&(_, _, nk)| self.euf.are_equal_immutable(na, nk))
+            {
+                self.arrays
+                    .class_row_guards
+                    .insert(unordered_pair(array, konst));
+                let merged = manager.mk_eq(array, konst);
+                let read = manager.mk_eq(sel_term, value);
+                candidates.push(manager.mk_implies(merged, read));
+            }
         }
+
+        // ======== Phase 2.45: read-over-write across a merged class ========
+        // Z3's axiom 2 is asserted for every `select` parent of a class and
+        // every `store` in it (`add_parent_select` / `assert_store_axiom2`):
+        // `A = store(B, i, v) => i = j \/ select(A, j) = select(B, j)`.
+        // The families above reach a store through syntax or through a
+        // variable's alias (Phase 1.2), but a read whose array is itself a
+        // store, `select(store(C, 1, x), 1)`, never reaches a second store the
+        // search merged it with, `store(B, 3, y)` – a lasso closes a queue onto
+        // a store chain over itself, and the datatype theory merges two such
+        // chains. The search then kept `B[1]` apart from the merged array's
+        // `[1]`, which no array is, and the model check answered `unknown`
+        // (issue #191). The lemma is guarded by the equality, so it holds in
+        // every branch; the new read of `B` seeds the next round, as Z3's
+        // does.
+        let mut class_row: Vec<TermId> = Vec::new();
+        {
+            let mut stores_by_class: FxHashMap<u32, Vec<TermId>> = FxHashMap::default();
+            let mut store_apps: Vec<TermId> = collected.store_apps.to_vec();
+            store_apps.sort_by_key(|t| t.raw());
+            store_apps.dedup();
+            for store in store_apps {
+                if let Some(node) = self.euf.term_to_node(store) {
+                    stores_by_class
+                        .entry(self.euf.find_immutable(node))
+                        .or_default()
+                        .push(store);
+                }
+            }
+            for &(sel_term, array, index) in &collected.selects {
+                let Some(na) = self.euf.term_to_node(array) else {
+                    continue;
+                };
+                let Some(stores) = stores_by_class.get(&self.euf.find_immutable(na)) else {
+                    continue;
+                };
+                for &store in stores {
+                    // A variable's alias is the alias path's, which reads
+                    // through the whole chain already.
+                    if store == array
+                        || is_alias_pair(array, store, &collected.aliases)
+                        || is_alias_pair(store, array, &collected.aliases)
+                    {
+                        continue;
+                    }
+                    let Some((base, at, _)) = as_store(store, manager) else {
+                        continue;
+                    };
+                    self.arrays
+                        .class_row_guards
+                        .insert(unordered_pair(array, store));
+                    let merged = manager.mk_eq(array, store);
+                    let apart = manager.mk_not(merged);
+                    let same_index = manager.mk_eq(at, index);
+                    let through = manager.mk_select(base, index);
+                    let read = manager.mk_eq(sel_term, through);
+                    let lemma = manager.mk_or(vec![apart, same_index, read]);
+                    class_row.push(lemma);
+                }
+            }
+        }
+
+        // Model-filtered, as the upward closure is: each instance adds a
+        // synthetic read, and a candidate that already agrees with the lemma
+        // needs none of them (a merged lasso would otherwise mint the full
+        // reads x stores closure up front).
+        upward_candidates.extend(class_row);
 
         // ======== Phase 2.5: interface-equality atoms (Z3
         // `mk_interface_eqs`) ========

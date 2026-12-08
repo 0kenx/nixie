@@ -764,6 +764,7 @@ impl Solver {
                 array_witness_mints: 0,
                 array_witness_budget_exhausted: false,
                 array_ite_definitions: FxHashSet::default(),
+                class_row_guards: FxHashSet::default(),
             },
             certify: state::CertifyState {
                 unpinned_uf_apps: FxHashSet::default(),
