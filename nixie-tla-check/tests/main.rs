@@ -56,6 +56,8 @@ mod ground_bounds;
 mod itf_output;
 #[path = "library.rs"]
 mod library;
+#[path = "powers.rs"]
+mod powers;
 #[path = "ranges.rs"]
 mod ranges;
 #[path = "ranking.rs"]

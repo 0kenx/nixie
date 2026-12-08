@@ -2109,7 +2109,15 @@ impl Bmc {
                                 ))),
                                 Verification::NotReplayed(why) => Ok(Outcome::Unknown(format!(
                                     "a counterexample was read back but does not replay \
-                             – the encoding and the evaluator disagree: {why}"
+                             – the encoding and the evaluator disagree: {why}{}",
+                                    if self.encoder.has_unknown_powers() {
+                                        "; note: a `^` with a symbolic exponent is exact up to \
+                                         16 here and an unknown constant beyond, which the \
+                                         replay evaluates truly – a violation resting on such \
+                                         a power is undecided"
+                                    } else {
+                                        ""
+                                    }
                                 ))),
                             };
                         }
@@ -2253,12 +2261,19 @@ impl Bmc {
             if let Some(limit) = self.conflict_limit {
                 dl_solver.set_conflict_limit(limit);
             }
+
             for a in &assumed {
                 dl_solver.assert(*a, tm);
             }
             dl_solver.assert(init, tm);
-            for c in self.encoder.side_constraints().to_vec() {
-                dl_solver.assert(c, tm);
+            // One conjunction, as the invariant sweep asserts them: the
+            // preprocessing runs after each assertion, and a `^` chain's
+            // 17 equations asserted one at a time left the successor query
+            // running for minutes where the batched form answers in
+            // milliseconds.
+            let dl_sides = self.encoder.side_constraints().to_vec();
+            if !dl_sides.is_empty() {
+                dl_solver.assert(tm.mk_and(dl_sides), tm);
             }
             for c in &self.state_constraints {
                 // The constraints hold in every state; the pass reaches
@@ -3714,10 +3729,60 @@ fn dump_query(path: &str, roots: &[nixie_core::TermId], tm: &TermManager) {
             }
         }
     }
+    // The subterms' sorts as well as the variables': a tuple built inside an
+    // expression (the pair `SetAsFun` reads its graph through) is a datatype
+    // no variable names, and a dump without its declaration does not replay
+    // as written.
+    let mut walked_sorts: Vec<nixie_core::SortId> = Vec::new();
+    // Uninterpreted functions the assertions apply, declared with the arity
+    // of their first application.
+    let mut functions: std::collections::BTreeMap<
+        String,
+        (Vec<nixie_core::SortId>, nixie_core::SortId),
+    > = std::collections::BTreeMap::new();
+    let mut seen: std::collections::BTreeSet<nixie_core::TermId> = Default::default();
+    let mut stack: Vec<nixie_core::TermId> = roots.to_vec();
+    while let Some(t) = stack.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        let Some(node) = tm.get(t) else { continue };
+        walked_sorts.push(node.sort);
+        if let nixie_core::TermKind::Apply { func, args } = &node.kind {
+            functions
+                .entry(tm.resolve_str(*func).to_string())
+                .or_insert_with(|| {
+                    (
+                        args.iter()
+                            .map(|&a| tm.get(a).map(|n| n.sort))
+                            .collect::<Option<Vec<_>>>()
+                            .unwrap_or_default(),
+                        node.sort,
+                    )
+                });
+        }
+        stack.extend(nixie_core::ast::traversal::get_children(&node.kind));
+    }
+    for sort in &walked_sorts {
+        for decl in crate::sorts::datatype_declarations(*sort, tm) {
+            if !datatypes.contains(&decl) {
+                datatypes.push(decl);
+            }
+        }
+    }
     if let Ok(mut f) = std::fs::File::create(path) {
         let _ = writeln!(f, "(set-logic ALL)");
         for decl in &datatypes {
             let _ = writeln!(f, "{decl}");
+        }
+        for (n, (arg_sorts, sort)) in &functions {
+            let printed: Vec<String> = arg_sorts.iter().map(|s| printer.print_sort(*s)).collect();
+            let _ = writeln!(
+                f,
+                "(declare-fun {n} ({}) {})",
+                printed.join(" "),
+                printer.print_sort(*sort)
+            );
         }
         for (n, sort) in &names {
             let _ = writeln!(f, "(declare-fun {n} () {})", printer.print_sort(*sort));

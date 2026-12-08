@@ -120,13 +120,13 @@ fn a_ground_exponent_is_a_product() {
     fails(r"2 ^ 10 = 1023");
 }
 
-/// A symbolic exponent is non-linear and declined by name – an
-/// uninterpreted function whose models nothing could replay would be a
-/// guess with extra steps, and the replay gate would refuse its traces
-/// anyway.
+/// A symbolic exponent is written out where it is small (issue #20,
+/// `Bug1136.tla`): `2^y` for `y` in `1..3` is the chain `y = 0 ? 1 : y = 1
+/// ? 2 : …`, so the existential is answered and the false universal too.
 #[test]
-fn a_symbolic_exponent_declines() {
-    declines(r"\E y \in 1..3 : 2 ^ y = 8");
+fn a_symbolic_exponent_is_written_out_where_it_is_small() {
+    holds(r"\E y \in 1..3 : 2 ^ y = 8");
+    fails(r"\A y \in 1..3 : 2 ^ y = 8");
 }
 
 /// A negative exponent is undefined in TLA+.

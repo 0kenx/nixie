@@ -217,6 +217,10 @@ pub struct Encoder {
     /// The set variable named for a function value's domain selector, one per
     /// selector term (`normalize_fun`).
     fun_doms: HashMap<TermId, TermId>,
+    /// How many `^` with a symbolic exponent were encoded, each with its
+    /// unknown constant past `POW_UNROLL` (see `symbolic_power`); a
+    /// counterexample that does not replay says so when this is non-zero.
+    pow_tails: usize,
     /// Candidate universes for set-valued state variables (issue #20), by
     /// variable name: the frame analysis's derivation, consulted when an
     /// opaque set-sorted variable needs a candidate list.
@@ -274,6 +278,7 @@ impl Encoder {
             unbounded_chooses: HashMap::new(),
             known_domains: HashMap::new(),
             fun_doms: HashMap::new(),
+            pow_tails: 0,
             frames: crate::frames::Frames::default(),
             framing: std::collections::HashSet::new(),
             var_of: HashMap::new(),
@@ -291,6 +296,60 @@ impl Encoder {
         self
     }
 
+    /// `b^e` for a symbolic `e`: exact for `0 <= e <= POW_UNROLL`, and one
+    /// rigid unknown constant per occurrence beyond it (see the
+    /// `ArithOp::Exp` arm).
+    ///
+    /// The powers are **named**, and their product equations are side
+    /// constraints: a product under an `ite` is an atom the solver has no
+    /// linear reading of (`(* b b)` in an untaken branch made the whole
+    /// query `Unknown`), while `p2 = b * b` at the top is the nonlinear
+    /// dispatch's ordinary business. The `ite` chain then only picks a
+    /// variable.
+    ///
+    /// Not itself a named term with the chain as a side equation: tried,
+    /// and the successor (deadlock) query – which needs a *model* of the
+    /// equations rather than a refutation – went `Unknown`, where with the
+    /// chain inline in the invariant it is `sat` at once.
+    fn symbolic_power(&mut self, base: TermId, exp: TermId, tm: &mut TermManager) -> TermId {
+        let int = tm.sorts.int_sort;
+        let mut previous = tm.mk_int(1);
+        // Not an uninterpreted function, which would be the exact shape
+        // (a function of `b` and `e`): the solver has no reading of a
+        // product and a function symbol together, and the whole query went
+        // `Unknown` (`(* b b)` with `(t b e)` anywhere in it). A constant
+        // per occurrence keeps the models a **superset** of the true ones –
+        // every true model extends by reading each constant as its true
+        // power – so an `Unsat` is a proof, and a `Sat` through a tail is
+        // replayed with the true value.
+        self.pow_tails += 1;
+        let mut chain = tm.mk_var(&format!("@pow_tail_t{}_{}", base.0, exp.0), int);
+        for k in 0..=POW_UNROLL {
+            let power = if k == 0 {
+                previous
+            } else {
+                let name = format!("@pow_{k}_t{}", base.0);
+                let named = tm.mk_var(&name, int);
+                let product = tm.mk_mul([previous, base]);
+                self.side.push(tm.mk_eq(named, product));
+                previous = named;
+                named
+            };
+            let at_k = tm.mk_int(k);
+            let here = tm.mk_eq(exp, at_k);
+            chain = tm.mk_ite(here, power, chain);
+        }
+        chain
+    }
+
+    /// Whether a `^` with a symbolic exponent was encoded – one whose value
+    /// past `POW_UNROLL` is an unknown constant to the solver and the true
+    /// power to the replay.
+    #[must_use]
+    pub fn has_unknown_powers(&self) -> bool {
+        self.pow_tails > 0
+    }
+
     /// The constraints that the terms encoded so far depend on.
     ///
     /// Must be asserted alongside them, and **every time**: these are facts
@@ -300,7 +359,6 @@ impl Encoder {
     /// reached the depth-0 query and then no other, leaving the recursive
     /// function an unconstrained array from depth 1 onwards. `Rec3.tla` then
     /// reported `Fib[1] = 2`, and the trace replay caught it.
-    #[must_use]
     pub fn side_constraints(&self) -> &[TermId] {
         &self.side
     }
@@ -3659,15 +3717,37 @@ impl Encoder {
                         // multiplications refused it (`SafeMath.tla`); the
                         // oracle folds it too (`ConstSimplifierBase`), up to
                         // `Double.MaxValue`.
-                        if let (Some(a0), Some(b0)) = (ground_int(a), ground_int(b)) {
+                        // An exponent that is a read of a store chain at
+                        // a literal index (`__B[__y]` in the carried
+                        // `ProductBag`) is the stored value: the solver
+                        // has no reading of a product whose operand is an
+                        // `ite` over array reads, and the literal has
+                        // none of the problem.
+                        let x = read_at_a_literal(x, tm);
+                        let y = read_at_a_literal(y, tm);
+                        let a0 = ground_int(a).or_else(|| int_lit(x, tm));
+                        let b0 = ground_int(b).or_else(|| int_lit(y, tm));
+                        if let (Some(a0), Some(b0)) = (a0.clone(), b0.clone()) {
                             let lit = folded_power(a0, b0, tm)?;
                             return scalar(lit);
                         }
-                        let Some(n) = ground_int(b) else {
-                            return Err(EncodeError::Unsupported(
-                                "`^` with a symbolic exponent (non-linear)".into(),
-                            ));
-                        };
+                        if b0.is_none() {
+                            // A **symbolic** exponent is exact up to
+                            // `POW_UNROLL` and uninterpreted beyond it, as
+                            // `Guess` is "some member": `b^e` is the chain
+                            // `e = 0 ? 1 : e = 1 ? b : … : e = K ? b^K : c`,
+                            // `c` a rigid unknown constant. Apalache hands `^` to the
+                            // SMT solver's nonlinear arithmetic; this is the
+                            // same function where the exponent is small,
+                            // and a proof is a proof over the larger set of
+                            // models (any value for the tail), while a
+                            // counterexample is replayed with the true
+                            // `b^e` – one resting on the tail's arbitrary
+                            // value is refused, `Unknown`, never a false
+                            // `Error`.
+                            return scalar(self.symbolic_power(x, y, tm));
+                        }
+                        let n = b0.expect("a ground exponent, as just tested");
                         if n < num_bigint::BigInt::ZERO {
                             return Err(EncodeError::Unsupported(
                                 "`^` with a negative exponent (undefined in TLA+)".into(),
@@ -5682,17 +5762,54 @@ fn folded_power(
     if u128::from(a.bits().max(1)) * u128::from(e) > u128::from(POW_FOLD_BITS) {
         return refused("the result exceeds the folding budget of 4096 bits");
     }
-    let term = Kera::Arith(
-        ArithOp::Exp,
-        Kera::Int(a.to_string()).rc(),
-        Kera::Int(b.to_string()).rc(),
-    )
-    .rc();
-    match ground_int(&term) {
-        Some(n) => Ok(tm.mk_int(n)),
-        None => refused("the evaluator gives it no value (`0 ^ 0`, or an overflow)"),
+    // Folded in unbounded integers, not through the evaluator: `Value::Int`
+    // is an `i128`, and `2^256` (`SafeMath.tla`) is past it. `0^0 = 1` is
+    // the TLA+ value, as the evaluator's is.
+    Ok(tm.mk_int(a.pow(e)))
+}
+
+/// The integer a term is, when it is a literal.
+fn int_lit(t: TermId, tm: &TermManager) -> Option<num_bigint::BigInt> {
+    match tm.get(t).map(|n| &n.kind) {
+        Some(nixie_core::TermKind::IntConst(n)) => Some(n.clone()),
+        _ => None,
     }
 }
+
+/// A read of a store chain at an index the chain stores: the stored value.
+///
+/// `(select (store … k v) i)` is `v` when `k` and `i` are one interned
+/// term, the inner array when both are literals and differ, and unchanged
+/// otherwise. A pure simplification, so a term it leaves alone is a term
+/// it could not read – never a wrong one.
+fn read_at_a_literal(mut t: TermId, tm: &TermManager) -> TermId {
+    loop {
+        let Some(nixie_core::TermKind::Select(array, index)) = tm.get(t).map(|n| n.kind.clone())
+        else {
+            return t;
+        };
+        let mut a = array;
+        let mut read = None;
+        while let Some(nixie_core::TermKind::Store(inner, k, v)) = tm.get(a).map(|n| n.kind.clone())
+        {
+            if k == index {
+                read = Some(v);
+                break;
+            }
+            match (int_lit(k, tm), int_lit(index, tm)) {
+                (Some(kv), Some(iv)) if kv != iv => a = inner,
+                _ => break,
+            }
+        }
+        match read {
+            Some(v) => t = v,
+            None => return t,
+        }
+    }
+}
+
+/// How far a `^` with a symbolic exponent is written out exactly.
+const POW_UNROLL: u64 = 16;
 
 /// Whether every candidate's presence guard is literally `true`: a literal's
 /// candidates, as a frame's or a filter's are not.

@@ -161,10 +161,13 @@ TestProductBag == ProductBag(BagAdd(BagAdd(EmptyI, 2), 3)) = 6
             "{inv}"
         );
     }
-    // `ProductBag` is `__y ^ __B[__y]`: a symbolic exponent, declined by
-    // name as everywhere else – never folded as though it were a product.
-    let err = check("UsesBagsExt", src, "TestProductBag").expect_err("declined");
-    assert!(err.to_string().contains("symbolic exponent"), "{err}");
+    // `ProductBag` is `__y ^ __B[__y]`: a symbolic exponent, written out
+    // as the chain it is (issue #20) – never folded as though it were a
+    // product, and not declined either.
+    assert_eq!(
+        check("UsesBagsExt", src, "TestProductBag"),
+        Ok(Outcome::NoViolationWithin(0))
+    );
 }
 
 /// Apalache's own refusal, by its own words: `Folds!MapThenFoldSet` is

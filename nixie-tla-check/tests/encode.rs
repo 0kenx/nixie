@@ -35,6 +35,23 @@ fn validity_of(body: &str) -> SolverResult {
     solver.check(&mut tm)
 }
 
+/// Like `validity_of`, for a Boolean claim the `i128` evaluator cannot
+/// fold: the claim is taken as written and only its negation is asked.
+fn bool_claim_valid(body: &str) -> SolverResult {
+    let src = format!("---- MODULE M ----\nEXTENDS Integers\nA == {body}\n====\n");
+    let parsed = parse_file(&src).expect("parses");
+    let m = parsed.module;
+    let mut low = Lowerer::new();
+    low.add_module(&m);
+    let k = low.lower_named(&m, "A").expect("lowers");
+    let mut tm = TermManager::new();
+    let t = Encoder::new().encode(&k, &mut tm).expect("encodes");
+    let negated = tm.mk_not(t);
+    let mut solver = Solver::new();
+    solver.assert(negated, &mut tm);
+    solver.check(&mut tm)
+}
+
 fn encode_err(body: &str) -> EncodeError {
     let src = format!("---- MODULE M ----\nEXTENDS Integers\nA == {body}\n====\n");
     let parsed = parse_file(&src).expect("parses");
@@ -129,18 +146,19 @@ fn division_on_literals_is_decided() {
 #[test]
 fn unencodable_constructs_are_declined_by_name() {
     // `2 ^ 3` no longer belongs here – a ground exponent is an unfolded
-    // product since issue #24 – so the `^` refusal is pinned by a symbolic
-    // exponent instead.
+    // product since issue #24 – and neither does a symbolic exponent, which
+    // is a written-out chain now (issue #20, `tests/powers.rs`).
     // `[x \in {1} |-> x]` no longer belongs here: a function is a value
     // now, its domain and graph under one constructor (`sorts::fun_sort`).
-    let body = "CHOOSE v \\in {1} : v # 2 ^ v";
+    // `Int` as a value is the member left: infinite, and no bound to write.
+    let body = "CHOOSE v \\in {1} : v # (CHOOSE n \\in Int : TRUE)";
     let e = encode_err(body);
     let EncodeError::Unsupported(what) = &e else {
         panic!("expected Unsupported for `{body}`, got {e:?}");
     };
     assert!(
-        what.contains("^"),
-        "for `{body}`: expected a message naming ^, got {what}"
+        what.contains("Int"),
+        "for `{body}`: expected a message naming Int, got {what}"
     );
 }
 
@@ -214,9 +232,11 @@ fn a_free_name_needs_a_declared_sort() {
 /// `a ^ b` for two ground integers is one literal, the evaluator's own –
 /// so the replay agrees by construction – up to the folding budget; the
 /// old reading unfolded at most 64 multiplications and refused `2^100`
-/// as "above the unfolding budget". Beyond what the replay's 128-bit
-/// integers can hold (`2^256`, `SafeMath.tla`'s width) it is refused by
-/// name rather than encoded as a literal no trace could replay.
+/// as "above the unfolding budget". Past the evaluator's `i128`
+/// (`2^256`, `SafeMath.tla`'s width) it is folded in unbounded integers
+/// all the same: the solver compares it as the integer it is, and a
+/// counterexample carrying it is `Unknown` at the reader, not a decline
+/// at the encoding.
 #[test]
 fn a_ground_power_is_folded_to_the_evaluators_literal() {
     assert_eq!(
@@ -229,8 +249,10 @@ fn a_ground_power_is_folded_to_the_evaluators_literal() {
         SolverResult::Unsat,
         "the evaluator's reading, as TLC's"
     );
-    let err = encode_err("2^256 = 1");
-    assert!(err.to_string().contains("gives it no value"), "{err}");
+    let wide =
+        "2^256 = 115792089237316195423570985008687907853269984665640564039457584007913129639936";
+    assert_eq!(bool_claim_valid(wide), SolverResult::Unsat);
+    assert_eq!(bool_claim_valid("2^256 - 1 < 2^256"), SolverResult::Unsat);
     let err = encode_err("2^(2^20) = 1");
     assert!(err.to_string().contains("folding budget"), "{err}");
 }
