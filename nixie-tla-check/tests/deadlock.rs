@@ -103,6 +103,15 @@ fn write_spec(dir: &Path, name: &str, body: &str) -> PathBuf {
     p
 }
 
+/// The run's own outcome: the *last* `The outcome is:` line, the one a
+/// caller reads. A pass of several prints its own, indented, before it.
+fn last_outcome(out: &str) -> &str {
+    out.lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("The outcome is: "))
+        .unwrap_or("")
+}
+
 // ======== the deadlock itself ========
 
 /// The counter stops at `x = 3`: no transition leaves it, and the search
@@ -160,11 +169,7 @@ fn the_cli_deadlock_matrix() {
         spec.to_str().expect("a path"),
     ]);
     assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
-    assert!(
-        r.out.contains("The outcome is: ExecutionsTooShort"),
-        "{}",
-        r.out
-    );
+    assert_eq!(last_outcome(&r.out), "ExecutionsTooShort", "{}", r.out);
 
     // `CHECK_DEADLOCK FALSE` from a config: same behaviour as the flag,
     // and the precedence note is printed.
@@ -180,8 +185,85 @@ fn the_cli_deadlock_matrix() {
         spec.to_str().expect("a path"),
     ]);
     assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
-    assert!(r.out.contains("ExecutionsTooShort"), "{}", r.out);
+    assert_eq!(last_outcome(&r.out), "ExecutionsTooShort", "{}", r.out);
     assert!(r.err.contains("Using CHECK_DEADLOCK=false"), "{}", r.err);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An `Init` no state satisfies (issue #183): there are no behaviours, and
+/// an invariant false in every state has nothing to fail on. Apalache 0.63
+/// answers `Deadlock` (12) with deadlock checking on and
+/// `ExecutionsTooShort` (0) with it off, with a temporal property or
+/// without; the run's last outcome line is never `NoError`.
+#[test]
+fn an_unsatisfiable_init_is_never_no_error() {
+    const EMPTY: &str = r#"
+---- MODULE Empty ----
+EXTENDS Naturals
+VARIABLES
+  \* @type: Int;
+  x
+Init == x = 0 /\ x = 1
+Next == x' = x + 1
+Inv == x < 0
+Prop == [](x < 0)
+====
+"#;
+    let dir = scratch("empty-init");
+    let spec = write_spec(&dir, "Empty", EMPTY);
+    let spec = spec.to_str().expect("a path");
+    for (extra, code, outcome) in [
+        (&[][..], 12, "Deadlock"),
+        (&["--no-deadlock"][..], 0, "ExecutionsTooShort"),
+        (&["--temporal=Prop"][..], 12, "Deadlock"),
+        (
+            &["--temporal=Prop", "--no-deadlock"][..],
+            0,
+            "ExecutionsTooShort",
+        ),
+    ] {
+        let mut args = vec!["check", "--inv=Inv", "--length=3"];
+        args.extend_from_slice(extra);
+        args.push(spec);
+        let r = run(&args);
+        assert_eq!(
+            r.code, code,
+            "{extra:?}\nstdout: {}\nstderr: {}",
+            r.out, r.err
+        );
+        assert_eq!(last_outcome(&r.out), outcome, "{extra:?}\n{}", r.out);
+        assert!(!r.out.contains("NoError"), "{extra:?}\n{}", r.out);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A short invariant pass followed by a property pass that finds no lasso
+/// is still a short run: the run's outcome is `ExecutionsTooShort`, as
+/// Apalache's single pass over both answers.
+#[test]
+fn a_short_pass_is_not_folded_into_no_error() {
+    const STUCK_PROP: &str = r#"
+---- MODULE StuckProp ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x' = x + 1
+Inv == x < 9
+Prop == [](x < 9)
+====
+"#;
+    let dir = scratch("short-pass");
+    let spec = write_spec(&dir, "StuckProp", STUCK_PROP);
+    let r = run(&[
+        "check",
+        "--inv=Inv",
+        "--temporal=Prop",
+        "--length=4",
+        "--no-deadlock",
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert_eq!(last_outcome(&r.out), "ExecutionsTooShort", "{}", r.out);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

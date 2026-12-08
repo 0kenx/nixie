@@ -1229,6 +1229,12 @@ fn run(args: &Args) -> u8 {
     // The property passes proved for every behaviour (issue #48), with the
     // states each exhausted: the run's outcome line says so.
     let mut proved: Vec<(String, Proof)> = Vec::new();
+    // A pass in which every behaviour stopped short of the bound (issue
+    // #183). The run's last outcome line must not then say `NoError`: with
+    // `Init` unsatisfiable under `--no-deadlock` there are no behaviours at
+    // all, a property pass over them finds no lasso, and a caller reading
+    // the final line would take a vacuous run for a clean one.
+    let mut too_short = false;
     for (i, pass) in passes.iter().enumerate() {
         if ctx.multi {
             println!("checking {}", pass.what(ctx.roles.inv));
@@ -1240,7 +1246,8 @@ fn run(args: &Args) -> u8 {
             }
             Ok(PassEnd::Unknown(why)) => undecided.push(why),
             Ok(PassEnd::Proved { prop, proof }) => proved.push((prop, proof)),
-            Ok(PassEnd::Found | PassEnd::Clean | PassEnd::TooShort) => {}
+            Ok(PassEnd::TooShort) => too_short = true,
+            Ok(PassEnd::Found | PassEnd::Clean) => {}
             Err(code) => return code,
         }
         // `--max-error` counts counterexamples across the whole run, as
@@ -1300,6 +1307,13 @@ fn run(args: &Args) -> u8 {
                  specification; {})",
                 how.join("; ")
             );
+        } else if too_short {
+            // Apalache's `ExecutionsTooShort`, exit 0 as its is. A single
+            // pass has said so already; a run of several says it once more
+            // as the run's own outcome, which is the line a caller reads.
+            if ctx.multi {
+                println!("The outcome is: ExecutionsTooShort");
+            }
         } else if matches!(passes[..], [Pass::Property(_)]) {
             // Apalache's exit code for a passing temporal check is OK too;
             // the outcome line says what was actually established – and,
