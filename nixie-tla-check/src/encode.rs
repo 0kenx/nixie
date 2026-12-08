@@ -241,6 +241,27 @@ pub struct Encoder {
 
 /// Whether a kernel term mentions a skolem witness, walked with an explicit
 /// stack and pointer deduplication (a lowered term is a shared DAG).
+impl Encoder {
+    /// Whether `root` reads a state variable, primed or not: its value is a
+    /// function of the step it is read at.
+    fn mentions_state(&self, root: &KeraRef) -> bool {
+        let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+        let mut stack = vec![root];
+        while let Some(t) = stack.pop() {
+            if !seen.insert(Rc::as_ptr(t)) {
+                continue;
+            }
+            match t.as_ref() {
+                Kera::Var(n) if self.state.contains(n.as_str()) => return true,
+                Kera::Prime(_) => return true,
+                _ => {}
+            }
+            stack.extend(t.as_ref().children());
+        }
+        false
+    }
+}
+
 fn mentions_skolem_witness(root: &KeraRef) -> bool {
     let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
     let mut stack = vec![root];
@@ -982,10 +1003,18 @@ impl Encoder {
     /// alone it names the *next* transition's witness, not the member in
     /// the set: `Paxos/Consensus.tla` – `chosen' = {c}` under `\E v \in
     /// Value` – is falsified by the paranoid probe at step 1 that way.
+    ///
+    /// An element that reads a **state variable** is read at every step the
+    /// same way, for the same reason: `t' = t \cup {Cardinality(t) + 1}` adds
+    /// `Cardinality(t) + 1` *of the pre-state* of some earlier transition.
+    /// Read at `step` alone it named `Cardinality(t@1) + 1`, a value never in
+    /// `t@1 = {1}`, and `~(t \subseteq {})` – "some member of the universe is
+    /// in `t@1`" – was refuted: a false `NoError` where Apalache and TLC
+    /// report the violation at step 1.
     fn readings(&self, elems: &[KeraRef], step: u32) -> Vec<(KeraRef, u32)> {
         let mut out = Vec::with_capacity(elems.len());
         for e in elems {
-            if mentions_skolem_witness(e) {
+            if mentions_skolem_witness(e) || self.mentions_state(e) {
                 out.extend((0..=step).map(|at| (Rc::clone(e), at)));
             } else {
                 out.push((Rc::clone(e), step));
