@@ -200,10 +200,19 @@ impl Solver {
             );
         }
 
+        // A `store` alone still has its self-read `select(store(a, i, v), i) =
+        // v` to give: two stores that meet only through another theory –
+        // `b = (mk (store X 1 "x"))` and `b = (mk (store X 1 "y"))`, whose
+        // arrays the datatype theory's injectivity merges – contradict only
+        // through it, and with no read, no array equality and no array
+        // disequality in the formula the family was never reached: the search
+        // answered `sat` (issue #191). Z3 asserts the axiom for every `store`
+        // it internalizes.
         if collected.selects.is_empty()
             && collected.eq_pairs.is_empty()
             && collected.distinct_atoms.is_empty()
             && collected.interface_arrays.len() < 2
+            && collected.store_apps.is_empty()
         {
             return false;
         }

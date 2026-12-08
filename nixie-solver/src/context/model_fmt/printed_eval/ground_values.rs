@@ -77,6 +77,12 @@ enum GroundValue {
     Constructor(Spur, Vec<usize>),
     /// An uninterpreted-sort witness: an element of its own.
     Witness(TermId),
+    /// A string literal: its own value, equal to another exactly when the two
+    /// spell the same characters. Without it an assertion over a string
+    /// read nothing, and a model the search got wrong – two `store`s of
+    /// different strings at one index, equated (issue #191) – passed the
+    /// net unread.
+    Str(String),
     /// An array (re-fix pass 18, decision (85)): its default, its stored
     /// entries (the latest first), and whether its index sort is infinite
     /// (`Int` / `Real`: two arrays whose defaults differ then differ at an
@@ -208,6 +214,7 @@ impl GroundReader<'_> {
         match kind {
             TermKind::True => Some(boolean(true)),
             TermKind::False => Some(boolean(false)),
+            TermKind::StringLit(text) => Some(GroundValue::Str(text)),
             TermKind::DtConstructor { constructor, args } => {
                 let mut fields = Vec::with_capacity(args.len());
                 for arg in args {
@@ -516,6 +523,7 @@ impl GroundReader<'_> {
                 _ => Some(a == b),
             },
             (GroundValue::Witness(a), GroundValue::Witness(b)) => Some(a == b),
+            (GroundValue::Str(a), GroundValue::Str(b)) => Some(a == b),
             (GroundValue::Constructor(a, fa), GroundValue::Constructor(b, fb)) => {
                 if a != b {
                     return Ok(Some(false));

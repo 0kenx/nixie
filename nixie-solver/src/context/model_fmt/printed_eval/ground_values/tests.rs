@@ -218,3 +218,33 @@ fn witnesses_compare_by_identity_and_a_symbol_stays_open() {
     let open = ctx.terms.mk_eq(w0, u1);
     assert_eq!(ctx.ground_truth(open, &witnesses), None);
 }
+
+/// String literals are values (issue #191): two arrays of strings that
+/// differ at one stored index read apart, a read reads its string, and two
+/// literals of one spelling read equal. Without a string value an assertion
+/// over a string read nothing, and the net let a wrong model through.
+#[test]
+fn arrays_of_strings_are_read_by_value() {
+    let (mut ctx, _, _) = context();
+    let none = FxHashSet::default();
+    let int = ctx.terms.sorts.int_sort;
+    let string = ctx.terms.sorts.string_sort();
+    let array_sort = ctx.terms.sorts.array(int, string);
+    let empty = ctx.terms.mk_string_lit("");
+    let base = ctx
+        .terms
+        .mk_apply(nixie_core::smtlib::CONST_ARRAY_FUNC, [empty], array_sort);
+    let one = ctx.terms.mk_int(1);
+    let x = ctx.terms.mk_string_lit("x");
+    let y = ctx.terms.mk_string_lit("y");
+    let with_x = ctx.terms.mk_store(base, one, x);
+    let with_y = ctx.terms.mk_store(base, one, y);
+    let apart = ctx.terms.mk_eq(with_x, with_y);
+    assert_eq!(ctx.ground_truth(apart, &none), Some(false), "x ≠ y at 1");
+    let read = ctx.terms.mk_select(with_x, one);
+    let reads_x = ctx.terms.mk_eq(read, x);
+    assert_eq!(ctx.ground_truth(reads_x, &none), Some(true), "a[1] = x");
+    let again = ctx.terms.mk_store(base, one, x);
+    let same = ctx.terms.mk_eq(with_x, again);
+    assert_eq!(ctx.ground_truth(same, &none), Some(true));
+}
