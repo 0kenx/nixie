@@ -54,6 +54,8 @@ mod functions;
 mod ground_bounds;
 #[path = "itf_output.rs"]
 mod itf_output;
+#[path = "lexical_scope.rs"]
+mod lexical_scope;
 #[path = "library.rs"]
 mod library;
 #[path = "powers.rs"]

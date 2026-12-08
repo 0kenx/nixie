@@ -838,3 +838,36 @@ Inv == { 1, 2 } \union { "three" }
     let err = types_err(src, "Inv");
     assert!(err.contains("near `"), "{err}");
 }
+
+/// A variant row inside a signature's parameter list, unparenthesised, as
+/// Apalache's own `Option.tla` writes it: `(Some(a) | None(UNIT), a => b,
+/// UNIT => b) => b`. `|` binds tighter than `=>`, and the row was read as
+/// the end of the first parameter before.
+#[test]
+fn a_variant_row_inside_a_signature() {
+    let src = r#"
+---- MODULE Rows ----
+EXTENDS Integers, Apalache, Variants
+Some(__x) == Variant("Some", __x)
+None == Variant("None", UNIT)
+\* @type: (Some(a) | None(UNIT), a => b, UNIT => b) => b;
+Case(o, f(_), g(_)) ==
+  IF VariantTag(o) = "Some" THEN f(VariantGetUnsafe("Some", o)) ELSE g(UNIT)
+Init == TRUE
+Next == TRUE
+Inv == /\ Case(Some(2), LAMBDA x: x + 1, LAMBDA u: 0) = 3
+     /\ Case(None, LAMBDA x: x + 1, LAMBDA u: 0) = 0
+     /\ Case(Some({"a"}), LAMBDA s: s \union {"b"}, LAMBDA u: {}) = {"a", "b"}
+====
+"#;
+    assert_eq!(claim(src, "Inv"), Outcome::NoViolationWithin(0));
+    // A body that returns the payload's tag in one branch and the case's
+    // result in the other is not one type: the annotation's `=> b` is what
+    // the two branches are held to.
+    let bad = src.replace(
+        "THEN f(VariantGetUnsafe(\"Some\", o)) ELSE g(UNIT)",
+        "THEN VariantTag(o) ELSE g(UNIT)",
+    );
+    let err = types_err(&bad, "Inv");
+    assert!(err.contains("Str") || err.contains("Case"), "{err}");
+}

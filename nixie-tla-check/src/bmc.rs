@@ -950,9 +950,16 @@ impl Bmc {
                 }),
                 _ => Ok(()),
             };
+        // Action level is allowed for `Init`: a prime in it is read in the
+        // initial state (below, as Apalache's `InitPrimed` pass reads it),
+        // and an action-level formula is one with a prime in it.
         for role in &init {
             if let nixie_tla_syntax::RoleSource::Name { name, .. } = role {
-                require(name, "an initial predicate", nixie_tla_syntax::Level::State)?;
+                require(
+                    name,
+                    "an initial predicate",
+                    nixie_tla_syntax::Level::Action,
+                )?;
             }
         }
         if let nixie_tla_syntax::RoleSource::Name { name, .. } = &next {
@@ -1023,15 +1030,20 @@ impl Bmc {
         let mut init_parts = Vec::with_capacity(init.len());
         for role in &init {
             let t = lower_role(&mut low, spec, module, role)?;
-            if matches!(role, nixie_tla_syntax::RoleSource::Expr { .. }) && mentions_prime(&t) {
-                return Err(SetupError::Level {
-                    name: role.describe(),
-                    role: "an initial predicate",
-                    found: "an action".to_string(),
-                    wanted: "a state-level formula".to_string(),
-                });
+            // A prime in `Init` names the initial state: `n' = 0` is `n =
+            // 0` there. (`Slicer5.tla`'s `Init` has two, and Apalache's
+            // oracle reports its violation at state 1, which is this
+            // reading – with `n'` read at the next state instead, its `B`
+            // would be disabled for one step and the violation moved to
+            // state 2.) Said out loud, once per role.
+            if mentions_prime(&t) {
+                eprintln!(
+                    "note: the initial predicate {} uses primes; a primed variable in `Init` \
+                     is read in the initial state, as Apalache reads it",
+                    role.describe()
+                );
             }
-            init_parts.push(t);
+            init_parts.push(nixie_tla::lower::strip_primes(&t));
         }
         let init_k = match init_parts.len() {
             1 => init_parts.pop().unwrap_or_else(|| Kera::Bool(true).rc()),

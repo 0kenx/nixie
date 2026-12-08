@@ -46,6 +46,9 @@ pub const BUILTIN_MODULES: &[&str] = &[
     "TLCExt",
     "TLAPS",
     "Randomization",
+    // Apalache's own, lowered by their operators as the standard ones are.
+    "Apalache",
+    "Variants",
 ];
 
 /// What went wrong while loading a spec.

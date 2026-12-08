@@ -107,7 +107,6 @@ pub(crate) struct Instantiation<'a> {
 /// text: the standard ones the loader skips, and Apalache's own.
 fn builtin_module(name: &str) -> bool {
     nixie_tla_syntax::module::BUILTIN_MODULES.contains(&name)
-        || matches!(name, "Apalache" | "Variants")
 }
 
 /// Where the replacement for one substituted name comes from.
@@ -142,6 +141,13 @@ struct InstanceCtx<'a> {
     /// The operator substitutions of this instance, by the declared name
     /// they replace (see [`SubstSource::Op`]).
     ops: HashMap<String, Def<'a>>,
+}
+
+/// What an installed lexical environment put aside until its body is lowered.
+struct SavedScopes<'a> {
+    scopes: Vec<HashMap<String, Binding<'a>>>,
+    /// Each definition the environment overrode, with its previous entry.
+    defs: Vec<(String, Option<Def<'a>>)>,
 }
 
 /// What a `LET`'s definitions shadowed – each name's previous binding, in
@@ -767,6 +773,63 @@ pub fn subst_term(t: &KeraRef, from: &Name, to: &KeraRef) -> KeraRef {
     values.pop().unwrap_or_else(|| Rc::clone(t))
 }
 
+/// Remove every prime: `x'` reads `x`. The reading of an initial predicate
+/// that has primes (`Slicer5.tla`): it names the initial state throughout,
+/// as Apalache's `InitPrimed` pass makes it. `UNCHANGED v` lowers to
+/// `v' = v`, which becomes `v = v` – true, which is what `UNCHANGED` in
+/// `Init` says. Memoised by pointer and unchanged-preserving, like
+/// [`subst_term`].
+#[must_use]
+pub fn strip_primes(t: &KeraRef) -> KeraRef {
+    pub(crate) enum Frame<'a> {
+        Visit(&'a KeraRef),
+        Rebuild(&'a KeraRef, usize),
+    }
+    let mut memo: std::collections::HashMap<*const Kera, KeraRef> =
+        std::collections::HashMap::new();
+    let mut stack: Vec<Frame> = vec![Frame::Visit(t)];
+    let mut values: Vec<KeraRef> = Vec::new();
+    while let Some(frame) = stack.pop() {
+        match frame {
+            Frame::Visit(x) => {
+                if let Some(hit) = memo.get(&Rc::as_ptr(x)) {
+                    values.push(Rc::clone(hit));
+                    continue;
+                }
+                if let Kera::Prime(inner) = x.as_ref() {
+                    stack.push(Frame::Visit(inner));
+                    continue;
+                }
+                let n = x.as_ref().children().len();
+                if n == 0 {
+                    values.push(Rc::clone(x));
+                    continue;
+                }
+                stack.push(Frame::Rebuild(x, n));
+                for c in x.as_ref().children().into_iter().rev() {
+                    stack.push(Frame::Visit(c));
+                }
+            }
+            Frame::Rebuild(x, n) => {
+                let kids: Vec<KeraRef> = values.split_off(values.len() - n);
+                let old_kids = x.as_ref().children();
+                let out = if old_kids
+                    .iter()
+                    .zip(kids.iter())
+                    .all(|(o, k)| Rc::ptr_eq(o, k))
+                {
+                    Rc::clone(x)
+                } else {
+                    rebuild(x, true, &kids)
+                };
+                memo.insert(Rc::as_ptr(x), Rc::clone(&out));
+                values.push(out);
+            }
+        }
+    }
+    values.pop().unwrap_or_else(|| Rc::clone(t))
+}
+
 /// Pin the **current** state of an action to given terms (issue #47).
 ///
 /// Every unprimed free variable named in `values` is replaced by its term,
@@ -866,6 +929,64 @@ fn variant_kind(name: &str, args: &[Expr]) -> Option<VariantCall> {
         ("VariantFilter", 2) if tag_is_literal(args) => Some(VariantCall::Filter),
         _ => None,
     }
+}
+
+/// Whether a definition's body has a **polymorphic** type: one with a type
+/// variable that no name of the body fixes, as `{}` (`Set(a)`), `<<>>`,
+/// a variant constructor (`Tag(a) | b`), `EmptyBag` and an unbounded
+/// `CHOOSE` do. A nullary definition whose lowered form is shared between
+/// its uses is typed once, and the variable would be resolved at the first
+/// use and clash at the next: `Empty == {}` used as `Set(Int)` and as
+/// `Set(Str)` was a type error, and `Option.tla`'s `None` – `Variant("None",
+/// UNIT)` – refused every `OptionMap` used at two types. Such a body is
+/// not shared; it is lowered afresh at each use, as Apalache's inlining
+/// does, and each use gets its own variable.
+fn polymorphic_body(body: &Expr) -> bool {
+    let mut stack = vec![body];
+    while let Some(e) = stack.pop() {
+        match &e.kind {
+            nixie_tla_syntax::ExprKind::SetEnum(items) if items.is_empty() => return true,
+            nixie_tla_syntax::ExprKind::Tuple(items) if items.is_empty() => return true,
+            nixie_tla_syntax::ExprKind::Choose { domain: None, .. } => return true,
+            nixie_tla_syntax::ExprKind::Apply { head, args } => {
+                if let Some(name) = head.base().map(|id| id.name.as_str())
+                    && matches!(
+                        name,
+                        "Variant"
+                            | "VariantTag"
+                            | "VariantFilter"
+                            | "VariantGetUnsafe"
+                            | "VariantGetOrElse"
+                            | "EmptyBag"
+                            | "Gen"
+                            | "Guess"
+                            | "__ApalacheSeqCapacity"
+                    )
+                {
+                    return true;
+                }
+                stack.extend(args.iter());
+            }
+            nixie_tla_syntax::ExprKind::Name(q)
+                if q.base()
+                    .is_some_and(|n| n.name == "EmptyBag" || n.name == "UNIT") =>
+            {
+                return true;
+            }
+            nixie_tla_syntax::ExprKind::Let { defs, body } => {
+                // A `LET`'s definitions are not subexpressions; a polymorphic
+                // one inlined into the body is the body's polymorphism.
+                for d in defs {
+                    if let nixie_tla_syntax::UnitKind::OpDef { body, .. } = &d.kind {
+                        stack.push(body);
+                    }
+                }
+                stack.push(body);
+            }
+            _ => stack.extend(e.subexprs()),
+        }
+    }
+    false
 }
 
 /// Whether a quantifier's domain may be skolemized at this position: the
@@ -1134,8 +1255,36 @@ pub(crate) enum Binding<'a> {
         params: Vec<(String, usize)>,
         /// Its body.
         body: &'a Expr,
+        /// The **lexical environment** of the body: the scope frames in
+        /// force where the operator was defined – a `LET` definition's or a
+        /// `LAMBDA`'s – which are installed when the body is lowered at a
+        /// use site, in place of the use site's own scopes. `None` for a
+        /// top-level definition, whose body can only name top-level things.
+        ///
+        /// Without it a free name of the body was resolved in the *caller's*
+        /// scope: `OptionFunApp(__f, __o) == LET __app(__x) == __f[__x] IN
+        /// OptionMap(__app, __o)` gave `__f` OptionMap's own parameter
+        /// `__f(_)` – "`__f` takes 1 argument(s) but was given 0" – where it
+        /// names the function. TLA+ has no dynamic scoping, and the
+        /// capture is what makes the lowerer agree.
+        env: Option<Env<'a>>,
     },
 }
+
+/// A captured environment: the lexical one of an operator body (see
+/// [`Binding::Op::env`]) – the scope frames, and the `LET`-installed
+/// definitions visible where it was written, which a free nullary name of
+/// the body resolves through.
+#[derive(Debug)]
+pub(crate) struct EnvData<'a> {
+    /// The scope frames in force.
+    pub scopes: Vec<HashMap<String, Binding<'a>>>,
+    /// The definitions `LET`s in force had installed, by name.
+    pub defs: HashMap<String, Def<'a>>,
+}
+
+/// A captured environment, shared by every use of the operator it belongs to.
+pub(crate) type Env<'a> = Rc<EnvData<'a>>;
 
 /// Lowers surface expressions to the kernel.
 pub struct Lowerer<'a> {
@@ -1177,6 +1326,16 @@ pub struct Lowerer<'a> {
     /// an action is spec structure, not a kernel expression.
     action_leaves: bool,
     scopes: Vec<HashMap<String, Binding<'a>>>,
+    /// Per scope frame pushed: what a lexical environment installed for an
+    /// operator body ([`Lowerer::enter_scoped`]) put aside – the scope stack
+    /// and the definitions it overrode – or `None` for an ordinary frame.
+    scope_saves: Vec<Option<SavedScopes<'a>>>,
+    /// The lexical environment of each `LET` definition in scope, by name:
+    /// the frames in force when its `LET` was entered.
+    let_envs: HashMap<String, Env<'a>>,
+    /// One entry per `LET` entered and not yet left: the environments its
+    /// operator definitions shadowed, to restore on exit.
+    let_env_saves: Vec<Vec<(String, Option<Env<'a>>)>>,
     /// Binder names chosen during `expand`, keyed by the surface node's start
     /// offset so that `build` can recover them. The walk visits each node's
     /// expand and build exactly once, so one entry per node suffices.
@@ -1219,7 +1378,13 @@ pub(crate) enum Frame<'a> {
     Expand(&'a Expr),
     /// Pop `n` kernel values and build this surface node from them.
     Build(&'a Expr, usize),
-    PushScope(HashMap<String, Binding<'a>>),
+    /// Push a scope frame – an operator body's parameters under their
+    /// operator's lexical environment, which replaces the use site's scopes
+    /// until the matching [`Frame::PopScope`].
+    PushScope {
+        scope: HashMap<String, Binding<'a>>,
+        env: Option<Env<'a>>,
+    },
     PopScope,
     /// Bind `@` to the value being replaced, for an `EXCEPT` update. Peeks the
     /// function and index already on the value stack rather than popping them.
@@ -1244,6 +1409,8 @@ pub(crate) enum Frame<'a> {
         span: Span,
         /// Cache the result under this name once the body is lowered.
         cache_as: Option<String>,
+        /// The definition's lexical environment (see [`Binding::Op::env`]).
+        env: Option<Env<'a>>,
     },
     /// Leave an inlined body: drop its scope and the depth it consumed.
     PopInline,
@@ -1421,6 +1588,9 @@ impl<'a> Lowerer<'a> {
             let_temporal: std::collections::HashSet::new(),
             action_leaves: false,
             scopes: Vec::new(),
+            scope_saves: Vec::new(),
+            let_envs: HashMap::new(),
+            let_env_saves: Vec::new(),
             binder_names: HashMap::new(),
             cache: HashMap::new(),
             modules: HashMap::new(),
@@ -1497,6 +1667,83 @@ fn digits_to_decimal(base: nixie_tla_syntax::NumBase, digits: &str) -> Option<St
 }
 
 impl<'a> Lowerer<'a> {
+    /// The environment in force now: an operator body's lexical environment
+    /// is the one at its definition, which for a `LET` definition or a
+    /// `LAMBDA` is where it is written. The definitions the `LET`s in force
+    /// have installed are part of it: a nullary `LET` name resolves through
+    /// `defs`, not through a scope frame.
+    pub(crate) fn snapshot(&self) -> Env<'a> {
+        let mut defs = HashMap::new();
+        for frame in &self.let_env_saves {
+            for (name, _) in frame {
+                if let Some(d) = self.defs.get(name) {
+                    defs.insert(name.clone(), d.clone());
+                }
+            }
+        }
+        Rc::new(EnvData {
+            scopes: self.scopes.clone(),
+            defs,
+        })
+    }
+
+    /// Install an operator body's environment and push its parameters'
+    /// scope on top, setting the use site's own scopes aside until
+    /// [`Self::leave_scoped`]. With no environment (a top-level definition)
+    /// the body sees only its own scope: it can name nothing local.
+    pub(crate) fn enter_scoped(
+        &mut self,
+        env: &Option<Env<'a>>,
+        scope: HashMap<String, Binding<'a>>,
+    ) {
+        match env {
+            Some(e) => {
+                let mut defs = Vec::new();
+                for (name, d) in &e.defs {
+                    defs.push((name.clone(), self.defs.insert(name.clone(), d.clone())));
+                }
+                let saved = SavedScopes {
+                    scopes: core::mem::take(&mut self.scopes),
+                    defs,
+                };
+                self.scopes = e.scopes.clone();
+                self.scopes.push(scope);
+                self.scope_saves.push(Some(saved));
+            }
+            // No environment to install: an ordinary scope frame, pushed on
+            // the stack in force (a binder's, or a top-level definition's
+            // parameters).
+            None => {
+                self.scopes.push(scope);
+                self.scope_saves.push(None);
+            }
+        }
+    }
+
+    /// Restore the scopes [`Self::enter_scoped`] set aside, or pop the frame
+    /// it pushed.
+    pub(crate) fn leave_scoped(&mut self) {
+        match self.scope_saves.pop() {
+            Some(Some(saved)) => {
+                for (name, prev) in saved.defs {
+                    match prev {
+                        Some(d) => {
+                            self.defs.insert(name, d);
+                        }
+                        None => {
+                            self.defs.remove(&name);
+                        }
+                    }
+                }
+                self.scopes = saved.scopes;
+            }
+            Some(None) => {
+                self.scopes.pop();
+            }
+            None => {}
+        }
+    }
+
     /// Resolve a bare name through the instance being looked through, if any.
     fn ctx_resolve(&self, name: &str) -> Option<CtxResolution<'a>> {
         let ctx = self.ctx.last()?;
@@ -1526,7 +1773,7 @@ impl<'a> Lowerer<'a> {
         indices: Option<&'a Expr>,
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<()> {
-        let Some(Binding::Op { params, body }) = self.as_operator(op) else {
+        let Some(Binding::Op { params, body, .. }) = self.as_operator(op) else {
             return Err(LowerError::unsupported(
                 "this fold",
                 "its first argument must be an operator: pass a defined \

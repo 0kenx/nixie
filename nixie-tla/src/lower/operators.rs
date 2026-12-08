@@ -496,6 +496,9 @@ impl<'a> Lowerer<'a> {
             ExprKind::Lambda { params, body } => Some(Binding::Op {
                 params: params.iter().map(|p| (p.name.clone(), 0)).collect(),
                 body,
+                // The `LAMBDA`'s own lexical environment: its free names
+                // are the caller's, not the callee's.
+                env: Some(self.snapshot()),
             }),
             ExprKind::Name(q) if !q.is_qualified() => {
                 let id = q.base()?;
@@ -515,6 +518,9 @@ impl<'a> Lowerer<'a> {
                 Some(Binding::Op {
                     params: def.params.clone(),
                     body: def.body,
+                    // A `LET` definition's environment was recorded at its
+                    // `LET`; a top-level definition has none to install.
+                    env: self.let_envs.get(&id.name).cloned(),
                 })
             }
             ExprKind::Paren(inner) => self.as_operator(inner),

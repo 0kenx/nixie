@@ -28,7 +28,7 @@ impl<'a> Lowerer<'a> {
                 ));
             }
             match frame {
-                Frame::PushScope(s) => self.scopes.push(s),
+                Frame::PushScope { scope, env } => self.enter_scoped(&env, scope),
                 Frame::BindMappedFold {
                     p0,
                     p1,
@@ -60,9 +60,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
-                Frame::PopScope => {
-                    self.scopes.pop();
-                }
+                Frame::PopScope => self.leave_scoped(),
                 Frame::BindExceptAt { path_len, before } => {
                     // `@` in the k-th update of `[f EXCEPT !p1 = v1, !p2 = v2]`
                     // denotes the **partially updated** function applied at
@@ -139,6 +137,7 @@ impl<'a> Lowerer<'a> {
                     body,
                     span,
                     cache_as,
+                    env,
                 } => {
                     if self.inline_depth >= self.max_inline_depth {
                         // A RECURSIVE-declared (or self-referential)
@@ -186,7 +185,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                     self.inline_depth += 1;
-                    self.scopes.push(scope);
+                    self.enter_scoped(&env, scope);
                     if let Some(key) = cache_as {
                         stack.push(Frame::CacheStore(key));
                     }
@@ -194,7 +193,7 @@ impl<'a> Lowerer<'a> {
                     stack.push(Frame::Expand(body));
                 }
                 Frame::PopInline => {
-                    self.scopes.pop();
+                    self.leave_scoped();
                     self.inline_depth = self.inline_depth.saturating_sub(1);
                 }
                 Frame::PushLiteral(v) => values.push(v),
@@ -321,7 +320,7 @@ impl<'a> Lowerer<'a> {
                     });
                     stack.push(Frame::PopScope);
                     stack.push(Frame::Expand(body));
-                    stack.push(Frame::PushScope(scope));
+                    stack.push(Frame::PushScope { scope, env: None });
                     for b in bounds.iter().rev() {
                         for _ in 0..b.patterns.len() {
                             stack.push(Frame::Expand(&b.domain));
@@ -665,7 +664,7 @@ impl<'a> Lowerer<'a> {
         stack.push(Frame::Build(expr, total + 1));
         stack.push(Frame::PopScope);
         stack.push(Frame::Expand(body));
-        stack.push(Frame::PushScope(scope));
+        stack.push(Frame::PushScope { scope, env: None });
         // Domains are outside the binder's scope.
         for b in bounds.iter().rev() {
             for _ in 0..b.patterns.len() {
@@ -735,7 +734,7 @@ impl<'a> Lowerer<'a> {
         stack.push(Frame::Build(e, total + 1));
         stack.push(Frame::PopScope);
         stack.push(Frame::Expand(body));
-        stack.push(Frame::PushScope(scope));
+        stack.push(Frame::PushScope { scope, env: None });
         for b in bounds.iter().rev() {
             for _ in 0..b.patterns.len() {
                 stack.push(Frame::Expand(&b.domain));
@@ -812,7 +811,7 @@ impl<'a> Lowerer<'a> {
                 span,
             ));
         };
-        let Some(Binding::Op { params, body }) = self.as_operator(op) else {
+        let Some(Binding::Op { params, body, env }) = self.as_operator(op) else {
             return Err(LowerError::unsupported(
                 "this fold",
                 "its first argument must be an operator: pass a defined \
@@ -865,7 +864,7 @@ impl<'a> Lowerer<'a> {
         stack.push(Frame::BuildFold { over, acc, elem });
         stack.push(Frame::PopScope);
         stack.push(Frame::Expand(body));
-        stack.push(Frame::PushScope(scope));
+        stack.push(Frame::PushScope { scope, env });
         stack.push(Frame::Expand(collection));
         stack.push(Frame::Expand(base));
         Ok(())
@@ -878,6 +877,7 @@ impl<'a> Lowerer<'a> {
         &mut self,
         defs: &'a [nixie_tla_syntax::ast::Unit],
     ) -> Result<LetScope<'a>> {
+        self.let_env_saves.push(Vec::new());
         let mut saved: Vec<(String, Option<Def<'a>>)> = Vec::new();
         let mut saved_insts: Vec<(String, Option<Instantiation<'a>>)> = Vec::new();
         for d in defs {
@@ -893,6 +893,14 @@ impl<'a> Lowerer<'a> {
                         body,
                         cacheable: false,
                     };
+                    // The definition's lexical environment: the scopes in
+                    // force here, where it is written – installed when its
+                    // body is lowered at a use (see `Binding::Op::env`).
+                    let env = self.snapshot();
+                    let prev_env = self.let_envs.insert(name.name.clone(), env);
+                    if let Some(saves) = self.let_env_saves.last_mut() {
+                        saves.push((name.name.clone(), prev_env));
+                    }
                     saved.push((name.name.clone(), self.defs.insert(name.name.clone(), def)));
                 }
                 UnitKind::FnDef {
@@ -980,6 +988,18 @@ impl<'a> Lowerer<'a> {
 
     /// Restore the bindings a `LET`'s definitions shadowed, in the same order.
     pub(crate) fn exit_let(&mut self, (saved_defs, saved_insts): LetScope<'a>) {
+        if let Some(envs) = self.let_env_saves.pop() {
+            for (name, prev) in envs {
+                match prev {
+                    Some(e) => {
+                        self.let_envs.insert(name, e);
+                    }
+                    None => {
+                        self.let_envs.remove(&name);
+                    }
+                }
+            }
+        }
         for (name, prev) in saved_defs {
             match prev {
                 Some(d) => {
@@ -1083,6 +1103,7 @@ impl<'a> Lowerer<'a> {
                                 body: def.body,
                                 span,
                                 cache_as: None,
+                                env: self.let_envs.get(&id.name).cloned(),
                             });
                         }
                         CtxResolution::Def(def) => {
@@ -1140,7 +1161,9 @@ impl<'a> Lowerer<'a> {
                             // Only a module-level definition may be shared,
                             // and only outside an instance, where the
                             // substitution would change what the body means.
-                            let shareable = def.cacheable && self.ctx.is_empty();
+                            let shareable = def.cacheable
+                                && self.ctx.is_empty()
+                                && !crate::lower::polymorphic_body(def.body);
                             if shareable && let Some(v) = self.cache.get(&id.name) {
                                 values.push(Rc::clone(v));
                                 return Ok(());
@@ -1151,6 +1174,7 @@ impl<'a> Lowerer<'a> {
                                 body: def.body,
                                 span,
                                 cache_as: shareable.then(|| id.name.clone()),
+                                env: self.let_envs.get(&id.name).cloned(),
                             });
                         }
                         // An operator named but not applied: it is being
@@ -1267,7 +1291,7 @@ impl<'a> Lowerer<'a> {
                             span,
                         ));
                     };
-                    let Some(Binding::Op { params, body }) = self.as_operator(test) else {
+                    let Some(Binding::Op { params, body, env }) = self.as_operator(test) else {
                         return Err(LowerError::unsupported(
                             "`SelectSeq`",
                             "its second argument must be an operator: pass a defined \
@@ -1295,7 +1319,7 @@ impl<'a> Lowerer<'a> {
                     stack.push(Frame::BuildSelectSeq { acc, elem });
                     stack.push(Frame::PopScope);
                     stack.push(Frame::Expand(body));
-                    stack.push(Frame::PushScope(tscope));
+                    stack.push(Frame::PushScope { scope: tscope, env });
                     stack.push(Frame::Expand(seq));
                     return Ok(());
                 }
@@ -1319,7 +1343,7 @@ impl<'a> Lowerer<'a> {
                             span,
                         ));
                     };
-                    let Some(Binding::Op { params, body }) = self.as_operator(op) else {
+                    let Some(Binding::Op { params, body, env }) = self.as_operator(op) else {
                         return Err(LowerError::unsupported(
                             "`Repeat`",
                             "its first argument must be an operator: pass a defined \
@@ -1381,7 +1405,7 @@ impl<'a> Lowerer<'a> {
                     });
                     stack.push(Frame::PopScope);
                     stack.push(Frame::Expand(body));
-                    stack.push(Frame::PushScope(scope));
+                    stack.push(Frame::PushScope { scope, env });
                     stack.push(Frame::Kera(Kera::Tuple(items).rc()));
                     stack.push(Frame::Expand(start));
                     return Ok(());
@@ -1402,7 +1426,7 @@ impl<'a> Lowerer<'a> {
                             span,
                         ));
                     };
-                    let Some(Binding::Op { params, body }) = self.as_operator(op) else {
+                    let Some(Binding::Op { params, body, env }) = self.as_operator(op) else {
                         return Err(LowerError::unsupported(
                             "`MkSeq`",
                             "its second argument must be an operator: pass a defined \
@@ -1451,7 +1475,7 @@ impl<'a> Lowerer<'a> {
                     stack.push(Frame::BuildMkSeq { var, n });
                     stack.push(Frame::PopScope);
                     stack.push(Frame::Expand(body));
-                    stack.push(Frame::PushScope(scope));
+                    stack.push(Frame::PushScope { scope, env });
                     return Ok(());
                 }
                 // The `Variants` module's operators (issue #17), intercepted
@@ -1675,7 +1699,7 @@ impl<'a> Lowerer<'a> {
                             span,
                         ));
                     };
-                    let Some(Binding::Op { params, body }) = self.as_operator(f) else {
+                    let Some(Binding::Op { params, body, env }) = self.as_operator(f) else {
                         return Err(LowerError::unsupported(
                             "__ApalacheMkSeq",
                             "its second argument must be an operator: pass a defined \
@@ -1702,7 +1726,7 @@ impl<'a> Lowerer<'a> {
                     stack.push(Frame::BuildMkSeqOver { var });
                     stack.push(Frame::PopScope);
                     stack.push(Frame::Expand(body));
-                    stack.push(Frame::PushScope(fscope));
+                    stack.push(Frame::PushScope { scope: fscope, env });
                     stack.push(Frame::Expand(n));
                     return Ok(());
                 }
@@ -1719,7 +1743,7 @@ impl<'a> Lowerer<'a> {
                             span,
                         ));
                     };
-                    let Some(Binding::Op { params, body }) = self.as_operator(f) else {
+                    let Some(Binding::Op { params, body, env }) = self.as_operator(f) else {
                         return Err(LowerError::unsupported(
                             "`BagOfAll`",
                             "its first argument must be an operator: pass a defined                              operator name or a `LAMBDA`",
@@ -1749,7 +1773,7 @@ impl<'a> Lowerer<'a> {
                     stack.push(Frame::BuildBagOfAll { acc, elem, out });
                     stack.push(Frame::PopScope);
                     stack.push(Frame::Expand(body));
-                    stack.push(Frame::PushScope(fscope));
+                    stack.push(Frame::PushScope { scope: fscope, env });
                     stack.push(Frame::Expand(bag));
                     return Ok(());
                 }
@@ -1768,6 +1792,7 @@ impl<'a> Lowerer<'a> {
                         body: def.body,
                         span,
                         cache_as: None,
+                        env: self.let_envs.get(&id.name).cloned(),
                     });
                     for a in args.iter().rev() {
                         stack.push(Frame::Expand(a));
@@ -1793,15 +1818,21 @@ impl<'a> Lowerer<'a> {
                     return Ok(());
                 }
                 // An operator *parameter* shadows a global definition.
-                let bound_op = match self.lookup(&id.name) {
-                    Some(Binding::Op { params, body }) => Some(Def {
-                        params,
-                        body,
-                        cacheable: false,
-                    }),
-                    _ => None,
+                let (bound_op, bound_env) = match self.lookup(&id.name) {
+                    Some(Binding::Op { params, body, env }) => (
+                        Some(Def {
+                            params,
+                            body,
+                            cacheable: false,
+                        }),
+                        env,
+                    ),
+                    _ => (None, None),
                 };
                 let resolved = bound_op.or_else(|| self.defs.get(&id.name).cloned());
+                // An operator parameter's lexical environment travels with
+                // it; a `LET` definition's is recorded at its `LET`.
+                let env = bound_env.or_else(|| self.let_envs.get(&id.name).cloned());
                 match resolved {
                     Some(def) if def.params.len() == args.len() => {
                         let mut ops: Vec<(String, Binding<'a>)> = Vec::new();
@@ -1830,6 +1861,7 @@ impl<'a> Lowerer<'a> {
                             body: def.body,
                             span,
                             cache_as: None,
+                            env,
                         });
                         for a in value_args.into_iter().rev() {
                             stack.push(Frame::Expand(a));
@@ -1886,7 +1918,7 @@ impl<'a> Lowerer<'a> {
                     stack.push(Frame::Build(e, 1));
                     stack.push(Frame::PopScope);
                     stack.push(Frame::Expand(body));
-                    stack.push(Frame::PushScope(scope));
+                    stack.push(Frame::PushScope { scope, env: None });
                     return Ok(());
                 };
                 let name = self.bind_pattern(pattern, &mut scope);
@@ -1894,7 +1926,7 @@ impl<'a> Lowerer<'a> {
                 stack.push(Frame::Build(e, 2));
                 stack.push(Frame::PopScope);
                 stack.push(Frame::Expand(body));
-                stack.push(Frame::PushScope(scope));
+                stack.push(Frame::PushScope { scope, env: None });
                 stack.push(Frame::Expand(domain));
             }
             ExprKind::SetFilter {
@@ -1908,7 +1940,7 @@ impl<'a> Lowerer<'a> {
                 stack.push(Frame::Build(e, 2));
                 stack.push(Frame::PopScope);
                 stack.push(Frame::Expand(pred));
-                stack.push(Frame::PushScope(scope));
+                stack.push(Frame::PushScope { scope, env: None });
                 stack.push(Frame::Expand(domain));
             }
             ExprKind::SetMap { expr, bounds } => {
@@ -2018,13 +2050,14 @@ impl<'a> Lowerer<'a> {
                         stack.push(Frame::Expand(rhs));
                         stack.push(Frame::Expand(lhs));
                     }
-                    Some(Binding::Op { params, body }) if params.len() == 2 => {
+                    Some(Binding::Op { params, body, env }) if params.len() == 2 => {
                         stack.push(Frame::Inline {
                             name: op.clone(),
                             params,
                             body,
                             span,
                             cache_as: None,
+                            env,
                         });
                         stack.push(Frame::Expand(rhs));
                         stack.push(Frame::Expand(lhs));
@@ -2055,13 +2088,14 @@ impl<'a> Lowerer<'a> {
                 if matches!(self.lookup(op.as_str()), Some(Binding::Op { .. })) =>
             {
                 match self.lookup(op.as_str()) {
-                    Some(Binding::Op { params, body }) if params.len() == 1 => {
+                    Some(Binding::Op { params, body, env }) if params.len() == 1 => {
                         stack.push(Frame::Inline {
                             name: op.clone(),
                             params,
                             body,
                             span,
                             cache_as: None,
+                            env,
                         });
                         stack.push(Frame::Expand(operand));
                     }

@@ -332,7 +332,35 @@ impl Parser {
 
     fn parse_fun(&mut self) -> Result<Type, AnnotationError> {
         // `a -> b -> c` is right-associative.
-        let lhs = self.parse_atom()?;
+        let mut lhs = self.parse_atom()?;
+        // A variant row: `Some(a) | None(UNIT)`, wherever a type stands – a
+        // signature parameter most of all (`Option.tla`'s
+        // `(Some(a) | None(UNIT), a => b, UNIT => b) => b`). `|` binds
+        // tighter than `->` and `=>`, so the row is read before either.
+        while self.peek() == Some(&Tok::Pipe) {
+            self.at += 1;
+            let arm = self.parse_atom()?;
+            lhs = match (lhs, arm) {
+                (
+                    Type::Variant { tags, open: false },
+                    Type::Variant {
+                        tags: more,
+                        open: false,
+                    },
+                ) if more.len() == 1 => {
+                    let mut tags = tags;
+                    for (k, v) in more {
+                        tags.insert(k, v);
+                    }
+                    Type::Variant { tags, open: false }
+                }
+                _ => {
+                    return Err(AnnotationError::Parse {
+                        why: "a `|` alternation must join `Tag(payload)` arms".to_string(),
+                    });
+                }
+            };
+        }
         if self.peek() == Some(&Tok::Arrow) {
             self.at += 1;
             let rhs = self.parse_fun()?;

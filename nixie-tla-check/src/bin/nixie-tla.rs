@@ -559,6 +559,12 @@ fn front_end_mode(mode: &str, it: &mut impl Iterator<Item = String>) -> u8 {
             return EXIT_SYNTAX;
         }
     };
+    if let Some(why) = missing_modules(&loaded, &spec) {
+        eprintln!("could not load {}: {why}", spec.display());
+        println!("Parser has found an error");
+        println!("EXITCODE: ERROR ({EXIT_SYNTAX})");
+        return EXIT_SYNTAX;
+    }
     if mode == "parse" {
         println!("Parser has found no errors");
         println!("EXITCODE: OK");
@@ -802,6 +808,10 @@ fn run(args: &Args) -> u8 {
             return EXIT_SYNTAX;
         }
     };
+    if let Some(why) = missing_modules(&spec, &args.spec) {
+        eprintln!("could not load {}: {why}", args.spec.display());
+        return EXIT_SYNTAX;
+    }
     let Some(module) = spec.root_module() else {
         eprintln!("{} has no module", args.spec.display());
         return EXIT_SYNTAX;
@@ -1787,6 +1797,30 @@ fn root_levels(spec: &nixie_tla_syntax::LoadedSpec) -> nixie_tla_syntax::LevelRe
         .find(|(n, _)| n == &spec.root)
         .map(|(_, r)| r)
         .unwrap_or_default()
+}
+
+/// The modules an `EXTENDS` or `INSTANCE` names that no text was found for:
+/// the specification's own directory, `NIXIE_TLA_LIB`, and the carried
+/// library were all searched. A missing module is an error, as SANY's: the
+/// alternative – its operators as opaque names – declined or mis-answered
+/// downstream with a message about the symptom (`OptionTests.tla`'s
+/// `OptionMap` was "no encoding yet", its `LAMBDA` "a bare `LAMBDA`").
+fn missing_modules(spec: &nixie_tla_syntax::LoadedSpec, path: &Path) -> Option<String> {
+    if spec.missing.is_empty() {
+        return None;
+    }
+    let dirs = std::env::var("NIXIE_TLA_LIB").unwrap_or_default();
+    let dirs = if dirs.is_empty() {
+        String::new()
+    } else {
+        format!(" (`{dirs}`)")
+    };
+    Some(format!(
+        "no text found for module(s) {} (searched `{}`, the directories of \
+         `NIXIE_TLA_LIB`{dirs} and the carried library)",
+        spec.missing.join(", "),
+        path.parent().unwrap_or(Path::new(".")).display(),
+    ))
 }
 
 /// Whether `name` is a zero-argument definition a role may name in `module`:

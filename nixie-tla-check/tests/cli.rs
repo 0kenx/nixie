@@ -2212,3 +2212,43 @@ fn prove_without_a_property_is_refused_and_a_budget_is_unknown() {
     assert!(!r.out.contains("PROVED"), "{}", r.out);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A module that no text is found for is an error, as SANY's – not a silent
+/// gap. `OptionTests.tla` extends `Option`, and without `Option.tla` on the
+/// search path its operators were opaque: `OptionMap` was "no encoding yet"
+/// and its `LAMBDA` "a bare `LAMBDA`", messages about the symptom.
+#[test]
+fn a_missing_module_is_an_error() {
+    let dir = scratch("missing");
+    let spec = write_spec(
+        &dir,
+        "Missing",
+        "---- MODULE Missing ----\nEXTENDS Integers, NoSuchLibrary, AlsoGone\nInit == TRUE\nNext == TRUE\n====\n",
+    );
+    let r = run(&[
+        "check",
+        "--length=0",
+        &format!("--out-dir={}", dir.join("o").display()),
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 150, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.err.contains("no text found for module(s)") && r.err.contains("NoSuchLibrary"),
+        "{}",
+        r.err
+    );
+    // The standard modules, and Apalache's own that this front end lowers by
+    // their operators, are no text to find.
+    let spec = write_spec(
+        &dir,
+        "Present",
+        "---- MODULE Present ----\nEXTENDS Integers, Apalache, Variants, Option\nInit == OptionMap(LAMBDA x: x + 1, Some(2)) = Some(3)\nNext == TRUE\n====\n",
+    );
+    let r = run(&[
+        "check",
+        "--length=0",
+        &format!("--out-dir={}", dir.join("o2").display()),
+        spec.to_str().expect("a path"),
+    ]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+}

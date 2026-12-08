@@ -7,7 +7,8 @@
 //! `src/tla` (Apache-2.0, the Apalache authors), renamed to the module
 //! names they stand in for: plain TLA+ over `__ApalacheFoldSet` and
 //! `__ApalacheFoldSeq`, which the lowerer reads as the folds they are in
-//! Apalache, never as their dummy bodies. `Bags`, `TLC` and `Sequences` are
+//! Apalache, never as their dummy bodies. `Option.tla` is carried as it
+//! stands. `Bags`, `TLC` and `Sequences` are
 //! SANY's own modules and are lowered by their operators; `Apalache` and
 //! `Variants` likewise. See `library/README.md`.
 
@@ -22,6 +23,8 @@ pub fn apalache() -> impl IntoIterator<Item = (&'static str, &'static str)> {
         ),
         ("Folds", include_str!("../library/Folds.tla")),
         ("BagsExt", include_str!("../library/BagsExt.tla")),
+        // Apalache's `Option.tla` as it stands: plain TLA+ over `Variants`.
+        ("Option", include_str!("../library/Option.tla")),
         (
             "__apalache_folds",
             include_str!("../library/__apalache_folds.tla"),

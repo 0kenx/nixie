@@ -336,6 +336,7 @@ impl<'a> Lowerer<'a> {
             body: def.body,
             span,
             cache_as: None,
+            env: self.let_envs.get(op).cloned(),
         });
         for a in args.iter().rev() {
             stack.push(Frame::Expand(a));
@@ -647,7 +648,7 @@ impl<'a> Lowerer<'a> {
                         self.check_replacement_arity(def, name, arity, span)
                     };
                 }
-                if let Some(Binding::Op { params, body }) = self.lookup(&id.name) {
+                if let Some(Binding::Op { params, body, .. }) = self.lookup(&id.name) {
                     let def = Def {
                         params: params.clone(),
                         body,

@@ -424,25 +424,22 @@ Inv  == []TRUE
     );
 }
 
-/// An initial predicate may not mention `'` either.
+/// A prime in an initial predicate names the initial state, as Apalache's
+/// `InitPrimed` pass reads it (`Slicer5.tla` has two): `x' = 0` is `x = 0`
+/// there, so the invariant holds for good; a temporal formula is still
+/// refused (above).
 #[test]
-fn an_action_used_as_an_initial_predicate_is_rejected() {
+fn a_prime_in_an_initial_predicate_names_the_initial_state() {
     let src = r"
 ---- MODULE ActionInit ----
 EXTENDS Integers
 VARIABLE x
-Init == x' = 0
+Init == x' = 0 /\ UNCHANGED x
 Next == x' = x
 Inv  == x = 0
 ====
 ";
-    assert!(matches!(
-        setup_err(src, "Init", "Next", "Inv"),
-        SetupError::Level {
-            role: "an initial predicate",
-            ..
-        }
-    ));
+    assert_eq!(check_with(src, &[], 2), Outcome::NoViolationWithin(2));
 }
 
 /// A temporal formula is not a next-state action.

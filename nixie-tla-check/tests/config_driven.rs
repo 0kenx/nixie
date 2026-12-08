@@ -782,9 +782,9 @@ BadSpec == x' = 1 /\ Init /\ [][Next]_x
         "Base's `Init` and the inline action, both read in Base"
     );
     // An action-level conjunct in the formula is declined there, as TLC
-    // declines it (`TLC_CANT_HANDLE_CONJUNCT`), and an inline initial
-    // predicate that is an action is refused by level should a caller hand
-    // one to the checker directly.
+    // declines it (`TLC_CANT_HANDLE_CONJUNCT`); handed to the checker
+    // directly as an initial predicate, a prime is read in the initial
+    // state instead (`Slicer5.tla`): `x' = 1` makes the trace start at 1.
     assert!(matches!(
         nixie_tla_syntax::safety_form(&spec, module, &reports, "BadSpec"),
         Err(nixie_tla_syntax::BehaviorFormError::Unsupported(
@@ -793,7 +793,7 @@ BadSpec == x' = 1 /\ Init /\ [][Next]_x
     ));
     let action = nixie_tla_syntax::parse_expr_str("x' = 1").expect("parses");
     let mut tm = TermManager::new();
-    let err = Bmc::prepare_spec(
+    let mut bmc = Bmc::prepare_spec(
         &spec,
         module,
         nixie_tla_check::bmc::SpecRoles {
@@ -809,18 +809,11 @@ BadSpec == x' = 1 /\ Init /\ [][Next]_x
         &nixie_tla_syntax::TlcConfig::default(),
         &mut tm,
     )
-    .err()
-    .expect("an action is not an initial predicate");
-    assert!(
-        matches!(
-            &err,
-            SetupError::Level {
-                role: "an initial predicate",
-                found,
-                ..
-            } if found == "an action"
-        ),
-        "{err}"
+    .expect("a prime in an initial predicate is read in the initial state");
+    bmc.set_check_deadlocks(false);
+    assert_eq!(
+        bmc.check(1, &mut tm).expect("checks"),
+        Outcome::NoViolationWithin(1)
     );
 }
 
