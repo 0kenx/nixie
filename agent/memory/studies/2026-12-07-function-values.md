@@ -49,7 +49,7 @@ set, a function – is selected through the term it was read from.
 `Bug540.tla`, `test1.tla`, `OracleFunSet.tla` (a function set inside a
 singleton set), `Test1226.tla`, `Verifier_functionComparison.tla` and
 `EmptyFunctionSet.tla` agree with the oracle; `MC_LamportMutexTyped.tla`
-encodes and runs past the cap. `tests/function_values.rs` (9) pins: a set
+encodes and times out. `tests/function_values.rs` (9) pins: a set
 of functions as a value and read back, the degenerate function sets, a
 function of functions, a function keyed by sets, a record with a function
 field, a function returning a function, a conditional domain, an empty
@@ -93,6 +93,32 @@ not – `min7` vs `g` in the scratch notes). Phase 1.2 of
 merged with a read's array and records it as an alias – a **guarded** one,
 never an asserted fact, since a merge in the current branch need not survive
 the search – and the alias path unfolds the chain under its guard.
+
+## The scaling wall it reached: a set axiom budget
+
+`MC_LamportMutexTyped.tla` (`network: Int -> (Int -> Seq(MESSAGE))`) encodes
+now and took the set reduction to 300 sets and 280 elements and witnesses –
+550 000 axioms a pass, re-minted onto every new assertion (the reduction
+conjoins its axioms onto each), and a 512 MB allocation that failed:
+`Exit134`, which the harness counts as a mismatch. The query was `Unknown`
+all along (the pair budget had fired). So:
+
+* a reduction past `set_axiom_budget` (200 000, `NIXIE_CAPS`) stops at the
+  next pass boundary and reports itself incomplete;
+* once it has, the solver mints **no more** set axioms (`Reduction::
+  axiom_budget`, `set_axiom_budget_fired`, monotonic) – every later pass
+  would re-mint the same hundreds of thousands, and the verdict is `Unknown`
+  (or a trusted `Unsat` on fewer axioms) either way;
+* a function value's domain selector gets one named set variable per
+  *selector term*, not per read (`network[x]` at each `x` and step was 236
+  fresh opaque terms the reduction paired with every other);
+* the encoder's definitional side constraints are asserted as one
+  conjunction, since the reduction re-runs after each assertion.
+
+The cell is a timeout now, not a crash (`Inconclusive`, not `MISMATCH`). The
+reduction's per-assertion re-minting is the scaling wall itself: it predates
+this work, and the axiom budget is a bound on its cost, not a fix.
+`tests/set_axiom_budget.rs`.
 
 ## A parity find: an empty `Init` is a deadlock
 

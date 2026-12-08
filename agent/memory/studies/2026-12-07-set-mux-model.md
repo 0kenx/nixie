@@ -187,7 +187,8 @@ agreements twice – which the first version of this table did (99/28).
 |---|---:|---:|---:|---:|---:|
 | the baseline (`5cfdc494`) | 75 | 24 | 45 | 34 | 0 |
 | `e00e6d1b` (the solver's fix) | 95 | 26 | 38 | 19 | 0 |
-| `0e3853b9` = `aac05fae` (the generator, one spelling per set; the carried library, the sequence window) | **96** | **27** | 32 | 23 | **0** |
+| `0e3853b9` = `aac05fae` (the generator, one spelling per set; the carried library, the sequence window) | 96 | 27 | 32 | 23 | 0 |
+| `70733a8a` (a function as a value, the non-AC fold, three solver fixes, the axiom budget) | **106** | **29** | 23 | 20 | **0** |
 
 (The other classes – Stuttering 8, Refused 9, OracleDefect 12, OracleFailed
 44 – did not move.) No agreement lost against the baseline in either run;
