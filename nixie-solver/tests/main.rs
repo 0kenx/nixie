@@ -246,6 +246,7 @@ mod scaled_row_canonicalization;
 mod scope_leak_hazard;
 #[path = "scope_rebase_adversarial.rs"]
 mod scope_rebase_adversarial;
+mod set_axiom_budget;
 #[path = "set_element_witness_storm.rs"]
 mod set_element_witness_storm;
 mod set_mux_model;
