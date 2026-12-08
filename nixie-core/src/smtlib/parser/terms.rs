@@ -199,8 +199,12 @@ enum Head {
     DefinedFun(String),
     /// An applied datatype constructor.
     DtConstructor { name: String, sort: SortId },
-    /// An applied datatype selector.
-    DtSelector { name: String, sort: SortId },
+    /// An applied datatype selector, with every `(datatype sort, field
+    /// sort)` declaring its name: resolved by the argument's sort.
+    DtSelector {
+        name: String,
+        declared: Vec<(SortId, SortId)>,
+    },
     /// An application of a symbol declared by `declare-fun`.
     DeclaredFun { name: String, ret: SortId },
     /// `bag.map`/`bag.filter`: the head carries the (bare, unary) function
@@ -1028,10 +1032,11 @@ impl Parser<'_> {
                     .manager
                     .mk_dt_constructor(&name, args.iter().copied(), sort))
             }
-            Head::DtSelector { name, sort } => {
+            Head::DtSelector { name, declared } => {
                 let [arg] = args else {
                     return Err(self.operand_mismatch(&name, args.len()));
                 };
+                let sort = self.selector_sort(&name, &declared, *arg)?;
                 Ok(self.manager.mk_dt_selector(&name, *arg, sort))
             }
             Head::DeclaredFun { name, ret } => {
@@ -1045,6 +1050,36 @@ impl Parser<'_> {
     }
 
     /// Error for an operand count the plan should have made impossible.
+    /// The field sort of the selector `name` applied to `arg`: the field of
+    /// `arg`'s own datatype. A name only one datatype declares keeps its one
+    /// field sort whatever `arg` is (the sort checker speaks to a mismatch);
+    /// a name several declare and `arg`'s sort is none of them is an error,
+    /// not a guess – the last declaration's field sort used to win, so `(f a)`
+    /// of one datatype could take another's field sort and the query answered
+    /// `unknown` (issue #191).
+    fn selector_sort(
+        &self,
+        name: &str,
+        declared: &[(SortId, SortId)],
+        arg: TermId,
+    ) -> Result<SortId> {
+        if let [(_, field)] = declared {
+            return Ok(*field);
+        }
+        let arg_sort = self.manager.get(arg).map(|t| t.sort);
+        declared
+            .iter()
+            .find(|&&(owner, _)| Some(owner) == arg_sort)
+            .map(|&(_, field)| field)
+            .ok_or_else(|| NixieError::ParseError {
+                position: self.lexer.position(),
+                message: format!(
+                    "selector {name} is declared by {} datatypes, and its argument's sort is none of them",
+                    declared.len()
+                ),
+            })
+    }
+
     fn operand_mismatch(&self, op: &str, got: usize) -> NixieError {
         NixieError::ParseError {
             position: self.lexer.position(),
@@ -1699,13 +1734,13 @@ impl Parser<'_> {
                 Plan::Variadic,
             )));
         }
-        if let Some(&sort) = self.dt_selectors.get(&op) {
+        if let Some(declared) = self.dt_selectors.get(&op).cloned() {
             // Applied datatype selector, e.g. `(head l)`. Building a real
             // `DtSelector` (rather than an uninterpreted apply) is what gives
             // the term its declared result sort, so `(= (head l) 10)` reaches
             // the arithmetic theory.
             return Ok(Opened::Frame(Frame::op(
-                Head::DtSelector { name: op, sort },
+                Head::DtSelector { name: op, declared },
                 Plan::Fixed(1),
             )));
         }

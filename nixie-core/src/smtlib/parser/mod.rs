@@ -282,7 +282,12 @@ pub struct Parser<'a> {
     /// degrade to a `Bool`-sorted uninterpreted apply (losing its real `Int`
     /// sort) and would now be rejected outright by the strict undeclared-symbol
     /// rule.
-    pub(super) dt_selectors: FxHashMap<String, SortId>,
+    ///
+    /// A name maps to every `(datatype sort, field sort)` pair declaring it:
+    /// two datatypes may each have a field of the same name (z3 and cvc5
+    /// accept it, and nixie-tla's own encoding emits it for every sequence
+    /// sort), and an application resolves by its argument's sort.
+    pub(super) dt_selectors: FxHashMap<String, Vec<(SortId, SortId)>>,
     /// Datatype *sort* names -> the `SortKind::Datatype` sort they denote.
     ///
     /// Registered the moment a `declare-datatype(s)` names a datatype, i.e.

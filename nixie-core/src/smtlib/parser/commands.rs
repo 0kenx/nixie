@@ -7,7 +7,7 @@ use crate::error::{NixieError, Result};
 use crate::prelude::*;
 #[cfg(feature = "profiling")]
 use crate::profiling::{ProfilingCategory, ScopedTimer};
-use crate::sort::DataTypeConstructor;
+use crate::sort::{DataTypeConstructor, SortId};
 
 /// String-typed constructors for [`Command::DeclareDatatype`] paired with
 /// the fully sort-resolved constructor definitions registered with the
@@ -1175,9 +1175,9 @@ impl<'a> Parser<'a> {
         for dt_name in &datatype_names {
             self.expect_lparen()?;
 
-            let (dt_constructors, ctor_defs) = self.parse_datatype_constructor_group()?;
-
             let dt_sort = self.manager.sorts.mk_datatype_sort(dt_name);
+            let (dt_constructors, ctor_defs) = self.parse_datatype_constructor_group(dt_sort)?;
+
             for (ctor_name, _selectors) in &dt_constructors {
                 self.dt_constructors.insert(ctor_name.clone(), dt_sort);
             }
@@ -1209,7 +1209,10 @@ impl<'a> Parser<'a> {
     /// [`crate::sort::DataTypeConstructor`] form (used to register the
     /// datatype's real definition, including selector sorts, with the
     /// sort manager).
-    fn parse_datatype_constructor_group(&mut self) -> Result<DatatypeConstructorGroup> {
+    fn parse_datatype_constructor_group(
+        &mut self,
+        dt_sort: SortId,
+    ) -> Result<DatatypeConstructorGroup> {
         let mut constructors = Vec::new();
         let mut ctor_defs = Vec::new();
 
@@ -1253,8 +1256,9 @@ impl<'a> Parser<'a> {
                 // Record the selector as a declared symbol so that a later
                 // `(head l)` resolves to a `DtSelector` of the declared result
                 // sort instead of an uninterpreted `Bool`-sorted application.
-                self.dt_selectors
-                    .insert(selector_name.clone(), selector_sort_id);
+                let declared = self.dt_selectors.entry(selector_name.clone()).or_default();
+                declared.retain(|&(owner, _)| owner != dt_sort);
+                declared.push((dt_sort, selector_sort_id));
                 selectors.push((selector_name, selector_sort));
             }
 
@@ -1279,7 +1283,7 @@ impl<'a> Parser<'a> {
         let dt_sort = self.manager.sorts.mk_datatype_sort(&name);
         self.dt_sorts.insert(name.clone(), dt_sort);
 
-        let (constructors, ctor_defs) = self.parse_datatype_constructor_group()?;
+        let (constructors, ctor_defs) = self.parse_datatype_constructor_group(dt_sort)?;
 
         self.expect_rparen()?;
         for (ctor_name, _selectors) in &constructors {

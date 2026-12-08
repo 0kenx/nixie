@@ -90,6 +90,8 @@ mod certified_uf_sat;
 mod combined_theories_integration;
 #[path = "const_array_and_rmw_regressions.rs"]
 mod const_array_and_rmw_regressions;
+#[path = "constructor_literal_field_read.rs"]
+mod constructor_literal_field_read;
 #[path = "cp_complete_proof.rs"]
 mod cp_complete_proof;
 #[path = "cp_domain_certificates.rs"]
@@ -255,6 +257,8 @@ mod set_mux_model;
 #[path = "set_tuple_reconstruction.rs"]
 mod set_tuple_reconstruction;
 mod set_under_datatype;
+#[path = "shared_selector_name.rs"]
+mod shared_selector_name;
 #[path = "shrink_tautology_regression.rs"]
 mod shrink_tautology_regression;
 #[path = "skolem_set_membership.rs"]

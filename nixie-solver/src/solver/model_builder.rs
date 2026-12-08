@@ -2311,8 +2311,8 @@ impl Solver {
         (folded != term).then_some(folded)
     }
 
-    /// `term` with every arithmetic leaf the model has no entry for, and the
-    /// arithmetic solver an exact value for, replaced by that value; `None`
+    /// `term` with every arithmetic leaf replaced by its value: the model's
+    /// entry when it has one, else the arithmetic solver's exact value; `None`
     /// when nothing was replaced.
     fn read_through_arith_leaves(
         &self,
@@ -2345,7 +2345,20 @@ impl Solver {
                     | TermKind::Select(..)
             );
             if numeric && leaf {
-                if model.get(t).is_none()
+                // A leaf the model already values is read at that value: the
+                // interpretation evaluator reads a field access `(f a)` only
+                // through `a`'s datatype value, which may not be built yet, and
+                // never through `(f a)`'s own entry – so `(+ (f a) 1)`, an
+                // argument of a constructor literal rebuilt before `a`, read
+                // nothing and its field fell to the sort default (issue #191).
+                if let Some(value) = model.get(t)
+                    && is_value_term(value, manager)
+                    && manager.get(value).is_some_and(|v| v.sort == node.sort)
+                {
+                    if value != t {
+                        subst.insert(t, value);
+                    }
+                } else if model.get(t).is_none()
                     && let Some(value) = self.arith.value_exact(t)
                 {
                     let replacement = if node.sort == manager.sorts.int_sort {
