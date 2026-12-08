@@ -257,6 +257,8 @@ mod set_tuple_reconstruction;
 mod set_under_datatype;
 #[path = "shrink_tautology_regression.rs"]
 mod shrink_tautology_regression;
+#[path = "skolem_set_membership.rs"]
+mod skolem_set_membership;
 #[path = "solver_final_regression.rs"]
 mod solver_final_regression;
 #[path = "state_hygiene_audit.rs"]

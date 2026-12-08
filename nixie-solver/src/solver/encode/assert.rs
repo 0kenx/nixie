@@ -502,6 +502,7 @@ impl Solver {
         // their Skolemization, so the ground solver *searches* for a witness
         // instead of MBQI guessing one.
         let term_to_encode = self.skolemize_asserted_existentials(expanded, manager);
+        let term_to_encode = self.reduce_skolem_memberships(expanded, term_to_encode, manager);
         let row_lemma = self.binder_row_lemma(term_to_encode, manager);
         let (term_to_encode, mut obligations) =
             self.guard_conditional_quantifiers(term_to_encode, manager);
@@ -833,6 +834,7 @@ impl Solver {
         // Replace the existentials this assertion states unconditionally by
         // their Skolemization (see `assert`).
         let term_to_encode = self.skolemize_asserted_existentials(expanded, manager);
+        let term_to_encode = self.reduce_skolem_memberships(expanded, term_to_encode, manager);
         let row_lemma = self.binder_row_lemma(term_to_encode, manager);
         let (term_to_encode, mut obligations) =
             self.guard_conditional_quantifiers(term_to_encode, manager);
@@ -887,6 +889,55 @@ impl Solver {
     /// See [`exists_skolem`] for why the rewrite is an equisatisfiability
     /// (never a strengthening) and why it is confined to the positive
     /// top-level conjunct spine.
+    /// The set reduction over an assertion its Skolemization changed (issue
+    /// #184).
+    ///
+    /// Every reduction of [`Self::assert`] runs before the existentials are
+    /// Skolemized, and the survey reads a bound name as a free one: `(not
+    /// (forall ((q Int)) (or (not (set.member q t)) (= q 0))))` gave `q` its
+    /// axioms, and the Skolemized `(set.member sk!0 t)` – the atom the ground
+    /// solver actually decides – none. With `t = {}` asserted, nothing said
+    /// `sk!0` is not a member of `t`: the search answered `sat`, the model
+    /// check refused it, and `t = {} /\ ~(t \subseteq {0})` was `unknown`
+    /// where it is `unsat`. The reduction is re-run on the Skolemized term
+    /// with every assertion so far, as it is after a set-sorted `ite` is
+    /// eliminated; its axioms are valid, so conjoining them changes nothing
+    /// but what the ground solver can see.
+    ///
+    /// An existential asserted *before* the set facts it meets is not
+    /// revisited by their reductions (the stored assertion is the
+    /// un-Skolemized one): that order stays incomplete – `unknown`, never a
+    /// wrong answer.
+    pub(crate) fn reduce_skolem_memberships(
+        &mut self,
+        before: TermId,
+        skolemized: TermId,
+        manager: &mut TermManager,
+    ) -> TermId {
+        if before == skolemized
+            || !self.sets.has_set_or_bag_terms
+            || self.sets.set_axiom_budget_fired
+        {
+            return skolemized;
+        }
+        let mut roots = self.asserted.assertions.clone();
+        roots.push(skolemized);
+        let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
+        if reduction.incomplete {
+            self.sets.set_terms_unconstrained = true;
+        }
+        if reduction.axiom_budget {
+            self.sets.set_axiom_budget_fired = true;
+        }
+        if reduction.axioms.is_empty() {
+            return skolemized;
+        }
+        let mut parts = Vec::with_capacity(reduction.axioms.len() + 1);
+        parts.push(skolemized);
+        parts.extend(reduction.axioms);
+        manager.mk_and(parts)
+    }
+
     pub(crate) fn skolemize_asserted_existentials(
         &mut self,
         term: TermId,

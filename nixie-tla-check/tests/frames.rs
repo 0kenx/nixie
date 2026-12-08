@@ -933,3 +933,75 @@ Inv == \A x \in s : x > 0
         Outcome::NoViolationWithin(1)
     );
 }
+
+/// A universe element that reads a state variable is the value it had in the
+/// pre-state of the transition that wrote it, and it is read at every
+/// earlier step: `t' = t \cup {x}` with `x` counting up puts `0` and `1` in
+/// `t` by step 2.
+///
+/// Read only at the step a quantifier is evaluated, the element named `x@2 =
+/// 2` – never a member of `t@2 = {0, 1}` – and `~(t \subseteq {0})` was
+/// refuted: a false "no violation", where Apalache reports the invariant
+/// violated in state 2.
+#[test]
+fn an_element_written_from_the_pre_state_is_read_at_its_step() {
+    let src = r"
+---- MODULE PreState ----
+EXTENDS Naturals
+VARIABLES t, x
+Init == t = {} /\ x = 0
+Next == t' = t \cup {x} /\ x' = x + 1
+Inv == t \subseteq {0}
+====
+";
+    assert_eq!(claim(src, "Inv"), Outcome::Violation { step: 2 });
+}
+
+/// The same with the element computed from the set itself: whatever else the
+/// check may answer, it must never claim the bound clean – `t` is `{1}` at
+/// step 1.
+#[test]
+fn an_element_computed_from_the_set_never_hides_a_member() {
+    let src = r"
+---- MODULE SelfCard ----
+EXTENDS Naturals, FiniteSets
+VARIABLE t
+Init == t = {}
+Next == t' = t \cup {Cardinality(t) + 1}
+Inv == t \subseteq {}
+====
+";
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("root");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    let got = bmc.check(2, &mut tm);
+    assert!(
+        !matches!(got, Ok(Outcome::NoViolationWithin(_))),
+        "a member of `t` was hidden: {got:?}"
+    );
+}
+
+/// `t = {}` with `~(t \subseteq {0})`, and its spelled-out forms, are refuted
+/// (issue #184): the membership of the Skolem witness of the negated
+/// universal gets the set axioms its bound form had, so `t = {}` says the
+/// witness is not in `t`.
+#[test]
+fn an_empty_set_is_a_subset_of_anything() {
+    let src = r"
+---- MODULE EmptySub ----
+EXTENDS Naturals
+VARIABLE t
+Init == t = {}
+Next == UNCHANGED t
+InvA == t \subseteq {0}
+InvB == \A x \in t : x = 0
+InvC == t \subseteq {0, 1}
+====
+";
+    for inv in ["InvA", "InvB", "InvC"] {
+        assert_eq!(claim(src, inv), Outcome::NoViolationWithin(2), "{inv}");
+    }
+}
