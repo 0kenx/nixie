@@ -250,6 +250,36 @@ Inv  == ~(2 \in s) \/ 2 = v
     );
 }
 
+/// Two sets that start empty and never change stay disjoint, written with
+/// `\cap` rather than a quantifier (issue #194).
+///
+/// The query names **no element at all** – no literal, no membership – and
+/// that is what made it special: the solver states each set relation at the
+/// elements the problem has, and with none it stated nothing, leaving
+/// `p \cap done = {}` free to be denied. The counterexample did not replay,
+/// so the outcome was `Unknown` rather than a wrong violation.
+#[test]
+fn two_empty_sets_stay_disjoint() {
+    let src = r"
+---- MODULE Disj ----
+VARIABLES
+    \* @type: Set(Int);
+    p,
+    \* @type: Set(Int);
+    done
+Init == p = {} /\ done = {}
+Next == UNCHANGED <<p, done>>
+Inv  == p \cap done = {}
+====
+";
+    for depth in [0, 3] {
+        assert_eq!(
+            check(src, "Init", "Next", "Inv", depth),
+            Outcome::NoViolationWithin(depth)
+        );
+    }
+}
+
 /// `ASSUME` constrains the `CONSTANT`s, and dropping it turns "holds for the
 /// intended parameters" into "holds for every value" – a strictly harder
 /// claim that fails on correct specifications.

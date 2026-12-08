@@ -201,17 +201,24 @@ Stays == []<>(x >= 0) /\ ~[](x = 1 => <> (x = 2))
 /// A set that shrinks by a member per step: the rule's conditions are all
 /// stated – the frame's containment as a condition of every reachable
 /// state, the action's enabledness without a quantifier (the one-point rule
-/// over the frame's candidates) – and the engine's SMT solver does not
-/// decide them (`todo ⊆ {1, 2, 3}` kept through `set.minus`, with lemmas
-/// around: the capacity limit of #49/#50's shape). `Unknown`, with the
-/// condition named: honest, and a measurement of where the set solver
-/// stops – not a soundness question.
+/// over the frame's candidates) – and the proof stops at the action's own
+/// witness. `\E t \in todo` is one chosen `t` per step, a name the
+/// transition rule has no term for one transition later. `Unknown`, with
+/// the name: honest, and a measurement of where the rule stops – not a
+/// soundness question.
+///
+/// It used to stop a condition earlier, at the frame: `todo ⊆ {1, 2, 3}`
+/// kept through `set.minus` was undecided, because a subset denied the
+/// other way round from an equality of the same pair (`{1, 2, 3} = todo`
+/// beside `~(todo ⊆ {1, 2, 3})`) was owed no element (found beside issue
+/// #194). The containment is proved now, and must never be *refuted*: the
+/// set never leaves its frame.
 #[test]
-fn a_shrinking_set_is_refused_where_the_set_solver_does_not_decide() {
+fn a_shrinking_set_is_refused_at_the_witness_of_its_action() {
     let found = outcome(SHRINK, "SPECIFICATION Spec\n", "Empties");
     let Outcome::Unknown(why) = &found else {
         panic!("expected Unknown, got {found:?}");
     };
-    assert!(why.contains("undecided"), "{why}");
-    assert!(!why.contains("outside its frame"), "{why}");
+    assert!(why.contains("has no term one transition later"), "{why}");
+    assert!(!why.contains("its frame"), "{why}");
 }

@@ -852,3 +852,228 @@ fn equal_elements_agree_through_a_union() {
     solver.assert(not_my, &mut tm);
     assert_eq!(solver.check(&mut tm), SolverResult::Unsat);
 }
+
+// ======== a problem that names no element (issue #194) ========
+//
+// Every axiom above is stated *at an element*: a membership the formula
+// mentions, a singleton's member, a fresh witness. A pair of sets both
+// confined to known lists mints no witness – it differs, if it differs, at
+// one of its own candidates – so two sets pinned empty have no candidate at
+// all, and the pair's clause is the bare equality. The reduction skipped a
+// pair whose sort had no element, which skipped exactly that clause and left
+// the equality atom free.
+
+/// `p`, `d` and whatever the caller builds from them, `p` and `d` both
+/// pinned to the empty set by top-level equalities.
+fn over_two_empty_sets(
+    build: impl FnOnce(&mut TermManager, TermId, TermId, TermId) -> Vec<TermId>,
+) -> SolverResult {
+    solve(|tm| {
+        let int = tm.sorts.int_sort;
+        let set_int = tm.sorts.set(int);
+        let p = tm.mk_var("p", set_int);
+        let d = tm.mk_var("d", set_int);
+        let empty = tm.mk_set_empty(int);
+        let mut out = vec![tm.mk_eq(p, empty), tm.mk_eq(empty, d)];
+        out.extend(build(tm, p, d, empty));
+        out
+    })
+}
+
+/// The issue's query: two empty sets do not meet.
+#[test]
+fn the_intersection_of_two_empty_sets_is_empty() {
+    let got = over_two_empty_sets(|tm, p, d, empty| {
+        let meet = tm.mk_set_inter(p, d);
+        let same = tm.mk_eq(empty, meet);
+        vec![tm.mk_not(same)]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+}
+
+/// The same hole through the other operators that keep a pair confined.
+#[test]
+fn a_union_and_a_difference_of_two_empty_sets_are_empty() {
+    let got = over_two_empty_sets(|tm, p, d, _| {
+        let join = tm.mk_set_union(p, d);
+        let same = tm.mk_eq(p, join);
+        vec![tm.mk_not(same)]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+    let got = over_two_empty_sets(|tm, p, d, empty| {
+        let rest = tm.mk_set_minus(p, d);
+        let same = tm.mk_eq(rest, empty);
+        vec![tm.mk_not(same)]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+    let got = over_two_empty_sets(|tm, p, d, _| {
+        let meet = tm.mk_set_inter(p, d);
+        let rest = tm.mk_set_minus(d, p);
+        let same = tm.mk_eq(meet, rest);
+        vec![tm.mk_not(same)]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+}
+
+/// One conjunction rather than three assertions – the shape the TLA+
+/// encoder emits for `Init /\ ~Inv` – and at a sort other than `Int`.
+#[test]
+fn two_empty_sets_do_not_meet_in_one_assertion_or_at_another_sort() {
+    let got = solve(|tm| {
+        let bool_sort = tm.sorts.bool_sort;
+        let set_bool = tm.sorts.set(bool_sort);
+        let p = tm.mk_var("p", set_bool);
+        let d = tm.mk_var("d", set_bool);
+        let empty = tm.mk_set_empty(bool_sort);
+        let p_empty = tm.mk_eq(p, empty);
+        let d_empty = tm.mk_eq(empty, d);
+        let meet = tm.mk_set_inter(p, d);
+        let same = tm.mk_eq(empty, meet);
+        let differ = tm.mk_not(same);
+        vec![tm.mk_and([p_empty, d_empty, differ])]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+}
+
+/// The subset relation owes the same escape: two sets inside the empty set
+/// are both empty, so neither can fail to be inside the other.
+#[test]
+fn a_subset_denied_between_two_sets_inside_the_empty_set_is_unsat() {
+    let got = solve(|tm| {
+        let int = tm.sorts.int_sort;
+        let set_int = tm.sorts.set(int);
+        let p = tm.mk_var("p", set_int);
+        let q = tm.mk_var("q", set_int);
+        let d = tm.mk_var("d", set_int);
+        let empty = tm.mk_set_empty(int);
+        let d_empty = tm.mk_eq(d, empty);
+        let p_in_d = tm.mk_set_subset(p, d);
+        let q_in_d = tm.mk_set_subset(q, d);
+        let p_in_q = tm.mk_set_subset(p, q);
+        vec![d_empty, p_in_d, q_in_d, tm.mk_not(p_in_q)]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+}
+
+/// The control: with only one side pinned the other is free to hold
+/// something, and the problem still names no element.
+#[test]
+fn an_unpinned_set_may_differ_from_the_empty_set() {
+    let got = solve(|tm| {
+        let int = tm.sorts.int_sort;
+        let set_int = tm.sorts.set(int);
+        let p = tm.mk_var("p", set_int);
+        let d = tm.mk_var("d", set_int);
+        let empty = tm.mk_set_empty(int);
+        let p_empty = tm.mk_eq(p, empty);
+        let d_empty = tm.mk_eq(d, empty);
+        vec![p_empty, tm.mk_not(d_empty)]
+    });
+    assert_eq!(got, SolverResult::Sat);
+}
+
+// ======== a subset denied the other way round ========
+//
+// A pair of sets is witnessed once, whichever way round it is first
+// written. That serves an equality, and a subset written the same way
+// round; a subset written the *other* way round was owed nothing, and its
+// denial stood whatever the two sets held. Found by the element-free fuzz
+// that checked the fix above: `{} = p` beside `~(p \subseteq {})`.
+
+/// `p` is empty, so it is inside the empty set – the pair entered through
+/// the equality, written `{} = p`.
+#[test]
+fn a_subset_denied_against_the_reverse_of_an_equality_is_unsat() {
+    let got = solve(|tm| {
+        let int = tm.sorts.int_sort;
+        let set_int = tm.sorts.set(int);
+        let p = tm.mk_var("p", set_int);
+        let empty = tm.mk_set_empty(int);
+        let same = tm.mk_eq(empty, p);
+        let inside = tm.mk_set_subset(p, empty);
+        vec![same, tm.mk_not(inside)]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+}
+
+/// The same with members in play, where the witness is a fresh element:
+/// `a = b` holds, so neither can fail to be inside the other. Both
+/// directions are denied under one disjunction, because which way round
+/// the pair is held is the term builder's business: one of the two subsets
+/// is the reversed one whichever it is.
+#[test]
+fn neither_subset_can_be_denied_of_two_equal_sets() {
+    let got = solve(|tm| {
+        let int = tm.sorts.int_sort;
+        let set_int = tm.sorts.set(int);
+        let a = tm.mk_var("a", set_int);
+        let b = tm.mk_var("b", set_int);
+        let x = tm.mk_var("x", int);
+        let same = tm.mk_eq(a, b);
+        let a_in_b = tm.mk_set_subset(a, b);
+        let b_in_a = tm.mk_set_subset(b, a);
+        let not_a_in_b = tm.mk_not(a_in_b);
+        let not_b_in_a = tm.mk_not(b_in_a);
+        let one_fails = tm.mk_or([not_a_in_b, not_b_in_a]);
+        let member = tm.mk_set_member(x, a);
+        vec![same, one_fails, member]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+}
+
+/// Against the converse subset rather than an equality: `a` and `b` are
+/// both inside `{x}` and both hold `x`, so each is `{x}` and each is inside
+/// the other.
+#[test]
+fn neither_subset_can_be_denied_of_two_sets_squeezed_equal() {
+    let got = solve(|tm| {
+        let int = tm.sorts.int_sort;
+        let set_int = tm.sorts.set(int);
+        let a = tm.mk_var("a", set_int);
+        let b = tm.mk_var("b", set_int);
+        let x = tm.mk_var("x", int);
+        let single = tm.mk_set_singleton(x);
+        let a_in_single = tm.mk_set_subset(a, single);
+        let b_in_single = tm.mk_set_subset(b, single);
+        let x_in_a = tm.mk_set_member(x, a);
+        let x_in_b = tm.mk_set_member(x, b);
+        let a_in_b = tm.mk_set_subset(a, b);
+        let b_in_a = tm.mk_set_subset(b, a);
+        let not_a_in_b = tm.mk_not(a_in_b);
+        let not_b_in_a = tm.mk_not(b_in_a);
+        let one_fails = tm.mk_or([not_a_in_b, not_b_in_a]);
+        vec![a_in_single, b_in_single, x_in_a, x_in_b, one_fails]
+    });
+    assert_eq!(got, SolverResult::Unsat);
+}
+
+/// The control, and the reason the two directions cannot share one
+/// element: two sets may each hold something the other lacks.
+#[test]
+fn two_sets_may_each_fail_to_be_inside_the_other() {
+    let got = solve(|tm| {
+        let int = tm.sorts.int_sort;
+        let set_int = tm.sorts.set(int);
+        let a = tm.mk_var("a", set_int);
+        let b = tm.mk_var("b", set_int);
+        let b_in_a = tm.mk_set_subset(b, a);
+        let a_in_b = tm.mk_set_subset(a, b);
+        vec![tm.mk_not(b_in_a), tm.mk_not(a_in_b)]
+    });
+    assert_eq!(got, SolverResult::Sat);
+}
+
+/// ...and a proper subset is still a subset one way only.
+#[test]
+fn a_proper_subset_fails_the_other_way_round() {
+    let got = solve(|tm| {
+        let int = tm.sorts.int_sort;
+        let set_int = tm.sorts.set(int);
+        let a = tm.mk_var("a", set_int);
+        let b = tm.mk_var("b", set_int);
+        let b_in_a = tm.mk_set_subset(b, a);
+        let a_in_b = tm.mk_set_subset(a, b);
+        vec![b_in_a, tm.mk_not(a_in_b)]
+    });
+    assert_eq!(got, SolverResult::Sat);
+}

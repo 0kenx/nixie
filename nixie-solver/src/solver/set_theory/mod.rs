@@ -1048,6 +1048,50 @@ pub(crate) fn reduce(
         };
         witnesses.push((a, b, witness));
     }
+    // **A subset is directed, and the pair list above is not.** A pair is
+    // witnessed once whichever way round it is first written, which is right
+    // for an equality and for a subset written the same way round: an
+    // element of `a \ b` is a place where `a` and `b` differ. It is not
+    // right for `(set.subset a b)` when the pair entered as `(b, a)` – from
+    // `(= b a)`, or from the converse subset. The denied subset then found
+    // no witness of its own and was owed nothing: `{} = p` beside
+    // `~(p \subseteq {})` left the subset atom free (found beside issue #194,
+    // by the same element-free fuzz). The equality's fresh element cannot
+    // serve both directions either – two incomparable sets need an element
+    // on each side – so a reversed subset gets its own, named after the
+    // ordered pair; a confined pair's candidates are the same list read
+    // either way.
+    let mut reversed_subsets: Vec<(TermId, TermId, DiseqWitness)> = Vec::new();
+    for &(_, a, b) in &s.subsets {
+        if witnesses.iter().any(|(wa, wb, _)| *wa == a && *wb == b)
+            || reversed_subsets
+                .iter()
+                .any(|(wa, wb, _)| *wa == a && *wb == b)
+        {
+            continue;
+        }
+        let Some((_, _, converse)) = witnesses.iter().find(|(wa, wb, _)| *wa == b && *wb == a)
+        else {
+            continue;
+        };
+        let Some(es) = element_sort(a, manager) else {
+            continue;
+        };
+        let directed = match converse {
+            DiseqWitness::Among(list) => DiseqWitness::Among(list.clone()),
+            DiseqWitness::Fresh(..) => {
+                let k = pair_witness(manager, es, a, b);
+                let ka = manager.mk_set_member(k, a);
+                let kb = manager.mk_set_member(k, b);
+                let list = elements.entry(es).or_default();
+                if !list.contains(&k) {
+                    list.push(k);
+                }
+                DiseqWitness::Fresh(ka, kb)
+            }
+        };
+        reversed_subsets.push((a, b, directed));
+    }
 
     // Cardinality comes *before* the membership definitions below, because
     // building the counting cone introduces new set terms – the `a ∩ b`
@@ -1788,9 +1832,13 @@ pub(crate) fn reduce(
         let Some(es) = element_sort(*a, manager) else {
             continue;
         };
-        let Some(elems) = elements.get(&es).cloned() else {
-            continue;
-        };
+        // No element of this sort is a pair with nothing to agree on, not a
+        // pair with nothing to say: the escape below is still owed. Skipping
+        // the pair here left `(= {} (p \cap d))` a free atom when `p` and `d`
+        // were both pinned empty and the problem named no element at all –
+        // the confined pair's clause is then the equality itself, and it was
+        // never stated (issue #194).
+        let elems = elements.get(&es).cloned().unwrap_or_default();
         let atom = manager.mk_eq(*a, *b);
         for e in elems {
             let ia = manager.mk_set_member(e, *a);
@@ -1822,16 +1870,20 @@ pub(crate) fn reduce(
         let Some(es) = element_sort(a, manager) else {
             continue;
         };
-        let Some(elems) = elements.get(&es).cloned() else {
-            continue;
-        };
+        // As for the equalities above: with no element of the sort the
+        // escape is still owed (`p \subseteq q` denied, both inside `{}`).
+        let elems = elements.get(&es).cloned().unwrap_or_default();
         for e in elems {
             let ia = manager.mk_set_member(e, a);
             let ib = manager.mk_set_member(e, b);
             let implies = manager.mk_implies(ia, ib);
             axioms.push(manager.mk_implies(atom, implies));
         }
-        let escape = match witnesses.iter().find(|(wa, wb, _)| *wa == a && *wb == b) {
+        let escape = match witnesses
+            .iter()
+            .chain(reversed_subsets.iter())
+            .find(|(wa, wb, _)| *wa == a && *wb == b)
+        {
             Some((_, _, DiseqWitness::Fresh(ka, kb))) => {
                 let not_kb = manager.mk_not(*kb);
                 Some(manager.mk_and([*ka, not_kb]))
