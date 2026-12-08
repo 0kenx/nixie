@@ -1162,6 +1162,7 @@ impl Bmc {
             next: &next_k,
             set_vars: state_now,
             fun_vars: Vec::new(),
+            range_vars: Vec::new(),
             max_candidates: crate::encode::DEFAULT_MAX_CANDIDATES,
         });
         let framed_now = coarse.universe.keys().cloned().collect::<Vec<_>>();
@@ -1655,6 +1656,9 @@ impl Bmc {
         let mut encoder = Encoder::new().with_set_encoding(SetEncoding::Native);
         let mut set_vars: Vec<String> = Vec::new();
         let mut fun_vars: Vec<String> = Vec::new();
+        // A function whose values are sets: the subject of a **range**
+        // universe (`mis.tla`'s `msgs: A -> Set(MESSAGE)`).
+        let mut range_vars: Vec<String> = Vec::new();
         let mut names: Vec<(String, nixie_tla::TyId)> = inf
             .free_names()
             .map(|(n, id)| (n.to_string(), id))
@@ -1705,7 +1709,15 @@ impl Bmc {
                     // candidate key universe, so a bounded quantifier or a
                     // function constructor over `DOMAIN b` instantiates
                     // instead of declining.
-                    Some(nixie_core::SortKind::Array { .. }) => fun_vars.push(name.clone()),
+                    Some(nixie_core::SortKind::Array { range, .. }) => {
+                        fun_vars.push(name.clone());
+                        if matches!(
+                            tm.sorts.get(range).map(|r| r.kind.clone()),
+                            Some(nixie_core::SortKind::Set(_))
+                        ) {
+                            range_vars.push(name);
+                        }
+                    }
                     _ => {}
                 }
             } else {
@@ -1735,6 +1747,7 @@ impl Bmc {
             next: &next_k,
             set_vars: set_vars.clone(),
             fun_vars: fun_vars.clone(),
+            range_vars: range_vars.clone(),
             max_candidates: crate::encode::DEFAULT_MAX_CANDIDATES,
         });
         let mut nodes: Vec<KeraRef> = Vec::new();
@@ -1747,7 +1760,12 @@ impl Bmc {
         {
             collect_unsortable(root, &mut nodes);
         }
-        for universe in frames.universe.values() {
+        for universe in frames
+            .universe
+            .values()
+            .chain(frames.fun_universe.values())
+            .chain(frames.range_universe.values())
+        {
             for elem in universe {
                 // Inferred **and** collected: an element is a fresh `Rc` the
                 // roles never mention, so without this its `Variant` node

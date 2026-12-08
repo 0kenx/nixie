@@ -34,6 +34,7 @@ fn removal_only_keeps_the_initial_universe() {
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -55,6 +56,7 @@ fn extension_under_self_binder_reaches_a_fixpoint() {
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -76,6 +78,7 @@ fn arithmetic_elements_collapse_to_values() {
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -105,6 +108,7 @@ fn an_unreadable_assignment_leaves_the_variable_unframed() {
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -127,6 +131,7 @@ fn a_conditional_assignment_reads_both_branches() {
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -347,6 +352,7 @@ Next == \E d \in Data : Send(d)
     let next = nixie_tla::lower::skolemize_with_syms_at(&next, true, &syms);
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["sent".into()],
@@ -659,6 +665,7 @@ fn a_subset_membership_is_read_as_its_base_and_the_witness_is_a_candidate() {
     );
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -702,6 +709,7 @@ Inv == \A y \in s : y > 0
     let next = nixie_tla::lower::skolemize_with_syms_at(&next, true, &syms);
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -728,6 +736,7 @@ fn a_set_chosen_from_a_set_of_sets_takes_its_members_members() {
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -756,6 +765,7 @@ fn a_set_chosen_through_unions_variables_and_filters_takes_its_members_members()
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into(), "t".into()],
@@ -791,6 +801,7 @@ Next == s' = s
     let next = lower(src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -808,6 +819,7 @@ fn a_set_chosen_from_a_union_of_sets_takes_its_members_members() {
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into()],
@@ -886,6 +898,7 @@ fn init_assignments_read_each_others_variables() {
     let next = lower(&src, "Next");
     let frames = frames::analyze(&Input {
         fun_vars: Vec::new(),
+        range_vars: Vec::new(),
         init: &init,
         next: &next,
         set_vars: vec!["s".into(), "t".into()],
@@ -1004,4 +1017,100 @@ InvC == t \subseteq {0, 1}
     for inv in ["InvA", "InvB", "InvC"] {
         assert_eq!(claim(src, inv), Outcome::NoViolationWithin(2), "{inv}");
     }
+}
+
+/// A **function into sets** has a range universe: the members every
+/// `msgs[a]` may hold, closed under the assignments as a set variable's is
+/// (`mis.tla`'s `msgs: A -> Set(MESSAGE)`). `Init` gives the empty set and
+/// the transition adds `7` at key 1; the universe is `7`, and the domain's
+/// keys are `1, 2` as before.
+#[test]
+fn a_function_into_sets_has_a_range_universe() {
+    let src = r#"
+---- MODULE IntoSets ----
+EXTENDS Naturals
+\* @type: Int -> Set(Int);
+VARIABLE msgs
+Init == msgs = [n \in {1, 2} |-> {}]
+Next == msgs' = [msgs EXCEPT ![1] = msgs[1] \cup {7}]
+====
+"#;
+    let init = lower(src, "Init");
+    let next = lower(src, "Next");
+    let frames = frames::analyze(&Input {
+        fun_vars: vec!["msgs".into()],
+        range_vars: vec!["msgs".into()],
+        init: &init,
+        next: &next,
+        set_vars: Vec::new(),
+        max_candidates: 64,
+    });
+    assert!(
+        frames
+            .fun_universe
+            .get("msgs")
+            .is_some_and(|k| k.len() == 2),
+        "the keys of the domain: {frames:?}"
+    );
+    let range = frames
+        .range_universe
+        .get("msgs")
+        .unwrap_or_else(|| panic!("no range universe: {frames:?}"));
+    assert_eq!(range.len(), 1, "{range:?}");
+    assert!(format!("{:?}", range[0]).contains("\"7\""), "{range:?}");
+}
+
+/// A read `msgs[a]` of a function into sets is enumerated over the range
+/// universe, guarded by membership in the real read: a quantifier over it
+/// instantiates, and the guard keeps the reading exact – a member the
+/// transition adds is found by the invariant, and one it never adds is not.
+#[test]
+fn a_read_of_a_function_into_sets_instantiates() {
+    let src = r#"
+---- MODULE IntoSets ----
+EXTENDS Naturals, FiniteSets
+\* @type: Int -> Set(Int);
+VARIABLE msgs
+Init == msgs = [n \in {1, 2} |-> {}]
+Next == msgs' = [msgs EXCEPT ![1] = msgs[1] \cup {7}]
+Inv == \A x \in msgs[1] : x = 7
+BadInv == \A x \in msgs[1] : x # 7
+AtTwo == \A x \in msgs[2] : x = 7
+====
+"#;
+    assert_eq!(claim(src, "Inv"), Outcome::NoViolationWithin(2));
+    assert_eq!(claim(src, "BadInv"), Outcome::Violation { step: 1 });
+    assert_eq!(claim(src, "AtTwo"), Outcome::NoViolationWithin(2));
+}
+
+/// `msgs \in [D -> SUBSET B]` reads its range from the codomain, and a
+/// subset bound over a read covers its own members by the read's universe
+/// (`Fix365_ExistsSubset2.tla`): `X \subseteq msgs[2]` under `SUBSET` adds
+/// nothing the universe lacks.
+#[test]
+fn a_subset_of_a_read_is_covered_by_the_range() {
+    let src = r#"
+---- MODULE Subsets ----
+EXTENDS Naturals, FiniteSets
+\* @type: Int -> Set(Str);
+VARIABLE msgs
+Init == msgs \in [{1, 2} -> SUBSET {"a", "b", "c"}]
+Next == \E X \in (SUBSET msgs[2]) : msgs' = [msgs EXCEPT ![2] = X]
+Inv == \A x \in msgs[2] : x \in {"a", "b", "c"}
+BadInv == msgs[2] \subseteq {"a"}
+====
+"#;
+    // Encodes, where it declined as "a set-valued term with no candidate
+    // list" – and the solver's answer on a powerset of a read is its own
+    // `Unknown` at present (the successor query over eight guarded
+    // subsets), never a decline. The violation is found.
+    let inv = claim(src, "Inv");
+    assert!(
+        matches!(inv, Outcome::NoViolationWithin(2) | Outcome::Unknown(_)),
+        "{inv:?}"
+    );
+    // The violation is found; its replay is refused at the reader for now
+    // (`msgs \in [D -> SUBSET B]` decodes as a tuple, and `Init` cannot be
+    // evaluated against it) – `Unknown`, never a false `Error`.
+    assert!(matches!(claim(src, "BadInv"), Outcome::Unknown(_)));
 }

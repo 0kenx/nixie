@@ -2199,6 +2199,65 @@ impl Encoder {
     /// `element` is passed rather than read off the first candidate because an
     /// empty domain has no candidate to read it from, and guessing there would
     /// build the empty set at the wrong sort – a different value.
+    /// The range universe of a function-into-sets state variable at a step,
+    /// as the candidate list of one read of it: each element read where the
+    /// step puts it, guarded by membership in `read` (the real
+    /// `select(array, index)` term). `None` when no element is a member at
+    /// the read's element sort, or the read has none.
+    fn range_members_at(
+        &mut self,
+        name: &str,
+        step: u32,
+        read: TermId,
+        tm: &mut TermManager,
+    ) -> Option<SetCell> {
+        let universe = self.frames.range_universe.get(name)?.clone();
+        let elem = match self.element_sort_of(read, tm) {
+            Ok(e) => e,
+            Err(_) => return None,
+        };
+        let saved = self.step;
+        let readings = self.readings(&universe, step);
+        let mut members = Vec::with_capacity(readings.len());
+        let mut ok = true;
+        for (e, at) in &readings {
+            self.step = *at;
+            let v = match self.member_value(e, Some(elem), tm) {
+                Ok(v) => v,
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            };
+            let scalar = match &*v {
+                Value::Scalar(t) => *t,
+                structural => {
+                    let v = Rc::new(structural.clone());
+                    match self.reify(&v, tm) {
+                        Ok(r) => r,
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+            };
+            if tm.get(scalar).map(|d| d.sort) != Some(elem) {
+                ok = false;
+                break;
+            }
+            members.push(Member {
+                present: tm.mk_set_member(scalar, read),
+                value: Rc::new(Value::Scalar(scalar)),
+            });
+        }
+        self.step = saved;
+        if !ok || members.is_empty() {
+            return None;
+        }
+        Some(SetCell { members })
+    }
+
     /// The candidate list of a binary set operation over a left list, a
     /// right list and the right term: the same three rules the arena uses for
     /// `\cup`, `\cap` and `\` – an intersection keeps the left candidates
@@ -4143,6 +4202,25 @@ impl Encoder {
                 }
                 let target = self.value(f, tm)?;
                 let target = self.normalize_fun(target, tm)?;
+                // A read of a **function-into-sets state variable**
+                // (`msgs[n]`, `mis.tla`) is enumerated over the variable's
+                // range universe, each candidate guarded by membership in
+                // the real read: the native set term alone has no candidate
+                // list, and a variant filter, a powerset or a quantifier over
+                // it declined. The universe is a superset of the set's
+                // members at every step (the frame argument), so the guard
+                // keeps the reading exact.
+                if let Value::Fun { array, .. } = &*target
+                    && let Some((name, primed)) = state_var_of(f)
+                    && self.frames.range_universe.contains_key(&name)
+                {
+                    let at = self.step + u32::from(primed);
+                    let index = self.go(i, tm)?;
+                    let read = tm.mk_select(*array, index);
+                    if let Some(cell) = self.range_members_at(&name, at, read, tm) {
+                        return Ok(Rc::new(Value::Set(cell)));
+                    }
+                }
                 // A **sequence** is indexed through its window: `s[i]` is
                 // `fun[off + i]`, and the index need not be a literal – which
                 // is the point, since `events[Len(events)]` is how a
@@ -4323,7 +4401,17 @@ impl Encoder {
                     // equality – checked here exactly as the ecosystem does.
                     Value::Fun { domain, array } => {
                         let idx = self.go(index, tm)?;
-                        let val = self.go(value, tm)?;
+                        // The stored value at the graph's range sort: a set
+                        // stored into a function into sets (`msgs' = [msgs
+                        // EXCEPT ![2] = X]`, `X` a subset) is a term there,
+                        // and the empty subset has no sort of its own.
+                        let val = match tm.get(*array).map(|a| a.sort) {
+                            Some(arr_sort) => match element_sort_of_array(arr_sort, tm) {
+                                Some(range) => self.value_at_sort(value, range, tm)?,
+                                None => self.go(value, tm)?,
+                            },
+                            None => self.go(value, tm)?,
+                        };
                         let array = tm.mk_store(*array, idx, val);
                         Ok(Rc::new(Value::Fun {
                             domain: *domain,
@@ -5964,6 +6052,27 @@ fn folded_power(
     // is an `i128`, and `2^256` (`SafeMath.tla`) is past it. `0^0 = 1` is
     // the TLA+ value, as the evaluator's is.
     Ok(tm.mk_int(a.pow(e)))
+}
+
+/// The range sort of an array sort.
+fn element_sort_of_array(sort: SortId, tm: &mut TermManager) -> Option<SortId> {
+    match tm.sorts.get(sort).map(|s| s.kind.clone())? {
+        nixie_core::SortKind::Array { range, .. } => Some(range),
+        _ => None,
+    }
+}
+
+/// The state variable a function term reads, and whether it is primed:
+/// `msgs[k]` or `msgs'[k]`.
+fn state_var_of(f: &KeraRef) -> Option<(String, bool)> {
+    match f.as_ref() {
+        Kera::Var(n) => Some((n.to_string(), false)),
+        Kera::Prime(inner) => match inner.as_ref() {
+            Kera::Var(n) => Some((n.to_string(), true)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The integer a term is, when it is a literal.

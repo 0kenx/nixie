@@ -88,6 +88,20 @@ pub struct Frames {
     /// guarded by membership in the **real** domain term – the same
     /// solver-mediated presence the set frames use.
     pub fun_universe: HashMap<String, Vec<KeraRef>>,
+    /// Candidate **range** universes for function-valued state variables
+    /// whose values are sets (`msgs: A -> Set(MESSAGE)`, `mis.tla`): the
+    /// members every `msgs[a]` may hold, closed under the assignments as the
+    /// set frames are. A read `msgs[a]` – a native set term with no candidate
+    /// list of its own – is then enumerated over it, guarded by membership in
+    /// the real term, which is what lets a variant filter, a powerset or a
+    /// quantifier over `msgs[a]` instantiate instead of declining.
+    pub range_universe: HashMap<String, Vec<KeraRef>>,
+}
+
+/// The state key a function-into-sets variable's range universe is kept
+/// under: the variable's own key holds its **domain** keys.
+fn range_key(v: &str) -> String {
+    format!("{v}@@range")
 }
 
 /// Why a variable could not be framed. Not an error – an unframed variable
@@ -113,6 +127,9 @@ pub struct Input<'a> {
     /// The function-valued state variables, by name – the subjects of the
     /// domain-key universes.
     pub fun_vars: Vec<String>,
+    /// The function-valued state variables whose values are **sets**, by
+    /// name – the subjects of the range universes (a subset of `fun_vars`).
+    pub range_vars: Vec<String>,
     /// The candidate budget, the same ceiling the arena respects.
     pub max_candidates: usize,
 }
@@ -127,11 +144,18 @@ pub fn analyze(input: &Input<'_>) -> Frames {
     for v in &input.fun_vars {
         state.entry(v.clone()).or_insert_with(|| Ok(Vec::new()));
     }
+    for v in &input.range_vars {
+        state.insert(range_key(v), Ok(Vec::new()));
+    }
     // Which extractor an assignment's right-hand side gets: a set variable
-    // contributes its elements, a function variable the keys of its domain.
+    // contributes its elements, a function variable the keys of its domain,
+    // a function into sets both (the range under its own key).
     let fun_set: std::collections::HashSet<String> = input.fun_vars.iter().cloned().collect();
+    let range_set: std::collections::HashSet<String> = input.range_vars.iter().cloned().collect();
     let kinds = |v: &str| {
-        if fun_set.contains(v) {
+        if range_set.contains(v) {
+            VarKind::FunIntoSet
+        } else if fun_set.contains(v) {
             VarKind::Fun
         } else {
             VarKind::Set
@@ -192,11 +216,14 @@ pub fn analyze(input: &Input<'_>) -> Frames {
     }
     let mut universes: HashMap<String, Vec<KeraRef>> = HashMap::new();
     let mut fun_universes: HashMap<String, Vec<KeraRef>> = HashMap::new();
+    let mut range_universes: HashMap<String, Vec<KeraRef>> = HashMap::new();
     for (v, u) in state {
         if let Ok(elems) = u
             && !elems.is_empty()
         {
-            if fun_set.contains(v.as_str()) {
+            if let Some(name) = v.strip_suffix("@@range") {
+                range_universes.insert(name.to_string(), elems);
+            } else if fun_set.contains(v.as_str()) {
                 fun_universes.insert(v, elems);
             } else {
                 universes.insert(v, elems);
@@ -209,6 +236,7 @@ pub fn analyze(input: &Input<'_>) -> Frames {
     Frames {
         universe: universes,
         fun_universe: fun_universes,
+        range_universe: range_universes,
     }
 }
 
@@ -230,6 +258,9 @@ fn poison(
 enum VarKind {
     Set,
     Fun,
+    /// A function whose values are sets: its domain's keys and the members
+    /// of its values are both collected.
+    FunIntoSet,
 }
 
 /// Merge one round's collected candidates into the fixpoint state. `false`
@@ -387,9 +418,46 @@ fn collect_assignments(
                 // `\in [S -> T]` encoding pins the domain to exactly `S`).
                 if let Some(v) = primed_or_plain_var(member, next_state) {
                     let rhs = match (kinds(&v), set.as_ref()) {
-                        (VarKind::Fun, Kera::FunSet { set: inner, .. }) => inner,
+                        (VarKind::Fun | VarKind::FunIntoSet, Kera::FunSet { set: inner, .. }) => {
+                            inner
+                        }
                         _ => set,
                     };
+                    // The keys alone are offered below; the range of a
+                    // function into sets is read from the function set's
+                    // codomain here, and from nothing else in this shape.
+                    let keys_only = |n: &str| {
+                        if n == v && kinds(n) == VarKind::FunIntoSet {
+                            VarKind::Fun
+                        } else {
+                            kinds(n)
+                        }
+                    };
+                    if kinds(&v) == VarKind::FunIntoSet
+                        && let Kera::FunSet { cod, .. } = set.as_ref()
+                    {
+                        // `msgs \in [D -> SUBSET B]` (Fix365_ExistsSubset2):
+                        // the values are subsets of `B`, so the members they
+                        // may hold are `B`'s. Any other codomain says nothing
+                        // the range can be read from.
+                        let members = match cod.as_ref() {
+                            Kera::Powerset(base) => elements(base, state, scope, max_candidates),
+                            _ => None,
+                        };
+                        match members {
+                            Some(ms) => {
+                                let cur = out.entry(range_key(&v)).or_default();
+                                for m in ms {
+                                    if !cur.iter().any(|c| Rc::ptr_eq(c, &m)) {
+                                        cur.push(m);
+                                    }
+                                }
+                            }
+                            None => {
+                                unreadable.insert(range_key(&v));
+                            }
+                        }
+                    }
                     if kinds(&v) == VarKind::Set {
                         offer_in_set_of_sets(
                             &v,
@@ -406,7 +474,7 @@ fn collect_assignments(
                             rhs,
                             state,
                             scope,
-                            kinds,
+                            &keys_only,
                             out,
                             max_candidates,
                             unreadable,
@@ -521,6 +589,27 @@ fn offer(
     let elems = match kinds(v) {
         VarKind::Set => elements(rhs, state, scope, max_candidates),
         VarKind::Fun => dom_keys(rhs, state, scope, max_candidates),
+        VarKind::FunIntoSet => {
+            let keys = dom_keys(rhs, state, scope, max_candidates);
+            // The range under its own key, with the same discipline: an
+            // unreadable value poisons the range, never silently narrows it.
+            let range_key = range_key(v);
+            let members = range_members(rhs, state, scope, max_candidates);
+            match members {
+                Some(ms) => {
+                    let cur = out.entry(range_key).or_default();
+                    for m in ms {
+                        if !cur.iter().any(|c| Rc::ptr_eq(c, &m)) {
+                            cur.push(m);
+                        }
+                    }
+                }
+                None => {
+                    unreadable.insert(range_key);
+                }
+            }
+            keys
+        }
     };
     // A right-hand side with no certain-superset reading: whatever this
     // assignment may add is unknown, so no universe of `v` can be sound –
@@ -542,6 +631,47 @@ fn offer(
             }
         }
     }
+}
+
+/// The members a function-into-sets variable's values may hold after an
+/// assignment to it: for `[x \in D |-> e]`, the elements of `e` read at each
+/// key of `D`; for `[f EXCEPT ![k] = v]`, `f`'s own range and the elements
+/// of `v`; for a conditional function, both branches; for a plain read of
+/// another such variable, its range. `None` for anything else: what the
+/// assignment may add is then unknown.
+fn range_members(
+    t: &KeraRef,
+    state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    scope: &Scope,
+    max_candidates: usize,
+) -> Option<Vec<KeraRef>> {
+    let mut out: Vec<KeraRef> = Vec::new();
+    let mut work: Vec<&KeraRef> = vec![t];
+    while let Some(cur) = work.pop() {
+        match cur.as_ref() {
+            Kera::FunDef { var, set, body, .. } | Kera::RecFun { var, set, body, .. } => {
+                // The domain as a *set* (a literal is one): its elements.
+                for k in elements(set, state, scope, max_candidates)? {
+                    let at = subst_term(body, var, &k);
+                    out.extend(elements(&at, state, scope, max_candidates)?);
+                }
+            }
+            Kera::Except { fun, value, .. } => {
+                out.extend(range_members(fun, state, scope, max_candidates)?);
+                out.extend(elements(value, state, scope, max_candidates)?);
+            }
+            Kera::Ite(_, a, b) => {
+                work.push(a);
+                work.push(b);
+            }
+            Kera::Var(n) => match state.get(&range_key(n.as_str())) {
+                Some(Ok(u)) => out.extend(u.iter().map(Rc::clone)),
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
 /// A set-valued variable's members under `v \in S`: `v`'s value is one
@@ -732,9 +862,25 @@ fn elements(
                 (Some(Bound::Subset(base)), _) => {
                     out.extend(elements(base, state, scope, max_candidates)?)
                 }
+                // A function-into-sets variable in a set position (`g' = f`
+                // for two such functions) is its range.
+                _ if state.contains_key(&range_key(n.as_str())) => {
+                    match state.get(&range_key(n.as_str())) {
+                        Some(Ok(u)) => out.extend(u.iter().map(Rc::clone)),
+                        _ => return None,
+                    }
+                }
                 (_, Some(Ok(u))) => out.extend(u.iter().map(Rc::clone)),
                 _ => return None,
             },
+            // `f[a]` in a set position: the members some `f[a]` may hold –
+            // the range universe, an over-approximation per key.
+            Kera::FunApp(f, _) if state.contains_key(&range_key(name_of(f)?)) => {
+                match state.get(&range_key(name_of(f)?)) {
+                    Some(Ok(u)) => out.extend(u.iter().map(Rc::clone)),
+                    _ => return None,
+                }
+            }
             // `DOMAIN f` in a set position: the function's domain keys –
             // the same extractor a function variable's assignment uses, so
             // `v' = v \cup DOMAIN b` and `b' = [x \in DOMAIN b |-> ..]`
@@ -997,6 +1143,14 @@ pub fn framed_vars(frames: &Frames) -> Vec<String> {
 /// over-approximate the true domain (presence is solver-mediated, guarded by
 /// membership in the real domain term), but may never miss one – which is
 /// why an unreadable shape is `None` and the variable stays unframed.
+/// The name a function term is read through, when it is a plain variable.
+fn name_of(f: &KeraRef) -> Option<&str> {
+    match f.as_ref() {
+        Kera::Var(n) => Some(n.as_str()),
+        _ => None,
+    }
+}
+
 fn dom_keys(
     t: &KeraRef,
     state: &HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
