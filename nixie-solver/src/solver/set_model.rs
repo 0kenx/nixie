@@ -1231,23 +1231,34 @@ impl Solver {
             classes.add(set);
         }
         let mut eq_true: Vec<(TermId, TermId)> = Vec::new();
+        // The committed *denials*, kept for the verification at the end: a
+        // pair the core holds apart must come out with two different
+        // values, and a subset it denies must fail in them.
+        let mut eq_false: Vec<(TermId, TermId)> = Vec::new();
         for &(a, b) in &survey.eq_pairs {
             if a == b || !sets.contains(&a) || !sets.contains(&b) {
                 continue;
             }
             let atom = manager.mk_eq(a, b);
-            if self.committed_bool_model(atom, model, manager) == Some(true) {
-                classes.union(a, b);
-                eq_true.push((a, b));
+            match self.committed_bool_model(atom, model, manager) {
+                Some(true) => {
+                    classes.union(a, b);
+                    eq_true.push((a, b));
+                }
+                Some(false) => eq_false.push((a, b)),
+                None => {}
             }
         }
         let mut subset_true: Vec<(TermId, TermId)> = Vec::new();
+        let mut subset_false: Vec<(TermId, TermId)> = Vec::new();
         for &(atom, a, b) in &survey.subsets {
             if !sets.contains(&a) || !sets.contains(&b) {
                 continue;
             }
-            if self.committed_bool_model(atom, model, manager) == Some(true) {
-                subset_true.push((a, b));
+            match self.committed_bool_model(atom, model, manager) {
+                Some(true) => subset_true.push((a, b)),
+                Some(false) => subset_false.push((a, b)),
+                None => {}
             }
         }
         // Mutual committed subsets are equal sets.
@@ -2219,6 +2230,45 @@ impl Solver {
                         if debug {
                             tracing::debug!(target: "nixie_solver::model",
                                 "[set-model] declined: committed subset {} ⊆ {} fails",
+                                printer.print_term(a),
+                                printer.print_term(b)
+                            );
+                        }
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            // The denials. The reduction owes every denied pair a place
+            // where the two sides differ, so a denied equality whose two
+            // values are one set means an axiom was never stated – the
+            // atom was free, and the assertion that rests on it is false
+            // in these values (issue #194: `p = {}`, `d = {}` and
+            // `p \cap d` held apart from `{}`, published as three empty
+            // sets). Declining keeps that out of the model whatever left
+            // the atom free.
+            if ok {
+                for &(a, b) in &eq_false {
+                    if view.set_eq(a, b) == Some(true) {
+                        if debug {
+                            tracing::debug!(target: "nixie_solver::model",
+                                "[set-model] declined: {} = {} is denied, both values {:?}",
+                                printer.print_term(a),
+                                printer.print_term(b),
+                                view.elements(a)
+                            );
+                        }
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                for &(a, b) in &subset_false {
+                    if view.subset(a, b) == Some(true) {
+                        if debug {
+                            tracing::debug!(target: "nixie_solver::model",
+                                "[set-model] declined: denied subset {} ⊆ {} holds",
                                 printer.print_term(a),
                                 printer.print_term(b)
                             );

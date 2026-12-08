@@ -29,6 +29,16 @@ blocking-clause false-`unsat` within 120 cases of its first run
 (agent/memory/studies/2026-09-14-uflra-handoff-executed.md). Both take
 `[path-to-nixie] [N] [SEED]` and need only z3 on PATH.
 
+`set_venn_fuzz.py` – small quantifier-free finite-set formulas (three set
+variables, `{}`, union / intersection / difference, `=` and `set.subset`
+in both polarities, optionally two elements) against a brute-force oracle
+over Venn regions, so it needs no reference solver. Its first run found
+two relations the set reduction left unstated: a pair with no element to
+state it at (issue #194) and a subset written the other way round from
+its pair (agent/memory/studies/2026-12-08-set-relation-escapes.md). Takes
+`[path-to-nixie] [N] [free|elems] [out-dir]`; a decisive verdict that
+differs from the oracle's exits 1.
+
 ## Run
 
 ```bash
