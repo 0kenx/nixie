@@ -1024,11 +1024,34 @@ pub(crate) struct SetBagState {
     /// `pop` that removes the last set term keeps the slow path – never
     /// the reverse – so the gate can only be conservative.
     pub(super) has_set_or_bag_terms: bool,
+    /// Disequality-witness clauses minted at a candidate for a conditional
+    /// set equality the candidate denies (`Solver::refine_set_disequalities`):
+    /// `(= a b) \u{2228} (k \u{2208} a) xor (k \u{2208} b)`. Each is a root
+    /// of the reduction that follows its minting and of the model survey's,
+    /// so its element is defined, counted and read back like any other.
+    /// Scoped: the clauses go with the scope that minted them (TRAIL:
+    /// `LazySetRootsLen`).
+    pub(super) lazy_set_roots: Vec<TermId>,
+    /// The set axioms asserted to the SAT core so far, in order: those
+    /// conjoined onto assertions at assert time and those a lazy mint
+    /// re-derived as clauses of their own. A re-derivation asserts only
+    /// what is absent. Scoped (TRAIL: `SetAxiomsLen`).
+    pub(super) asserted_set_axioms: Vec<TermId>,
+    /// Lookup for [`Self::asserted_set_axioms`].
+    pub(super) asserted_set_axiom_set: FxHashSet<TermId>,
+    /// The equality atoms of the implicit set pairs (`Reduction::prefer_equal`),
+    /// for the phase the search tries first. Persisted across asserts: a
+    /// stale atom is one the search no longer decides.
+    pub(super) prefer_equal_set_eq_atoms: Vec<TermId>,
 }
 
 impl SetBagState {
     /// What `Solver::reset` returns to its initial value.
     pub(super) fn reset(&mut self) {
+        self.lazy_set_roots.clear();
+        self.asserted_set_axioms.clear();
+        self.asserted_set_axiom_set.clear();
+        self.prefer_equal_set_eq_atoms.clear();
         self.bag_minted_eq_atoms.clear();
     }
 }

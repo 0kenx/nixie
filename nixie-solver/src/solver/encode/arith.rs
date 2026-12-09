@@ -1270,13 +1270,50 @@ impl Solver {
 
         let int_sort = manager.sorts.int_sort;
 
+        // The `ite`-result constants the axiomatization is for: those whose
+        // *identity* another theory reads – an argument of an uninterpreted
+        // application, an array index, a datatype's field. Merging such a term
+        // with a constant in EUF is what collapses the chain (`f(ite) = f(c)`);
+        // an `ite` result that occurs only inside arithmetic – a summand of a
+        // counting sum, `(ite (set.member e s) 1 0)` – has no congruence to
+        // collapse, and axiomatizing it against every constant of the formula
+        // mints three free atoms per (ite, constant) that the search then
+        // decides one by one before any real atom: a nine-set cardinality
+        // problem with five elements and six constants carried 810 of them and
+        // 86 000 decisions for a `sat` z3 finds in milliseconds (issue #195).
+        let mut interface: FxHashSet<TermId> = FxHashSet::default();
+        for &assertion in &self.asserted.assertions {
+            for st in collect_subterms(assertion, manager) {
+                let Some(data) = manager.get(st) else {
+                    continue;
+                };
+                let args: SmallVec<[TermId; 4]> = match &data.kind {
+                    TermKind::Apply { args, .. } | TermKind::DtConstructor { args, .. } => {
+                        args.clone()
+                    }
+                    TermKind::Select(_, i) | TermKind::DtSelector { arg: i, .. } => {
+                        smallvec::smallvec![*i]
+                    }
+                    TermKind::Store(_, i, _) => smallvec::smallvec![*i],
+                    _ => continue,
+                };
+                for a in args {
+                    if manager.get(a).is_some_and(|t| t.sort == int_sort) {
+                        interface.insert(a);
+                    }
+                }
+            }
+        }
+
         // Integer-sorted `ite`-result constants to axiomatize against constants.
         let terms: Vec<TermId> = self
             .ite
             .ite_result_terms
             .iter()
             .copied()
-            .filter(|&t| manager.get(t).is_some_and(|tm| tm.sort == int_sort))
+            .filter(|&t| {
+                manager.get(t).is_some_and(|tm| tm.sort == int_sort) && interface.contains(&t)
+            })
             .collect();
         if terms.is_empty() {
             return;
@@ -1432,6 +1469,32 @@ impl Solver {
                     .get(b)
                     .is_some_and(|t| t.sort == int_sort || t.sort == real_sort);
                 if !na || !nb {
+                    continue;
+                }
+                // A definitional equality needs no trichotomy: an `ite`-result
+                // variable is its condition's, and a purification proxy is
+                // the term it stands for. Their two strict atoms are free
+                // decisions the search pays for in every branch – the
+                // counting sums of a six-disjunct set transition carry 636
+                // of them, and 300 000 of its 490 000 decisions went to
+                // them (issue #195). The trichotomy stays with every
+                // equality the goal asks about.
+                // ...literal branches: `(ite c 1 0)`, a counting sum's
+                // summand. Its result is one of two constants whichever way
+                // `c` goes, so a false `(= 1 v)` says `v = 0` through the
+                // definition and needs no ordering of its own; an `ite`
+                // over non-literal branches keeps its trichotomy (three
+                // QF_ANIA cells of the differential sample went `unknown`
+                // without it).
+                let literal_ite = |t: TermId| {
+                    self.ite.ite_defs.get(&t).is_some_and(|&(c, x, y)| {
+                        let _ = c;
+                        [x, y].iter().all(|&b| {
+                            matches!(manager.get(b).map(|d| &d.kind), Some(TermKind::IntConst(_)))
+                        })
+                    })
+                };
+                if literal_ite(a) || literal_ite(b) {
                     continue;
                 }
                 let pair = if a < b { (a, b) } else { (b, a) };

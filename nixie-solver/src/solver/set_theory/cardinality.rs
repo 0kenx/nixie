@@ -89,7 +89,7 @@ use crate::prelude::*;
 use nixie_core::{SortId, TermId, TermManager};
 use num_bigint::BigInt;
 
-use super::{Shape, Survey, element_sort, shape_of, support};
+use super::{Pins, Shape, Survey, element_sort, shape_of, support_with};
 
 /// Cap on the number of set terms in one element sort's counting cone: a
 /// row of the solver's knobs (`NIXIE_CAPS`), reported on firing.
@@ -249,12 +249,19 @@ pub(super) fn reduce(
     elements: &FxHashMap<SortId, Vec<TermId>>,
     relations: &[(TermId, TermId)],
     eq_pairs: &[(TermId, TermId)],
+    pins: &Pins,
     manager: &mut TermManager,
     axioms: &mut Vec<TermId>,
     knobs: &crate::knobs::SolverKnobs,
 ) -> CardOutcome {
     let mut incomplete = false;
     let mut extra_sets: Vec<TermId> = Vec::new();
+    // A set's support, with the pins: an opaque set an asserted equality
+    // equates with a confined term has no unlisted members either, so its
+    // count is exact and it takes no slack. Without the pin, `In = L \cap f`
+    // with `|L \cap f| > 2` kept a slack on `In`, and a candidate with no
+    // known member in either set passed the counts (issue #195).
+    let support = |set: TermId, manager: &mut TermManager| support_with(set, manager, 0, pins);
 
     // Group the seeds by element sort; sorts with no cardinality or choose
     // seed have no cone at all.
@@ -423,7 +430,7 @@ pub(super) fn reduce(
         // nothing" – a false `unsat` on the most ordinary input
         // (`|s| = 2` asserted before `1 \in s`).
         for &set in &cone.sets {
-            if support(set, manager, 0).is_none()
+            if support(set, manager).is_none()
                 && !matches!(
                     shape_of(set, manager),
                     Shape::Empty | Shape::Singleton(_) | Shape::Univ | Shape::Ite(_, _, _)
@@ -507,7 +514,7 @@ pub(super) fn reduce(
                     cone.slack_le(b, set, manager, axioms);
                     cone.card_le(a, set, manager, axioms);
                     cone.card_le(b, set, manager, axioms);
-                    counting_equation(&cone, set, card, ground_elements, manager, axioms);
+                    counting_equation(&cone, set, card, ground_elements, pins, manager, axioms);
                 }
                 Shape::Inter(a, b) => {
                     let (Some(ca), Some(cb)) =
@@ -530,7 +537,7 @@ pub(super) fn reduce(
                     cone.slack_le(set, b, manager, axioms);
                     cone.card_le(set, a, manager, axioms);
                     cone.card_le(set, b, manager, axioms);
-                    counting_equation(&cone, set, card, ground_elements, manager, axioms);
+                    counting_equation(&cone, set, card, ground_elements, pins, manager, axioms);
                 }
                 Shape::Minus(a, b) => {
                     let Some(ca) = cone.card_of.get(&a).copied() else {
@@ -548,7 +555,7 @@ pub(super) fn reduce(
                     cone.slack_le(m, a, manager, axioms);
                     cone.slack_le(m, b, manager, axioms);
                     cone.card_le(set, a, manager, axioms);
-                    counting_equation(&cone, set, card, ground_elements, manager, axioms);
+                    counting_equation(&cone, set, card, ground_elements, pins, manager, axioms);
                 }
                 Shape::Ite(c, a, b) => {
                     let (Some(ca), Some(cb)) =
@@ -562,13 +569,13 @@ pub(super) fn reduce(
                     axioms.push(manager.mk_eq(card, picked));
                 }
                 Shape::Opaque => {
-                    counting_equation(&cone, set, card, ground_elements, manager, axioms);
+                    counting_equation(&cone, set, card, ground_elements, pins, manager, axioms);
                 }
                 // `|transpose r| = |r|`: the converse is a bijection.
                 Shape::Transpose(r) => {
                     let r_card = manager.mk_set_card(r);
                     axioms.push(manager.mk_eq(card, r_card));
-                    counting_equation(&cone, set, card, ground_elements, manager, axioms);
+                    counting_equation(&cone, set, card, ground_elements, pins, manager, axioms);
                 }
                 // `|a × b| = |a| · |b|`: the product pairs members exactly.
                 // Emitted only when the product's own support is not exact
@@ -578,13 +585,13 @@ pub(super) fn reduce(
                 // nothing. Where it IS emitted, that gate is the honest
                 // price of the rule (a wrong bound would be worse).
                 Shape::Product(a, b) => {
-                    if support(set, manager, 0).is_none() {
+                    if support(set, manager).is_none() {
                         let ca = manager.mk_set_card(a);
                         let cb = manager.mk_set_card(b);
                         let prod = manager.mk_mul([ca, cb]);
                         axioms.push(manager.mk_eq(card, prod));
                     }
-                    counting_equation(&cone, set, card, ground_elements, manager, axioms);
+                    counting_equation(&cone, set, card, ground_elements, pins, manager, axioms);
                 }
                 // `|r ⨝ s| ≤ |r| · |s|`: every joined member consumes a
                 // connecting pair. Without this bound the join's slack was
@@ -596,7 +603,7 @@ pub(super) fn reduce(
                     let c2 = manager.mk_set_card(r2);
                     let prod = manager.mk_mul([c1, c2]);
                     axioms.push(manager.mk_le(card, prod));
-                    counting_equation(&cone, set, card, ground_elements, manager, axioms);
+                    counting_equation(&cone, set, card, ground_elements, pins, manager, axioms);
                 }
                 // `|iden s| = |s|`: the diagonal is in bijection with the
                 // operand. The operand lives in another element sort, so
@@ -714,10 +721,11 @@ fn counting_equation(
     set: TermId,
     card: TermId,
     ground_elements: &[TermId],
+    pins: &Pins,
     manager: &mut TermManager,
     axioms: &mut Vec<TermId>,
 ) {
-    let support_list = support(set, manager, 0);
+    let support_list = support_with(set, manager, 0, pins);
     let list: &[TermId] = match &support_list {
         Some(sup) => sup,
         None => ground_elements,

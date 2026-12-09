@@ -711,6 +711,10 @@ impl Solver {
         }
         let mut roots = self.asserted.assertions.clone();
         roots.extend(self.asserted.certificate_assertions.iter().copied());
+        // The lazily minted disequality witnesses are roots here too: their
+        // elements are members of the sets they differ on, and the values
+        // built below must carry them.
+        roots.extend(self.sets.lazy_set_roots.iter().copied());
         let survey = super::set_theory::survey_for_model(&roots, manager, &self.config.knobs);
         if survey.sets.is_empty() {
             return;

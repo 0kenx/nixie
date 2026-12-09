@@ -265,6 +265,16 @@ impl Solver {
                             // re-assert an axiom it still needs.
                             self.arrays.array_axiom_instances.remove(&term);
                         }
+                        TrailOp::LazySetRootsLen { len } => {
+                            self.sets.lazy_set_roots.truncate(len);
+                        }
+                        TrailOp::SetAxiomsLen { len } => {
+                            self.sets.asserted_set_axioms.truncate(len);
+                            self.sets.asserted_set_axiom_set.clear();
+                            self.sets
+                                .asserted_set_axiom_set
+                                .extend(self.sets.asserted_set_axioms.iter().copied());
+                        }
                         TrailOp::ArithDefinedTermAdded { term } => {
                             // The defining lemmas for this `div`/`mod`/`ite`
                             // term are retracted with the scope's clauses, so

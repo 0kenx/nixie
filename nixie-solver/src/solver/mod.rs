@@ -656,6 +656,10 @@ impl Solver {
                 set_terms_unconstrained: false,
                 set_axiom_budget_fired: false,
                 has_set_or_bag_terms: false,
+                lazy_set_roots: Vec::new(),
+                asserted_set_axioms: Vec::new(),
+                asserted_set_axiom_set: FxHashSet::default(),
+                prefer_equal_set_eq_atoms: Vec::new(),
             },
             outcome: state::Outcome {
                 model: None,

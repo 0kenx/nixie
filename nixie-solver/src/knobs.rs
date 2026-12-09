@@ -138,14 +138,22 @@ knob_table! {
         // ======== the capability caps (`NIXIE_CAPS=name=value,…`) ========
         /// Set elements derived per reduction.
         pub set_derived_elements: usize = "NIXIE_CAPS", 24, |v: Value<'_>| cap_of(v, "set_derived_elements");
-        /// Set pairs examined per reduction.
-        pub set_pair_budget: usize = "NIXIE_CAPS", 256, |v: Value<'_>| cap_of(v, "set_pair_budget");
+        /// Set pairs examined per reduction. A pair whose witness is lazy
+        /// costs a congruence implication per element and no element of its
+        /// own, so the budget counts more pairs than when each minted a
+        /// witness: a function into sets read at six steps, paired with the
+        /// skolems and unions of every step, is a thousand pairs.
+        pub set_pair_budget: usize = "NIXIE_CAPS", 4096, |v: Value<'_>| cap_of(v, "set_pair_budget");
         /// Axioms a reduction mints before it declines as incomplete
         /// instead: past it the query is `Unknown` either way, and minting
         /// on is what runs out of memory.
         pub set_axiom_budget: usize = "NIXIE_CAPS", 200_000, |v: Value<'_>| cap_of(v, "set_axiom_budget");
-        /// Sets per cone in the cardinality reduction.
-        pub set_cone_sets: usize = "NIXIE_CAPS", 40, |v: Value<'_>| cap_of(v, "set_cone_sets");
+        /// Sets per cone in the cardinality reduction. A transition adds
+        /// one set and one twin per assigned set variable per disjunct, so
+        /// a six-disjunct transition over three set variables is a cone of
+        /// forty-one; the cap keeps the count where that is `Unknown` only
+        /// for cones far past any transition's.
+        pub set_cone_sets: usize = "NIXIE_CAPS", 192, |v: Value<'_>| cap_of(v, "set_cone_sets");
         /// Elements per count in the cardinality reduction.
         pub set_count_elements: usize = "NIXIE_CAPS", 24, |v: Value<'_>| cap_of(v, "set_count_elements");
         /// Bag elements per reduction.

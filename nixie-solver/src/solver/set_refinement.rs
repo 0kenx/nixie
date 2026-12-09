@@ -4,6 +4,20 @@
 //! Our assert-time reduction cannot anticipate later datatype/theory equalities.
 //! At a candidate, opposite membership values require their elements to differ;
 //! assert the guarded congruence theorem and let the owning theories decide it.
+//!
+//! The same moment mints the one thing the reduction leaves to a candidate:
+//! the differing element of a set equality the candidate **denies**
+//! (`Solver::refine_set_disequalities`). Z3 and CVC5 create extensionality
+//! witnesses when a disequality is asserted in the search; the eager
+//! reduction here creates them for every equality the formula writes, and a
+//! transition's disjuncts write one per assigned variable per disjunct. Each
+//! witness is an element every set then needs a membership axiom against and
+//! every counting sum a summand: eighteen of them for a six-disjunct
+//! transition over three set variables, past the counting caps and `Unknown`
+//! where the answer is `sat` in a fraction of a second (issue #195). A pair
+//! nothing asserts false keeps only its congruence half, and a candidate that
+//! denies it is given its difference – at an element the model already has
+//! where one differs, as most transitions do, and at a fresh one otherwise.
 
 use super::Solver;
 use crate::prelude::*;
@@ -14,6 +28,133 @@ use nixie_sat::LBool;
 struct MembershipPartition {
     positive: Vec<(TermId, TermId)>,
     negative: Vec<(TermId, TermId)>,
+}
+
+impl Solver {
+    /// Give every set equality the candidate denies its differing element.
+    ///
+    /// Returns `true` when a clause was asserted and the search must re-solve.
+    /// `Err` is a budget a minted reduction exhausted: no `Sat` claim.
+    pub(super) fn refine_set_disequalities(
+        &mut self,
+        manager: &mut TermManager,
+    ) -> Result<bool, ()> {
+        if !self.sets.has_set_or_bag_terms || self.sets.set_axiom_budget_fired {
+            return Ok(false);
+        }
+        if self.asserted.assertions.is_empty() {
+            return Ok(false);
+        }
+        let mut roots = self.asserted.assertions.clone();
+        roots.extend(self.sets.lazy_set_roots.iter().copied());
+        let s = super::set_theory::survey(&roots, manager);
+        if s.set_equalities.is_empty() {
+            return Ok(false);
+        }
+        // The value the candidate gives an atom. A membership the builder
+        // folds (`e \in \u{2205}` is `false`) has no variable of its own:
+        // it is decided by its term.
+        let (true_id, false_id) = (manager.true_id, manager.false_id);
+        let value = |this: &Self, atom: TermId| -> Option<bool> {
+            if atom == true_id {
+                return Some(true);
+            }
+            if atom == false_id {
+                return Some(false);
+            }
+            this.atoms
+                .term_to_var
+                .get(&atom)
+                .map(|&v| this.sat.model_value(v) == LBool::True)
+        };
+        let mut minted: Vec<TermId> = Vec::new();
+        let mut seen: FxHashSet<(TermId, TermId)> = FxHashSet::default();
+        for &(_, a, b) in &s.set_equalities {
+            if a == b {
+                continue;
+            }
+            let (a, b) = if a.0 < b.0 { (a, b) } else { (b, a) };
+            if !seen.insert((a, b)) {
+                continue;
+            }
+            if value(self, manager.mk_eq(a, b)) != Some(false) {
+                continue;
+            }
+            let Some(es) = super::set_theory::element_sort(a, manager) else {
+                continue;
+            };
+            // Served by an element the model already has, at which the two
+            // differ: the usual case for a transition's untaken disjuncts,
+            // whose assigned sets differ from the taken one's at the element
+            // that disjunct adds or removes.
+            let empty: Vec<TermId> = Vec::new();
+            let served = s.elements.get(&es).unwrap_or(&empty).iter().any(|&e| {
+                let in_a = value(self, manager.mk_set_member(e, a));
+                let in_b = value(self, manager.mk_set_member(e, b));
+                matches!(
+                    (in_a, in_b),
+                    (Some(true), Some(false)) | (Some(false), Some(true))
+                )
+            });
+            if served {
+                continue;
+            }
+            let k = super::set_theory::pair_witness(manager, es, a, b);
+            let ka = manager.mk_set_member(k, a);
+            let kb = manager.mk_set_member(k, b);
+            let same = manager.mk_eq(a, b);
+            let differs = manager.mk_xor(ka, kb);
+            let clause = manager.mk_or([same, differs]);
+            // A witness this pair already has is in force: its clause is a
+            // root, so its memberships are defined and the candidate would
+            // have been served. Minting it again would never end.
+            if self.sets.lazy_set_roots.contains(&clause) || minted.contains(&clause) {
+                continue;
+            }
+            minted.push(clause);
+        }
+        if minted.is_empty() {
+            return Ok(false);
+        }
+        if tracing::enabled!(target: "nixie_solver::sets", tracing::Level::DEBUG) {
+            let printer = nixie_core::smtlib::Printer::new(manager);
+            for &clause in &minted {
+                tracing::debug!(target: "nixie_solver::sets",
+                    "[set-reduction] lazy witness: {}", printer.print_term(clause));
+            }
+        }
+        self.scopes
+            .trail
+            .push(super::trail::TrailOp::LazySetRootsLen {
+                len: self.sets.lazy_set_roots.len(),
+            });
+        self.sets.lazy_set_roots.extend(minted.iter().copied());
+        roots.extend(minted.iter().copied());
+        // The reduction over the enlarged element list: the witness's
+        // membership definitions, its summands in the counting equations
+        // (each over its own slack, consistent with the earlier ones, which
+        // the new list extends), its congruence.
+        let knobs = self.config.knobs;
+        let reduction = super::set_theory::reduce(&roots, manager, &knobs);
+        if reduction.incomplete {
+            self.sets.set_terms_unconstrained = true;
+        }
+        if reduction.axiom_budget {
+            self.sets.set_axiom_budget_fired = true;
+        }
+        self.scopes.trail.push(super::trail::TrailOp::SetAxiomsLen {
+            len: self.sets.asserted_set_axioms.len(),
+        });
+        for axiom in minted.iter().copied().chain(reduction.axioms) {
+            if axiom == manager.true_id || !self.sets.asserted_set_axiom_set.insert(axiom) {
+                continue;
+            }
+            self.sets.asserted_set_axioms.push(axiom);
+            let lit = self.encode(axiom, manager);
+            self.sat.add_clause([lit]);
+        }
+        Ok(true)
+    }
 }
 
 impl Solver {

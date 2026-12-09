@@ -168,20 +168,16 @@ fn max_derived_elements(knobs: &crate::knobs::SolverKnobs) -> usize {
 
 /// The member lists the assertion stack **pins** opaque sets to, by set
 /// term: see [`pinned_supports`].
-type Pins = FxHashMap<TermId, Vec<TermId>>;
-
-/// [`support`] with no pins: an opaque set is never confined.
-fn support(set: TermId, manager: &mut TermManager, depth: usize) -> Option<Vec<TermId>> {
-    support_with(set, manager, depth, &Pins::default())
-}
+pub(super) type Pins = FxHashMap<TermId, Vec<TermId>>;
 
 /// The returned list may contain duplicates and terms that are only
 /// *candidates* – membership still decides which are really in. That is what
 /// makes the de-duplication in [`cardinality_axiom`] necessary.
 ///
 /// `pins` confines an **opaque** set that an asserted top-level equality
-/// equates with a confined term ([`pinned_supports`]); with an empty map this
-/// is the plain structural support, which is what the cardinality pass reads.
+/// equates with a confined term ([`pinned_supports`]) – the cardinality pass
+/// reads the support with them, so a set pinned to a confined one has an
+/// exact count.
 fn support_with(
     set: TermId,
     manager: &mut TermManager,
@@ -405,6 +401,14 @@ enum DiseqWitness {
     /// lists: `(= a b) \u{2228} ⦁_e (e ∈ a) xor (e ∈ b)` over their union.
     /// Mints nothing (see [`pinned_supports`]).
     Among(Vec<TermId>),
+    /// No eager witness: the pair is an equality the formula states only
+    /// conditionally, and a candidate that denies it is given its differing
+    /// element when it appears (`Solver::refine_set_disequalities`) – among
+    /// the elements the model already has where one differs, as most
+    /// transitions do, and a fresh one otherwise. The eager witness cost an
+    /// element per disjunct of a transition, every set a membership axiom
+    /// against it, and every counting sum a summand (issue #195).
+    Lazy,
 }
 
 /// `(e ∈ a /\ e ∉ b) \/ (e ∉ a /\ e ∈ b)`: the two sets differ at `e`.
@@ -648,7 +652,7 @@ fn is_set_sorted(t: TermId, manager: &TermManager) -> bool {
 }
 
 /// The element sort of a set-sorted term.
-fn element_sort(t: TermId, manager: &TermManager) -> Option<nixie_core::SortId> {
+pub(super) fn element_sort(t: TermId, manager: &TermManager) -> Option<nixie_core::SortId> {
     let d = manager.get(t)?;
     match manager.sorts.get(d.sort).map(|s| &s.kind) {
         Some(SortKind::Set(e)) => Some(*e),
@@ -656,18 +660,41 @@ fn element_sort(t: TermId, manager: &TermManager) -> Option<nixie_core::SortId> 
     }
 }
 
+/// A pair's disequality witness: one element per ordered pair, named after
+/// it – stable across the reduction's re-runs and shared with the
+/// candidate-time minting, so the eager and the lazy witness of one pair are
+/// one term (the story of why it is keyed on the pair is at its first use,
+/// in [`reduce`]).
+pub(super) fn pair_witness(
+    manager: &mut TermManager,
+    sort: nixie_core::SortId,
+    a: TermId,
+    b: TermId,
+) -> TermId {
+    manager.mk_var(
+        &nixie_core::reserved::reserved_name("set-ext", &format!("{}!{}", a.0, b.0)),
+        sort,
+    )
+}
+
+/// A pair of terms in term-id order, so two spellings of one relation are
+/// one key.
+fn unordered_pair(a: TermId, b: TermId) -> (TermId, TermId) {
+    if a.0 < b.0 { (a, b) } else { (b, a) }
+}
+
 /// Everything a formula's set reasoning needs, gathered in one walk.
 #[derive(Default)]
-struct Survey {
+pub(super) struct Survey {
     /// Every set-sorted term, in discovery order.
     sets: Vec<TermId>,
     seen_sets: FxHashSet<TermId>,
     /// Element terms, grouped by their sort – an `Int` element can never be a
     /// member of a `Set Bool`, so instantiating across sorts would be waste.
-    elements: FxHashMap<nixie_core::SortId, Vec<TermId>>,
+    pub(super) elements: FxHashMap<nixie_core::SortId, Vec<TermId>>,
     seen_elements: FxHashSet<TermId>,
     /// `(= a b)` atoms between set-sorted terms.
-    set_equalities: Vec<(TermId, TermId, TermId)>,
+    pub(super) set_equalities: Vec<(TermId, TermId, TermId)>,
     /// `(= a b)` atoms between terms that are *not* sets, which are the
     /// element equalities membership has to be congruent over.
     element_equalities: Vec<(TermId, TermId)>,
@@ -677,6 +704,14 @@ struct Survey {
     cardinalities: Vec<(TermId, TermId)>,
     /// `set.choose(s)` terms seen, paired with their argument.
     chooses: Vec<(TermId, TermId)>,
+    /// The set equalities the stack asserts **false**: a `(not (= a b))`
+    /// with set-sorted sides that is an assertion of its own or a direct
+    /// conjunct of one. A disequality that holds in every model needs its
+    /// differing element in every model; an equality the formula states only
+    /// conditionally (a disjunct of a transition) is a pair the search may
+    /// keep true, and its witness is minted when a candidate denies it (see
+    /// `reduce`).
+    asserted_diseq: FxHashSet<(TermId, TermId)>,
     /// Set-sorted terms that sit as an **argument of another theory's term**
     /// – a field of a datatype constructor, a value stored in an array. Such
     /// a term is merged with another by *that* theory's congruence (two
@@ -728,8 +763,35 @@ impl Survey {
 /// instantiation happens after this runs. The cost of that is `Unknown`, not a
 /// wrong answer – memberships over an opaque set are free atoms the SAT layer
 /// owns, and an instantiated copy is the same term.
-fn survey(roots: &[TermId], manager: &TermManager) -> Survey {
+pub(super) fn survey(roots: &[TermId], manager: &TermManager) -> Survey {
     let mut out = Survey::default();
+    // The asserted set disequalities: an assertion that is a `(not (= a b))`
+    // of sets, or has one as a direct conjunct. Nothing below a disjunction,
+    // an implication or a quantifier is a fact of the stack.
+    for &root in roots {
+        match manager.get(root).map(|d| &d.kind) {
+            Some(TermKind::Not(inner)) => {
+                if let Some(TermKind::Eq(a, b)) = manager.get(*inner).map(|d| &d.kind)
+                    && is_set_sorted(*a, manager)
+                    && is_set_sorted(*b, manager)
+                {
+                    out.asserted_diseq.insert(unordered_pair(*a, *b));
+                }
+            }
+            Some(TermKind::And(args)) => {
+                for &c in args {
+                    if let Some(TermKind::Not(inner)) = manager.get(c).map(|d| &d.kind)
+                        && let Some(TermKind::Eq(a, b)) = manager.get(*inner).map(|d| &d.kind)
+                        && is_set_sorted(*a, manager)
+                        && is_set_sorted(*b, manager)
+                    {
+                        out.asserted_diseq.insert(unordered_pair(*a, *b));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     let mut seen: FxHashSet<TermId> = FxHashSet::default();
     let mut stack: Vec<TermId> = roots.to_vec();
     while let Some(t) = stack.pop() {
@@ -801,6 +863,12 @@ pub(crate) struct Reduction {
     /// same hundreds of thousands onto every new assertion, and the verdict
     /// is `Unknown` (or a trusted `Unsat` on fewer axioms) either way.
     pub axiom_budget: bool,
+    /// The equality atoms of the implicit pairs, whose disequality witness
+    /// is lazy: the search is asked to try them equal first. Nothing in the
+    /// formula states them, so equal is the choice that costs no witness;
+    /// a constraint that needs them apart flips the atom and the lazy mint
+    /// gives it its element.
+    pub prefer_equal: Vec<TermId>,
 }
 
 /// Generate the defining axioms for every set constraint in `roots`.
@@ -847,6 +915,7 @@ pub(crate) fn reduce(
             axioms,
             incomplete: !s.cardinalities.is_empty(),
             axiom_budget: false,
+            prefer_equal: Vec::new(),
         };
     }
 
@@ -899,13 +968,6 @@ pub(crate) fn reduce(
     // consequence of anything and can make a satisfiable problem `unsat`.
     // Keying on the pair makes the witness stable across calls and unique to
     // its pair, which is what the axiom means.
-    let pair_witness =
-        |manager: &mut TermManager, sort: nixie_core::SortId, a: TermId, b: TermId| -> TermId {
-            manager.mk_var(
-                &nixie_core::reserved::reserved_name("set-ext", &format!("{}!{}", a.0, b.0)),
-                sort,
-            )
-        };
 
     // One witness per set relation. `(= a b)` and `(set.subset a b)` both need
     // a place where the two sets can differ.
@@ -947,6 +1009,7 @@ pub(crate) fn reduce(
     // `Unknown` rather than a silently weaker encoding. A control run with
     // these pairs switched off entirely was no faster on the corpus, so the
     // bound is insurance rather than a measured hot spot.
+    let mut prefer_equal: Vec<TermId> = Vec::new();
     let mut relations: Vec<(TermId, TermId)> = s
         .set_equalities
         .iter()
@@ -1027,8 +1090,37 @@ pub(crate) fn reduce(
             }
             _ => None,
         };
+        // A pair no assertion denies – an equality the formula states
+        // conditionally, or one of the implicit pairs another theory's
+        // congruence relates – waits for a candidate that denies it before
+        // it costs an element (`DiseqWitness::Lazy`). Its congruence half is
+        // emitted as for any pair; only the escape is deferred, and
+        // `Solver::refine_set_disequalities` mints it over the elements the
+        // model has. An asserted disequality, a `choose` pair and a pair
+        // that is also a subset subject keep their eager witness: the first
+        // holds in every model, and the other two are read by rules that
+        // want the witness in place at assert time.
+        let key = unordered_pair(a, b);
+        let conditional = !s.asserted_diseq.contains(&key)
+            && !s
+                .subsets
+                .iter()
+                .any(|&(_, x, y)| unordered_pair(x, y) == key)
+            && !choose_pairs
+                .iter()
+                .any(|&(_, _, x, y)| unordered_pair(x, y) == key);
         let witness = match confined {
             Some(elems) => DiseqWitness::Among(elems),
+            None if conditional => {
+                if !s
+                    .set_equalities
+                    .iter()
+                    .any(|&(_, x, y)| unordered_pair(x, y) == key)
+                {
+                    prefer_equal.push(manager.mk_eq(a, b));
+                }
+                DiseqWitness::Lazy
+            }
             None => {
                 let k = pair_witness(manager, es, a, b);
                 let ka = manager.mk_set_member(k, a);
@@ -1079,7 +1171,7 @@ pub(crate) fn reduce(
         };
         let directed = match converse {
             DiseqWitness::Among(list) => DiseqWitness::Among(list.clone()),
-            DiseqWitness::Fresh(..) => {
+            DiseqWitness::Fresh(..) | DiseqWitness::Lazy => {
                 let k = pair_witness(manager, es, a, b);
                 let ka = manager.mk_set_member(k, a);
                 let kb = manager.mk_set_member(k, b);
@@ -1205,6 +1297,7 @@ pub(crate) fn reduce(
         &elements,
         &relations,
         &eq_pairs,
+        &pins,
         manager,
         &mut axioms,
         knobs,
@@ -1389,6 +1482,7 @@ pub(crate) fn reduce(
                     axioms,
                     incomplete: true,
                     axiom_budget: true,
+                    prefer_equal,
                 };
             }
         };
@@ -1855,6 +1949,7 @@ pub(crate) fn reduce(
                 let neg = manager.mk_not(atom);
                 axioms.push(manager.mk_implies(neg, differs));
             }
+            DiseqWitness::Lazy => {}
             DiseqWitness::Among(list) => {
                 let mut escapes = Vec::with_capacity(list.len());
                 for &e in list {
@@ -1888,6 +1983,7 @@ pub(crate) fn reduce(
                 let not_kb = manager.mk_not(*kb);
                 Some(manager.mk_and([*ka, not_kb]))
             }
+            Some((_, _, DiseqWitness::Lazy)) => None,
             Some((_, _, DiseqWitness::Among(list))) => {
                 let mut escapes = Vec::with_capacity(list.len());
                 for &e in list {
@@ -2292,6 +2388,7 @@ pub(crate) fn reduce(
         axioms,
         incomplete,
         axiom_budget: false,
+        prefer_equal,
     }
 }
 

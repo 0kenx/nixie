@@ -70,6 +70,15 @@ pub(crate) enum TrailOp {
     TrackedCompoundAdded { term: TermId },
     /// A ground array-axiom instance was asserted to the SAT core
     ArrayAxiomInstanceAdded { term: TermId },
+    /// Lazily minted set disequality-witness clauses joined the reduction's
+    /// roots: `lazy_set_roots` had `len` entries before. A `pop` truncates
+    /// them – the clauses and the axioms re-derived over their elements go
+    /// with the scope.
+    LazySetRootsLen { len: usize },
+    /// Set axioms were recorded as asserted: `asserted_set_axioms` had `len`
+    /// entries before. A `pop` truncates the list and rebuilds the lookup,
+    /// so a later scope re-asserts what it still needs.
+    SetAxiomsLen { len: usize },
     /// A `div` / `mod` / numeric-`ite` term received its defining axioms
     ArithDefinedTermAdded { term: TermId },
     /// Integer-equality rows were harvested into `Solver::parity_rows` and
@@ -318,6 +327,13 @@ impl super::Solver {
                     bag_declined_folds: _,
                     // PERSISTED: definitions are script-global (see the field doc).
                     bag_fun_defs: _,
+                    // TRAIL: LazySetRootsLen / SetAxiomsLen – truncated on pop.
+                    lazy_set_roots: _,
+                    asserted_set_axioms: _,
+                    asserted_set_axiom_set: _,
+                    // PERSISTED: a phase preference for an atom the search
+                    // may still decide; a stale one decides nothing.
+                    prefer_equal_set_eq_atoms: _,
                 },
             asserted:
                 super::state::Asserted {

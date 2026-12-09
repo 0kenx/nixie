@@ -1606,6 +1606,16 @@ impl Solver {
         // Must run after all assertions are encoded so the arith term set is
         // complete.
         self.axiomatize_arith_constant_equalities(manager);
+        // The implicit set pairs' equality atoms: try them equal first (see
+        // `set_theory::Reduction::prefer_equal`). A phase, nothing more.
+        if !self.sets.prefer_equal_set_eq_atoms.is_empty() {
+            let atoms = self.sets.prefer_equal_set_eq_atoms.clone();
+            for atom in atoms {
+                if let Some(&var) = self.atoms.term_to_var.get(&atom) {
+                    self.sat.set_preferred_phase(var, true);
+                }
+            }
+        }
 
         // Eager finite-domain splits on equality-ite table indices (0..N with
         // N small).  Gives CDCL concrete `(= idx k)` atoms so flattened table
@@ -2108,10 +2118,17 @@ impl Solver {
                             return SolverResult::Unknown;
                         }
                     };
+                    // A set equality the candidate denies gets its differing
+                    // element first; a mint re-solves before the congruence
+                    // pass has anything to add.
                     let set_refined = match if dt_refined {
                         Ok(false)
                     } else {
-                        self.refine_set_membership(manager)
+                        match self.refine_set_disequalities(manager) {
+                            Ok(true) => Ok(true),
+                            Ok(false) => self.refine_set_membership(manager),
+                            Err(()) => Err(()),
+                        }
                     } {
                         Ok(refined) => refined,
                         Err(()) => {

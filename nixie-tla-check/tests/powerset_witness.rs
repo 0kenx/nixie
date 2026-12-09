@@ -350,3 +350,25 @@ fn a_witness_under_an_enumerated_existential_is_kept() {
         Ok(Outcome::Violation { step: 0 })
     );
 }
+
+/// `Cardinality` of a state set, with the subset witness's bound reaching it
+/// through a filtered literal (issue #195): `|s| # 3` is the solver's own
+/// count over the state variable's members. On the tree before, the first
+/// successor query was `Unknown`: the transition's disjuncts minted a
+/// disequality witness each, every set a membership axiom against each, and
+/// the counting sums ran past their caps where the answer is `sat`.
+#[test]
+fn a_cardinality_bound_on_a_state_set_is_violated_at_step_one() {
+    let src = r#"
+---- MODULE Card ----
+EXTENDS Integers, FiniteSets
+VARIABLES
+    \* @type: Set(Int);
+    s
+Init == s = {1}
+Next == \E b \in SUBSET {x \in 1..4 : x \notin s} : Cardinality(b) <= 2 /\ s' = s \cup b
+InvCard3 == Cardinality(s) # 3
+====
+"#;
+    assert_eq!(replayed(src, "InvCard3", 3), Outcome::Violation { step: 1 });
+}

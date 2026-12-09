@@ -226,6 +226,7 @@ impl Solver {
                     axioms: Vec::new(),
                     incomplete: true,
                     axiom_budget: true,
+                    prefer_equal: Vec::new(),
                 }
             } else {
                 super::super::set_theory::reduce(&roots, manager, &self.config.knobs)
@@ -245,6 +246,27 @@ impl Solver {
             }
             if reduction.axiom_budget {
                 self.sets.set_axiom_budget_fired = true;
+            }
+            self.sets
+                .prefer_equal_set_eq_atoms
+                .extend(reduction.prefer_equal.iter().copied());
+            // Recorded as asserted: a lazy witness minted at a candidate
+            // re-runs the reduction over the enlarged element list and
+            // asserts only what is absent (`Solver::refine_set_disequalities`).
+            // Journaled, so the pop that removes this assertion's axioms
+            // removes their record too.
+            if !reduction.axioms.is_empty() {
+                self.scopes
+                    .trail
+                    .push(super::super::trail::TrailOp::SetAxiomsLen {
+                        len: self.sets.asserted_set_axioms.len(),
+                    });
+                self.sets
+                    .asserted_set_axiom_set
+                    .extend(reduction.axioms.iter().copied());
+                self.sets
+                    .asserted_set_axioms
+                    .extend(reduction.axioms.iter().copied());
             }
             let mut parts = Vec::with_capacity(reduction.axioms.len() + 1);
             parts.push(term);
@@ -380,7 +402,21 @@ impl Solver {
             if reduction.axiom_budget {
                 self.sets.set_axiom_budget_fired = true;
             }
+            self.sets
+                .prefer_equal_set_eq_atoms
+                .extend(reduction.prefer_equal.iter().copied());
             if !reduction.axioms.is_empty() {
+                self.scopes
+                    .trail
+                    .push(super::super::trail::TrailOp::SetAxiomsLen {
+                        len: self.sets.asserted_set_axioms.len(),
+                    });
+                self.sets
+                    .asserted_set_axiom_set
+                    .extend(reduction.axioms.iter().copied());
+                self.sets
+                    .asserted_set_axioms
+                    .extend(reduction.axioms.iter().copied());
                 let mut parts = Vec::with_capacity(reduction.axioms.len() + 1);
                 parts.push(term);
                 parts.extend(reduction.axioms);

@@ -258,6 +258,8 @@ mod scope_rebase_adversarial;
 mod set_axiom_budget;
 #[path = "set_element_witness_storm.rs"]
 mod set_element_witness_storm;
+#[path = "set_lazy_witness.rs"]
+mod set_lazy_witness;
 #[path = "set_mux_model.rs"]
 mod set_mux_model;
 #[path = "set_tuple_reconstruction.rs"]
