@@ -87,14 +87,32 @@ rather than slipping through a catch-all.
    stuttering loop where the action is enabled is unfair; a fairness clause
    that cannot be assumed faithfully is declined by name. Invariants and
    deadlocks are checked on the safety fragment.
-6. **Deadlocks**: looked for by default, not under `--temporal` unless
-   `--deadlock` is given.
-7. **Simulation** (`simulate`) runs `--max-run` random runs of `--seed`,
+6. **The state invariants are proved by k-induction when they can be**
+   (Sheeran, Singh, Stålmarck, FMCAD 2000): the bounded sweep is the base
+   case, and at each depth `k` it has checked, the inductive step asks
+   whether `k` transitions out of *any* state satisfying the invariants
+   and the state constraints, over pairwise distinct states, end in a
+   violating one. `Unsat` is the proof that no counterexample of any
+   length exists; the sweep stops there and the run says which `k` proved
+   it, beside the bound's own line. A refuted or undecided step changes
+   nothing: the sweep goes on to the bound as before, under a step budget
+   of its own. The step is asked for state invariants only (not action or
+   trace invariants, not a lasso), on the first query of a run, and with
+   every assumption encoded; the deadlock search and the length question
+   run to the bound regardless.
+8. **Deadlocks**: looked for by default, not under `--temporal` unless
+   `--deadlock` is given. A step is a deadlock when *no* reachable state
+   at it has a successor (Apalache's reading, its own issue 712); a
+   satisfiable prefix of the full length therefore leaves a successor at
+   every step before the last, and that one query precedes the per-step
+   scan. The scan runs only when no behaviour runs the full length or the
+   solver cannot say, and locates the first step nothing continues from.
+9. **Simulation** (`simulate`) runs `--max-run` random runs of `--seed`,
    writing `example<k>.itf.json` with `--output-traces`.
-8. **Determinism**: the same module, options and seed produce the same
+10. **Determinism**: the same module, options and seed produce the same
    verdicts and the same counterexamples; the clock is read through
    `nixie-time`.
-9. **The unbounded question** (`--prove`, with a temporal property): the
+11. **The unbounded question** (`--prove`, with a temporal property): the
    reachable states are enumerated through the solver and exhaustively
    searched for a fair cycle violating the property. The outcome `PROVED`
    (exit `0`, its own outcome line, the state count stated) means the
@@ -106,7 +124,7 @@ rather than slipping through a catch-all.
    (exit `12`), verified like any other. Anything the proof cannot establish
    – a state space past the budget, a value that cannot be pinned, a
    disagreement, an undecided query – is `Unknown`, never a proof.
-10. **The unbounded question by a ranking function** (`--prove=ranking`,
+12. **The unbounded question by a ranking function** (`--prove=ranking`,
     with a temporal property of the form `[](p => <> q)` – `p ~> q` as
     TLA+ writes it, `[]<>q` or `<>q` – and a `WF`/`SF` clause in force):
     the progress rule for the property under that fairness shall hold by a
@@ -129,7 +147,7 @@ rather than slipping through a catch-all.
     `Unknown`, and the bounded `--temporal` search or `--prove` finds its
     counterexample.
 
-11. **The server** (`nixie-tla server [--port=N] [--address=A]`, built with
+13. **The server** (`nixie-tla server [--port=N] [--address=A]`, built with
     the crate's `server` feature): Apalache's command executor,
     `shai.cmdExecutor.CmdExecutor` over gRPC, on port 8822 by default, with
     the gRPC reflection service a client discovers it by (Quint's does).
@@ -161,7 +179,7 @@ rather than slipping through a catch-all.
 3. Native `Seq T` values and the front end's own datatype representation
    of sequences are distinct representations with no implicit cast; an
    adapter between them is explicit ([`theories.md`](theories.md) §10).
-4. **Frames** (`frames`): a set-valued state variable's candidate
+6. **Frames** (`frames`): a set-valued state variable's candidate
    universe shall include every member of every value the variable may
    take at any step. `Init`'s assignments and the transition's are read
    together, to a fixpoint; a variable read through another's assignment
