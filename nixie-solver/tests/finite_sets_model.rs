@@ -363,3 +363,60 @@ fn unconstrained_sets_decline_honestly() {
         "an undetermined cardinality must echo: {out}"
     );
 }
+
+// ======== a set equal to a compound over itself (issue #197) ========
+//
+// A class whose only compound reads the class (`q = q ∪ p`) has no member
+// to start the fold from: the variable waits for the compound's value and
+// the compound for the variable's. The model left both unassigned and the
+// answer was `unknown`.
+
+/// `q ⊄ p` beside `q = q ∪ p`: `q = {1}`, `p = {}` is a model.
+#[test]
+fn a_set_equal_to_its_union_with_another_has_a_model() {
+    let out = run(
+        "(set-logic ALL)\n\
+         (declare-fun p () (Set Int))\n\
+         (declare-fun q () (Set Int))\n\
+         (assert (not (set.subset q p)))\n\
+         (assert (= q (set.union q p)))\n\
+         (check-sat)\n",
+    );
+    assert_eq!(out[0], "sat", "{out:?}");
+}
+
+/// The fold reaches the least fixpoint: `p`'s members join `q` through the
+/// union, beside the member the denied subset puts in `q` alone.
+#[test]
+fn a_set_equal_to_its_union_takes_the_other_operands_members() {
+    let out = run(
+        "(set-logic ALL)\n\
+         (declare-fun p () (Set Int))\n\
+         (declare-fun q () (Set Int))\n\
+         (assert (set.member 5 p))\n\
+         (assert (not (set.subset q p)))\n\
+         (assert (= q (set.union q p)))\n\
+         (check-sat)\n",
+    );
+    assert_eq!(out[0], "sat", "{out:?}");
+}
+
+/// Two elements the arithmetic model puts at one value, one a member of `p`
+/// and the other not, each under an order atom so the model may move
+/// neither: the membership refinement separates them in the search. Before,
+/// it did so only for a pair the congruence closure had merged, and the
+/// model declined the sort (`unknown`).
+#[test]
+fn elements_the_arithmetic_puts_together_are_separated_by_membership() {
+    let out = run(
+        "(set-logic ALL)\n\
+         (declare-fun x () Int)\n\
+         (declare-fun y () Int)\n\
+         (declare-fun p () (Set Int))\n\
+         (declare-fun r () (Set Int))\n\
+         (assert (set.member y (set.minus p (set.singleton x))))\n\
+         (assert (set.subset r p))\n\
+         (check-sat)\n",
+    );
+    assert_eq!(out[0], "sat", "{out:?}");
+}

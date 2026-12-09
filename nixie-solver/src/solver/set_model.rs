@@ -1460,6 +1460,78 @@ impl Solver {
                 break;
             }
         }
+        // A class whose compound reads the class itself (`q = q ∪ p`) has
+        // no member to start the fold from: pass one skipped the opaque
+        // members because the class holds a compound, and the compound
+        // waits on them. Seed the opaque members with the class's committed
+        // members and fold again, taking the compound's value as the next
+        // seed until the two agree – the least fixpoint for a union, which
+        // only grows. The final verification judges whatever this leaves.
+        let mut cyclic: Vec<(Vec<TermId>, Vec<TermId>)> = Vec::new();
+        for members in peers.values() {
+            if members.iter().any(|m| matches!(values.get(m), Some(Some(_)))) {
+                continue;
+            }
+            let opaque: Vec<TermId> = members
+                .iter()
+                .copied()
+                .filter(|&m| is_opaque_set(m, manager) && !is_rel_shaped(m, manager))
+                .collect();
+            if opaque.is_empty() || opaque.len() == members.len() {
+                continue;
+            }
+            let mut seed: Vec<TermId> = members
+                .iter()
+                .filter_map(|m| ground.get(m))
+                .flatten()
+                .copied()
+                .collect();
+            seed.sort_unstable();
+            seed.dedup();
+            let compounds = members
+                .iter()
+                .copied()
+                .filter(|m| !is_opaque_set(*m, manager))
+                .collect();
+            for &o in &opaque {
+                values.insert(o, Some(seed.clone()));
+            }
+            cyclic.push((opaque, compounds));
+        }
+        for _round in 0..8 {
+            if cyclic.is_empty() {
+                break;
+            }
+            values.retain(|_, v| v.is_some());
+            for &t in &order {
+                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+            }
+            let mut stable = true;
+            for (opaque, compounds) in &cyclic {
+                let Some(next) = compounds
+                    .iter()
+                    .find_map(|c| values.get(c).cloned().flatten())
+                else {
+                    continue;
+                };
+                if values.get(&opaque[0]) != Some(&Some(next.clone())) {
+                    stable = false;
+                    for &o in opaque {
+                        values.insert(o, Some(next.clone()));
+                    }
+                }
+            }
+            if stable {
+                break;
+            }
+            // Every compound is refolded from the new seeds.
+            values.retain(|t, _| is_opaque_set(*t, manager));
+        }
+        if !cyclic.is_empty() {
+            for &t in &order {
+                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+            }
+        }
 
         // ======== intersection-sharing repair ========
         // A compound whose target is smaller than its operands' combined

@@ -158,6 +158,25 @@ impl Solver {
 }
 
 impl Solver {
+    /// The arithmetic model's exact value of a numeric element (through a
+    /// purification proxy where the term has one); `None` for any other sort.
+    fn arith_point(
+        &self,
+        t: TermId,
+        manager: &TermManager,
+    ) -> Option<num_rational::BigRational> {
+        let sort = manager.get(t)?.sort;
+        if sort != manager.sorts.int_sort && sort != manager.sorts.real_sort {
+            return None;
+        }
+        self.arith.value_exact(t).or_else(|| {
+            self.arith_enc
+                .arith_purify
+                .proxy_of(t)
+                .and_then(|p| self.arith.value_exact(p))
+        })
+    }
+
     /// `Err` means the deterministic scan budget was exhausted: no Sat claim.
     pub(super) fn refine_set_membership(&mut self, manager: &mut TermManager) -> Result<bool, ()> {
         if !self.sets.has_set_or_bag_terms {
@@ -185,6 +204,8 @@ impl Solver {
         // Collect before encoding anything: installing a lemma can backtrack
         // the candidate, whose membership assignment must remain one snapshot.
         let mut candidates = Vec::new();
+        let mut points: FxHashMap<TermId, Option<num_rational::BigRational>> =
+            FxHashMap::default();
         // Pairs the congruence closure does **not** merge in this candidate.
         // The lemma `x = y => (x in S <=> y in S)` can only refute a model in
         // which `x` and `y` are one value, and every theory-derived equality
@@ -199,6 +220,16 @@ impl Solver {
         // decide false one by one – 3 120 for one set of a three-element
         // powerset, 20 000 in all, and `Unknown` on a satisfiable query
         // (issue #50's shape).
+        //
+        // An arithmetic value is the exception: the tableau never tells the
+        // closure that two terms came out equal, and a term an arithmetic
+        // atom constrains is one the model builder may not move. `y ∈ p \ {x}`
+        // beside `r ⊆ p` put `y` and the subset's witness at one value, the
+        // one a member of `p` and the other not, with an order atom on each:
+        // the builder declined the sort and the answer was `unknown`. The
+        // pairs the arithmetic model co-locates get the lemma, as a
+        // model-based theory combination proposes an equality between
+        // shared terms whose values agree, and the search separates them.
         for (
             _,
             MembershipPartition {
@@ -209,9 +240,20 @@ impl Solver {
         {
             positive.sort_unstable();
             negative.sort_unstable();
+            // Each element's value once per set, not once per pair: the
+            // pair scan is quadratic and runs at every candidate.
+            for &(e, _) in positive.iter().chain(&negative) {
+                points
+                    .entry(e)
+                    .or_insert_with(|| self.arith_point(e, manager));
+            }
             for &(x, mx) in &positive {
                 for &(y, my) in &negative {
-                    if x != y && !self.euf_merged(x, y) {
+                    let coincide = matches!(
+                        (points.get(&x), points.get(&y)),
+                        (Some(Some(a)), Some(Some(b))) if a == b
+                    );
+                    if x != y && !coincide && !self.euf_merged(x, y) {
                         continue;
                     }
                     if candidates.len() >= 20_000 {
