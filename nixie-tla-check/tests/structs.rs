@@ -259,3 +259,33 @@ Inv  == r.a = 1
         "an open record must be refused by name, got: {err}"
     );
 }
+
+// ======== a record read through a variable over its field names ========
+//
+// `\A f \in {"sent", "done"} : s[f] \in BOOLEAN` reads a record's fields by a
+// bound name. The fields have their own types (`phase` is a string), so
+// `s[f]` has no single type and inference refused what TLC accepts. Over a
+// literal set of names the quantifier is the conjunction of its instances,
+// each reading one field.
+
+const STATUS: &str = r#"s = [phase |-> "idle", sent |-> TRUE, done |-> FALSE]"#;
+
+#[test]
+fn a_universal_over_field_names_reads_each_field() {
+    holds(
+        "s",
+        STATUS,
+        r#"\A f \in {"sent", "done"} : s[f] \in BOOLEAN"#,
+    );
+    fails("s", STATUS, r#"\A f \in {"sent", "done"} : s[f] = TRUE"#);
+}
+
+#[test]
+fn an_existential_over_field_names_reads_each_field() {
+    holds("s", STATUS, r#"\E f \in {"sent", "done"} : s[f] = FALSE"#);
+    fails(
+        "s",
+        STATUS,
+        r#"\E f \in {"sent", "done"} : s[f] /\ f = "done""#,
+    );
+}

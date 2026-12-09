@@ -836,6 +836,11 @@ impl Bmc {
     /// property (the lasso encoding, issue #29) – and, for the latter, the
     /// fairness the `SPECIFICATION` states (issue #47), which no other kind
     /// of check assumes, and whether its loop may stutter (issue #51).
+    /// [`Self::prepare_lowered`], and again with record fields read through a
+    /// bound name unrolled when the specification does not type without it
+    /// ([`Lowerer::with_field_unrolling`]). A specification that types as
+    /// written is lowered exactly as before; one that still does not type
+    /// reports its first error.
     fn prepare_with_config_kind<'a>(
         spec: &'a LoadedSpec,
         module: &'a Module,
@@ -844,6 +849,40 @@ impl Bmc {
         inv_kind: InvKind,
         fairness: &[nixie_tla_syntax::FairnessClause<'_>],
         stuttering: crate::temporal::Stuttering,
+        tm: &mut TermManager,
+    ) -> core::result::Result<Self, SetupError> {
+        let first = Self::prepare_lowered(
+            spec,
+            module,
+            roles.clone(),
+            config,
+            inv_kind,
+            fairness,
+            stuttering,
+            false,
+            tm,
+        );
+        let Err(SetupError::Types(_)) = &first else {
+            return first;
+        };
+        match Self::prepare_lowered(
+            spec, module, roles, config, inv_kind, fairness, stuttering, true, tm,
+        ) {
+            Err(SetupError::Types(_)) => first,
+            unrolled => unrolled,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_lowered<'a>(
+        spec: &'a LoadedSpec,
+        module: &'a Module,
+        roles: SpecRoles<'a>,
+        config: &TlcConfig,
+        inv_kind: InvKind,
+        fairness: &[nixie_tla_syntax::FairnessClause<'_>],
+        stuttering: crate::temporal::Stuttering,
+        unroll_fields: bool,
         tm: &mut TermManager,
     ) -> core::result::Result<Self, SetupError> {
         let SpecRoles {
@@ -868,6 +907,9 @@ impl Bmc {
         // `Next` – the same name. Inference keys its environment by name, so
         // that would silently force two independent variables to one type.
         let mut low = Lowerer::new();
+        if unroll_fields {
+            low = low.with_field_unrolling();
+        }
         low.add_spec(spec);
         let mut dropped = 0usize;
         let mut unapplied: Vec<String> = Vec::new();

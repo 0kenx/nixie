@@ -1533,6 +1533,10 @@ pub struct Lowerer<'a> {
     inline_depth: usize,
     max_inline_depth: usize,
     step_budget: usize,
+    /// Whether a quantifier over a literal set of strings that indexes by its
+    /// variable is unrolled into its instances (see
+    /// [`Lowerer::with_field_unrolling`]).
+    unroll_field_quantifiers: bool,
 }
 
 /// A step of the lowering walk.
@@ -1765,7 +1769,25 @@ impl<'a> Lowerer<'a> {
             inline_depth: 0,
             max_inline_depth: DEFAULT_MAX_INLINE_DEPTH,
             step_budget: DEFAULT_STEP_BUDGET,
+            unroll_field_quantifiers: false,
         }
+    }
+
+    /// Unroll `\A f \in {"a", "b"} : P(f)` into `P("a") /\ P("b")` (and `\E`
+    /// into the disjunction) when `P` indexes something by `f`.
+    ///
+    /// That is how a specification reads a **record's fields by a bound
+    /// name**, `\A f \in {"sent", "done"} : s[f] \in BOOLEAN`. The fields
+    /// have their own types, so `s[f]` has no single one and inference
+    /// rejects the specification TLC accepts; each instance reads one field
+    /// by name and types on its own. The rewrite is exact, but it copies the
+    /// body once per name, so it is an option: a caller takes it after a
+    /// specification failed to type without it, and a function keyed by
+    /// strings – which types either way – keeps its quantifier.
+    #[must_use]
+    pub fn with_field_unrolling(mut self) -> Self {
+        self.unroll_field_quantifiers = true;
+        self
     }
 
     /// Override the inlining depth budget.
@@ -2177,6 +2199,24 @@ impl<'a> Lowerer<'a> {
                 let mut acc = body;
                 for (i, var) in names.iter().enumerate().rev() {
                     let set = take(i)?;
+                    if self.unroll_field_quantifiers
+                        && let Some(fields) = field_names_indexed_by(&set, &acc, var)
+                    {
+                        // `\A f \in {"a", "b"} : P(f)` is `P("a") /\ P("b")`,
+                        // and `\E` the disjunction. Each instance is a copy of
+                        // the body, so its binders get names of their own.
+                        let mut parts = Vec::with_capacity(fields.len());
+                        for field in &fields {
+                            let instance = subst_term(&acc, var, field);
+                            parts.push(self.refresh_binders(&instance));
+                        }
+                        acc = match kind {
+                            QuantKind::Forall => Kera::And(parts),
+                            _ => Kera::Or(parts),
+                        }
+                        .rc();
+                        continue;
+                    }
                     acc = match kind {
                         QuantKind::Forall => Kera::Forall {
                             var: var.clone(),
@@ -2577,6 +2617,32 @@ fn fold_kind(name: &str, argc: usize) -> Option<FoldOver> {
 ///
 /// A definition that refers to itself is recursive, and must not be inlined
 /// into itself. Walked with an explicit stack: the expression is user input.
+/// The field names a bound variable ranges over, when it indexes something
+/// ([`Lowerer::with_field_unrolling`]): the set must be a literal of strings,
+/// and the body must apply something to the variable.
+fn field_names_indexed_by(set: &KeraRef, body: &KeraRef, var: &Name) -> Option<Vec<KeraRef>> {
+    let Kera::SetEnum(elems) = set.as_ref() else {
+        return None;
+    };
+    if elems.is_empty() || !elems.iter().all(|e| matches!(e.as_ref(), Kera::Str(_))) {
+        return None;
+    }
+    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut stack = vec![body];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(Rc::as_ptr(t)) {
+            continue;
+        }
+        if let Kera::FunApp(_, index) = t.as_ref()
+            && matches!(index.as_ref(), Kera::Var(n) if n == var)
+        {
+            return Some(elems.clone());
+        }
+        stack.extend(t.children());
+    }
+    None
+}
+
 fn mentions_name(e: &Expr, name: &str) -> bool {
     let mut stack = vec![e];
     let mut budget = 1_000_000usize;

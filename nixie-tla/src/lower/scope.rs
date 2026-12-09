@@ -228,4 +228,30 @@ impl<'a> Lowerer<'a> {
         self.fresh += 1;
         Name(format!("{base}#{}", self.fresh))
     }
+
+    /// `t` with every binder in it renamed to a fresh name, occurrences
+    /// included: a copy of a subterm that will sit beside the original (or
+    /// beside another copy) keeps the binder-uniqueness invariant.
+    pub(crate) fn refresh_binders(&mut self, t: &crate::KeraRef) -> crate::KeraRef {
+        let mut binders: Vec<Name> = Vec::new();
+        let mut visited: std::collections::HashSet<*const crate::Kera> =
+            std::collections::HashSet::new();
+        let mut stack: Vec<&crate::KeraRef> = vec![t];
+        while let Some(x) = stack.pop() {
+            if !visited.insert(std::rc::Rc::as_ptr(x)) {
+                continue;
+            }
+            binders.extend(x.as_ref().binders().into_iter().cloned());
+            stack.extend(x.as_ref().children());
+        }
+        if binders.is_empty() {
+            return std::rc::Rc::clone(t);
+        }
+        let mut renames: std::collections::HashMap<Name, Name> = std::collections::HashMap::new();
+        for b in binders {
+            let fresh = self.fresh_name(&b.0);
+            renames.insert(b, fresh);
+        }
+        super::alpha_rename(t, &renames)
+    }
 }
