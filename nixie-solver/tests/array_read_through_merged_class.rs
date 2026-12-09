@@ -7,7 +7,8 @@
 //! a second store through a datatype, kept a read that contradicted nothing:
 //! the search answered with a model no array is, and the model check
 //! answered `unknown`. Z3 asserts both axioms for every `select` parent of a
-//! class; so does the refinement now, guarded by the merge. `nixie-tla`
+//! class; so does the refinement now – guarded by the merge where the
+//! chains meet through a datatype, as Z3's own keyed instance elsewhere. `nixie-tla`
 //! emits the second shape for a lasso that returns a queue to a store chain
 //! over itself.
 use nixie_solver::Context;

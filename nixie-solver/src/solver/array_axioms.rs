@@ -327,7 +327,12 @@ impl Solver {
         }
         let mut separated_pairs: FxHashSet<(TermId, TermId)> =
             collected.asserted_diseq_pairs.clone();
-        for &(a, b) in collected.eq_pairs.iter().chain(demanded.iter()) {
+        // Demand filters the pairs the refinement collected; it adds none.
+        // Walking the demand set itself minted a witness for every store a
+        // bounded unrolling offers against its base – each step's
+        // `x' = store(x, i, v)` disjunct is an alias – and a five-step
+        // token ring spent the whole instance budget on them (issue #191).
+        for &(a, b) in collected.eq_pairs.iter().chain(interface_pairs.iter()) {
             let key = unordered_pair(a, b);
             if separated_pairs.contains(&key) || !demanded.contains(&key) {
                 continue;
@@ -494,10 +499,27 @@ impl Solver {
         // a store chain over itself, and the datatype theory merges two such
         // chains. The search then kept `B[1]` apart from the merged array's
         // `[1]`, which no array is, and the model check answered `unknown`
-        // (issue #191). The lemma is guarded by the equality, so it holds in
-        // every branch; the new read of `B` seeds the next round, as Z3's
+        // (issue #191). The new read of `B` seeds the next round, as Z3's
         // does.
-        let mut class_row: Vec<TermId> = Vec::new();
+        //
+        // Two forms, by where the chains meet. Chains written over a datatype
+        // field meet through the datatype theory, which no array family sees:
+        // there the lemma is guarded by the merge, a fresh atom the search
+        // decides – a clause it propagates both ways, so a read that
+        // disagrees rules the merge out before it is made (the lasso queries
+        // behind #191 settle only so). Elsewhere the instance is Z3's own,
+        // `i = j \/ select(store(B, i, v), j) = select(B, j)`: keyed by the
+        // store and the index, valid unguarded, carried to `select(A, j)` by
+        // congruence. A guard atom per array, store and read there gave a
+        // bounded unrolling – every step offers several stores over the last
+        // step's array – thousands of atoms, and the witnesses their
+        // disequalities demanded spent the whole instance budget.
+        //
+        // Each entry is `(probe, instance)`. The model filter evaluates the
+        // probe, `i = j \/ A[j] = B[j]` over the search's own read: the
+        // unguarded instance alone always reads true – the model reads the
+        // store and its base from one array value.
+        let mut class_row: Vec<(TermId, TermId)> = Vec::new();
         {
             let mut stores_by_class: FxHashMap<u32, Vec<TermId>> = FxHashMap::default();
             let mut store_apps: Vec<TermId> = collected.store_apps.to_vec();
@@ -519,9 +541,15 @@ impl Solver {
                     continue;
                 };
                 for &store in stores {
-                    // A variable's alias is the alias path's, which reads
-                    // through the whole chain already.
+                    // A read of the store itself is the read-over-write
+                    // family's; one of a variable's alias is the alias path's;
+                    // one of a chain over the same base is the chain families'
+                    // (finite-disjunction extensionality, the swap rules) –
+                    // each reads through the whole chain already, and a pair
+                    // of twelve-deep chains took minutes to settle when this
+                    // family crossed their levels.
                     if store == array
+                        || chain_root(array, manager) == chain_root(store, manager)
                         || is_alias_pair(array, store, &collected.aliases)
                         || is_alias_pair(store, array, &collected.aliases)
                     {
@@ -530,51 +558,26 @@ impl Solver {
                     let Some((base, at, _)) = as_store(store, manager) else {
                         continue;
                     };
-                    // The lemma's read of the base is bounded: either a
-                    // term the problem already has, or a read of a base
-                    // that is not itself a store. Over the store spellings
-                    // of one array – a function updated under a disjunction,
-                    // each branch a chain equal to the others at the root –
-                    // an unbounded read paired every read with every
-                    // spelling and minted the next round's reads in turn:
-                    // twenty thousand instances that decided nothing
-                    // (`EWD840.tla`'s successor query).
-                    // The read exists, or its base's class has one at this
-                    // index already: the spellings of one array (merged at
-                    // the root by the self-read axiom) are one read.
                     let through = manager.mk_select(base, index);
-                    let served = collected.selects.iter().any(|&(s, _, _)| s == through)
-                        || self.euf.term_to_node(base).is_some_and(|nb| {
-                            collected.selects.iter().any(|&(_, other, idx)| {
-                                idx == index
-                                    && self
-                                        .euf
-                                        .term_to_node(other)
-                                        .is_some_and(|no| self.euf.are_equal_immutable(nb, no))
-                            })
-                        });
-                    if as_store(base, manager).is_some() && !served {
-                        continue;
-                    }
-                    self.arrays
-                        .class_row_guards
-                        .insert(unordered_pair(array, store));
-                    let merged = manager.mk_eq(array, store);
-                    let apart = manager.mk_not(merged);
                     let same_index = manager.mk_eq(at, index);
-                    let through = manager.mk_select(base, index);
                     let read = manager.mk_eq(sel_term, through);
-                    let lemma = manager.mk_or(vec![apart, same_index, read]);
-                    class_row.push(lemma);
+                    if field_rooted(array, manager) || field_rooted(store, manager) {
+                        self.arrays
+                            .class_row_guards
+                            .insert(unordered_pair(array, store));
+                        let merged = manager.mk_eq(array, store);
+                        let apart = manager.mk_not(merged);
+                        let lemma = manager.mk_or(vec![apart, same_index, read]);
+                        class_row.push((lemma, lemma));
+                    } else {
+                        let probe = manager.mk_or(vec![same_index, read]);
+                        let here = manager.mk_select(store, index);
+                        let at_store = manager.mk_eq(here, through);
+                        class_row.push((probe, manager.mk_or(vec![same_index, at_store])));
+                    }
                 }
             }
         }
-
-        // Model-filtered, as the upward closure is: each instance adds a
-        // synthetic read, and a candidate that already agrees with the lemma
-        // needs none of them (a merged lasso would otherwise mint the full
-        // reads x stores closure up front).
-        upward_candidates.extend(class_row);
 
         // ======== Phase 2.5: interface-equality atoms (Z3
         // `mk_interface_eqs`) ========
@@ -667,6 +670,27 @@ impl Solver {
                 {
                     continue;
                 }
+                to_add.push(inst);
+            }
+            // The class read-over-write instances (Phase 2.45), filtered by
+            // their probes; an unguarded instance is one per store and index,
+            // however many reads of the class ask for it.
+            let mut class_row_added: FxHashSet<TermId> = FxHashSet::default();
+            for &(probe, inst) in &class_row {
+                if self.arrays.array_axiom_instances.contains(&inst)
+                    || class_row_added.contains(&inst)
+                {
+                    continue;
+                }
+                if let Some(m) = model
+                    && matches!(
+                        self.eval_in_model(probe, m, manager, 0),
+                        Some(EvalVal::Bool(true))
+                    )
+                {
+                    continue;
+                }
+                class_row_added.insert(inst);
                 to_add.push(inst);
             }
         }
@@ -2266,6 +2290,26 @@ fn as_select(term: TermId, manager: &TermManager) -> Option<(TermId, TermId)> {
         TermKind::Select(array, index) => Some((array, index)),
         _ => None,
     }
+}
+
+/// Whether a chain of stores is written over a datatype field: two such
+/// chains meet through the datatype theory, which the array families never
+/// see (issue #191).
+fn field_rooted(term: TermId, manager: &TermManager) -> bool {
+    matches!(
+        manager.get(chain_root(term, manager)).map(|t| &t.kind),
+        Some(TermKind::DtSelector { .. })
+    )
+}
+
+/// The array a chain of `store`s is written over: `b` for
+/// `store(store(b, i, v), j, w)`, the term itself for a non-store.
+fn chain_root(term: TermId, manager: &TermManager) -> TermId {
+    let mut cur = term;
+    while let Some((base, _, _)) = as_store(cur, manager) {
+        cur = base;
+    }
+    cur
 }
 
 /// Whether `(a, b)` is a recorded `var = store` alias: `a` is a variable and

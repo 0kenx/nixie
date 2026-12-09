@@ -40,6 +40,8 @@ mod array_read_index;
 mod array_read_through_merged_class;
 #[path = "array_store_extensionality.rs"]
 mod array_store_extensionality;
+#[path = "array_unrolling_store_alternatives.rs"]
+mod array_unrolling_store_alternatives;
 #[path = "array_witness_demand.rs"]
 mod array_witness_demand;
 #[path = "audit_model_default_depth.rs"]
