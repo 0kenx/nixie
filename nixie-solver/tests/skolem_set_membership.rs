@@ -53,3 +53,40 @@ fn a_negated_universal_over_a_set_with_a_witness_is_sat() {
          (check-sat)\n";
     assert_eq!(first(script), "sat");
 }
+
+/// One connective deeper: the negated universal behind a disjunction. An
+/// existential at positive polarity under `or` / `not (and ..)` is Skolemized
+/// like a top-level one; left quantified, nothing decided it and the answer
+/// was `unknown`. `nixie-tla` writes this shape for `t \subseteq S /\ d`.
+#[test]
+fn a_negated_universal_behind_a_disjunction_is_skolemized() {
+    let shapes = [
+        "(assert (or (not (forall ((q Int)) (or (not (set.member q t)) (= q 0)))) d))",
+        "(assert (not (and (forall ((q Int)) (or (not (set.member q t)) (= q 0))) (not d))))",
+        "(assert (=> (not d) (not (forall ((q Int)) (or (not (set.member q t)) (= q 0))))))",
+    ];
+    for shape in shapes {
+        let script =
+            format!("{EMPTY}(declare-fun d () Bool)\n(assert (not d))\n{shape}\n(check-sat)\n");
+        assert_eq!(first(&script), "unsat", "{shape}");
+        // With a member outside `{0}` the witness exists.
+        let script = format!(
+            "(set-logic ALL)\n(declare-fun t () (Set Int))\n(declare-fun d () Bool)\n\
+             (assert (= t (set.singleton 1)))\n(assert (not d))\n{shape}\n(check-sat)\n"
+        );
+        assert_eq!(first(&script), "sat", "{shape}");
+    }
+}
+
+/// An existential whose polarity is not fixed – under an `ite` condition – is
+/// left alone: Skolemizing it would decide a formula the input does not state.
+#[test]
+fn an_existential_under_an_ite_condition_is_not_skolemized() {
+    let script = "(set-logic ALL)\n\
+         (declare-fun d () Bool)\n\
+         (declare-fun y () Int)\n\
+         (assert (or (ite (exists ((x Int)) (> x y)) false true) d))\n\
+         (assert (not d))\n\
+         (check-sat)\n";
+    assert_ne!(first(script), "sat");
+}

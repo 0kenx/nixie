@@ -1012,9 +1012,13 @@ Next == UNCHANGED t
 InvA == t \subseteq {0}
 InvB == \A x \in t : x = 0
 InvC == t \subseteq {0, 1}
+InvD == t \subseteq {0} /\ t # {7}
+InvE == (\A x \in t : x = 0) \/ t = {7}
 ====
 ";
-    for inv in ["InvA", "InvB", "InvC"] {
+    // `InvD` and `InvE` put the universal beside another conjunct or
+    // disjunct: its negation sits behind a connective in the query.
+    for inv in ["InvA", "InvB", "InvC", "InvD", "InvE"] {
         assert_eq!(claim(src, inv), Outcome::NoViolationWithin(2), "{inv}");
     }
 }

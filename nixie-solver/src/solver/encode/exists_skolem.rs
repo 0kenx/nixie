@@ -89,17 +89,22 @@ const MAX_SPINE_CONJUNCTS: usize = 4096;
 /// symbols are named positionally and interned, so two rewrites that both
 /// started from zero would make two unrelated existentials share one witness
 /// symbol – a strengthening that can turn `sat` into `unsat`.
+///
+/// `disjunctive` admits a conjunct whose existential sits behind a
+/// disjunction ([`existential_at_definite_polarity`]); the input's own
+/// assertions take it, quantifier instances do not.
 pub(crate) fn skolemize_asserted_existentials(
     term: TermId,
     manager: &mut TermManager,
     next_skolem_id: &mut u64,
+    disjunctive: bool,
 ) -> Option<TermId> {
-    let conjuncts = flatten_asserted_conjuncts(term, manager)?;
+    let conjuncts = flatten_asserted_conjuncts(term, manager, disjunctive)?;
 
     let mut rewritten: Vec<TermId> = Vec::with_capacity(conjuncts.len());
     let mut changed = false;
     for conjunct in conjuncts {
-        if !head_is_rewritable_quantifier(conjunct, manager) {
+        if !head_is_rewritable_quantifier(conjunct, manager, disjunctive) {
             rewritten.push(conjunct);
             continue;
         }
@@ -137,16 +142,79 @@ pub(crate) fn skolemize_asserted_existentials(
 /// carry the `exists` as an opaque Tseitin Boolean the SAT core can set
 /// freely, so the witness is never forced into the model (the set-theory
 /// A2 axiom; see the 2026-09-12 UFLRA study).
-fn head_is_rewritable_quantifier(term: TermId, manager: &TermManager) -> bool {
+fn head_is_rewritable_quantifier(term: TermId, manager: &TermManager, disjunctive: bool) -> bool {
     match manager.get(term).map(|t| &t.kind) {
         Some(TermKind::Exists { .. }) => true,
-        Some(TermKind::Not(inner)) => matches!(
-            manager.get(*inner).map(|t| &t.kind),
-            Some(TermKind::Forall { .. } | TermKind::Exists { .. })
-        ),
+        Some(TermKind::Not(inner))
+            if matches!(
+                manager.get(*inner).map(|t| &t.kind),
+                Some(TermKind::Forall { .. } | TermKind::Exists { .. })
+            ) =>
+        {
+            true
+        }
         Some(TermKind::Forall { body, .. }) => contains_positive_exists(*body, manager),
+        Some(TermKind::Or(_) | TermKind::Implies(..) | TermKind::Not(_)) if disjunctive => {
+            existential_at_definite_polarity(term, manager)
+        }
         _ => false,
     }
+}
+
+/// Whether a disjunctive conjunct holds an existential the NNF rewrite may
+/// Skolemize, and nothing the rewrite would get wrong.
+///
+/// `(or (not (forall ((x S)) φ)) d)` is `∃x. ¬φ ∨ d`, and Skolemizing it to
+/// `¬φ(sk) ∨ d` is equisatisfiable: a model with `d` true interprets `sk`
+/// anyhow, one with `d` false has the witness. An existential at positive
+/// polarity anywhere under `and` / `or` / `not` / `=>` is the textbook case
+/// (Z3's `nnf` + `skolemize`). Left quantified, the conjunct had no engine:
+/// the quantifier behind the disjunction is never registered, the search sets
+/// its Boolean freely, and the candidate model fails its check – `unknown` for
+/// `t = {} /\ ~(t \subseteq {"r"} /\ d)` (issue #184's shape, one connective
+/// deeper).
+///
+/// The walk descends only where the rewrite pushes polarity through. A
+/// quantifier anywhere else – under an `ite`, a Boolean `=`, an `xor`, an
+/// uninterpreted application – declines the whole conjunct: the NNF leaves
+/// those as atoms while the Skolemizer still descends into them, which would
+/// Skolemize an existential whose polarity is not fixed.
+fn existential_at_definite_polarity(term: TermId, manager: &TermManager) -> bool {
+    let mut stack: Vec<(TermId, bool)> = vec![(term, true)];
+    let mut visited: FxHashSet<(TermId, bool)> = FxHashSet::default();
+    let mut found = false;
+    while let Some((t, positive)) = stack.pop() {
+        if !visited.insert((t, positive)) {
+            continue;
+        }
+        if visited.len() > 100_000 {
+            return false;
+        }
+        let Some(node) = manager.get(t) else {
+            continue;
+        };
+        match &node.kind {
+            TermKind::Exists { body, .. } => {
+                found |= positive;
+                stack.push((*body, positive));
+            }
+            TermKind::Forall { body, .. } => {
+                found |= !positive;
+                stack.push((*body, positive));
+            }
+            TermKind::Not(a) => stack.push((*a, !positive)),
+            TermKind::And(args) | TermKind::Or(args) => {
+                stack.extend(args.iter().map(|&a| (a, positive)));
+            }
+            TermKind::Implies(a, b) => {
+                stack.push((*a, !positive));
+                stack.push((*b, positive));
+            }
+            _ if manager.contains_quantifier(t) => return false,
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Whether `body` contains an `Exists` that lands at **definite positive
@@ -235,7 +303,11 @@ fn contains_positive_exists(body: TermId, manager: &TermManager) -> bool {
 /// dropped conjuncts – which would drop assertions from the encoded problem.
 /// Children are pushed in reverse so the conjunct order is preserved, and the
 /// rebuilt conjunction is structurally the same formula.
-fn flatten_asserted_conjuncts(term: TermId, manager: &TermManager) -> Option<Vec<TermId>> {
+fn flatten_asserted_conjuncts(
+    term: TermId,
+    manager: &TermManager,
+    disjunctive: bool,
+) -> Option<Vec<TermId>> {
     let mut out: Vec<TermId> = Vec::new();
     let mut stack: Vec<TermId> = vec![term];
     let mut saw_rewritable = false;
@@ -250,7 +322,7 @@ fn flatten_asserted_conjuncts(term: TermId, manager: &TermManager) -> Option<Vec
                     stack.push(arg);
                 }
             }
-            Some(_) if head_is_rewritable_quantifier(current, manager) => {
+            Some(_) if head_is_rewritable_quantifier(current, manager, disjunctive) => {
                 saw_rewritable = true;
                 out.push(current);
             }

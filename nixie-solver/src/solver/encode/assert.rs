@@ -537,7 +537,7 @@ impl Solver {
         // Replace the existentials this assertion states unconditionally by
         // their Skolemization, so the ground solver *searches* for a witness
         // instead of MBQI guessing one.
-        let term_to_encode = self.skolemize_asserted_existentials(expanded, manager);
+        let term_to_encode = self.skolemize_input_existentials(expanded, manager);
         let term_to_encode = self.reduce_skolem_memberships(expanded, term_to_encode, manager);
         let row_lemma = self.binder_row_lemma(term_to_encode, manager);
         let (term_to_encode, mut obligations) =
@@ -869,7 +869,7 @@ impl Solver {
 
         // Replace the existentials this assertion states unconditionally by
         // their Skolemization (see `assert`).
-        let term_to_encode = self.skolemize_asserted_existentials(expanded, manager);
+        let term_to_encode = self.skolemize_input_existentials(expanded, manager);
         let term_to_encode = self.reduce_skolem_memberships(expanded, term_to_encode, manager);
         let row_lemma = self.binder_row_lemma(term_to_encode, manager);
         let (term_to_encode, mut obligations) =
@@ -979,8 +979,32 @@ impl Solver {
         term: TermId,
         manager: &mut TermManager,
     ) -> TermId {
+        self.skolemize_existentials(term, false, manager)
+    }
+
+    /// [`Self::skolemize_asserted_existentials`] for an assertion of the
+    /// input, where an existential behind a disjunction is Skolemized too
+    /// (`exists_skolem`'s `existential_at_definite_polarity`). A quantifier
+    /// instance keeps the narrower rule: its existential is the instance's
+    /// own premise, and a fresh constant per instance multiplied the ground
+    /// terms the search sees (a 0.4 s set family took 30 s).
+    fn skolemize_input_existentials(&mut self, term: TermId, manager: &mut TermManager) -> TermId {
+        self.skolemize_existentials(term, true, manager)
+    }
+
+    fn skolemize_existentials(
+        &mut self,
+        term: TermId,
+        disjunctive: bool,
+        manager: &mut TermManager,
+    ) -> TermId {
         let mut next_id = self.quant.next_skolem_id;
-        let rewritten = exists_skolem::skolemize_asserted_existentials(term, manager, &mut next_id);
+        let rewritten = exists_skolem::skolemize_asserted_existentials(
+            term,
+            manager,
+            &mut next_id,
+            disjunctive,
+        );
         self.quant.next_skolem_id = next_id;
         rewritten.unwrap_or(term)
     }
