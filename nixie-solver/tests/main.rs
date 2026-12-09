@@ -32,6 +32,8 @@ mod array_axiom_instantiation;
 mod array_field_of_datatype;
 #[path = "array_index_entailed_equal.rs"]
 mod array_index_entailed_equal;
+#[path = "array_lemma_equality_both_ways.rs"]
+mod array_lemma_equality_both_ways;
 #[path = "array_model_chain_walk.rs"]
 mod array_model_chain_walk;
 #[path = "array_read_index.rs"]

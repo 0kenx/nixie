@@ -65,6 +65,7 @@ use crate::prelude::*;
 use nixie_core::SortKind;
 use nixie_core::ast::{TermId, TermKind, TermManager, get_children};
 use nixie_core::sort::SortId;
+use nixie_sat::LBool;
 
 use super::{EvalVal, Solver};
 use nixie_theories::array::provably_distinct_indices;
@@ -347,6 +348,17 @@ impl Solver {
         // clauses can tell `build_read_over_write` which arrays need no eager
         // chain unfolding (the lever for deep `storecomm` chains).
         let mut candidates: Vec<TermId> = Vec::new();
+        let mut reverse_demands: Vec<ReverseDemand> = Vec::new();
+        // The array equalities the candidate of this round decides TRUE: the
+        // only ones whose reverse clause is built at all.
+        let decided_true: FxHashSet<TermId> = self
+            .atoms
+            .term_to_var
+            .iter()
+            .filter(|(_, var)| self.sat.model_value(**var) == LBool::True)
+            .map(|(&term, _)| term)
+            .collect();
+        let mut cross_pairs: Vec<(TermId, TermId)> = Vec::new();
         build_cardinality_refutations(manager, &collected, &mut candidates);
         let mut budget = WitnessBudget {
             used: self.arrays.array_witness_mints,
@@ -378,7 +390,16 @@ impl Solver {
             &self.arrays.array_axiom_instances,
             &mut candidates,
             &mut budget,
+            &mut reverse_demands,
+            &decided_true,
         );
+        // Built only for the equalities the candidate decided TRUE (the
+        // merge is on the table, and the clause either refutes it or carries
+        // its cell agreements); asserted here.
+        for demand in reverse_demands {
+            candidates.extend(demand.clauses);
+            cross_pairs.extend(demand.cross_pairs);
+        }
         self.arrays.array_witness_mints = budget.used;
         if budget.exhausted {
             self.arrays.array_witness_budget_exhausted = true;
@@ -386,8 +407,13 @@ impl Solver {
         let mut ssc_premise_pairs: Vec<(TermId, TermId)> = Vec::new();
         build_store_congruence(manager, &collected, &mut candidates, &mut ssc_premise_pairs);
         // Trichotomy for the premise pairs (lazy A1 for lemma-borne atoms:
-        // the assertion walk structurally cannot see them).
+        // the assertion walk structurally cannot see them): the congruence
+        // premises, and the index pairs a finite-disjunction reverse clause
+        // compares across the two chains.
         for (l, r) in &ssc_premise_pairs {
+            self.emit_collision_trichotomy(*l, *r, manager);
+        }
+        for (l, r) in &cross_pairs {
             self.emit_collision_trichotomy(*l, *r, manager);
         }
         // The upward closure runs FIRST: it defines synthetic reads one
@@ -2031,6 +2057,8 @@ fn build_extensionality_and_congruence(
     existing_instances: &FxHashSet<TermId>,
     candidates: &mut Vec<TermId>,
     budget: &mut WitnessBudget,
+    reverse_demands: &mut Vec<ReverseDemand>,
+    decided_true: &FxHashSet<TermId>,
 ) -> FxHashSet<TermId> {
     let mut finite_decided: FxHashSet<TermId> = FxHashSet::default();
     // Extensionality candidate pairs: the asserted array equalities, PLUS
@@ -2094,13 +2122,19 @@ fn build_extensionality_and_congruence(
         // equality) is decided, where the witness clause unfolded both
         // chains; it derives nothing for an asserted `a = b`, which the
         // write-map clause below settles as before.
-        if let Some(lemmas) = adjacent_swap_equivalence(a, b, &collected.aliases, manager) {
+        if let Some((lemmas, reverse)) =
+            adjacent_swap_equivalence(a, b, &collected.aliases, manager, decided_true)
+        {
             candidates.extend(lemmas);
+            reverse_demands.extend(reverse);
         }
-        if let Some((lemma, is_complete)) = finite_disjunction_extensionality(manager, a, b) {
-            candidates.push(lemma);
-            pair_complete = is_complete;
-            if is_complete {
+        if let Some(finite) = finite_disjunction_extensionality(manager, a, b, decided_true) {
+            candidates.push(finite.forward);
+            if !finite.reverse.clauses.is_empty() {
+                reverse_demands.push(finite.reverse);
+            }
+            pair_complete = finite.is_complete;
+            if finite.is_complete {
                 // The clause decides `a = b` with no array-read unfolding.
                 // Record both operands so `build_read_over_write` can skip the
                 // eager full-chain unfold for reads on them (lazy one-level RoW
@@ -2482,28 +2516,80 @@ fn index_distinctness_guard(
     }
 }
 
-/// Finite-disjunction extensionality for two store chains over a *common base*
-/// that write the *same index set*: returns the valid lemma
+/// Coincidence literals one reverse clause of
+/// [`finite_disjunction_extensionality`] may carry.  A one-sided index of one
+/// chain is compared with every index of the other, so two chains with
+/// disjoint index sets of `n` writes each would state `n²` of them; past this
+/// the condition's reverse clause is left out (a valid clause omitted, never
+/// an invalid one asserted – the pair then behaves as before this bound).
+const MAX_REVERSE_COINCIDENCES: usize = 16;
+
+/// The other direction of a clause whose first literal is an array equality
+/// `(= a b)`, for a candidate that decided it TRUE: the clauses, and the
+/// index pairs they compare across two chains (Int/Real terms that get a
+/// trichotomy once the clauses are asserted).
+struct ReverseDemand {
+    clauses: Vec<TermId>,
+    cross_pairs: Vec<(TermId, TermId)>,
+}
+
+/// What [`finite_disjunction_extensionality`] states for one pair.
+struct FiniteDisjunction {
+    /// `a = b ∨ ⋁ differ-conditions`.
+    forward: TermId,
+    /// The other direction, one clause per differ-condition (see the
+    /// function's doc), demanded by a candidate that decides the equality.
+    reverse: ReverseDemand,
+    is_complete: bool,
+}
+
+/// Finite-disjunction extensionality for two store chains over a *common base*:
+/// returns the valid lemma
 /// `a = b ∨ ∨_{k∈K} val_a(k) ≠ val_b(k)`, where each `val_·(k)` is the chain's
-/// value TERM at `k`.  Because the operands share a base and an index set, the
-/// two arrays can differ only at `K`, so this single clause fully decides the
-/// pair – and it compares value terms directly (no `select`, no
-/// read-over-write unfolding), so a depth-60 `storecomm` chain becomes one flat
-/// clause instead of a 60-deep unfolding that costs seconds per refinement
-/// round.  Returns `None` when the precondition (common base + same index set +
-/// at least one store) does not hold, so the caller falls back to the
-/// fresh-witness extensionality.
+/// value TERM at `k`.  Because the operands share a base, the two arrays can
+/// differ only at `K`, so this one clause fully decides the pair – and it
+/// compares value terms directly (no `select`, no read-over-write unfolding),
+/// so a depth-60 `storecomm` chain becomes one flat clause instead of a 60-deep
+/// unfolding that costs seconds per refinement round.  Returns `None` when the
+/// precondition (common base + at least one store on each side) does not
+/// hold, so the caller falls back to the fresh-witness extensionality.
+///
+/// The clause is stated **both ways**, the reverse on demand.  Forward alone
+/// leaves `a = b` a literal the core may decide TRUE for free once a
+/// differ-condition is settled – and a true array equality is a congruence
+/// merge the lazy theory has no read to refute: two lemma-borne stores over
+/// one base, `store(base, i1, e)` and `store(base, i2, e)` with `e = base[i2]`
+/// and `e ≠ base[i1]`, merged in the candidate although they differ at `i1`,
+/// and the model rendered from the merged class falsified the assertion that
+/// named one of them (the `swap` cell `swap_invalid_t3_pp_sf_ai_00003_007`:
+/// `unknown` where the verdict was `sat`).  So each differ-condition `D` is
+/// also the conclusion of `a = b ∧ guards → agreement-or-coincidence`: for a
+/// shared index `val_a = val_b`; for a one-sided index `k` of chain `a`,
+/// `val_a(k) = base[k]` unless `k` is one of `b`'s indices by value (the maps
+/// compare index terms, and two terms may denote one cell).  A true `a = b`
+/// now carries its cell agreements, and the spurious merge is a conflict the
+/// moment the values differ.
+///
+/// The reverse is **demanded, not volunteered**: built and asserted in a
+/// round only for an equality that round's candidate decides TRUE
+/// (`decided_true`, collected off the search's assignment by the caller).
+/// Asserted for every pair, the clauses cost a search that never decides one
+/// of these equalities true its atoms and splits – `cs_dekker` (QF_ANIA,
+/// `unsat`) went from 50 s to past 200 s, `floppy2_..c_7` from 4 s to 66 s –
+/// and merely built every round they cost the `floppy2` cells their
+/// coincidence terms (48 s → 68 s).
 fn finite_disjunction_extensionality(
     manager: &mut TermManager,
     a: TermId,
     b: TermId,
-) -> Option<(TermId, bool)> {
-    // Returns `(lemma, is_complete)`.  `is_complete` is true only when the
-    // clause decides `a = b` with no array-select unfolding – a common
-    // free-variable base whose every compared value is scalar (variable /
-    // constant / arithmetic / UF).  `storecomm` qualifies (base `a1`, values
-    // are free `e_i`); `swap`/`read8` do not (values are `select`s), so their
-    // reads must still be unfolded and the caller keeps the eager path.
+    decided_true: &FxHashSet<TermId>,
+) -> Option<FiniteDisjunction> {
+    // `is_complete` is true only when the clause decides `a = b` with no
+    // array-select unfolding – a common free-variable base whose every
+    // compared value is scalar (variable / constant / arithmetic / UF).
+    // `storecomm` qualifies (base `a1`, values are free `e_i`); `swap`/`read8`
+    // do not (values are `select`s), so their reads must still be unfolded
+    // and the caller keeps the eager path.
     let (ba, ma) = direct_store_map(a, manager)?;
     let (bb, mb) = direct_store_map(b, manager)?;
     if ma.is_empty() || ba != bb {
@@ -2547,12 +2633,53 @@ fn finite_disjunction_extensionality(
     // side).  All comparisons are on value terms / opaque base reads – no
     // read-over-write unfolding – so this is a flat clause regardless of chain
     // depth.
-    let mut disjuncts: Vec<TermId> = vec![manager.mk_eq(a, b)];
+    // One differ-condition per entry: the negated agreement as the forward
+    // clause states it.  The agreement itself, and – for a one-sided index –
+    // the coincidences that excuse it (the other chain writes that cell too,
+    // under another term for the same index), are collected for the reverse
+    // clause only when the candidate decided `a = b` TRUE: built for every
+    // pair, the terms alone cost the Automizer cells a round's worth of
+    // interning each (`floppy2_..c_3`, 48 s → 68 s).
+    let same = manager.mk_eq(a, b);
+    let wanted = decided_true.contains(&same);
+    let mut disjuncts: Vec<TermId> = vec![same];
+    let mut cross_pairs: Vec<(TermId, TermId)> = Vec::new();
+    struct Condition {
+        agrees: Vec<TermId>,
+        coincidences: Vec<TermId>,
+    }
+    let mut conditions: Vec<Condition> = Vec::new();
+    fn numeric_pair(
+        manager: &TermManager,
+        l: TermId,
+        r: TermId,
+        cross_pairs: &mut Vec<(TermId, TermId)>,
+    ) {
+        let numeric = |t: &TermId| {
+            manager.get(*t).is_some_and(|n| {
+                n.sort == manager.sorts.int_sort || n.sort == manager.sorts.real_sort
+            })
+        };
+        if l != r
+            && numeric(&l)
+            && numeric(&r)
+            && !cross_pairs.contains(&(l, r))
+            && !cross_pairs.contains(&(r, l))
+        {
+            cross_pairs.push((l, r));
+        }
+    }
     for (idx, va) in &ma {
         match mb.iter().find(|(i, _)| *i == *idx) {
             Some((_, vb)) if vb != va => {
                 let eq = manager.mk_eq(*va, *vb);
                 disjuncts.push(manager.mk_not(eq));
+                if wanted {
+                    conditions.push(Condition {
+                        agrees: vec![eq],
+                        coincidences: Vec::new(),
+                    });
+                }
             }
             Some(_) => {} // shared index, equal value terms – cannot witness a diff
             None => {
@@ -2560,6 +2687,17 @@ fn finite_disjunction_extensionality(
                 let br = manager.mk_select(base, *idx);
                 let eq = manager.mk_eq(*va, br);
                 disjuncts.push(manager.mk_not(eq));
+                if wanted {
+                    let mut coincidences = Vec::new();
+                    for (j, _) in &mb {
+                        numeric_pair(manager, *idx, *j, &mut cross_pairs);
+                        coincidences.push(manager.mk_eq(*idx, *j));
+                    }
+                    conditions.push(Condition {
+                        agrees: vec![eq],
+                        coincidences,
+                    });
+                }
             }
         }
     }
@@ -2569,6 +2707,17 @@ fn finite_disjunction_extensionality(
             let br = manager.mk_select(base, *idx);
             let eq = manager.mk_eq(br, *vb);
             disjuncts.push(manager.mk_not(eq));
+            if wanted {
+                let mut coincidences = Vec::new();
+                for (j, _) in &ma {
+                    numeric_pair(manager, *idx, *j, &mut cross_pairs);
+                    coincidences.push(manager.mk_eq(*idx, *j));
+                }
+                conditions.push(Condition {
+                    agrees: vec![eq],
+                    coincidences,
+                });
+            }
         }
     }
     // A single-disjunct lemma is just `a = b`, which is valid precisely when
@@ -2584,14 +2733,44 @@ fn finite_disjunction_extensionality(
     // Combine both chains' guards into one antecedent.  `guard_a`/`guard_b`
     // are `None` when trivially true, so the common `storecomm` case keeps the
     // exact lemma it had before this guard existed.
-    let combined_guard = match (guard_a, guard_b) {
-        (None, None) => None,
-        (Some(g), None) | (None, Some(g)) => Some(g),
-        (Some(ga), Some(gb)) => Some(manager.mk_and([ga, gb])),
+    let guards: Vec<TermId> = [guard_a, guard_b].into_iter().flatten().collect();
+    let forward = match &guards[..] {
+        [] => clause,
+        [g] => manager.mk_implies(*g, clause),
+        _ => {
+            let both = manager.mk_and(guards.iter().copied());
+            manager.mk_implies(both, clause)
+        }
     };
-    Some(match combined_guard {
-        None => (clause, is_complete),
-        Some(g) => (manager.mk_implies(g, clause), is_complete),
+    // The other direction, one clause per condition: `a = b ∧ guards →
+    // agreement ∨ coincidences`.  With no condition the forward clause is
+    // the unconditional `a = b`, and there is nothing to reverse.
+    let mut reverse = Vec::with_capacity(conditions.len());
+    if !conditions.is_empty() {
+        let mut antecedent: Vec<TermId> = guards;
+        antecedent.push(same);
+        let antecedent = manager.mk_and(antecedent);
+        for condition in conditions {
+            if condition.coincidences.len() > MAX_REVERSE_COINCIDENCES {
+                continue;
+            }
+            let mut literals = condition.coincidences;
+            literals.extend(condition.agrees);
+            let conclusion = if literals.len() == 1 {
+                literals[0]
+            } else {
+                manager.mk_or(literals)
+            };
+            reverse.push(manager.mk_implies(antecedent, conclusion));
+        }
+    }
+    Some(FiniteDisjunction {
+        forward,
+        reverse: ReverseDemand {
+            clauses: reverse,
+            cross_pairs,
+        },
+        is_complete,
     })
 }
 
@@ -2619,7 +2798,8 @@ fn adjacent_swap_equivalence(
     b: TermId,
     aliases: &FxHashMap<TermId, Vec<TermId>>,
     manager: &mut TermManager,
-) -> Option<Vec<TermId>> {
+    decided_true: &FxHashSet<TermId>,
+) -> Option<(Vec<TermId>, Option<ReverseDemand>)> {
     let (base_a, chain_a, guards_a) = ordered_store_chain(a, aliases, manager)?;
     let (base_b, chain_b, guards_b) = ordered_store_chain(b, aliases, manager)?;
     if base_a != base_b || chain_a.len() != chain_b.len() || chain_a.len() < 2 {
@@ -2665,10 +2845,35 @@ fn adjacent_swap_equivalence(
     let mut first = negated_aliases.clone();
     first.push(cells_coincide);
     first.push(same);
-    let mut second = negated_aliases;
+    let mut second = negated_aliases.clone();
     second.push(values_differ);
     second.push(same);
-    Some(vec![manager.mk_or(first), manager.mk_or(second)])
+    // The other direction: `aliases ∧ a = b → i ≠ j ∨ u = v ∨ a suffix write
+    // hits the shared cell`.  Forward alone leaves `a = b` free once both
+    // clauses are satisfied by their first literals – the writes share a cell
+    // and differ – and a true array equality is a congruence merge no read
+    // may be there to refute (see [`finite_disjunction_extensionality`]).
+    // With `i = j` the two chains read `v` and `u` at that cell, so equal
+    // chains need `u = v` – unless a write of the common outer suffix lands
+    // on the same cell afterwards and covers the difference (the "further
+    // case of equality" the forward direction leaves to the ordinary path).
+    // That case is an index coincidence by value, so it is stated as one.
+    // Built only for a candidate that decided `a = b` TRUE (the same
+    // demand rule as the finite-disjunction reverse).
+    let reverse = decided_true.contains(&same).then(|| {
+        let mut third = negated_aliases;
+        third.push(manager.mk_not(same));
+        third.push(manager.mk_not(cells_coincide));
+        third.push(manager.mk_eq(u, v));
+        for (suffix_index, _) in &chain_a[..at] {
+            third.push(manager.mk_eq(*suffix_index, i));
+        }
+        ReverseDemand {
+            clauses: vec![manager.mk_or(third)],
+            cross_pairs: Vec::new(),
+        }
+    });
+    Some((vec![manager.mk_or(first), manager.mk_or(second)], reverse))
 }
 
 /// An array term resolved through its `var = store` aliases into its ordered

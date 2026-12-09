@@ -47,6 +47,8 @@ fn an_existing_witness_does_not_spend_the_next_rounds_budget() {
         &FxHashSet::default(),
         &mut candidates,
         &mut budget,
+        &mut Vec::new(),
+        &FxHashSet::default(),
     );
     assert_eq!(budget.used, 1);
     assert_eq!(candidates.len(), 1);
@@ -64,6 +66,8 @@ fn an_existing_witness_does_not_spend_the_next_rounds_budget() {
         &existing,
         &mut candidates,
         &mut budget,
+        &mut Vec::new(),
+        &FxHashSet::default(),
     );
     assert_eq!(budget.used, MAX_ARRAY_WITNESS_PAIRS);
     assert!(!budget.exhausted);
@@ -102,6 +106,8 @@ fn a_derived_array_equality_materializes_its_read_consequence() {
         &FxHashSet::default(),
         &mut candidates,
         &mut budget,
+        &mut Vec::new(),
+        &FxHashSet::default(),
     );
     let read_b = tm.mk_select(b, i);
     let reads_equal = tm.mk_eq(read_a, read_b);
