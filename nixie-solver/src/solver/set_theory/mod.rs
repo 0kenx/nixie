@@ -260,7 +260,14 @@ fn support_with(
 /// so is `d`. The same holds transitively for an equality to a set that is
 /// itself pinned, hence the fixpoint. Only top-level conjuncts count: an
 /// equality under a `not`, an `or` or an implication is not a fact about
-/// the stack, and a pin read off one would be a fabrication.
+/// the stack, and a pin read off one would be a fabrication – with one
+/// exception: an asserted disjunction **every** branch of which equates a set
+/// variable with some term ([`confined_by`]) pins it to those terms' supports
+/// together, since one of the branches holds in every model. That is a
+/// transition relation's frame: `b' = b \ {e}` in one action and
+/// `UNCHANGED b` in another confine `b'` to `b`'s members either way (issue
+/// #203; unpinned, `b'` took a slack, and its cardinality the whole cone of
+/// every branch and its twins).
 ///
 /// What a pin buys is the shape of a disequality witness. A pair whose two
 /// sides are both confined differs – if it differs – at an element of the
@@ -289,6 +296,10 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
     let mut subsets: Vec<(TermId, TermId)> = Vec::new();
     // One arm of a mux over sets: `(=> c (= v t))`, `v` a set-sorted variable.
     let mut mux_arms: Vec<(TermId, TermId, TermId)> = Vec::new();
+    // A set variable every branch of an asserted disjunction equates with
+    // one of these terms: see [`confined_by`].
+    let mut disjunctive: Vec<(TermId, Vec<TermId>)> = Vec::new();
+    let mut confined_memo: FxHashMap<TermId, Confined> = FxHashMap::default();
     let mut seen: FxHashSet<TermId> = FxHashSet::default();
     let mut stack: Vec<TermId> = roots.to_vec();
     while let Some(t) = stack.pop() {
@@ -309,6 +320,10 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
                 if is_set_sorted(*a, manager) && is_set_sorted(*c, manager) && a != c =>
             {
                 subsets.push((*a, *c));
+            }
+            TermKind::Or(_) | TermKind::Ite(..) => {
+                let confined = confined_by(t, manager, &mut confined_memo);
+                disjunctive.extend(confined.iter().map(|(&v, ts)| (v, ts.clone())));
             }
             TermKind::Implies(c, body) => {
                 if let Some(d) = manager.get(*body)
@@ -346,14 +361,29 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
     }
     let mut pins: Pins = Pins::default();
     let mut uppers: Pins = Pins::default();
+    // The lists the supports read: the pins, and – for a set with none – its
+    // upper bound. A bound is a list every member of the set is in, which is
+    // all a support claims (its elements are candidates, membership decides),
+    // so a set bounded by a confined one is confined: `Init` choosing
+    // `s \subseteq {…}` confines `s` and every pin built over it – a
+    // transition's `s' = s \ {e}`, its count – where an equality alone
+    // confined nothing (issue #203).
+    let view = |pins: &Pins, uppers: &Pins| -> Pins {
+        let mut v = pins.clone();
+        for (k, list) in uppers {
+            v.entry(*k).or_insert_with(|| list.clone());
+        }
+        v
+    };
     loop {
         let mut changed = false;
+        let confined = view(&pins, &uppers);
         for &(a, b) in &eqs {
             for (x, y) in [(a, b), (b, a)] {
                 if pins.contains_key(&x) {
                     continue;
                 }
-                if let Some(list) = support_with(y, manager, 0, &pins) {
+                if let Some(list) = support_with(y, manager, 0, &confined) {
                     pins.insert(x, list);
                     changed = true;
                 }
@@ -364,11 +394,34 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
                 continue;
             }
             if let (Some(mut xs), Some(ys)) = (
-                support_with(t, manager, 0, &pins),
-                support_with(e, manager, 0, &pins),
+                support_with(t, manager, 0, &confined),
+                support_with(e, manager, 0, &confined),
             ) {
                 xs.extend(ys);
                 pins.insert(v, xs);
+                changed = true;
+            }
+        }
+        // A disjunctive pin: `v` is one of the listed terms in every model,
+        // so a list of confined terms confines it – the same argument as the
+        // mux, over any number of branches.
+        for (v, ts) in &disjunctive {
+            if pins.contains_key(v) {
+                continue;
+            }
+            let mut xs: Vec<TermId> = Vec::new();
+            let mut all = true;
+            for &t in ts {
+                match support_with(t, manager, 0, &confined) {
+                    Some(list) => xs.extend(list),
+                    None => {
+                        all = false;
+                        break;
+                    }
+                }
+            }
+            if all {
+                pins.insert(*v, xs);
                 changed = true;
             }
         }
@@ -377,9 +430,7 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
                 continue;
             }
             // The bound's own support, or its bound (a subset of a subset).
-            if let Some(list) =
-                support_with(c, manager, 0, &pins).or_else(|| uppers.get(&c).cloned())
-            {
+            if let Some(list) = support_with(c, manager, 0, &confined) {
                 uppers.insert(a, list);
                 changed = true;
             }
@@ -388,7 +439,87 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
             break;
         }
     }
-    (pins, uppers)
+    (view(&pins, &uppers), uppers)
+}
+
+/// For each set variable a formula confines, the terms it equals one of.
+type Confined = FxHashMap<TermId, Vec<TermId>>;
+
+/// The set variables `t` **confines**: `v ↦ [t₁, …, tₖ]` when every model of
+/// `t` makes `v` equal to one of the `tᵢ`.
+///
+/// An equality `(= v u)` confines `v` to `[u]`; a conjunction confines what
+/// any of its conjuncts does; a disjunction (or a Boolean `ite`, a disjunction
+/// of its two guarded branches) confines what *every* branch does, to the
+/// branches' lists together. This is the frame of a transition relation: a
+/// next-state set every action assigns (`b' = b \ {e}` in one, `UNCHANGED b`
+/// in another) is one of those terms, whichever action is taken. Read only
+/// off an **asserted** disjunction ([`pinned_supports`]), so the confinement
+/// is a fact about every model of the stack; a branch that does not assign
+/// `v` leaves it unconfined.
+fn confined_by(t: TermId, manager: &TermManager, memo: &mut FxHashMap<TermId, Confined>) -> Confined {
+    if let Some(c) = memo.get(&t) {
+        return c.clone();
+    }
+    let out: Confined = match manager.get(t).map(|d| d.kind.clone()) {
+        Some(TermKind::Eq(a, b)) => {
+            let mut c = Confined::default();
+            for (v, u) in [(a, b), (b, a)] {
+                if v != u
+                    && matches!(manager.get(v).map(|d| &d.kind), Some(TermKind::Var(_)))
+                    && is_set_sorted(v, manager)
+                    && is_set_sorted(u, manager)
+                {
+                    c.entry(v).or_insert_with(|| vec![u]);
+                }
+            }
+            c
+        }
+        Some(TermKind::And(args)) => {
+            let mut c = Confined::default();
+            for &arg in &args {
+                for (v, ts) in confined_by(arg, manager, memo) {
+                    // Either conjunct's confinement holds; the first is kept.
+                    c.entry(v).or_insert(ts);
+                }
+            }
+            c
+        }
+        Some(TermKind::Or(args)) => {
+            let mut branches = args.iter();
+            let mut c = match branches.next() {
+                Some(&first) => confined_by(first, manager, memo),
+                None => Confined::default(),
+            };
+            for &arg in branches {
+                if c.is_empty() {
+                    break;
+                }
+                let next = confined_by(arg, manager, memo);
+                c.retain(|v, _| next.contains_key(v));
+                for (v, ts) in &mut c {
+                    if let Some(more) = next.get(v) {
+                        ts.extend(more.iter().copied());
+                    }
+                }
+            }
+            c
+        }
+        Some(TermKind::Ite(_, x, y)) if manager.get(t).is_some_and(|d| d.sort == manager.sorts.bool_sort) => {
+            let mut c = confined_by(x, manager, memo);
+            let other = confined_by(y, manager, memo);
+            c.retain(|v, _| other.contains_key(v));
+            for (v, ts) in &mut c {
+                if let Some(more) = other.get(v) {
+                    ts.extend(more.iter().copied());
+                }
+            }
+            c
+        }
+        _ => Confined::default(),
+    };
+    memo.insert(t, out.clone());
+    out
 }
 
 /// How a related pair of sets states that it differs, when it differs.

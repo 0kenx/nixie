@@ -1429,6 +1429,37 @@ impl Solver {
         for &t in &order {
             structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
         }
+        // Depth is not the whole dependency: a compound over an opaque
+        // operand reads the operand's class, whose value may be a *deeper*
+        // compound's. `b1 = b0 \ {e}` beside `b0 = {e0} \cup … \cup {e29}`
+        // folded the shallow `b0 \ {e}` first, read `b0` unvalued, and kept
+        // that as its value – `b1` then had none, the sort rolled back, and
+        // every transition removing a member of a literal set was `unknown`
+        // at its model. Fold the unvalued terms again while that values more
+        // of them.
+        loop {
+            let unvalued: Vec<TermId> = order
+                .iter()
+                .copied()
+                .filter(|t| matches!(values.get(t), Some(None)))
+                .collect();
+            if unvalued.is_empty() {
+                break;
+            }
+            for t in &unvalued {
+                values.remove(t);
+            }
+            for &t in &order {
+                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+            }
+            let still = order
+                .iter()
+                .filter(|t| matches!(values.get(t), Some(None)))
+                .count();
+            if still >= unvalued.len() {
+                break;
+            }
+        }
 
         // ======== intersection-sharing repair ========
         // A compound whose target is smaller than its operands' combined

@@ -23,7 +23,9 @@
 //! For a **cone** of set terms – every set under `set.card`/`set.choose`,
 //! closed under the operands of `∪`/`∩`/`\`/`ite`/`~`, their *twins* (the
 //! `a ∩ b` of every `a ∪ b` and vice versa), and set-equality/subset
-//! neighbours:
+//! neighbours, but not under the operands of a set whose members are
+//! confined to a known list, which is a **leaf** counted exactly by its own
+//! equation (it has no slack for the lattice to pin):
 //!
 //! 1. **Counting equation.** `|s| = Σ_e ite(e ∈ s ∧ e is first of its
 //!    equivalence class in s, 1, 0) + slack_s`, with `slack_s ≥ 0`. The sum
@@ -79,9 +81,9 @@
 //!
 //! # Caps
 //!
-//! The cone is capped ([`MAX_CONE_SETS`]), and so is the element list that
-//! the counting sums run over ([`MAX_COUNT_ELEMENTS`]) because the
-//! de-duplication guards are quadratic in it. Overflowing a cap raises the
+//! The cone is capped ([`MAX_CONE_SETS`]), and so are the de-duplication
+//! guards the counting sums build ([`MAX_COUNT_ELEMENTS`]), which are
+//! quadratic in the elements that are not literals. Overflowing a cap raises the
 //! honesty gate – the price of the bound is `Unknown`, never a silently
 //! weaker encoding.
 
@@ -97,9 +99,10 @@ fn max_cone_sets(knobs: &crate::knobs::SolverKnobs) -> usize {
     knobs.set_cone_sets
 }
 
-/// Cap on the number of ground elements the counting sums run over; the
-/// de-duplication guards are quadratic in this. A row of the solver's
-/// knobs (`NIXIE_CAPS`), reported on firing.
+/// Cap on the counting sums' de-duplication guards, as an element count:
+/// a cone's guards may number as many as the pairs of this many non-literal
+/// elements in each of [`max_cone_sets`] counting equations. A row of the
+/// solver's knobs (`NIXIE_CAPS`), reported on firing.
 fn max_count_elements(knobs: &crate::knobs::SolverKnobs) -> usize {
     knobs.set_count_elements
 }
@@ -287,6 +290,8 @@ pub(super) fn reduce(
         };
         let mut worklist: Vec<TermId> = seeds;
         let mut capped = false;
+        // The cone's sets whose members are confined to a known list.
+        let mut exact: FxHashSet<TermId> = FxHashSet::default();
         while let Some(t) = worklist.pop() {
             if !cone.in_cone.insert(t) {
                 continue;
@@ -298,7 +303,18 @@ pub(super) fn reduce(
                 capped = true;
                 break;
             }
+            // A set whose members are confined to a known list is counted
+            // exactly by its own counting equation – it has no slack, so
+            // there is no region of it the lattice below could pin – and its
+            // operands and their twins add nothing to its count: it is a
+            // leaf. Expanding it is what made the cone of a literal set
+            // literal-many unions deep, each with its twin, and every
+            // transition's `S \ {e}` over such a set a cone of its own.
+            if support(t, manager).is_some() {
+                exact.insert(t);
+            }
             match shape_of(t, manager) {
+                _ if exact.contains(&t) => {}
                 // The relation operators: leaves of the cone. Their
                 // operands live in *other element sorts* (the joined,
                 // paired or transposed tuple sorts), so same-sort
@@ -348,6 +364,16 @@ pub(super) fn reduce(
             // `f x`/`f y`, an array `select` collapsing onto a stored set)
             // constrains the two sizes just as hard, and the equality⇒card
             // rule below needs both sides in the cone to state it.
+            //
+            // Not a leaf's: a confined set's count is its exact sum whatever
+            // it is related to, and a neighbour with a slack reaches its own
+            // relations from itself. Following them from a leaf pulled every
+            // set a step's equalities touch into the cone of one confined
+            // seed – a hundred and fifty counting rows the arithmetic
+            // propagated every bound through, for a count no row changed.
+            if exact.contains(&t) {
+                continue;
+            }
             for &(a, b) in relations {
                 if a == t {
                     worklist.push(b);
@@ -407,15 +433,36 @@ pub(super) fn reduce(
         // ======== the ground elements the sums run over ========
         let empty_list: Vec<TermId> = Vec::new();
         let ground_elements: &[TermId] = elements.get(&elem_sort).unwrap_or(&empty_list);
-        // A list of integer literals needs no de-duplication guards at all
-        // (see `counting_equation`), so the cap below does not apply to it:
-        // the cap prices the guards, and the literal-only sum is linear.
-        let literal_only = ground_elements.iter().all(|&e| is_int_literal(e, manager));
+        // The de-duplication guards are what this cap prices: one per pair
+        // of a counting sum's elements that are not both literals (two
+        // distinct literals are two distinct values, so their guard is
+        // always true and is not built – see `counting_equation`), summed
+        // over the cone's counting equations, each over its own list – a
+        // confined set's support, else the ground elements. The budget is
+        // the guards the two caps together allowed at their worst – a list
+        // of `cap` non-literal elements in each of `max_cone_sets` sets – so
+        // a cone of confined sets, or of literals, counts at no greater cost
+        // whatever its length.
         let cap = max_count_elements(knobs);
-        if ground_elements.len() > cap && !literal_only {
-            // The de-duplication guards are quadratic; decline honestly
-            // rather than emit a quadratic blowup or (worse) an
-            // under-constrained sum.
+        let budget = (cap.saturating_mul(cap.saturating_sub(1)) / 2)
+            .saturating_mul(max_cone_sets(knobs));
+        let ground_pairs = guarded_pairs(ground_elements, manager);
+        let mut guards = 0usize;
+        for &set in &cone.sets {
+            if matches!(
+                shape_of(set, manager),
+                Shape::Empty | Shape::Singleton(_) | Shape::Univ | Shape::Complement(_)
+            ) {
+                continue;
+            }
+            guards = guards.saturating_add(match support(set, manager) {
+                Some(list) => guarded_pairs(&list, manager),
+                None => ground_pairs,
+            });
+        }
+        if guards > budget {
+            // Decline honestly rather than emit a quadratic blowup or (worse)
+            // an under-constrained sum.
             crate::solver::caps::report_fired("set_count_elements", ground_elements.len(), cap);
             incomplete = true;
             continue;
@@ -453,7 +500,15 @@ pub(super) fn reduce(
                 axioms.push(manager.mk_ge(slack, zero));
             }
 
-            match shape_of(set, manager) {
+            let shape = shape_of(set, manager);
+            if exact.contains(&set)
+                && !matches!(shape, Shape::Empty | Shape::Singleton(_) | Shape::Univ)
+            {
+                // A leaf: its exact count is the whole of what it says.
+                counting_equation(&cone, set, card, ground_elements, pins, manager, axioms);
+                continue;
+            }
+            match shape {
                 Shape::Empty => {
                     axioms.push(manager.mk_eq(card, zero));
                 }
@@ -708,14 +763,12 @@ pub(super) fn reduce(
 /// is an equality *atom*, which the SAT/EUF layer decides, so classes merge
 /// dynamically rather than syntactically.
 ///
-/// A list of **integer literals** is de-duplicated syntactically instead:
-/// hash-consing gives equal values one `TermId`, so the distinct ids are the
-/// equivalence classes, and each contributes `ite(e ∈ s, 1, 0)` with no
-/// guard. The generic guards are quadratic in the list (one conjunction per
-/// earlier element); the literal-only sum is linear, which is also why the
-/// element cap does not apply to it. The sum is the same function of the
-/// membership atoms either way: a literal is never equal to another literal
-/// of the list, so its generic guard is always true.
+/// Two **literals** (integer, string, Boolean) need no guard between them:
+/// hash-consing gives one value one `TermId`, so two distinct literals are two
+/// distinct values and their guard is always true. Only the pairs with a
+/// non-literal side are guarded, so a list of literals sums linearly however
+/// long it is; the generic guards are quadratic in the non-literal part. The
+/// sum is the same function of the membership atoms either way.
 fn counting_equation(
     cone: &Cone,
     set: TermId,
@@ -733,27 +786,33 @@ fn counting_equation(
     let zero = manager.mk_int(0);
     let one = manager.mk_int(1);
     let mut terms: Vec<TermId> = Vec::with_capacity(list.len());
-    if list.iter().all(|&e| is_int_literal(e, manager)) {
-        let mut seen: FxHashSet<TermId> = FxHashSet::default();
-        for &e in list {
-            if seen.insert(e) {
-                let present = manager.mk_set_member(e, set);
-                terms.push(manager.mk_ite(present, one, zero));
-            }
+    let mut seen: FxHashSet<TermId> = FxHashSet::default();
+    let mut earlier_list: Vec<TermId> = Vec::with_capacity(list.len());
+    for &e in list {
+        // One term is one value: a repeated id contributes once.
+        if !seen.insert(e) {
+            continue;
         }
-    } else {
-        for (i, &e) in list.iter().enumerate() {
-            let present = manager.mk_set_member(e, set);
-            let mut counts = vec![present];
-            for &earlier in &list[..i] {
-                let earlier_in = manager.mk_set_member(earlier, set);
-                let same = manager.mk_eq(e, earlier);
-                let dup = manager.mk_and([earlier_in, same]);
-                counts.push(manager.mk_not(dup));
+        let present = manager.mk_set_member(e, set);
+        let mut counts = vec![present];
+        let e_literal = is_value_literal(e, manager);
+        for &earlier in &earlier_list {
+            // Two distinct literals are two distinct values: no guard.
+            if e_literal && is_value_literal(earlier, manager) {
+                continue;
             }
-            let fresh = manager.mk_and(counts);
-            terms.push(manager.mk_ite(fresh, one, zero));
+            let earlier_in = manager.mk_set_member(earlier, set);
+            let same = manager.mk_eq(e, earlier);
+            let dup = manager.mk_and([earlier_in, same]);
+            counts.push(manager.mk_not(dup));
         }
+        earlier_list.push(e);
+        let fresh = if counts.len() == 1 {
+            present
+        } else {
+            manager.mk_and(counts)
+        };
+        terms.push(manager.mk_ite(fresh, one, zero));
     }
     let total = if terms.is_empty() {
         zero
@@ -771,12 +830,39 @@ fn counting_equation(
     }
 }
 
-/// Whether `e` is an integer literal – a term whose identity already fixes
-/// its value (hash-consing), so no guard is needed to tell it from another.
-fn is_int_literal(e: TermId, manager: &TermManager) -> bool {
-    manager
-        .get(e)
-        .is_some_and(|node| matches!(node.kind, nixie_core::ast::TermKind::IntConst(_)))
+/// Whether `e` is a value literal – an integer, a string or a Boolean
+/// constant – whose identity already fixes its value: hash-consing gives one
+/// value one `TermId` (a string literal holds its decoded value, so two
+/// spellings of one string are one term), and two distinct literals of a sort
+/// are two distinct values, so no guard is needed to tell them apart.
+fn is_value_literal(e: TermId, manager: &TermManager) -> bool {
+    manager.get(e).is_some_and(|node| {
+        matches!(
+            node.kind,
+            nixie_core::ast::TermKind::IntConst(_)
+                | nixie_core::ast::TermKind::StringLit(_)
+                | nixie_core::ast::TermKind::True
+                | nixie_core::ast::TermKind::False
+        )
+    })
+}
+
+/// The de-duplication guards a counting sum over `list` builds: one per pair
+/// of distinct elements that are not both literals.
+fn guarded_pairs(list: &[TermId], manager: &TermManager) -> usize {
+    let mut seen: FxHashSet<TermId> = FxHashSet::default();
+    let (mut literals, mut others) = (0usize, 0usize);
+    for &e in list {
+        if seen.insert(e) {
+            if is_value_literal(e, manager) {
+                literals += 1;
+            } else {
+                others += 1;
+            }
+        }
+    }
+    // other–other pairs, and other–literal pairs.
+    others.saturating_mul(others.saturating_sub(1)) / 2 + others.saturating_mul(literals)
 }
 
 /// The slack variable for one (set, element-list) pair.

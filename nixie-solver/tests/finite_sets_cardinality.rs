@@ -1124,3 +1124,89 @@ fn the_literal_list_follows_the_scopes() {
         "{out:?}"
     );
 }
+
+/// The verdicts of one script, in order.
+fn verdicts(script: &str) -> Vec<String> {
+    let mut context = nixie_solver::Context::new();
+    let out = context.execute_script(script).expect("script executes");
+    out.iter()
+        .map(|l| l.trim().to_string())
+        .filter(|l| matches!(l.as_str(), "sat" | "unsat" | "unknown"))
+        .collect()
+}
+
+/// `{"e0", …, "en-1"}` as the TLA+ encoder writes it: a chain of unions.
+fn string_union(n: usize) -> String {
+    let mut acc = "(set.singleton \"e0\")".to_string();
+    for i in 1..n {
+        acc = format!("(set.union {acc} (set.singleton \"e{i}\"))");
+    }
+    acc
+}
+
+/// A set of forty string literals has forty members. Two distinct literals
+/// are two values, so the counting sum needs no de-duplication guard between
+/// them; with the guards priced per element, past twenty-four elements the
+/// count was declined and both answers were `unknown` (issue #203).
+#[test]
+fn forty_string_literals_count_forty() {
+    let s = string_union(40);
+    let script = format!(
+        "(set-logic ALL)\n(declare-const S (Set String))\n(assert (= S {s}))\n\
+         (push 1)\n(assert (<= (set.card S) 39))\n(check-sat)\n(pop 1)\n\
+         (assert (= (set.card S) 40))\n(check-sat)\n"
+    );
+    assert_eq!(verdicts(&script), vec!["unsat", "sat"]);
+}
+
+/// A literal beside a variable keeps its guard: `{"a", "b", x}` has two or
+/// three members, as `x` is one of the literals or not – never one.
+#[test]
+fn a_variable_among_string_literals_is_still_deduplicated() {
+    let script = "(set-logic ALL)\n(declare-const x String)\n(declare-const S (Set String))\n\
+         (assert (= S (set.union (set.union (set.singleton \"a\") (set.singleton \"b\")) (set.singleton x))))\n\
+         (push 1)\n(assert (= (set.card S) 2))\n(check-sat)\n(pop 1)\n\
+         (push 1)\n(assert (= (set.card S) 3))\n(check-sat)\n(pop 1)\n\
+         (assert (= (set.card S) 1))\n(check-sat)\n";
+    assert_eq!(verdicts(script), vec!["sat", "sat", "unsat"]);
+}
+
+/// A transition that removes one of thirty literals: every branch equates
+/// `b1` with a confined set, so `b1` is confined to their members (a
+/// disjunctive pin) and counted exactly – twenty-nine. Unpinned, `b1` took a
+/// slack, and the cone of its thirty branches and their twins ran past the
+/// caps (issue #203).
+#[test]
+fn a_transition_confines_the_next_state_set() {
+    let n = 30;
+    let branches: String = (0..n)
+        .map(|i| {
+            format!(
+                " (and (set.member \"e{i}\" b0) (= b1 (set.minus b0 (set.singleton \"e{i}\"))))"
+            )
+        })
+        .collect();
+    let script = format!(
+        "(set-logic ALL)\n(declare-const b0 (Set String))\n(declare-const b1 (Set String))\n\
+         (assert (= b0 {}))\n(assert (or{branches}))\n\
+         (push 1)\n(assert (<= (set.card b1) 28))\n(check-sat)\n(pop 1)\n\
+         (assert (= (set.card b1) 29))\n(check-sat)\n",
+        string_union(n)
+    );
+    assert_eq!(verdicts(&script), vec!["unsat", "sat"]);
+}
+
+/// A branch that does not assign the set leaves it unconfined: `b1` may be
+/// any set with `"zz"` in it, a hundred members included. A pin read off the
+/// other branch alone would confine it to `b0`'s members and answer `unsat`.
+#[test]
+fn a_branch_that_does_not_assign_the_set_does_not_confine_it() {
+    let script = format!(
+        "(set-logic ALL)\n(declare-const b0 (Set String))\n(declare-const b1 (Set String))\n\
+         (assert (= b0 {}))\n\
+         (assert (or (= b1 (set.minus b0 (set.singleton \"e0\"))) (set.member \"zz\" b1)))\n\
+         (assert (= (set.card b1) 100))\n(check-sat)\n",
+        string_union(3)
+    );
+    assert_ne!(verdicts(&script), vec!["unsat"]);
+}
