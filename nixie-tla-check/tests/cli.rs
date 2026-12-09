@@ -2219,7 +2219,7 @@ fn prove_without_a_property_is_refused_and_a_budget_is_unknown() {
 /// and its `LAMBDA` "a bare `LAMBDA`", messages about the symptom.
 #[test]
 fn a_missing_module_is_an_error() {
-    let dir = scratch("missing");
+    let dir = scratch("missing-module");
     let spec = write_spec(
         &dir,
         "Missing",

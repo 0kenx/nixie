@@ -20,7 +20,11 @@ fn outcome(defs: &str, body: &str) -> Result<Outcome, SetupError> {
     );
     // Loaded as the binary loads it, carried library included: `Option` is
     // one of the carried modules.
-    let dir = std::env::temp_dir().join(format!("nixie-lexical-{}", std::process::id()));
+    // One directory per call: the tests run in parallel in one process, and a
+    // directory named by the process alone was removed under a sibling.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("nixie-lexical-{}-{call}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let path = dir.join("M.tla");
