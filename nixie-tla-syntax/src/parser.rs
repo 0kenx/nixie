@@ -1700,6 +1700,12 @@ impl Parser {
             if self.eat_kw(Keyword::Other) {
                 self.expect_sym("->")?;
                 other = Some(Box::new(self.parse_expr(0)?));
+                // `OTHER` is the last arm, so it closes the `CASE`: in
+                // `CASE p -> CASE q -> a [] OTHER -> b [] r -> c` the arm
+                // `r -> c` is the outer `CASE`'s, as Sany reads it. Without
+                // an `OTHER` the dangling arm stays with the inner `CASE`,
+                // as Sany's does too.
+                break;
             } else {
                 let guard = self.parse_expr(0)?;
                 self.expect_sym("->")?;

@@ -433,6 +433,25 @@ fn if_case_and_let() {
     assert_eq!(arms.len(), 2);
     assert!(other.is_some());
 
+    // `OTHER` closes a nested `CASE`: the arm after it is the outer one's.
+    let e = expr("CASE p -> CASE q -> 1 [] OTHER -> 2 [] r -> 3");
+    let ExprKind::Case { arms, other } = &e.kind else {
+        panic!("expected CASE, got {:?}", e.kind);
+    };
+    assert_eq!(arms.len(), 2, "the outer CASE keeps `r -> 3`");
+    assert!(other.is_none());
+    let ExprKind::Case { arms: inner, other } = &arms[0].value.kind else {
+        panic!("expected a nested CASE, got {:?}", arms[0].value.kind);
+    };
+    assert_eq!(inner.len(), 1);
+    assert!(other.is_some());
+    // With no `OTHER`, the dangling arm is the inner `CASE`'s, as Sany has it.
+    let e = expr("CASE p -> CASE q -> 1 [] r -> 3");
+    let ExprKind::Case { arms, .. } = &e.kind else {
+        panic!("expected CASE, got {:?}", e.kind);
+    };
+    assert_eq!(arms.len(), 1);
+
     let e = expr("LET a == 1 b == 2 IN a + b");
     let ExprKind::Let { defs, .. } = &e.kind else {
         panic!("expected LET");

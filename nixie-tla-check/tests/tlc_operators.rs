@@ -195,3 +195,37 @@ fn to_string_prints_as_tlc_does() {
     holds("x", "x = 0", r#"ToString("a") = "\"a\"""#);
     fails("x", "x = 0", r#"ToString(12) = "13""#);
 }
+
+// ======== CASE: `OTHER` closes a nested CASE ========
+//
+// `CASE e = "b" -> CASE t = "w" -> 2 [] OTHER -> 3 [] e = "c" -> 4`: the
+// arm `e = "c" -> 4` is the outer `CASE`'s, as Sany parses it, since `OTHER`
+// is the inner `CASE`'s last arm. The parser once kept reading arms into the
+// inner `CASE`, where `OTHER` shadowed them; the outer `CASE` then had no
+// arm for `e = "c"`, and its value there was the no-match constant – one
+// rigid constant per sort. Two such `CASE`s were then equal wherever both
+// fell through, and a violation that tells them apart was proved away.
+
+fn nested_case(last: u32) -> String {
+    format!(
+        r#"(CASE e = "a" -> 1
+              [] e = "b" -> CASE t = "w" -> 2
+                            [] OTHER -> 3
+              [] e = "c" -> {last})"#
+    )
+}
+
+#[test]
+fn an_arm_after_a_nested_other_is_the_outer_cases() {
+    holds("e, t", r#"e = "c" /\ t = "w""#, &format!("{} = 4", nested_case(4)));
+    holds("e, t", r#"e = "b" /\ t = "z""#, &format!("{} = 3", nested_case(4)));
+}
+
+#[test]
+fn an_arm_after_a_nested_other_does_not_hide_a_violation() {
+    fails(
+        "e, t",
+        r#"e = "c" /\ t = "w""#,
+        &format!("{} = {}", nested_case(4), nested_case(7)),
+    );
+}
