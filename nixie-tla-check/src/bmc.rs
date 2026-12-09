@@ -2071,15 +2071,12 @@ impl Bmc {
                 // The slice is not this specification's to search.
                 Sliced::Doubt => self.sliced = None,
                 Sliced::Clean => {
-                    // The post-passes, on the specification's own unrolling.
-                    let (solver, transitions) = self.unrolled(depth, &assumed, tm)?;
-                    let init = self.encoder.encode_at(&self.init, 0, tm).map_err(|e| {
-                        SetupError::Encode {
-                            name: "Init".to_string(),
-                            why: e.to_string(),
-                        }
-                    })?;
-                    return self.after_the_sweep(depth, init, transitions, solver, &assumed, tm);
+                    // The post-passes. The specification's own unrolling is
+                    // not built here: the walk that runs first needs none of
+                    // it (on sixteen counters at forty steps its 14 ms came
+                    // before the walk's first step), and the questions that
+                    // remain after a failed walk build it themselves.
+                    return self.after_the_sweep(depth, None, &assumed, tm);
                 }
             }
         }
@@ -2089,16 +2086,15 @@ impl Bmc {
     /// What is asked after a clean invariant sweep (issue #157: the sweep
     /// over the slice and the sweep over the specification both end here).
     ///
-    /// `init`, `transitions` and `solver` are the **specification's own**:
-    /// the solver has everything through `depth` transitions asserted, which
-    /// is what the length question asks of when deadlocks are not looked
-    /// for.
+    /// `unrolled` is the **specification's own** – `Init`, its transitions
+    /// through `depth`, and a solver with them asserted, which is what the
+    /// deadlock queries and the length question read – or `None`, when the
+    /// sweep did not build it: the walk that runs first needs none of it,
+    /// and it is built only when a question remains after the walk.
     fn after_the_sweep(
         &mut self,
         depth: u32,
-        init: TermId,
-        transitions: Vec<TermId>,
-        mut solver: Solver,
+        unrolled: Option<(TermId, Vec<TermId>, Solver)>,
         assumed: &[TermId],
         tm: &mut TermManager,
     ) -> core::result::Result<Outcome, SetupError> {
@@ -2138,7 +2134,21 @@ impl Bmc {
             // the bound, and no step before it is a deadlock.
             return Ok(Outcome::NoViolationWithin(depth));
         }
-
+        let (init, transitions, mut solver) = match unrolled {
+            Some(unrolled) => unrolled,
+            None => {
+                times.lap("the walk found nothing: the specification's unrolling");
+                let (solver, transitions) = self.unrolled(depth, assumed, tm)?;
+                let init =
+                    self.encoder
+                        .encode_at(&self.init, 0, tm)
+                        .map_err(|e| SetupError::Encode {
+                            name: "Init".to_string(),
+                            why: e.to_string(),
+                        })?;
+                (init, transitions, solver)
+            }
+        };
         if self.check_deadlocks {
             // Its own incremental solver, built step by step: the probe at
             // step `j` must see exactly the prefix through `j` transitions,
@@ -2771,7 +2781,7 @@ impl Bmc {
         // state has no encoded successor, and "no transition leaves the last
         // state of the unrolling" is a statement about the *bound*, not the
         // specification.
-        self.after_the_sweep(depth, init, transitions, solver, &assumed, tm)
+        self.after_the_sweep(depth, Some((init, transitions, solver)), &assumed, tm)
     }
 
     /// The module's assumptions encoded once, on the specification's own
