@@ -72,7 +72,8 @@ use nixie_core::ast::{TermId, TermKind, TermManager};
 
 use crate::skolemization::SkolemizationContext;
 
-/// Maximum number of top-level conjuncts scanned for an asserted existential.
+/// Maximum number of quantified top-level conjuncts scanned for an asserted
+/// existential (a quantifier-free conjunct is passed over unexamined).
 ///
 /// The scan is linear and the rewrite only fires on `Exists`-headed conjuncts,
 /// so this cap exists purely to keep a pathological assertion (a machine-
@@ -311,22 +312,30 @@ fn flatten_asserted_conjuncts(
     let mut out: Vec<TermId> = Vec::new();
     let mut stack: Vec<TermId> = vec![term];
     let mut saw_rewritable = false;
+    let mut quantified = 0usize;
 
     while let Some(current) = stack.pop() {
-        if out.len() >= MAX_SPINE_CONJUNCTS {
-            return None;
-        }
         match manager.get(current).map(|t| &t.kind) {
             Some(TermKind::And(args)) => {
                 for &arg in args.iter().rev() {
                     stack.push(arg);
                 }
             }
-            Some(_) if head_is_rewritable_quantifier(current, manager, disjunctive) => {
-                saw_rewritable = true;
+            // A quantifier-free conjunct is kept as it is and not counted:
+            // the set reduction's axioms are conjoined to the assertion
+            // before this scan, and a negated universal behind ten string
+            // memberships came with 4,150 of them – past the cap, so the
+            // existential was never Skolemized, the search set its Boolean
+            // freely, and an `unsat` query was `unknown` (issue #199).
+            _ if !manager.contains_quantifier(current) => out.push(current),
+            _ => {
+                quantified += 1;
+                if quantified > MAX_SPINE_CONJUNCTS {
+                    return None;
+                }
+                saw_rewritable |= head_is_rewritable_quantifier(current, manager, disjunctive);
                 out.push(current);
             }
-            _ => out.push(current),
         }
     }
 

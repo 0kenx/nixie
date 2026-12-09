@@ -90,3 +90,43 @@ fn an_existential_under_an_ite_condition_is_not_skolemized() {
          (check-sat)\n";
     assert_ne!(first(script), "sat");
 }
+
+/// `n` string variables, each pinned to a literal and stated a member of a
+/// literal set of `width` strings, beside `t = {}` and `~(t \subseteq {..})`
+/// – the negation of a type invariant, as `nixie-tla` writes it at step 0.
+fn type_invariant_negation(n: usize, width: usize) -> String {
+    let mut script = String::from(
+        "(set-logic ALL)\n(declare-fun t () (Set String))\n(assert (= t (as set.empty (Set String))))\n",
+    );
+    let mut conjuncts = vec![
+        "(forall ((q String)) (or (not (set.member q t)) (set.member q (set.union (set.singleton \"a\") (set.singleton \"b\")))))"
+            .to_string(),
+    ];
+    for i in 0..n {
+        script.push_str(&format!(
+            "(declare-fun v{i} () String)\n(assert (= v{i} \"s{i}_0\"))\n"
+        ));
+        let mut set = format!("(set.singleton \"s{i}_0\")");
+        for j in 1..width {
+            set = format!("(set.union {set} (set.singleton \"s{i}_{j}\"))");
+        }
+        conjuncts.push(format!("(set.member v{i} {set})"));
+    }
+    script.push_str(&format!(
+        "(assert (not (and {})))\n(check-sat)\n",
+        conjuncts.join(" ")
+    ));
+    script
+}
+
+/// The negated universal behind a conjunction of string memberships. The set
+/// reduction's axioms are conjoined to the assertion before the Skolemizer
+/// scans it, and with ten memberships of ten strings they were past the
+/// scan's conjunct cap: the universal was never Skolemized, the search set
+/// its Boolean freely, and the answer was `unknown` (issue #199). The cap now
+/// counts the quantified conjuncts only.
+#[test]
+fn a_negated_universal_beside_many_memberships_is_skolemized() {
+    assert_eq!(first(&type_invariant_negation(2, 3)), "unsat");
+    assert_eq!(first(&type_invariant_negation(10, 10)), "unsat");
+}
