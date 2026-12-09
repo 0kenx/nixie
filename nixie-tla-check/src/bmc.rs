@@ -495,6 +495,39 @@ pub struct Bmc {
     /// `ENABLED` query asserts them too, since the constants they pin are
     /// the ones the candidate lasso's states were built on.
     assumed: Vec<TermId>,
+    /// k-induction over the state invariants (issue #156): the `k` at which
+    /// the last check's inductive step held, when it did. The invariant then
+    /// holds of every reachable state, and the sweep stopped at `k` instead
+    /// of unrolling to the bound.
+    induction: Option<u32>,
+    /// The inductive step came back undecided once in this check: a larger
+    /// `k` is a harder query, so no more are asked and the sweep goes on.
+    induction_gave_up: bool,
+    /// The largest `k` the inductive step is asked for. A test seam.
+    induction_k_max: u32,
+}
+
+/// The largest `k` the inductive step is asked for before the sweep gives up
+/// on induction and unrolls to the bound as before. An invariant that is
+/// k-inductive for a small `k` is almost always 1- or 2-inductive; past
+/// this the step queries cost more than they save.
+const INDUCTION_K_MAX: u32 = 10;
+
+/// The conflict budget of one inductive step query: a fraction of the
+/// sweep's, so that a specification whose invariant is not inductive pays
+/// a bounded price for the attempt (the base queries keep their own budget).
+const INDUCTION_STEP_BUDGET: u64 = 20_000;
+
+/// What the inductive step query answered.
+enum InductionStep {
+    /// `Unsat`: no simple path of `k` steps satisfies the invariant
+    /// throughout and violates it at the end.
+    Holds,
+    /// A path does: the invariant is not k-inductive.
+    Refuted,
+    /// The budget ended, or the solver declined: not a proof, and not a
+    /// refutation.
+    Undecided,
 }
 
 /// What became of the attempt to confirm a counterexample independently.
@@ -1838,6 +1871,9 @@ impl Bmc {
             lasso_blocks: Vec::new(),
             skolem_syms,
             assumed: Vec::new(),
+            induction: None,
+            induction_gave_up: false,
+            induction_k_max: INDUCTION_K_MAX,
         })
     }
 
@@ -1892,6 +1928,8 @@ impl Bmc {
         // For the concrete `ENABLED` queries a fairness check makes (issue
         // #47): the same constants, asserted afresh.
         self.assumed = assumed.clone();
+        self.induction = None;
+        self.induction_gave_up = false;
 
         // The assumptions on their own decide whether the specification has
         // any behaviours. A contradictory assumption set makes every deeper
@@ -2241,6 +2279,48 @@ impl Bmc {
                 } // 'candidate
             } // state-invariant query
 
+            // ======== the inductive step, at this depth (issue #156) ========
+            //
+            // The base case of k-induction is the sweep itself: every state
+            // up to here satisfies the invariants. The step asks whether `k`
+            // transitions out of **any** state that satisfies them end in
+            // one that does not, over pairwise distinct states. `Unsat`
+            // with the base case is a proof for every reachable state: a
+            // shortest counterexample path is simple, and if it is longer
+            // than `k`, its last `k + 1` states are such a path (Sheeran,
+            // Singh, Stålmarck, FMCAD 2000). A refuted or undecided step
+            // costs one query and the sweep goes on; a proof ends the
+            // sweep here, with the bound's remaining transitions asserted
+            // for the length question below.
+            if self.induction_eligible()
+                && j >= 1
+                && j <= self.induction_k_max
+                && !self.induction_gave_up
+            {
+                match self.induction_step(j, &transitions, tm)? {
+                    InductionStep::Holds => {
+                        times.lap(&format!("step {j}: inductive step holds"));
+                        self.induction = Some(j);
+                        for later in (j + 1)..=depth {
+                            solver.assert(transitions[(later - 1) as usize], tm);
+                            self.assert_state_constraints_at(&mut solver, later, tm)?;
+                        }
+                        let sides = self.encoder.side_constraints().to_vec();
+                        if side_sent < sides.len() {
+                            solver.assert(tm.mk_and(sides[side_sent..].to_vec()), tm);
+                        }
+                        break;
+                    }
+                    InductionStep::Refuted => {
+                        times.lap(&format!("step {j}: inductive step refuted"))
+                    }
+                    InductionStep::Undecided => {
+                        times.lap(&format!("step {j}: inductive step undecided"));
+                        self.induction_gave_up = true;
+                    }
+                }
+            }
+
             // ======== the action-invariant query, at this step ========
             //
             // Over the executed pair `(s_j, s_{j+1})`: the transition is
@@ -2391,17 +2471,63 @@ impl Bmc {
                     }
                 }
             }
-            for j in 0..depth {
-                if j > 0 {
-                    dl_solver.assert(transitions[(j - 1) as usize], tm);
+            // ======== one query before the scan (issue #156) ========
+            //
+            // A behaviour of the full length leaves a successor at every
+            // step before its last, and the all-states reading below calls a
+            // step a deadlock only when *no* state at it has one: so if the
+            // prefix through `depth` transitions is satisfiable, no step
+            // before `depth` is a deadlock, and the per-step scan – one
+            // growing query per step, the whole cost of a long bound once
+            // the invariant sweep is inductive – is skipped. Only when no
+            // behaviour runs that far, or the solver cannot say, does the
+            // scan locate the first step nothing continues from.
+            let scan = if depth > 0 {
+                for j in 0..depth {
+                    dl_solver.assert(transitions[j as usize], tm);
                 }
-                match self.find_deadlock(&mut dl_solver, j, tm) {
-                    DeadlockSearch::None => {}
-                    DeadlockSearch::Found(step) => {
-                        self.deadlock_step = Some(step);
-                        return Ok(Outcome::Deadlock { step });
+                times.lap("deadlock pass: the full-length query");
+                dl_solver.check(tm) != SolverResult::Sat
+            } else {
+                true
+            };
+            if !scan {
+                times.lap("deadlock pass done (no scan)");
+            } else {
+                // The scan, on a solver that sees exactly the prefix through
+                // each step's transitions: built as the full-length query's
+                // was, transition by transition.
+                let mut dl_solver = Solver::new();
+                if let Some(limit) = self.conflict_limit {
+                    dl_solver.set_conflict_limit(limit);
+                }
+                for a in &assumed {
+                    dl_solver.assert(*a, tm);
+                }
+                dl_solver.assert(init, tm);
+                let dl_sides = self.encoder.side_constraints().to_vec();
+                if !dl_sides.is_empty() {
+                    dl_solver.assert(tm.mk_and(dl_sides), tm);
+                }
+                for c in &self.state_constraints {
+                    for step in 0..depth {
+                        if let Ok(t) = self.encoder.encode_at(c, step, tm) {
+                            dl_solver.assert(t, tm);
+                        }
                     }
-                    DeadlockSearch::Unknown(why) => return Ok(Outcome::Unknown(why)),
+                }
+                for j in 0..depth {
+                    if j > 0 {
+                        dl_solver.assert(transitions[(j - 1) as usize], tm);
+                    }
+                    match self.find_deadlock(&mut dl_solver, j, tm) {
+                        DeadlockSearch::None => {}
+                        DeadlockSearch::Found(step) => {
+                            self.deadlock_step = Some(step);
+                            return Ok(Outcome::Deadlock { step });
+                        }
+                        DeadlockSearch::Unknown(why) => return Ok(Outcome::Unknown(why)),
+                    }
                 }
             }
         }
@@ -2443,6 +2569,171 @@ impl Bmc {
     /// Turn the frame containment probes on (`--paranoid`).
     pub fn set_paranoid(&mut self, on: bool) {
         self.paranoid = on;
+    }
+
+    /// The `k` at which the last check's inductive step held (issue #156):
+    /// the state invariants hold of every reachable state, and no counterexample
+    /// of any length exists. `None` when the sweep unrolled to the bound
+    /// without a proof – the usual case, and the only one before.
+    #[must_use]
+    pub fn induction_proof(&self) -> Option<u32> {
+        self.induction
+    }
+
+    /// The largest `k` the inductive step is asked for (a test seam).
+    pub fn set_induction_k_max(&mut self, k: u32) {
+        self.induction_k_max = k;
+    }
+
+    /// Whether the inductive step may be asked: plain state invariants only
+    /// (an action invariant is a property of a step pair, a trace invariant
+    /// of the history, and a lasso of a loop – none has a k-induction
+    /// argument here), a first query (a `--max-error` search rules traces
+    /// out with clauses about the unrolling's own positions, which the step
+    /// query's states share), and no dropped assumption (the step would be
+    /// asked over more constants than the specification allows, which is
+    /// sound for a proof and nothing the honesty of a run wants to lean on).
+    fn induction_eligible(&self) -> bool {
+        self.action_invariant_names.is_empty()
+            && self.trace_params.is_empty()
+            && self.lasso.is_none()
+            && self.blocked.is_empty()
+            && self.dropped_assumptions == 0
+            && !self.invs.is_empty()
+            && !self.state_vars.is_empty()
+    }
+
+    /// The `CONSTRAINT`s of state `step`, on `solver`.
+    fn assert_state_constraints_at(
+        &mut self,
+        solver: &mut Solver,
+        step: u32,
+        tm: &mut TermManager,
+    ) -> core::result::Result<(), SetupError> {
+        for c in &self.state_constraints.clone() {
+            let t = self
+                .encoder
+                .encode_at(c, step, tm)
+                .map_err(|e| SetupError::Encode {
+                    name: "CONSTRAINT".to_string(),
+                    why: e.to_string(),
+                })?;
+            solver.assert(t, tm);
+        }
+        Ok(())
+    }
+
+    /// The inductive step of k-induction with simple paths: `k` transitions
+    /// out of an arbitrary state, every one of the first `k` states
+    /// satisfying the invariants and the constraints, the states pairwise
+    /// distinct, and the last violating them. The terms are the sweep's own
+    /// (`x@i` for each state), the solver a fresh one: no `Init`, nothing
+    /// of the reachability the sweep has established. Under the step budget
+    /// ([`INDUCTION_STEP_BUDGET`]), so an undecided answer is cheap.
+    fn induction_step(
+        &mut self,
+        k: u32,
+        transitions: &[TermId],
+        tm: &mut TermManager,
+    ) -> core::result::Result<InductionStep, SetupError> {
+        let named = |name: &str, e: &EncodeError| SetupError::Encode {
+            name: name.to_string(),
+            why: e.to_string(),
+        };
+        let mut solver = Solver::new();
+        solver.set_conflict_limit(self.conflict_limit.map_or(INDUCTION_STEP_BUDGET, |limit| {
+            limit.min(INDUCTION_STEP_BUDGET)
+        }));
+        // Every assertion, kept for a dump (`NIXIE_TLA_DUMP_QUERY`).
+        let mut roots = self.assumed.clone();
+        for a in &roots {
+            solver.assert(*a, tm);
+        }
+        for i in 0..=k {
+            if i < k {
+                let t = transitions[i as usize];
+                solver.assert(t, tm);
+                roots.push(t);
+            }
+            for c in self.state_constraints.clone() {
+                let t = self
+                    .encoder
+                    .encode_at(&c, i, tm)
+                    .map_err(|e| named("CONSTRAINT", &e))?;
+                solver.assert(t, tm);
+                roots.push(t);
+            }
+            for c in self.action_constraints.clone() {
+                let t = self
+                    .encoder
+                    .encode_at(&c, i, tm)
+                    .map_err(|e| named("ACTION_CONSTRAINT", &e))?;
+                solver.assert(t, tm);
+                roots.push(t);
+            }
+        }
+        // The invariants through the first `k` states, and their violation
+        // at the last: the same terms the sweep's query negates.
+        for i in 0..k {
+            for (name, inv) in self.invs.clone() {
+                let t = self
+                    .encode_invariant_at(&name, &inv, i, tm)
+                    .map_err(|e| named(&name, &e))?;
+                solver.assert(t, tm);
+                roots.push(t);
+            }
+        }
+        let mut negated = Vec::with_capacity(self.invs.len());
+        for (name, inv) in self.invs.clone() {
+            let t = self
+                .encode_invariant_at(&name, &inv, k, tm)
+                .map_err(|e| named(&name, &e))?;
+            negated.push(tm.mk_not(t));
+        }
+        let violated = if negated.len() == 1 {
+            negated[0]
+        } else {
+            tm.mk_or(negated)
+        };
+        solver.assert(violated, tm);
+        roots.push(violated);
+        // The simple-path constraint: two states on the path differ in some
+        // state variable. A variable the terms never mention at a step has
+        // no term there and nothing to compare.
+        for i in 0..k {
+            for later in (i + 1)..=k {
+                let mut differ = Vec::with_capacity(self.state_vars.len());
+                for v in &self.state_vars {
+                    if let (Some(a), Some(b)) =
+                        (self.encoder.var_at(v, i), self.encoder.var_at(v, later))
+                        && a != b
+                    {
+                        let same = tm.mk_eq(a, b);
+                        differ.push(tm.mk_not(same));
+                    }
+                }
+                if !differ.is_empty() {
+                    let apart = tm.mk_or(differ);
+                    solver.assert(apart, tm);
+                    roots.push(apart);
+                }
+            }
+        }
+        // What the encodes above defined, after them.
+        let sides = self.encoder.side_constraints().to_vec();
+        if !sides.is_empty() {
+            let all = tm.mk_and(sides);
+            solver.assert(all, tm);
+            roots.push(all);
+        }
+        if let Ok(dir) = std::env::var("NIXIE_TLA_DUMP_QUERY") {
+            dump_query(&format!("{dir}/ind_k{k}.smt2"), &roots, tm);
+        }
+        Ok(match solver.check(tm) {
+            SolverResult::Unsat => InductionStep::Holds,
+            SolverResult::Sat => InductionStep::Refuted,
+            SolverResult::Unknown => InductionStep::Undecided,
+        })
     }
 
     /// The one frame containment probe for step `j` (issue #20, step 6):

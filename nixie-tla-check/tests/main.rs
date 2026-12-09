@@ -52,6 +52,8 @@ mod function_values;
 mod functions;
 #[path = "ground_bounds.rs"]
 mod ground_bounds;
+#[path = "induction.rs"]
+mod induction;
 #[path = "itf_output.rs"]
 mod itf_output;
 #[path = "lexical_scope.rs"]

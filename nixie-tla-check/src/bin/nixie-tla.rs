@@ -1559,7 +1559,19 @@ fn run_pass(
                                 );
                             }
                         }
-                        None => println!("{indent}no counterexample of {k} step(s) or fewer"),
+                        None => match bmc.induction_proof() {
+                            // The invariant is inductive (issue #156): the
+                            // bound was not what established it.
+                            Some(i) => println!(
+                                "{indent}no counterexample of {k} step(s) or fewer; and the \
+                                 invariant is inductive at k = {i}, so it holds of every \
+                                 reachable state: no counterexample of {i} step(s) or fewer \
+                                 (the base case), and {i} step(s) out of any state that \
+                                 satisfies it end in one that does (the inductive step, over \
+                                 pairwise distinct states) – an unbounded result"
+                            ),
+                            None => println!("{indent}no counterexample of {k} step(s) or fewer"),
+                        },
                     }
                 }
                 break;
