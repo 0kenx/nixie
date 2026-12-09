@@ -184,11 +184,22 @@ fn a_non_ground_term_is_an_error_not_a_guess() {
 }
 
 #[test]
+fn strings_join_and_print_as_tlc_does() {
+    // TLC's strings are sequences of characters: `\o` joins two, and
+    // `ToString` prints an integer, a Boolean or a string as TLC does.
+    assert_eq!(eval(r#"A == "a" \o ":" \o "b""#), r#""a:b""#);
+    assert_eq!(eval("A == ToString(-(3))"), r#""-3""#);
+    assert_eq!(eval("A == ToString(TRUE)"), r#""TRUE""#);
+    assert_eq!(eval(r#"A == ToString("a") = "\"a\"""#), "TRUE");
+    assert_eq!(eval("A == <<1>> \\o <<2>>"), "<<1, 2>>");
+}
+
+#[test]
 fn an_unimplemented_primitive_is_named_not_guessed() {
-    // `ToString` has no kernel node and no implementation here; lowering
-    // carries it through as an opaque application, and evaluation must decline
-    // rather than invent a value.
-    let e = eval_err("A == ToString(1)");
+    // `ToString` of a set has no implementation here; lowering carries it
+    // through as an opaque application, and evaluation must decline rather
+    // than invent a printed form.
+    let e = eval_err("A == ToString({1})");
     let EvalErrorKind::Unsupported(what) = &e else {
         panic!("got {e:?}");
     };

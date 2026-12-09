@@ -171,3 +171,27 @@ fn a_failing_assert_in_init_does_not_prune_the_state() {
         "expected the unspecified-value refusal, got: {why}"
     );
 }
+
+// ======== strings: `\o` joins two, `ToString` prints a value ========
+//
+// TLC's strings are sequences of characters, so `\o` – the sequence
+// concatenation – joins them, and specifications build log lines that way.
+// Both sides must be strings, which type inference settles from either one.
+
+#[test]
+fn concatenation_joins_two_strings() {
+    holds("h", r#"h = "a" \o ":" \o "b""#, r#"h = "a:b""#);
+}
+
+#[test]
+fn concatenation_is_not_any_string() {
+    fails("h", r#"h = "a" \o ":" \o "b""#, r#"h = "a:c""#);
+}
+
+#[test]
+fn to_string_prints_as_tlc_does() {
+    holds("x", "x = 0", r#"ToString(12) = "12""#);
+    holds("x", "x = 0", r#"ToString(TRUE) = "TRUE""#);
+    holds("x", "x = 0", r#"ToString("a") = "\"a\"""#);
+    fails("x", "x = 0", r#"ToString(12) = "13""#);
+}

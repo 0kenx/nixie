@@ -1755,6 +1755,22 @@ impl Inference {
                 self.unify(args[1], e)?;
                 self.mk(Ty::Seq(e))?
             }
+            // TLC's strings are sequences of characters, and `\o` joins two
+            // of them: `actor \o ":" \o event` is how a specification builds a
+            // log line. A string has no element type to share, so the string
+            // reading is taken when either side is already known to be one –
+            // a literal always is – and the sequence reading otherwise.
+            ("\\o", 2)
+                if matches!(self.shape(args[0]), Some(Ty::Str))
+                    || matches!(self.shape(args[1]), Some(Ty::Str)) =>
+            {
+                let str = self.str_ty()?;
+                self.unify(args[0], str)?;
+                self.unify(args[1], str)?;
+                str
+            }
+            // `ToString : a => Str`, TLC's printed form of any value.
+            ("ToString", 1) => self.str_ty()?,
             ("\\o", 2) => {
                 let e = a(self)?;
                 let lhs = self.mk(Ty::Seq(e))?;

@@ -4992,6 +4992,52 @@ impl Encoder {
                     ))
                 }
             }
+            // TLC's `ToString`, for the values whose printed form is one SMT
+            // term: an integer in decimal (`str.from_int` is defined on the
+            // naturals, so a negative one is its magnitude behind a `-`), a
+            // Boolean as `TRUE` / `FALSE`, and a string in double quotes, as
+            // TLC prints it. Anything structured is declined by name.
+            Kera::Opaque(name, args) if name.as_str() == "ToString" && args.len() == 1 => {
+                let Value::Scalar(t) = &*self.value(&args[0], tm)? else {
+                    return Err(EncodeError::Unsupported(
+                        "`ToString` of a structured value".into(),
+                    ));
+                };
+                let t = *t;
+                let sort = self.sort_of(t, tm)?;
+                // A literal prints here, so the query holds no conversion.
+                let printed = match tm.get(t).map(|d| &d.kind) {
+                    Some(nixie_core::TermKind::IntConst(n)) => Some(n.to_string()),
+                    Some(nixie_core::TermKind::True) => Some("TRUE".to_string()),
+                    Some(nixie_core::TermKind::False) => Some("FALSE".to_string()),
+                    _ => None,
+                };
+                if let Some(printed) = printed {
+                    scalar(tm.mk_string_lit(&printed))
+                } else if sort == tm.sorts.int_sort {
+                    let zero = tm.mk_int(num_bigint::BigInt::from(0));
+                    let natural = tm.mk_ge(t, zero);
+                    let digits = tm.mk_int_to_str(t);
+                    let magnitude = tm.mk_neg(t);
+                    let magnitude = tm.mk_int_to_str(magnitude);
+                    let minus = tm.mk_string_lit("-");
+                    let negative = tm.mk_str_concat(minus, magnitude);
+                    scalar(tm.mk_ite(natural, digits, negative))
+                } else if sort == tm.sorts.bool_sort {
+                    let yes = tm.mk_string_lit("TRUE");
+                    let no = tm.mk_string_lit("FALSE");
+                    scalar(tm.mk_ite(t, yes, no))
+                } else if sort == tm.sorts.string_sort() {
+                    let quote = tm.mk_string_lit("\"");
+                    let open = str_concat(quote, t, tm);
+                    scalar(str_concat(open, quote, tm))
+                } else {
+                    Err(EncodeError::Unsupported(
+                        "`ToString` of a value that is not an integer, a Boolean or a string"
+                            .into(),
+                    ))
+                }
+            }
             // The `Sequences` operators, on the datatype `sorts::seq_sort`
             // builds: a length and an array from `1..`. Every one of them is
             // exact – nothing here approximates – and the ones that are not
@@ -5018,6 +5064,21 @@ impl Encoder {
                 // an operator that only understood the datatype would decline
                 // `Len(<<"a", "b">>)`, which is how this came up.
                 let mut value = self.value(&args[0], tm)?;
+                // TLC's strings are sequences of characters, and `\o` joins
+                // two of them: the SMT string concatenation, exactly. Type
+                // inference has already made both sides strings or neither.
+                if name.as_str() == "\\o"
+                    && let Value::Scalar(lhs) = &*value
+                    && self.sort_of(*lhs, tm)? == tm.sorts.string_sort()
+                {
+                    let lhs = *lhs;
+                    let Value::Scalar(rhs) = &*self.value(&args[1], tm)? else {
+                        return Err(EncodeError::Unsupported(
+                            "`\\o` of a string and something that is not one".into(),
+                        ));
+                    };
+                    return scalar(str_concat(lhs, *rhs, tm));
+                }
                 value = self.normalize_fun(value, tm)?;
                 // `SubSeq(literal, m, n)` with a symbolic bound: the literal
                 // as the sequence datatype it also is, so that the window
@@ -6217,6 +6278,20 @@ fn default_value(sort: SortId, tm: &mut TermManager) -> Option<TermId> {
         }
         _ => None,
     }
+}
+
+/// `str.++`, folded when both sides are literals – the rewrite every SMT
+/// solver's simplifier makes. A log line built from literal pieces is then
+/// one literal, and the query has no string operation in it at all.
+fn str_concat(a: TermId, b: TermId, tm: &mut TermManager) -> TermId {
+    use nixie_core::TermKind;
+    if let (Some(TermKind::StringLit(x)), Some(TermKind::StringLit(y))) =
+        (tm.get(a).map(|t| &t.kind), tm.get(b).map(|t| &t.kind))
+    {
+        let joined = format!("{x}{y}");
+        return tm.mk_string_lit(&joined);
+    }
+    tm.mk_str_concat(a, b)
 }
 
 /// Whether two terms are the same ground scalar literal (an integer, a

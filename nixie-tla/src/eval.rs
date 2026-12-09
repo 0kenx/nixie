@@ -1008,6 +1008,22 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
             s.push(arg(1)?.clone());
             Ok(Value::Tuple(s))
         }
+        // TLC's strings are sequences of characters: `\o` joins two.
+        ("\\o", 2) if matches!(arg(0)?, Value::Str(_)) => match (arg(0)?, arg(1)?) {
+            (Value::Str(a), Value::Str(b)) => Ok(Value::Str(format!("{a}{b}"))),
+            _ => Err(EvalErrorKind::Type {
+                expected: "a string on both sides of `\\o`".into(),
+                found: "a string and something else".into(),
+            }),
+        },
+        ("ToString", 1) => match arg(0)? {
+            Value::Int(i) => Ok(Value::Str(i.to_string())),
+            Value::Bool(b) => Ok(Value::Str(if *b { "TRUE" } else { "FALSE" }.into())),
+            Value::Str(s) => Ok(Value::Str(format!("\"{s}\""))),
+            _ => Err(EvalErrorKind::Unsupported(
+                "`ToString` of a value that is not an integer, a Boolean or a string".into(),
+            )),
+        },
         ("\\o", 2) => {
             let mut s = as_seq(arg(0)?)?;
             s.extend(as_seq(arg(1)?)?);
