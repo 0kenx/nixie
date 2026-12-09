@@ -100,18 +100,50 @@ rather than slipping through a catch-all.
    trace invariants, not a lasso), on the first query of a run, and with
    every assumption encoded; the deadlock search and the length question
    run to the bound regardless.
+7. **The invariant sweep searches the cone of the state invariants**
+   (issue #157; Clarke, Grumberg, Peled, *Model Checking*, the cone of
+   influence). A variable the invariants do not read, and that nothing in
+   their cone reads in `Init` or `Next`, cannot change their verdict, and
+   is left out of both: an atom is kept when it reads a name of the cone,
+   a conjunct that reads none is left out, and a disjunct that reads none
+   takes the whole disjunction with it (taken, it says nothing about the
+   cone). Every behaviour of the specification, read on the cone, is a
+   behaviour of the slice, so an `Unsat` of the sweep is the
+   specification's own. A `Sat` is a candidate: before anything is
+   reported, the specification is asked about it, with the cone's values
+   pinned. Anything but `Sat` there – the candidate was the slice's
+   freedom (a disjunct the cone never sees, which the specification can
+   take only so often), or the query could not be settled – and the slice
+   is dropped for the run and the sweep starts over on the specification,
+   with every depth's query in the incrementally learned context it always
+   had. The same happens when a query over the slice comes back undecided.
+   The slice is searched for state invariants only, on the first query of a
+   run, and never by the deadlock search, the length question or the
+   replay; a counterexample carries every variable at every step. The run
+   says on stderr how many state variables were left out.
 8. **Deadlocks**: looked for by default, not under `--temporal` unless
    `--deadlock` is given. A step is a deadlock when *no* reachable state
-   at it has a successor (Apalache's reading, its own issue 712); a
-   satisfiable prefix of the full length therefore leaves a successor at
-   every step before the last, and that one query precedes the per-step
-   scan. The scan runs only when no behaviour runs the full length or the
-   solver cannot say, and locates the first step nothing continues from.
+   at it has a successor (Apalache's reading, its own issue 712). Before
+   any query over the unrolling, the checker **walks** the specification
+   (issue #157): from the state it stands in – its values, and the
+   constants of its first model, pinned – it asks for a successor, a
+   disjunct of `Next` drawn by `--seed` first and the whole action when
+   that one is not enabled, and steps into one. `--length` steps make a
+   behaviour of the full length, every state on it but the last with a
+   successor: no step before the bound is a deadlock. The walk is believed
+   only when the evaluator replays it (`Init`, `Next`, the assumptions and
+   the constraints), and is abandoned when it dead-ends, cannot settle a
+   step within its budget or does not replay – a dead end on one path says
+   nothing about the others. Then, as before, a satisfiable prefix of the
+   full length precedes the per-step scan; the scan runs only when no
+   behaviour is established, and locates the first step nothing continues
+   from. When the walk established none, the deadlock queries are exactly
+   the ones that ran before it existed.
 9. **Simulation** (`simulate`) runs `--max-run` random runs of `--seed`,
    writing `example<k>.itf.json` with `--output-traces`.
 10. **Determinism**: the same module, options and seed produce the same
-   verdicts and the same counterexamples; the clock is read through
-   `nixie-time`.
+   verdicts and the same counterexamples, and the same walk; the clock is
+   read through `nixie-time`.
 11. **The unbounded question** (`--prove`, with a temporal property): the
    reachable states are enumerated through the solver and exhaustively
    searched for a fair cycle violating the property. The outcome `PROVED`

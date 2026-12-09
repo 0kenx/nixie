@@ -74,6 +74,8 @@ mod recursive_functions;
 mod sequences;
 #[path = "skolem.rs"]
 mod skolem;
+#[path = "slice.rs"]
+mod slice;
 #[path = "structs.rs"]
 mod structs;
 #[path = "stuttering.rs"]

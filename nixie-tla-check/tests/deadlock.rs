@@ -384,3 +384,90 @@ Always == [](n < 5)
         "the refusal should name the kind: {err}"
     );
 }
+
+// ======== the walk (issue #157) ========
+
+/// A clock that stops at 5 whatever the walk chooses, and a counter that
+/// may grow only while the clock is under 2.
+const CLOCKED: &str = r#"
+---- MODULE Clocked ----
+EXTENDS Integers
+VARIABLES x, c
+Init == x = 0 /\ c = 0
+Next == \/ (x' = x + 1 /\ c' = c + 1 /\ c < 2)
+        \/ (x' = x /\ c' = c + 1 /\ c < 5)
+Inv == x >= 0
+====
+"#;
+
+fn clocked(depth: u32, seed: u64) -> (Outcome, Option<nixie_tla_check::trace::Trace>) {
+    let parsed = nixie_tla_syntax::parse_file(CLOCKED).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("has a root module");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    bmc.set_seed(seed);
+    let out = bmc.check(depth, &mut tm).expect("checks");
+    (out, bmc.deadlock_witness().cloned())
+}
+
+/// Before any query over the unrolling, the pass walks a behaviour of the
+/// full length – one pinned state and one transition a query – and with
+/// every state on it but the last having a successor, there is no scan.
+/// The walk replays: it is a behaviour of the specification.
+#[test]
+fn a_behaviour_of_the_full_length_is_walked_and_spares_the_scan() {
+    let (out, witness) = clocked(4, 0);
+    assert_eq!(out, Outcome::NoViolationWithin(4), "{out:?}");
+    let witness = witness.expect("a behaviour of four steps was walked");
+    assert_eq!(witness.states.len(), 5);
+    for (k, state) in witness.states.iter().enumerate() {
+        // The clock ticks once a step; the counter never grows past 2,
+        // never falls, and never passes the clock.
+        assert_eq!(state.get("c"), Some(&nixie_tla::Value::Int(k as i128)));
+        let x = match state.get("x") {
+            Some(nixie_tla::Value::Int(x)) => *x,
+            other => panic!("state {k}: x is {other:?}"),
+        };
+        assert!((0..=2).contains(&x) && x <= k as i128, "state {k}: x = {x}");
+    }
+}
+
+/// The same seed gives the same walk.
+#[test]
+fn the_walk_is_a_function_of_the_seed() {
+    let (a, wa) = clocked(4, 7);
+    let (b, wb) = clocked(4, 7);
+    assert_eq!(a, b);
+    assert_eq!(wa, wb, "the same seed walks the same behaviour");
+}
+
+/// A walk that dead-ends is abandoned and says nothing: the deadlock at
+/// step 5 is still found at step 5, and no behaviour is claimed.
+#[test]
+fn a_walk_that_dead_ends_leaves_the_queries_their_answer() {
+    let (out, witness) = clocked(6, 0);
+    assert_eq!(out, Outcome::Deadlock { step: 5 }, "{out:?}");
+    assert!(witness.is_none(), "no behaviour of six steps exists");
+    // And at the bound's own last state the deadlock is the bound's
+    // business, as before: a behaviour of five steps is walked.
+    let (out, witness) = clocked(5, 0);
+    assert_eq!(out, Outcome::NoViolationWithin(5), "{out:?}");
+    assert_eq!(witness.map(|t| t.states.len()), Some(6));
+}
+
+/// A stuck counter is not walked past its last state: the bound is
+/// transitions, not states.
+#[test]
+fn a_stuck_counter_is_not_walked_past_its_last_state() {
+    let parsed = nixie_tla_syntax::parse_file(STUCK_INV).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("has a root module");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    let out = bmc.check(4, &mut tm).expect("checks");
+    assert_eq!(out, Outcome::Deadlock { step: 3 }, "{out:?}");
+    assert!(bmc.deadlock_witness().is_none());
+}

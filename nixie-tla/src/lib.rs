@@ -38,6 +38,7 @@ pub mod error;
 pub mod eval;
 pub mod kera;
 pub mod lower;
+pub mod slice;
 pub mod types;
 pub mod value;
 

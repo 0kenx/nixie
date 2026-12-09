@@ -1496,6 +1496,21 @@ fn run_pass(
             ctx.args.length
         );
     }
+    // The slice (issue #157): said once, on stderr – the verdict lines are
+    // what a harness reads.
+    if let Some(s) = bmc.slice() {
+        let in_cone = s
+            .kept
+            .iter()
+            .filter(|n| !nixie_tla::lower::is_skolem_witness(n))
+            .count();
+        eprintln!(
+            "note: the invariant sweep searches the cone of the invariant(s): {in_cone} state \
+             variable(s) in it, {} left out (they cannot change the verdict; a counterexample \
+             candidate is confirmed against the specification before it is reported)",
+            s.dropped.len()
+        );
+    }
     while *found < ctx.args.max_errors {
         let outcome = match if proving {
             match ctx.args.prove {
@@ -1749,6 +1764,9 @@ fn prepare(ctx: &PassCtx<'_>, pass: Pass<'_>, tm: &mut TermManager) -> Result<Bm
         ctx.check_deadlocks && (matches!(pass, Pass::Invariants) || ctx.args.deadlock);
     bmc.set_check_deadlocks(check_deadlocks);
     bmc.set_paranoid(ctx.args.paranoid);
+    // The deadlock pass's walk draws its disjunct order from the same seed
+    // as `simulate` (issue #157).
+    bmc.set_seed(ctx.args.seed);
     if let Some(n) = ctx.args.max_conflicts {
         bmc.set_conflict_limit(n);
     }

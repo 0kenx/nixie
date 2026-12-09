@@ -505,6 +505,43 @@ pub struct Bmc {
     induction_gave_up: bool,
     /// The largest `k` the inductive step is asked for. A test seam.
     induction_k_max: u32,
+    /// The specification reduced to the cone of its state invariants
+    /// (issue #157): what the invariant sweep searches, where a variable
+    /// the invariants cannot observe is left out of `Init` and `Next`.
+    /// `None` when there is nothing to leave out, or when the sweep has to
+    /// be the specification's whole – a lasso, an action or trace invariant.
+    sliced: Option<nixie_tla::slice::Slice>,
+    /// What `prepare` told the encoder about the specification: what a twin
+    /// of the encoder is built from (issue #157).
+    declarations: Declarations,
+    /// The seed of the walk the deadlock pass tries first (issue #157): the
+    /// order it tries `Next`'s disjuncts in, step by step. The same module,
+    /// options and seed give the same walk.
+    seed: u64,
+    /// The behaviour of the full length the last check's deadlock pass
+    /// walked, when it walked one: every state on it but the last has a
+    /// successor, which is why no step before the bound was scanned.
+    walked: Option<Trace>,
+}
+
+/// The conflict budget of one step of the deadlock pass's walk, when the
+/// run sets no budget of its own: a step that cannot be settled in it is
+/// left to the queries that follow, and the walk costs at most one such
+/// step more than they do.
+const WALK_STEP_BUDGET: u64 = 20_000;
+
+/// The share of the run's own conflict budget one step of the walk gets:
+/// a walk that dead-ends or cannot say is abandoned at that step, and the
+/// whole walk then costs a sixteenth of what the query it spares would.
+const WALK_BUDGET_SHARE: u64 = 16;
+
+/// What the encoder is told about a specification at prepare time: every
+/// free name with its type and whether it is a state variable, every node
+/// whose sort inference alone knows, and the frames.
+struct Declarations {
+    names: Vec<(String, bool, nixie_tla::Type)>,
+    nodes: Vec<(KeraRef, nixie_tla::Type)>,
+    frames: crate::frames::Frames,
 }
 
 /// The largest `k` the inductive step is asked for before the sweep gives up
@@ -528,6 +565,32 @@ enum InductionStep {
     /// The budget ended, or the solver declined: not a proof, and not a
     /// refutation.
     Undecided,
+}
+
+/// What became of the sweep over the slice (issue #157).
+enum Sliced {
+    /// The specification confirmed a counterexample, or the read-back could
+    /// not: the outcome, as the sweep over the specification would report it.
+    Answered(Outcome),
+    /// No counterexample within the depth: the specification's own answer
+    /// for its invariants.
+    Clean,
+    /// A candidate the specification did not confirm, or a query over the
+    /// slice that came back undecided: the slice is not this
+    /// specification's to search.
+    Doubt,
+}
+
+/// What the twin's sweep came back with.
+enum OnTheTwin {
+    Candidate {
+        /// The depth of the candidate.
+        step: u32,
+        /// The cone's values in its model: `(name, step, value)`.
+        pins: Vec<(String, u32, nixie_tla::Value)>,
+    },
+    Clean,
+    Doubt,
 }
 
 /// What became of the attempt to confirm a counterexample independently.
@@ -1747,6 +1810,11 @@ impl Bmc {
         // A trace invariant's parameter is no name to declare: it is bound,
         // per step, to the trace so far, a value with its own sort.
         names.retain(|(n, _)| !trace_params.values().any(|p| p.0 == *n));
+        // What the encoder is told about the specification, kept beside it:
+        // a twin of the encoder for another term manager is built from this
+        // (issue #157) – a sort is a manager's own, so the twin re-derives
+        // each one from its type.
+        let mut declared_names: Vec<(String, bool, nixie_tla::Type)> = Vec::new();
         for (name, id) in names {
             let ty = inf
                 .to_type(id)
@@ -1768,6 +1836,7 @@ impl Bmc {
             };
             if state.iter().any(|v| v == &name) {
                 encoder.declare_state(name.clone(), sort);
+                declared_names.push((name.clone(), true, ty.clone()));
                 // A set-sorted state variable is a frame subject (issue #20):
                 // the candidate-universe derivation runs before the first
                 // query and hands the encoder what it needs to instantiate a
@@ -1796,7 +1865,8 @@ impl Bmc {
                     _ => {}
                 }
             } else {
-                encoder.declare(name, sort);
+                encoder.declare(name.clone(), sort);
+                declared_names.push((name, false, ty.clone()));
             }
         }
 
@@ -1850,13 +1920,16 @@ impl Bmc {
                 collect_unsortable(elem, &mut nodes);
             }
         }
+        let declared_frames = frames.clone();
         encoder.set_frames(frames);
+        let mut declared_nodes: Vec<(KeraRef, nixie_tla::Type)> = Vec::new();
         for node in nodes {
             if let Some(id) = inf.node_ty(&node)
                 && let Ok(ty) = inf.to_type(id)
                 && let Ok(sort) = sort_of(&ty, tm)
             {
                 encoder.declare_node_sort(&node, sort);
+                declared_nodes.push((node, ty));
             }
         }
 
@@ -1877,6 +1950,21 @@ impl Bmc {
             })
             .map(|inv| (*inv).to_string())
             .collect();
+
+        // The cone of the state invariants (issue #157): a variable none of
+        // them reads, and nothing in their cone reads in `Init` or `Next`,
+        // cannot change their verdict. The sweep searches the slice and
+        // confirms a candidate against the specification
+        // ([`Bmc::confirm_on_the_specification`]); the deadlock search, the
+        // length question and every replay read the specification.
+        let sliced =
+            if lasso_kept.is_none() && action_invariant_names.is_empty() && trace_params.is_empty()
+            {
+                let props: Vec<KeraRef> = invs.iter().map(|(_, t)| Rc::clone(t)).collect();
+                nixie_tla::slice::slice(&init_k, &next_k, &props, &state)
+            } else {
+                None
+            };
 
         Ok(Self {
             frames_done: true,
@@ -1916,7 +2004,36 @@ impl Bmc {
             induction: None,
             induction_gave_up: false,
             induction_k_max: INDUCTION_K_MAX,
+            sliced,
+            seed: 0,
+            walked: None,
+            declarations: Declarations {
+                names: declared_names,
+                nodes: declared_nodes,
+                frames: declared_frames,
+            },
         })
+    }
+
+    /// The behaviour of the full length the last check's deadlock pass
+    /// walked (issue #157), when it did: `depth` steps, replayed by the
+    /// evaluator, every state but the last with a successor.
+    #[must_use]
+    pub fn deadlock_witness(&self) -> Option<&Trace> {
+        self.walked.as_ref()
+    }
+
+    /// Seed the deadlock pass's walk (issue #157): which of `Next`'s
+    /// disjuncts it tries first at each step. The default is `0`; the same
+    /// seed gives the same walk.
+    pub fn set_seed(&mut self, seed: u64) {
+        self.seed = seed;
+    }
+
+    /// The slice the invariant sweep searches, when there is one.
+    #[must_use]
+    pub fn slice(&self) -> Option<&nixie_tla::slice::Slice> {
+        self.sliced.as_ref()
     }
 
     /// Search for a counterexample of at most `depth` steps.
@@ -1932,6 +2049,227 @@ impl Bmc {
         depth: u32,
         tm: &mut TermManager,
     ) -> core::result::Result<Outcome, SetupError> {
+        let (assumed, unsatisfiable) = self.assumed(tm)?;
+        if let Some(outcome) = unsatisfiable {
+            return Ok(outcome);
+        }
+        // The slice (issue #157): the specification reduced to the cone of
+        // its state invariants, searched first. Every behaviour of the
+        // specification, read on the cone, is a behaviour of the slice, so
+        // a sweep of the slice that finds nothing is the specification's
+        // own answer for the invariants. A candidate, or any doubt, hands
+        // the depth back: the candidate is put to the specification, and
+        // the doubt is resolved by the sweep over the specification itself.
+        if let Some(slice) = self
+            .slice_for_check()
+            .then(|| self.sliced.clone())
+            .flatten()
+        {
+            let mut twin_tm = TermManager::new();
+            match self.check_on_the_slice(depth, &slice, &mut twin_tm, tm)? {
+                Sliced::Answered(outcome) => return Ok(outcome),
+                // The slice is not this specification's to search.
+                Sliced::Doubt => self.sliced = None,
+                Sliced::Clean => {
+                    // The post-passes, on the specification's own unrolling.
+                    let (solver, transitions) = self.unrolled(depth, &assumed, tm)?;
+                    let init = self.encoder.encode_at(&self.init, 0, tm).map_err(|e| {
+                        SetupError::Encode {
+                            name: "Init".to_string(),
+                            why: e.to_string(),
+                        }
+                    })?;
+                    return self.after_the_sweep(depth, init, transitions, solver, &assumed, tm);
+                }
+            }
+        }
+        self.check_whole(depth, tm)
+    }
+
+    /// What is asked after a clean invariant sweep (issue #157: the sweep
+    /// over the slice and the sweep over the specification both end here).
+    ///
+    /// `init`, `transitions` and `solver` are the **specification's own**:
+    /// the solver has everything through `depth` transitions asserted, which
+    /// is what the length question asks of when deadlocks are not looked
+    /// for.
+    fn after_the_sweep(
+        &mut self,
+        depth: u32,
+        init: TermId,
+        transitions: Vec<TermId>,
+        mut solver: Solver,
+        assumed: &[TermId],
+        tm: &mut TermManager,
+    ) -> core::result::Result<Outcome, SetupError> {
+        let mut times = Times::start();
+        times.lap("invariant sweep done");
+        // ======== a behaviour of the full length, walked (issue #157) ========
+        //
+        // Before any query over the whole unrolling, the checker walks the
+        // specification one state at a time: from the state it stands in –
+        // its values, and the constants of its first model, pinned – it asks
+        // for a successor, and steps into one. `depth` steps make a
+        // behaviour of the full length, and every state on it but the last
+        // has a successor: under the all-states reading below, no step
+        // before the bound is a deadlock. The walk holds itself to the
+        // evaluator (`behaviour_holds`) before it is believed, which is more
+        // than the full query below ever was: that one is trusted on its
+        // `Sat`.
+        //
+        // Each query is small – one state pinned, one transition – where the
+        // full query asks the solver to find a whole path at once (sixteen
+        // counters at forty steps: 5 375 conflicts to find one, and a
+        // specification of a hundred variables is worse). A walk that
+        // dead-ends, or cannot settle a step within its budget, is
+        // abandoned: a dead end on one path says nothing about the others,
+        // so the questions then are the queries below, exactly as before.
+        self.walked = if self.check_deadlocks && depth > 0 {
+            self.walk(depth, tm)
+        } else {
+            None
+        };
+        if let Some(t) = &self.walked {
+            times.lap(&format!(
+                "deadlock pass: a behaviour of {} step(s), walked and replayed; no scan",
+                t.states.len() - 1
+            ));
+            // Nothing remains to ask: the invariant sweep was clean through
+            // the bound, and no step before it is a deadlock.
+            return Ok(Outcome::NoViolationWithin(depth));
+        }
+
+        if self.check_deadlocks {
+            // Its own incremental solver, built step by step: the probe at
+            // step `j` must see exactly the prefix through `j` transitions,
+            // and the invariant sweep's solver has already asserted them
+            // all. Asserting the same hash-consed terms again is cheap; the
+            // learning this pass loses is the price of never letting a
+            // probe perturb an invariant query's trajectory (see the note
+            // above – that perturbation was measurable, not theoretical).
+            let mut dl_solver = Solver::new();
+            if let Some(limit) = self.conflict_limit {
+                dl_solver.set_conflict_limit(limit);
+            }
+
+            for a in assumed {
+                dl_solver.assert(*a, tm);
+            }
+            dl_solver.assert(init, tm);
+            // One conjunction, as the invariant sweep asserts them: the
+            // preprocessing runs after each assertion, and a `^` chain's
+            // 17 equations asserted one at a time left the successor query
+            // running for minutes where the batched form answers in
+            // milliseconds.
+            let dl_sides = self.encoder.side_constraints().to_vec();
+            if !dl_sides.is_empty() {
+                dl_solver.assert(tm.mk_and(dl_sides), tm);
+            }
+            for c in &self.state_constraints {
+                // The constraints hold in every state; the pass reaches
+                // every state the prefix defines.
+                for step in 0..depth {
+                    if let Ok(t) = self.encoder.encode_at(c, step, tm) {
+                        dl_solver.assert(t, tm);
+                    }
+                }
+            }
+            // ======== one query before the scan (issue #156) ========
+            //
+            // A behaviour of the full length leaves a successor at every
+            // step before its last, and the all-states reading below calls a
+            // step a deadlock only when *no* state at it has one: so if the
+            // prefix through `depth` transitions is satisfiable, no step
+            // before `depth` is a deadlock, and the per-step scan – one
+            // growing query per step, the whole cost of a long bound once
+            // the invariant sweep is inductive – is skipped. Only when no
+            // behaviour runs that far, or the solver cannot say, does the
+            // scan locate the first step nothing continues from.
+            let scan = if depth > 0 {
+                for j in 0..depth {
+                    dl_solver.assert(transitions[j as usize], tm);
+                }
+                times.lap("deadlock pass: the full-length query");
+                dl_solver.check(tm) != SolverResult::Sat
+            } else {
+                true
+            };
+            if !scan {
+                times.lap("deadlock pass done (no scan)");
+            } else {
+                // The scan, on a solver that sees exactly the prefix through
+                // each step's transitions: built as the full-length query's
+                // was, transition by transition.
+                let mut dl_solver = Solver::new();
+                if let Some(limit) = self.conflict_limit {
+                    dl_solver.set_conflict_limit(limit);
+                }
+                for a in assumed {
+                    dl_solver.assert(*a, tm);
+                }
+                dl_solver.assert(init, tm);
+                let dl_sides = self.encoder.side_constraints().to_vec();
+                if !dl_sides.is_empty() {
+                    dl_solver.assert(tm.mk_and(dl_sides), tm);
+                }
+                for c in &self.state_constraints {
+                    for step in 0..depth {
+                        if let Ok(t) = self.encoder.encode_at(c, step, tm) {
+                            dl_solver.assert(t, tm);
+                        }
+                    }
+                }
+                for j in 0..depth {
+                    if j > 0 {
+                        dl_solver.assert(transitions[(j - 1) as usize], tm);
+                    }
+                    match self.find_deadlock(&mut dl_solver, j, tm) {
+                        DeadlockSearch::None => {}
+                        DeadlockSearch::Found(step) => {
+                            self.deadlock_step = Some(step);
+                            return Ok(Outcome::Deadlock { step });
+                        }
+                        DeadlockSearch::Unknown(why) => return Ok(Outcome::Unknown(why)),
+                    }
+                }
+            }
+        }
+        times.lap("deadlock pass done");
+
+        // With deadlock checking off, "no violation" is only the whole answer
+        // when behaviours of the full length exist: a specification whose
+        // every behaviour stops short is not error-free, it is *short*, and
+        // saying "no error" would misread a bound past the specification's
+        // lifetime. Apalache's outcome name and exit code (0) are used as
+        // they are; the message carries the distinction.
+        if !self.check_deadlocks && self.lasso.is_none() {
+            solver.push();
+            let answer = solver.check(tm);
+            solver.pop();
+            match answer {
+                // The prefix through `depth` transitions is satisfiable:
+                // some behaviour ran the full length.
+                SolverResult::Sat => {}
+                SolverResult::Unsat => return Ok(Outcome::ExecutionsTooShort),
+                SolverResult::Unknown => {
+                    return Ok(Outcome::Unknown(
+                        "the solver could not decide whether any behaviour \\
+                         reaches the full length"
+                            .into(),
+                    ));
+                }
+            }
+        }
+        Ok(Outcome::NoViolationWithin(depth))
+    }
+
+    /// The sweep over the specification itself: every depth's query in its
+    /// own incrementally learned context, and the post-passes after it.
+    fn check_whole(
+        &mut self,
+        depth: u32,
+        tm: &mut TermManager,
+    ) -> core::result::Result<Outcome, SetupError> {
         let named = |name: &str, e: &EncodeError| SetupError::Encode {
             name: name.to_string(),
             why: e.to_string(),
@@ -1941,59 +2279,15 @@ impl Bmc {
         // need the node-sort collection, which also runs there).
         let _ = self.frames_done;
 
-        // Encoded once: the terms are hash-consed, so re-encoding the same
-        // step yields the same `TermId` and the solver sees one formula.
-        // Assumptions are constant-level, so one encoding at step 0 serves
-        // every step of the unrolling.
-        let mut assumed = Vec::new();
-        let mut dropped_now = self.dropped_setup;
-        for a in &self.assumptions {
-            match self.encoder.encode_at(a, 0, tm) {
-                Ok(t) => assumed.push(t),
-                // An assumption with no encoding is dropped, not approximated.
-                // Dropping one only *weakens* what is assumed, so the search
-                // explores a superset of the intended states: it can produce a
-                // spurious counterexample, never hide a real one – which is
-                // why a later `Sat` under drops is reported `Unknown`.
-                Err(e) => {
-                    if std::env::var_os("NIXIE_TLA_DEBUG_DROPS").is_some() {
-                        eprintln!("[dropped assumption] {e}");
-                    }
-                    dropped_now += 1;
-                }
-            }
+        // Encoded once, on the specification's own terms: the terms are
+        // hash-consed, so re-encoding the same step yields the same
+        // `TermId` and the solver sees one formula.
+        let (assumed, unsatisfiable) = self.assumed(tm)?;
+        if let Some(outcome) = unsatisfiable {
+            return Ok(outcome);
         }
-        // Recomputed from `dropped_setup` every call, so a caller that checks
-        // repeatedly (the `--max-error` loop) does not count one dropped
-        // assumption per query.
-        self.dropped_assumptions = dropped_now;
-        // For the concrete `ENABLED` queries a fairness check makes (issue
-        // #47): the same constants, asserted afresh.
-        self.assumed = assumed.clone();
         self.induction = None;
         self.induction_gave_up = false;
-
-        // The assumptions on their own decide whether the specification has
-        // any behaviours. A contradictory assumption set makes every deeper
-        // query `Unsat` – indistinguishable from a passing specification –
-        // so it is answered here, once, by name. `Sat` and `Unknown` both
-        // fall through: an assumption set the solver cannot decide is not
-        // evidence of emptiness.
-        if !assumed.is_empty() {
-            let mut probe = Solver::new();
-            if let Some(limit) = self.conflict_limit {
-                probe.set_conflict_limit(limit);
-            }
-            for a in &assumed {
-                probe.assert(*a, tm);
-            }
-            for c in self.encoder.side_constraints().to_vec() {
-                probe.assert(c, tm);
-            }
-            if probe.check(tm) == SolverResult::Unsat {
-                return Ok(Outcome::AssumptionsUnsatisfiable);
-            }
-        }
 
         let mut times = Times::start();
         let init = self
@@ -2477,129 +2771,521 @@ impl Bmc {
         // state has no encoded successor, and "no transition leaves the last
         // state of the unrolling" is a statement about the *bound*, not the
         // specification.
-        times.lap("invariant sweep done");
-        if self.check_deadlocks {
-            // Its own incremental solver, built step by step: the probe at
-            // step `j` must see exactly the prefix through `j` transitions,
-            // and the invariant sweep's solver has already asserted them
-            // all. Asserting the same hash-consed terms again is cheap; the
-            // learning this pass loses is the price of never letting a
-            // probe perturb an invariant query's trajectory (see the note
-            // above – that perturbation was measurable, not theoretical).
-            let mut dl_solver = Solver::new();
-            if let Some(limit) = self.conflict_limit {
-                dl_solver.set_conflict_limit(limit);
-            }
+        self.after_the_sweep(depth, init, transitions, solver, &assumed, tm)
+    }
 
-            for a in &assumed {
-                dl_solver.assert(*a, tm);
+    /// The module's assumptions encoded once, on the specification's own
+    /// terms: the terms every check of the run asserts, and
+    /// [`Outcome::AssumptionsUnsatisfiable`] when the assumptions alone have
+    /// no model.
+    ///
+    /// # Errors
+    ///
+    /// Never: an assumption with no encoding is dropped and counted
+    /// ([`Bmc::dropped_assumptions`]), which weakens the search.
+    fn assumed(
+        &mut self,
+        tm: &mut TermManager,
+    ) -> core::result::Result<(Vec<TermId>, Option<Outcome>), SetupError> {
+        let mut assumed = Vec::new();
+        let mut dropped_now = self.dropped_setup;
+        for a in &self.assumptions {
+            match self.encoder.encode_at(a, 0, tm) {
+                Ok(t) => assumed.push(t),
+                // An assumption with no encoding is dropped, not approximated.
+                // Dropping one only *weakens* what is assumed, so the search
+                // explores a superset of the intended states: it can produce a
+                // spurious counterexample, never hide a real one – which is
+                // why a later `Sat` under drops is reported `Unknown`.
+                Err(e) => {
+                    if std::env::var_os("NIXIE_TLA_DEBUG_DROPS").is_some() {
+                        eprintln!("[dropped assumption] {e}");
+                    }
+                    dropped_now += 1;
+                }
             }
-            dl_solver.assert(init, tm);
-            // One conjunction, as the invariant sweep asserts them: the
-            // preprocessing runs after each assertion, and a `^` chain's
-            // 17 equations asserted one at a time left the successor query
-            // running for minutes where the batched form answers in
-            // milliseconds.
-            let dl_sides = self.encoder.side_constraints().to_vec();
-            if !dl_sides.is_empty() {
-                dl_solver.assert(tm.mk_and(dl_sides), tm);
+        }
+        // Recomputed from `dropped_setup` every call, so a caller that checks
+        // repeatedly (the `--max-error` loop) does not count one dropped
+        // assumption per query.
+        self.dropped_assumptions = dropped_now;
+        // For the concrete `ENABLED` queries a fairness check makes (issue
+        // #47): the same constants, asserted afresh.
+        self.assumed = assumed.clone();
+
+        let mut unsatisfiable = None;
+        // The assumptions on their own decide whether the specification has
+        // any behaviours. A contradictory assumption set makes every deeper
+        // query `Unsat` – indistinguishable from a passing specification –
+        // so it is answered here, once, by name. `Sat` and `Unknown` both
+        // fall through: an assumption set the solver cannot decide is not
+        // evidence of emptiness.
+        if !assumed.is_empty() {
+            let mut probe = Solver::new();
+            if let Some(limit) = self.conflict_limit {
+                probe.set_conflict_limit(limit);
+            }
+            for a in &assumed {
+                probe.assert(*a, tm);
+            }
+            for c in self.encoder.side_constraints().to_vec() {
+                probe.assert(c, tm);
+            }
+            if probe.check(tm) == SolverResult::Unsat {
+                unsatisfiable = Some(Outcome::AssumptionsUnsatisfiable);
+            }
+        }
+
+        Ok((assumed, unsatisfiable))
+    }
+
+    /// The sweep over the slice (issue #157).
+    ///
+    /// The slice is encoded by a **twin** of the encoder into a **twin**
+    /// term manager: nothing the twin creates reaches the specification's
+    /// own terms, whose order a later search reads (`mis.tla`'s two-step
+    /// inductive query took 234 s on terms the slice's encoding had
+    /// shifted, 18 s on the specification's own). A `Sat` of the twin is a
+    /// candidate: its cone's values are read from the twin's model and put
+    /// to the specification, on the specification's own terms, as pinned
+    /// equations beside the depth's question. `Sat` there is a
+    /// counterexample of the specification, read back as any other; nothing
+    /// else is – and neither is an undecided query over the slice.
+    fn check_on_the_slice(
+        &mut self,
+        depth: u32,
+        slice: &nixie_tla::slice::Slice,
+        twin_tm: &mut TermManager,
+        tm: &mut TermManager,
+    ) -> core::result::Result<Sliced, SetupError> {
+        self.induction = None;
+        self.induction_gave_up = false;
+        let mut times = Times::start();
+        let main_assumed = self.assumed.clone();
+        let mut parked = Some({
+            let mut twin = self.twin_encoder(twin_tm);
+            core::mem::swap(&mut self.encoder, &mut twin);
+            twin
+        });
+        let swept = self.sweep_the_twin(depth, slice, twin_tm, &mut times);
+        // The specification's encoder and its own assumption terms come
+        // back, whatever became of the sweep.
+        self.park_back(&mut parked);
+        self.assumed = main_assumed;
+        let (j, pins) = match swept? {
+            OnTheTwin::Candidate { step, pins } => (step, pins),
+            OnTheTwin::Clean => return Ok(Sliced::Clean),
+            OnTheTwin::Doubt => return Ok(Sliced::Doubt),
+        };
+        let assumed = self.assumed.clone();
+        let (mut full, _) = self.unrolled(j, &assumed, tm)?;
+        // The cone's values, as equations on the specification's own terms.
+        let mut eqs = Vec::with_capacity(pins.len());
+        for (name, at, value) in &pins {
+            if let Some(t) = self.encoder.var_at(name, *at)
+                && let Some(sort) = tm.get(t).map(|x| x.sort)
+                && let Some(lit) = crate::trace::encode_value(value, sort, tm)
+            {
+                eqs.push(tm.mk_eq(t, lit));
+            }
+        }
+        // The depth's question, on the specification's own terms.
+        let mut negated = Vec::with_capacity(self.invs.len());
+        let state_invs: Vec<(String, KeraRef)> = self
+            .invs
+            .iter()
+            .filter(|(n, _)| !self.action_invariant_names.contains(n))
+            .cloned()
+            .collect();
+        for (name, inv) in &state_invs {
+            let t = self
+                .encode_invariant_at(name, inv, j, tm)
+                .map_err(|e| SetupError::Encode {
+                    name: name.clone(),
+                    why: e.to_string(),
+                })?;
+            negated.push(tm.mk_not(t));
+        }
+        let violated = if negated.len() == 1 {
+            negated[0]
+        } else {
+            tm.mk_or(negated)
+        };
+        let sides = self.encoder.side_constraints().to_vec();
+        if !sides.is_empty() {
+            full.assert(tm.mk_and(sides), tm);
+        }
+        full.push();
+        for p in &eqs {
+            full.assert(*p, tm);
+        }
+        full.assert(violated, tm);
+        for c in &self.blocked {
+            full.assert(*c, tm);
+        }
+        let answer = full.check(tm);
+        if answer != SolverResult::Sat {
+            full.pop();
+            return Ok(Sliced::Doubt);
+        }
+        let (trace, verdict) = self.read_back(full.model(), j, tm);
+        full.pop();
+        self.counterexample = trace;
+        self.verification = Some(verdict.clone());
+        Ok(Sliced::Answered(self.outcome_of(&verdict, j)?))
+    }
+
+    /// The invariant sweep, on the twin's terms.
+    fn sweep_the_twin(
+        &mut self,
+        depth: u32,
+        slice: &nixie_tla::slice::Slice,
+        tm: &mut TermManager,
+        times: &mut Times,
+    ) -> core::result::Result<OnTheTwin, SetupError> {
+        let named = |name: &str, e: &EncodeError| SetupError::Encode {
+            name: name.to_string(),
+            why: e.to_string(),
+        };
+        // The assumptions, on the twin's terms: the inductive step asserts
+        // `self.assumed`, which must speak the twin's language while it runs.
+        let mut assumed = Vec::new();
+        for a in &self.assumptions {
+            if let Ok(t) = self.encoder.encode_at(a, 0, tm) {
+                assumed.push(t);
+            }
+        }
+        self.assumed = assumed.clone();
+        let init = self
+            .encoder
+            .encode_at(&slice.init, 0, tm)
+            .map_err(|e| named("Init", &e))?;
+        times.lap("encode Init (the slice)");
+        let mut transitions: Vec<TermId> = Vec::new();
+        for i in 0..depth {
+            let t = self
+                .encoder
+                .encode_at(&slice.next, i, tm)
+                .map_err(|e| named("Next", &e))?;
+            transitions.push(t);
+        }
+        times.lap(&format!("encode Next x{depth} (the slice)"));
+
+        let mut solver = Solver::new();
+        if let Some(limit) = self.conflict_limit {
+            solver.set_conflict_limit(limit);
+        }
+        for a in &assumed {
+            solver.assert(*a, tm);
+        }
+        solver.assert(init, tm);
+        let mut side_sent = 0usize;
+        let sides = self.encoder.side_constraints().to_vec();
+        if !sides.is_empty() {
+            solver.assert(tm.mk_and(sides), tm);
+            side_sent = self.encoder.side_constraints().len();
+        }
+        for j in 0..=depth {
+            if j > 0 {
+                solver.assert(transitions[(j - 1) as usize], tm);
             }
             for c in &self.state_constraints {
-                // The constraints hold in every state; the pass reaches
-                // every state the prefix defines.
-                for step in 0..depth {
-                    if let Ok(t) = self.encoder.encode_at(c, step, tm) {
-                        dl_solver.assert(t, tm);
-                    }
-                }
+                let t = self
+                    .encoder
+                    .encode_at(c, j, tm)
+                    .map_err(|e| named("CONSTRAINT", &e))?;
+                solver.assert(t, tm);
             }
-            // ======== one query before the scan (issue #156) ========
-            //
-            // A behaviour of the full length leaves a successor at every
-            // step before its last, and the all-states reading below calls a
-            // step a deadlock only when *no* state at it has one: so if the
-            // prefix through `depth` transitions is satisfiable, no step
-            // before `depth` is a deadlock, and the per-step scan – one
-            // growing query per step, the whole cost of a long bound once
-            // the invariant sweep is inductive – is skipped. Only when no
-            // behaviour runs that far, or the solver cannot say, does the
-            // scan locate the first step nothing continues from.
-            let scan = if depth > 0 {
-                for j in 0..depth {
-                    dl_solver.assert(transitions[j as usize], tm);
-                }
-                times.lap("deadlock pass: the full-length query");
-                dl_solver.check(tm) != SolverResult::Sat
+            for c in &self.action_constraints {
+                let t = self
+                    .encoder
+                    .encode_at(c, j.saturating_sub(1), tm)
+                    .map_err(|e| named("ACTION_CONSTRAINT", &e))?;
+                solver.assert(t, tm);
+            }
+            let sides = self.encoder.side_constraints().to_vec();
+            if side_sent < sides.len() {
+                solver.assert(tm.mk_and(sides[side_sent..].to_vec()), tm);
+                side_sent = sides.len();
+            }
+            times.lap(&format!("step {j}: transitions, constraints (the slice)"));
+            let mut negated = Vec::with_capacity(self.invs.len());
+            let state_invs: Vec<(String, KeraRef)> = self
+                .invs
+                .iter()
+                .filter(|(n, _)| !self.action_invariant_names.contains(n))
+                .cloned()
+                .collect();
+            for (name, inv) in &state_invs {
+                let t = self
+                    .encode_invariant_at(name, inv, j, tm)
+                    .map_err(|e| named(name, &e))?;
+                negated.push(tm.mk_not(t));
+            }
+            let sides = self.encoder.side_constraints().to_vec();
+            if side_sent < sides.len() {
+                solver.assert(tm.mk_and(sides[side_sent..].to_vec()), tm);
+                side_sent = sides.len();
+            }
+            times.lap(&format!("step {j}: encode invariants (the slice)"));
+            let violated = if negated.len() == 1 {
+                negated[0]
             } else {
-                true
+                tm.mk_or(negated)
             };
-            if !scan {
-                times.lap("deadlock pass done (no scan)");
-            } else {
-                // The scan, on a solver that sees exactly the prefix through
-                // each step's transitions: built as the full-length query's
-                // was, transition by transition.
-                let mut dl_solver = Solver::new();
-                if let Some(limit) = self.conflict_limit {
-                    dl_solver.set_conflict_limit(limit);
-                }
-                for a in &assumed {
-                    dl_solver.assert(*a, tm);
-                }
-                dl_solver.assert(init, tm);
-                let dl_sides = self.encoder.side_constraints().to_vec();
-                if !dl_sides.is_empty() {
-                    dl_solver.assert(tm.mk_and(dl_sides), tm);
-                }
-                for c in &self.state_constraints {
-                    for step in 0..depth {
-                        if let Ok(t) = self.encoder.encode_at(c, step, tm) {
-                            dl_solver.assert(t, tm);
-                        }
-                    }
-                }
-                for j in 0..depth {
-                    if j > 0 {
-                        dl_solver.assert(transitions[(j - 1) as usize], tm);
-                    }
-                    match self.find_deadlock(&mut dl_solver, j, tm) {
-                        DeadlockSearch::None => {}
-                        DeadlockSearch::Found(step) => {
-                            self.deadlock_step = Some(step);
-                            return Ok(Outcome::Deadlock { step });
-                        }
-                        DeadlockSearch::Unknown(why) => return Ok(Outcome::Unknown(why)),
-                    }
-                }
-            }
-        }
-        times.lap("deadlock pass done");
-
-        // With deadlock checking off, "no violation" is only the whole answer
-        // when behaviours of the full length exist: a specification whose
-        // every behaviour stops short is not error-free, it is *short*, and
-        // saying "no error" would misread a bound past the specification's
-        // lifetime. Apalache's outcome name and exit code (0) are used as
-        // they are; the message carries the distinction.
-        if !self.check_deadlocks && self.lasso.is_none() {
             solver.push();
+            solver.assert(violated, tm);
+            if let Ok(dir) = std::env::var("NIXIE_TLA_DUMP_QUERY") {
+                let mut roots = assumed.clone();
+                roots.push(init);
+                for i in 0..j {
+                    roots.push(transitions[i as usize]);
+                }
+                roots.extend(self.encoder.side_constraints().to_vec());
+                roots.push(violated);
+                dump_query(&format!("{dir}/slice_d{depth}_j{j}.smt2"), &roots, tm);
+            }
             let answer = solver.check(tm);
-            solver.pop();
+            times.lap(&format!(
+                "step {j}: invariant query -> {answer:?} (the slice)"
+            ));
+            if answer != SolverResult::Sat {
+                solver.pop();
+            }
             match answer {
-                // The prefix through `depth` transitions is satisfiable:
-                // some behaviour ran the full length.
-                SolverResult::Sat => {}
-                SolverResult::Unsat => return Ok(Outcome::ExecutionsTooShort),
-                SolverResult::Unknown => {
-                    return Ok(Outcome::Unknown(
-                        "the solver could not decide whether any behaviour \\
-                         reaches the full length"
-                            .into(),
-                    ));
+                // A candidate: the cone's values, read before the pop.
+                SolverResult::Sat => {
+                    let pins = solver
+                        .model()
+                        .map(|model| self.slice_values(model, slice, j, tm))
+                        .unwrap_or_default();
+                    solver.pop();
+                    return Ok(OnTheTwin::Candidate { step: j, pins });
+                }
+                SolverResult::Unsat => {}
+                // Not the specification's indecision: the caller decides.
+                SolverResult::Unknown => return Ok(OnTheTwin::Doubt),
+            }
+            // The inductive step, on the slice's own terms: a proof over
+            // the slice is a proof for the specification (see
+            // `induction_step`).
+            if self.induction_eligible()
+                && j >= 1
+                && j <= self.induction_k_max
+                && !self.induction_gave_up
+            {
+                match self.induction_step(j, &transitions, tm)? {
+                    InductionStep::Holds => {
+                        times.lap(&format!("step {j}: inductive step holds (the slice)"));
+                        self.induction = Some(j);
+                        break;
+                    }
+                    InductionStep::Refuted => {
+                        times.lap(&format!("step {j}: inductive step refuted (the slice)"))
+                    }
+                    InductionStep::Undecided => {
+                        times.lap(&format!("step {j}: inductive step undecided (the slice)"));
+                        self.induction_gave_up = true;
+                    }
                 }
             }
         }
-        Ok(Outcome::NoViolationWithin(depth))
+        Ok(OnTheTwin::Clean)
+    }
+
+    /// The cone's state variables and their values in a model of the slice:
+    /// `(name, step, value)` for every one the query gave a value.
+    fn slice_values(
+        &mut self,
+        model: &nixie_solver::Model,
+        slice: &nixie_tla::slice::Slice,
+        j: u32,
+        tm: &mut TermManager,
+    ) -> Vec<(String, u32, nixie_tla::Value)> {
+        let mut pins = Vec::new();
+        for name in &slice.kept {
+            if !self.encoder.is_state(name) {
+                continue;
+            }
+            for step in 0..=j {
+                let Some(t) = self.encoder.var_at(name, step) else {
+                    continue;
+                };
+                let d = self.encoder.domain_at(name, step);
+                if let Ok(value) = crate::trace::decode(t, d, model, tm) {
+                    pins.push((name.clone(), step, value));
+                }
+            }
+        }
+        pins
+    }
+
+    /// A candidate's model, read back as a trace and replayed.
+    fn read_back(
+        &mut self,
+        model: Option<&nixie_solver::Model>,
+        j: u32,
+        tm: &mut TermManager,
+    ) -> (Option<Trace>, Verification) {
+        match model {
+            None => (
+                None,
+                Verification::NotDecoded("the solver produced no model".to_string()),
+            ),
+            Some(model) => match self.extract(model, j, tm) {
+                Err(why) => (None, Verification::NotDecoded(why)),
+                Ok(t) => match self.replay(&t) {
+                    Err(why) => (Some(t), Verification::NotReplayed(why)),
+                    Ok(()) => (Some(t), Verification::Replayed),
+                },
+            },
+        }
+    }
+
+    /// The verdict of a read-back candidate, by what the replay said.
+    fn outcome_of(
+        &self,
+        verdict: &Verification,
+        j: u32,
+    ) -> core::result::Result<Outcome, SetupError> {
+        if self.dropped_assumptions > 0 {
+            return Ok(Outcome::Unknown(format!(
+                "a counterexample was found, but {} assumption(s) could not be encoded, \
+                 so the search ran over more states than the specification allows and the \
+                 trace may be an artefact",
+                self.dropped_assumptions
+            )));
+        }
+        Ok(match verdict {
+            Verification::Replayed => Outcome::Violation { step: j },
+            Verification::NotDecoded(why) => Outcome::Unknown(format!(
+                "a counterexample was found but could not be read back as TLA+ values: {why}"
+            )),
+            Verification::NotReplayed(why) => Outcome::Unknown(format!(
+                "a counterexample was read back but does not replay – the encoding and \
+                 the evaluator disagree: {why}{}",
+                if self.encoder.has_unknown_powers() {
+                    "; note: a `^` with a symbolic exponent is exact up to 16 here and an \
+                     unknown constant beyond, which the replay evaluates truly – a violation \
+                     resting on such a power is undecided"
+                } else {
+                    ""
+                }
+            )),
+        })
+    }
+
+    /// An encoder with the specification's declarations, for another term
+    /// manager (issue #157): the slice is encoded into a manager of its own,
+    /// so that no term it creates shifts the order of the specification's
+    /// own – an order the solver's search reads.
+    fn twin_encoder(&self, tm: &mut TermManager) -> crate::encode::Encoder {
+        let mut encoder =
+            crate::encode::Encoder::new().with_set_encoding(crate::encode::SetEncoding::Native);
+        for (name, is_state, ty) in &self.declarations.names {
+            let Ok(sort) = sort_of(ty, tm) else {
+                continue;
+            };
+            if *is_state {
+                encoder.declare_state(name.clone(), sort);
+            } else {
+                encoder.declare(name.clone(), sort);
+            }
+        }
+        encoder.set_frames(self.declarations.frames.clone());
+        for (node, ty) in &self.declarations.nodes {
+            if let Ok(sort) = sort_of(ty, tm) {
+                encoder.declare_node_sort(node, sort);
+            }
+        }
+        encoder
+    }
+
+    /// Put the specification's encoder back, and let the slice's twin go.
+    fn park_back(&mut self, parked: &mut Option<crate::encode::Encoder>) {
+        if let Some(mut main) = parked.take() {
+            core::mem::swap(&mut self.encoder, &mut main);
+        }
+    }
+
+    /// Whether the invariant sweep may search the slice in this check:
+    /// plain state invariants only, on a first query (a `--max-error`
+    /// search rules traces out with clauses over the unrolling's positions,
+    /// and a trace is read from the specification), and no frame probe (the
+    /// probe asks about variables the slice does not carry).
+    fn slice_for_check(&self) -> bool {
+        self.sliced.is_some()
+            && self.action_invariant_names.is_empty()
+            && self.trace_params.is_empty()
+            && self.lasso.is_none()
+            && self.blocked.is_empty()
+            && !self.paranoid
+    }
+
+    /// A solver with everything the specification says about its first
+    /// `through` transitions asserted at the base scope: the assumptions,
+    /// `Init`, the transitions, the `.cfg` constraints at every state of the
+    /// prefix and the encoder's definitional facts. With the transitions'
+    /// terms, for the caller to assert the later ones.
+    fn unrolled(
+        &mut self,
+        through: u32,
+        assumed: &[TermId],
+        tm: &mut TermManager,
+    ) -> core::result::Result<(Solver, Vec<TermId>), SetupError> {
+        let named = |name: &str, e: &EncodeError| SetupError::Encode {
+            name: name.to_string(),
+            why: e.to_string(),
+        };
+        let mut solver = Solver::new();
+        if let Some(limit) = self.conflict_limit {
+            solver.set_conflict_limit(limit);
+        }
+        for a in assumed {
+            solver.assert(*a, tm);
+        }
+        let sent = self.encoder.side_constraints().len();
+        let init = self
+            .encoder
+            .encode_at(&self.init, 0, tm)
+            .map_err(|e| named("Init", &e))?;
+        solver.assert(init, tm);
+        let mut transitions = Vec::with_capacity(through as usize);
+        for i in 0..through {
+            let t = self
+                .encoder
+                .encode_at(&self.next, i, tm)
+                .map_err(|e| named("Next", &e))?;
+            solver.assert(t, tm);
+            transitions.push(t);
+        }
+        // The constraints of every state of the prefix, as the sweep asserts
+        // them step by step: a `CONSTRAINT` in `0..=through`, an
+        // `ACTION_CONSTRAINT` over each step.
+        for c in self.state_constraints.clone() {
+            for step in 0..=through {
+                let t = self
+                    .encoder
+                    .encode_at(&c, step, tm)
+                    .map_err(|e| named("CONSTRAINT", &e))?;
+                solver.assert(t, tm);
+            }
+        }
+        for c in self.action_constraints.clone() {
+            for step in 0..through {
+                let t = self
+                    .encoder
+                    .encode_at(&c, step, tm)
+                    .map_err(|e| named("ACTION_CONSTRAINT", &e))?;
+                solver.assert(t, tm);
+            }
+        }
+        // What the encodes above defined, in one conjunction.
+        let sides = self.encoder.side_constraints().to_vec();
+        if sides.len() > sent {
+            solver.assert(tm.mk_and(sides[sent..].to_vec()), tm);
+        }
+        Ok((solver, transitions))
     }
 
     /// Whether the last deadlock search found no initial state.
@@ -3755,6 +4441,161 @@ impl Bmc {
         Ok(Trace { states })
     }
 
+    /// One state of a walk: every declared name the walk's query gave a
+    /// term at `step`, read from its model. `None` when one cannot be read:
+    /// the walk is abandoned rather than stepped on with a state half known.
+    fn read_state(
+        &mut self,
+        model: &nixie_solver::Model,
+        step: u32,
+        tm: &mut TermManager,
+    ) -> Option<State> {
+        let names: Vec<String> = self
+            .encoder
+            .declared_names()
+            .map(std::string::ToString::to_string)
+            .collect();
+        let mut st = State::new();
+        for n in &names {
+            let Some(t) = self.encoder.var_at(n, step) else {
+                continue;
+            };
+            let d = self.encoder.domain_at(n, step);
+            let v = crate::trace::decode(t, d, model, tm).ok()?;
+            st.insert(n.clone(), v);
+        }
+        Some(st)
+    }
+
+    /// The equation `name@step = value` on the specification's own term, for
+    /// a walk standing in that state. `None` when the value has no term
+    /// form: the walk is abandoned, never continued from an unpinned state.
+    fn pin(
+        &mut self,
+        name: &str,
+        step: u32,
+        value: &nixie_tla::Value,
+        tm: &mut TermManager,
+    ) -> Option<TermId> {
+        let t = self.encoder.var_at(name, step)?;
+        let sort = tm.get(t).map(|x| x.sort)?;
+        let lit = crate::trace::encode_value(value, sort, tm)?;
+        Some(tm.mk_eq(t, lit))
+    }
+
+    /// Walk the specification for `depth` steps: a behaviour of the full
+    /// length, or `None` (issue #157).
+    ///
+    /// Step 0 asks for an initial state. Every later step pins the state the
+    /// walk stands in and the constants of its first model – a behaviour is
+    /// one choice of them throughout – and asks for a successor: a disjunct
+    /// of `Next` drawn by the seed, and when it is not enabled from here,
+    /// the whole action. A state's values are read from the model of the
+    /// query that produced them. The result is a behaviour only if the
+    /// evaluator says so (`behaviour_holds`); a trace that does not replay
+    /// is not one.
+    fn walk(&mut self, depth: u32, tm: &mut TermManager) -> Option<Trace> {
+        let disjuncts = disjuncts_of(&self.next);
+        let step_budget = Some(match self.conflict_limit {
+            Some(limit) => (limit / WALK_BUDGET_SHARE).max(1),
+            None => WALK_STEP_BUDGET,
+        });
+        let mut rng = self.seed;
+        let mut trace = Trace {
+            states: Vec::with_capacity(depth as usize + 1),
+        };
+        // The constants, pinned from the first model for every later step.
+        let mut constants: Vec<TermId> = Vec::new();
+        for step in 0..=depth {
+            let mut solver = Solver::new();
+            if let Some(limit) = step_budget {
+                solver.set_conflict_limit(limit);
+            }
+            for a in &self.assumed {
+                solver.assert(*a, tm);
+            }
+            if step == 0 {
+                let init = self.encoder.encode_at(&self.init, 0, tm).ok()?;
+                solver.assert(init, tm);
+                for c in &self.state_constraints {
+                    let t = self.encoder.encode_at(c, 0, tm).ok()?;
+                    solver.assert(t, tm);
+                }
+            } else {
+                // The state the walk stands in, pinned.
+                let standing: Vec<(String, nixie_tla::Value)> = trace.states[(step - 1) as usize]
+                    .iter()
+                    .filter(|(n, _)| self.encoder.is_state(n))
+                    .map(|(n, v)| (n.clone(), v.clone()))
+                    .collect();
+                for p in &constants {
+                    solver.assert(*p, tm);
+                }
+                for (n, v) in &standing {
+                    let p = self.pin(n, step - 1, v, tm)?;
+                    solver.assert(p, tm);
+                }
+                let mut chosen: Option<TermId> = None;
+                if disjuncts.len() > 1 {
+                    // One of `Next`'s disjuncts, drawn by the seed (the
+                    // SplitMix64 stream `simulate` draws from): the same
+                    // seed gives the same walk. Two queries a step, not one
+                    // per disjunct – a hundred-action specification would
+                    // otherwise pay a hundred queries for every step it
+                    // takes. The disjunct drawn is tried alone; when it is
+                    // not enabled from this state, the whole action is
+                    // asked, and whatever successor it has is stepped into.
+                    let draw = (next_rand(&mut rng) % disjuncts.len() as u64) as usize;
+                    let d = self
+                        .encoder
+                        .encode_at(&disjuncts[draw], step - 1, tm)
+                        .ok()?;
+                    solver.push();
+                    solver.assert(d, tm);
+                    let enabled = solver.check(tm);
+                    solver.pop();
+                    if enabled == SolverResult::Sat {
+                        chosen = Some(d);
+                    }
+                }
+                if chosen.is_none() {
+                    chosen = Some(self.encoder.encode_at(&self.next, step - 1, tm).ok()?);
+                }
+                let d = chosen?;
+                solver.assert(d, tm);
+                for c in &self.state_constraints {
+                    let t = self.encoder.encode_at(c, step, tm).ok()?;
+                    solver.assert(t, tm);
+                }
+                for c in &self.action_constraints {
+                    let t = self.encoder.encode_at(c, step - 1, tm).ok()?;
+                    solver.assert(t, tm);
+                }
+            }
+            let sides = self.encoder.side_constraints().to_vec();
+            if !sides.is_empty() {
+                solver.assert(tm.mk_and(sides), tm);
+            }
+            if solver.check(tm) != SolverResult::Sat {
+                return None;
+            }
+            let model = solver.model()?;
+            let state = self.read_state(model, step, tm)?;
+            if step == 0 {
+                for (n, v) in &state {
+                    if !self.encoder.is_state(n)
+                        && let Some(p) = self.pin(n, 0, v, tm)
+                    {
+                        constants.push(p);
+                    }
+                }
+            }
+            trace.states.push(state);
+        }
+        self.behaviour_holds(&trace).ok()?;
+        Some(trace)
+    }
+
     /// Check a trace really is a counterexample, with the evaluator.
     ///
     /// This is the independent half. The solver said the encoded formula is
@@ -3770,12 +4611,14 @@ impl Bmc {
     /// The configuration's constraints are checked too, not only the three
     /// formulas. A `CONSTRAINT` narrows the model the author asked about, and
     /// a trace that leaves it is a counterexample to a different question.
-    fn replay(&mut self, trace: &Trace) -> core::result::Result<(), String> {
+    /// Whether `trace` is a behaviour of the specification, by the
+    /// evaluator: `Init` in the first state, `Next` between each pair, the
+    /// assumptions about the constants, and the configuration's constraints
+    /// throughout. The half of [`Self::replay`] that asks nothing about an
+    /// invariant; the deadlock pass's walk is held to it too.
+    fn behaviour_holds(&self, trace: &Trace) -> core::result::Result<(), String> {
         let mut ev = nixie_tla::Evaluator::new();
         let Some(first) = trace.states.first() else {
-            return Err("the trace has no states".into());
-        };
-        let Some(last) = trace.states.last() else {
             return Err("the trace has no states".into());
         };
         let holds = |what: &str, r: nixie_tla::eval::Result<nixie_tla::Value>| match r {
@@ -3814,6 +4657,15 @@ impl Bmc {
                 )?;
             }
         }
+        Ok(())
+    }
+
+    fn replay(&mut self, trace: &Trace) -> core::result::Result<(), String> {
+        self.behaviour_holds(trace)?;
+        let mut ev = nixie_tla::Evaluator::new();
+        let Some(last) = trace.states.last() else {
+            return Err("the trace has no states".into());
+        };
         // And the point of the whole thing: at least one named invariant
         // must actually fail, and the ones that do are recorded by name –
         // the disjunction the search violated is an encoding detail; the
