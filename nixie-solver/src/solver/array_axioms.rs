@@ -530,6 +530,32 @@ impl Solver {
                     let Some((base, at, _)) = as_store(store, manager) else {
                         continue;
                     };
+                    // The lemma's read of the base is bounded: either a
+                    // term the problem already has, or a read of a base
+                    // that is not itself a store. Over the store spellings
+                    // of one array – a function updated under a disjunction,
+                    // each branch a chain equal to the others at the root –
+                    // an unbounded read paired every read with every
+                    // spelling and minted the next round's reads in turn:
+                    // twenty thousand instances that decided nothing
+                    // (`EWD840.tla`'s successor query).
+                    // The read exists, or its base's class has one at this
+                    // index already: the spellings of one array (merged at
+                    // the root by the self-read axiom) are one read.
+                    let through = manager.mk_select(base, index);
+                    let served = collected.selects.iter().any(|&(s, _, _)| s == through)
+                        || self.euf.term_to_node(base).is_some_and(|nb| {
+                            collected.selects.iter().any(|&(_, other, idx)| {
+                                idx == index
+                                    && self
+                                        .euf
+                                        .term_to_node(other)
+                                        .is_some_and(|no| self.euf.are_equal_immutable(nb, no))
+                            })
+                        });
+                    if as_store(base, manager).is_some() && !served {
+                        continue;
+                    }
                     self.arrays
                         .class_row_guards
                         .insert(unordered_pair(array, store));
