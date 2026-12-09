@@ -1845,6 +1845,9 @@ impl<'a> TheoryManager<'a> {
             return;
         }
         self.dl_pure = false;
+        // As a value provider the core is done: an atom it rejected is the
+        // simplex's now, and a potential that never saw it is no model.
+        self.theories.diff().dense_disable();
         let trail: Vec<(Var, bool)> = self
             .sat
             .assignment_trail

@@ -765,6 +765,13 @@ impl<'a> TheoryManager<'a> {
         // propagate not-yet-assigned atoms (Z3 `internalize_atom` timing).
         // See [`Self::intern_pure_dl_atoms`].
         if this.dl_pure {
+            // The zero is the dense potential's anchor: every constant is an
+            // edge out of its node (`x ≤ c` is `zero → x`), and the model
+            // is read relative to it (`DiffLogicSolver::dense_value`).
+            let zero = this.tables.zero_term;
+            if let Some(node) = this.theories.diff().dense_intern_term(zero) {
+                this.theories.diff().dense_set_zero_node(node);
+            }
             this.intern_pure_dl_atoms();
         }
         this

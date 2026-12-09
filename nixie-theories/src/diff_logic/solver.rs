@@ -135,6 +135,13 @@ pub struct DiffLogicSolver {
     /// Whether the dense core had to be disabled (weight/node budget
     /// exceeded); it then stays as a sound partial propagator only.
     dense_degraded: bool,
+    /// The dense node of the constant zero. The closure's assignment
+    /// ([`DenseDlCore::value`]) is a feasible potential up to one shift
+    /// for every node alike, and the zero is where the shift is pinned: an
+    /// atom `x ≤ c` is the edge `zero → x` of weight `c`, so a model is the
+    /// potential **relative to the zero node**. `None` until the caller
+    /// names it (no constant in the problem: any shift is a model).
+    dense_zero: Option<u32>,
     /// Bellman-Ford solver (fallback full checks)
     bf: BellmanFord,
     /// SPFA solver
@@ -179,6 +186,7 @@ impl DiffLogicSolver {
             dense: is_integer.then(DenseDlCore::new),
             dense_terms: FxHashMap::default(),
             dense_degraded: false,
+            dense_zero: None,
             bf: BellmanFord::new(),
             spfa: Spfa::new(),
             distances: Vec::new(),
@@ -269,11 +277,39 @@ impl DiffLogicSolver {
         }
     }
 
+    /// Name the dense node that stands for the constant zero
+    /// (see [`Self::dense_value`]).
+    pub fn dense_set_zero_node(&mut self, node: u32) {
+        self.dense_zero = Some(node);
+    }
+
     /// Model value of a dense-interned term under the closure's feasible
-    /// assignment (see [`DenseDlCore::value`]).
+    /// assignment (see [`DenseDlCore::value`]), **relative to the zero
+    /// node**.
+    ///
+    /// The potential is one feasible assignment among the many that differ
+    /// by a single shift; published raw, the shift is whatever puts the
+    /// least reachable node at zero. `(= x 0) /\ (= y (+ x 1)) /\ z < 0`
+    /// has `zero = 1, x = 1, y = 2, z = 0` as its raw potential – feasible
+    /// for every edge, and a wrong model for a solver that reads `x`, `y`
+    /// and `z` from it and the constant from itself (issue #201: `y = 2`
+    /// published, the certificate refusing the model). Subtracting the
+    /// zero node's own potential pins the shift where the constants are.
+    ///
+    /// `None` for a degraded core: one atom it never saw (too wide a
+    /// weight, too many nodes) may pin a node otherwise, and the simplex
+    /// that took over is the model's source.
     pub fn dense_value(&self, term: TermId) -> Option<i64> {
+        if self.dense_degraded {
+            return None;
+        }
         let id = self.dense_terms.get(&term).copied()?;
-        self.dense.as_ref().map(|core| core.value(id))
+        let core = self.dense.as_ref()?;
+        let raw = core.value(id);
+        Some(match self.dense_zero {
+            Some(zero) => raw - core.value(zero),
+            None => raw,
+        })
     }
 
     /// Model value of a sparse-graph term under the last full multi-source
@@ -614,6 +650,7 @@ impl DiffLogicSolver {
         }
         self.dense_terms.clear();
         self.dense_degraded = false;
+        self.dense_zero = None;
         self.distances.clear();
         self.distances_valid = false;
         self.pending.clear();
