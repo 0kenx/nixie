@@ -555,6 +555,15 @@ const INDUCTION_K_MAX: u32 = 10;
 /// a bounded price for the attempt (the base queries keep their own budget).
 const INDUCTION_STEP_BUDGET: u64 = 20_000;
 
+/// The time budget of one inductive step query, beside its conflict budget.
+/// Conflicts bound a search that conflicts; a query whose conflicts are few
+/// and each a long theory propagation – a set cardinality over every state
+/// of an arbitrary path, the theory's rows complete where they were once
+/// declined – stayed in one step for minutes on a specification whose base
+/// case the sweep decided in seconds (issue #203). The step is an attempt:
+/// running out is `Undecided`, and the sweep unrolls to the bound as before.
+const INDUCTION_STEP_TIME: core::time::Duration = core::time::Duration::from_secs(10);
+
 /// What the inductive step query answered.
 enum InductionStep {
     /// `Unsat`: no simple path of `k` steps satisfies the invariant
@@ -3367,7 +3376,8 @@ impl Bmc {
     /// distinct, and the last violating them. The terms are the sweep's own
     /// (`x@i` for each state), the solver a fresh one: no `Init`, nothing
     /// of the reachability the sweep has established. Under the step budget
-    /// ([`INDUCTION_STEP_BUDGET`]), so an undecided answer is cheap.
+    /// ([`INDUCTION_STEP_BUDGET`], [`INDUCTION_STEP_TIME`]), so an undecided
+    /// answer is cheap.
     fn induction_step(
         &mut self,
         k: u32,
@@ -3382,6 +3392,7 @@ impl Bmc {
         solver.set_conflict_limit(self.conflict_limit.map_or(INDUCTION_STEP_BUDGET, |limit| {
             limit.min(INDUCTION_STEP_BUDGET)
         }));
+        solver.set_timeout(INDUCTION_STEP_TIME);
         // Every assertion, kept for a dump (`NIXIE_TLA_DUMP_QUERY`).
         let mut roots = self.assumed.clone();
         for a in &roots {

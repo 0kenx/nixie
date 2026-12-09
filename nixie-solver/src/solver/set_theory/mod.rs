@@ -384,7 +384,7 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
                     continue;
                 }
                 if let Some(list) = support_with(y, manager, 0, &confined) {
-                    pins.insert(x, list);
+                    pins.insert(x, distinct(list));
                     changed = true;
                 }
             }
@@ -398,7 +398,7 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
                 support_with(e, manager, 0, &confined),
             ) {
                 xs.extend(ys);
-                pins.insert(v, xs);
+                pins.insert(v, distinct(xs));
                 changed = true;
             }
         }
@@ -421,7 +421,7 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
                 }
             }
             if all {
-                pins.insert(*v, xs);
+                pins.insert(*v, distinct(xs));
                 changed = true;
             }
         }
@@ -431,7 +431,7 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
             }
             // The bound's own support, or its bound (a subset of a subset).
             if let Some(list) = support_with(c, manager, 0, &confined) {
-                uppers.insert(a, list);
+                uppers.insert(a, distinct(list));
                 changed = true;
             }
         }
@@ -440,6 +440,16 @@ fn pinned_supports(roots: &[TermId], manager: &mut TermManager) -> (Pins, Pins) 
         }
     }
     (view(&pins, &uppers), uppers)
+}
+
+/// `list` without its repeated terms, in first-seen order. A pin's list is
+/// read by every pin built over it: a transition's next-state set is pinned
+/// to the supports of all its branches together, and the step after to all
+/// of those again, so a list that kept its repeats grew by the branch count
+/// at every step – a billion-byte allocation by the third (issue #203).
+fn distinct(list: Vec<TermId>) -> Vec<TermId> {
+    let mut seen: FxHashSet<TermId> = FxHashSet::default();
+    list.into_iter().filter(|e| seen.insert(*e)).collect()
 }
 
 /// For each set variable a formula confines, the terms it equals one of.

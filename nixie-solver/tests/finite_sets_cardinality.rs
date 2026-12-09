@@ -1210,3 +1210,40 @@ fn a_branch_that_does_not_assign_the_set_does_not_confine_it() {
     );
     assert_ne!(verdicts(&script), vec!["unsat"]);
 }
+
+/// Steps of a twenty-branch removal: each step's set is pinned to the
+/// supports of all its branches, the one before's among them. Without
+/// de-duplication a pin's list grew by the branch count at every step
+/// (twenty to the fourth, times the members, at four) and the reduction ran
+/// out of memory; the elements are twenty, and so is every list (issue
+/// #203). Four steps reach a set of sixteen; two cannot leave fewer than
+/// eighteen. (Four cannot leave fewer than sixteen either, but that is a
+/// counting argument over the members alone – the confined sets carry no
+/// count of their own steps – and it is not decided in time yet.)
+#[test]
+fn pins_over_several_steps_stay_the_size_of_the_elements() {
+    let removal = |steps: usize, claim: &str| {
+        let n = 20;
+        let mut script = format!(
+            "(set-logic ALL)\n(declare-const b0 (Set String))\n(assert (= b0 {}))\n",
+            string_union(n)
+        );
+        for k in 1..=steps {
+            let branches: String = (0..n)
+                .map(|i| {
+                    format!(
+                        " (and (set.member \"e{i}\" b{p}) (= b{k} (set.minus b{p} (set.singleton \"e{i}\"))))",
+                        p = k - 1
+                    )
+                })
+                .collect();
+            script.push_str(&format!(
+                "(declare-const b{k} (Set String))\n(assert (or{branches}))\n"
+            ));
+        }
+        script.push_str(&format!("(assert {claim})\n(check-sat)\n"));
+        verdicts(&script)
+    };
+    assert_eq!(removal(4, "(= (set.card b4) 16)"), vec!["sat"]);
+    assert_eq!(removal(2, "(< (set.card b2) 18)"), vec!["unsat"]);
+}
