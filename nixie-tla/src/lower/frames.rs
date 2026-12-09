@@ -51,7 +51,13 @@ impl<'a> Lowerer<'a> {
                     let mut scope = HashMap::new();
                     scope.insert(p0, Binding::Value(read));
                     scope.insert(p1, Binding::Value(Kera::Var(acc).rc()));
-                    self.scopes.push(scope);
+                    // Through `enter_scoped`, like every scope its
+                    // `Frame::PopScope` closes: `leave_scoped` pops one save
+                    // per scope, and a scope pushed without one made it pop
+                    // the *enclosing* frame's save instead – restoring an
+                    // inlined definition's caller scopes early and leaving a
+                    // binder's scope in force after the binder ended.
+                    self.enter_scoped(&None, scope);
                     match indices {
                         Some(ix) => stack.push(Frame::Expand(ix)),
                         None => {
@@ -124,7 +130,9 @@ impl<'a> Lowerer<'a> {
                     }
                     let mut scope = HashMap::new();
                     scope.insert("@".to_string(), Binding::Value(at));
-                    self.scopes.push(scope);
+                    // Closed by `Frame::PopScope`, so opened like the others
+                    // (see `BindMappedFold`).
+                    self.enter_scoped(&None, scope);
                 }
                 Frame::CacheStore(name) => {
                     if let Some(v) = values.last() {

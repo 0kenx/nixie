@@ -139,3 +139,79 @@ fn a_polymorphic_definition_is_typed_per_use() {
     .expect_err("a set of integers is not a set of strings");
     assert!(err.to_string().contains("Int"), "{err}");
 }
+
+/// A behaviour of `Next` over `steps` steps, against `Inv`.
+fn behaviour(src: &str, steps: u32) -> Outcome {
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("has a root module");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    bmc.check(steps, &mut tm).expect("checks")
+}
+
+/// A binder's scope ends with the binder, past an `EXCEPT` in an operator
+/// inlined under it.
+///
+/// `@` in `[c EXCEPT ![s] = @ + 1]` is bound in a scope of its own, and that
+/// scope was opened without the save `leave_scoped` pops: closing it popped
+/// the inlined `Bump`'s save instead, so the scopes came out one frame off.
+/// The `\E s` binder's `s` then stayed in force after the `\E`, and
+/// `Apply`'s `LET s == r` read it – a name free in the query. The solver
+/// chose it, and the trace carried it as if it were a constant: a
+/// counterexample (`b = -1`) that "replayed" through the same lowering, on
+/// a specification whose invariant holds.
+#[test]
+fn a_binder_does_not_outlive_an_except_inlined_under_it() {
+    let spec = |inv: &str| {
+        format!(
+            r"
+---- MODULE M ----
+EXTENDS Naturals
+VARIABLES r, b, c
+Init == r = 0 /\ b = 0 /\ c = [i \in {{1, 2}} |-> 0]
+Bump(s) == c' = [c EXCEPT ![s] = @ + 1] /\ UNCHANGED <<r, b>>
+Pick(s) == r = 0 /\ r' = s /\ UNCHANGED <<b, c>>
+Apply == /\ r # 0
+         /\ LET s == r IN b' = s
+         /\ r' = 0 /\ UNCHANGED c
+Next == (\E s \in {{1, 2}} : Bump(s) \/ Pick(s)) \/ Apply
+Inv == {inv}
+====
+"
+        )
+    };
+    assert_eq!(
+        behaviour(&spec(r"b \in {0, 1, 2}"), 3),
+        Outcome::NoViolationWithin(3)
+    );
+    // `b` does become 2: the reading is not merely weaker.
+    assert_eq!(
+        behaviour(&spec(r"b \in {0, 1}"), 3),
+        Outcome::Violation { step: 2 }
+    );
+}
+
+/// The same leak hid a violation: the leaked name is one constant for the
+/// whole behaviour, so two `Apply` steps could not read two different `r`s,
+/// and the behaviour that reaches `seen = {1, 2}` (four steps) was outside
+/// the encoding – `NoError` on a violated invariant.
+#[test]
+fn a_leaked_binder_does_not_hide_a_violation() {
+    let src = r"
+---- MODULE M ----
+EXTENDS Naturals, FiniteSets
+VARIABLES r, seen, c
+Init == r = 0 /\ seen = {} /\ c = [i \in {1, 2} |-> 0]
+Bump(s) == c' = [c EXCEPT ![s] = @ + 1] /\ UNCHANGED <<r, seen>>
+Pick(s) == r = 0 /\ r' = s /\ UNCHANGED <<seen, c>>
+Apply == /\ r # 0
+         /\ LET s == r IN seen' = seen \cup {s}
+         /\ r' = 0 /\ UNCHANGED c
+Next == (\E s \in {1, 2} : Bump(s) \/ Pick(s)) \/ Apply
+Inv == Cardinality(seen) < 2
+====
+";
+    assert_eq!(behaviour(src, 4), Outcome::Violation { step: 4 });
+}
