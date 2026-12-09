@@ -1715,13 +1715,39 @@ impl Solver {
             // [`DenseDlCore`] node/weight budget degrades purity and
             // replays into the simplex (see `break_dl_purity`), which
             // covers the genuinely-too-large sparse graphs (gryzzles).
-            let route = self.asserted.logic.as_deref() == Some("QF_IDL")
-                && features.is_diff_logic()
+            // The declared logic is a promise; **no** logic declared is what
+            // an API-level caller leaves – a model checker asserting its own
+            // encoding, never an SMT-LIB script. There the structure is the
+            // only information, and it is the same information: the first
+            // atom the engine rejects still breaks purity and replays into
+            // the simplex, and a degraded core is no model provider (issue
+            // #201). Measured on such a caller (`nixie-tla`, issue #157):
+            // sixteen counters unrolled forty steps – all difference
+            // equalities – took 44 s and 5 153 conflicts to find one path
+            // on the general path, 1.1 s declared `QF_IDL`; a plain
+            // conjunction of the same equalities 3.0 s and 889 conflicts
+            // against 44 ms and none; forty incremental steps of it 186 s
+            // against 0.44 s.
+            let declared = self.asserted.logic.as_deref();
+            let structure = features.is_diff_logic()
                 && features.has_int
                 && !features.has_real
                 && !features.has_uf()
                 && features.num_quantifiers == 0
                 && self.ite.ite_result_terms.is_empty();
+            // And, with no logic to promise it, the arithmetic must be the
+            // whole of the input: Booleans and integers alone
+            // (`StaticFeatures::only_booleans_and_integers`) – the dense
+            // closure is not combined with another theory.
+            let route = structure
+                && match declared {
+                    Some("QF_IDL") => true,
+                    None => StaticFeatures::only_booleans_and_integers(
+                        manager,
+                        &self.asserted.assertions,
+                    ),
+                    Some(_) => false,
+                };
             if tracing::enabled!(target: "nixie_solver::dl_route", tracing::Level::DEBUG) {
                 tracing::debug!(target: "nixie_solver::dl_route",
                     "nixie-dl-route\troute={} is_diff_logic={} dense={} has_int={} has_real={} has_uf={} quant={} ite_results={} consts={}",
@@ -1751,11 +1777,16 @@ impl Solver {
         // Measured neutral on the degraded families (gryzzles TO with or
         // without it); kept because it is Z3's shape for declared DL
         // logics and validated by the full suite + parity.
+        // An undeclared logic takes the layer on the route's own terms:
+        // difference atoms throughout and no uninterpreted function (the
+        // shape a declared `QF_IDL` has), which is where the layer is
+        // defined – it only ever sees difference atoms.
         let sparse_dl = self
             .asserted
             .logic
             .as_deref()
-            .is_some_and(|l| matches!(l, "QF_RDL" | "QF_UFIDL" | "UFIDL" | "QF_IDL"));
+            .is_some_and(|l| matches!(l, "QF_RDL" | "QF_UFIDL" | "UFIDL" | "QF_IDL"))
+            || pure_dl;
 
         // Pure-DL completeness: an arithmetic disequality the encoder's
         // structural trichotomy walk missed (an `Eq` under `xor`/`=>`-antecedent

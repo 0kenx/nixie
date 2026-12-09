@@ -259,6 +259,91 @@ impl StaticFeatures {
             && (self.num_diff_ineqs > 0 || self.num_diff_eqs > 0 || self.num_diff_terms > 0)
     }
 
+    /// Whether the assertions are written in **Booleans and integers alone**
+    /// – the vocabulary of a declared `QF_IDL` input, read off the terms.
+    ///
+    /// An allow-list, so that a term kind added tomorrow is outside it until
+    /// someone decides otherwise: the Boolean connectives (an `ite` over
+    /// formulas included), integer numerals, variables of the integers', the
+    /// Booleans', a string's or an uninterpreted sort's own, string
+    /// literals, equalities and `distinct`, the four comparisons and the
+    /// sums. Everything else says no: a function application, an array, a
+    /// set, a bag, a sequence, a datatype, a bit-vector, a floating-point
+    /// number, a string operation, a real, a quantifier, a `let`, a `match`.
+    ///
+    /// The pure difference-logic route is **one engine for all the
+    /// arithmetic** of a check: the dense closure owns every integer atom
+    /// and the simplex sees none. It is designed for a declared `QF_IDL`,
+    /// where nothing else can appear. Beside another theory the two are not
+    /// combined – the closure can hold `x = y` through two edges with no
+    /// atom to tell congruence closure, and `(distinct (select a x) (select
+    /// a y))` goes unanswered. An undeclared input takes the route only when
+    /// this says its arithmetic is the whole of it.
+    #[must_use]
+    pub fn only_booleans_and_integers(manager: &TermManager, roots: &[TermId]) -> bool {
+        let mut seen: FxHashSet<TermId> = FxHashSet::default();
+        let mut stack: Vec<TermId> = roots.to_vec();
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            let Some(td) = manager.get(t) else {
+                return false;
+            };
+            match &td.kind {
+                TermKind::True
+                | TermKind::False
+                | TermKind::IntConst(_)
+                | TermKind::StringLit(_) => {
+                    // String literals are constants by another name: equal to
+                    // themselves alone, and read by no arithmetic.
+                }
+                TermKind::Var(_) => {
+                    let Some(sort) = manager.sorts.get(td.sort) else {
+                        return false;
+                    };
+                    if !matches!(
+                        &sort.kind,
+                        SortKind::Bool
+                            | SortKind::Int
+                            | SortKind::String
+                            | SortKind::Uninterpreted(_)
+                    ) {
+                        return false;
+                    }
+                }
+                TermKind::Not(a) | TermKind::Neg(a) => stack.push(*a),
+                TermKind::And(xs)
+                | TermKind::Or(xs)
+                | TermKind::Add(xs)
+                | TermKind::Mul(xs)
+                | TermKind::Distinct(xs) => {
+                    stack.extend(xs.iter().copied());
+                }
+                TermKind::Xor(a, b)
+                | TermKind::Implies(a, b)
+                | TermKind::Sub(a, b)
+                | TermKind::Eq(a, b)
+                | TermKind::Lt(a, b)
+                | TermKind::Le(a, b)
+                | TermKind::Gt(a, b)
+                | TermKind::Ge(a, b) => {
+                    stack.push(*a);
+                    stack.push(*b);
+                }
+                TermKind::Ite(a, b, c) => {
+                    // A formula's `ite`: an `ite` over integers is an `ite`
+                    // result the routing asks about on its own.
+                    stack.push(*a);
+                    stack.push(*b);
+                    stack.push(*c);
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
     /// `st.is_dense()`: the DL-graph-is-dense heuristic from
     /// `static_features::is_dense`.
     // faithful Z3 port; reserved for dense-DL solver routing

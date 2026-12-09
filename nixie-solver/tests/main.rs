@@ -116,6 +116,8 @@ mod define_fun_alias_regressions;
 mod distinct_encoding;
 #[path = "dl_model_anchor.rs"]
 mod dl_model_anchor;
+#[path = "dl_route_undeclared.rs"]
+mod dl_route_undeclared;
 #[path = "equality_forest_peeling.rs"]
 mod equality_forest_peeling;
 #[path = "ff_binary_extension.rs"]
