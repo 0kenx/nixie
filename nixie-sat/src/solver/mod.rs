@@ -1858,6 +1858,8 @@ impl Solver {
                 last_branch_source: BranchSource::Fallback,
                 relevancy_irrel_epoch: Vec::new(),
                 relevancy_deferred: Vec::new(),
+                relevancy_always: Vec::new(),
+                relevancy_occurs: Vec::new(),
                 trichotomy_eq: Vec::new(),
                 phase: Vec::new(),
                 deterministic_phase: Vec::new(),

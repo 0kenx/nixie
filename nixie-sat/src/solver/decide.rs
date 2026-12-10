@@ -250,6 +250,23 @@ impl Solver {
         true
     }
 
+    /// Set the relevancy mode for the checks that follow (`SolverConfig::
+    /// relevancy`'s values).
+    pub fn set_relevancy(&mut self, mode: u8) {
+        self.config.relevancy = mode;
+    }
+
+    /// Mark `var` as decided by relevancy like any clause's variable: one a
+    /// propagator constrains without clauses (a user propagator's watches),
+    /// which the clause test of [`Solver::relevant`] cannot see.
+    pub fn keep_relevant(&mut self, var: Var) {
+        let idx = var.index();
+        if self.phases.relevancy_always.len() <= idx {
+            self.phases.relevancy_always.resize(idx + 1, false);
+        }
+        self.phases.relevancy_always[idx] = true;
+    }
+
     /// Record `eq`, an equality atom between ordered-sort terms, as one whose
     /// trichotomy clause `(= a b) ∨ (< a b) ∨ (> a b)` (the equality literal
     /// first) and exclusion clauses `(¬eq ∨ ¬lt)`, `(¬eq ∨ ¬gt)` are in the
@@ -282,6 +299,25 @@ impl Solver {
     /// 989 241 decisions, 937 478 of them on such free strict atoms.
     #[cfg(feature = "std")]
     pub(super) fn relevant(&self, v: Var) -> bool {
+        if self
+            .phases
+            .relevancy_always
+            .get(v.index())
+            .is_some_and(|&b| b)
+        {
+            return true;
+        }
+        // In no clause ever: an atom the solver minted for the search to
+        // decide – an interface equality, an arrangement split – since a
+        // clause that needed it would name it.  Decided as before relevancy.
+        if !self
+            .phases
+            .relevancy_occurs
+            .get(v.index())
+            .is_some_and(|&b| b)
+        {
+            return true;
+        }
         let trail = &self.trail;
         for lit in [Lit::pos(v), Lit::neg(v)] {
             let code = lit.code() as usize;
@@ -314,31 +350,25 @@ impl Solver {
                 if lits.iter().any(|&l| trail.lit_value(l).is_true()) {
                     continue;
                 }
-                if self.trichotomy_family(lits).is_some() {
-                    // The equality's value alone lends relevance: the strict
-                    // atoms once it is false, nothing while it is unassigned
-                    // (the clause is then a tautology the model completes).
-                    if let Some((family, eq)) = self.trichotomy_family(lits) {
-                        match family {
-                            // The strict atoms matter once the equality is
-                            // false: then one of them must be decided.
-                            TrichotomyFamily::Trichotomy if trail.lit_value(eq).is_false() => {
-                                return true;
-                            }
-                            // An exclusion clause is unit the moment the equality
-                            // or the strict atom is assigned, and propagation
-                            // decides it.
-                            TrichotomyFamily::Exclusion
-                                if trail.lit_value(lits[0]).is_defined()
-                                    || trail.lit_value(lits[1]).is_defined() =>
-                            {
-                                return true;
-                            }
-                            _ => {}
+                if let Some((family, eq)) = self.trichotomy_family(lits) {
+                    match family {
+                        // The strict atoms matter once the equality is false:
+                        // then one of them must be decided.
+                        TrichotomyFamily::Trichotomy if trail.lit_value(eq).is_false() => {
+                            return true;
                         }
-                        continue;
+                        // An exclusion clause is unit the moment the equality
+                        // or the strict atom is assigned, and propagation
+                        // decides it.
+                        TrichotomyFamily::Exclusion
+                            if trail.lit_value(lits[0]).is_defined()
+                                || trail.lit_value(lits[1]).is_defined() =>
+                        {
+                            return true;
+                        }
+                        _ => {}
                     }
-                    return true;
+                    continue;
                 }
                 return true;
             }

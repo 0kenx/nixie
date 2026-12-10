@@ -96,6 +96,15 @@ impl Solver {
         self.atoms.polarity_aware = false;
         for arg in arguments {
             self.encode_depth(arg, manager, 0);
+            // A Boolean used as a term – a `select` index, a store index, a
+            // function's argument – is compared by value with the other
+            // arguments of its kind (two reads at indices that are the same
+            // Boolean must agree).  Under relevancy its trichotomy with an
+            // unassigned equality is left alone, and so would it be: decided
+            // as a clause's variable is.
+            if let Some(&var) = self.atoms.term_to_var.get(&arg) {
+                self.sat.keep_relevant(var);
+            }
         }
         // Z3 context::internalize_ite_term: a term-valued ITE is equal to
         // its selected branch even when it occurs only in a disequality or

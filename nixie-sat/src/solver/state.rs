@@ -218,6 +218,14 @@ pub(crate) struct Phases {
     /// Variables found irrelevant and popped off the VSIDS heap: out of the
     /// heap until a rescan at a drained heap finds one of theirs unsatisfied.
     pub(super) relevancy_deferred: Vec<Var>,
+    /// Variables a propagator constrains without clauses (the FSM and CP
+    /// registrations, `Solver::keep_relevant`): relevancy leaves them alone.
+    pub(super) relevancy_always: Vec<bool>,
+    /// Whether a variable was ever in a clause (every literal of each clause
+    /// at its attach, both polarities of a binary).  A variable in none is
+    /// an atom the solver minted for the search to decide – an interface
+    /// equality, an arrangement split – and relevancy decides it as before.
+    pub(super) relevancy_occurs: Vec<bool>,
     /// The equality atoms (`Solver::note_trichotomy`) whose trichotomy
     /// clause `(= a b) ∨ (< a b) ∨ (> a b)` and exclusion clauses
     /// `(¬eq ∨ ¬lt)`, `(¬eq ∨ ¬gt)` are in the database, with their two

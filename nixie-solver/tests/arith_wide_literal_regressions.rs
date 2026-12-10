@@ -1792,8 +1792,10 @@ fn rehome_does_not_adopt_a_pin_as_the_atoms_own_bound() {
         Some("sat"),
         "x4 = 2^64+4 satisfies every clause (z3: sat)"
     );
-    // The published x4 honours the chain: at least 2^64+4 (above x3), at
-    // most 2^64+5 (x5's pin) or equal to it.
+    // The published x4 honours the chain: equal to x3's pin, above it, or
+    // equal to x5's pin – `x4 = x3` and `x4 > x3` both satisfy its clause,
+    // and `x4 = x5` the next one's (the search's phase decides which; the
+    // relevancy arm finds `x4 = x3`).
     let value = out[1]
         .trim()
         .trim_matches(|c| c == '(' || c == ')')
@@ -1801,7 +1803,7 @@ fn rehome_does_not_adopt_a_pin_as_the_atoms_own_bound() {
         .nth(1)
         .and_then(|v| v.parse::<u128>().ok());
     assert!(
-        value.is_some_and(|v| (TWO_64 + 4..=TWO_64 + 5).contains(&v)),
+        value.is_some_and(|v| (TWO_64 + 3..=TWO_64 + 5).contains(&v)),
         "x4 rests between its neighbours' pins, got {}",
         out[1]
     );

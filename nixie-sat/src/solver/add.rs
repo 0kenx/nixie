@@ -33,6 +33,16 @@ impl Solver {
     /// registration point; double edges are sound but double-scan and break
     /// tick parity).
     pub(crate) fn attach_watchers(&mut self, cid: ClauseId, l0: Lit, l1: Lit) {
+        if let Some(clause) = self.clauses.get(cid) {
+            let occurs = &mut self.phases.relevancy_occurs;
+            for &lit in clause.lits {
+                let idx = lit.var().index();
+                if occurs.len() <= idx {
+                    occurs.resize(idx + 1, false);
+                }
+                occurs[idx] = true;
+            }
+        }
         let is_binary = self.clauses.get(cid).is_some_and(|c| c.lits.len() == 2);
         if is_binary {
             // Under the bulk-load deferral latch the edges are suppressed;

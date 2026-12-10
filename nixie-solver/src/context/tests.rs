@@ -896,3 +896,58 @@ fn fsm_script_compound_shared_guards() {
     // With g and h true, the and-edge is in: w holds, sat.
     assert_eq!(output, vec!["unsat", "sat"]);
 }
+
+/// The relevancy arm under its typed knob (`NIXIE_SAT_RELEVANCY=2`: the
+/// search leaves a variable with no unsatisfied clause to the model, and the
+/// model keeps it unassigned): a function updated under a disjunction, the
+/// shape every TLA+ module with a function has, publishes a certified model –
+/// the search's decisions were 95% on free strict atoms before it.
+#[test]
+fn relevancy_without_completion_publishes_the_array_update() {
+    let mut ctx = Context::new();
+    let mut config = ctx.solver.config().clone();
+    config.knobs.sat_relevancy = 2;
+    ctx.solver.set_config(config);
+    let mut script =
+        String::from("(set-logic QF_AUFLIA)\n(declare-fun @base () (Array Int Int))\n");
+    for k in 0..=2 {
+        script.push_str(&format!("(declare-fun f@{k} () (Array Int Int))\n"));
+    }
+    let mut init = "@base".to_string();
+    for i in 1..=12 {
+        init = format!("(store {init} {i} 0)");
+    }
+    script.push_str(&format!("(assert (= f@0 {init}))\n"));
+    for s in 0..2 {
+        let disj: Vec<String> = (1..=12)
+            .map(|i| format!("(= f@{} (store f@{s} {i} (+ (select f@{s} {i}) 1)))", s + 1))
+            .collect();
+        script.push_str(&format!("(assert (or {}))\n", disj.join(" ")));
+    }
+    script.push_str("(check-sat)\n(get-value ((select f@2 7)))\n");
+    let out = ctx.execute_script(&script).expect("script executes");
+    assert_eq!(out[0], "sat", "{out:?}");
+    assert!(
+        out[1].starts_with("(((select f@2 7) ") && out[1].ends_with("))"),
+        "a published value, got {out:?}"
+    );
+}
+
+/// A quantified goal runs as before under the knob: the quantifier loops
+/// read a total assignment.
+#[test]
+fn relevancy_leaves_a_quantified_goal_on_the_plain_search() {
+    let mut ctx = Context::new();
+    let mut config = ctx.solver.config().clone();
+    config.knobs.sat_relevancy = 2;
+    ctx.solver.set_config(config);
+    let script = "(set-logic AUFLIA)
+        (declare-const a (Array Int Int)) (declare-const b (Array Int Int))
+        (declare-const k Int) (declare-const v Int)
+        (assert (= b (store a k v))) (assert (= k 3)) (assert (= v 99))
+        (assert (forall ((i Int)) (=> (not (= i k)) (= (select b i) (select a i)))))
+        (assert (= (select a 0) 10)) (assert (= (select b 3) 99))
+        (check-sat)";
+    let out = ctx.execute_script(script).expect("script executes");
+    assert_eq!(out, vec!["sat"], "{out:?}");
+}

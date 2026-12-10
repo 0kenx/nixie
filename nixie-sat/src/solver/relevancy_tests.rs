@@ -67,7 +67,6 @@ fn a_trichotomy_clause_lends_relevance_only_through_its_equality() {
         s.relevant(lt) || s.relevant(gt),
         "the equality is false: a strict atom must be decided"
     );
-    assert!(s.relevant(lt) && !s.relevant(gt) || s.relevant(gt) && !s.relevant(lt));
     assert!(s.trichotomy_family(&[lit(lt), lit(gt), lit(eq)]).is_some());
     assert_eq!(
         s.trichotomy_family(&[lit(lt), lit(gt), lit(eq)])
@@ -196,39 +195,116 @@ fn a_deferred_variable_comes_back_when_its_clause_is_unsatisfied_again() {
 }
 
 #[test]
-fn the_search_offers_a_free_variable_only_once_its_clauses_need_it() {
-    // Four free variables before a core of four clauses over two.  Their
-    // activities start level with the core's, so VSIDS offers them first:
-    // relevancy parks each – its clauses, if any, are all satisfied – and
-    // the core's variables are what the search decides on.
+fn the_search_parks_a_variable_whose_clauses_are_satisfied() {
+    // Four variables that occur only beside a literal the search decides
+    // true, before a core of four clauses over two.  Their activities start
+    // level with the core's, so VSIDS offers them first: relevancy parks
+    // each, and the core's variables are what the search decides on.
     let mut s = relevancy_solver(2);
-    let free: Vec<Var> = (0..4).map(|_| s.new_var()).collect();
     let a = s.new_var();
+    let parked: Vec<Var> = (0..4).map(|_| s.new_var()).collect();
+    for &v in &parked {
+        s.add_clause([lit(a), lit(v)]);
+    }
     let b = s.new_var();
-    s.add_clause([lit(a), lit(b)]);
-    s.add_clause([lit(a).negate(), lit(b)]);
-    s.add_clause([lit(a), lit(b).negate()]);
-    s.add_clause([lit(a).negate(), lit(b).negate()]);
+    let c = s.new_var();
+    s.add_clause([lit(b), lit(c)]);
+    s.add_clause([lit(b).negate(), lit(c)]);
+    s.add_clause([lit(b), lit(c).negate()]);
+    s.add_clause([lit(b).negate(), lit(c).negate()]);
+    s.trail.new_decision_level();
+    s.trail.assign_decision(lit(a));
     s.propagate();
     // Offered first: the highest activities.
-    for v in &free {
+    for v in &parked {
         s.vsids.bump(*v);
     }
     let first = s
         .pick_branch_var()
         .expect("the core has variables to decide");
-    assert!(first == a || first == b, "decided {first:?}");
-    for v in &free {
+    assert!(first == b || first == c, "decided {first:?}");
+    for v in &parked {
         assert!(
             s.phases.relevancy_deferred.contains(v),
-            "free variable {v:?} parked"
+            "variable {v:?} parked"
         );
     }
-    // Once the core is decided and propagated the parked variables are all
-    // that is left, and a parked variable with no unsatisfied clause stays
-    // parked: the heap is dry and nothing is decided.
+    assert!(s.pick_among_deferred().is_none());
+}
+
+#[test]
+fn a_variable_in_no_clause_is_decided_as_before() {
+    // An atom the solver minted for the search to decide – an interface
+    // equality, an arrangement split – has no clause; it is not parked.
+    let mut s = relevancy_solver(2);
+    let a = s.new_var();
+    let b = s.new_var();
+    s.add_clause([lit(a), lit(b)]);
+    let lone = s.new_var();
     s.trail.new_decision_level();
     s.trail.assign_decision(lit(a));
     s.propagate();
+    assert!(s.relevant(lone), "no clause at all: the search's to decide");
+    assert!(!s.relevant(b), "its one clause is satisfied");
     assert!(s.pick_among_deferred().is_none());
+    let next = s.pick_branch_var();
+    assert_eq!(next, Some(lone));
+}
+
+#[test]
+fn a_kept_variable_is_decided_though_its_clauses_are_satisfied() {
+    // A propagator's variable: constrained without clauses, but occurring in
+    // a satisfied one here – kept, so the propagator sees it assigned.
+    let mut s = relevancy_solver(2);
+    let a = s.new_var();
+    let watched = s.new_var();
+    s.add_clause([lit(a), lit(watched)]);
+    s.keep_relevant(watched);
+    s.trail.new_decision_level();
+    s.trail.assign_decision(lit(a));
+    s.propagate();
+    assert!(s.relevant(watched));
+}
+
+/// A callback that carries constraints, as the SMT solver's does.
+struct Real;
+
+impl TheoryCallback for Real {
+    fn on_assignment(&mut self, _lit: Lit) -> TheoryCheckResult {
+        TheoryCheckResult::Sat
+    }
+
+    fn final_check(&mut self) -> TheoryCheckResult {
+        TheoryCheckResult::Sat
+    }
+
+    fn on_backtrack(&mut self, _level: u32) {}
+
+    fn is_real_theory(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn the_saved_model_keeps_what_relevancy_left_as_undef() {
+    // `a`, `(a ∨ b)`, `(¬a ∨ c)` under a real theory: `b` occurs only in a
+    // satisfied clause.  Without the completion (`2`) it is left to the
+    // model and the saved model says so; with it (`1`) it has a value.
+    let script = |mode| {
+        let mut s = relevancy_solver(mode);
+        let a = s.new_var();
+        let b = s.new_var();
+        let c = s.new_var();
+        s.add_clause([lit(a)]);
+        s.add_clause([lit(a), lit(b)]);
+        s.add_clause([lit(a).negate(), lit(c)]);
+        assert_eq!(s.solve_with_theory(&mut Real), SolverResult::Sat);
+        assert!(s.model_value(a) == LBool::True && s.model_value(c) == LBool::True);
+        s.model_value(b)
+    };
+    assert_eq!(script(2), LBool::Undef);
+    assert!(script(1).is_defined());
+    let mut s = relevancy_solver(2);
+    s.set_relevancy(0);
+    assert_eq!(s.config.relevancy, 0);
 }

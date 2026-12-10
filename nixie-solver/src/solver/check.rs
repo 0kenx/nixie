@@ -609,6 +609,13 @@ impl Solver {
                 .trail
                 .push(crate::solver::trail::TrailOp::ColocatedSplitPairAdded { pair });
             self.add_arith_trichotomy_clause(pair.0, pair.1, manager, false);
+            // The clause is a demand: the search is to order this pair (the
+            // arithmetic solver's model collided them).  Under relevancy a
+            // trichotomy with an unassigned equality is left alone, so the
+            // equality is decided as a clause's variable would be.
+            if let Some(&eq_var) = self.atoms.term_to_var.get(&manager.mk_eq(pair.0, pair.1)) {
+                self.sat.keep_relevant(eq_var);
+            }
             // Orient the fresh clause's strict literals along the pair's
             // canonical order, so the chain of proposals is born acyclic.
             // `add_arith_trichotomy_clause`'s own orientation hint is gated
@@ -1880,6 +1887,15 @@ impl Solver {
     }
 
     pub(crate) fn check_core_solving(&mut self, manager: &mut TermManager) -> SolverResult {
+        // Relevancy (`NIXIE_SAT_RELEVANCY`) reads a partial assignment; the
+        // quantifier loops – instantiation, the model check of a printed
+        // model – are not written for one: a quantified goal runs as before.
+        let relevancy = if self.quant.has_quantifiers {
+            0
+        } else {
+            self.config.knobs.sat_relevancy
+        };
+        self.sat.set_relevancy(relevancy);
         // Per-check: the flag describes THIS check's verdict only.
         self.arith_enc.nl_dispatch_answered = false;
         self.ff.ff_dispatch_answered = false;

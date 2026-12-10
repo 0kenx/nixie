@@ -174,6 +174,9 @@ impl Solver {
         for &term in watches {
             let lit = self.encode(term, tm);
             self.sat.freeze_theory_vars([lit.var()]);
+            // Constrained by the propagator alone, with no clause for
+            // relevancy to see: decided as a clause's variable would be.
+            self.sat.keep_relevant(lit.var());
             self.user_state.literals.insert(term, lit);
             let negation = tm.mk_not(term);
             self.user_state.literals.insert(negation, !lit);

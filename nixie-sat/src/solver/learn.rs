@@ -2099,6 +2099,22 @@ impl Solver {
             self.model[i] = self.trail.value(Var::new(i as u32));
         }
 
+        // Relevancy without completion (`SolverConfig::relevancy == 2`):
+        // the branchable variables the search left unassigned are the ones
+        // it found with no unsatisfied clause.  They read false through the
+        // extension walk below, as the base layer wants; `Undef` is
+        // restored to each after it, so a reader sees a variable the search
+        // never decided and asks the theory's values for it (or treats it
+        // as free) instead of reading a decision into it.
+        let left_unassigned: Vec<Var> = if self.config.relevancy == 2 {
+            (0..self.num_vars)
+                .map(|i| Var::new(i as u32))
+                .filter(|&var| self.trail.value(var) == LBool::Undef && self.branchable(var))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         // Reconstruct pure literals eliminated during inprocessing. Their clauses
         // were deleted on the promise that the literal is fixed to its polarity;
         // the search may have assigned the variable the opposite phase, so force
@@ -2241,6 +2257,9 @@ impl Solver {
             );
             let _ = passes;
         }
+        for var in left_unassigned {
+            self.model[var.index()] = LBool::Undef;
+        }
     }
 
     /// Safety net for the purely Boolean entry points: check that the model just
@@ -2373,24 +2392,18 @@ impl Solver {
             self.clauses.get(id).is_some_and(|clause| {
                 (include_learned || !clause.learned)
                     && clause.lits.len() >= 2
-                    // Under relevancy without completion (`relevancy == 2`)
-                    // an unassigned literal is one the search deliberately
-                    // left to the model: the clause is satisfied by *some*
-                    // completion of it, which is all this check may ask.
-                    && !clause.lits.iter().any(|lit| match self.model.get(lit.var().index()) {
-                        Some(LBool::True) => lit.is_pos(),
-                        // Under relevancy without completion (`relevancy ==
-                        // 2`) an unassigned literal is one the search left
-                        // to the model, saved as false by the total-model
-                        // base layer: the clause is satisfied by *some*
-                        // completion of it, which is all this check asks.
-                        Some(LBool::False) => {
-                            !lit.is_pos()
-                                || (self.config.relevancy == 2
-                                    && self.trail.lit_value(*lit) == LBool::Undef)
-                        }
-                        _ => false,
-                    })
+                    && !clause
+                        .lits
+                        .iter()
+                        .any(|lit| match self.model.get(lit.var().index()) {
+                            Some(LBool::True) => lit.is_pos(),
+                            Some(LBool::False) => !lit.is_pos(),
+                            // Under relevancy without completion (`relevancy ==
+                            // 2`) an unassigned literal is one the search left
+                            // to the model: the clause is satisfied by *some*
+                            // completion of it, which is all this check asks.
+                            _ => self.config.relevancy == 2,
+                        })
             })
         })
     }
