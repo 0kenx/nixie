@@ -31,6 +31,25 @@
         "type": "github"
       }
     },
+    "emrep": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1796893492,
+        "narHash": "sha256-bZS6/Y5Dv9sQNzEeMAvC28BQzMw0HVxzjIF+B7zDdbs=",
+        "owner": "0kenx",
+        "repo": "emrep",
+        "rev": "61a3bad9def74330678ee6f78c5d94c9fed804a6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "0kenx",
+        "ref": "v0.1.0",
+        "repo": "emrep",
+        "type": "github"
+      }
+    },
     "flake-utils": {
       "inputs": {
         "systems": "systems"
@@ -51,6 +70,22 @@
     },
     "nixpkgs": {
       "locked": {
+        "lastModified": 1796541329,
+        "narHash": "sha256-MUOpxIfAgUwK21CCfOOVW5fUuVQZp0NF0aIqd5iCPYA=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "f13cc2263db2091fb4650f8029eb334455cbde33",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
         "lastModified": 1786535285,
         "narHash": "sha256-rG5HKMAgAhMgydvKGtco6rqTxRq4EDZQCx9USLvVqYw=",
         "owner": "NixOS",
@@ -69,8 +104,9 @@
       "inputs": {
         "advisory-db": "advisory-db",
         "crane": "crane",
+        "emrep": "emrep",
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs",
+        "nixpkgs": "nixpkgs_2",
         "rust-overlay": "rust-overlay"
       }
     },

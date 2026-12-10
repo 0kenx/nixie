@@ -107,16 +107,13 @@ fmt:
 fmt-check:
     cargo fmt --all -- --check
 
+# Replace em dashes with en dashes in tracked files.
 emrep:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    git ls-files -z | while IFS= read -r -d '' path; do
-        case "$path" in
-            *.c|*.cpp|*.h|*.hpp|*.py|*.js|*.ts|*.rs|*.sh|*.yml|*.yaml|*.json|*.toml|*.txt|*.md)
-                perl -0pi -e 's/\xE2\x80\x94/\xE2\x80\x93/g' "$path"
-                ;;
-        esac
-    done
+    @emrep --dashes-only
+
+# Report tracked files with em dashes without rewriting them.
+emrep-check:
+    @emrep --dashes-only --check
 
 comment-clean:
     #!/usr/bin/env bash

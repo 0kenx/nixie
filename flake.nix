@@ -2,6 +2,7 @@
   description = "Nixie - Pure-Rust SMT solver";
 
   inputs = {
+    emrep.url = "github:0kenx/emrep/v0.1.0";
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
     crane.url = "github:ipetkov/crane";
@@ -22,6 +23,7 @@
   outputs = {
     self,
     nixpkgs,
+    emrep,
     crane,
     flake-utils,
     rust-overlay,
@@ -203,6 +205,7 @@
           pkgs.cargo-machete
           pkgs.sccache
           pkgs.just
+          emrep.packages.${system}.emrep
           pkgs.wasm-pack
           pkgs.binaryen
           pkgs.wasmtime
