@@ -62,10 +62,21 @@ impl Solver {
             if atom == false_id {
                 return Some(false);
             }
+            // An atom the search left unassigned (relevancy) is neither
+            // held nor denied: `None`, so a caller that asks "is it false"
+            // hears "not known" and mints nothing for it.  Reading it as
+            // false minted a witness for every unassigned set equality, each
+            // round's clauses naming new sets for the next: a function of
+            // sets over six steps spent its pair budget in 0.3 s and
+            // answered `unknown` where the plain search answers `sat`.
             this.atoms
                 .term_to_var
                 .get(&atom)
-                .map(|&v| this.sat.model_value(v) == LBool::True)
+                .map(|&v| match this.sat.model_value(v) {
+                    LBool::True => Some(true),
+                    LBool::False => Some(false),
+                    LBool::Undef => None,
+                })?
         };
         let mut minted: Vec<TermId> = Vec::new();
         let mut seen: FxHashSet<(TermId, TermId)> = FxHashSet::default();
