@@ -951,3 +951,91 @@ fn relevancy_leaves_a_quantified_goal_on_the_plain_search() {
     let out = ctx.execute_script(script).expect("script executes");
     assert_eq!(out, vec!["sat"], "{out:?}");
 }
+
+/// Two functions of sets, one cell rewritten each step (a TLA+ record field
+/// of sets under `EXCEPT`), six steps: under the relevancy arm the set
+/// refinement read every unassigned set equality as denied and minted a
+/// witness for it, each round's clauses naming new sets for the next, until
+/// the pair budget answered `unknown`; the plain search answers `sat`.
+#[test]
+fn relevancy_mints_no_set_witness_for_an_unassigned_equality() {
+    let mut ctx = Context::new();
+    let mut config = ctx.solver.config().clone();
+    config.knobs.sat_relevancy = 2;
+    ctx.solver.set_config(config);
+    let steps = 6;
+    let mut script =
+        String::from("(set-logic ALL)\n(declare-fun @base () (Array Int (Set Int)))\n");
+    for f in 1..=2 {
+        for k in 0..=steps {
+            script.push_str(&format!(
+                "(declare-fun fun{f}@{k} () (Array Int (Set Int)))\n(declare-fun fun{f}@{k}$dom () (Set Int))\n"
+            ));
+        }
+        script.push_str(&format!(
+            "(assert (and (= fun{f}@0$dom (set.union (set.singleton 5) (set.singleton 6))) (= fun{f}@0 (store (store @base 5 (as set.empty (Set Int))) 6 (as set.empty (Set Int))))))\n"
+        ));
+    }
+    for k in 0..steps {
+        let mut conj = Vec::new();
+        for f in 1..=2 {
+            conj.push(format!("(= fun{f}@{k}$dom fun{f}@{}$dom)", k + 1));
+            conj.push(format!(
+                "(= fun{f}@{} (store fun{f}@{k} 5 (set.union (ite (set.member 1 (select fun{f}@{k} 5)) (set.singleton 1) (as set.empty (Set Int))) (set.singleton 1))))",
+                k + 1
+            ));
+        }
+        script.push_str(&format!("(assert (and {}))\n", conj.join(" ")));
+    }
+    script.push_str(&format!(
+        "(assert (= (select fun1@{steps} 5) (set.singleton 1)))\n(check-sat)\n"
+    ));
+    let out = ctx.execute_script(&script).expect("script executes");
+    assert_eq!(out, vec!["sat"], "{out:?}");
+}
+
+/// A set of datatype pairs the assertions equate with a union of singletons
+/// publishes as that union (issue #205): the set model's element values were
+/// the built-in tuples over the constructor's components – another sort – so
+/// the install refused them as ill-sorted and the printer fell to the empty
+/// set, while `(get-value)` answered `true` for a member.
+#[test]
+fn a_set_of_datatype_pairs_publishes_its_elements() {
+    let script = "(set-logic ALL)
+        (declare-datatype Pair ((mk (t1 String) (t2 String))))
+        (declare-const S (Set Pair))
+        (assert (= S (set.union (set.singleton (mk \"a\" \"b\")) (set.singleton (mk \"c\" \"d\")))))
+        (check-sat)
+        (get-value ((set.member (mk \"a\" \"b\") S)))
+        (get-model)";
+    let out = Context::new()
+        .execute_script(script)
+        .expect("script executes");
+    assert_eq!(out[0], "sat", "{out:?}");
+    assert_eq!(
+        out[1], "(((set.member (mk \"a\" \"b\") S) true))",
+        "{out:?}"
+    );
+    let model = out[2].replace('\n', " ");
+    assert!(
+        model.contains("(set.singleton (mk \"a\" \"b\"))")
+            && model.contains("(set.singleton (mk \"c\" \"d\"))"),
+        "the set prints with its elements, got {model}"
+    );
+    // And the Int-fielded pairs, closed by an explicit empty set.
+    let script = "(set-logic ALL)
+        (declare-datatype Pair ((mk (a Int) (b Int))))
+        (declare-const S (Set Pair))
+        (assert (= S (set.union (set.union (set.singleton (mk 1 2)) (set.singleton (mk 3 4))) (as set.empty (Set Pair)))))
+        (check-sat)
+        (get-model)";
+    let out = Context::new()
+        .execute_script(script)
+        .expect("script executes");
+    assert_eq!(out[0], "sat", "{out:?}");
+    let model = out[1].replace('\n', " ");
+    assert!(
+        model.contains("(mk 1 2)") && model.contains("(mk 3 4)"),
+        "got {model}"
+    );
+}

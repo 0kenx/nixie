@@ -945,11 +945,13 @@ impl Solver {
         for _sweep in 0..4 {
             let mut changed = false;
             for &e in elements {
-                let Some(TermKind::DtConstructor { args, .. }) =
-                    manager.get(e).map(|d| d.kind.clone())
-                else {
+                let Some(node) = manager.get(e).cloned() else {
                     continue;
                 };
+                let TermKind::DtConstructor { constructor, args } = &node.kind else {
+                    continue;
+                };
+                let args = args.clone();
                 // Reconstruct compound terms from their current fields. A
                 // previous datatype entry can predate the witness assignments
                 // above, and cannot override a constructor's fixed fields.
@@ -1055,7 +1057,16 @@ impl Solver {
                     resolved.push(value);
                 }
                 if all {
-                    let value = manager.mk_tuple(&resolved);
+                    // The element's value is *its own constructor* over the
+                    // resolved components, as the comment above says: the
+                    // built-in tuple over them is a value of another sort,
+                    // and a set published with it for its element was
+                    // refused as ill-sorted at the install and printed as
+                    // empty – a set of datatype pairs equated with a union
+                    // of singletons, `MC_ERC20`'s `Addrs × Addrs` (issue
+                    // #205).
+                    let name = manager.resolve_str(*constructor).to_string();
+                    let value = manager.mk_dt_constructor(&name, resolved, node.sort);
                     model.set(e, value);
                     sweep_derived.insert(e);
                     if let Some(v) = elem_values.insert(e, Some(value)) {
@@ -2242,6 +2253,33 @@ impl Solver {
                 // tuple sort resolved by prefix), and printing such a
                 // value would publish an ill-sorted – wrong – model.
                 // Declining is the honest answer.
+                // An element may spell a declared constant the model values
+                // (a record field reading another state variable): the
+                // printed value is closed with those values, and a set
+                // whose element spells a constant without one is left to
+                // the printer's default – an open value would not read back
+                // (issue #205).
+                let mut closed: Vec<TermId> = Vec::with_capacity(elems.len());
+                let mut closable = true;
+                for &e in elems {
+                    let mut map: FxHashMap<TermId, TermId> = FxHashMap::default();
+                    for var in nixie_core::ast::traversal::collect_free_vars(e, manager) {
+                        match model.get(var).filter(|v| is_value_term(*v, manager)) {
+                            Some(value) => {
+                                map.insert(var, value);
+                            }
+                            None => closable = false,
+                        }
+                    }
+                    if !closable {
+                        break;
+                    }
+                    closed.push(if map.is_empty() { e } else { manager.substitute(e, &map) });
+                }
+                if !closable {
+                    continue;
+                }
+                let elems = &closed;
                 let well_sorted = elems
                     .iter()
                     .all(|&e| manager.get(e).is_some_and(|d| d.sort == elem_sort));

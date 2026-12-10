@@ -839,6 +839,13 @@ impl Context {
                     pending.push(domain);
                     pending.push(range);
                 }
+                // A set of datatype values spells the constructors in its
+                // printed value: a set of pairs equated with a union of
+                // singletons printed `(mk 1 2)` and did not read back for
+                // want of the constructor (issue #205).
+                Some(SortKind::Set(element)) | Some(SortKind::Bag(element)) => {
+                    pending.push(element);
+                }
                 Some(SortKind::Datatype(_)) => {
                     let Some(name) = self.terms.sorts.datatype_name(sort) else {
                         continue;
