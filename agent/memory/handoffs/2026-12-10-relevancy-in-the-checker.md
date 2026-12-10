@@ -21,10 +21,13 @@
 Gates, knob off: nixie-solver lib and integration 2 694 pass (the
 `bv_odd_width_blast_differential` cell times out under the load, as on
 `main`); clippy and rustfmt clean on the files touched. Under the arm:
-2 690 of 2 696. The z3 differential with `--validate-models` on `915bd24d`
-was running at the time of writing (`outputs/perf-rel-2026-12-10/
-diff-205.log`) – the set publication changed, so its result matters; re-run
-it if the log is incomplete.
+2 690 of 2 696. The z3 differential with `--validate-models` on
+`915bd24d`, 266 cells at a load of 10–15: 0 soundness flags, 0 z3
+disagreements, 92 `sat` (85 models validated by z3, 7 with no model text to
+validate – `hash_sat_05_12` prints an empty `(get-model)` on the previous
+build too), 36 `unknown`, 30 timeouts, 101 `unsat`; against the `8f143cb3`
+standing the two #201-era cells are the verdict changes (`unknown` →
+`sat`). `outputs/perf-rel-2026-12-10/diff-205.log`.
 
 ## What the ten timeout cells do under the arm (study §1, §3)
 
