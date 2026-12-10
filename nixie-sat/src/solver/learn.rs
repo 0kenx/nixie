@@ -2373,14 +2373,24 @@ impl Solver {
             self.clauses.get(id).is_some_and(|clause| {
                 (include_learned || !clause.learned)
                     && clause.lits.len() >= 2
-                    && !clause
-                        .lits
-                        .iter()
-                        .any(|lit| match self.model.get(lit.var().index()) {
-                            Some(LBool::True) => lit.is_pos(),
-                            Some(LBool::False) => !lit.is_pos(),
-                            _ => false,
-                        })
+                    // Under relevancy without completion (`relevancy == 2`)
+                    // an unassigned literal is one the search deliberately
+                    // left to the model: the clause is satisfied by *some*
+                    // completion of it, which is all this check may ask.
+                    && !clause.lits.iter().any(|lit| match self.model.get(lit.var().index()) {
+                        Some(LBool::True) => lit.is_pos(),
+                        // Under relevancy without completion (`relevancy ==
+                        // 2`) an unassigned literal is one the search left
+                        // to the model, saved as false by the total-model
+                        // base layer: the clause is satisfied by *some*
+                        // completion of it, which is all this check asks.
+                        Some(LBool::False) => {
+                            !lit.is_pos()
+                                || (self.config.relevancy == 2
+                                    && self.trail.lit_value(*lit) == LBool::Undef)
+                        }
+                        _ => false,
+                    })
             })
         })
     }

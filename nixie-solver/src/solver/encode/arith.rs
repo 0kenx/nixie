@@ -1961,6 +1961,7 @@ impl Solver {
         let eq_lit = self.encode(eq_term, manager);
         let lt_lit = self.encode(lt_term, manager);
         let gt_lit = self.encode(gt_term, manager);
+        self.sat.note_trichotomy(eq_lit, [lt_lit, gt_lit]);
         self.sat.add_clause([eq_lit, lt_lit, gt_lit]);
         // The other two tautologies of a total order: an equality excludes
         // both strict comparisons.  With the trichotomy clause alone, an

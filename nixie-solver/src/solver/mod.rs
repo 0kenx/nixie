@@ -504,6 +504,9 @@ impl Solver {
             // VMTF-focused on a 150-file QF_UF sample. `focused_vmtf` is the
             // typed field that re-measures that decision.
             focused_vmtf: config.focused_vmtf,
+            // Relevancy (`NIXIE_SAT_RELEVANCY`): a study arm, typed here as
+            // everything else the SAT core is told.
+            relevancy: config.knobs.sat_relevancy,
             external_branching: if config.enable_domain_first_branching {
                 Some(priority_heuristic)
             } else {

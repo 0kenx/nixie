@@ -46,6 +46,8 @@ mod gate_subsume_tests;
 #[cfg(test)]
 mod otfs_tests;
 #[cfg(test)]
+mod relevancy_tests;
+#[cfg(test)]
 mod retract_tests;
 mod search_ext;
 #[cfg(test)]
@@ -158,6 +160,10 @@ pub(super) struct BinaryImplicationGraph {
     /// id-ascending – the chronological order the old single per-literal
     /// `Vec` held.
     extra: Vec<Vec<(Lit, ClauseId)>>,
+    /// Edges ever added (monotone).  With the trail's backtrack count and
+    /// the clause database's own counter it dates a decision-time memo of
+    /// "no clause of mine is unsatisfied" (`Solver::pick_branch_var`).
+    added_ever: u64,
     /// 1 bit per code: whether `extra[code]` is nonempty (a short `extra`
     /// or a short bitset reads as all-empty, matching the lazy-`extra`
     /// contract).  The propagate hot path checks this bitset FIRST – one
@@ -242,6 +248,7 @@ impl BinaryImplicationGraph {
             extra: vec![Vec::new(); n],
             extra_nonempty: vec![0; n.div_ceil(64)],
             extra_entries: 0,
+            added_ever: 0,
         }
     }
 
@@ -310,6 +317,7 @@ impl BinaryImplicationGraph {
     }
 
     fn add(&mut self, lit: Lit, implied: Lit, clause_id: ClauseId) {
+        self.added_ever = self.added_ever.wrapping_add(1);
         let idx = lit.code() as usize;
         self.ensure_codes(idx + 1);
         self.extra_push(idx, (implied, clause_id));
@@ -973,6 +981,10 @@ pub struct SolverConfig {
     /// VMTF's move-to-front bursts lose focus on theory-propagated variables.
     /// Pure-SAT callers keep the default `true` (cadical parity).
     pub focused_vmtf: bool,
+    /// Relevancy in the search: `0` off; `1` on, the assignment completed
+    /// before the theories' final check (one decision level a variable);
+    /// `2` on, no completion (see `Solver::pick_branch_var`).
+    pub relevancy: u8,
     /// Use VMTF (variable move-to-front) as the decision heuristic instead of
     /// VSIDS – cadical's default focused-mode branching. Conflict-involved
     /// variables are moved to the tail of a list; the next decision is the
@@ -1180,6 +1192,7 @@ impl Default for SolverConfig {
             focused_luby_cap: 16,
             use_vmtf: true,
             focused_vmtf: true,
+            relevancy: 0,
             rephase: 1,
             rephase_interval: 1000,
             target: 1,
@@ -1843,6 +1856,9 @@ impl Solver {
             phases: state::Phases {
                 domain_priority: Vec::new(),
                 last_branch_source: BranchSource::Fallback,
+                relevancy_irrel_epoch: Vec::new(),
+                relevancy_deferred: Vec::new(),
+                trichotomy_eq: Vec::new(),
                 phase: Vec::new(),
                 deterministic_phase: Vec::new(),
                 best_phase: Vec::new(),

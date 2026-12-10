@@ -556,6 +556,23 @@ impl Solver {
                 self.trail.assign_decision(lit);
                 self.trace_decision(var, new_level, polarity);
             } else {
+                // Relevancy left variables unassigned whose every clause is
+                // satisfied.  The theories' final check and the model builder
+                // read a *total* assignment (a pair is "separated" when its
+                // equality atom reads false; a class is merged when it reads
+                // true; `Undef` is neither): complete it here, at one
+                // decision level with the saved phases, so they see what
+                // they saw.  No clause can be falsified (all are satisfied),
+                // so the completion costs no SAT conflict; a theory may still
+                // refuse it, as it refused a completed assignment before.
+                // A real theory in mode `2` reads the partial assignment; the
+                // no-op callback of a pure SAT solve gets the completed one
+                // (its model is handed out as it stands).
+                if (self.config.relevancy == 1 || !theory.is_real_theory())
+                    && self.complete_assignment(theory)
+                {
+                    continue 'search;
+                }
                 // All variables assigned - do final theory check
                 match theory.final_check() {
                     TheoryCheckResult::Sat => {

@@ -64,6 +64,12 @@ pub struct Trail {
     current_level: u32,
     /// Propagation queue head
     prop_head: usize,
+    /// How many times literals were ever unassigned (every backtrack, pop
+    /// and reset-to-root that shrank the trail).  Monotone for the life of
+    /// the trail: what a decision-time memo of "no clause of mine is
+    /// unsatisfied" is dated by (see `Solver::pick_branch_var`), since only
+    /// an unassignment can make a satisfied clause unsatisfied again.
+    backtracks: u64,
 }
 
 impl Trail {
@@ -82,7 +88,14 @@ impl Trail {
             level_starts: vec![0],
             current_level: 0,
             prop_head: 0,
+            backtracks: 0,
         }
+    }
+
+    /// How many times literals were ever unassigned on this trail.
+    #[must_use]
+    pub fn backtracks(&self) -> u64 {
+        self.backtracks
     }
 
     /// Get the decision variable chosen at decision `level` (1-indexed), or
@@ -336,6 +349,9 @@ impl Trail {
     /// This is useful for incremental solving where we want to restore
     /// the exact state at a push point
     pub fn backtrack_to_size(&mut self, target_size: usize) {
+        if self.assignments.len() > target_size {
+            self.backtracks = self.backtracks.wrapping_add(1);
+        }
         while self.assignments.len() > target_size
             && let Some(lit) = self.assignments.pop()
         {
@@ -403,6 +419,7 @@ impl Trail {
         if level >= self.current_level {
             return;
         }
+        self.backtracks = self.backtracks.wrapping_add(1);
 
         let boundary = self.level_starts[(level + 1) as usize];
 

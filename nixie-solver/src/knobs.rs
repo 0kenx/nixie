@@ -105,6 +105,22 @@ knob_table! {
         pub mint_null: Option<u64> = "NIXIE_MINT_NULL", None, knobs::opt_parse;
         /// See [`Self::mint_null`].
         pub ct_null: Option<u64> = "NIXIE_CT_NULL", None, knobs::opt_parse;
+        /// Relevancy in the SAT core's search (`NIXIE_SAT_RELEVANCY`): a
+        /// variable every clause of which is satisfied is left undecided,
+        /// as z3's `th_relevancy` leaves it.  `1`: the assignment is
+        /// completed before the theories' final check, one decision level a
+        /// variable (correct, and about the cost of the plain search: the
+        /// completed atoms reach the theory and are refused there); `2`: no
+        /// completion – the theories and the model builder see the partial
+        /// assignment (15–130× on a satisfiable array update, and a reader
+        /// of a total assignment may then refuse the model: `unknown`, never
+        /// a wrong `sat`, the honesty net reads every one).  A study arm.
+        pub sat_relevancy: u8 = "NIXIE_SAT_RELEVANCY", 0,
+            |v: Value<'_>| Some(match v {
+                Some("2") => 2,
+                Some("1") | Some("on") | Some("true") => 1,
+                _ => 0,
+            });
         /// Derive arithmetic bound propagations as rows (`NIXIE_APROP_ROW=1`);
         /// and the level the derived propagation is re-verified at
         /// (`NIXIE_APROP_ROW_VERIFY`: `1` on, `2` with a clause dump, `3`).

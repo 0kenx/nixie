@@ -354,6 +354,12 @@ pub struct ClauseDatabase {
     num_original: usize,
     /// Number of live learned clauses.
     num_learned: usize,
+    /// Clauses ever allocated (monotone: ids are never reused).  With the
+    /// trail's backtrack count and the binary graph's own counter it dates a
+    /// decision-time memo of "no clause of mine is unsatisfied"
+    /// (`Solver::pick_branch_var`): a clause added since may be unsatisfied
+    /// with a literal nothing else constrains.
+    added_ever: u64,
     /// Statistics.
     stats: ClauseDatabaseStats,
 }
@@ -384,6 +390,7 @@ impl ClauseDatabase {
             refs: Vec::new(),
             num_original: 0,
             num_learned: 0,
+            added_ever: 0,
             stats: ClauseDatabaseStats::default(),
         }
     }
@@ -391,6 +398,13 @@ impl ClauseDatabase {
     fn view(&self, id: ClauseId) -> Option<ClauseView<'_>> {
         let r = *self.refs.get(id.index())?;
         self.arena.get(r)
+    }
+
+    /// The literals of the live clause at `r`, or `None` when it was
+    /// deleted (a watcher may outlive its clause until the next scan).
+    #[must_use]
+    pub(crate) fn live_lits_by_ref(&self, r: ClauseRef) -> Option<&[Lit]> {
+        self.arena.get(r).filter(|v| !v.deleted).map(|v| v.lits)
     }
 
     /// Arena slot of a clause id. `None` for out-of-range ids (cannot happen
@@ -671,6 +685,7 @@ impl ClauseDatabase {
     /// documented.
     fn add_lits(&mut self, lits: impl IntoIterator<Item = Lit>, learned: bool) -> ClauseId {
         let lits: SmallVec<[Lit; 8]> = lits.into_iter().collect();
+        self.added_ever = self.added_ever.wrapping_add(1);
         self.update_stats_add_fields(learned, lits.len());
         let r = self.arena.alloc(&lits, learned);
         let id = self.arena.live_identity(r);
@@ -702,6 +717,12 @@ impl ClauseDatabase {
     /// Add a learned clause.
     pub fn add_learned(&mut self, lits: impl IntoIterator<Item = Lit>) -> ClauseId {
         self.add_lits(lits, true)
+    }
+
+    /// How many clauses were ever allocated here.
+    #[must_use]
+    pub fn added_ever(&self) -> u64 {
+        self.added_ever
     }
 
     /// Mark a clause as deleted and update the live counters and stats.

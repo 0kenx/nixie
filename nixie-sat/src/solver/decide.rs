@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// A clause of a noted equality's trichotomy family (see
+/// [`Solver::trichotomy_family_eq`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum TrichotomyFamily {
+    Trichotomy,
+    Exclusion,
+}
+
 /// Which snapshot array [`Solver::copy_phases`] writes (`phases.target` /
 /// `phases.best` in cadical).
 #[derive(Clone, Copy)]
@@ -15,6 +23,10 @@ pub(super) enum PhaseArray {
 impl Solver {
     /// Pick next variable to branch on
     pub(super) fn pick_branch_var(&mut self) -> Option<Var> {
+        // Relevancy (`SolverConfig::relevancy`): a variable every clause of
+        // which is satisfied is left undecided – z3's `th_relevancy`.  See
+        // [`Solver::relevant`].
+        let relevancy = self.config.relevancy != 0;
         // Finite-domain equalities first (O(|priority|), not O(num_vars)).
         if !self.phases.domain_priority.is_empty() {
             for &v in &self.phases.domain_priority {
@@ -129,9 +141,16 @@ impl Solver {
                 );
 
                 if !self.trail.is_assigned(var) && self.branchable(var) {
+                    if relevancy && !self.relevant_or_defer(var) {
+                        continue;
+                    }
                     self.phases.last_branch_source = BranchSource::Vsids;
                     return Some(var);
                 }
+            }
+            if relevancy && let Some(var) = self.pick_among_deferred() {
+                self.phases.last_branch_source = BranchSource::Vsids;
+                return Some(var);
             }
         }
 
@@ -159,7 +178,11 @@ impl Solver {
         // `(b∨c)`.
         let fallback = (0..self.num_vars)
             .map(|i| Var::new(i as u32))
-            .find(|&var| !self.trail.is_assigned(var) && self.branchable(var))
+            .find(|&var| {
+                !self.trail.is_assigned(var)
+                    && self.branchable(var)
+                    && self.fallback_allows(var, relevancy)
+            })
             .inspect(|&var| {
                 if self.config.use_lrb_branching {
                     self.lrb.on_assign(var);
@@ -169,6 +192,261 @@ impl Solver {
             self.phases.last_branch_source = BranchSource::Fallback;
         }
         fallback
+    }
+
+    /// The fallback scan's candicate, under relevancy as the heap's: a
+    /// variable with no unsatisfied clause is not decided (`false`).
+    fn fallback_allows(&mut self, var: Var, relevancy: bool) -> bool {
+        if !relevancy {
+            return true;
+        }
+        #[cfg(feature = "std")]
+        {
+            self.relevant_or_defer(var)
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            let _ = var;
+            true
+        }
+    }
+
+    /// Relevancy's completion of the assignment: every unassigned, branchable
+    /// variable with its saved phase, one decision level each, assigned
+    /// without propagation in between.  Returns whether anything was
+    /// assigned (the caller then lets the loop assert the literals to the
+    /// theory and propagate before its final check).
+    #[cfg(feature = "std")]
+    pub(super) fn complete_assignment<T: TheoryCallback>(&mut self, theory: &mut T) -> bool {
+        let unassigned: Vec<Var> = (0..self.num_vars)
+            .map(|i| Var::new(i as u32))
+            .filter(|&var| !self.trail.is_assigned(var) && self.branchable(var))
+            .collect();
+        if unassigned.is_empty() {
+            return false;
+        }
+        // One decision level each, as a decision always has: the conflict
+        // analyses resolve a level down to its one decision literal, and a
+        // level holding several produced a learned clause that was no
+        // consequence of the formula (a two-step array update answered
+        // `unsat`).  What the completion saves is not the levels but the
+        // interleaved propagation, theory work and backtracking between the
+        // decisions.
+        for var in unassigned {
+            self.trail.new_decision_level();
+            let level = self.trail.decision_level();
+            theory.on_new_level(level);
+            let polarity = self.decision_polarity(var);
+            let lit = if polarity {
+                Lit::pos(var)
+            } else {
+                Lit::neg(var)
+            };
+            self.trail.assign_decision(lit);
+            self.stats.decisions += 1;
+            self.phases.last_branch_source = BranchSource::Vsids;
+            self.trace_decision(var, level, polarity);
+        }
+        true
+    }
+
+    /// Record `eq`, an equality atom between ordered-sort terms, as one whose
+    /// trichotomy clause `(= a b) ∨ (< a b) ∨ (> a b)` (the equality literal
+    /// first) and exclusion clauses `(¬eq ∨ ¬lt)`, `(¬eq ∨ ¬gt)` are in the
+    /// database.  Under relevancy (`NIXIE_SAT_RELEVANCY=1`) those clauses
+    /// lend relevance by the equality's value alone: the strict atoms only
+    /// once it is false, the equality never through them.  Without this a
+    /// trichotomy clause is an unsatisfied clause like any other, and every
+    /// lemma-borne equality between two reads dragged its two strict atoms
+    /// into the search (95% of the decisions on a satisfiable array query).
+    pub fn note_trichotomy(&mut self, eq: Lit, strict: [Lit; 2]) {
+        let idx = eq.var().index();
+        if self.phases.trichotomy_eq.len() <= idx {
+            self.phases.trichotomy_eq.resize(idx + 1, None);
+        }
+        self.phases.trichotomy_eq[idx] = Some((strict[0].var(), strict[1].var()));
+    }
+
+    /// Whether some clause or binary implication `v` occurs in is not
+    /// satisfied under the current assignment (relevancy, `NIXIE_SAT_RELEVANCY
+    /// =1`).
+    ///
+    /// Clauses `v` is *watched* by, and the binary implications of both its
+    /// literals: a clause it only occurs in has its two watches on other,
+    /// unassigned literals when it is unsatisfied (a BCP fixpoint leaves a
+    /// false watch nowhere), so it is decided through them, and a watch
+    /// moves to `v` the moment one of them is falsified.  A variable with
+    /// no unsatisfied clause is left for the model to complete: deciding it
+    /// was a free decision the theory then had to vet at its final check –
+    /// on sixteen array-valued counters a trivially satisfiable step spent
+    /// 989 241 decisions, 937 478 of them on such free strict atoms.
+    #[cfg(feature = "std")]
+    pub(super) fn relevant(&self, v: Var) -> bool {
+        let trail = &self.trail;
+        for lit in [Lit::pos(v), Lit::neg(v)] {
+            let code = lit.code() as usize;
+            let (start, plen) = self.binary_graph.span_of(code);
+            let xlen = self.binary_graph.extra_len(code);
+            for i in 0..plen + xlen {
+                let (other, _) = if i < plen {
+                    self.binary_graph.edge_at(start + i)
+                } else {
+                    self.binary_graph.extra_at(code, i - plen)
+                };
+                // The clause is `¬lit ∨ other`; a false `other` cannot stand
+                // at a fixpoint, so anything but true is unsatisfied.
+                if !trail.lit_value(other).is_true() {
+                    return true;
+                }
+            }
+            let (primary, extra) = if self.watches.csr_read_active() {
+                self.watches.get_combined(lit)
+            } else {
+                (self.watches.get(lit), [].as_slice())
+            };
+            for watcher in primary.iter().chain(extra) {
+                if trail.lit_val_hot(watcher.blocker) > 0 {
+                    continue;
+                }
+                let Some(lits) = self.clauses.live_lits_by_ref(watcher.r) else {
+                    continue;
+                };
+                if lits.iter().any(|&l| trail.lit_value(l).is_true()) {
+                    continue;
+                }
+                if self.trichotomy_family(lits).is_some() {
+                    // The equality's value alone lends relevance: the strict
+                    // atoms once it is false, nothing while it is unassigned
+                    // (the clause is then a tautology the model completes).
+                    if let Some((family, eq)) = self.trichotomy_family(lits) {
+                        match family {
+                            // The strict atoms matter once the equality is
+                            // false: then one of them must be decided.
+                            TrichotomyFamily::Trichotomy if trail.lit_value(eq).is_false() => {
+                                return true;
+                            }
+                            // An exclusion clause is unit the moment the equality
+                            // or the strict atom is assigned, and propagation
+                            // decides it.
+                            TrichotomyFamily::Exclusion
+                                if trail.lit_value(lits[0]).is_defined()
+                                    || trail.lit_value(lits[1]).is_defined() =>
+                            {
+                                return true;
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    return true;
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A clause of a noted equality's trichotomy family, with its equality
+    /// literal: the trichotomy `(eq lt gt)`, three positive literals that are
+    /// exactly the noted atoms in any order (the watchers reorder a clause),
+    /// or an exclusion `(¬eq ∨ ¬strict)` with one of the two noted strict
+    /// atoms.  Exactly those: a learned clause that happens to hold a noted
+    /// equality is any other clause.
+    #[cfg(feature = "std")]
+    pub(super) fn trichotomy_family(&self, lits: &[Lit]) -> Option<(TrichotomyFamily, Lit)> {
+        let noted = |lit: Lit| {
+            let eq = if lit.is_pos() { lit } else { lit.negate() };
+            self.phases
+                .trichotomy_eq
+                .get(eq.var().index())
+                .copied()
+                .flatten()
+        };
+        if lits.len() == 3 && lits.iter().all(|l| l.is_pos()) {
+            for (i, &eq) in lits.iter().enumerate() {
+                if let Some((lt, gt)) = noted(eq) {
+                    let others: [Var; 2] = [lits[(i + 1) % 3].var(), lits[(i + 2) % 3].var()];
+                    if (others[0] == lt && others[1] == gt) || (others[0] == gt && others[1] == lt)
+                    {
+                        return Some((TrichotomyFamily::Trichotomy, eq));
+                    }
+                }
+            }
+        } else if lits.len() == 2 && lits.iter().all(|l| l.is_neg()) {
+            for (i, &eq) in lits.iter().enumerate() {
+                let strict = lits[1 - i].var();
+                if let Some((lt, gt)) = noted(eq)
+                    && (strict == lt || strict == gt)
+                {
+                    return Some((TrichotomyFamily::Exclusion, eq.negate()));
+                }
+            }
+        }
+        None
+    }
+
+    /// The relevancy epoch: the trail's backtrack count plus the clause
+    /// database's and the binary graph's ever-added counts, each monotone.
+    /// Within one epoch a variable found with no unsatisfied clause keeps
+    /// that property (assignments only satisfy clauses; a clause is added
+    /// or a literal unassigned only with a new epoch).
+    #[cfg(feature = "std")]
+    pub(super) fn relevancy_epoch(&self) -> u64 {
+        self.trail
+            .backtracks()
+            .wrapping_add(self.clauses.added_ever())
+            .wrapping_add(self.binary_graph.added_ever)
+    }
+
+    /// Relevancy: `v` is decided now (some clause of its is unsatisfied),
+    /// or found without one – memoised for the epoch and parked in
+    /// [`Phases::relevancy_deferred`], out of the heap until
+    /// [`Solver::pick_among_deferred`] finds a clause of its unsatisfied.
+    #[cfg(feature = "std")]
+    pub(super) fn relevant_or_defer(&mut self, v: Var) -> bool {
+        let epoch = self.relevancy_epoch();
+        let memo = self.phases.relevancy_irrel_epoch.get(v.index()).copied();
+        let fresh = memo == Some(epoch);
+        if !fresh && self.relevant(v) {
+            return true;
+        }
+        if !fresh {
+            let memos = &mut self.phases.relevancy_irrel_epoch;
+            if memos.len() <= v.index() {
+                memos.resize(v.index() + 1, u64::MAX);
+            }
+            memos[v.index()] = epoch;
+        }
+        self.phases.relevancy_deferred.push(v);
+        false
+    }
+
+    /// A parked variable one of whose clauses is unsatisfied again, when the
+    /// heap has nothing left to decide.  Each parked variable is rescanned
+    /// once per epoch; one still without an unsatisfied clause stays parked.
+    #[cfg(feature = "std")]
+    pub(super) fn pick_among_deferred(&mut self) -> Option<Var> {
+        let epoch = self.relevancy_epoch();
+        let mut i = 0;
+        while i < self.phases.relevancy_deferred.len() {
+            let var = self.phases.relevancy_deferred[i];
+            if self.trail.is_assigned(var) || !self.branchable(var) {
+                self.phases.relevancy_deferred.swap_remove(i);
+                continue;
+            }
+            let memo = self.phases.relevancy_irrel_epoch.get(var.index()).copied();
+            if memo == Some(epoch) {
+                i += 1;
+                continue;
+            }
+            if self.relevant(var) {
+                self.phases.relevancy_deferred.swap_remove(i);
+                return Some(var);
+            }
+            self.phases.relevancy_irrel_epoch[var.index()] = epoch;
+            i += 1;
+        }
+        None
     }
 
     /// Emit one decision-trace line to stderr when the `NIXIE_TRACE_DECISIONS`

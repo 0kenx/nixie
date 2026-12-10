@@ -208,6 +208,24 @@ pub(crate) struct Phases {
     /// [`BranchSource`]; set inside [`Solver::pick_branch_var`], read by the
     /// optional decision tracer.
     pub(super) last_branch_source: BranchSource,
+    /// Relevancy (`NIXIE_SAT_RELEVANCY=1`): the search epoch – the trail's
+    /// backtrack count plus the clause database's and the binary graph's
+    /// ever-added counts – at which each variable was last found to have no
+    /// unsatisfied clause (`u64::MAX`: never).  Within one epoch that can
+    /// only stay true: an assignment satisfies clauses, never unsatisfies
+    /// one, and a clause is added only with a new epoch.
+    pub(super) relevancy_irrel_epoch: Vec<u64>,
+    /// Variables found irrelevant and popped off the VSIDS heap: out of the
+    /// heap until a rescan at a drained heap finds one of theirs unsatisfied.
+    pub(super) relevancy_deferred: Vec<Var>,
+    /// The equality atoms (`Solver::note_trichotomy`) whose trichotomy
+    /// clause `(= a b) ∨ (< a b) ∨ (> a b)` and exclusion clauses
+    /// `(¬eq ∨ ¬lt)`, `(¬eq ∨ ¬gt)` are in the database, with their two
+    /// strict atoms.  Under relevancy those clauses make their literals
+    /// relevant by the equality's value alone: the strict atoms only once it
+    /// is false (then one of them must be decided), the equality never
+    /// through them (the trichotomy is a tautology).
+    pub(super) trichotomy_eq: Vec<Option<(Var, Var)>>,
     /// Phase saving: last polarity assigned to each variable
     /// (cadical `phases.saved`).
     pub(super) phase: Vec<bool>,
