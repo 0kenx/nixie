@@ -105,7 +105,6 @@ fn strip_comments(script: &str) -> String {
     clippy::print_stderr,
     reason = "the binary's diagnostic stream is stderr"
 )]
-
 fn feature_missing(flag: &str, feature: &str) -> ! {
     eprintln!("`nixie {flag}` needs the `{feature}` feature; rebuild with `--features {feature}`");
     std::process::exit(2)

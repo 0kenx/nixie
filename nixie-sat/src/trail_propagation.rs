@@ -62,11 +62,8 @@ pub(crate) fn propagation_value(values: &[i8], lit: Lit) -> i8 {
 /// `_MM_HINT_T2`. Empty lists are skipped. This does not change solver state.
 #[inline]
 pub(crate) fn prefetch_watch_payload<T>(slice: &[T]) {
-    if slice.is_empty() {
-        return;
-    }
     #[cfg(target_arch = "x86_64")]
-    {
+    if !slice.is_empty() {
         #[allow(
             unsafe_code,
             reason = "the SAFETY comment on the block states the invariant it upholds"
@@ -78,6 +75,8 @@ pub(crate) fn prefetch_watch_payload<T>(slice: &[T]) {
             );
         }
     }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = slice;
 }
 
 /// Assign through the disjoint truth/queue views.

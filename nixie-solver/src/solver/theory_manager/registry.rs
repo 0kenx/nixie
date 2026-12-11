@@ -249,6 +249,7 @@ impl<'a> TheoryRegistry<'a> {
     }
 
     /// The EUF solver, for reading.
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn euf_ref(&self) -> &EufSolver {
         match self.built_in(0) {
             TheorySlot::Euf(s) => s,

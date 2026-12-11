@@ -38,4 +38,5 @@ colored = "2.1"
 tabled = "0.17"
 
 [dev-dependencies]
+nixie-sat = { path = "../../nixie-sat" }
 tempfile = "3.0"

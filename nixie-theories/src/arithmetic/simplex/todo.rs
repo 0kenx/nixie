@@ -165,6 +165,7 @@ impl Simplex {
         winner
     }
 
+    #[cfg(debug_assertions)]
     fn column_of_len(&self, var: VarId) -> usize {
         self.columns.get(&var).map_or(0, |c| c.len())
     }
