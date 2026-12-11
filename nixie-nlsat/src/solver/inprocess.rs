@@ -303,7 +303,7 @@ impl NlsatSolver {
             self.propagation_queue.push(l.negate());
             match self.propagate() {
                 PropagationResult::Ok => kept.push(l),
-                PropagationResult::Conflict(_) | PropagationResult::TheoryConflict(_) => {
+                PropagationResult::Conflict(_) => {
                     // ¬kept ∧ ¬l ⇒ false, so (kept ∨ l) is entailed.
                     kept.push(l);
                     self.propagation_queue.clear();
@@ -368,14 +368,9 @@ impl NlsatSolver {
 
     /// Read-only access to the theory-conflict tracker statistics (for tests
     /// and diagnostics).
-    pub fn theory_conflict_stats(&self) -> &crate::theory_conflict::TheoryConflictStats {
+    #[cfg(test)]
+    pub(crate) fn theory_conflict_stats(&self) -> &crate::theory_conflict::TheoryConflictStats {
         self.theory_conflict_tracker.stats()
-    }
-
-    /// The problem structure classification computed during preprocessing, if
-    /// [`solve`](Self::solve) has been called.
-    pub fn problem_class(&self) -> Option<crate::structure_analyzer::ProblemClass> {
-        self.problem_class
     }
 }
 

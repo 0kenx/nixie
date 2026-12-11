@@ -16,7 +16,9 @@
 //! - Collins' original CAD paper (1975)
 //! - McCallum's improved projection (1988)
 
-use crate::var_order::{OrderingStrategy, VariableOrdering};
+use crate::var_order::OrderingStrategy;
+#[cfg(test)]
+use crate::var_order::VariableOrdering;
 use nixie_math::polynomial::{MonomialOrder, NULL_VAR, Polynomial, Var, VarPower};
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
@@ -93,7 +95,7 @@ impl CadPoint {
 
 /// Projection set - polynomials resulting from projection.
 #[derive(Debug, Clone, Default)]
-pub struct ProjectionSet {
+pub(crate) struct ProjectionSet {
     /// Polynomials in the projection, keyed by maximum variable.
     polys: FxHashMap<Var, Vec<Polynomial>>,
 }
@@ -130,28 +132,16 @@ impl ProjectionSet {
         self.polys.values().flatten()
     }
 
-    /// Get all variables.
-    pub fn vars(&self) -> impl Iterator<Item = Var> + '_ {
-        self.polys.keys().copied()
-    }
-
     /// Number of polynomials.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.polys.values().map(|v| v.len()).sum()
     }
 
     /// Check if empty.
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.polys.is_empty()
-    }
-
-    /// Merge another projection set into this one.
-    pub fn merge(&mut self, other: &ProjectionSet) {
-        for polys in other.polys.values() {
-            for poly in polys {
-                self.add(poly.clone());
-            }
-        }
     }
 
     /// Remove duplicate polynomials.
@@ -228,7 +218,7 @@ struct ResultantKey {
 /// Computes the projection of a set of polynomials, eliminating the
 /// highest variable and producing polynomials in fewer variables.
 #[derive(Debug)]
-pub struct CadProjection {
+pub(crate) struct CadProjection {
     /// Use McCallum's reduced projection when possible.
     use_mccallum: bool,
     /// Cache for computed resultants, keyed by complete ordered operands and variable.
@@ -257,16 +247,6 @@ impl CadProjection {
         }
     }
 
-    /// Create with Collins' original (more complete) projection.
-    pub fn collins() -> Self {
-        Self {
-            use_mccallum: false,
-            resultant_cache: std::sync::RwLock::new(FxHashMap::default()),
-            enable_cache: true,
-            parallel: true, // Enable by default
-        }
-    }
-
     /// Create with custom settings.
     pub fn with_config(use_mccallum: bool, parallel: bool) -> Self {
         Self {
@@ -278,7 +258,8 @@ impl CadProjection {
     }
 
     /// Create a projection operator with caching control.
-    pub fn with_caching(use_mccallum: bool, enable_cache: bool) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_caching(use_mccallum: bool, enable_cache: bool) -> Self {
         Self {
             use_mccallum,
             resultant_cache: std::sync::RwLock::new(FxHashMap::default()),
@@ -472,7 +453,11 @@ impl CadProjection {
     /// - P_{n-2} = project(P_{n-1}, x_{n-1})
     /// - ...
     /// - P_1 = project(P_2, x_2)
-    pub fn full_projection(&self, polys: &[Polynomial], var_order: &[Var]) -> Vec<ProjectionSet> {
+    pub(crate) fn full_projection(
+        &self,
+        polys: &[Polynomial],
+        var_order: &[Var],
+    ) -> Vec<ProjectionSet> {
         if var_order.is_empty() || polys.is_empty() {
             return Vec::new();
         }
@@ -707,7 +692,7 @@ impl SturmSequence {
     }
 
     /// Count the number of distinct real roots.
-    pub fn count_roots(&self) -> u32 {
+    pub(crate) fn count_roots(&self) -> u32 {
         if self.sequence.is_empty() {
             return 0;
         }
@@ -719,7 +704,7 @@ impl SturmSequence {
     }
 
     /// Count roots in interval (a, b].
-    pub fn count_roots_in(&self, a: &BigRational, b: &BigRational) -> u32 {
+    pub(crate) fn count_roots_in(&self, a: &BigRational, b: &BigRational) -> u32 {
         if self.sequence.is_empty() || a >= b {
             return 0;
         }
@@ -885,102 +870,6 @@ impl SturmSequence {
     }
 }
 
-/// Lifting phase - extend partial assignment to full assignment.
-#[derive(Debug)]
-pub struct CadLifter {
-    /// Variable ordering.
-    var_order: Vec<Var>,
-    /// Projection polynomials at each level.
-    projections: Vec<ProjectionSet>,
-}
-
-impl CadLifter {
-    /// Create a new lifter from projection data.
-    pub fn new(var_order: Vec<Var>, projections: Vec<ProjectionSet>) -> Self {
-        Self {
-            var_order,
-            projections,
-        }
-    }
-
-    /// Lift a partial assignment to the next variable.
-    ///
-    /// Given an assignment to variables x_1, ..., x_{k-1}, compute the
-    /// cell decomposition for x_k.
-    pub fn lift(&self, assignment: &FxHashMap<Var, BigRational>, var_idx: usize) -> Vec<CadPoint> {
-        if var_idx >= self.var_order.len() {
-            return Vec::new();
-        }
-
-        let var = self.var_order[var_idx];
-        let polys = self
-            .projections
-            .get(var_idx)
-            .map(|p| p.get(var))
-            .unwrap_or(&[]);
-
-        // Substitute the partial assignment into each polynomial
-        let mut univariate_polys: Vec<Polynomial> = Vec::new();
-
-        for poly in polys {
-            let mut sub_poly = poly.clone();
-            for (&v, val) in assignment {
-                if v != var {
-                    sub_poly = sub_poly.eval_at(v, val);
-                }
-            }
-            if !sub_poly.is_zero() && sub_poly.degree(var) > 0 {
-                univariate_polys.push(sub_poly);
-            }
-        }
-
-        // Isolate the real roots exactly (rational vs. algebraic), sorted with
-        // disjoint intervals.
-        let roots = crate::cad_algebraic::isolate_root_samples(&univariate_polys, var);
-
-        // Create cell points: open samples strictly between roots and the exact
-        // root points themselves.
-        let mut points = Vec::new();
-
-        match roots.last() {
-            None => {
-                // No roots - just one cell, sample at 0
-                points.push(CadPoint::rational(crate::cad_algebraic::open_sample(
-                    None, None,
-                )));
-            }
-            Some(last) => {
-                // Before first root
-                points.push(CadPoint::rational(crate::cad_algebraic::open_sample(
-                    None,
-                    Some(&roots[0]),
-                )));
-
-                for i in 0..roots.len() {
-                    // The exact root itself
-                    points.push(roots[i].to_point());
-
-                    // Between this root and next
-                    if i + 1 < roots.len() {
-                        points.push(CadPoint::rational(crate::cad_algebraic::open_sample(
-                            Some(&roots[i]),
-                            Some(&roots[i + 1]),
-                        )));
-                    }
-                }
-
-                // After last root
-                points.push(CadPoint::rational(crate::cad_algebraic::open_sample(
-                    Some(last),
-                    None,
-                )));
-            }
-        }
-
-        points
-    }
-}
-
 /// Configuration for CAD computation.
 #[derive(Debug, Clone)]
 pub struct CadConfig {
@@ -1065,7 +954,8 @@ impl CadDecomposer {
     ///
     /// The variable ordering is computed from the polynomials using the
     /// strategy specified in the config (or Brown's heuristic by default).
-    pub fn with_auto_ordering(config: CadConfig, polynomials: &[Polynomial]) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_auto_ordering(config: CadConfig, polynomials: &[Polynomial]) -> Self {
         let strategy = config.ordering_strategy.unwrap_or(OrderingStrategy::Brown);
         let ordering_computer = VariableOrdering::new(strategy, polynomials.to_vec());
         let var_order = ordering_computer.compute();
@@ -1417,13 +1307,9 @@ impl CadDecomposer {
     }
 
     /// Get statistics about the decomposition.
-    pub fn num_cells(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_cells(&self) -> usize {
         self.num_cells
-    }
-
-    /// Get reference to the projection sets.
-    pub fn projection_sets(&self) -> &[ProjectionSet] {
-        &self.projection_sets
     }
 }
 

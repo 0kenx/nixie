@@ -23,7 +23,7 @@ pub struct VivificationStats {
 
 /// Configuration for vivification.
 #[derive(Debug, Clone)]
-pub struct VivificationConfig {
+pub(crate) struct VivificationConfig {
     /// Enable vivification.
     pub enabled: bool,
     /// Maximum clause size for vivification.
@@ -40,7 +40,7 @@ impl Default for VivificationConfig {
 }
 
 /// Vivification engine.
-pub struct Vivifier {
+pub(crate) struct Vivifier {
     config: VivificationConfig,
     stats: VivificationStats,
 }
@@ -63,7 +63,7 @@ impl Vivifier {
     /// based vivification (which runs against the full clause database rather
     /// than a bare slice; see `NlsatSolver::vivify_learned`), removing
     /// `literals_removed` literals.
-    pub fn note_vivified(&mut self, literals_removed: u64) {
+    pub(crate) fn note_vivified(&mut self, literals_removed: u64) {
         self.stats.clauses_vivified += 1;
         self.stats.literals_removed += literals_removed;
     }

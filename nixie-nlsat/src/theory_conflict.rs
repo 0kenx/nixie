@@ -25,7 +25,7 @@ use std::collections::VecDeque;
 
 /// Statistics for theory conflict tracking.
 #[derive(Debug, Clone, Default)]
-pub struct TheoryConflictStats {
+pub(crate) struct TheoryConflictStats {
     /// Total number of theory conflicts tracked.
     pub num_conflicts: u64,
     /// Number of variable activity boosts applied.
@@ -36,7 +36,7 @@ pub struct TheoryConflictStats {
 
 /// Configuration for theory conflict tracking.
 #[derive(Debug, Clone)]
-pub struct TheoryConflictConfig {
+pub(crate) struct TheoryConflictConfig {
     /// Activity boost factor for variables in conflicts.
     pub boost_factor: f64,
     /// Decay factor for conflict scores (0.0-1.0).
@@ -63,7 +63,7 @@ impl Default for TheoryConflictConfig {
 pub struct ConflictInfo {}
 
 /// Theory conflict tracker.
-pub struct TheoryConflictTracker {
+pub(crate) struct TheoryConflictTracker {
     /// Configuration.
     config: TheoryConflictConfig,
     /// Variable conflict scores.
@@ -150,6 +150,7 @@ impl TheoryConflictTracker {
     }
 
     /// Get statistics.
+    #[cfg(test)]
     pub fn stats(&self) -> &TheoryConflictStats {
         &self.stats
     }

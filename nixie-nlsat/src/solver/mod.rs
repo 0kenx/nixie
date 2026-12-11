@@ -24,7 +24,7 @@ use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
 use std::collections::{HashMap, HashSet};
 
-pub use propagate::{PropagationResult, TheoryPropagation};
+pub(crate) use propagate::{PropagationResult, TheoryPropagation};
 
 /// Atom identifier.
 pub type AtomId = u32;
@@ -301,13 +301,14 @@ impl NlsatSolver {
     }
 
     /// Override the arithmetic re-sampling budget for this solver.
-    pub fn set_arith_resample_budget(&mut self, budget: u32) {
+    pub(crate) fn set_arith_resample_budget(&mut self, budget: u32) {
         self.config.arith_resample_budget = budget;
         self.arith_resample_budget = budget;
     }
 
     /// Enable or disable unsat core extraction.
-    pub fn set_unsat_core_extraction(&mut self, enable: bool) {
+    #[cfg(test)]
+    pub(crate) fn set_unsat_core_extraction(&mut self, enable: bool) {
         self.extract_unsat_core = enable;
     }
 
@@ -338,7 +339,7 @@ impl NlsatSolver {
     }
 
     /// Get the number of arithmetic variables.
-    pub fn num_arith_vars(&self) -> u32 {
+    pub(crate) fn num_arith_vars(&self) -> u32 {
         self.num_arith_vars
     }
 
@@ -472,12 +473,12 @@ impl NlsatSolver {
     }
 
     /// Get an atom by ID.
-    pub fn get_atom(&self, id: AtomId) -> Option<&Atom> {
+    pub(crate) fn get_atom(&self, id: AtomId) -> Option<&Atom> {
         self.atoms.get(id as usize)
     }
 
     /// Get the boolean variable for an atom.
-    pub fn atom_bool_var(&self, id: AtomId) -> BoolVar {
+    pub(crate) fn atom_bool_var(&self, id: AtomId) -> BoolVar {
         match self.get_atom(id) {
             Some(Atom::Ineq(a)) => a.bool_var,
             Some(Atom::Root(a)) => a.bool_var,
@@ -727,13 +728,6 @@ impl NlsatSolver {
                 }
                 self.conflict_clause = Some(cid);
             }
-            PropagationResult::TheoryConflict(lits) => {
-                if self.assignment.level() == 0 {
-                    return SolverResult::Unsat;
-                }
-                let cid = self.add_learned_clause(lits);
-                self.conflict_clause = Some(cid);
-            }
             PropagationResult::Ok => {}
         }
 
@@ -830,11 +824,6 @@ impl NlsatSolver {
             match self.propagate() {
                 PropagationResult::Conflict(cid) => {
                     self.conflict_clause = Some(cid);
-                    continue;
-                }
-                PropagationResult::TheoryConflict(lits) => {
-                    self.stats.theory_conflicts += 1;
-                    self.install_theory_conflict(lits);
                     continue;
                 }
                 PropagationResult::Ok => {}

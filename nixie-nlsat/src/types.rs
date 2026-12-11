@@ -5,17 +5,14 @@
 //!
 //! Reference: Z3's `nlsat/nlsat_types.h`
 
-use nixie_math::polynomial::{NULL_VAR, Polynomial, Var};
+use nixie_math::polynomial::{Polynomial, Var};
 use std::fmt;
 
 /// Boolean variable index.
 pub type BoolVar = u32;
 
 /// Null boolean variable.
-pub const NULL_BOOL_VAR: BoolVar = u32::MAX;
-
-/// True boolean variable (constant true).
-pub const TRUE_BOOL_VAR: BoolVar = 0;
+pub(crate) const NULL_BOOL_VAR: BoolVar = u32::MAX;
 
 /// A literal is a boolean variable with an optional negation.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,7 +54,7 @@ impl Literal {
 
     /// Check if the literal is negated.
     #[inline]
-    pub fn is_negated(self) -> bool {
+    pub(crate) fn is_negated(self) -> bool {
         (self.data & 1) == 1
     }
 
@@ -83,7 +80,8 @@ impl Literal {
 
     /// Create from raw encoded value.
     #[inline]
-    pub fn from_index(index: u32) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_index(index: u32) -> Self {
         Self { data: index }
     }
 }
@@ -103,21 +101,6 @@ impl fmt::Display for Literal {
         fmt::Debug::fmt(self, f)
     }
 }
-
-/// True literal.
-pub const TRUE_LITERAL: Literal = Literal {
-    data: TRUE_BOOL_VAR << 1,
-};
-
-/// False literal.
-pub const FALSE_LITERAL: Literal = Literal {
-    data: (TRUE_BOOL_VAR << 1) | 1,
-};
-
-/// Null literal (invalid/unassigned).
-pub const NULL_LITERAL: Literal = Literal {
-    data: NULL_BOOL_VAR << 1,
-};
 
 /// Kind of atom (comparison operator).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -227,45 +210,9 @@ pub struct IneqAtom {
 }
 
 impl IneqAtom {
-    /// Create a new inequality atom from a single polynomial.
-    pub fn from_poly(poly: Polynomial, kind: AtomKind) -> Self {
-        let max_var = poly.max_var();
-        Self {
-            kind,
-            factors: vec![PolyFactor {
-                poly,
-                is_even: false,
-            }],
-            max_var,
-            bool_var: NULL_BOOL_VAR,
-        }
-    }
-
-    /// Create a new inequality atom from multiple factors.
-    pub fn from_factors(factors: Vec<PolyFactor>, kind: AtomKind) -> Self {
-        let max_var = factors
-            .iter()
-            .map(|f| f.poly.max_var())
-            .filter(|&v| v != NULL_VAR)
-            .max()
-            .unwrap_or(NULL_VAR);
-        Self {
-            kind,
-            factors,
-            max_var,
-            bool_var: NULL_BOOL_VAR,
-        }
-    }
-
-    /// Get the number of factors.
-    #[inline]
-    pub fn num_factors(&self) -> usize {
-        self.factors.len()
-    }
-
     /// Evaluate the sign of the atom under an assignment.
     /// Returns true if the constraint is satisfied.
-    pub fn evaluate_sign(&self, signs: &[i8]) -> Option<bool> {
+    pub(crate) fn evaluate_sign(&self, signs: &[i8]) -> Option<bool> {
         // Compute the product sign
         let mut product_sign: i8 = 1;
         for (i, factor) in self.factors.iter().enumerate() {
@@ -346,14 +293,6 @@ impl Atom {
         match self {
             Atom::Ineq(a) => a.bool_var,
             Atom::Root(a) => a.bool_var,
-        }
-    }
-
-    /// Set the boolean variable.
-    pub fn set_bool_var(&mut self, bvar: BoolVar) {
-        match self {
-            Atom::Ineq(a) => a.bool_var = bvar,
-            Atom::Root(a) => a.bool_var = bvar,
         }
     }
 
@@ -453,18 +392,6 @@ impl fmt::Display for Lbool {
             Lbool::False => write!(f, "false"),
             Lbool::Undef => write!(f, "undef"),
         }
-    }
-}
-
-/// Normalize a sign to -1, 0, or 1.
-#[inline]
-pub fn normalize_sign(s: i32) -> i8 {
-    if s < 0 {
-        -1
-    } else if s > 0 {
-        1
-    } else {
-        0
     }
 }
 

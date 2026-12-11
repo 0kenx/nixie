@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 /// Statistics for inprocessing operations.
 #[derive(Debug, Clone, Default)]
-pub struct InprocessStats {
+pub(crate) struct InprocessStats {
     /// Number of subsumed clauses removed.
     pub subsumed_clauses: u64,
     /// Number of clauses strengthened.
@@ -32,7 +32,7 @@ pub struct InprocessStats {
 
 /// Configuration for inprocessing.
 #[derive(Debug, Clone)]
-pub struct InprocessConfig {
+pub(crate) struct InprocessConfig {
     /// Enable subsumption checking.
     pub enable_subsumption: bool,
     /// Enable clause strengthening.
@@ -97,7 +97,7 @@ impl Inprocessor {
     ///
     /// Returns Some(literal) if self-subsumption is possible, where
     /// literal is the one that can be removed from D.
-    pub fn self_subsumes(clause_c: &[Literal], clause_d: &[Literal]) -> Option<Literal> {
+    pub(crate) fn self_subsumes(clause_c: &[Literal], clause_d: &[Literal]) -> Option<Literal> {
         if clause_c.len() > clause_d.len() {
             return None;
         }
@@ -127,7 +127,7 @@ impl Inprocessor {
     /// Find all subsumptions between clauses.
     ///
     /// Returns a list of (subsumed_id, subsuming_id) pairs.
-    pub fn find_subsumptions(&mut self, clauses: &[Clause]) -> Vec<(ClauseId, ClauseId)> {
+    pub(crate) fn find_subsumptions(&mut self, clauses: &[Clause]) -> Vec<(ClauseId, ClauseId)> {
         if !self.config.enable_subsumption {
             return Vec::new();
         }
@@ -180,7 +180,7 @@ impl Inprocessor {
     /// Find all possible clause strengthening opportunities.
     ///
     /// Returns a list of (clause_id, literal_to_remove) pairs.
-    pub fn find_strengthenings(&mut self, clauses: &[Clause]) -> Vec<(ClauseId, Literal)> {
+    pub(crate) fn find_strengthenings(&mut self, clauses: &[Clause]) -> Vec<(ClauseId, Literal)> {
         if !self.config.enable_strengthening {
             return Vec::new();
         }

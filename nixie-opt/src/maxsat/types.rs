@@ -315,11 +315,6 @@ impl MaxSatSolver {
         id
     }
 
-    /// Get the number of hard clauses
-    pub fn num_hard(&self) -> usize {
-        self.hard_clauses.len()
-    }
-
     /// Get the number of soft clauses
     pub fn num_soft(&self) -> usize {
         self.soft_clauses.len()

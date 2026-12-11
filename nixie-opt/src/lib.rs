@@ -134,10 +134,7 @@ pub use cardinality_network::{
 };
 pub use hybrid::{HybridConfig, HybridError, HybridSolver, HybridStats, HybridStrategy};
 pub use ihs::{IhsConfig, IhsError, IhsSolver, IhsStats};
-pub use lns::{
-    Assignment, LnsConfig, LnsError, LnsResult, LnsSolver, LnsStats, NeighborhoodOp,
-    NeighborhoodOperator, RestartManager, RestartStrategy,
-};
+pub use lns::{Assignment, RestartManager, RestartStrategy};
 pub use maxhs::{MaxHsConfig, MaxHsError, MaxHsSolver, MaxHsStats};
 pub use maxsat::{
     Core, MaxSatAlgorithm, MaxSatConfig, MaxSatConfigBuilder, MaxSatError, MaxSatResult,
@@ -148,8 +145,5 @@ pub use preprocess::{PreprocessConfig, PreprocessStats, Preprocessor};
 pub use rc2::{Rc2Config, Rc2Error, Rc2Solver, Rc2Stats};
 pub use sls::{SlsConfig, SlsError, SlsSolver, SlsStats};
 pub use sortmax::SortMaxSolver;
-pub use totalizer::{
-    CardinalityEncoding, IncrementalTotalizer, Totalizer, TotalizerClause, encode_at_most_k,
-    encode_at_most_one_pairwise,
-};
+pub use totalizer::{CardinalityEncoding, Totalizer, TotalizerClause, encode_at_most_k};
 pub use wcnf::{WcnfError, WcnfInstance};

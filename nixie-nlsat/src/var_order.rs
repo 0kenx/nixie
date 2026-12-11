@@ -13,7 +13,9 @@
 //! - Hong, "Heuristic strategies for CAD" (1990)
 
 use nixie_math::polynomial::{Polynomial, Var};
-use rustc_hash::{FxHashMap, FxHashSet};
+#[cfg(test)]
+use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 use std::cmp::Ordering as CmpOrdering;
 
 /// Strategy for ordering variables in CAD.
@@ -251,13 +253,16 @@ pub struct OrderingStats {
 }
 
 /// Analyze the impact of different variable orderings.
-pub struct OrderingAnalyzer {
+#[cfg(test)]
+pub(crate) struct OrderingAnalyzer {
     /// Polynomials to analyze.
     polynomials: Vec<Polynomial>,
 }
 
+#[cfg(test)]
 impl OrderingAnalyzer {
     /// Create a new ordering analyzer.
+    #[cfg(test)]
     pub fn new(polynomials: Vec<Polynomial>) -> Self {
         Self { polynomials }
     }
@@ -265,7 +270,8 @@ impl OrderingAnalyzer {
     /// Estimate the number of CAD cells for a given ordering.
     ///
     /// This is a rough heuristic based on polynomial degrees and occurrences.
-    pub fn estimate_cells(&self, ordering: &[Var]) -> f64 {
+    #[cfg(test)]
+    pub(crate) fn estimate_cells(&self, ordering: &[Var]) -> f64 {
         if ordering.is_empty() {
             return 1.0;
         }
@@ -300,7 +306,8 @@ impl OrderingAnalyzer {
     }
 
     /// Compare different ordering strategies and return the best one.
-    pub fn best_strategy(&self) -> OrderingStrategy {
+    #[cfg(test)]
+    pub(crate) fn best_strategy(&self) -> OrderingStrategy {
         let strategies = [
             OrderingStrategy::Brown,
             OrderingStrategy::MinDegree,
@@ -327,7 +334,8 @@ impl OrderingAnalyzer {
     }
 
     /// Get detailed comparison of all strategies.
-    pub fn compare_all(&self) -> FxHashMap<OrderingStrategy, f64> {
+    #[cfg(test)]
+    pub(crate) fn compare_all(&self) -> FxHashMap<OrderingStrategy, f64> {
         let strategies = [
             OrderingStrategy::Brown,
             OrderingStrategy::MinDegree,

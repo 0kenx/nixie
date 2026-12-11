@@ -45,7 +45,7 @@ pub struct NiaConfig {
     pub max_depth: usize,
     /// Enable cutting planes.
     ///
-    /// Currently has no observable effect: [`NiaSolver::add_cutting_plane`]
+    /// Currently has no observable effect: `NiaSolver::add_cutting_plane`
     /// is an honest no-op (see its doc comment for why a real
     /// tableau-derived Gomory cut is out of scope for the CAD-based
     /// [`NlsatSolver`] this solver wraps). Kept as a harmless, forward-
@@ -223,7 +223,7 @@ impl NiaSolver {
     }
 
     /// Check if a variable is integer-typed.
-    pub fn is_integer_var(&self, var: Var) -> bool {
+    pub(crate) fn is_integer_var(&self, var: Var) -> bool {
         self.var_type(var) == VarType::Integer
     }
 
@@ -1000,7 +1000,7 @@ impl NiaSolver {
     /// toggle for existing callers and so a future tableau-backed
     /// implementation has a stable call site to land in;
     /// `stats().cutting_planes` is never incremented by this method.
-    pub fn add_cutting_plane(&mut self, _model: &Model) -> bool {
+    pub(crate) fn add_cutting_plane(&mut self, _model: &Model) -> bool {
         false
     }
 }

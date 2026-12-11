@@ -13,7 +13,8 @@ use std::fmt;
 
 /// Kind of polynomial constraint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConstraintKind {
+#[cfg(test)]
+pub(crate) enum ConstraintKind {
     /// Equality: p = 0
     Eq,
     /// Less than: p < 0
@@ -60,7 +61,7 @@ impl IntervalSet {
 
     /// Alias for `point()`.
     #[inline]
-    pub fn from_point(a: BigRational) -> Self {
+    pub(crate) fn from_point(a: BigRational) -> Self {
         Self::point(a)
     }
 
@@ -104,7 +105,7 @@ impl IntervalSet {
     }
 
     /// Create from multiple intervals (normalizes them).
-    pub fn from_intervals(intervals: impl IntoIterator<Item = Interval>) -> Self {
+    pub(crate) fn from_intervals(intervals: impl IntoIterator<Item = Interval>) -> Self {
         let mut set = Self::empty();
         for interval in intervals {
             set = set.union(&Self::from_interval(interval));
@@ -119,7 +120,7 @@ impl IntervalSet {
     }
 
     /// Check if the set is the full real line.
-    pub fn is_reals(&self) -> bool {
+    pub(crate) fn is_reals(&self) -> bool {
         self.intervals.len() == 1
             && self.intervals[0].lo.is_neg_inf()
             && self.intervals[0].hi.is_pos_inf()
@@ -132,7 +133,8 @@ impl IntervalSet {
 
     /// Get the number of intervals.
     #[inline]
-    pub fn num_intervals(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_intervals(&self) -> usize {
         self.intervals.len()
     }
 
@@ -280,7 +282,7 @@ impl IntervalSet {
     /// default of `0` makes every subsequent cell empty). Bounded components
     /// are enumerated exhaustively up to a cap; unbounded ones try a growing
     /// ring of integer magnitudes, then fall back to midpoints.
-    pub fn sample_excluding(&self, tried: &[BigRational]) -> Option<BigRational> {
+    pub(crate) fn sample_excluding(&self, tried: &[BigRational]) -> Option<BigRational> {
         if self.is_empty() {
             return None;
         }
@@ -378,7 +380,7 @@ impl IntervalSet {
     }
 
     /// If this set is exactly one closed singleton `{v}`, return `v`.
-    pub fn as_singleton(&self) -> Option<BigRational> {
+    pub(crate) fn as_singleton(&self) -> Option<BigRational> {
         if self.intervals.len() != 1 {
             return None;
         }
@@ -413,7 +415,8 @@ impl IntervalSet {
     ///
     /// Returns an interval set containing only the points in this set that are roots
     /// of the given polynomial. This is useful for constraint solving.
-    pub fn intersect_with_roots(&self, roots: &[BigRational]) -> IntervalSet {
+    #[cfg(test)]
+    pub(crate) fn intersect_with_roots(&self, roots: &[BigRational]) -> IntervalSet {
         if self.is_empty() || roots.is_empty() {
             return IntervalSet::empty();
         }
@@ -435,7 +438,8 @@ impl IntervalSet {
     ///
     /// Given the roots of a polynomial and the signs between roots,
     /// returns the subset of this interval set where the polynomial has the given sign.
-    pub fn filter_by_sign(
+    #[cfg(test)]
+    pub(crate) fn filter_by_sign(
         &self,
         roots: &[BigRational],
         signs_between: &[i8],
@@ -456,7 +460,8 @@ impl IntervalSet {
     /// - constraint: The kind of constraint (Eq, Lt, Gt)
     ///
     /// Returns the interval set satisfying the constraint.
-    pub fn from_constraint(
+    #[cfg(test)]
+    pub(crate) fn from_constraint(
         roots: &[BigRational],
         signs_between: &[i8],
         constraint_kind: ConstraintKind,
@@ -496,7 +501,11 @@ impl IntervalSet {
 
     /// Create the interval set where a polynomial has a given sign.
     /// sign: 1 for positive, -1 for negative, 0 for zero
-    pub fn sign_set(roots: &[BigRational], signs_between: &[i8], target_sign: i8) -> IntervalSet {
+    pub(crate) fn sign_set(
+        roots: &[BigRational],
+        signs_between: &[i8],
+        target_sign: i8,
+    ) -> IntervalSet {
         if roots.is_empty() {
             // No roots, constant sign
             if signs_between.len() == 1 && signs_between[0] == target_sign {
@@ -542,7 +551,8 @@ impl IntervalSet {
     /// `floor(lo) + 1` (equivalent to `ceil(lo)` when `lo` is non-integer,
     /// and always `> lo`). The mirror argument applies to the upper bound:
     /// closed uses `floor(hi)`, open uses `ceil(hi) - 1`.
-    pub fn restrict_to_integers(&self) -> IntervalSet {
+    #[cfg(test)]
+    pub(crate) fn restrict_to_integers(&self) -> IntervalSet {
         let mut result = Vec::new();
 
         let lo_bound_int = |lo: &BigRational, lo_open: bool| -> BigRational {

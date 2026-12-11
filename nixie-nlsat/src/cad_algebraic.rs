@@ -501,7 +501,7 @@ impl CadPoint {
     /// "unknown", never as a sign. `sign_of`'s budget-exhaustion fallback is a
     /// midpoint guess and would turn a fabricated sign into a fabricated
     /// verdict.
-    pub fn try_sign_of(&self, poly: &Polynomial, var: Var) -> Option<i8> {
+    pub(crate) fn try_sign_of(&self, poly: &Polynomial, var: Var) -> Option<i8> {
         match self {
             CadPoint::Rational(r) => Some(sign_at_rational(poly, var, r)),
             CadPoint::Algebraic {

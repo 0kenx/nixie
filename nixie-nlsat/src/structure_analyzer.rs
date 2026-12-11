@@ -24,7 +24,7 @@ use rustc_hash::FxHashSet;
 
 /// Classification of a polynomial constraint problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProblemClass {
+pub(crate) enum ProblemClass {
     /// All constraints are linear (degree ≤ 1).
     Linear,
     /// All constraints involve only one variable.
@@ -45,7 +45,7 @@ pub enum ProblemClass {
 
 /// Detailed statistics about problem structure.
 #[derive(Debug, Clone)]
-pub struct StructureStats {
+pub(crate) struct StructureStats {
     /// Total number of variables.
     pub num_variables: usize,
     /// Maximum degree across all polynomials.
@@ -66,12 +66,12 @@ impl StructureStats {
     }
 
     /// Check if the problem is quadratic.
-    pub fn is_quadratic(&self) -> bool {
+    pub(crate) fn is_quadratic(&self) -> bool {
         self.max_degree <= 2
     }
 
     /// Check if the problem is sparse (sparsity < 0.3).
-    pub fn is_sparse(&self) -> bool {
+    pub(crate) fn is_sparse(&self) -> bool {
         self.sparsity_ratio < 0.3
     }
 
@@ -98,7 +98,7 @@ impl StructureStats {
 }
 
 /// Problem structure analyzer.
-pub struct StructureAnalyzer {
+pub(crate) struct StructureAnalyzer {
     /// Polynomials in the problem.
     polynomials: Vec<Polynomial>,
     /// Cached statistics.
@@ -115,7 +115,7 @@ impl StructureAnalyzer {
     }
 
     /// Add a polynomial to analyze.
-    pub fn add_polynomial(&mut self, poly: Polynomial) {
+    pub(crate) fn add_polynomial(&mut self, poly: Polynomial) {
         self.polynomials.push(poly);
         self.stats = None; // Invalidate cache
     }

@@ -13,7 +13,7 @@ use std::fmt;
 pub type ClauseId = u32;
 
 /// Null clause ID.
-pub const NULL_CLAUSE: ClauseId = u32::MAX;
+pub(crate) const NULL_CLAUSE: ClauseId = u32::MAX;
 
 /// A clause is a disjunction of literals.
 #[derive(Clone)]
@@ -66,12 +66,6 @@ impl Clause {
     #[inline]
     pub fn literals(&self) -> &[Literal] {
         &self.literals
-    }
-
-    /// Get mutable literals.
-    #[inline]
-    pub fn literals_mut(&mut self) -> &mut [Literal] {
-        &mut self.literals
     }
 
     /// Get the number of literals.
@@ -256,7 +250,7 @@ impl ClauseDatabase {
     }
 
     /// Ensure we have watch lists for a boolean variable.
-    pub fn ensure_bool_var(&mut self, var: BoolVar) {
+    pub(crate) fn ensure_bool_var(&mut self, var: BoolVar) {
         if var == NULL_BOOL_VAR {
             return;
         }
@@ -339,7 +333,7 @@ impl ClauseDatabase {
     }
 
     /// Get mutable watch list for a literal.
-    pub fn watches_mut(&mut self, lit: Literal) -> &mut Vec<Watch> {
+    pub(crate) fn watches_mut(&mut self, lit: Literal) -> &mut Vec<Watch> {
         let idx = lit.index() as usize;
         if idx >= self.watches.len() {
             self.watches.resize(idx + 1, Vec::new());
@@ -348,7 +342,7 @@ impl ClauseDatabase {
     }
 
     /// Remove a watch entry.
-    pub fn remove_watch(&mut self, lit: Literal, clause_id: ClauseId) {
+    pub(crate) fn remove_watch(&mut self, lit: Literal, clause_id: ClauseId) {
         if let Some(watches) = self.watches.get_mut(lit.index() as usize) {
             watches.retain(|w| w.clause_id != clause_id);
         }
@@ -387,7 +381,7 @@ impl ClauseDatabase {
 
     /// Remove learned clauses with low activity.
     /// Returns the IDs of removed clauses.
-    pub fn reduce_learned(&mut self, keep_fraction: f64) -> Vec<ClauseId> {
+    pub(crate) fn reduce_learned(&mut self, keep_fraction: f64) -> Vec<ClauseId> {
         // Collect learned clause IDs with LBD and activity
         let learned: Vec<_> = self
             .clauses
@@ -469,24 +463,6 @@ impl ClauseDatabase {
         }
         self.num_learned = 0;
         self.next_id = 0;
-    }
-
-    /// Get clauses that contain a specific variable.
-    pub fn clauses_with_var(&self, var: BoolVar) -> Vec<ClauseId> {
-        self.clauses
-            .iter()
-            .filter(|c| c.contains_var(var))
-            .map(|c| c.id)
-            .collect()
-    }
-
-    /// Find unit clauses.
-    pub fn find_unit_clauses(&self) -> Vec<(ClauseId, Literal)> {
-        self.clauses
-            .iter()
-            .filter(|c| c.is_unit())
-            .filter_map(|c| c.first().map(|lit| (c.id, lit)))
-            .collect()
     }
 }
 

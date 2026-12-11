@@ -193,7 +193,8 @@ impl MonotonicityAnalyzer {
     }
 
     /// Check if a polynomial is monotone (either increasing or decreasing).
-    pub fn is_monotone(&mut self, poly: &Polynomial, var: Var) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_monotone(&mut self, poly: &Polynomial, var: Var) -> bool {
         let info = self.analyze(poly, var);
         !matches!(info.direction, MonotonicityDirection::Unknown)
     }

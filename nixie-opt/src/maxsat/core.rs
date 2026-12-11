@@ -210,7 +210,8 @@ impl Weight {
     }
 
     /// Divide weight by a scalar (returns None if scalar is 0)
-    pub fn div_scalar(&self, scalar: i64) -> Option<Weight> {
+    #[cfg(test)]
+    pub(crate) fn div_scalar(&self, scalar: i64) -> Option<Weight> {
         if scalar == 0 {
             return None;
         }
@@ -402,11 +403,6 @@ impl SoftId {
     pub fn raw(self) -> u32 {
         self.0
     }
-
-    /// Convert to usize for indexing
-    pub fn as_usize(self) -> usize {
-        self.0 as usize
-    }
 }
 
 impl From<u32> for SoftId {
@@ -491,7 +487,7 @@ impl SoftClause {
     }
 
     /// Set the value from a model
-    pub fn set_value(&mut self, satisfied: bool) {
+    pub(crate) fn set_value(&mut self, satisfied: bool) {
         self.value = if satisfied {
             nixie_sat::LBool::True
         } else {
@@ -601,7 +597,8 @@ impl Core {
     /// Uses binary search to find a minimal set of assumptions.
     ///
     /// Reference: "Improving MCS Enumeration" (Marques-Silva et al., 2013)
-    pub fn strengthen_assumptions(
+    #[cfg(test)]
+    pub(crate) fn strengthen_assumptions(
         assumptions: &[Lit],
         solver: &mut SatSolver,
     ) -> SmallVec<[Lit; 8]> {
