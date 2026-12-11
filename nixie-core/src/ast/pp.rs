@@ -35,7 +35,7 @@ enum Frame {
 }
 
 /// Print `root` as SMT-LIB 2 into `out`.
-pub fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) {
+pub(crate) fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) {
     let mut stack: Vec<Frame> = vec![Frame::Term(root)];
     let mut opens: u32 = 0;
     while let Some(frame) = stack.pop() {

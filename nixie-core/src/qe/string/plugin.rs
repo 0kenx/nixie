@@ -17,9 +17,10 @@
 //! - Z3's `qe/qe_arith.cpp` (adapted for strings)
 
 use crate::prelude::*;
+#[cfg(test)]
 use crate::sort::SortId;
+#[cfg(test)]
 use crate::{Term, TermId, TermKind};
-
 /// Variable identifier.
 pub type VarId = usize;
 
@@ -57,41 +58,40 @@ pub enum LengthOp {
 
 /// Configuration for string QE.
 #[derive(Debug, Clone)]
-pub struct StringQeConfig {
+#[cfg(test)]
+pub(crate) struct StringQeConfig {
     /// Enable automata-based elimination.
     pub enable_automata: bool,
     /// Enable length-based elimination.
     pub enable_length: bool,
-    /// Maximum automaton size.
-    pub max_automaton_states: usize,
 }
 
+#[cfg(test)]
 impl Default for StringQeConfig {
     fn default() -> Self {
         Self {
             enable_automata: true,
             enable_length: true,
-            max_automaton_states: 10_000,
         }
     }
 }
 
 /// Statistics for string QE.
 #[derive(Debug, Clone, Default)]
-pub struct StringQeStats {
+#[cfg(test)]
+pub(crate) struct StringQeStats {
     /// Variables eliminated.
     pub vars_eliminated: u64,
     /// Automata constructed.
     pub automata_constructed: u64,
     /// Length constraints solved.
     pub length_constraints_solved: u64,
-    /// Concatenations eliminated.
-    pub concatenations_eliminated: u64,
 }
 
 /// String QE plugin.
 #[derive(Debug)]
-pub struct StringQePlugin {
+#[cfg(test)]
+pub(crate) struct StringQePlugin {
     /// Known string constraints.
     constraints: Vec<StringConstraint>,
     /// Variable dependencies.
@@ -102,8 +102,10 @@ pub struct StringQePlugin {
     stats: StringQeStats,
 }
 
+#[cfg(test)]
 impl StringQePlugin {
     /// Create a new string QE plugin.
+    #[cfg(test)]
     pub fn new(config: StringQeConfig) -> Self {
         Self {
             constraints: Vec::new(),
@@ -114,11 +116,13 @@ impl StringQePlugin {
     }
 
     /// Create with default configuration.
+    #[cfg(test)]
     pub fn default_config() -> Self {
         Self::new(StringQeConfig::default())
     }
 
     /// Add a string constraint.
+    #[cfg(test)]
     pub fn add_constraint(&mut self, constraint: StringConstraint) {
         // Track dependencies
         match &constraint {
@@ -137,6 +141,7 @@ impl StringQePlugin {
     }
 
     /// Eliminate quantifier over a string variable.
+    #[cfg(test)]
     pub fn eliminate(&mut self, var: VarId) -> Option<Term> {
         // Collect constraints mentioning var
         let relevant = self.collect_relevant_constraints(var);
@@ -169,6 +174,7 @@ impl StringQePlugin {
     }
 
     /// Collect constraints relevant to a variable.
+    #[cfg(test)]
     fn collect_relevant_constraints(&self, var: VarId) -> Vec<&StringConstraint> {
         self.constraints
             .iter()
@@ -177,6 +183,7 @@ impl StringQePlugin {
     }
 
     /// Check if constraint mentions a variable.
+    #[cfg(test)]
     fn mentions_var(&self, constraint: &StringConstraint, var: VarId) -> bool {
         match constraint {
             StringConstraint::Equality(x, y) => *x == var || *y == var,
@@ -203,6 +210,7 @@ impl StringQePlugin {
     /// contradictory and the quantifier is unsatisfiable (`false`). This
     /// mirrors Z3's `qe/qe_arith.cpp` bound-propagation approach, specialized
     /// to a single non-negative variable.
+    #[cfg(test)]
     fn eliminate_by_length(&self, _var: VarId, constraints: &[&StringConstraint]) -> Option<Term> {
         // Check if all constraints are length-based
         let all_length = constraints
@@ -263,6 +271,7 @@ impl StringQePlugin {
     /// or falls back to another decision procedure. This must never be
     /// changed to unconditionally return `true`/`false` without an actual
     /// automaton construction and non-emptiness check behind it.
+    #[cfg(test)]
     fn eliminate_by_automaton(
         &self,
         _var: VarId,
@@ -272,6 +281,7 @@ impl StringQePlugin {
     }
 
     /// Create a "true" term (placeholder).
+    #[cfg(test)]
     fn create_true(&self) -> Term {
         Term {
             id: TermId(0),
@@ -281,6 +291,7 @@ impl StringQePlugin {
     }
 
     /// Create a "false" term (placeholder).
+    #[cfg(test)]
     fn create_false(&self) -> Term {
         Term {
             id: TermId(0),
@@ -290,16 +301,19 @@ impl StringQePlugin {
     }
 
     /// Get statistics.
+    #[cfg(test)]
     pub fn stats(&self) -> &StringQeStats {
         &self.stats
     }
 
     /// Reset statistics.
+    #[cfg(test)]
     pub fn reset_stats(&mut self) {
         self.stats = StringQeStats::default();
     }
 }
 
+#[cfg(test)]
 impl Default for StringQePlugin {
     fn default() -> Self {
         Self::default_config()

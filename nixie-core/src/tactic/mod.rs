@@ -31,63 +31,53 @@ mod simplify;
 mod solve_eqs;
 mod split;
 
-// Re-export core types
-pub use core::{
-    ChainConverter, Goal, IdentityConverter, ModelConverter, Precision, SolveResult, Tactic,
-    TacticModel, TacticResult,
-};
+pub use core::{Goal, ModelConverter, Precision, SolveResult, Tactic, TacticModel, TacticResult};
 
 // Re-export registry
 pub use registry::{ManagedTactic, TacticRegistry, default_registry};
 
-// Re-export tactics
-pub use ackermann::{AckermannizeTactic, StatelessAckermannizeTactic};
-pub use aggressive_simplify::{AggressiveSimplifyTactic, StatelessAggressiveSimplifyTactic};
-pub use bitblast::{BitBlastTactic, StatelessBitBlastTactic};
-pub use combinators::{OrElseTactic, RepeatTactic, ThenTactic, cancellation_requested};
+pub use ackermann::AckermannizeTactic;
+#[cfg(test)]
+pub(crate) use ackermann::StatelessAckermannizeTactic;
+#[cfg(test)]
+pub(crate) use bitblast::{BitBlastTactic, StatelessBitBlastTactic};
 #[cfg(feature = "std")]
 pub use combinators::{ParallelTactic, TimeoutTactic};
-pub use ctx_simplify::{CtxSolverSimplifyTactic, StatelessCtxSolverSimplifyTactic};
-pub use eliminate::{EliminateUnconstrainedTactic, StatelessEliminateUnconstrainedTactic};
-pub use pb2bv::{Pb2BvTactic, StatelessPb2BvTactic};
-pub use propagate::{PropagateValuesTactic, StatelessPropagateValuesTactic};
-pub use simplify::{SimplifyTactic, StatelessSimplifyTactic};
-#[cfg(feature = "scripting")]
-pub use solve_eqs::ScriptableTactic;
-pub use solve_eqs::{
-    CondTactic, FailIfTactic, FourierMotzkinTactic, NnfTactic, SolveEqsTactic, StatelessCnfTactic,
-    StatelessFourierMotzkinTactic, StatelessNnfTactic, StatelessSolveEqsTactic, TseitinCnfTactic,
-    WhenTactic,
-};
-pub use split::{SplitTactic, StatelessSplitTactic};
-
-// Re-export probe types
+pub use ctx_simplify::CtxSolverSimplifyTactic;
+#[cfg(test)]
+pub(crate) use ctx_simplify::StatelessCtxSolverSimplifyTactic;
+pub use eliminate::EliminateUnconstrainedTactic;
+#[cfg(test)]
+pub(crate) use eliminate::StatelessEliminateUnconstrainedTactic;
+pub use pb2bv::Pb2BvTactic;
+#[cfg(test)]
+pub(crate) use pb2bv::StatelessPb2BvTactic;
 pub use probe::{
-    AddProbe, AndProbe, ConstProbe, DepthProbe, HasArrayProbe, HasBitVectorProbe,
-    HasFloatingPointProbe, HasQuantifierProbe, IsLinearProbe, LtProbe, NegProbe, NodeCountProbe,
-    NotProbe, NumConnectivesProbe, NumVarsProbe, OrProbe, Probe, SizeProbe,
+    DepthProbe, HasArrayProbe, HasBitVectorProbe, HasQuantifierProbe, IsLinearProbe, LtProbe,
+    NodeCountProbe, OrProbe, Probe, SizeProbe,
 };
+pub use propagate::PropagateValuesTactic;
+pub use simplify::{SimplifyTactic, StatelessSimplifyTactic};
+#[cfg(test)]
+pub(crate) use solve_eqs::ScriptableTactic;
+pub use solve_eqs::{FourierMotzkinTactic, SolveEqsTactic};
+#[cfg(test)]
+pub(crate) use solve_eqs::{StatelessFourierMotzkinTactic, StatelessSolveEqsTactic};
+pub use split::SplitTactic;
+#[cfg(test)]
+pub(crate) use split::StatelessSplitTactic;
 
-// Re-export quantifier tactics
 pub use quantifier::{
     Binding, GroundTermCollector, Pattern, PatternMatcher, QuantifierInstantiationTactic,
-    SkolemizationTactic, UniversalEliminationTactic, contains_quantifier, goal_has_quantifiers,
+    SkolemizationTactic, contains_quantifier, goal_has_quantifiers,
 };
 
 // Re-export DER (Destructive Equality Resolution) types
 pub use quantifier::{DerConfig, DerTactic, StatelessDerTactic};
 
-// Re-export MBP types
-pub use mbp::{MbpConfig, MbpEngine, MbpResult, MbpTactic, Model as MbpModel, ProjectorKind};
+pub use mbp::{MbpConfig, MbpEngine, MbpResult, Model as MbpModel, ProjectorKind};
 
-// Re-export NLA2BV types
-pub use nla2bv::{Nla2BvConfig, Nla2BvTactic, StatelessNla2BvTactic};
-
-// Re-export LIA2Card types
-pub use lia2card::{
-    CardinalityConstraint, CardinalityEncoding, Lia2CardConfig, Lia2CardTactic,
-    StatelessLia2CardTactic,
-};
+pub use lia2card::{CardinalityEncoding, Lia2CardConfig, Lia2CardTactic};
 
 #[cfg(test)]
 mod tests;

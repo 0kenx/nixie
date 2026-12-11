@@ -21,7 +21,7 @@
 //!   TermManager` access (currently `ArithBoundsTactic::analyze` and
 //!   `BitBlaster::blast_goal`) are additionally exposed through a second,
 //!   parallel by-name dispatch path: [`ManagedTactic`] /
-//!   [`TacticRegistry::create_managed`]. This is the *real, working*
+//!   `TacticRegistry::create_managed`. This is the *real, working*
 //!   implementation – callers that hold a `&mut TermManager` (e.g. a
 //!   tactic-pipeline driver that owns the goal's term manager) should
 //!   prefer `create_managed` over `create` for these names to get an actual
@@ -197,7 +197,7 @@ impl TacticRegistry {
     /// Register a [`ManagedTactic`] factory under the given canonical name.
     ///
     /// Subsequent calls with the same name overwrite the previous registration.
-    pub fn register_managed<F>(&mut self, name: &'static str, factory: F)
+    pub(crate) fn register_managed<F>(&mut self, name: &'static str, factory: F)
     where
         F: Fn() -> Box<dyn ManagedTactic> + Send + Sync + 'static,
     {
@@ -219,7 +219,8 @@ impl TacticRegistry {
     /// because the tactic doesn't need `TermManager` access at all (use
     /// [`create`](Self::create) instead), or because it isn't registered.
     #[must_use]
-    pub fn create_managed(&self, name: &str) -> Option<Box<dyn ManagedTactic>> {
+    #[cfg(test)]
+    pub(crate) fn create_managed(&self, name: &str) -> Option<Box<dyn ManagedTactic>> {
         self.managed_factories.get(name).map(|f| f())
     }
 
@@ -233,7 +234,8 @@ impl TacticRegistry {
 
     /// Returns a sorted list of all registered [`ManagedTactic`] names.
     #[must_use]
-    pub fn managed_names(&self) -> Vec<&'static str> {
+    #[cfg(test)]
+    pub(crate) fn managed_names(&self) -> Vec<&'static str> {
         let mut v: Vec<_> = self.managed_factories.keys().copied().collect();
         v.sort_unstable();
         v
@@ -243,12 +245,6 @@ impl TacticRegistry {
     #[must_use]
     pub fn contains(&self, name: &str) -> bool {
         self.factories.contains_key(name)
-    }
-
-    /// Returns `true` if `name` has a manager-aware registration.
-    #[must_use]
-    pub fn contains_managed(&self, name: &str) -> bool {
-        self.managed_factories.contains_key(name)
     }
 }
 

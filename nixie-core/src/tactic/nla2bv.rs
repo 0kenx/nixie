@@ -24,15 +24,21 @@
 //!
 //! Based on Z3's `nla2bv_tactic` in `src/tactic/arith/nla2bv_tactic.cpp`
 
+#[cfg(test)]
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
+#[cfg(test)]
 use crate::interner::Spur;
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
+#[cfg(test)]
 use crate::sort::SortId;
 use crate::tactic::{Goal, Tactic, TacticResult};
+#[cfg(test)]
 use num_bigint::BigInt;
+#[cfg(test)]
 use num_traits::{Signed, Zero};
-
 /// Nesting depth beyond which `Nla2BvTactic`'s term conversion gives up and
 /// reports the goal as `NotApplicable`.
 ///
@@ -41,10 +47,12 @@ use num_traits::{Signed, Zero};
 /// it well inside a 1 MiB worker stack. It is honest rather than silent: the
 /// only observable effect of hitting it is that the tactic declines to
 /// transform the goal.
+#[cfg(test)]
 const MAX_CONVERSION_DEPTH: usize = 512;
 
 /// Comparison operator for bounds extraction
 #[derive(Debug, Clone, Copy)]
+#[cfg(test)]
 enum CompOp {
     Le,
     Lt,
@@ -53,6 +61,7 @@ enum CompOp {
 }
 
 /// Data extracted from a term for bounds processing (to avoid borrow issues)
+#[cfg(test)]
 enum BoundsExtractionData {
     Comparison {
         op: CompOp,
@@ -64,6 +73,7 @@ enum BoundsExtractionData {
 }
 
 /// Data extracted from arithmetic term for conversion
+#[cfg(test)]
 enum ArithConvData {
     IntConst(BigInt),
     Var { name: Spur, var_width: Option<u32> },
@@ -78,6 +88,7 @@ enum ArithConvData {
 }
 
 /// Data extracted from term for boolean/formula conversion
+#[cfg(test)]
 enum TermConvData {
     Passthrough,
     And(Vec<TermId>),
@@ -105,7 +116,8 @@ enum TermConvData {
 
 /// Configuration for NLA to BV conversion
 #[derive(Debug, Clone)]
-pub struct Nla2BvConfig {
+#[cfg(test)]
+pub(crate) struct Nla2BvConfig {
     /// Default bit width when bounds are not available
     pub default_bit_width: u32,
     /// Maximum bit width allowed (to prevent blowup)
@@ -116,6 +128,7 @@ pub struct Nla2BvConfig {
     pub handle_div_zero: bool,
 }
 
+#[cfg(test)]
 impl Default for Nla2BvConfig {
     fn default() -> Self {
         Self {
@@ -129,6 +142,7 @@ impl Default for Nla2BvConfig {
 
 /// Variable bound information
 #[derive(Debug, Clone)]
+#[cfg(test)]
 struct VarBounds {
     /// Lower bound (inclusive)
     lower: Option<BigInt>,
@@ -136,7 +150,9 @@ struct VarBounds {
     upper: Option<BigInt>,
 }
 
+#[cfg(test)]
 impl VarBounds {
+    #[cfg(test)]
     fn new() -> Self {
         Self {
             lower: None,
@@ -145,6 +161,7 @@ impl VarBounds {
     }
 
     /// Update with a lower bound constraint
+    #[cfg(test)]
     fn update_lower(&mut self, val: BigInt) {
         match &self.lower {
             Some(current) if current >= &val => {}
@@ -153,6 +170,7 @@ impl VarBounds {
     }
 
     /// Update with an upper bound constraint
+    #[cfg(test)]
     fn update_upper(&mut self, val: BigInt) {
         match &self.upper {
             Some(current) if current <= &val => {}
@@ -161,11 +179,13 @@ impl VarBounds {
     }
 
     /// Check if bounds are complete (both present)
+    #[cfg(test)]
     fn is_bounded(&self) -> bool {
         self.lower.is_some() && self.upper.is_some()
     }
 
     /// Get the range size if bounded
+    #[cfg(test)]
     fn range_size(&self) -> Option<BigInt> {
         match (&self.lower, &self.upper) {
             (Some(l), Some(u)) => Some(u - l + 1),
@@ -174,6 +194,7 @@ impl VarBounds {
     }
 
     /// Compute required unsigned bit width for the range
+    #[cfg(test)]
     fn required_bit_width(&self) -> Option<u32> {
         let range = self.range_size()?;
         if range <= BigInt::from(0) {
@@ -187,7 +208,8 @@ impl VarBounds {
 
 /// NLA to BV conversion tactic
 #[derive(Debug)]
-pub struct Nla2BvTactic<'a> {
+#[cfg(test)]
+pub(crate) struct Nla2BvTactic<'a> {
     manager: &'a mut TermManager,
     config: Nla2BvConfig,
     /// Extracted bounds for variables
@@ -198,13 +220,16 @@ pub struct Nla2BvTactic<'a> {
     var_widths: FxHashMap<Spur, u32>,
 }
 
+#[cfg(test)]
 impl<'a> Nla2BvTactic<'a> {
     /// Create a new NLA to BV tactic
+    #[cfg(test)]
     pub fn new(manager: &'a mut TermManager) -> Self {
         Self::with_config(manager, Nla2BvConfig::default())
     }
 
     /// Create with custom configuration
+    #[cfg(test)]
     pub fn with_config(manager: &'a mut TermManager, config: Nla2BvConfig) -> Self {
         Self {
             manager,
@@ -216,6 +241,7 @@ impl<'a> Nla2BvTactic<'a> {
     }
 
     /// Apply the tactic
+    #[cfg(test)]
     pub fn apply_mut(&mut self, goal: &Goal) -> Result<TacticResult> {
         // Phase 1: Extract bounds from constraints
         self.extract_bounds(&goal.assertions);
@@ -244,6 +270,7 @@ impl<'a> Nla2BvTactic<'a> {
     }
 
     /// Extract variable bounds from constraints
+    #[cfg(test)]
     fn extract_bounds(&mut self, assertions: &[TermId]) {
         for &assertion in assertions {
             self.extract_bounds_from_term(assertion);
@@ -274,6 +301,7 @@ impl<'a> Nla2BvTactic<'a> {
     /// (and ...)))` chain deep enough to overflow the native stack aborts the
     /// process, which is strictly worse. `visited` keeps a shared `And` node
     /// from being re-expanded once per path through the DAG.
+    #[cfg(test)]
     fn extract_bounds_from_term(&mut self, term: TermId) {
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
         let mut stack = vec![term];
@@ -331,6 +359,7 @@ impl<'a> Nla2BvTactic<'a> {
     }
 
     /// Process a comparison for bounds extraction
+    #[cfg(test)]
     fn process_comparison(&mut self, op: CompOp, lhs: TermId, rhs: TermId) {
         match op {
             CompOp::Le => {
@@ -417,6 +446,7 @@ impl<'a> Nla2BvTactic<'a> {
     }
 
     /// Extract bounds from negated comparisons
+    #[cfg(test)]
     fn extract_negated_bounds(&mut self, term: TermId) {
         let Some(t) = self.manager.get(term) else {
             return;
@@ -472,6 +502,7 @@ impl<'a> Nla2BvTactic<'a> {
     }
 
     /// Get variable name if term is a variable
+    #[cfg(test)]
     fn get_var_name(&self, term: TermId) -> Option<Spur> {
         let t = self.manager.get(term)?;
         match &t.kind {
@@ -481,6 +512,7 @@ impl<'a> Nla2BvTactic<'a> {
     }
 
     /// Get integer constant value
+    #[cfg(test)]
     fn get_int_const(&self, term: TermId) -> Option<BigInt> {
         let t = self.manager.get(term)?;
         match &t.kind {
@@ -490,6 +522,7 @@ impl<'a> Nla2BvTactic<'a> {
     }
 
     /// Check if all integer variables in the formula are bounded
+    #[cfg(test)]
     fn check_all_bounded(&self, assertions: &[TermId]) -> bool {
         let mut all_vars = Vec::new();
         for &assertion in assertions {
@@ -536,6 +569,7 @@ impl<'a> Nla2BvTactic<'a> {
     /// `vars` keeps first-encounter order and stays duplicate-free; `seen`
     /// makes that dedup O(1) instead of the previous linear `Vec::contains`
     /// rescan per variable occurrence.
+    #[cfg(test)]
     fn collect_int_vars(&self, term: TermId, vars: &mut Vec<Spur>) {
         use crate::ast::traversal::get_children;
 
@@ -559,6 +593,7 @@ impl<'a> Nla2BvTactic<'a> {
     }
 
     /// Compute bit widths for all variables
+    #[cfg(test)]
     fn compute_bit_widths(&mut self) {
         for (var, bounds) in &self.var_bounds {
             let width = bounds
@@ -581,6 +616,7 @@ impl<'a> Nla2BvTactic<'a> {
     ///
     /// Entry point for [`Self::convert_term_at`] – see that function for the
     /// depth contract.
+    #[cfg(test)]
     fn convert_term(&mut self, term: TermId) -> Option<TermId> {
         self.convert_term_at(term, 0)
     }
@@ -603,6 +639,7 @@ impl<'a> Nla2BvTactic<'a> {
     /// untouched, exactly as when a variable turns out to be unbounded. No
     /// partially-converted or wrapped-around formula can escape, so the
     /// limit costs completeness only.
+    #[cfg(test)]
     fn convert_term_at(&mut self, term: TermId, depth: usize) -> Option<TermId> {
         if depth >= MAX_CONVERSION_DEPTH {
             return None;
@@ -798,6 +835,7 @@ impl<'a> Nla2BvTactic<'a> {
     /// Convert an arithmetic expression to bitvector, `depth` levels below
     /// the assertion being converted. See [`Self::convert_term_at`] for the
     /// depth contract.
+    #[cfg(test)]
     fn convert_arith_to_bv_at(&mut self, term: TermId, depth: usize) -> Option<TermId> {
         if depth >= MAX_CONVERSION_DEPTH {
             return None;
@@ -948,6 +986,7 @@ impl<'a> Nla2BvTactic<'a> {
     /// subtree) and makes shared subterms of the hash-consed DAG cost O(1)
     /// on revisit. Memoizing globally is sound here because a subterm's
     /// width depends only on the subterm.
+    #[cfg(test)]
     fn get_expression_width(&self, term: TermId) -> u32 {
         use crate::ast::traversal::get_children;
 
@@ -1053,16 +1092,11 @@ impl<'a> Nla2BvTactic<'a> {
 
 /// Stateless wrapper for tactic trait
 #[derive(Debug)]
-pub struct StatelessNla2BvTactic {}
+pub(crate) struct StatelessNla2BvTactic {}
 
 impl StatelessNla2BvTactic {
     /// Create a new stateless wrapper
     pub fn new() -> Self {
-        Self {}
-    }
-
-    /// Create with custom configuration
-    pub fn with_config(_config: Nla2BvConfig) -> Self {
         Self {}
     }
 }

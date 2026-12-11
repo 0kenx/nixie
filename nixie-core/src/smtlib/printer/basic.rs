@@ -108,7 +108,7 @@ impl<'a> Printer<'a> {
     /// per-`TermKind` printing logic – every recursive call within it
     /// still goes back through this wrapper, so the depth check applies
     /// at every level without needing to touch each call site.
-    pub fn write_term(&self, w: &mut impl Write, term_id: TermId) {
+    pub(crate) fn write_term(&self, w: &mut impl Write, term_id: TermId) {
         let depth = self.depth.get();
         if depth >= MAX_PRINT_DEPTH {
             let _ = write!(w, "...");
@@ -924,7 +924,7 @@ impl<'a> Printer<'a> {
     /// Write a sort to a writer.
     ///
     /// Driven by an explicit worklist rather than by recursion. Unlike
-    /// [`Printer::write_term`], this walk has no depth cap at all and needs
+    /// `Printer::write_term`, this walk has no depth cap at all and needs
     /// none: it returns `()`, so a cap could only ever truncate a sort name
     /// into a *different, silently wrong* sort name. `SortManager::array` is
     /// `pub` and interns a nested sort in constant stack, so an embedder can

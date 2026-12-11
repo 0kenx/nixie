@@ -17,9 +17,14 @@
 //! Patterns are compiled into efficient matching instructions that can be
 //! executed against the term index.
 
-use crate::ast::{TermId, TermKind, TermManager};
+use crate::ast::TermId;
+#[cfg(test)]
+use crate::ast::{TermKind, TermManager};
+#[cfg(test)]
 use crate::error::{NixieError, Result};
 use crate::interner::Spur;
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
 use crate::sort::SortId;
 use core::fmt;
@@ -38,6 +43,7 @@ use smallvec::SmallVec;
 /// variables under them were never collected, and
 /// [`PatternCompiler::build_dag`] produced a node with no children for
 /// them – a pattern DAG that cannot match what the pattern says.
+#[cfg(test)]
 fn pattern_children(kind: &TermKind) -> SmallVec<[TermId; 4]> {
     match kind {
         TermKind::Forall { .. }
@@ -50,6 +56,7 @@ fn pattern_children(kind: &TermKind) -> SmallVec<[TermId; 4]> {
 
 /// Children-before-parents listing of the sub-terms of `root`, computed with
 /// an explicit stack. Shared sub-terms appear exactly once.
+#[cfg(test)]
 fn pattern_postorder(root: TermId, manager: &TermManager) -> Vec<TermId> {
     let mut order = Vec::new();
     let mut visited: FxHashSet<TermId> = FxHashSet::default();
@@ -117,20 +124,18 @@ pub enum PatternKind {
 
 /// Internal representation of a pattern as a DAG
 #[derive(Debug, Clone)]
-pub struct PatternNode {
+#[cfg(test)]
+pub(crate) struct PatternNode {
     /// The term ID this node represents
     pub term: TermId,
-    /// Variable index if this is a variable node
-    pub var_index: Option<usize>,
     /// Child nodes
     pub children: SmallVec<[usize; 4]>,
-    /// Whether this node must be matched exactly (not modulo E-graph)
-    pub exact_match: bool,
 }
 
 /// Statistics about pattern compilation
 #[derive(Debug, Clone, Default)]
-pub struct PatternStats {
+#[cfg(test)]
+pub(crate) struct PatternStats {
     /// Number of patterns compiled
     pub patterns_compiled: usize,
     /// Number of pattern variables
@@ -147,7 +152,8 @@ pub struct PatternStats {
 
 /// Configuration for pattern compilation
 #[derive(Debug, Clone)]
-pub struct PatternConfig {
+#[cfg(test)]
+pub(crate) struct PatternConfig {
     /// Maximum pattern depth
     pub max_depth: usize,
     /// Whether to allow variable-only patterns
@@ -158,6 +164,7 @@ pub struct PatternConfig {
     pub max_variables: usize,
 }
 
+#[cfg(test)]
 impl Default for PatternConfig {
     fn default() -> Self {
         Self {
@@ -171,7 +178,8 @@ impl Default for PatternConfig {
 
 /// Compiles patterns from terms
 #[derive(Debug)]
-pub struct PatternCompiler {
+#[cfg(test)]
+pub(crate) struct PatternCompiler {
     /// Configuration
     config: PatternConfig,
     /// Statistics
@@ -180,8 +188,10 @@ pub struct PatternCompiler {
     cache: FxHashMap<TermId, Pattern>,
 }
 
+#[cfg(test)]
 impl PatternCompiler {
     /// Create a new pattern compiler
+    #[cfg(test)]
     pub fn new(config: PatternConfig) -> Self {
         Self {
             config,
@@ -191,7 +201,8 @@ impl PatternCompiler {
     }
 
     /// Create a pattern compiler with default configuration
-    pub fn new_default() -> Self {
+    #[cfg(test)]
+    pub(crate) fn new_default() -> Self {
         Self::new(PatternConfig::default())
     }
 
@@ -199,6 +210,7 @@ impl PatternCompiler {
     ///
     /// The term should be from a quantifier body, and `bound_vars` should
     /// contain the quantifier's bound variables.
+    #[cfg(test)]
     pub fn compile(
         &mut self,
         term: TermId,
@@ -294,6 +306,7 @@ impl PatternCompiler {
     /// visited left-to-right, preserving the order in which variables were
     /// first encountered by the recursive form), with a visited set so a
     /// shared sub-term is not re-expanded.
+    #[cfg(test)]
     fn collect_pattern_variables(
         &self,
         term: TermId,
@@ -344,6 +357,7 @@ impl PatternCompiler {
     /// Iterative bottom-up classification with a memo, so nested
     /// applications neither recurse without bound nor re-classify shared
     /// sub-terms once per path.
+    #[cfg(test)]
     fn classify_pattern(
         &self,
         term: TermId,
@@ -415,6 +429,7 @@ impl PatternCompiler {
     /// catch-all reported "no bound variable" for every kind it did not
     /// enumerate – which classified a genuine pattern as ground and
     /// discarded it.
+    #[cfg(test)]
     fn contains_bound_var(
         &self,
         term: TermId,
@@ -456,6 +471,7 @@ impl PatternCompiler {
     /// occurrence still contributes its cost, so the value is exactly the
     /// one the recursion produced; the accumulation saturates rather than
     /// overflowing.
+    #[cfg(test)]
     fn compute_cost(&self, term: TermId, manager: &TermManager) -> Result<u32> {
         let mut memo: FxHashMap<TermId, u32> = FxHashMap::default();
 
@@ -509,6 +525,7 @@ impl PatternCompiler {
     /// through *every* operand. The old per-kind list reported depth 1 for
     /// any kind it did not enumerate, which let arbitrarily deep patterns
     /// slip past the `max_depth` limit that exists to reject them.
+    #[cfg(test)]
     fn compute_depth(&self, term: TermId, manager: &TermManager) -> Result<usize> {
         let mut memo: FxHashMap<TermId, usize> = FxHashMap::default();
 
@@ -529,10 +546,15 @@ impl PatternCompiler {
     }
 
     /// Build a pattern DAG for efficient matching
-    pub fn build_dag(&self, pattern: &Pattern, manager: &TermManager) -> Result<Vec<PatternNode>> {
+    #[cfg(test)]
+    pub(crate) fn build_dag(
+        &self,
+        pattern: &Pattern,
+        manager: &TermManager,
+    ) -> Result<Vec<PatternNode>> {
         let mut nodes = Vec::new();
         let mut node_map: FxHashMap<TermId, usize> = FxHashMap::default();
-        self.build_dag_recursive(pattern.root, pattern, &mut nodes, &mut node_map, manager)?;
+        self.build_dag_recursive(pattern.root, &mut nodes, &mut node_map, manager)?;
         Ok(nodes)
     }
 
@@ -544,10 +566,10 @@ impl PatternCompiler {
     /// [`pattern_children`]: the previous catch-all created a childless
     /// node for every kind it did not enumerate, i.e. a DAG that silently
     /// claimed the pattern had no structure below that point.
+    #[cfg(test)]
     fn build_dag_recursive(
         &self,
         term: TermId,
-        pattern: &Pattern,
         nodes: &mut Vec<PatternNode>,
         node_map: &mut FxHashMap<TermId, usize>,
         manager: &TermManager,
@@ -576,13 +598,6 @@ impl PatternCompiler {
                 continue;
             }
 
-            // Check if this is a pattern variable
-            let var_index = if let TermKind::Var(name) = &t.kind {
-                pattern.variables.iter().position(|v| v.name == *name)
-            } else {
-                None
-            };
-
             let mut child_indices: SmallVec<[usize; 4]> = SmallVec::new();
             for child in &children {
                 let Some(&idx) = node_map.get(child) else {
@@ -596,9 +611,7 @@ impl PatternCompiler {
 
             let node = PatternNode {
                 term: current,
-                var_index,
                 children: child_indices,
-                exact_match: false, // Will be set by optimizer later
             };
 
             let node_idx = nodes.len();
@@ -613,18 +626,9 @@ impl PatternCompiler {
     }
 
     /// Get statistics
+    #[cfg(test)]
     pub fn stats(&self) -> &PatternStats {
         &self.stats
-    }
-
-    /// Clear the pattern cache
-    pub fn clear_cache(&mut self) {
-        self.cache.clear();
-    }
-
-    /// Reset statistics
-    pub fn reset_stats(&mut self) {
-        self.stats = PatternStats::default();
     }
 }
 

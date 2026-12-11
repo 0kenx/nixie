@@ -17,7 +17,7 @@ mod terms;
 
 /// SMT-LIB2 attribute value
 #[derive(Debug, Clone, PartialEq)]
-pub enum AttributeValue {
+pub(crate) enum AttributeValue {
     /// Symbol value
     Symbol(String),
     /// Numeral value
@@ -359,8 +359,8 @@ impl<'a> Parser<'a> {
     /// undeclared-symbol resolution is enabled: a *seeded* symbol resolves to a
     /// variable of its declared sort, while a genuinely-unknown symbol still
     /// produces an honest parse error instead of a silently mis-sorted term.
-    /// Seed further symbols incrementally with [`Parser::seed_declaration`] /
-    /// [`Parser::seed_function`].
+    /// Seed further symbols incrementally with `Parser::seed_declaration` /
+    /// `Parser::seed_function`.
     ///
     pub fn with_context<I>(input: &'a str, manager: &'a mut TermManager, declarations: I) -> Self
     where
@@ -385,21 +385,9 @@ impl<'a> Parser<'a> {
     /// [`Parser::parse_term`]. Seeded symbols resolve
     /// with their true sort; unseeded symbols keep whatever undeclared-symbol
     /// behavior the parser's mode dictates.
-    pub fn seed_declaration(&mut self, name: impl Into<String>, sort: SortId) -> &mut Self {
+    #[cfg(test)]
+    pub(crate) fn seed_declaration(&mut self, name: impl Into<String>, sort: SortId) -> &mut Self {
         self.constants.insert(name.into(), sort);
-        self
-    }
-
-    /// Pre-register a declared function symbol with its parameter sorts and
-    /// return sort, so that applications like `(f x)` are built with the correct
-    /// result sort instead of defaulting to `Bool`.
-    pub fn seed_function(
-        &mut self,
-        name: impl Into<String>,
-        params: Vec<SortId>,
-        ret: SortId,
-    ) -> &mut Self {
-        self.functions.insert(name.into(), (params, ret));
         self
     }
 
@@ -412,32 +400,6 @@ impl<'a> Parser<'a> {
     ) -> &mut Self {
         self.dt_constructors.insert(name.into(), sort);
         self
-    }
-
-    /// Enable or disable strict undeclared-symbol resolution.
-    ///
-    /// When strict (`true`), an unknown symbol is a hard parse error – matching
-    /// full-script semantics where every symbol must be declared. When lenient
-    /// (`false`), an unknown symbol in a bare term is minted as a fresh
-    /// `Bool`-sorted variable. Embedders parsing an isolated fragment against a
-    /// seeded context typically want strict resolution.
-    pub fn set_strict_symbols(&mut self, strict: bool) -> &mut Self {
-        self.script_mode = strict;
-        self
-    }
-
-    /// Create a new parser with error recovery enabled: the same
-    /// construction as [`Parser::new`], whose errors are collected for
-    /// [`Self::get_errors`] rather than returned at the first failure; the
-    /// name states that intent for its callers.
-    pub fn with_recovery(input: &'a str, manager: &'a mut TermManager) -> Self {
-        Self::new(input, manager)
-    }
-
-    /// Get all collected errors
-    #[must_use]
-    pub fn get_errors(&self) -> &[NixieError] {
-        &self.errors
     }
 
     /// Check if any errors were collected

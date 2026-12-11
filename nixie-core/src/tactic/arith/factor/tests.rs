@@ -4,12 +4,6 @@
 use super::*;
 
 #[test]
-fn test_tactic_creation() {
-    let tactic = FactorTactic::default_config();
-    assert_eq!(tactic.stats().polynomials_factored, 0);
-}
-
-#[test]
 fn test_monomial_degree() {
     let mut exponents = FxHashMap::default();
     exponents.insert(0, 2); // x^2

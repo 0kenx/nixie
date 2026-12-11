@@ -64,7 +64,7 @@ pub struct EmatchStats {
 
 /// E-matching engine
 #[derive(Debug)]
-pub struct EmatchEngine {
+pub(crate) struct EmatchEngine {
     config: EmatchConfig,
     quantifiers: Vec<QuantifierInfo>,
     cache: InstantiationCache,
@@ -75,7 +75,7 @@ pub struct EmatchEngine {
 
 /// Information about a quantifier
 #[derive(Debug, Clone)]
-pub struct QuantifierInfo {
+pub(crate) struct QuantifierInfo {
     /// The term ID of the quantifier
     pub quant_id: TermId,
     /// Triggers for this quantifier
@@ -84,7 +84,7 @@ pub struct QuantifierInfo {
 
 /// Cache for instantiations to prevent redundant work
 #[derive(Debug, Default)]
-pub struct InstantiationCache {
+pub(crate) struct InstantiationCache {
     /// Per-quantifier deduplication: quant_id -> set of substitution keys
     cache: FxHashMap<TermId, FxHashSet<Vec<(Spur, TermId)>>>,
 }
@@ -109,13 +109,6 @@ impl InstantiationCache {
 pub struct InstantiationContext {
     /// Current matching round number
     pub round: usize,
-}
-
-/// Result of instantiation
-#[derive(Debug, Clone)]
-pub struct InstantiationResult {
-    /// The instantiated terms created
-    pub instances: Vec<TermId>,
 }
 
 impl EmatchEngine {
@@ -175,11 +168,6 @@ impl EmatchEngine {
     /// already cover every relevant tuple.
     pub fn suspend_quantifier(&mut self, quant_id: TermId) {
         self.suspended.insert(quant_id);
-    }
-
-    /// Lift a suspension (see [`Self::suspend_quantifier`]).
-    pub fn unsuspend_quantifier(&mut self, quant_id: TermId) {
-        self.suspended.remove(&quant_id);
     }
 
     /// Perform one round of E-matching and return instantiated terms.

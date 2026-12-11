@@ -3,13 +3,18 @@
 //! This module provides a chunked memory pool that allocates terms in blocks
 //! for better cache locality and reduced allocation overhead.
 
+#[cfg(test)]
 use super::term::Term;
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
 
 /// Size of each chunk in the pool (in number of terms)
+#[cfg(test)]
 const CHUNK_SIZE: usize = 4096;
 
 /// A single chunk of pre-allocated terms
+#[cfg(test)]
 struct Chunk {
     /// The actual storage for terms
     terms: Vec<Term>,
@@ -17,8 +22,10 @@ struct Chunk {
     used: usize,
 }
 
+#[cfg(test)]
 impl Chunk {
     /// Create a new chunk with the specified capacity
+    #[cfg(test)]
     fn new(capacity: usize) -> Self {
         Self {
             terms: Vec::with_capacity(capacity),
@@ -29,6 +36,7 @@ impl Chunk {
     /// Create a chunk with the specified capacity holding `term` in its first
     /// slot: what `try_alloc` makes of a fresh chunk, with no full case to
     /// handle because the chunk is new
+    #[cfg(test)]
     fn with_first(capacity: usize, term: Term) -> Self {
         let mut terms = Vec::with_capacity(capacity);
         terms.push(term);
@@ -37,6 +45,7 @@ impl Chunk {
 
     /// Try to allocate a term in this chunk
     /// Returns the index if successful, None if chunk is full
+    #[cfg(test)]
     fn try_alloc(&mut self, term: Term) -> Option<usize> {
         if self.used < self.terms.capacity() {
             let idx = self.used;
@@ -53,16 +62,19 @@ impl Chunk {
     }
 
     /// Get a term by index within this chunk
+    #[cfg(test)]
     fn get(&self, idx: usize) -> Option<&Term> {
         self.terms.get(idx)
     }
 
     /// Get the number of used slots
+    #[cfg(test)]
     fn len(&self) -> usize {
         self.used
     }
 
     /// Get memory usage statistics for this chunk
+    #[cfg(test)]
     fn memory_usage(&self) -> MemoryStats {
         MemoryStats {
             allocated_bytes: self.terms.capacity() * core::mem::size_of::<Term>(),
@@ -98,15 +110,18 @@ impl MemoryStats {
 /// Allocates terms in large blocks (chunks) to reduce allocation overhead
 /// and improve cache locality.
 #[derive(Default)]
-pub struct TermPool {
+#[cfg(test)]
+pub(crate) struct TermPool {
     /// All allocated chunks
     chunks: Vec<Chunk>,
     /// Total number of terms allocated
     total_terms: usize,
 }
 
+#[cfg(test)]
 impl TermPool {
     /// Create a new empty term pool
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             chunks: vec![Chunk::new(CHUNK_SIZE)],
@@ -115,6 +130,7 @@ impl TermPool {
     }
 
     /// Create a pool with a specified initial capacity
+    #[cfg(test)]
     pub fn with_capacity(capacity: usize) -> Self {
         let num_chunks = capacity.div_ceil(CHUNK_SIZE);
         let mut chunks = Vec::with_capacity(num_chunks);
@@ -129,6 +145,7 @@ impl TermPool {
     /// Allocate a term in the pool
     ///
     /// Returns a global index that can be used to retrieve the term later.
+    #[cfg(test)]
     pub fn alloc(&mut self, term: Term) -> usize {
         // Try to allocate in the last chunk first (hot path)
         if let Some(last_chunk) = self.chunks.last_mut()
@@ -148,6 +165,7 @@ impl TermPool {
     }
 
     /// Get a term by its global index
+    #[cfg(test)]
     pub fn get(&self, global_idx: usize) -> Option<&Term> {
         // Find which chunk contains this index
         let mut accumulated = 0;
@@ -164,16 +182,19 @@ impl TermPool {
     }
 
     /// Get the total number of terms in the pool
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.total_terms
     }
 
     /// Check if the pool is empty
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.total_terms == 0
     }
 
     /// Get memory usage statistics
+    #[cfg(test)]
     pub fn memory_stats(&self) -> MemoryStats {
         let mut total_stats = MemoryStats {
             allocated_bytes: 0,
@@ -192,11 +213,13 @@ impl TermPool {
     }
 
     /// Get the number of chunks allocated
-    pub fn num_chunks(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_chunks(&self) -> usize {
         self.chunks.len()
     }
 
     /// Clear the pool (for testing/benchmarking)
+    #[cfg(test)]
     pub fn clear(&mut self) {
         self.chunks.clear();
         self.chunks.push(Chunk::new(CHUNK_SIZE));

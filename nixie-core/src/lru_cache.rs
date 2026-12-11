@@ -96,7 +96,7 @@ where
 
     /// Get a clone of the value under `key`, for a caller that keeps it
     /// past its next mutation of the cache.
-    pub fn get_cloned(&mut self, key: &K) -> Option<V> {
+    pub(crate) fn get_cloned(&mut self, key: &K) -> Option<V> {
         self.get(key).cloned()
     }
 

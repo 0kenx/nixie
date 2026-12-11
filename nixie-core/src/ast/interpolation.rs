@@ -44,13 +44,15 @@ impl InterpolationContext {
     }
 
     /// Add a term to partition A
-    pub fn add_to_partition_a(&mut self, term: TermId, manager: &TermManager) {
+    #[cfg(test)]
+    pub(crate) fn add_to_partition_a(&mut self, term: TermId, manager: &TermManager) {
         self.partition_a.insert(term);
         collect_symbols(term, &mut self.symbols_a, manager);
     }
 
     /// Add a term to partition B
-    pub fn add_to_partition_b(&mut self, term: TermId, manager: &TermManager) {
+    #[cfg(test)]
+    pub(crate) fn add_to_partition_b(&mut self, term: TermId, manager: &TermManager) {
         self.partition_b.insert(term);
         collect_symbols(term, &mut self.symbols_b, manager);
     }
@@ -78,7 +80,7 @@ impl InterpolationContext {
 
     /// Check if a symbol is shared between A and B
     #[must_use]
-    pub fn is_shared_symbol(&self, symbol: TermId) -> bool {
+    pub(crate) fn is_shared_symbol(&self, symbol: TermId) -> bool {
         self.shared_symbols.contains(&symbol)
     }
 

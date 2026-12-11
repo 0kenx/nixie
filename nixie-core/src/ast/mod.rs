@@ -3,8 +3,6 @@
 //! Terms are arena-allocated and referenced via `TermId` indices.
 //! This provides cache-friendly access and cheap copies.
 
-#[cfg(feature = "arena")]
-pub mod arena;
 pub mod congruence;
 pub mod context;
 pub mod egraph;
@@ -12,25 +10,18 @@ pub mod interpolation;
 mod manager;
 pub mod model;
 pub mod normal_forms;
-#[cfg(feature = "std")]
-pub mod parallel;
 pub mod pattern;
 pub mod pool;
 pub mod pp;
 pub mod proof;
-pub mod rewriting;
 pub mod sequence;
-#[cfg(feature = "std")]
-pub mod simd;
 mod term;
 pub mod traversal;
 pub mod utils;
 pub mod validation;
 
-#[cfg(feature = "arena")]
-pub use arena::{ArenaStats, TermArena};
 pub use congruence::{CongruenceClosure, Explanation};
-pub use context::{Context, NamedAssertion, NamedContext};
+pub use context::{Context, NamedAssertion};
 pub use egraph::{EClass, EClassId, EGraph, EGraphStats, ENode, ENodeKind};
 pub use interpolation::{InterpolationContext, InterpolationStats};
 pub use manager::SubstSession;
@@ -38,36 +29,15 @@ pub use manager::bv_fold;
 pub use manager::bv_fold::bv_wrap_unsigned;
 pub use manager::ff_fold::FfBuildError;
 pub use manager::str_fold;
-pub use manager::{GCStatistics, SubstitutionBuilder, TermManager};
+pub use manager::{SubstitutionBuilder, TermManager};
 pub use model::{FunctionInterpretation, Model, ModelValue};
-pub use normal_forms::{
-    eliminate_universal_quantifiers, is_nnf, simplify_boolean, skolemize, skolemize_with_counter,
-    to_cnf_tseitin, to_nnf,
-};
-#[cfg(feature = "std")]
-pub use parallel::{
-    ParallelStats, parallel_all, parallel_all_distinct, parallel_any, parallel_count,
-    parallel_filter, parallel_find, parallel_map, parallel_partition, parallel_reduce,
-};
-pub use pattern::{Pattern, PatternRewriteRule, Substitution, instantiate_pattern, match_pattern};
-pub use pool::{MemoryStats, TermPool};
+pub use normal_forms::{is_nnf, skolemize, skolemize_with_counter, to_nnf};
+pub use pattern::{Pattern, Substitution, match_pattern};
+pub use pool::MemoryStats;
 pub use proof::{Proof, ProofId, ProofNode, ProofRule, ProofStatistics};
-pub use rewriting::{
-    ArithmeticConstantFoldingRule, ArithmeticIdentityRule, BooleanAbsorptionRule,
-    BooleanPropagationRule, ComparisonNormalizationRule, DeMorganRule, DistributivityRule,
-    DoubleNegationRule, EqualitySimplificationRule, ImplicationEliminationRule,
-    IteSimplificationRule, RewriteRule, RewriteRuleSet, standard_rules,
-};
-#[cfg(feature = "std")]
-pub use simd::{simd_all_equal, simd_compare_termids, simd_contains, simd_hash_termids};
-pub use term::{InstPattern, MatchCase, RoundingMode, Term, TermId, TermKind};
+pub use term::{MatchCase, RoundingMode, Term, TermId, TermKind};
 pub use traversal::{
     TermVisitor, TraversalError, VisitorAction, collect_free_vars, collect_subterms, compute_depth,
     contains_term, count_nodes, get_children, map_terms, traverse,
-};
-pub use utils::{
-    TermStatistics, alpha_equivalent, collect_unique_subterms, compute_statistics,
-    count_operations, find_terms, flatten_associative, is_ground, max_term_id, structural_hash,
-    structurally_equal, term_complexity,
 };
 pub use validation::{CachedEvaluator, eval_term, validate_assertion, validate_model};

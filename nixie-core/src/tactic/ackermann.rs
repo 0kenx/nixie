@@ -436,7 +436,7 @@ impl ModelConverter for AckermannModelConverter {
 
 /// Stateless version for the Tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessAckermannizeTactic;
+pub(crate) struct StatelessAckermannizeTactic;
 
 impl Tactic for StatelessAckermannizeTactic {
     fn name(&self) -> &str {

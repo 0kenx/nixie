@@ -55,11 +55,6 @@ impl Model {
         self.ints.get(&term)
     }
 
-    /// Get real value for a term
-    pub fn get_real(&self, term: TermId) -> Option<&BigRational> {
-        self.reals.get(&term)
-    }
-
     /// Set boolean value
     pub fn set_bool(&mut self, term: TermId, value: bool) {
         self.bools.insert(term, value);
@@ -68,11 +63,6 @@ impl Model {
     /// Set integer value
     pub fn set_int(&mut self, term: TermId, value: BigInt) {
         self.ints.insert(term, value);
-    }
-
-    /// Set real value
-    pub fn set_real(&mut self, term: TermId, value: BigRational) {
-        self.reals.insert(term, value);
     }
 }
 
@@ -772,12 +762,15 @@ enum BoundType {
 
 /// MBP-based quantifier elimination tactic
 #[derive(Debug)]
-pub struct MbpTactic<'a> {
+#[cfg(test)]
+pub(crate) struct MbpTactic<'a> {
     engine: MbpEngine<'a>,
 }
 
+#[cfg(test)]
 impl<'a> MbpTactic<'a> {
     /// Create a new MBP tactic
+    #[cfg(test)]
     pub fn new(manager: &'a mut TermManager) -> Self {
         Self {
             engine: MbpEngine::new(manager),
@@ -785,6 +778,7 @@ impl<'a> MbpTactic<'a> {
     }
 
     /// Apply MBP to eliminate quantifiers
+    #[cfg(test)]
     pub fn eliminate(&mut self, formula: TermId) -> Result<TermId> {
         let Some(t) = self.engine.manager.get(formula).cloned() else {
             return Ok(formula);

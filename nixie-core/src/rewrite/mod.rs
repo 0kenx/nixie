@@ -136,7 +136,7 @@ impl RewriteStats {
     }
 
     /// Record a rule application
-    pub fn record_rule(&mut self, rule_name: &str) {
+    pub(crate) fn record_rule(&mut self, rule_name: &str) {
         *self
             .rule_applications
             .entry(rule_name.to_string())
@@ -264,7 +264,7 @@ impl RewriteContext {
     }
 
     /// Get mutable statistics
-    pub fn stats_mut(&mut self) -> &mut RewriteStats {
+    pub(crate) fn stats_mut(&mut self) -> &mut RewriteStats {
         &mut self.stats
     }
 
@@ -340,14 +340,6 @@ impl CompositeRewriter {
     /// Add a rewriter
     pub fn add<R: Rewriter + 'static>(&mut self, rewriter: R) {
         self.rewriters.push(Box::new(rewriter));
-    }
-
-    /// Create from a list of rewriters
-    pub fn from_rewriters(name: impl Into<String>, rewriters: Vec<Box<dyn Rewriter>>) -> Self {
-        Self {
-            rewriters,
-            name: name.into(),
-        }
     }
 }
 
@@ -716,18 +708,18 @@ impl<R: Rewriter> Rewriter for BottomUpRewriter<R> {
 
 // Re-export main types from submodules
 pub use arith::ArithRewriter;
-pub use array::ArrayRewriter;
+pub(crate) use array::ArrayRewriter;
 pub use bool::BoolRewriter;
 pub use bv::BvRewriter;
 pub use combined::CombinedRewriter;
-pub use datatype::DatatypeRewriter;
-pub use fp::FpRewriter;
-pub use nla::NlaRewriter;
+pub(crate) use datatype::DatatypeRewriter;
+pub(crate) use fp::FpRewriter;
+pub(crate) use nla::NlaRewriter;
 pub use poly::{Monomial, Polynomial};
-pub use quantifier::QuantifierRewriter;
-pub use regex::RegexRewriter;
+pub(crate) use quantifier::QuantifierRewriter;
+pub(crate) use regex::RegexRewriter;
 pub use string::StringRewriter;
-pub use uf::UfRewriter;
+pub(crate) use uf::UfRewriter;
 
 #[cfg(test)]
 mod tests;

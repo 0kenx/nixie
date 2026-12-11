@@ -11,39 +11,6 @@ fn test_eliminator_creation() {
 }
 
 #[test]
-fn test_index_set_creation() {
-    let mut index_set = IndexSet {
-        concrete: FxHashSet::default(),
-        symbolic: FxHashSet::default(),
-        constraints: Vec::new(),
-    };
-
-    index_set.add_concrete(1);
-    index_set.add_concrete(2);
-    index_set.add_symbolic("i".to_string());
-
-    assert_eq!(index_set.size(), 3);
-    assert!(index_set.concrete.contains(&1));
-    assert!(index_set.symbolic.contains("i"));
-}
-
-#[test]
-fn test_index_constraints() {
-    let mut index_set = IndexSet {
-        concrete: FxHashSet::default(),
-        symbolic: FxHashSet::default(),
-        constraints: Vec::new(),
-    };
-
-    index_set.add_constraint(IndexConstraint::Equal(1, 2));
-    index_set.add_constraint(IndexConstraint::Disjoint(3, 4));
-
-    assert!(index_set.are_equal(1, 2));
-    assert!(index_set.are_disjoint(3, 4));
-    assert!(!index_set.are_equal(3, 4));
-}
-
-#[test]
 fn test_eliminate_simple() {
     let config = ArrayQeConfig::default();
     let mut eliminator = ArrayQuantifierEliminator::new(config);
@@ -155,8 +122,6 @@ fn test_reset() {
         "i".to_string(),
         IndexSet {
             concrete: FxHashSet::default(),
-            symbolic: FxHashSet::default(),
-            constraints: Vec::new(),
         },
     );
     eliminator.skolem_functions.insert("x".to_string(), 42);

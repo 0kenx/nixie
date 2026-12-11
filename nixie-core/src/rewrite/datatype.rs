@@ -20,7 +20,7 @@ use crate::prelude::*;
 
 /// Datatype rewriter for ADT simplification
 #[derive(Debug, Clone)]
-pub struct DatatypeRewriter {
+pub(crate) struct DatatypeRewriter {
     /// Enable selector-constructor simplification
     pub simplify_selectors: bool,
     /// Enable tester simplification
@@ -29,8 +29,6 @@ pub struct DatatypeRewriter {
     pub constructor_eq: bool,
     /// Cache for constructor-selector mapping: constructor name -> list of selector names
     selector_cache: FxHashMap<Spur, Vec<Spur>>,
-    /// Cache for constructor-tester mapping: constructor name -> tester name
-    tester_cache: FxHashMap<Spur, Spur>,
 }
 
 impl Default for DatatypeRewriter {
@@ -47,25 +45,13 @@ impl DatatypeRewriter {
             simplify_testers: true,
             constructor_eq: true,
             selector_cache: FxHashMap::default(),
-            tester_cache: FxHashMap::default(),
-        }
-    }
-
-    /// Create with all optimizations enabled
-    pub fn aggressive() -> Self {
-        Self {
-            simplify_selectors: true,
-            simplify_testers: true,
-            constructor_eq: true,
-            selector_cache: FxHashMap::default(),
-            tester_cache: FxHashMap::default(),
         }
     }
 
     /// Register constructor info for selector lookup
-    pub fn register_constructor(&mut self, constructor: Spur, selectors: Vec<Spur>, tester: Spur) {
+    #[cfg(test)]
+    pub fn register_constructor(&mut self, constructor: Spur, selectors: Vec<Spur>) {
         self.selector_cache.insert(constructor, selectors);
-        self.tester_cache.insert(constructor, tester);
     }
 
     /// Check if a term is a constructor application

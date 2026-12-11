@@ -1,36 +1,30 @@
 //! Instantiation heuristics for E-matching
 
 use crate::ast::TermId;
+#[cfg(not(feature = "std"))]
 use crate::prelude::*;
 
 /// Configuration for instantiation heuristics
 #[derive(Debug, Clone)]
-pub struct HeuristicConfig {
+#[cfg(test)]
+pub(crate) struct HeuristicConfig {
     /// The heuristic strategy to use
     pub strategy: HeuristicStrategy,
-    /// Weight for conflict-driven priority
-    pub conflict_weight: f64,
-    /// Weight for greedy priority
-    pub greedy_weight: f64,
 }
 
 /// Heuristic strategy
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HeuristicStrategy {
-    /// Greedy instantiation based on term size
-    Greedy,
-    /// Prioritize terms involved in conflicts
-    ConflictDriven,
+#[cfg(test)]
+pub(crate) enum HeuristicStrategy {
     /// Hybrid approach combining greedy and conflict-driven
     Hybrid,
 }
 
+#[cfg(test)]
 impl Default for HeuristicConfig {
     fn default() -> Self {
         Self {
             strategy: HeuristicStrategy::Hybrid,
-            conflict_weight: 0.7,
-            greedy_weight: 0.3,
         }
     }
 }
@@ -59,87 +53,6 @@ pub trait InstantiationHeuristic {
         });
         candidates.truncate(limit);
         candidates
-    }
-}
-
-/// Greedy heuristic
-#[derive(Debug)]
-pub struct GreedyHeuristic {}
-
-impl GreedyHeuristic {
-    /// Create a new greedy heuristic with the given configuration
-    pub fn new(_config: HeuristicConfig) -> Self {
-        Self {}
-    }
-}
-
-impl InstantiationHeuristic for GreedyHeuristic {
-    fn compute_priority(&self, _quant: TermId, instances: &[TermId]) -> InstantiationPriority {
-        InstantiationPriority(1.0 / (instances.len() as f64 + 1.0))
-    }
-}
-
-/// Conflict-driven heuristic
-#[derive(Debug)]
-pub struct ConflictDrivenHeuristic {
-    conflict_terms: FxHashSet<TermId>,
-}
-
-impl ConflictDrivenHeuristic {
-    /// Create a new conflict-driven heuristic with the given configuration
-    pub fn new(_config: HeuristicConfig) -> Self {
-        Self {
-            conflict_terms: FxHashSet::default(),
-        }
-    }
-
-    /// Record that a term was involved in a conflict
-    pub fn record_conflict(&mut self, term: TermId) {
-        self.conflict_terms.insert(term);
-    }
-}
-
-impl InstantiationHeuristic for ConflictDrivenHeuristic {
-    fn compute_priority(&self, _quant: TermId, instances: &[TermId]) -> InstantiationPriority {
-        let conflict_count = instances
-            .iter()
-            .filter(|t| self.conflict_terms.contains(*t))
-            .count();
-        InstantiationPriority(conflict_count as f64)
-    }
-}
-
-/// Hybrid heuristic
-#[derive(Debug)]
-pub struct HybridHeuristic {
-    config: HeuristicConfig,
-    greedy: GreedyHeuristic,
-    conflict: ConflictDrivenHeuristic,
-}
-
-impl HybridHeuristic {
-    /// Create a new hybrid heuristic with the given configuration
-    pub fn new(config: HeuristicConfig) -> Self {
-        Self {
-            greedy: GreedyHeuristic::new(config.clone()),
-            conflict: ConflictDrivenHeuristic::new(config.clone()),
-            config,
-        }
-    }
-
-    /// Record that a term was involved in a conflict
-    pub fn record_conflict(&mut self, term: TermId) {
-        self.conflict.record_conflict(term);
-    }
-}
-
-impl InstantiationHeuristic for HybridHeuristic {
-    fn compute_priority(&self, quant: TermId, instances: &[TermId]) -> InstantiationPriority {
-        let greedy_pri = self.greedy.compute_priority(quant, instances);
-        let conflict_pri = self.conflict.compute_priority(quant, instances);
-        InstantiationPriority(
-            self.config.greedy_weight * greedy_pri.0 + self.config.conflict_weight * conflict_pri.0,
-        )
     }
 }
 

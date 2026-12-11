@@ -24,38 +24,13 @@ use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::*;
 
 /// Configuration for regex rewriting
-#[derive(Debug, Clone)]
-pub struct RegexRewriterConfig {
-    /// Enable empty language detection
-    pub enable_empty_detection: bool,
-    /// Enable full language detection
-    pub enable_full_detection: bool,
-    /// Enable star simplification
-    pub enable_star_simplification: bool,
-    /// Enable union simplification
-    pub enable_union_simplification: bool,
-    /// Enable concatenation simplification
-    pub enable_concat_simplification: bool,
-    /// Maximum regex depth for analysis
-    pub max_depth: usize,
-}
-
-impl Default for RegexRewriterConfig {
-    fn default() -> Self {
-        Self {
-            enable_empty_detection: true,
-            enable_full_detection: true,
-            enable_star_simplification: true,
-            enable_union_simplification: true,
-            enable_concat_simplification: true,
-            max_depth: 100,
-        }
-    }
-}
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RegexRewriterConfig {}
 
 /// Regex language classification
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RegexLang {
+#[cfg(test)]
+pub(crate) enum RegexLang {
     /// Empty language (matches nothing)
     Empty,
     /// Full language (matches everything)
@@ -68,7 +43,7 @@ pub enum RegexLang {
 
 /// Regular expression rewriter
 #[derive(Debug)]
-pub struct RegexRewriter {
+pub(crate) struct RegexRewriter {
     /// Known empty regexes
     empty_cache: FxHashSet<TermId>,
     /// Known full regexes
@@ -92,25 +67,21 @@ impl RegexRewriter {
         }
     }
 
-    /// Clear all caches
-    pub fn clear_cache(&mut self) {
-        self.empty_cache.clear();
-        self.full_cache.clear();
-        self.epsilon_cache.clear();
-    }
-
     /// Mark a regex as empty
-    pub fn mark_empty(&mut self, re: TermId) {
+    #[cfg(test)]
+    pub(crate) fn mark_empty(&mut self, re: TermId) {
         self.empty_cache.insert(re);
     }
 
     /// Mark a regex as full
-    pub fn mark_full(&mut self, re: TermId) {
+    #[cfg(test)]
+    pub(crate) fn mark_full(&mut self, re: TermId) {
         self.full_cache.insert(re);
     }
 
     /// Mark a regex as epsilon
-    pub fn mark_epsilon(&mut self, re: TermId) {
+    #[cfg(test)]
+    pub(crate) fn mark_epsilon(&mut self, re: TermId) {
         self.epsilon_cache.insert(re);
     }
 
@@ -125,11 +96,12 @@ impl RegexRewriter {
     }
 
     /// Check if a regex is known to be epsilon
-    pub fn is_epsilon(&self, re: TermId) -> bool {
+    pub(crate) fn is_epsilon(&self, re: TermId) -> bool {
         self.epsilon_cache.contains(&re)
     }
 
     /// Classify a regex (if possible)
+    #[cfg(test)]
     pub fn classify(&self, re: TermId, _manager: &TermManager) -> RegexLang {
         if self.is_empty(re) {
             RegexLang::Empty

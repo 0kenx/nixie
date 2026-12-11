@@ -32,7 +32,7 @@ use num_traits::{One, ToPrimitive, Zero};
 
 /// Cardinality constraint type
 #[derive(Debug, Clone)]
-pub enum CardinalityConstraint {
+pub(crate) enum CardinalityConstraint {
     /// At most k variables are true
     AtMost {
         /// The cardinality bound
@@ -687,16 +687,11 @@ impl<'a> Lia2CardTactic<'a> {
 
 /// Stateless wrapper for tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessLia2CardTactic {}
+pub(crate) struct StatelessLia2CardTactic {}
 
 impl StatelessLia2CardTactic {
     /// Create a new stateless wrapper
     pub fn new() -> Self {
-        Self {}
-    }
-
-    /// Create with custom configuration
-    pub fn with_config(_config: Lia2CardConfig) -> Self {
         Self {}
     }
 }

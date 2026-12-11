@@ -110,7 +110,7 @@ fn is_constant(kind: &crate::ast::TermKind) -> bool {
 
 /// Stateless version for the Tactic trait (placeholder)
 #[derive(Debug, Default)]
-pub struct StatelessPropagateValuesTactic;
+pub(crate) struct StatelessPropagateValuesTactic;
 
 impl Tactic for StatelessPropagateValuesTactic {
     fn name(&self) -> &str {

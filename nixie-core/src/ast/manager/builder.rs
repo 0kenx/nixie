@@ -1384,7 +1384,7 @@ impl TermManager {
     /// `(bag.member x b)` – a `Bool`, folded over the constructors:
     /// nothing is in `∅`; `x ∈ (bag y n)` is `x = y ∧ n ≥ 1` (with a
     /// literal `n` the comparison folds to a constant).
-    pub fn mk_bag_member(&mut self, element: TermId, bag: TermId) -> TermId {
+    pub(crate) fn mk_bag_member(&mut self, element: TermId, bag: TermId) -> TermId {
         if self.is_bag_empty(bag) {
             return self.false_id;
         }
@@ -1400,7 +1400,7 @@ impl TermManager {
 
     /// `(bag.subbag a b)`, folded over the constants: `∅ ⊑ b` and
     /// `b ⊑ b` always.
-    pub fn mk_bag_subbag(&mut self, a: TermId, b: TermId) -> TermId {
+    pub(crate) fn mk_bag_subbag(&mut self, a: TermId, b: TermId) -> TermId {
         if a == b || self.is_bag_empty(a) {
             return self.true_id;
         }
@@ -1472,7 +1472,7 @@ impl TermManager {
     ///
     /// `func` is the function's *name* (a bare symbol is not a term);
     /// `ret` is the codomain sort: the image bag's element sort.
-    pub fn mk_bag_map(&mut self, func: &str, ret: SortId, bag: TermId) -> TermId {
+    pub(crate) fn mk_bag_map(&mut self, func: &str, ret: SortId, bag: TermId) -> TermId {
         let bag_sort = self.sorts.bag(ret);
         if self.is_bag_empty(bag) {
             return self.mk_bag_empty_at(bag_sort);
@@ -1492,7 +1492,7 @@ impl TermManager {
     /// the empty fold happens here; the make/⊎ normalizations stay with
     /// the reduction (which owns the predicate's definition). `pred` is
     /// the predicate's *name*; the result sort is the operand's own.
-    pub fn mk_bag_filter(&mut self, pred: &str, bag: TermId) -> TermId {
+    pub(crate) fn mk_bag_filter(&mut self, pred: &str, bag: TermId) -> TermId {
         if self.is_bag_empty(bag) {
             return bag;
         }
@@ -1910,13 +1910,6 @@ impl TermManager {
         self.mk_dt_selector(&selector, tuple, result_sort)
     }
 
-    /// `(as set.empty (Set T))` at the element sort, for the normalizing
-    /// relation builders.
-    #[must_use]
-    pub fn set_sort_of_element(&mut self, element: SortId) -> SortId {
-        self.sorts.set(element)
-    }
-
     /// `(set.choose s)` – some element of `s`.
     ///
     /// The result sort is the set's element sort; a non-set operand is a
@@ -2194,17 +2187,17 @@ impl TermManager {
     }
 
     /// `re.none` – the empty regular language.
-    pub fn mk_re_none(&mut self) -> TermId {
+    pub(crate) fn mk_re_none(&mut self) -> TermId {
         self.mk_regex_op("re.none", core::iter::empty())
     }
 
     /// `re.all` – the language of all strings.
-    pub fn mk_re_all(&mut self) -> TermId {
+    pub(crate) fn mk_re_all(&mut self) -> TermId {
         self.mk_regex_op("re.all", core::iter::empty())
     }
 
     /// `re.allchar` – the language of all single-character strings.
-    pub fn mk_re_all_char(&mut self) -> TermId {
+    pub(crate) fn mk_re_all_char(&mut self) -> TermId {
         self.mk_regex_op("re.allchar", core::iter::empty())
     }
 
@@ -2214,62 +2207,62 @@ impl TermManager {
     }
 
     /// `re.++` – regular-language concatenation.
-    pub fn mk_re_concat(&mut self, args: impl IntoIterator<Item = TermId>) -> TermId {
+    pub(crate) fn mk_re_concat(&mut self, args: impl IntoIterator<Item = TermId>) -> TermId {
         self.mk_regex_op("re.++", args)
     }
 
     /// `re.union` – regular-language union.
-    pub fn mk_re_union(&mut self, args: impl IntoIterator<Item = TermId>) -> TermId {
+    pub(crate) fn mk_re_union(&mut self, args: impl IntoIterator<Item = TermId>) -> TermId {
         self.mk_regex_op("re.union", args)
     }
 
     /// `re.inter` – regular-language intersection.
-    pub fn mk_re_inter(&mut self, args: impl IntoIterator<Item = TermId>) -> TermId {
+    pub(crate) fn mk_re_inter(&mut self, args: impl IntoIterator<Item = TermId>) -> TermId {
         self.mk_regex_op("re.inter", args)
     }
 
     /// `re.*` – Kleene star.
-    pub fn mk_re_star(&mut self, re: TermId) -> TermId {
+    pub(crate) fn mk_re_star(&mut self, re: TermId) -> TermId {
         self.mk_regex_op("re.*", [re])
     }
 
     /// `re.+` – Kleene plus (one or more).
-    pub fn mk_re_plus(&mut self, re: TermId) -> TermId {
+    pub(crate) fn mk_re_plus(&mut self, re: TermId) -> TermId {
         self.mk_regex_op("re.+", [re])
     }
 
     /// `re.opt` – optional (zero or one).
-    pub fn mk_re_opt(&mut self, re: TermId) -> TermId {
+    pub(crate) fn mk_re_opt(&mut self, re: TermId) -> TermId {
         self.mk_regex_op("re.opt", [re])
     }
 
     /// `re.comp` – complement.
-    pub fn mk_re_comp(&mut self, re: TermId) -> TermId {
+    pub(crate) fn mk_re_comp(&mut self, re: TermId) -> TermId {
         self.mk_regex_op("re.comp", [re])
     }
 
     /// `re.diff` – difference of two regular languages.
-    pub fn mk_re_diff(&mut self, lhs: TermId, rhs: TermId) -> TermId {
+    pub(crate) fn mk_re_diff(&mut self, lhs: TermId, rhs: TermId) -> TermId {
         self.mk_regex_op("re.diff", [lhs, rhs])
     }
 
     /// `re.range` – the language of single-character strings between two
     /// one-character string literals (`lo` and `hi`, passed through as the
     /// operator's operands).
-    pub fn mk_re_range(&mut self, lo: TermId, hi: TermId) -> TermId {
+    pub(crate) fn mk_re_range(&mut self, lo: TermId, hi: TermId) -> TermId {
         self.mk_regex_op("re.range", [lo, hi])
     }
 
     /// `(_ re.^ n) re` – the regex repeated exactly `n` times. The repetition
     /// count is encoded as a leading `Int` operand.
-    pub fn mk_re_power(&mut self, n: u32, re: TermId) -> TermId {
+    pub(crate) fn mk_re_power(&mut self, n: u32, re: TermId) -> TermId {
         let count = self.mk_int(n);
         self.mk_regex_op("re.^", [count, re])
     }
 
     /// `(_ re.loop lo hi) re` – the regex repeated between `lo` and `hi` times.
     /// The bounds are encoded as two leading `Int` operands.
-    pub fn mk_re_loop(&mut self, lo: u32, hi: u32, re: TermId) -> TermId {
+    pub(crate) fn mk_re_loop(&mut self, lo: u32, hi: u32, re: TermId) -> TermId {
         let lo_t = self.mk_int(lo);
         let hi_t = self.mk_int(hi);
         self.mk_regex_op("re.loop", [lo_t, hi_t, re])
@@ -2300,13 +2293,13 @@ impl TermManager {
     }
 
     /// Create floating-point positive infinity
-    pub fn mk_fp_plus_infinity(&mut self, eb: u32, sb: u32) -> TermId {
+    pub(crate) fn mk_fp_plus_infinity(&mut self, eb: u32, sb: u32) -> TermId {
         let sort = self.sorts.float_sort(eb, sb);
         self.intern(TermKind::FpPlusInfinity { eb, sb }, sort)
     }
 
     /// Create floating-point negative infinity
-    pub fn mk_fp_minus_infinity(&mut self, eb: u32, sb: u32) -> TermId {
+    pub(crate) fn mk_fp_minus_infinity(&mut self, eb: u32, sb: u32) -> TermId {
         let sort = self.sorts.float_sort(eb, sb);
         self.intern(TermKind::FpMinusInfinity { eb, sb }, sort)
     }
@@ -2318,13 +2311,13 @@ impl TermManager {
     }
 
     /// Create floating-point negative zero
-    pub fn mk_fp_minus_zero(&mut self, eb: u32, sb: u32) -> TermId {
+    pub(crate) fn mk_fp_minus_zero(&mut self, eb: u32, sb: u32) -> TermId {
         let sort = self.sorts.float_sort(eb, sb);
         self.intern(TermKind::FpMinusZero { eb, sb }, sort)
     }
 
     /// Create floating-point NaN
-    pub fn mk_fp_nan(&mut self, eb: u32, sb: u32) -> TermId {
+    pub(crate) fn mk_fp_nan(&mut self, eb: u32, sb: u32) -> TermId {
         let sort = self.sorts.float_sort(eb, sb);
         self.intern(TermKind::FpNaN { eb, sb }, sort)
     }
@@ -2825,19 +2818,19 @@ impl TermManager {
     }
 
     /// Create a bit vector NAND: `bvnand(a, b) = bvnot(bvand(a, b))`.
-    pub fn mk_bv_nand(&mut self, lhs: TermId, rhs: TermId) -> TermId {
+    pub(crate) fn mk_bv_nand(&mut self, lhs: TermId, rhs: TermId) -> TermId {
         let and = self.mk_bv_and(lhs, rhs);
         self.mk_bv_not(and)
     }
 
     /// Create a bit vector NOR: `bvnor(a, b) = bvnot(bvor(a, b))`.
-    pub fn mk_bv_nor(&mut self, lhs: TermId, rhs: TermId) -> TermId {
+    pub(crate) fn mk_bv_nor(&mut self, lhs: TermId, rhs: TermId) -> TermId {
         let or = self.mk_bv_or(lhs, rhs);
         self.mk_bv_not(or)
     }
 
     /// Create a bit vector XNOR: `bvxnor(a, b) = bvnot(bvxor(a, b))`.
-    pub fn mk_bv_xnor(&mut self, lhs: TermId, rhs: TermId) -> TermId {
+    pub(crate) fn mk_bv_xnor(&mut self, lhs: TermId, rhs: TermId) -> TermId {
         let xor = self.mk_bv_xor(lhs, rhs);
         self.mk_bv_not(xor)
     }
@@ -2845,7 +2838,7 @@ impl TermManager {
     /// Create a bit vector comparison: a 1-bit result that is `#b1` when
     /// the two (equal-width) operands are equal and `#b0` otherwise, per
     /// SMT-LIB `FixedSizeBitVectors` `bvcomp`.
-    pub fn mk_bv_comp(&mut self, lhs: TermId, rhs: TermId) -> TermId {
+    pub(crate) fn mk_bv_comp(&mut self, lhs: TermId, rhs: TermId) -> TermId {
         let eq = self.mk_eq(lhs, rhs);
         let one = self.mk_bitvec(1i64, 1);
         let zero = self.mk_bitvec(0i64, 1);
@@ -2874,7 +2867,7 @@ impl TermManager {
     /// keeps the definition of the total zero-divisor case – `bvsmod s 0` is
     /// `s` – in one auditable place alongside the rest of the division
     /// family.
-    pub fn mk_bv_smod(&mut self, lhs: TermId, rhs: TermId) -> TermId {
+    pub(crate) fn mk_bv_smod(&mut self, lhs: TermId, rhs: TermId) -> TermId {
         let width = self
             .get(lhs)
             .and_then(|t| self.sorts.get(t.sort))

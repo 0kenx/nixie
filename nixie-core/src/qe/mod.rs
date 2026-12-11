@@ -8,11 +8,7 @@
 //! # Example
 //!
 //! ```ignore
-//! use nixie_core::qe::{TermGraph, QeLite, Mbi};
-//!
-//! // Build term graph for analysis
-//! let graph = TermGraph::from_formula(formula, manager);
-//! let important_vars = graph.identify_important_variables();
+//! use nixie_core::qe::{QeLite, Mbi};
 //!
 //! // Try fast QE first
 //! let lite = QeLite::new();
@@ -25,18 +21,12 @@
 
 mod mbi;
 mod qe_lite;
-mod term_graph;
 
 pub use mbi::{MbiConfig, MbiInterpolant, MbiSolver, MbiStats};
 pub use qe_lite::{QeLiteConfig, QeLiteResult, QeLiteSolver, QeLiteStats};
-pub use term_graph::{TermGraph, TermGraphConfig, TermGraphStats, TermNode, TermNodeKind};
 
 // Phase 2 enhancements
 pub mod array;
 pub mod bv;
 pub mod datatype;
 pub mod string;
-
-// NLQSAT for non-linear quantified satisfiability
-mod nlqsat;
-pub use nlqsat::{NlqsatConfig, NlqsatResult, NlqsatSolver, NlqsatStats};

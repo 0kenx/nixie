@@ -998,7 +998,8 @@ impl<'a> CachedEvaluator<'a> {
     }
 
     /// Validate multiple assertions using the cached evaluator
-    pub fn validate_assertions(&mut self, assertions: &[TermId]) -> Result<bool> {
+    #[cfg(test)]
+    pub(crate) fn validate_assertions(&mut self, assertions: &[TermId]) -> Result<bool> {
         for &assertion in assertions {
             if !self.validate_assertion(assertion)? {
                 return Ok(false);

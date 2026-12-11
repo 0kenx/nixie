@@ -10,7 +10,7 @@ use crate::prelude::*;
 
 /// Relevancy score for a term
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct RelevancyScore(pub f64);
+pub(crate) struct RelevancyScore(pub f64);
 
 impl RelevancyScore {
     /// Create a new relevancy score
@@ -26,11 +26,6 @@ impl RelevancyScore {
     /// Maximum relevancy
     pub const fn max() -> Self {
         Self(1.0)
-    }
-
-    /// Minimum relevancy
-    pub const fn min() -> Self {
-        Self(0.0)
     }
 
     /// Combine two relevancy scores
@@ -104,12 +99,13 @@ impl RelevancyTracker {
     }
 
     /// Create with default configuration
-    pub fn new_default() -> Self {
+    #[cfg(test)]
+    pub(crate) fn new_default() -> Self {
         Self::new(RelevancyConfig::default())
     }
 
     /// Set term relevancy score
-    pub fn set_score(&mut self, term: TermId, score: RelevancyScore) {
+    pub(crate) fn set_score(&mut self, term: TermId, score: RelevancyScore) {
         self.scores.insert(term, score);
 
         if score.value() >= self.config.min_threshold {
@@ -122,7 +118,7 @@ impl RelevancyTracker {
     }
 
     /// Get term relevancy score
-    pub fn get_score(&self, term: TermId) -> RelevancyScore {
+    pub(crate) fn get_score(&self, term: TermId) -> RelevancyScore {
         self.scores
             .get(&term)
             .copied()
@@ -218,54 +214,6 @@ impl RelevancyTracker {
         self.scores.clear();
         self.relevant.clear();
         self.stats = RelevancyStats::default();
-    }
-
-    /// Get all relevant terms
-    pub fn get_relevant_terms(&self) -> &FxHashSet<TermId> {
-        &self.relevant
-    }
-}
-
-/// Relevancy propagator
-#[derive(Debug)]
-pub struct RelevancyPropagator {
-    /// Tracker
-    tracker: RelevancyTracker,
-    /// Propagation queue
-    queue: Vec<TermId>,
-}
-
-impl RelevancyPropagator {
-    /// Create a new propagator
-    pub fn new(config: RelevancyConfig) -> Self {
-        Self {
-            tracker: RelevancyTracker::new(config),
-            queue: Vec::new(),
-        }
-    }
-
-    /// Add term to propagation queue
-    pub fn enqueue(&mut self, term: TermId) {
-        self.queue.push(term);
-        self.tracker.mark_relevant(term);
-    }
-
-    /// Process propagation queue
-    pub fn process_queue(&mut self, manager: &TermManager) -> Result<()> {
-        while let Some(term) = self.queue.pop() {
-            self.tracker.propagate(term, manager)?;
-        }
-        Ok(())
-    }
-
-    /// Get tracker
-    pub fn tracker(&self) -> &RelevancyTracker {
-        &self.tracker
-    }
-
-    /// Get mutable tracker
-    pub fn tracker_mut(&mut self) -> &mut RelevancyTracker {
-        &mut self.tracker
     }
 }
 

@@ -74,7 +74,8 @@ impl<'a> AggressiveSimplifier<'a> {
 
     /// Get the current memo cache stats: `(hits, misses, evictions)`.
     #[must_use]
-    pub fn memo_stats(&self) -> (usize, usize, usize) {
+    #[cfg(test)]
+    pub(crate) fn memo_stats(&self) -> (usize, usize, usize) {
         self.memo_cache.stats()
     }
 

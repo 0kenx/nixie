@@ -57,7 +57,7 @@ impl TermManager {
 
     /// Record that a `RoundingMode`-sorted symbol was declared, even though no
     /// mode *term* has been built yet.
-    pub fn note_rounding_mode_used(&mut self) {
+    pub(crate) fn note_rounding_mode_used(&mut self) {
         self.rounding_mode_used = true;
     }
 }

@@ -174,12 +174,14 @@ impl ValueFactory {
     }
 
     /// Create default boolean value
-    pub fn default_bool(&self) -> Value {
+    #[cfg(test)]
+    pub(crate) fn default_bool(&self) -> Value {
         Value::Bool(false)
     }
 
     /// Create default integer value
-    pub fn default_int(&self) -> Value {
+    #[cfg(test)]
+    pub(crate) fn default_int(&self) -> Value {
         if self.config.zero_numerics {
             Value::Int(0)
         } else {
@@ -188,7 +190,8 @@ impl ValueFactory {
     }
 
     /// Create default rational value
-    pub fn default_rational(&self) -> Value {
+    #[cfg(test)]
+    pub(crate) fn default_rational(&self) -> Value {
         if self.config.zero_numerics {
             Value::Rational(Rational64::from_integer(0))
         } else {
@@ -197,24 +200,31 @@ impl ValueFactory {
     }
 
     /// Create default bitvector value
-    pub fn default_bitvec(&self, width: u32) -> Value {
+    #[cfg(test)]
+    pub(crate) fn default_bitvec(&self, width: u32) -> Value {
         Value::BitVec(width, 0)
     }
 
     /// Create default string value
-    pub fn default_string(&self) -> Value {
+    #[cfg(test)]
+    pub(crate) fn default_string(&self) -> Value {
         Value::String(self.config.default_string.clone())
     }
 
     /// Create a default array value over `element_sort`, or `None` if
     /// `element_sort` cannot be soundly defaulted (see [`Self::default_value`]).
-    pub fn default_array(&mut self, element_sort: SortId, sorts: &SortManager) -> Option<Value> {
+    #[cfg(test)]
+    pub(crate) fn default_array(
+        &mut self,
+        element_sort: SortId,
+        sorts: &SortManager,
+    ) -> Option<Value> {
         let default = self.default_value(element_sort, sorts)?;
         Some(Value::Array(Box::new(default), Vec::new()))
     }
 
     /// Create a fresh uninterpreted value
-    pub fn uninterpreted_value(&mut self, sort: SortId) -> Value {
+    pub(crate) fn uninterpreted_value(&mut self, sort: SortId) -> Value {
         let counter = self.uninterpreted_counters.entry(sort).or_insert(0);
         let id = *counter;
         *counter += 1;
@@ -222,12 +232,14 @@ impl ValueFactory {
     }
 
     /// Set custom default value for a sort
-    pub fn set_custom_default(&mut self, sort: SortId, value: Value) {
+    #[cfg(test)]
+    pub(crate) fn set_custom_default(&mut self, sort: SortId, value: Value) {
         self.custom_defaults.insert(sort, value);
     }
 
     /// Remove custom default value
-    pub fn remove_custom_default(&mut self, sort: SortId) {
+    #[cfg(test)]
+    pub(crate) fn remove_custom_default(&mut self, sort: SortId) {
         self.custom_defaults.remove(&sort);
     }
 
@@ -237,7 +249,8 @@ impl ValueFactory {
     }
 
     /// Get current counter for a sort
-    pub fn get_counter(&self, sort: SortId) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn get_counter(&self, sort: SortId) -> u64 {
         self.uninterpreted_counters.get(&sort).copied().unwrap_or(0)
     }
 }

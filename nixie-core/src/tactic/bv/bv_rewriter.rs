@@ -14,44 +14,45 @@
 //! - "Effective Bit-Width Analysis" (Brummayer & Biere, 2009)
 //! - Z3's `tactic/bv/bv_rewriter.cpp`
 
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
+#[cfg(test)]
 use crate::{TermId, TermKind, TermManager};
+#[cfg(test)]
 use num_bigint::BigInt;
+#[cfg(test)]
 use num_traits::Zero;
-
 /// Bit-vector width.
 pub type BvWidth = u32;
 
 /// Configuration for BV rewriter.
 #[derive(Debug, Clone)]
-pub struct BvRewriterConfig {
+#[cfg(test)]
+pub(crate) struct BvRewriterConfig {
     /// Enable algebraic rewrites.
     pub enable_algebraic: bool,
     /// Enable structural rewrites.
     pub enable_structural: bool,
     /// Enable bit-trick rewrites.
     pub enable_bit_tricks: bool,
-    /// Flatten associative operators.
-    pub flatten_associative: bool,
-    /// Normalize constants to canonical form.
-    pub normalize_constants: bool,
 }
 
+#[cfg(test)]
 impl Default for BvRewriterConfig {
     fn default() -> Self {
         Self {
             enable_algebraic: true,
             enable_structural: true,
             enable_bit_tricks: true,
-            flatten_associative: true,
-            normalize_constants: true,
         }
     }
 }
 
 /// Statistics for BV rewriter.
 #[derive(Debug, Clone, Default)]
-pub struct BvRewriterStats {
+#[cfg(test)]
+pub(crate) struct BvRewriterStats {
     /// Algebraic rewrites applied.
     pub algebraic_rewrites: u64,
     /// Structural rewrites applied.
@@ -65,7 +66,8 @@ pub struct BvRewriterStats {
 }
 
 /// BV rewriting tactic.
-pub struct BvRewriterTactic {
+#[cfg(test)]
+pub(crate) struct BvRewriterTactic {
     /// Term manager.
     manager: TermManager,
     /// Rewrite cache.
@@ -76,8 +78,10 @@ pub struct BvRewriterTactic {
     stats: BvRewriterStats,
 }
 
+#[cfg(test)]
 impl BvRewriterTactic {
     /// Create a new BV rewriter tactic.
+    #[cfg(test)]
     pub fn new(manager: TermManager, config: BvRewriterConfig) -> Self {
         Self {
             manager,
@@ -88,11 +92,13 @@ impl BvRewriterTactic {
     }
 
     /// Create with default configuration.
+    #[cfg(test)]
     pub fn default_config(manager: TermManager) -> Self {
         Self::new(manager, BvRewriterConfig::default())
     }
 
     /// Rewrite a term.
+    #[cfg(test)]
     pub fn rewrite(&mut self, term: TermId) -> TermId {
         // Check cache
         if let Some(&cached) = self.cache.get(&term) {
@@ -114,6 +120,7 @@ impl BvRewriterTactic {
     }
 
     /// Rewrite without caching.
+    #[cfg(test)]
     fn rewrite_uncached(&mut self, term: TermId) -> TermId {
         let term_data = match self.manager.get(term) {
             Some(t) => t.clone(),
@@ -133,6 +140,7 @@ impl BvRewriterTactic {
     }
 
     /// Rewrite BV addition: x + 0 = x, 0 + x = x
+    #[cfg(test)]
     fn rewrite_bv_add(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         if !self.config.enable_algebraic {
             return self.reconstruct_bv_add(arg1, arg2);
@@ -157,6 +165,7 @@ impl BvRewriterTactic {
     }
 
     /// Rewrite BV multiplication: x * 1 = x, x * 0 = 0
+    #[cfg(test)]
     fn rewrite_bv_mul(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         if !self.config.enable_algebraic {
             return self.reconstruct_bv_mul(arg1, arg2);
@@ -193,6 +202,7 @@ impl BvRewriterTactic {
     }
 
     /// Rewrite BV AND: x & x = x, x & 0 = 0, x & ~0 = x
+    #[cfg(test)]
     fn rewrite_bv_and(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         if !self.config.enable_algebraic {
             return self.reconstruct_bv_and(arg1, arg2);
@@ -235,6 +245,7 @@ impl BvRewriterTactic {
     }
 
     /// Rewrite BV OR: x | x = x, x | 0 = x, x | ~0 = ~0
+    #[cfg(test)]
     fn rewrite_bv_or(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         if !self.config.enable_algebraic {
             return self.reconstruct_bv_or(arg1, arg2);
@@ -277,6 +288,7 @@ impl BvRewriterTactic {
     }
 
     /// Rewrite BV XOR: x ^ x = 0, x ^ 0 = x
+    #[cfg(test)]
     fn rewrite_bv_xor(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         if !self.config.enable_bit_tricks {
             return self.reconstruct_bv_xor(arg1, arg2);
@@ -307,6 +319,7 @@ impl BvRewriterTactic {
     }
 
     /// Rewrite BV NOT: ~~x = x
+    #[cfg(test)]
     fn rewrite_bv_not(&mut self, arg: TermId) -> TermId {
         let rewritten_arg = self.rewrite(arg);
 
@@ -322,6 +335,7 @@ impl BvRewriterTactic {
     }
 
     /// Rewrite BV SUB: x - 0 = x
+    #[cfg(test)]
     fn rewrite_bv_sub(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         let rewritten_arg1 = self.rewrite(arg1);
         let rewritten_arg2 = self.rewrite(arg2);
@@ -339,6 +353,7 @@ impl BvRewriterTactic {
 
     /// Mask consisting of `width` set bits (i.e. `2^width - 1`), used to
     /// recognize/construct the all-ones bit-vector constant.
+    #[cfg(test)]
     fn all_ones_mask(width: BvWidth) -> BigInt {
         if width == 0 {
             BigInt::zero()
@@ -347,6 +362,7 @@ impl BvRewriterTactic {
         }
     }
 
+    #[cfg(test)]
     fn is_bv_zero(&self, term: TermId) -> bool {
         matches!(
             self.manager.get(term).map(|t| &t.kind),
@@ -354,6 +370,7 @@ impl BvRewriterTactic {
         )
     }
 
+    #[cfg(test)]
     fn is_bv_one(&self, term: TermId) -> bool {
         matches!(
             self.manager.get(term).map(|t| &t.kind),
@@ -361,6 +378,7 @@ impl BvRewriterTactic {
         )
     }
 
+    #[cfg(test)]
     fn is_bv_all_ones(&self, term: TermId) -> bool {
         matches!(
             self.manager.get(term).map(|t| &t.kind),
@@ -368,6 +386,7 @@ impl BvRewriterTactic {
         )
     }
 
+    #[cfg(test)]
     fn make_bv_zero(&mut self, width: BvWidth) -> TermId {
         self.manager.mk_bitvec(0u64, width)
     }
@@ -375,6 +394,7 @@ impl BvRewriterTactic {
     /// Get the bit-vector width of `term` from its sort. Falls back to 32
     /// only for malformed/dangling term ids, which cannot occur for terms
     /// reached through well-typed `BvXor`/etc. arguments.
+    #[cfg(test)]
     fn get_bv_width(&self, term: TermId) -> BvWidth {
         self.manager
             .get(term)
@@ -383,45 +403,55 @@ impl BvRewriterTactic {
             .unwrap_or(32)
     }
 
+    #[cfg(test)]
     fn reconstruct_bv_add(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         self.manager.mk_bv_add(arg1, arg2)
     }
 
+    #[cfg(test)]
     fn reconstruct_bv_mul(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         self.manager.mk_bv_mul(arg1, arg2)
     }
 
+    #[cfg(test)]
     fn reconstruct_bv_and(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         self.manager.mk_bv_and(arg1, arg2)
     }
 
+    #[cfg(test)]
     fn reconstruct_bv_or(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         self.manager.mk_bv_or(arg1, arg2)
     }
 
+    #[cfg(test)]
     fn reconstruct_bv_xor(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         self.manager.mk_bv_xor(arg1, arg2)
     }
 
+    #[cfg(test)]
     fn reconstruct_bv_not(&mut self, arg: TermId) -> TermId {
         self.manager.mk_bv_not(arg)
     }
 
+    #[cfg(test)]
     fn reconstruct_bv_sub(&mut self, arg1: TermId, arg2: TermId) -> TermId {
         self.manager.mk_bv_sub(arg1, arg2)
     }
 
     /// Clear rewrite cache.
+    #[cfg(test)]
     pub fn clear_cache(&mut self) {
         self.cache.clear();
     }
 
     /// Get statistics.
+    #[cfg(test)]
     pub fn stats(&self) -> &BvRewriterStats {
         &self.stats
     }
 
     /// Reset statistics.
+    #[cfg(test)]
     pub fn reset_stats(&mut self) {
         self.stats = BvRewriterStats::default();
     }

@@ -148,7 +148,7 @@ impl Monomial {
     }
 
     /// Compare monomials for ordering (graded lexicographic)
-    pub fn cmp_glex(&self, other: &Monomial) -> Ordering {
+    pub(crate) fn cmp_glex(&self, other: &Monomial) -> Ordering {
         // First compare by total degree
         let deg1 = self.degree();
         let deg2 = other.degree();
@@ -176,7 +176,7 @@ impl Monomial {
     }
 
     /// Get variables signature (for combining like terms)
-    pub fn vars_key(&self) -> Vec<(u32, u32)> {
+    pub(crate) fn vars_key(&self) -> Vec<(u32, u32)> {
         let mut vars: Vec<_> = self
             .vars
             .iter()
@@ -255,7 +255,7 @@ impl Polynomial {
     }
 
     /// Create from monomials
-    pub fn from_monomials(terms: Vec<Monomial>) -> Self {
+    pub(crate) fn from_monomials(terms: Vec<Monomial>) -> Self {
         let mut p = Self { terms };
         p.normalize();
         p
@@ -404,16 +404,6 @@ impl Polynomial {
             rat(gcd as i64)
         } else {
             Rational::one()
-        }
-    }
-
-    /// Divide by content (make primitive)
-    pub fn primitive_part(&self) -> Polynomial {
-        let c = self.content();
-        if c == Rational::one() || c.is_zero() {
-            self.clone()
-        } else {
-            self.scale(&(Rational::one() / c))
         }
     }
 

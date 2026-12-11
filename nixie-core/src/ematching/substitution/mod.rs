@@ -160,13 +160,15 @@ impl Default for SubstitutionBuilder {
 
 /// Configuration for substitution
 #[derive(Debug, Clone)]
-pub struct SubstitutionConfig {
+#[cfg(test)]
+pub(crate) struct SubstitutionConfig {
     /// Whether to enable caching of substitution results
     pub enable_cache: bool,
     /// Maximum cache size (0 = unlimited)
     pub max_cache_size: usize,
 }
 
+#[cfg(test)]
 impl Default for SubstitutionConfig {
     fn default() -> Self {
         Self {
@@ -178,7 +180,8 @@ impl Default for SubstitutionConfig {
 
 /// Cache for substitution results
 #[derive(Debug)]
-pub struct SubstitutionCache {
+#[cfg(test)]
+pub(crate) struct SubstitutionCache {
     /// Configuration
     config: SubstitutionConfig,
     /// Cache mapping (term, subst_hash) to result
@@ -189,19 +192,20 @@ pub struct SubstitutionCache {
 
 /// Statistics about substitutions
 #[derive(Debug, Clone, Default)]
-pub struct SubstitutionStats {
+#[cfg(test)]
+pub(crate) struct SubstitutionStats {
     /// Number of substitutions applied
     pub substitutions_applied: usize,
     /// Number of cache hits
     pub cache_hits: usize,
     /// Number of cache misses
     pub cache_misses: usize,
-    /// Number of terms substituted
-    pub terms_substituted: usize,
 }
 
+#[cfg(test)]
 impl SubstitutionCache {
     /// Create a new substitution cache
+    #[cfg(test)]
     pub fn new(config: SubstitutionConfig) -> Self {
         Self {
             config,
@@ -211,11 +215,13 @@ impl SubstitutionCache {
     }
 
     /// Create with default configuration
-    pub fn new_default() -> Self {
+    #[cfg(test)]
+    pub(crate) fn new_default() -> Self {
         Self::new(SubstitutionConfig::default())
     }
 
     /// Apply a substitution with caching
+    #[cfg(test)]
     pub fn apply(
         &mut self,
         term: TermId,
@@ -252,6 +258,7 @@ impl SubstitutionCache {
     }
 
     /// Hash a substitution for caching
+    #[cfg(test)]
     fn hash_substitution(&self, subst: &Substitution) -> u64 {
         use crate::prelude::DefaultHasher;
         use core::hash::{Hash, Hasher};
@@ -270,18 +277,8 @@ impl SubstitutionCache {
         hasher.finish()
     }
 
-    /// Clear the cache
-    pub fn clear(&mut self) {
-        self.cache.clear();
-        self.stats = SubstitutionStats::default();
-    }
-
-    /// Get statistics
-    pub fn stats(&self) -> &SubstitutionStats {
-        &self.stats
-    }
-
     /// Get cache hit rate
+    #[cfg(test)]
     pub fn hit_rate(&self) -> f64 {
         let total = self.stats.cache_hits + self.stats.cache_misses;
         if total == 0 {

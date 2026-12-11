@@ -364,8 +364,6 @@ fn width_mask(width: u32) -> u64 {
 /// BV simplifier.
 #[derive(Debug)]
 pub struct BvSimplifier {
-    /// Variable ranges (var_id -> (min, max)).
-    ranges: FxHashMap<VarId, (u64, u64)>,
     /// Configuration.
     config: BvSimplificationConfig,
     /// Statistics.
@@ -376,7 +374,6 @@ impl BvSimplifier {
     /// Create a new BV simplifier.
     pub fn new(config: BvSimplificationConfig) -> Self {
         Self {
-            ranges: FxHashMap::default(),
             config,
             stats: BvSimplificationStats::default(),
         }
@@ -385,11 +382,6 @@ impl BvSimplifier {
     /// Create with default configuration.
     pub fn default_config() -> Self {
         Self::new(BvSimplificationConfig::default())
-    }
-
-    /// Set a variable's range.
-    pub fn set_range(&mut self, var: VarId, min: u64, max: u64) {
-        self.ranges.insert(var, (min, max));
     }
 
     /// Simplify a BV term.

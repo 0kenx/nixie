@@ -25,18 +25,18 @@
 mod completion;
 mod evaluator;
 mod factory;
-mod implicant;
 
 pub use completion::{ModelCompletion, ModelCompletionConfig};
-pub use evaluator::{EvalCache, EvalResult, ModelEvaluator};
+pub use evaluator::{EvalResult, ModelEvaluator};
 pub use factory::{ValueFactory, ValueFactoryConfig};
-pub use implicant::{ImplicantConfig, ImplicantExtractor, PrimeImplicant};
 
 use crate::ast::{RoundingMode, TermId};
 use crate::interner::Spur;
 use crate::prelude::HashMap;
 use crate::prelude::*;
-use crate::sort::{SortId, SortKind, SortManager};
+use crate::sort::SortId;
+#[cfg(test)]
+use crate::sort::{SortKind, SortManager};
 use num_rational::Rational64;
 
 /// A value in the model
@@ -101,7 +101,7 @@ pub enum Value {
     },
     /// One of the five IEEE 754 rounding modes.
     ///
-    /// [`SortKind::RoundingMode`] is a *finite* built-in sort, so its values
+    /// [`crate::sort::SortKind::RoundingMode`] is a *finite* built-in sort, so its values
     /// are named constants, not abstract domain elements. Modelling them as
     /// [`Value::Uninterpreted`] would print a `@uc_RoundingMode_0`-style
     /// witness and compare unequal to the very mode it stands for.
@@ -577,7 +577,8 @@ impl Value {
     /// default. Array-sort nesting is bounded at 512 when it comes from
     /// SMT-LIB text, but `SortManager::array` is `pub` and interns in
     /// constant stack, so an embedder can build an arbitrarily deep one.
-    pub fn default_for_sort(sort: SortId, sorts: &SortManager) -> Option<Self> {
+    #[cfg(test)]
+    pub(crate) fn default_for_sort(sort: SortId, sorts: &SortManager) -> Option<Self> {
         // Descend the chain of array *range* sorts first, then wrap the
         // innermost non-array default back up once per level.
         let mut array_levels = 0usize;
@@ -880,16 +881,6 @@ impl Model {
         self.assignments.iter()
     }
 
-    /// Set sort size (for uninterpreted sorts)
-    pub fn set_sort_size(&mut self, sort: SortId, size: u64) {
-        self.sort_sizes.insert(sort, size);
-    }
-
-    /// Get sort size
-    pub fn get_sort_size(&self, sort: SortId) -> Option<u64> {
-        self.sort_sizes.get(&sort).copied()
-    }
-
     /// Clear all assignments
     pub fn clear(&mut self) {
         self.assignments.clear();
@@ -918,7 +909,8 @@ impl Model {
     /// `func` field).
     ///
     /// Any previous interpretation for the same function is replaced.
-    pub fn add_func_interp(&mut self, func_name: Spur, interp: FuncInterp) {
+    #[cfg(test)]
+    pub(crate) fn add_func_interp(&mut self, func_name: Spur, interp: FuncInterp) {
         self.func_interps.insert(func_name, interp);
     }
 

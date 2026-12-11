@@ -95,7 +95,7 @@ const FRESH_PREFIX: &str = "tseitin!";
 /// subformula is visited once (memoised by `TermId`), so a shared DAG node
 /// gets one definitional variable no matter how many parents it has, which
 /// is what keeps the output linear rather than merely polynomial.
-pub fn to_cnf_tseitin(term_id: TermId, manager: &mut TermManager) -> TermId {
+pub(crate) fn to_cnf_tseitin(term_id: TermId, manager: &mut TermManager) -> TermId {
     let mut encoder = TseitinEncoder::default();
     encoder.encode(term_id, manager)
 }

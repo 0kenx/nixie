@@ -148,7 +148,7 @@ impl<'a> EliminateUnconstrainedTactic<'a> {
 
 /// Stateless version for the Tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessEliminateUnconstrainedTactic;
+pub(crate) struct StatelessEliminateUnconstrainedTactic;
 
 impl Tactic for StatelessEliminateUnconstrainedTactic {
     fn name(&self) -> &str {

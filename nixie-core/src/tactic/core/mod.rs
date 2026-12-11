@@ -141,7 +141,7 @@ impl TacticModel {
 /// lifts such a sub-goal model back to a model over the original goal's
 /// variables.
 ///
-/// Converters compose via [`ChainConverter`]: if tactic *A* transforms a goal
+/// Converters compose via `ChainConverter`: if tactic *A* transforms a goal
 /// and then tactic *B* transforms *A*'s output, the model found for *B*'s
 /// output is converted first by *B*'s converter and then by *A*'s.
 ///
@@ -155,32 +155,6 @@ pub trait ModelConverter: Send + Sync {
     /// Given `model` over the transformed goal's variables, return a model
     /// over the original goal's variables.
     fn convert(&self, model: &TacticModel, manager: &mut TermManager) -> TacticModel;
-}
-
-/// Identity converter for tactics that eliminate nothing.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct IdentityConverter;
-
-impl ModelConverter for IdentityConverter {
-    fn convert(&self, model: &TacticModel, _manager: &mut TermManager) -> TacticModel {
-        model.clone()
-    }
-}
-
-/// Composition of two converters: `inner` (the later tactic in a pipeline) is
-/// applied first, then `outer` (the earlier tactic).
-pub struct ChainConverter {
-    /// Converter of the tactic that ran *later* in the pipeline.
-    pub inner: Box<dyn ModelConverter>,
-    /// Converter of the tactic that ran *earlier* in the pipeline.
-    pub outer: Box<dyn ModelConverter>,
-}
-
-impl ModelConverter for ChainConverter {
-    fn convert(&self, model: &TacticModel, manager: &mut TermManager) -> TacticModel {
-        let intermediate = self.inner.convert(model, manager);
-        self.outer.convert(&intermediate, manager)
-    }
 }
 
 /// A tactic transforms goals into sub-goals.

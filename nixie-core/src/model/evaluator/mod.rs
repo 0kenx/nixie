@@ -88,7 +88,7 @@ impl EvalResult {
 
 /// Cache for evaluated terms
 #[derive(Debug, Default)]
-pub struct EvalCache {
+pub(crate) struct EvalCache {
     cache: HashMap<TermId, Value>,
 }
 
@@ -119,6 +119,7 @@ impl EvalCache {
     }
 
     /// Check if cache is empty
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.cache.is_empty()
     }

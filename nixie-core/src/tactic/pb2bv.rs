@@ -58,14 +58,6 @@ impl<'a> Pb2BvTactic<'a> {
         }
     }
 
-    /// Create with explicit bit width
-    pub fn with_bit_width(manager: &'a mut TermManager, width: u32) -> Self {
-        Self {
-            manager,
-            bit_width: Some(width),
-        }
-    }
-
     /// Apply the tactic mutably
     pub fn apply_mut(&mut self, goal: &Goal) -> Result<TacticResult> {
         let mut new_assertions = Vec::new();
@@ -380,7 +372,7 @@ impl<'a> Pb2BvTactic<'a> {
 
 /// Stateless wrapper for PB2BV tactic
 #[derive(Debug, Default, Clone, Copy)]
-pub struct StatelessPb2BvTactic;
+pub(crate) struct StatelessPb2BvTactic;
 
 impl Tactic for StatelessPb2BvTactic {
     fn name(&self) -> &str {

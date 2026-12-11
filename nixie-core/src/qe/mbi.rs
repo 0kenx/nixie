@@ -46,7 +46,7 @@ use std::collections::{HashMap, HashSet};
 /// exhaustively validated (`2^MAX_VALIDATION_VARS` assignments). Beyond this
 /// bound validation is infeasible, so `interpolate` returns `None` rather than
 /// an unvalidated result.
-pub const MAX_VALIDATION_VARS: usize = 20;
+pub(crate) const MAX_VALIDATION_VARS: usize = 20;
 
 /// Work item of the iterative propositional evaluator.
 #[derive(Debug, Clone, Copy)]
@@ -497,7 +497,8 @@ impl MbiSolver {
     }
 
     /// Get the common variables
-    pub fn common_variables(&self) -> &HashSet<TermId> {
+    #[cfg(test)]
+    pub(crate) fn common_variables(&self) -> &HashSet<TermId> {
         &self.common_vars
     }
 
@@ -630,7 +631,8 @@ impl MbiSolver {
     /// (validated) sequence interpolation. Rather than return a fabricated
     /// (e.g. trivially `true`) interpolant, this method honestly returns
     /// `None`.
-    pub fn tree_interpolate(
+    #[cfg(test)]
+    pub(crate) fn tree_interpolate(
         &mut self,
         _root: TermId,
         _children: &[TermId],

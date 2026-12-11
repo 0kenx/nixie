@@ -105,7 +105,7 @@ mod no_std_interner {
 
     impl Rodeo {
         /// Intern a string, returning an existing key if already interned.
-        pub fn get_or_intern(&mut self, s: &str) -> Spur {
+        pub(crate) fn get_or_intern(&mut self, s: &str) -> Spur {
             if let Some(&spur) = self.map.get(s) {
                 return spur;
             }
@@ -131,7 +131,7 @@ mod no_std_interner {
         /// uncertain provenance can ask instead of crashing. This codebase
         /// runs **two** interners – a `TermManager`'s and its `SortManager`'s
         /// – and a key from one is an out-of-range index in the other.
-        pub fn try_resolve(&self, spur: &Spur) -> Option<&str> {
+        pub(crate) fn try_resolve(&self, spur: &Spur) -> Option<&str> {
             self.strings.get(spur.index()).map(String::as_str)
         }
     }

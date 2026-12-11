@@ -22,7 +22,7 @@ mod dt_eq;
 mod dt_fold;
 mod dt_ite_lift;
 mod import;
-pub use dt_ite_lift::MAX_ITE_LIFT_NODES;
+pub(crate) use dt_ite_lift::MAX_ITE_LIFT_NODES;
 pub mod bv_fold;
 pub mod ff_fold;
 mod query;
@@ -51,7 +51,7 @@ fn hash_term_key(kind: &TermKind, sort: SortId) -> u64 {
 
 /// Statistics for garbage collection
 #[derive(Debug, Clone, Default)]
-pub struct GCStatistics {
+pub(crate) struct GCStatistics {
     /// Number of GC runs
     pub gc_count: usize,
     /// Total terms collected across all GC runs
@@ -695,35 +695,6 @@ impl TermManager {
         removed
     }
 
-    /// Perform aggressive garbage collection
-    ///
-    /// Similar to `gc()` but more thorough. It also shrinks the cache capacity
-    /// to fit the retained entries, potentially freeing more memory.
-    ///
-    /// # Arguments
-    /// * `roots` - Set of root term IDs to keep (and their descendants)
-    ///
-    /// # Returns
-    /// Number of cache entries removed
-    pub fn gc_aggressive(&mut self, roots: &FxHashSet<TermId>) -> usize {
-        let removed = self.gc(roots);
-        // Reallocating the table rehashes every retained id, so this needs the
-        // same `terms`-resolving hasher that `intern` inserts with.
-        let Self { terms, table, .. } = self;
-        table.shrink_to_fit(|&id| {
-            terms
-                .get(id.0 as usize)
-                .map_or(0, |t| hash_term_key(&t.kind, t.sort))
-        });
-        removed
-    }
-
-    /// Get garbage collection statistics
-    #[must_use]
-    pub fn gc_statistics(&self) -> &GCStatistics {
-        &self.gc_stats
-    }
-
     /// Get the current cache size (number of hash-consed terms)
     #[must_use]
     pub fn cache_size(&self) -> usize {
@@ -734,11 +705,6 @@ impl TermManager {
     #[must_use]
     pub fn term_count(&self) -> usize {
         self.terms.len()
-    }
-
-    /// Clear all GC statistics
-    pub fn reset_gc_stats(&mut self) {
-        self.gc_stats = GCStatistics::default();
     }
 }
 
@@ -863,14 +829,6 @@ impl SubstitutionBuilder {
         self
     }
 
-    /// Add multiple substitution mappings
-    pub fn add_many(&mut self, mappings: impl IntoIterator<Item = (TermId, TermId)>) -> &mut Self {
-        self.cache.clear();
-        self.domain_bits = None;
-        self.mapping.extend(mappings);
-        self
-    }
-
     /// Compose this substitution with another
     ///
     /// The resulting substitution applies `other` first, then `self`.
@@ -923,13 +881,6 @@ impl SubstitutionBuilder {
         bits.into()
     }
 
-    /// Apply the substitution to multiple terms efficiently
-    ///
-    /// Uses the shared cache to avoid redundant work.
-    pub fn apply_many(&mut self, ids: &[TermId], manager: &mut TermManager) -> Vec<TermId> {
-        ids.iter().map(|&id| self.apply(id, manager)).collect()
-    }
-
     /// Get the underlying mapping
     #[must_use]
     pub fn mapping(&self) -> &FxHashMap<TermId, TermId> {
@@ -951,12 +902,6 @@ impl SubstitutionBuilder {
     /// Clear the substitution
     pub fn clear(&mut self) {
         self.mapping.clear();
-        self.cache.clear();
-        self.domain_bits = None;
-    }
-
-    /// Reset the cache (useful for freeing memory)
-    pub fn reset_cache(&mut self) {
         self.cache.clear();
         self.domain_bits = None;
     }

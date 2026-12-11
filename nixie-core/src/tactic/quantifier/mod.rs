@@ -23,7 +23,6 @@
 //!   (E-matching).
 //! * `instantiation` -- [`QuantifierInstantiationTactic`].
 //! * `skolemization` -- [`SkolemizationTactic`].
-//! * `universal_elim` -- [`UniversalEliminationTactic`].
 //! * `predicates` -- the [`contains_quantifier`] /
 //!   [`goal_has_quantifiers`] queries.
 //! * `der` -- Destructive Equality Resolution ([`DerConfig`],
@@ -39,7 +38,6 @@ mod predicates;
 mod skolemization;
 mod subst;
 pub use subst::substitute_single_var;
-mod universal_elim;
 
 #[cfg(test)]
 mod tests;
@@ -50,4 +48,3 @@ pub use instantiation::QuantifierInstantiationTactic;
 pub use matching::{Binding, Pattern, PatternMatcher};
 pub use predicates::{contains_quantifier, goal_has_quantifiers};
 pub use skolemization::SkolemizationTactic;
-pub use universal_elim::UniversalEliminationTactic;

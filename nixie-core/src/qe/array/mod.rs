@@ -2,7 +2,7 @@
 pub mod plugin;
 pub mod quantifier_elim;
 
-pub use plugin::{ArrayConstraint, ArrayId, ArrayQeConfig, ArrayQePlugin, ArrayQeStats, IndexId};
+pub use plugin::{ArrayConstraint, ArrayId, ArrayQeConfig, ArrayQeStats, IndexId};
 
 // `quantifier_elim`'s types are intentionally NOT re-exported here.
 //

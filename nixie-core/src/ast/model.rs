@@ -69,7 +69,7 @@ pub enum ModelValue {
 /// bit-vector sort) check the width themselves rather than reading a zero
 /// mask as an error signal.
 #[must_use]
-pub fn bitvec_mask(width: u32) -> BigUint {
+pub(crate) fn bitvec_mask(width: u32) -> BigUint {
     (BigUint::one() << width) - BigUint::one()
 }
 
@@ -199,13 +199,18 @@ impl Model {
 
     /// Get a function interpretation
     #[must_use]
-    pub fn get_function(&self, name: crate::interner::Spur) -> Option<&FunctionInterpretation> {
+    #[cfg(test)]
+    pub(crate) fn get_function(
+        &self,
+        name: crate::interner::Spur,
+    ) -> Option<&FunctionInterpretation> {
         self.functions.get(&name)
     }
 
     /// Evaluate a function application
     #[must_use]
-    pub fn eval_function(
+    #[cfg(test)]
+    pub(crate) fn eval_function(
         &self,
         name: crate::interner::Spur,
         args: &[ModelValue],
@@ -228,7 +233,8 @@ impl Model {
 
     /// Get the number of function interpretations
     #[must_use]
-    pub fn num_functions(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_functions(&self) -> usize {
         self.functions.len()
     }
 
@@ -263,7 +269,8 @@ impl FunctionInterpretation {
 
     /// Create a function interpretation with a default value
     #[must_use]
-    pub fn with_default(default: ModelValue) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_default(default: ModelValue) -> Self {
         Self {
             table: Vec::new(),
             default: Some(default),

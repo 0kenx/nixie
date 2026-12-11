@@ -146,8 +146,8 @@ audit-pub:
     # ceiling and the gate said it passed.
     set -euo pipefail
     python3 scripts/unreachable_pub.py --crates
-    python3 scripts/unreachable_pub.py --fail-over 3215 --fail-over-mods 13 > /dev/null
-    echo "unreachable public API: at or below 3215 items and 13 modules (ratchet)"
+    python3 scripts/unreachable_pub.py --fail-over 2811 --fail-over-mods 13 > /dev/null
+    echo "unreachable public API: at or below 2811 items and 13 modules (ratchet)"
 
 # ======== Docs / Verify ========
 

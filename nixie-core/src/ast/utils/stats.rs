@@ -11,10 +11,11 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::*;
+#[cfg(test)]
 use smallvec::SmallVec;
-
 /// Find all terms matching a predicate
-pub fn find_terms<F>(term_id: TermId, manager: &TermManager, predicate: F) -> Vec<TermId>
+#[cfg(test)]
+pub(crate) fn find_terms<F>(term_id: TermId, manager: &TermManager, predicate: F) -> Vec<TermId>
 where
     F: Fn(TermId, &TermManager) -> bool,
 {
@@ -42,7 +43,8 @@ where
 }
 
 /// Count the number of operations of a specific kind in a term
-pub fn count_operations<F>(term_id: TermId, manager: &TermManager, predicate: F) -> usize
+#[cfg(test)]
+pub(crate) fn count_operations<F>(term_id: TermId, manager: &TermManager, predicate: F) -> usize
 where
     F: Fn(&TermKind) -> bool,
 {
@@ -69,33 +71,10 @@ where
     count
 }
 
-/// Get the maximum term ID used (for statistics)
-#[must_use]
-pub fn max_term_id(term_id: TermId, manager: &TermManager) -> u32 {
-    let mut max_id = term_id.0;
-    let mut visited = FxHashSet::default();
-    let mut queue = VecDeque::new();
-    queue.push_back(term_id);
-
-    while let Some(current) = queue.pop_front() {
-        if !visited.insert(current) {
-            continue;
-        }
-
-        max_id = max_id.max(current.0);
-
-        if let Some(term) = manager.get(current) {
-            let children = crate::ast::traversal::get_children(&term.kind);
-            queue.extend(children);
-        }
-    }
-
-    max_id
-}
-
 /// Collect all unique subterms (deduplicated by ID)
 #[must_use]
-pub fn collect_unique_subterms(term_id: TermId, manager: &TermManager) -> FxHashSet<TermId> {
+#[cfg(test)]
+pub(crate) fn collect_unique_subterms(term_id: TermId, manager: &TermManager) -> FxHashSet<TermId> {
     let mut result = FxHashSet::default();
     let mut queue = VecDeque::new();
     queue.push_back(term_id);
@@ -175,7 +154,8 @@ pub fn is_ground(term_id: TermId, manager: &TermManager) -> bool {
 /// pushed on top of a frame before returning to it, every child is
 /// guaranteed to be in `cache` by the time `(id, true)` is popped.
 #[must_use]
-pub fn term_complexity(term_id: TermId, manager: &TermManager) -> usize {
+#[cfg(test)]
+pub(crate) fn term_complexity(term_id: TermId, manager: &TermManager) -> usize {
     let mut cache: FxHashMap<TermId, usize> = FxHashMap::default();
     let mut stack: Vec<(TermId, bool)> = vec![(term_id, false)];
 
@@ -207,6 +187,7 @@ pub fn term_complexity(term_id: TermId, manager: &TermManager) -> usize {
 /// `body` (just combined with a `10 *` multiplier instead of the generic
 /// `N + 1`), and every other kind's children match `get_children`
 /// one-for-one too, so no separate child-enumeration logic is needed here.
+#[cfg(test)]
 fn complexity_children(id: TermId, manager: &TermManager) -> SmallVec<[TermId; 4]> {
     manager
         .get(id)
@@ -216,6 +197,7 @@ fn complexity_children(id: TermId, manager: &TermManager) -> SmallVec<[TermId; 4
 
 /// Combine `id`'s already-cached children into `id`'s own complexity,
 /// mirroring the original recursive match arm-for-arm.
+#[cfg(test)]
 fn combine_complexity(
     id: TermId,
     manager: &TermManager,
@@ -433,21 +415,16 @@ fn combine_complexity(
 
 /// Collect statistics about a term
 #[derive(Debug, Clone, Default)]
-pub struct TermStatistics {
+#[cfg(test)]
+pub(crate) struct TermStatistics {
     /// Total number of unique subterms
     pub unique_subterms: usize,
-    /// Total number of nodes (counting sharing)
-    pub total_nodes: usize,
     /// Maximum depth
     pub depth: usize,
     /// Number of variables
     pub num_variables: usize,
     /// Number of constants
     pub num_constants: usize,
-    /// Number of function applications
-    pub num_applications: usize,
-    /// Complexity score
-    pub complexity: usize,
 }
 
 /// Compute detailed statistics for a term
@@ -458,15 +435,13 @@ pub struct TermStatistics {
 /// gap, but it now drives an explicit `Vec<(TermId, bool)>` stack of its own,
 /// so a long unshared chain no longer risks the native stack.
 #[must_use]
-pub fn compute_statistics(term_id: TermId, manager: &TermManager) -> TermStatistics {
+#[cfg(test)]
+pub(crate) fn compute_statistics(term_id: TermId, manager: &TermManager) -> TermStatistics {
     let unique = collect_unique_subterms(term_id, manager);
     let depth = manager.term_depth(term_id);
-    let complexity = term_complexity(term_id, manager);
 
     let mut num_variables = 0;
     let mut num_constants = 0;
-    let mut num_applications = 0;
-    let mut total_nodes = 0;
 
     let mut visited = FxHashSet::default();
     let mut queue = VecDeque::new();
@@ -477,8 +452,6 @@ pub fn compute_statistics(term_id: TermId, manager: &TermManager) -> TermStatist
             continue;
         }
 
-        total_nodes += 1;
-
         if let Some(term) = manager.get(current) {
             match &term.kind {
                 TermKind::Var(_) => num_variables += 1,
@@ -487,7 +460,6 @@ pub fn compute_statistics(term_id: TermId, manager: &TermManager) -> TermStatist
                 | TermKind::IntConst(_)
                 | TermKind::RealConst(_)
                 | TermKind::BitVecConst { .. } => num_constants += 1,
-                TermKind::Apply { .. } => num_applications += 1,
                 _ => {}
             }
 
@@ -498,11 +470,8 @@ pub fn compute_statistics(term_id: TermId, manager: &TermManager) -> TermStatist
 
     TermStatistics {
         unique_subterms: unique.len(),
-        total_nodes,
         depth,
         num_variables,
         num_constants,
-        num_applications,
-        complexity,
     }
 }

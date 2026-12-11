@@ -117,9 +117,7 @@ impl Pred {
 
 /// Floating-point rewriter
 #[derive(Debug, Clone)]
-pub struct FpRewriter {
-    /// Enable aggressive constant folding
-    pub fold_constants: bool,
+pub(crate) struct FpRewriter {
     /// Enable NaN propagation rules
     pub propagate_nan: bool,
     /// Enable infinity simplification
@@ -138,17 +136,6 @@ impl FpRewriter {
     /// Create a new FP rewriter
     pub fn new() -> Self {
         Self {
-            fold_constants: true,
-            propagate_nan: true,
-            simplify_infinity: true,
-            simplify_predicates: true,
-        }
-    }
-
-    /// Create with all optimizations enabled
-    pub fn aggressive() -> Self {
-        Self {
-            fold_constants: true,
             propagate_nan: true,
             simplify_infinity: true,
             simplify_predicates: true,

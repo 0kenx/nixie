@@ -8,11 +8,11 @@
 //! ceiling (mirrors the precedent set by `ast/manager/query.rs` ->
 //! `query/{size_depth,simplify,substitute,tests}.rs`):
 //!
-//! * `cnf_tseitin` (private) -- [`to_cnf_tseitin`], the equisatisfiable,
+//! * `cnf_tseitin` (private) -- `to_cnf_tseitin`, the equisatisfiable,
 //!   linear-size definitional conversion.
-//! * `nnf` (private) -- [`simplify_boolean`], [`to_nnf`], `is_nnf`.
+//! * `nnf` (private) -- `simplify_boolean`, [`to_nnf`], `is_nnf`.
 //! * `skolem` (private) -- [`skolemize`], [`skolemize_with_counter`],
-//!   [`eliminate_universal_quantifiers`].
+//!   `eliminate_universal_quantifiers`.
 //!
 //! The *equivalent* (naive distribution) `to_cnf` / `to_dnf` pair that used
 //! to live here was removed in #129's sweep: no caller in the workspace,
@@ -54,6 +54,10 @@ mod skolem;
 #[cfg(test)]
 mod tests;
 
-pub use cnf_tseitin::to_cnf_tseitin;
-pub use nnf::{is_nnf, simplify_boolean, to_nnf};
-pub use skolem::{eliminate_universal_quantifiers, skolemize, skolemize_with_counter};
+pub(crate) use cnf_tseitin::to_cnf_tseitin;
+#[cfg(test)]
+pub(crate) use nnf::simplify_boolean;
+pub use nnf::{is_nnf, to_nnf};
+#[cfg(test)]
+pub(crate) use skolem::eliminate_universal_quantifiers;
+pub use skolem::{skolemize, skolemize_with_counter};

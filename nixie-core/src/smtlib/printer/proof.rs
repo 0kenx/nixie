@@ -23,7 +23,7 @@ impl<'a> Printer<'a> {
     /// Write a proof in SMT-LIB2 format
     ///
     /// This outputs the proof as a DAG of inference steps in a readable format.
-    pub fn write_proof(&self, w: &mut impl Write, proof: &Proof) {
+    pub(crate) fn write_proof(&self, w: &mut impl Write, proof: &Proof) {
         let _ = writeln!(w, "(proof");
 
         // Get the root node and iteratively write the proof DAG.

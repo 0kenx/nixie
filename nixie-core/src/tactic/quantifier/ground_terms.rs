@@ -125,7 +125,7 @@ impl GroundTermCollector {
     }
 
     /// Collect ground terms from a goal (all assertions)
-    pub fn collect_from_goal(&mut self, goal: &Goal, manager: &TermManager) {
+    pub(crate) fn collect_from_goal(&mut self, goal: &Goal, manager: &TermManager) {
         for &assertion in &goal.assertions {
             self.collect(assertion, manager);
         }
@@ -142,7 +142,7 @@ impl GroundTermCollector {
 
     /// Get all collected ground terms
     #[must_use]
-    pub fn all_terms(&self) -> &FxHashSet<TermId> {
+    pub(crate) fn all_terms(&self) -> &FxHashSet<TermId> {
         &self.all_terms
     }
 

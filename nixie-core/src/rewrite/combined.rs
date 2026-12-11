@@ -144,7 +144,7 @@ pub struct CombinedRewriterStats {
 
 impl CombinedRewriterStats {
     /// Record a rewrite from a specific theory
-    pub fn record_rewrite(&mut self, theory: &str) {
+    pub(crate) fn record_rewrite(&mut self, theory: &str) {
         self.rewrites_applied += 1;
         *self
             .rewrites_by_theory
