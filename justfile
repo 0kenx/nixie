@@ -317,9 +317,13 @@ fields-gate:
 # removed feature outlives every other gate. `scripts/dead_state.py` reports a
 # field whose only accesses in its crate are `.clear()`, or – in a struct
 # without a `Debug` derive – assignments; alias fields (`&`, `*`) are exempt.
+# `-e` here, in `doc-gate` and in `member-check`: each names a check, then
+# a closing `echo`; without it the check's failure went to stderr and the
+# `echo` set the exit status to 0, so the recipe said it passed (the defect
+# `audit-pub` carried until issue #129).
 dead-state-gate:
     #!/usr/bin/env bash
-    set -uo pipefail
+    set -euo pipefail
     python3 scripts/dead_state.py
     echo "dead state: no field is written but never read"
 
@@ -340,7 +344,7 @@ manifest-gate:
 # cannot drift from the manifests.
 doc-gate:
     #!/usr/bin/env bash
-    set -uo pipefail
+    set -euo pipefail
     python3 scripts/gen_architecture_deps.py --check
     # A harness directory states its role, its entry point and the corpora it
     # needs in a README beside it (spec/system/tooling.md §3).
@@ -367,7 +371,7 @@ doc-gate:
 # `verify`, where its artifacts are reused by the next run.
 member-check:
     #!/usr/bin/env bash
-    set -uo pipefail
+    set -euo pipefail
     python3 scripts/member_features.py
     for member in $(cargo metadata --format-version 1 --no-deps \
         | python3 -c 'import json, sys; print(" ".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))'); do
