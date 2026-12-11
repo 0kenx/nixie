@@ -2,7 +2,9 @@
 //! production module holds no test code (issue #64).
 
 use super::*;
-use crate::ast::{TermId, TermKind, TermManager};
+#[cfg(feature = "scripting")]
+use crate::ast::TermId;
+use crate::ast::{TermKind, TermManager};
 use crate::error::Result;
 
 #[test]

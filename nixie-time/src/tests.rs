@@ -78,7 +78,9 @@ mod frozen_clock {
     #[test]
     fn the_clock_never_advances() {
         let start = Instant::now();
-        assert!(IS_FROZEN);
+        const {
+            assert!(IS_FROZEN);
+        };
         assert_eq!(start.elapsed(), Duration::ZERO);
         assert_eq!(Instant::now(), start);
         assert_eq!(Instant::now().duration_since(start), Duration::ZERO);

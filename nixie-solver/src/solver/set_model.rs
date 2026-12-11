@@ -1465,7 +1465,7 @@ impl Solver {
             }
             let still = order
                 .iter()
-                .filter(|t| matches!(values.get(t), Some(None)))
+                .filter(|&&t| matches!(values.get(&t), Some(None)))
                 .count();
             if still >= unvalued.len() {
                 break;

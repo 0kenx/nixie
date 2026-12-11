@@ -685,7 +685,7 @@ fn process_single_file(
         #[cfg(not(feature = "tptp"))]
         {
             let _ = start;
-            return SolverResult {
+            SolverResult {
                 file: Some(file.display().to_string()),
                 result: String::new(),
                 error: Some(
@@ -694,7 +694,7 @@ fn process_single_file(
                         .to_string(),
                 ),
                 time_ms: 0,
-            };
+            }
         }
         // Parse TPTP format
         #[cfg(feature = "tptp")]

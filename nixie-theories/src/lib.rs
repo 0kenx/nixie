@@ -127,7 +127,9 @@ pub mod nl_dpll;
 /// Exact BigRational re-verification of a candidate nonlinear witness against
 /// the untouched assertions (std-only).
 pub mod nl_eval;
+#[cfg(feature = "nlsat")]
 pub(crate) mod nl_model_search;
+#[cfg(feature = "nlsat")]
 pub(crate) mod nl_preprocess;
 /// Exact-value language for nonlinear witnesses (rational or `root-obj`
 /// algebraic). Ungated data: only its *population* is feature-dependent.

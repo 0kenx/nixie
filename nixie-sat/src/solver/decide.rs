@@ -195,21 +195,13 @@ impl Solver {
         fallback
     }
 
-    /// The fallback scan's candicate, under relevancy as the heap's: a
+    /// The fallback scan's candidate, under relevancy as the heap's: a
     /// variable with no unsatisfied clause is not decided (`false`).
     fn fallback_allows(&mut self, var: Var, relevancy: bool) -> bool {
         if !relevancy {
             return true;
         }
-        #[cfg(feature = "std")]
-        {
-            self.relevant_or_defer(var)
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            let _ = var;
-            true
-        }
+        self.relevant_or_defer(var)
     }
 
     /// Relevancy's completion of the assignment: every unassigned, branchable
@@ -217,7 +209,6 @@ impl Solver {
     /// without propagation in between.  Returns whether anything was
     /// assigned (the caller then lets the loop assert the literals to the
     /// theory and propagate before its final check).
-    #[cfg(feature = "std")]
     pub(super) fn complete_assignment<T: TheoryCallback>(&mut self, theory: &mut T) -> bool {
         let unassigned: Vec<Var> = (0..self.num_vars)
             .map(|i| Var::new(i as u32))
@@ -260,7 +251,7 @@ impl Solver {
 
     /// Mark `var` as decided by relevancy like any clause's variable: one a
     /// propagator constrains without clauses (a user propagator's watches),
-    /// which the clause test of [`Solver::relevant`] cannot see.  Returns
+    /// which the clause test of `Solver::relevant` cannot see.  Returns
     /// whether the mark is new.
     pub fn keep_relevant(&mut self, var: Var) -> bool {
         let idx = var.index();
@@ -302,7 +293,6 @@ impl Solver {
     /// was a free decision the theory then had to vet at its final check –
     /// on sixteen array-valued counters a trivially satisfiable step spent
     /// 989 241 decisions, 937 478 of them on such free strict atoms.
-    #[cfg(feature = "std")]
     pub(super) fn relevant(&self, v: Var) -> bool {
         if self
             .phases
@@ -387,7 +377,6 @@ impl Solver {
     /// or an exclusion `(¬eq ∨ ¬strict)` with one of the two noted strict
     /// atoms.  Exactly those: a learned clause that happens to hold a noted
     /// equality is any other clause.
-    #[cfg(feature = "std")]
     pub(super) fn trichotomy_family(&self, lits: &[Lit]) -> Option<(TrichotomyFamily, Lit)> {
         let noted = |lit: Lit| {
             let eq = if lit.is_pos() { lit } else { lit.negate() };
@@ -422,7 +411,6 @@ impl Solver {
 
     /// The relevancy epoch: the trail's backtrack count plus the clause
     /// database's and the binary graph's ever-added counts, each monotone.
-    #[cfg(feature = "std")]
     pub(super) fn relevancy_epoch(&self) -> u64 {
         self.trail
             .backtracks()
@@ -438,7 +426,6 @@ impl Solver {
     /// disjuncts `(= e_k unit)`, three of them decided false: the clause's
     /// watches moved onto two of the three left, the model gave `unit` its
     /// own value, and the printed-model net read the disjunction false.)
-    #[cfg(feature = "std")]
     fn relevancy_stamp(&self, v: Var) -> RelevancyStamp {
         RelevancyStamp {
             base: self.relevancy_epoch(),
@@ -451,7 +438,6 @@ impl Solver {
     /// or found without one – memoised for the epoch and parked in
     /// [`Phases::relevancy_deferred`], out of the heap until
     /// [`Solver::pick_among_deferred`] finds a clause of its unsatisfied.
-    #[cfg(feature = "std")]
     pub(super) fn relevant_or_defer(&mut self, v: Var) -> bool {
         let stamp = self.relevancy_stamp(v);
         let memo = self.phases.relevancy_irrel_epoch.get(v.index()).copied();
@@ -480,7 +466,6 @@ impl Solver {
     /// A parked variable one of whose clauses is unsatisfied again, when the
     /// heap has nothing left to decide.  Each parked variable is rescanned
     /// once per epoch; one still without an unsatisfied clause stays parked.
-    #[cfg(feature = "std")]
     pub(super) fn pick_among_deferred(&mut self) -> Option<Var> {
         let mut i = 0;
         while i < self.phases.relevancy_deferred.len() {

@@ -811,6 +811,7 @@ fn env_interpretation(
 /// Whether any of `terms` applies the reserved constant-array constructor
 /// (recognized by the reserved name, never by a substring), i.e. whether
 /// [`interpretation`] has anything to pin beyond [`env_interpretation`].
+#[cfg(feature = "nlsat")]
 fn mentions_const_array(terms: &[TermId], manager: &TermManager) -> bool {
     let mut seen = HashSet::new();
     let mut stack: Vec<_> = terms.to_vec();
@@ -893,6 +894,7 @@ pub(crate) fn eval_bool(
 /// that evaluates many terms against one `env` builds this once and reads
 /// it through [`eval_int_under`] / [`eval_bool_under`] instead of copying
 /// the environment per term (issue #75).
+#[cfg(feature = "nlsat")]
 pub(crate) fn shared_interpretation(
     terms: &[TermId],
     manager: &TermManager,
@@ -907,6 +909,7 @@ pub(crate) fn shared_interpretation(
 
 /// [`eval_int`] under an interpretation that already carries the
 /// environment (from [`shared_interpretation`]).
+#[cfg(feature = "nlsat")]
 pub(crate) fn eval_int_under(
     term: TermId,
     manager: &TermManager,
@@ -919,6 +922,7 @@ pub(crate) fn eval_int_under(
 
 /// [`eval_bool`] under an interpretation that already carries the
 /// environment (from [`shared_interpretation`]).
+#[cfg(feature = "nlsat")]
 pub(crate) fn eval_bool_under(
     term: TermId,
     manager: &TermManager,
@@ -1173,6 +1177,7 @@ pub(crate) fn eval_array_def(term: TermId, manager: &TermManager) -> Option<Arra
 /// term is not such a `select` – Sat-only: callers must defer rather than
 /// fabricate a value. Used by `nl_model_search` to fold array reads into the
 /// arithmetic search (porting v0.3.2's `nl_eval` select handling).
+#[cfg(feature = "nlsat")]
 pub(crate) fn eval_select_term(select: TermId, manager: &TermManager) -> Option<BigInt> {
     let t = manager.get(select)?;
     let TermKind::Select(arr, idx) = t.kind else {
