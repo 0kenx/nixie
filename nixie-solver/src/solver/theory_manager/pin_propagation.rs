@@ -256,13 +256,20 @@ impl TheoryManager<'_> {
             if self.is_level_assigned(v) {
                 if self.assigned_pol_of(v) == Some(!holds) {
                     // The bounds and the atom disagree: refuted where the
-                    // atom was asserted, by the atoms alone.
-                    let mut terms: Vec<TermId> = Vec::new();
-                    for bound in [&lower, &upper].into_iter().flatten() {
-                        terms.push(bound.1);
-                    }
-                    terms.push(self.term_for_var(v));
-                    return Some(self.conflict_from_terms(&terms));
+                    // atom was asserted, by every atom the decision rests
+                    // on – `x`'s bounds and, for an arrangement atom between
+                    // two witnesses, the other witness's, exactly the
+                    // reason the propagation below carries. Citing `x`'s
+                    // bounds alone wrote a clause the theory does not
+                    // entail: `w ≥ 1` refutes `(< w w')` only together
+                    // with `w'`'s bound, and the clause learned without it,
+                    // `(> 1 w) ∨ ¬(< w w')`, was one of a storm of such that
+                    // ended in a false `unsat` (`FunExcept1.tla` under the
+                    // relevancy arm, 2026-12-11).
+                    let mut lits: SmallVec<[Lit; 8]> =
+                        atom_reason.iter().map(|l| l.negate()).collect();
+                    lits.push(if holds { Lit::pos(v) } else { Lit::neg(v) });
+                    return Some(TheoryCheckResult::Conflict(lits));
                 }
                 continue;
             }

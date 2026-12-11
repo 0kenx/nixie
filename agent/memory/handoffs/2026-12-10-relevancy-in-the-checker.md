@@ -42,10 +42,15 @@ the "general path's satisfiable queries over sets and functions" thread.
 
 ## Open, in order
 
-1. **The false refutation** (study §2): under the storm the checker's
+1. **The false refutation** (study §2) – **explained and fixed, #206**
+   (`2026-12-11-false-refutation-funexcept1.md`): the pin propagation's
+   conflict for an already-assigned arrangement atom cited one witness's
+   bound where the refutation rested on two; it fires on the plain search
+   too (`pr.tla`, `FunExcept1`, `mis.tla`).  The original note follows.
+   Under the storm the checker's
    persistent solver proved `Unsat` for a query the plain search answers
    `sat` to.  Every clause the storm minted is valid; which step turned a
-   valid set into a false one is not known.  Reproduce with
+   valid set into a false one was not known.  Reproduce with
    `outputs/perf-rel-2026-12-10/nixie-tla-rel3` on `FunExcept1.tla`
    (`check --inv=Sanity`) before that binary is cleaned up; the same shape
    in the CLI did not converge, so the reproduction is the checker's.

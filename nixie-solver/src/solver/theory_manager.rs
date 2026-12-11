@@ -1378,6 +1378,8 @@ impl TheoryCallback for TheoryManager<'_> {
 }
 
 #[cfg(test)]
+mod pin_propagation_tests;
+#[cfg(test)]
 mod registry_tests;
 #[cfg(test)]
 mod s8_iterative_tests;
