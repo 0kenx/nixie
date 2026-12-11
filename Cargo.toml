@@ -32,8 +32,9 @@ members = [
 # What a bare `cargo build` pays for: the library stack, the meta-crate and
 # the `nixie` binary. Everything else is built on request (`-p`), so a plain
 # build compiles neither the clients of the solver (`nixie-heap`,
-# `nixie-spacer`, `nixie-ml`: a product reaches each one, and `nixie-ml` is
-# reached by the CLI's off-by-default `ml` feature alone), nor the wasm
+# `nixie-ml`: a product reaches each one, and `nixie-ml` is reached by the
+# CLI's off-by-default `ml` feature alone) – `nixie-spacer` is built, as the
+# binary's `(set-logic HORN)` route (issue #207) – nor the wasm
 # cdylib (`nixie-wasm`, whose host artifact is a shared library nobody
 # loads: `just wasm`), nor the TLA+ front end (`nixie-tla-*`, a separate
 # product: `cargo build -p nixie-tla-check`), nor the benchmark and

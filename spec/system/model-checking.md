@@ -58,6 +58,13 @@ SMT oracle. The crate is a client of the orchestrator
 ## 4. Reach
 
 The library `nixie_spacer` and the meta-crate's `nixie::spacer` (feature
-`spacer`). No product binary exposes it directly; the CLI's interpolation
-mode ([`cli.md`](cli.md) §5) uses the proof crate's interpolants, not this
-engine.
+`spacer`), and the `nixie` binary: a script whose logic is `HORN` is
+parsed by `ChcCompParser` and solved by `Spacer` ([`cli.md`](cli.md) §1.1,
+issue #207). The CLI's interpolation mode ([`cli.md`](cli.md) §5) uses the
+proof crate's interpolants, not this engine.
+
+The corpus that measures it is CHC-COMP'26's LIA-Lin, LIA and LRA-Lin
+tracks, fetched by `bench/chc/fetch.sh` at a pinned commit; the verdicts
+the competition recorded are in `bench/chc/expected.tsv` and
+`bench/chc/chc.py` runs and compares (`bench/chc/README.md`). The
+baseline is Eldarica 2.3; its run and nixie's are recorded beside them.

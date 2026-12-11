@@ -30,6 +30,8 @@ mod certified_mode;
 mod cli_integration;
 #[path = "dashboard_perf.rs"]
 mod dashboard_perf;
+#[path = "horn_route.rs"]
+mod horn_route;
 #[path = "max_models_enumeration.rs"]
 mod max_models_enumeration;
 #[path = "maxsat_timeout.rs"]

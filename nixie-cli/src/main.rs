@@ -19,6 +19,7 @@ mod dimacs;
 #[cfg(feature = "distributed")]
 mod distributed;
 mod format;
+mod horn;
 mod incremental;
 mod interactive;
 mod interpolate;
@@ -1934,6 +1935,12 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
         let classification = classify_problem(script, &analysis);
         apply_auto_tune(ctx, &analysis, &classification);
         // Continue with normal execution after tuning
+    }
+
+    // `(set-logic HORN)`: constrained Horn clauses go to Spacer, as z3 routes
+    // them (issue #207). The CDCL(T) stack has no logic of that name.
+    if horn::is_horn(script) {
+        return horn::solve_horn(script);
     }
 
     // --resume/--resume-from: replay a previously-checkpointed result for this
