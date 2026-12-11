@@ -19,7 +19,7 @@ use num_traits::{One, Signed, Zero};
 pub type VarId = u32;
 
 /// Constraint identifier.
-pub type ConstraintId = u32;
+pub(crate) type ConstraintId = u32;
 
 /// Bound type for a variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,15 +70,6 @@ impl Bound {
             value,
         }
     }
-}
-
-/// Variable classification in the tableau.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VarClass {
-    /// Basic variable (appears on LHS of a row).
-    Basic,
-    /// Non-basic variable (appears on RHS).
-    NonBasic,
 }
 
 /// A row in the simplex tableau represents: basic_var = constant + sum(coeff_i * nonbasic_var_i).
@@ -746,7 +737,7 @@ impl SimplexTableau {
     /// - Problems that naturally start dual-feasible
     ///
     /// Reference: Standard LP textbooks and Z3's dual simplex implementation.
-    pub fn check_dual(&mut self) -> Result<SimplexResult, Conflict> {
+    pub(crate) fn check_dual(&mut self) -> Result<SimplexResult, Conflict> {
         let max_iterations = 10000;
         let mut iterations = 0;
 
@@ -873,7 +864,7 @@ impl SimplexTableau {
     }
 
     /// Get all non-basic variables.
-    pub fn non_basic_vars(&self) -> Vec<VarId> {
+    pub(crate) fn non_basic_vars(&self) -> Vec<VarId> {
         let mut vars: Vec<VarId> = self.non_basic_vars.iter().copied().collect();
         vars.sort_unstable();
         vars
@@ -887,11 +878,6 @@ impl SimplexTableau {
     /// Get the number of variables.
     pub fn num_vars(&self) -> usize {
         self.basic_vars.len() + self.non_basic_vars.len()
-    }
-
-    /// Enable or disable Bland's anti-cycling rule.
-    pub fn set_blands_rule(&mut self, enable: bool) {
-        self.use_blands_rule = enable;
     }
 
     /// Get the current model (satisfying assignment).
@@ -928,23 +914,6 @@ impl SimplexTableau {
             }
         }
         true
-    }
-
-    /// Find a variable that violates its bounds, if any.
-    pub fn find_violated_bound(&self) -> Option<VarId> {
-        for (var, val) in &self.assignment {
-            if let Some(lb) = self.lower_bounds.get(var)
-                && val < lb
-            {
-                return Some(*var);
-            }
-            if let Some(ub) = self.upper_bounds.get(var)
-                && val > ub
-            {
-                return Some(*var);
-            }
-        }
-        None
     }
 
     /// Get all constraints associated with a variable.
@@ -1049,7 +1018,7 @@ impl SimplexTableau {
 
     /// Assert a linear constraint: sum(coeffs) + constant {<=, >=, ==} 0.
     /// Returns a new slack variable if needed, and the constraint ID.
-    pub fn assert_constraint(
+    pub(crate) fn assert_constraint(
         &mut self,
         coeffs: FxHashMap<VarId, FastRational>,
         constant: FastRational,

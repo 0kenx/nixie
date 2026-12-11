@@ -63,7 +63,7 @@ impl MPoly {
     }
 
     /// Iterate the terms in hash order – determinism-sensitive code must
-    /// use [`MPoly::sorted_terms`] instead.
+    /// use `MPoly::sorted_terms` instead.
     pub fn terms_iter(&self) -> impl Iterator<Item = (&Monomial, &Limbs)> {
         self.terms.iter()
     }
@@ -93,7 +93,7 @@ impl MPoly {
     /// The terms sorted by `order` (greatest first is the caller's choice;
     /// this returns ascending order – `sorted_terms` reversed gives the
     /// leading term first, which is how the Buchberger loop consumes it).
-    pub fn sorted_terms(&self, order: MonomialOrder) -> Vec<(Monomial, Limbs)> {
+    pub(crate) fn sorted_terms(&self, order: MonomialOrder) -> Vec<(Monomial, Limbs)> {
         let mut terms: Vec<(Monomial, Limbs)> = self
             .terms
             .iter()
@@ -214,7 +214,8 @@ impl MPoly {
 
     /// Evaluate a variable at a field element.
     #[must_use]
-    pub fn eval_var(&self, f: &FieldCtx, var: Var, value: &Limbs) -> Self {
+    #[cfg(test)]
+    pub(crate) fn eval_var(&self, f: &FieldCtx, var: Var, value: &Limbs) -> Self {
         let mut out = Self::zero();
         for (m, c) in &self.terms {
             let mut new_m = Monomial::unit();
@@ -266,7 +267,8 @@ impl MPoly {
 /// Whether `a` is divisible by `b` (the exponent-wise divisibility of
 /// monomials; `Monomial::div` computes the quotient).
 #[must_use]
-pub fn monomial_divides(a: &Monomial, b: &Monomial) -> bool {
+#[cfg(test)]
+pub(crate) fn monomial_divides(a: &Monomial, b: &Monomial) -> bool {
     a.div(b).is_some()
 }
 
@@ -291,7 +293,7 @@ pub fn monomial_lcm(a: &Monomial, b: &Monomial) -> Monomial {
 
 /// Compare monomials under an order, as `Ordering` (re-exported helper).
 #[must_use]
-pub fn cmp_monomials(order: MonomialOrder, a: &Monomial, b: &Monomial) -> Ordering {
+pub(crate) fn cmp_monomials(order: MonomialOrder, a: &Monomial, b: &Monomial) -> Ordering {
     order.compare(a, b)
 }
 

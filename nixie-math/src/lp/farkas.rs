@@ -19,13 +19,14 @@
 use crate::prelude::*;
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{One, Signed, Zero};
-
+#[cfg(test)]
+use num_traits::One;
+use num_traits::{Signed, Zero};
 /// Variable identifier.
 pub type VarId = usize;
 
 /// Constraint identifier.
-pub type ConstraintId = usize;
+pub(crate) type ConstraintId = usize;
 
 /// A linear constraint: sum(coeffs\[i\] * x\[i\]) ≤ rhs.
 #[derive(Debug, Clone)]
@@ -53,7 +54,8 @@ impl FarkasCertificate {
     }
 
     /// Add a multiplier for a constraint.
-    pub fn add_multiplier(&mut self, constraint_id: ConstraintId, multiplier: BigRational) {
+    #[cfg(test)]
+    pub(crate) fn add_multiplier(&mut self, constraint_id: ConstraintId, multiplier: BigRational) {
         assert!(
             multiplier >= BigRational::zero(),
             "Farkas multipliers must be non-negative"
@@ -155,21 +157,9 @@ impl FarkasGenerator {
         Self::new(FarkasConfig::default())
     }
 
-    /// Generate a Farkas certificate from dual simplex solution.
-    pub fn generate_from_dual(
-        &mut self,
-        _constraints: &[LinearConstraint],
-        _dual_solution: &FxHashMap<ConstraintId, BigRational>,
-    ) -> Option<FarkasCertificate> {
-        self.stats.certificates_generated += 1;
-
-        // Simplified: would extract Farkas multipliers from dual solution
-        // The dual solution gives the multipliers directly
-        None
-    }
-
     /// Generate a Farkas certificate from a conflict core.
-    pub fn generate_from_core(
+    #[cfg(test)]
+    pub(crate) fn generate_from_core(
         &mut self,
         constraints: &[LinearConstraint],
         core: &[ConstraintId],

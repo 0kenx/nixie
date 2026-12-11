@@ -168,7 +168,8 @@ impl AlgebraicNumber {
     }
 
     /// Refine until the interval width is at most `precision`.
-    pub fn refine_to_precision(&mut self, precision: &BigRational) {
+    #[cfg(test)]
+    pub(crate) fn refine_to_precision(&mut self, precision: &BigRational) {
         while &self.upper - &self.lower > *precision {
             self.refine();
         }

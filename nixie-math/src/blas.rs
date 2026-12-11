@@ -48,6 +48,7 @@
 //! - **Memory access patterns**: Designed for row-major storage with stride-aware operations
 //! - **SIMD-friendly**: Inner loops are structured for auto-vectorization by the compiler
 
+#[cfg(any(test, not(feature = "std")))]
 /// Block size for cache-efficient matrix operations.
 /// Chosen to fit L1 cache (typically 32KB) for three blocks of f64s.
 use crate::prelude::*;
@@ -916,7 +917,8 @@ fn dtrsm_right(
 
 /// Configuration for BLAS operations in LP context.
 #[derive(Debug, Clone)]
-pub struct BlasLPConfig {
+#[cfg(test)]
+pub(crate) struct BlasLPConfig {
     /// Block size for matrix operations.
     pub block_size: usize,
     /// Tolerance for numerical zero.
@@ -925,6 +927,7 @@ pub struct BlasLPConfig {
     pub use_pivoting: bool,
 }
 
+#[cfg(test)]
 impl Default for BlasLPConfig {
     fn default() -> Self {
         Self {
@@ -935,36 +938,11 @@ impl Default for BlasLPConfig {
     }
 }
 
-/// Compute the reduced cost for simplex pivoting.
-///
-/// reduced_cost = c - c_B * B^{-1} * A
-///
-/// where c is the objective, c_B is the basic objective, B^{-1} is the basis inverse,
-/// and A is the constraint matrix.
-pub fn compute_reduced_cost(
-    c: &[f64],
-    c_b: &[f64],
-    b_inv_a: &[f64],
-    m: usize,
-    n: usize,
-) -> Vec<f64> {
-    let mut reduced = c.to_vec();
-
-    // reduced = c - c_B * B^{-1} * A
-    // This is essentially reduced = c - gemv(trans, c_B, B^{-1}*A)
-    for j in 0..n {
-        for i in 0..m {
-            reduced[j] -= c_b[i] * b_inv_a[i * n + j];
-        }
-    }
-
-    reduced
-}
-
 /// Solve B * x = b for the simplex basis update.
 ///
 /// Uses LU factorization with partial pivoting for numerical stability.
-pub fn solve_basis(b: &[f64], n: usize, rhs: &mut [f64], config: &BlasLPConfig) -> bool {
+#[cfg(test)]
+pub(crate) fn solve_basis(b: &[f64], n: usize, rhs: &mut [f64], config: &BlasLPConfig) -> bool {
     // Simple LU factorization with partial pivoting
     let mut lu = b.to_vec();
     let mut perm: Vec<usize> = (0..n).collect();

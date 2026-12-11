@@ -208,7 +208,7 @@ pub fn div_euclid(a: &BigInt, b: &BigInt) -> BigInt {
 /// # Panics
 ///
 /// Only through the underlying arithmetic: `n` must be nonzero (SMT-LIB
-/// leaves `(mod m 0)` uninterpreted – use [`checked_mod_euclid`]).
+/// leaves `(mod m 0)` uninterpreted).
 pub fn mod_euclid(a: &BigInt, b: &BigInt) -> BigInt {
     Euclid::rem_euclid(a, b)
 }
@@ -221,7 +221,8 @@ pub fn checked_div_euclid(a: &BigInt, b: &BigInt) -> Option<BigInt> {
 
 /// [`mod_euclid`] that declines the uninterpreted `(mod m 0)` with `None`.
 #[must_use]
-pub fn checked_mod_euclid(a: &BigInt, b: &BigInt) -> Option<BigInt> {
+#[cfg(test)]
+pub(crate) fn checked_mod_euclid(a: &BigInt, b: &BigInt) -> Option<BigInt> {
     (!b.is_zero()).then(|| mod_euclid(a, b))
 }
 
@@ -239,7 +240,7 @@ pub fn pow_int(base: &BigRational, exp: i32) -> BigRational {
 }
 
 /// Compute the power of a rational number with unsigned integer exponent.
-pub fn pow_uint(base: &BigRational, exp: u32) -> BigRational {
+pub(crate) fn pow_uint(base: &BigRational, exp: u32) -> BigRational {
     if exp == 0 {
         return BigRational::one();
     }
@@ -273,7 +274,8 @@ pub fn normalize(r: &BigRational) -> BigRational {
 }
 
 /// Compare two rationals with a tolerance.
-pub fn approx_eq(a: &BigRational, b: &BigRational, epsilon: &BigRational) -> bool {
+#[cfg(test)]
+pub(crate) fn approx_eq(a: &BigRational, b: &BigRational, epsilon: &BigRational) -> bool {
     (a - b).abs() <= *epsilon
 }
 
@@ -309,12 +311,6 @@ pub fn min(a: &BigRational, b: &BigRational) -> BigRational {
 #[inline]
 pub fn max(a: &BigRational, b: &BigRational) -> BigRational {
     if a > b { a.clone() } else { b.clone() }
-}
-
-/// Create a rational from a numerator and denominator.
-#[inline]
-pub fn from_integers(num: i64, den: i64) -> BigRational {
-    BigRational::new(BigInt::from(num), BigInt::from(den))
 }
 
 /// Create a rational from an integer.
@@ -368,7 +364,8 @@ pub fn mediant(a: &BigRational, b: &BigRational) -> BigRational {
 /// let cf = continued_fraction(&r);
 /// assert_eq!(cf, vec![BigInt::from(3), BigInt::from(7)]);
 /// ```
-pub fn continued_fraction(r: &BigRational) -> Vec<BigInt> {
+#[cfg(test)]
+pub(crate) fn continued_fraction(r: &BigRational) -> Vec<BigInt> {
     let mut result = Vec::new();
     let mut current = r.clone();
 
@@ -397,7 +394,8 @@ pub fn continued_fraction(r: &BigRational) -> Vec<BigInt> {
 /// let reconstructed = from_continued_fraction(&cf);
 /// assert_eq!(r, reconstructed);
 /// ```
-pub fn from_continued_fraction(coeffs: &[BigInt]) -> BigRational {
+#[cfg(test)]
+pub(crate) fn from_continued_fraction(coeffs: &[BigInt]) -> BigRational {
     if coeffs.is_empty() {
         return BigRational::zero();
     }
@@ -435,7 +433,8 @@ pub fn from_continued_fraction(coeffs: &[BigInt]) -> BigRational {
 /// assert_eq!(convs[0], BigRational::new(BigInt::from(3), BigInt::from(1)));
 /// assert_eq!(convs[1], BigRational::new(BigInt::from(22), BigInt::from(7)));
 /// ```
-pub fn convergents(coeffs: &[BigInt]) -> Vec<BigRational> {
+#[cfg(test)]
+pub(crate) fn convergents(coeffs: &[BigInt]) -> Vec<BigRational> {
     if coeffs.is_empty() {
         return vec![];
     }
@@ -481,7 +480,11 @@ pub fn convergents(coeffs: &[BigInt]) -> Vec<BigRational> {
 /// let approx = best_rational_approximation(&pi_approx, &epsilon);
 /// // Should give 22/7 or 355/113 depending on tolerance
 /// ```
-pub fn best_rational_approximation(target: &BigRational, epsilon: &BigRational) -> BigRational {
+#[cfg(test)]
+pub(crate) fn best_rational_approximation(
+    target: &BigRational,
+    epsilon: &BigRational,
+) -> BigRational {
     let cf = continued_fraction(target);
     let convs = convergents(&cf);
 
@@ -545,7 +548,8 @@ pub fn mod_pow(base: &BigInt, exp: &BigInt, m: &BigInt) -> BigInt {
 /// let inv = mod_inverse(&a, &m).unwrap();
 /// assert_eq!((&a * &inv) % &m, BigInt::from(1));
 /// ```
-pub fn mod_inverse(a: &BigInt, m: &BigInt) -> Option<BigInt> {
+#[cfg(test)]
+pub(crate) fn mod_inverse(a: &BigInt, m: &BigInt) -> Option<BigInt> {
     let (gcd, x, _) = gcd_extended(a.clone(), m.clone());
 
     if !gcd.is_one() {
@@ -579,7 +583,8 @@ pub fn mod_inverse(a: &BigInt, m: &BigInt) -> Option<BigInt> {
 /// assert_eq!(&x % BigInt::from(5), BigInt::from(3));
 /// assert_eq!(&x % BigInt::from(7), BigInt::from(2));
 /// ```
-pub fn chinese_remainder(congruences: &[(BigInt, BigInt)]) -> Option<(BigInt, BigInt)> {
+#[cfg(test)]
+pub(crate) fn chinese_remainder(congruences: &[(BigInt, BigInt)]) -> Option<(BigInt, BigInt)> {
     if congruences.is_empty() {
         return None;
     }
@@ -627,7 +632,12 @@ pub fn chinese_remainder(congruences: &[(BigInt, BigInt)]) -> Option<(BigInt, Bi
 /// let (x, y) = solve_linear_diophantine(&a, &b, &c).unwrap();
 /// assert_eq!(&a * &x + &b * &y, c);
 /// ```
-pub fn solve_linear_diophantine(a: &BigInt, b: &BigInt, c: &BigInt) -> Option<(BigInt, BigInt)> {
+#[cfg(test)]
+pub(crate) fn solve_linear_diophantine(
+    a: &BigInt,
+    b: &BigInt,
+    c: &BigInt,
+) -> Option<(BigInt, BigInt)> {
     let (gcd, x0, y0) = gcd_extended(a.clone(), b.clone());
 
     // Check if c is divisible by gcd(a, b)
@@ -781,7 +791,8 @@ pub fn trial_division(n: &BigInt, limit: u64) -> Vec<BigInt> {
 /// }
 /// ```
 #[cfg(feature = "std")]
-pub fn pollard_rho(n: &BigInt) -> Option<BigInt> {
+#[cfg(test)]
+pub(crate) fn pollard_rho(n: &BigInt) -> Option<BigInt> {
     use rand::RngExt;
 
     if n <= &BigInt::one() {
@@ -889,7 +900,8 @@ pub fn jacobi_symbol(a: &BigInt, n: &BigInt) -> i8 {
 /// assert_eq!(legendre_symbol(&BigInt::from(4), &BigInt::from(5)), 1);
 /// assert_eq!(legendre_symbol(&BigInt::from(2), &BigInt::from(5)), -1);
 /// ```
-pub fn legendre_symbol(a: &BigInt, p: &BigInt) -> i8 {
+#[cfg(test)]
+pub(crate) fn legendre_symbol(a: &BigInt, p: &BigInt) -> i8 {
     // For prime p, Legendre symbol equals Jacobi symbol
     jacobi_symbol(a, p)
 }
@@ -1226,7 +1238,8 @@ pub fn euler_totient(n: &BigInt) -> BigInt {
 /// assert_eq!(base.pow(exp), BigInt::from(16));
 /// assert_eq!(is_perfect_power(&BigInt::from(10)), None);
 /// ```
-pub fn is_perfect_power(n: &BigInt) -> Option<(BigInt, u32)> {
+#[cfg(test)]
+pub(crate) fn is_perfect_power(n: &BigInt) -> Option<(BigInt, u32)> {
     if n <= &BigInt::one() {
         return None;
     }
@@ -1560,7 +1573,8 @@ pub fn gcd_binary(mut a: BigInt, mut b: BigInt) -> BigInt {
 ///     assert_eq!((&x * &x) % &p, BigInt::from(4) % &p);
 /// }
 /// ```
-pub fn tonelli_shanks(n: &BigInt, p: &BigInt) -> Option<BigInt> {
+#[cfg(test)]
+pub(crate) fn tonelli_shanks(n: &BigInt, p: &BigInt) -> Option<BigInt> {
     // Check if n is a quadratic residue
     if legendre_symbol(n, p) != 1 {
         return None;

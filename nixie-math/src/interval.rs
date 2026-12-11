@@ -239,16 +239,6 @@ impl Interval {
         }
     }
 
-    /// Create a half-open interval [a, b).
-    pub fn half_open_right(a: BigRational, b: BigRational) -> Self {
-        Self {
-            lo: Bound::Finite(a),
-            hi: Bound::Finite(b),
-            lo_open: false,
-            hi_open: true,
-        }
-    }
-
     /// Create a half-open interval (a, b].
     pub fn half_open_left(a: BigRational, b: BigRational) -> Self {
         Self {
@@ -835,17 +825,10 @@ impl Interval {
     /// Propagate bounds from constraint: x - y ∈ result_interval.
     /// Given x and result, tighten y's bounds.
     /// Returns the tightened interval for y.
-    pub fn propagate_sub_left(x: &Interval, result: &Interval) -> Interval {
+    #[cfg(test)]
+    pub(crate) fn propagate_sub_left(x: &Interval, result: &Interval) -> Interval {
         // x - y = result => y = x - result
         x.sub(result)
-    }
-
-    /// Propagate bounds from constraint: x - y ∈ result_interval.
-    /// Given y and result, tighten x's bounds.
-    /// Returns the tightened interval for x.
-    pub fn propagate_sub_right(y: &Interval, result: &Interval) -> Interval {
-        // x - y = result => x = result + y
-        result.add(y)
     }
 
     /// Propagate bounds from constraint: x * y ∈ result_interval.
@@ -856,24 +839,9 @@ impl Interval {
         Interval::div(result, x)
     }
 
-    /// Propagate bounds from constraint: x / y ∈ result_interval.
-    /// Given x and result, tighten y's bounds (if result doesn't contain 0).
-    /// Returns None if propagation is impossible, otherwise returns the tightened interval for y.
-    pub fn propagate_div_left(x: &Interval, result: &Interval) -> Option<Interval> {
-        // x / y = result => y = x / result
-        Interval::div(x, result)
-    }
-
-    /// Propagate bounds from constraint: x / y ∈ result_interval.
-    /// Given y and result, tighten x's bounds.
-    /// Returns the tightened interval for x.
-    pub fn propagate_div_right(y: &Interval, result: &Interval) -> Interval {
-        // x / y = result => x = result * y
-        result.mul(y)
-    }
-
     /// Check if this interval is a subset of another interval.
-    pub fn is_subset_of(&self, other: &Interval) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_subset_of(&self, other: &Interval) -> bool {
         if self.is_empty() {
             return true;
         }

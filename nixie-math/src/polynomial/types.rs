@@ -348,7 +348,7 @@ impl Monomial {
     }
 
     /// Graded lexicographic comparison (total degree first, then lex).
-    pub fn grlex_cmp(&self, other: &Monomial) -> Ordering {
+    pub(crate) fn grlex_cmp(&self, other: &Monomial) -> Ordering {
         match self.total_degree.cmp(&other.total_degree) {
             Ordering::Equal => self.lex_cmp(other),
             ord => ord,

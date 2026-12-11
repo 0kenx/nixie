@@ -102,7 +102,7 @@ impl FastRational {
     ///
     /// Panics in debug builds if `den == 0`.
     #[inline]
-    pub fn new_small(num: i64, den: i64) -> Self {
+    pub(crate) fn new_small(num: i64, den: i64) -> Self {
         debug_assert!(den != 0, "FastRational: denominator must not be zero");
         if num == 0 {
             return FastRational::Small { num: 0, den: 1 };
@@ -272,7 +272,7 @@ impl FastRational {
     }
 
     /// Create a `FastRational` from a `BigRational` reference.
-    pub fn from_big_ref(br: &BigRational) -> Self {
+    pub(crate) fn from_big_ref(br: &BigRational) -> Self {
         let n_opt: Option<i64> = br.numer().try_into().ok();
         let d_opt: Option<i64> = br.denom().try_into().ok();
         match (n_opt, d_opt) {
@@ -755,7 +755,7 @@ impl Div for FastRational {
     /// # Panics
     ///
     /// Panics if the divisor is zero. Unlike the `den == 0` check in
-    /// [`FastRational::new_small`], this one is unconditional: it holds in
+    /// `FastRational::new_small`, this one is unconditional: it holds in
     /// release builds too.
     #[inline]
     fn div(self, rhs: FastRational) -> Self::Output {

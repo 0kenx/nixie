@@ -1,11 +1,10 @@
 //! Cutting Plane Methods for Mixed Integer Programming.
 //!
-//! Implements various cutting plane techniques including:
-//! - Gomory mixed-integer cuts
-//! - Lift-and-project cuts
-//! - Cover inequalities
+//! The Gomory fractional cut and the cover cut, with the statistics a
+//! generator keeps of the cuts it has produced.
 
-use crate::prelude::*;
+#[cfg(not(feature = "std"))]
+use crate::prelude::Vec;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Zero};
@@ -13,8 +12,6 @@ use num_traits::{One, Zero};
 /// Cutting plane generator for MIP.
 #[derive(Debug)]
 pub struct CuttingPlaneGenerator {
-    /// Integer variables
-    integer_vars: FxHashSet<VarId>,
     /// Statistics
     stats: CuttingPlaneStats,
 }
@@ -85,11 +82,16 @@ pub struct CuttingPlaneStats {
     pub cover_cuts: usize,
 }
 
+impl Default for CuttingPlaneGenerator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CuttingPlaneGenerator {
     /// Create a new cutting plane generator.
-    pub fn new(integer_vars: FxHashSet<VarId>) -> Self {
+    pub fn new() -> Self {
         Self {
-            integer_vars,
             stats: CuttingPlaneStats::default(),
         }
     }
@@ -131,93 +133,6 @@ impl CuttingPlaneGenerator {
             coeffs: cut_coeffs,
             rhs: -frac_rhs,
             cut_type: CutType::Gomory,
-        })
-    }
-
-    /// Generate Gomory mixed-integer cut.
-    pub fn generate_gomory_mi_cut(
-        &mut self,
-        basic_var: VarId,
-        row: &[(VarId, BigRational)],
-        rhs: &BigRational,
-    ) -> Option<CuttingPlane> {
-        if !self.integer_vars.contains(&basic_var) {
-            return None; // Only for integer basic variables
-        }
-
-        let f0 = self.fractional_part(rhs);
-        if f0.is_zero() {
-            return None;
-        }
-
-        let mut cut_coeffs = Vec::new();
-
-        for (var_id, coeff) in row {
-            let fj = self.fractional_part(coeff);
-
-            let cut_coeff = if self.integer_vars.contains(var_id) {
-                // Integer variable
-                if fj <= f0 {
-                    -fj
-                } else {
-                    -(BigRational::one() - fj) * &f0 / (BigRational::one() - &f0)
-                }
-            } else {
-                // Continuous variable
-                if coeff >= &BigRational::zero() {
-                    -coeff
-                } else {
-                    coeff * &f0 / (BigRational::one() - &f0)
-                }
-            };
-
-            if !cut_coeff.is_zero() {
-                cut_coeffs.push((*var_id, cut_coeff));
-            }
-        }
-
-        self.stats.gomory_cuts += 1;
-        self.stats.cuts_generated += 1;
-
-        Some(CuttingPlane {
-            coeffs: cut_coeffs,
-            rhs: -f0,
-            cut_type: CutType::GomoryMI,
-        })
-    }
-
-    /// Generate lift-and-project cut.
-    pub fn generate_lift_project_cut(
-        &mut self,
-        constraint: &[(VarId, BigRational)],
-        rhs: &BigRational,
-        lifting_var: VarId,
-    ) -> Option<CuttingPlane> {
-        // Simplified lift-and-project
-        if !self.integer_vars.contains(&lifting_var) {
-            return None;
-        }
-
-        // Generate disjunctive cut: x_j = 0 or x_j = 1
-        let mut cut_coeffs = Vec::new();
-
-        for (var_id, coeff) in constraint {
-            if *var_id == lifting_var {
-                continue;
-            }
-
-            // Lift coefficient
-            let lifted_coeff = coeff.clone();
-            cut_coeffs.push((*var_id, lifted_coeff));
-        }
-
-        self.stats.lift_project_cuts += 1;
-        self.stats.cuts_generated += 1;
-
-        Some(CuttingPlane {
-            coeffs: cut_coeffs,
-            rhs: rhs.clone(),
-            cut_type: CutType::LiftProject,
         })
     }
 
@@ -289,19 +204,6 @@ impl CuttingPlaneGenerator {
     /// Get statistics.
     pub fn stats(&self) -> &CuttingPlaneStats {
         &self.stats
-    }
-
-    /// Check if a cut is violated by current solution.
-    pub fn is_violated(&self, cut: &CuttingPlane, solution: &[(VarId, BigRational)]) -> bool {
-        let mut lhs = BigRational::zero();
-
-        for (var_id, coeff) in &cut.coeffs {
-            if let Some((_, value)) = solution.iter().find(|(id, _)| id == var_id) {
-                lhs += coeff * value;
-            }
-        }
-
-        lhs > cut.rhs
     }
 }
 

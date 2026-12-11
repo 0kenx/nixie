@@ -1,24 +1,11 @@
-//! Syzygy Computations for Gröbner Bases.
-//!
-//! Implements:
-//! - S-polynomial computation
-//! - Syzygy modules
-//! - Buchberger's criteria
-//! - Resolution of S-polynomials
-//! - Critical pair management
+//! Buchberger's two criteria and the set of pairs whose S-polynomial is
+//! known to reduce to zero; `buchberger` drives it.
 
-use crate::polynomial::{Monomial, MonomialOrder, Polynomial, Term, Var};
+use crate::polynomial::{Monomial, Polynomial, Var};
 use crate::prelude::*;
-use core::cmp::Ordering;
-use num_rational::BigRational;
-use num_traits::One;
 
-/// Syzygy computer for Gröbner basis algorithms.
-pub struct SyzygyComputer {
-    /// Critical pairs priority queue
-    critical_pairs: BinaryHeap<CriticalPair>,
-    /// Syzygy module generators
-    syzygies: Vec<Syzygy>,
+/// Buchberger's criteria, as `buchberger` applies them.
+pub(crate) struct SyzygyComputer {
     /// Buchberger criteria cache (POSITIVE results only – criterion
     /// 2's truth grows monotonically with `zero_pairs`, so a cached
     /// `false` can only be stale)
@@ -34,71 +21,23 @@ pub struct SyzygyComputer {
     /// 2026-09-18; tests/grobner_rational_soundness.rs is this
     /// module's gate.
     zero_pairs: HashSet<(usize, usize)>,
-    /// Statistics
-    stats: SyzygyStats,
-}
-
-/// A critical pair (S-polynomial pair).
-#[derive(Debug, Clone)]
-pub struct CriticalPair {
-    /// First polynomial index
-    pub i: usize,
-    /// Second polynomial index
-    pub j: usize,
-    /// LCM of leading monomials
-    pub lcm: Monomial,
-    /// Priority (based on monomial order)
-    pub priority: i64,
-    /// Sugar degree
-    pub sugar: usize,
-}
-
-/// A syzygy relation: Σ aᵢfᵢ = 0.
-#[derive(Debug, Clone)]
-pub struct Syzygy {
-    /// Coefficients: polynomial index → coefficient polynomial
-    pub coefficients: FxHashMap<usize, Polynomial>,
-    /// Degree of the syzygy
-    pub degree: usize,
 }
 
 /// Buchberger's criteria for eliminating critical pairs.
 #[derive(Debug, Clone)]
-pub struct BuchbergerCriteria {
+pub(crate) struct BuchbergerCriteria {
     /// Criterion 1: Relatively prime leading terms
     pub criterion1: bool,
     /// Criterion 2: LCM equals product (chain criterion)
     pub criterion2: bool,
 }
 
-/// Syzygy computation statistics.
-#[derive(Debug, Clone, Default)]
-pub struct SyzygyStats {
-    /// Critical pairs generated
-    pub pairs_generated: usize,
-    /// Critical pairs eliminated by criteria
-    pub pairs_eliminated: usize,
-    /// S-polynomials computed
-    pub s_polynomials_computed: usize,
-    /// S-polynomials reduced to zero
-    pub zero_reductions: usize,
-    /// Syzygies found
-    pub syzygies_found: usize,
-    /// Criterion 1 applications
-    pub criterion1_apps: usize,
-    /// Criterion 2 applications
-    pub criterion2_apps: usize,
-}
-
 impl SyzygyComputer {
     /// Create a new syzygy computer.
     pub fn new() -> Self {
         Self {
-            critical_pairs: BinaryHeap::new(),
-            syzygies: Vec::new(),
             criteria_cache: FxHashMap::default(),
             zero_pairs: HashSet::new(),
-            stats: SyzygyStats::default(),
         }
     }
 
@@ -107,61 +46,12 @@ impl SyzygyComputer {
     /// discard. The caller MUST call this for every such event; the
     /// chain criterion's soundness rests on this set containing only
     /// PROVEN facts.
-    pub fn record_zero_pair(&mut self, i: usize, j: usize) {
+    pub(crate) fn record_zero_pair(&mut self, i: usize, j: usize) {
         self.zero_pairs.insert((i.min(j), i.max(j)));
     }
 
-    /// Generate critical pair for two polynomials.
-    pub fn generate_critical_pair(
-        &mut self,
-        i: usize,
-        j: usize,
-        fi: &Polynomial,
-        fj: &Polynomial,
-    ) -> Option<CriticalPair> {
-        if i >= j {
-            return None;
-        }
-
-        self.stats.pairs_generated += 1;
-
-        // Get leading monomials
-        let lt_i = fi.leading_monomial()?;
-        let lt_j = fj.leading_monomial()?;
-
-        // Compute LCM
-        let lcm = Self::monomial_lcm(lt_i, lt_j);
-
-        // Compute priority (degree of LCM)
-        let priority = -(lcm.total_degree() as i64);
-
-        // Sugar degree
-        let sugar_i = fi.sugar_degree() as u32;
-        let sugar_j = fj.sugar_degree() as u32;
-        let sugar = sugar_i.max(sugar_j) + lcm.total_degree()
-            - lt_i.total_degree().max(lt_j.total_degree());
-
-        Some(CriticalPair {
-            i,
-            j,
-            lcm,
-            priority,
-            sugar: sugar as usize,
-        })
-    }
-
-    /// Add critical pair to queue.
-    pub fn add_critical_pair(&mut self, pair: CriticalPair) {
-        self.critical_pairs.push(pair);
-    }
-
-    /// Get next critical pair from queue.
-    pub fn pop_critical_pair(&mut self) -> Option<CriticalPair> {
-        self.critical_pairs.pop()
-    }
-
     /// Apply Buchberger's criteria to eliminate pairs.
-    pub fn apply_buchberger_criteria(
+    pub(crate) fn apply_buchberger_criteria(
         &mut self,
         i: usize,
         j: usize,
@@ -175,7 +65,6 @@ impl SyzygyComputer {
         if let Some(criteria) = self.criteria_cache.get(&(i, j))
             && (criteria.criterion1 || criteria.criterion2)
         {
-            self.stats.pairs_eliminated += 1;
             return true;
         }
 
@@ -183,7 +72,6 @@ impl SyzygyComputer {
         let criterion1 = self.check_criterion1(fi, fj);
 
         if criterion1 {
-            self.stats.criterion1_apps += 1;
             self.criteria_cache.insert(
                 (i, j),
                 BuchbergerCriteria {
@@ -194,7 +82,6 @@ impl SyzygyComputer {
             // Criterion 1 is an unconditional theorem: the pair is
             // provably zero (a chain link may cite it).
             self.zero_pairs.insert((i.min(j), i.max(j)));
-            self.stats.pairs_eliminated += 1;
             return true;
         }
 
@@ -202,7 +89,6 @@ impl SyzygyComputer {
         let criterion2 = self.check_criterion2(i, j, fi, fj, basis);
 
         if criterion2 {
-            self.stats.criterion2_apps += 1;
             self.criteria_cache.insert(
                 (i, j),
                 BuchbergerCriteria {
@@ -212,7 +98,6 @@ impl SyzygyComputer {
             );
             // The verified chain proves this pair zero too.
             self.zero_pairs.insert((i.min(j), i.max(j)));
-            self.stats.pairs_eliminated += 1;
             return true;
         }
 
@@ -275,84 +160,6 @@ impl SyzygyComputer {
         false
     }
 
-    /// Compute S-polynomial for a critical pair.
-    pub fn compute_s_polynomial(
-        &mut self,
-        pair: &CriticalPair,
-        fi: &Polynomial,
-        fj: &Polynomial,
-    ) -> Polynomial {
-        self.stats.s_polynomials_computed += 1;
-
-        if let (Some(lt_i), Some(lt_j)) = (fi.leading_monomial(), fj.leading_monomial()) {
-            // Compute cofactors
-            let cofactor_i = Self::monomial_div(&pair.lcm, lt_i);
-            let cofactor_j = Self::monomial_div(&pair.lcm, lt_j);
-
-            // Get leading coefficients
-            let lc_i = fi.leading_coeff();
-            let lc_j = fj.leading_coeff();
-
-            // S(fi, fj) = (lcm/lt_i)/lc_i * fi - (lcm/lt_j)/lc_j * fj
-            let term_i = fi
-                .mul_monomial(&cofactor_i)
-                .mul_scalar(&(BigRational::one() / &lc_i));
-            let term_j = fj
-                .mul_monomial(&cofactor_j)
-                .mul_scalar(&(BigRational::one() / &lc_j));
-
-            &term_i - &term_j
-        } else {
-            Polynomial::zero()
-        }
-    }
-
-    /// Record a syzygy.
-    pub fn record_syzygy(&mut self, syzygy: Syzygy) {
-        self.stats.syzygies_found += 1;
-        self.syzygies.push(syzygy);
-    }
-
-    /// Create syzygy from S-polynomial reduction to zero.
-    pub fn create_syzygy(
-        &mut self,
-        i: usize,
-        j: usize,
-        fi: &Polynomial,
-        fj: &Polynomial,
-    ) -> Syzygy {
-        self.stats.zero_reductions += 1;
-
-        let mut coefficients = FxHashMap::default();
-
-        if let (Some(lt_i), Some(lt_j)) = (fi.leading_monomial(), fj.leading_monomial()) {
-            let lcm = Self::monomial_lcm(lt_i, lt_j);
-            let cofactor_i = Self::monomial_div(&lcm, lt_i);
-            let cofactor_j = Self::monomial_div(&lcm, lt_j);
-
-            let lc_i = fi.leading_coeff();
-            let lc_j = fj.leading_coeff();
-
-            // Coefficient for fi
-            let coeff_i = Polynomial::from_monomial(cofactor_i, BigRational::one() / &lc_i);
-            coefficients.insert(i, coeff_i);
-
-            // Coefficient for fj (negative)
-            let coeff_j = Polynomial::from_monomial(cofactor_j, -(BigRational::one() / &lc_j));
-            coefficients.insert(j, coeff_j);
-
-            Syzygy {
-                coefficients,
-                degree: lcm.total_degree() as usize,
-            }
-        } else {
-            Syzygy {
-                coefficients: FxHashMap::default(),
-                degree: 0,
-            }
-        }
-    }
-
     /// Monomial LCM (per-variable max of exponents). Rewritten 2026-09-18
     /// against the REAL `Monomial::vars()` API – the previous version went
     /// through the `MonomialHelper` stub trait whose `powers()` returned a
@@ -372,16 +179,6 @@ impl SyzygyComputer {
         Monomial::from_powers(pairs)
     }
 
-    /// Monomial division (saturating exponent differences).
-    fn monomial_div(m1: &Monomial, m2: &Monomial) -> Monomial {
-        Monomial::from_powers(m1.vars().iter().filter_map(|vp1| {
-            match m2.vars().iter().find(|vp2| vp2.var == vp1.var) {
-                Some(vp2) => vp1.power.checked_sub(vp2.power).map(|p| (vp1.var, p)),
-                None => Some((vp1.var, vp1.power)),
-            }
-        }))
-    }
-
     /// Check if m1 divides m2.
     fn monomial_divides(m1: &Monomial, m2: &Monomial) -> bool {
         m1.vars().iter().all(|vp1| {
@@ -398,80 +195,11 @@ impl SyzygyComputer {
             .iter()
             .all(|vp1| !m2.vars().iter().any(|vp2| vp2.var == vp1.var))
     }
-
-    /// Get syzygy module.
-    pub fn syzygy_module(&self) -> &[Syzygy] {
-        &self.syzygies
-    }
-
-    /// Get statistics.
-    pub fn stats(&self) -> &SyzygyStats {
-        &self.stats
-    }
-
-    /// Clear critical pairs.
-    pub fn clear(&mut self) {
-        self.critical_pairs.clear();
-        self.criteria_cache.clear();
-    }
 }
-
-// Implement Ord for CriticalPair to use in BinaryHeap
-impl Ord for CriticalPair {
-    fn cmp(&self, other: &Self) -> Ordering {
-        // Higher priority pairs come first (max heap)
-        self.priority
-            .cmp(&other.priority)
-            .then_with(|| self.sugar.cmp(&other.sugar))
-            .then_with(|| self.i.cmp(&other.i))
-            .then_with(|| self.j.cmp(&other.j))
-    }
-}
-
-impl PartialOrd for CriticalPair {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl PartialEq for CriticalPair {
-    fn eq(&self, other: &Self) -> bool {
-        self.i == other.i && self.j == other.j
-    }
-}
-
-impl Eq for CriticalPair {}
 
 impl Default for SyzygyComputer {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-// Helper trait extensions for Polynomial: REAL delegations to
-// `Polynomial`'s native operations. The previous definitions were
-// stubs ("Simplified: return self" for mul_monomial/mul_scalar, zero
-// for from_monomial), which made `compute_s_polynomial` compute
-// fi - fj with no scaling and `create_syzygy` fabricate coefficients
-// – garbage through every path that used them (2026-09-18).
-trait PolynomialSyzygy {
-    fn sugar_degree(&self) -> usize;
-    fn mul_scalar(&self, s: &BigRational) -> Polynomial;
-    fn from_monomial(m: Monomial, coeff: BigRational) -> Polynomial;
-}
-impl PolynomialSyzygy for Polynomial {
-    fn sugar_degree(&self) -> usize {
-        // The sugar heuristic approximated by total degree (as before –
-        // an approximation, not a correctness matter).
-        self.total_degree() as usize
-    }
-
-    fn mul_scalar(&self, s: &BigRational) -> Polynomial {
-        Polynomial::scale(self, s)
-    }
-
-    fn from_monomial(m: Monomial, coeff: BigRational) -> Polynomial {
-        Polynomial::from_terms([Term { coeff, monomial: m }], MonomialOrder::default())
     }
 }
 

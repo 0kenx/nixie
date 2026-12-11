@@ -33,8 +33,8 @@ use super::poly::{MPoly, cmp_monomials, monomial_div, monomial_lcm};
 use crate::polynomial::{Monomial, MonomialOrder, Var};
 use crate::prelude::*;
 use core::cmp::Ordering;
+#[cfg(test)]
 use num_bigint::BigUint;
-
 // Matrix echelonization indexes its columns explicitly (column-major
 // pivot order over row-major sparse rows) – the same rationale as the
 // rational F4 module's module-level allow.
@@ -1337,7 +1337,7 @@ impl GrobnerBasis {
 /// enumeration exceeds the sanity cap (the caller must treat that as
 /// "cannot decide", never as "small").
 #[must_use]
-pub fn standard_monomials(basis: &GrobnerBasis, cap: usize) -> Vec<Monomial> {
+pub(crate) fn standard_monomials(basis: &GrobnerBasis, cap: usize) -> Vec<Monomial> {
     let leadings: Vec<Monomial> = basis
         .basis
         .iter()
@@ -1631,16 +1631,15 @@ pub fn minimal_polynomial(
 
 /// Whether `p` reduces to a nonzero constant modulo `basis`.
 #[must_use]
-pub fn reduces_to_nonzero_constant(f: &FieldCtx, p: &MPoly, basis: &GrobnerBasis) -> Option<bool> {
+#[cfg(test)]
+pub(crate) fn reduces_to_nonzero_constant(
+    f: &FieldCtx,
+    p: &MPoly,
+    basis: &GrobnerBasis,
+) -> Option<bool> {
     let mut budget = GrobnerBudget::new(u64::MAX / 4);
     let nf = normal_form(f, p, basis, &mut budget)?;
     Some(nf.is_nonzero_constant())
-}
-
-/// A constant polynomial from an exact integer.
-#[must_use]
-pub fn constant_poly(f: &FieldCtx, v: &BigUint) -> MPoly {
-    MPoly::constant(f, &f.from_biguint(v))
 }
 
 #[cfg(test)]

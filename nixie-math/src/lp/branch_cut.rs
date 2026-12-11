@@ -429,11 +429,6 @@ impl BranchCutSolver {
     pub fn stats(&self) -> &BranchCutStats {
         &self.stats
     }
-
-    /// Get best solution found.
-    pub fn best_solution(&self) -> Option<&FxHashMap<VarId, BigRational>> {
-        self.best_solution.as_ref()
-    }
 }
 
 #[cfg(test)]

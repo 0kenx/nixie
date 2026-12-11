@@ -223,7 +223,7 @@ impl super::Polynomial {
 
     /// Get the leading term (with respect to monomial order).
     #[inline]
-    pub fn leading_term(&self) -> Option<&Term> {
+    pub(crate) fn leading_term(&self) -> Option<&Term> {
         self.terms.first()
     }
 

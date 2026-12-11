@@ -223,8 +223,8 @@ fn test_operator_overloads() {
 fn test_context() {
     let ctx = ArbitraryFloatContext::new(Precision::new(128), RoundingMode::RoundNearest);
 
-    let a = ctx.from_f64(3.5);
-    let b = ctx.from_f64(2.25);
+    let a = ctx.float_from_f64(3.5);
+    let b = ctx.float_from_f64(2.25);
 
     let sum = ctx.add(&a, &b);
     assert!(approx_eq(
@@ -232,7 +232,7 @@ fn test_context() {
         3.5 + 2.25
     ));
 
-    let sqrt_2 = ctx.sqrt(&ctx.from_f64(2.0));
+    let sqrt_2 = ctx.sqrt(&ctx.float_from_f64(2.0));
     assert!((sqrt_2.to_f64(RoundingMode::RoundNearest) - 2.0f64.sqrt()).abs() < 1e-14);
 }
 

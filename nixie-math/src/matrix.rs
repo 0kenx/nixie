@@ -37,7 +37,8 @@ impl Matrix {
     }
 
     /// Creates a new matrix from a Vec of row vectors.
-    pub fn from_rows(rows: Vec<Vec<Rational64>>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_rows(rows: Vec<Vec<Rational64>>) -> Self {
         if rows.is_empty() {
             return Self::zeros(0, 0);
         }
@@ -91,7 +92,7 @@ impl Matrix {
     }
 
     /// Swaps two rows.
-    pub fn swap_rows(&mut self, i: usize, j: usize) {
+    pub(crate) fn swap_rows(&mut self, i: usize, j: usize) {
         assert!(i < self.rows && j < self.rows);
         if i == j {
             return;
@@ -104,7 +105,7 @@ impl Matrix {
     }
 
     /// Adds a scalar multiple of one row to another: row_i += scalar * row_j
-    pub fn add_row_multiple(&mut self, i: usize, j: usize, scalar: Rational64) {
+    pub(crate) fn add_row_multiple(&mut self, i: usize, j: usize, scalar: Rational64) {
         assert!(i < self.rows && j < self.rows);
         if scalar == Rational64::from(0) {
             return;
@@ -114,15 +115,6 @@ impl Matrix {
             let idx_j = j * self.cols + k;
             let val_j = self.data[idx_j];
             self.data[idx_i] += scalar * val_j;
-        }
-    }
-
-    /// Multiplies a row by a scalar.
-    pub fn scale_row(&mut self, row: usize, scalar: Rational64) {
-        assert!(row < self.rows);
-        for k in 0..self.cols {
-            let idx = row * self.cols + k;
-            self.data[idx] *= scalar;
         }
     }
 
@@ -217,7 +209,7 @@ impl Matrix {
 
     /// Performs LU decomposition with partial pivoting.
     /// Returns (L, U, P) where P is a permutation vector.
-    pub fn lu_decomposition(&self) -> Option<(Matrix, Matrix, Vec<usize>)> {
+    pub(crate) fn lu_decomposition(&self) -> Option<(Matrix, Matrix, Vec<usize>)> {
         if self.rows != self.cols {
             return None; // LU decomposition requires square matrix
         }
@@ -387,7 +379,8 @@ impl Matrix {
     /// orthogonal vectors, and R is adjusted accordingly so that QR = A holds exactly.
     ///
     /// Specifically: `R[j,j] = 1` and the j-th column of Q has squared norm stored implicitly.
-    pub fn qr_decomposition(&self) -> Option<(Matrix, Matrix)> {
+    #[cfg(test)]
+    pub(crate) fn qr_decomposition(&self) -> Option<(Matrix, Matrix)> {
         let m = self.rows;
         let n = self.cols;
 
@@ -459,7 +452,8 @@ impl Matrix {
     /// This requires taking square roots, which may not be exact for rationals.
     /// The function will fail (return None) if any diagonal element during
     /// decomposition is not a perfect rational square.
-    pub fn cholesky_decomposition(&self) -> Option<Matrix> {
+    #[cfg(test)]
+    pub(crate) fn cholesky_decomposition(&self) -> Option<Matrix> {
         if self.rows != self.cols {
             return None; // Must be square
         }
@@ -598,6 +592,7 @@ impl Matrix {
 
 /// Computes the square root of a Rational64 if it's a perfect square.
 /// Returns None if the rational is not a perfect square.
+#[cfg(test)]
 fn rational_sqrt(r: Rational64) -> Option<Rational64> {
     use num_integer::Roots;
     use num_traits::Zero;
@@ -728,60 +723,6 @@ impl SparseMatrix {
             }
         }
         Rational64::from(0)
-    }
-
-    /// Sets the element at position (row, col).
-    /// Note: This is inefficient for CSR format. Consider building the matrix
-    /// incrementally using a builder pattern or from a dense matrix.
-    pub fn set(&mut self, row: usize, col: usize, value: Rational64) {
-        assert!(row < self.rows && col < self.cols);
-
-        if value == Rational64::from(0) {
-            // Remove the element if it exists
-            let start = self.row_ptr[row];
-            let end = self.row_ptr[row + 1];
-
-            for i in start..end {
-                if self.col_indices[i] == col {
-                    self.col_indices.remove(i);
-                    self.values.remove(i);
-                    // Update row pointers
-                    for r in row + 1..=self.rows {
-                        self.row_ptr[r] -= 1;
-                    }
-                    return;
-                }
-            }
-            return;
-        }
-
-        // Find or insert the element
-        let start = self.row_ptr[row];
-        let end = self.row_ptr[row + 1];
-
-        for i in start..end {
-            if self.col_indices[i] == col {
-                // Update existing element
-                self.values[i] = value;
-                return;
-            } else if self.col_indices[i] > col {
-                // Insert new element
-                self.col_indices.insert(i, col);
-                self.values.insert(i, value);
-                // Update row pointers
-                for r in row + 1..=self.rows {
-                    self.row_ptr[r] += 1;
-                }
-                return;
-            }
-        }
-
-        // Append to end of row
-        self.col_indices.insert(end, col);
-        self.values.insert(end, value);
-        for r in row + 1..=self.rows {
-            self.row_ptr[r] += 1;
-        }
     }
 
     /// Sparse matrix-vector multiplication: returns A * v

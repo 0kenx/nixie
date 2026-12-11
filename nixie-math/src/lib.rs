@@ -7,7 +7,6 @@
 //!
 //! ## Linear Arithmetic
 //! - **Simplex**: Dual simplex algorithm for linear programming (LRA theory)
-//! - **Interior Point**: Primal-dual interior point method for large-scale LP
 //! - **Matrix**: Dense and sparse matrix operations with Gaussian elimination
 //! - **Interval**: Interval arithmetic for bound propagation
 //! - **Delta Rational**: Support for strict inequalities in simplex
@@ -15,15 +14,9 @@
 //!
 //! ## Non-Linear Arithmetic
 //! - **Polynomial**: Multivariate polynomial arithmetic with GCD and factorization
-//! - **Rational Function**: Arithmetic on quotients of polynomials (p/q operations)
 //! - **Gröbner**: Gröbner basis computation (Buchberger, F4, and F5 algorithms)
 //! - **Real Closure**: Algebraic number representation and root isolation
 //! - **Hilbert**: Hilbert basis computation for integer cones
-//!
-//! ## Decision Diagrams
-//! - **BDD**: Reduced Ordered Binary Decision Diagrams
-//! - **ZDD**: Zero-suppressed BDDs for sparse set representation
-//! - **ADD**: Algebraic Decision Diagrams for rational-valued functions
 //!
 //! ## Numerical Utilities
 //! - **Rational**: Arbitrary precision rational arithmetic utilities
@@ -37,10 +30,9 @@
 //!   OS facilities that `core` does not provide and are therefore
 //!   available only with `std`: [`blas`], [`mpfr`],
 //!   and
-//!   [`rational::is_prime`] and [`rational::pollard_rho`] (which need a
-//!   random number generator).
+//!   [`rational::is_prime`] (which needs a random number generator).
 //!   Everything else -- polynomials, Gröbner bases, simplex, intervals,
-//!   BDDs, real closure, the transcendental enclosure -- builds in both
+//!   real closure, the transcendental enclosure -- builds in both
 //!   configurations; the `std`-only `f64` methods it calls come from
 //!   the `F64Ext` trait (exported without `std`, `libm` underneath), so a
 //!   call site is written once.
@@ -60,24 +52,6 @@
 //!
 //! // Compute x * x = x^2
 //! let p_squared = p.clone() * p.clone();
-//! ```
-//!
-//! ## BDD Operations
-//!
-//! ```
-//! use nixie_math::bdd::BddManager;
-//!
-//! let mut mgr = BddManager::new();
-//!
-//! // Create variables (VarId is u32)
-//! let x = mgr.variable(0);
-//! let y = mgr.variable(1);
-//!
-//! // Compute x AND y
-//! let and_xy = mgr.and(x, y);
-//!
-//! // Compute x OR y
-//! let or_xy = mgr.or(x, y);
 //! ```
 //!
 //! ## BLAS Operations
@@ -333,7 +307,6 @@ impl F64Ext for f64 {
 mod prelude;
 
 pub mod algebraic;
-pub mod bdd;
 #[cfg(feature = "std")]
 pub mod blas;
 #[cfg(feature = "std")]
@@ -352,13 +325,7 @@ pub mod polynomial;
 pub mod rational;
 pub mod realclosure;
 pub mod simplex;
-pub(crate) mod simplex_solver;
 pub mod transcendental;
-
-pub use simplex_solver::{
-    Constraint as SimplexConstraint, ConstraintKind, SimplexError, SimplexSolver, SolveResult,
-    SolveStatus,
-};
 
 #[cfg(test)]
 mod integration_tests;

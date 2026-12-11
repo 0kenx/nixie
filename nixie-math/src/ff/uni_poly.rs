@@ -262,7 +262,7 @@ impl UniPoly {
 
     /// Reduce modulo `m` (via `divrem`).
     #[must_use]
-    pub fn reduce_mod(&self, f: &FieldCtx, m: &Self) -> Self {
+    pub(crate) fn reduce_mod(&self, f: &FieldCtx, m: &Self) -> Self {
         match self.divrem(f, m) {
             Some((_, r)) => r,
             None => self.clone(),
@@ -293,7 +293,8 @@ impl UniPoly {
     /// Frobenius. Here we return the honest quotient, which for `f = g^p`
     /// is `1`.
     #[must_use]
-    pub fn squarefree_part(&self, f: &FieldCtx) -> Self {
+    #[cfg(test)]
+    pub(crate) fn squarefree_part(&self, f: &FieldCtx) -> Self {
         let d = self.derivative(f);
         if d.is_zero() {
             return Self::constant(f, &f.one());

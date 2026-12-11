@@ -351,7 +351,8 @@ impl FieldCtx {
     /// segments (it has no inverse) and inverts to `None` individually
     /// without poisoning its neighbours.
     #[must_use]
-    pub fn batch_inv(&self, values: &[Limbs]) -> Vec<Option<Limbs>> {
+    #[cfg(test)]
+    pub(crate) fn batch_inv(&self, values: &[Limbs]) -> Vec<Option<Limbs>> {
         let mut out: Vec<Option<Limbs>> = vec![None; values.len()];
         let mut seg_start = 0usize;
         while seg_start < values.len() {
@@ -371,6 +372,7 @@ impl FieldCtx {
 
     /// The standard trick on one all-nonzero segment: prefix products, one
     /// inversion, a backward walk.
+    #[cfg(test)]
     fn batch_inv_segment(&self, seg: &[Limbs], out: &mut [Option<Limbs>]) {
         debug_assert_eq!(seg.len(), out.len());
         let mut prefix: Vec<Limbs> = Vec::with_capacity(seg.len());

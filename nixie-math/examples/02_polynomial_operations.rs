@@ -24,9 +24,5 @@ fn main() {
     println!("Polynomial modules available:");
     println!("  - nixie_math::polynomial::Polynomial - Core polynomial type");
     println!("  - nixie_math::polynomial::gcd - GCD algorithms");
-    println!("  - nixie_math::polynomial::factorization - Factorization");
-    println!("  - nixie_math::polynomial::root_isolation - Root isolation (Sturm, etc.)");
-    println!("  - nixie_math::polynomial::interpolation - Lagrange/Newton interpolation");
-    println!("  - nixie_math::polynomial::resultant - Resultant computation");
     println!("\nSee the module documentation for detailed usage.");
 }

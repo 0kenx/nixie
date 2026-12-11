@@ -60,7 +60,7 @@ impl RootBudget {
 /// Computed as `gcd(f, x^p − x mod f)`; `x^p mod f` is one modular
 /// exponentiation, `O(deg² log p)` field multiplications. `None` means
 /// budget exhaustion (the caller must answer `Unknown`).
-pub fn distinct_roots_poly(
+pub(crate) fn distinct_roots_poly(
     f: &FieldCtx,
     poly: &UniPoly,
     budget: &mut RootBudget,

@@ -23,7 +23,8 @@ pub struct Automorphism {
 ///
 /// Group of automorphisms that fix the base field.
 #[derive(Clone, Debug)]
-pub struct GaloisGroup {
+#[cfg(test)]
+pub(crate) struct GaloisGroup {
     /// All automorphisms in the group
     pub elements: Vec<Automorphism>,
     /// Multiplication table (composition of automorphisms)
@@ -32,8 +33,10 @@ pub struct GaloisGroup {
     pub extension_id: ExtensionId,
 }
 
+#[cfg(test)]
 impl GaloisGroup {
     /// Create a new Galois group.
+    #[cfg(test)]
     pub fn new(extension_id: ExtensionId) -> Self {
         Self {
             elements: Vec::new(),
@@ -43,16 +46,19 @@ impl GaloisGroup {
     }
 
     /// Add an automorphism to the group.
-    pub fn add_automorphism(&mut self, aut: Automorphism) {
+    #[cfg(test)]
+    pub(crate) fn add_automorphism(&mut self, aut: Automorphism) {
         self.elements.push(aut);
     }
 
     /// Compute the group order (number of elements).
+    #[cfg(test)]
     pub fn order(&self) -> usize {
         self.elements.len()
     }
 
     /// Compute the composition of two automorphisms.
+    #[cfg(test)]
     pub fn compose(&mut self, i: usize, j: usize) -> Option<usize> {
         // Check cache
         if let Some(&k) = self.mult_table.get(&(i, j)) {
@@ -97,31 +103,9 @@ impl GaloisGroup {
         Some(k)
     }
 
-    /// Compute the inverse of an automorphism.
-    pub fn inverse(&self, i: usize) -> Option<usize> {
-        if i >= self.elements.len() {
-            return None;
-        }
-
-        let aut = &self.elements[i];
-        let mut inv_perm = vec![0; aut.root_permutation.len()];
-
-        for (idx, &target) in aut.root_permutation.iter().enumerate() {
-            inv_perm[target] = idx;
-        }
-
-        // Find this permutation in the group
-        for (j, other) in self.elements.iter().enumerate() {
-            if other.root_permutation == inv_perm {
-                return Some(j);
-            }
-        }
-
-        None
-    }
-
     /// Check if the group is abelian (commutative).
-    pub fn is_abelian(&mut self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_abelian(&mut self) -> bool {
         for i in 0..self.elements.len() {
             for j in 0..self.elements.len() {
                 let ij = self.compose(i, j);
@@ -132,181 +116,6 @@ impl GaloisGroup {
                 }
             }
         }
-        true
-    }
-
-    /// Find all subgroups of this Galois group.
-    pub fn subgroups(&mut self) -> Vec<Vec<usize>> {
-        let n = self.elements.len();
-        let mut subgroups = Vec::new();
-
-        // Trivial subgroup {e}
-        subgroups.push(vec![0]);
-
-        // Enumerate all subsets and check group property
-        for subset_bits in 1..(1 << n) {
-            let mut subset = Vec::new();
-            for i in 0..n {
-                if (subset_bits >> i) & 1 == 1 {
-                    subset.push(i);
-                }
-            }
-
-            if self.is_subgroup(&subset) {
-                subgroups.push(subset);
-            }
-        }
-
-        subgroups
-    }
-
-    /// Check if a subset forms a subgroup.
-    fn is_subgroup(&mut self, subset: &[usize]) -> bool {
-        if subset.is_empty() {
-            return false;
-        }
-
-        // Must contain identity (element 0)
-        if !subset.contains(&0) {
-            return false;
-        }
-
-        // Check closure under composition
-        for &i in subset {
-            for &j in subset {
-                if let Some(k) = self.compose(i, j) {
-                    if !subset.contains(&k) {
-                        return false;
-                    }
-                } else {
-                    return false;
-                }
-            }
-        }
-
-        // Check inverses
-        for &i in subset {
-            if let Some(inv) = self.inverse(i) {
-                if !subset.contains(&inv) {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-        }
-
-        true
-    }
-
-    /// Compute the fixed field of a subgroup.
-    ///
-    /// Returns indices of elements fixed by all automorphisms in the subgroup.
-    pub fn fixed_field(&self, subgroup: &[usize]) -> Vec<usize> {
-        if subgroup.is_empty() || self.elements.is_empty() {
-            return Vec::new();
-        }
-
-        let first_aut = &self.elements[subgroup[0]];
-        let n_roots = first_aut.root_permutation.len();
-
-        let mut fixed = Vec::new();
-
-        for root_idx in 0..n_roots {
-            let mut is_fixed = true;
-
-            for &aut_idx in subgroup {
-                if aut_idx >= self.elements.len() {
-                    continue;
-                }
-
-                let aut = &self.elements[aut_idx];
-                if aut.root_permutation.get(root_idx).copied() != Some(root_idx) {
-                    is_fixed = false;
-                    break;
-                }
-            }
-
-            if is_fixed {
-                fixed.push(root_idx);
-            }
-        }
-
-        fixed
-    }
-
-    /// Check if the extension is Galois (normal and separable).
-    ///
-    /// For this, the Galois group order should equal the extension degree.
-    pub fn is_galois(&self, extension_degree: usize) -> bool {
-        self.order() == extension_degree
-    }
-
-    /// Determine if the polynomial is solvable by radicals.
-    ///
-    /// A polynomial is solvable by radicals if and only if its Galois group is solvable.
-    pub fn is_solvable(&mut self) -> bool {
-        self.is_solvable_helper(&(0..self.elements.len()).collect::<Vec<_>>())
-    }
-
-    /// Recursive check for solvability.
-    fn is_solvable_helper(&mut self, group: &[usize]) -> bool {
-        if group.len() <= 1 {
-            return true; // Trivial group is solvable
-        }
-
-        // Find a normal subgroup with abelian quotient
-        let subgroups = self.subgroups();
-
-        for subgroup in subgroups {
-            if subgroup.len() >= group.len() || subgroup.is_empty() {
-                continue;
-            }
-
-            // Check if subgroup is normal
-            if !self.is_normal_subgroup(group, &subgroup) {
-                continue;
-            }
-
-            // Check if quotient group is abelian
-            // For simplicity, just check if subgroup itself is solvable
-            if self.is_solvable_helper(&subgroup) {
-                return true;
-            }
-        }
-
-        false
-    }
-
-    /// Check if H is a normal subgroup of G.
-    ///
-    /// H is normal if gHg⁻¹ = H for all g in G.
-    fn is_normal_subgroup(&mut self, g: &[usize], h: &[usize]) -> bool {
-        let h_set: HashSet<usize> = h.iter().copied().collect();
-
-        for &g_elem in g {
-            let g_inv = match self.inverse(g_elem) {
-                Some(inv) => inv,
-                None => return false,
-            };
-
-            for &h_elem in h {
-                // Compute g * h * g⁻¹
-                let gh = match self.compose(g_elem, h_elem) {
-                    Some(x) => x,
-                    None => return false,
-                };
-
-                let ghg_inv = match self.compose(gh, g_inv) {
-                    Some(x) => x,
-                    None => return false,
-                };
-
-                if !h_set.contains(&ghg_inv) {
-                    return false;
-                }
-            }
-        }
-
         true
     }
 }
@@ -464,11 +273,14 @@ impl Discriminant {
 }
 
 /// Galois group computation for specific polynomial types.
-pub struct GaloisComputation;
+#[cfg(test)]
+pub(crate) struct GaloisComputation;
 
+#[cfg(test)]
 impl GaloisComputation {
     /// Compute Galois group for a quadratic polynomial ax² + bx + c.
-    pub fn quadratic_galois_group(
+    #[cfg(test)]
+    pub(crate) fn quadratic_galois_group(
         a: &BigRational,
         b: &BigRational,
         c: &BigRational,
@@ -499,6 +311,7 @@ impl GaloisComputation {
     }
 
     /// Check if a rational number is a perfect square.
+    #[cfg(test)]
     fn is_perfect_square(r: &BigRational) -> bool {
         // Check if both numerator and denominator are perfect squares
         let numer = r.numer();
@@ -508,6 +321,7 @@ impl GaloisComputation {
     }
 
     /// Check if a BigInt is a perfect square.
+    #[cfg(test)]
     fn is_perfect_square_int(n: &num_bigint::BigInt) -> bool {
         if n.sign() == num_bigint::Sign::Minus {
             return false;
@@ -515,64 +329,6 @@ impl GaloisComputation {
 
         let sqrt = n.sqrt();
         &(&sqrt * &sqrt) == n
-    }
-
-    /// Compute Galois group for a cubic polynomial.
-    ///
-    /// Cubic Galois groups are subgroups of S₃:
-    /// - Trivial (order 1) if all roots are rational
-    /// - ℤ/3ℤ (order 3) if discriminant is a perfect square
-    /// - S₃ (order 6) otherwise
-    pub fn cubic_galois_group(poly: &[BigRational]) -> Option<GaloisGroup> {
-        if poly.len() != 4 {
-            return None;
-        }
-
-        let disc = Discriminant::compute(poly)?;
-
-        let mut group = GaloisGroup::new(ExtensionId(1));
-
-        // Identity
-        group.add_automorphism(Automorphism {
-            root_permutation: vec![0, 1, 2],
-            extension_id: ExtensionId(1),
-        });
-
-        if Self::is_perfect_square(&disc) {
-            // Order 3: cyclic group ℤ/3ℤ
-            group.add_automorphism(Automorphism {
-                root_permutation: vec![1, 2, 0], // (0 1 2) cycle
-                extension_id: ExtensionId(1),
-            });
-            group.add_automorphism(Automorphism {
-                root_permutation: vec![2, 0, 1], // (0 2 1) cycle
-                extension_id: ExtensionId(1),
-            });
-        } else {
-            // Order 6: full symmetric group S₃
-            group.add_automorphism(Automorphism {
-                root_permutation: vec![1, 0, 2], // (0 1) transposition
-                extension_id: ExtensionId(1),
-            });
-            group.add_automorphism(Automorphism {
-                root_permutation: vec![0, 2, 1], // (1 2) transposition
-                extension_id: ExtensionId(1),
-            });
-            group.add_automorphism(Automorphism {
-                root_permutation: vec![2, 1, 0], // (0 2) transposition
-                extension_id: ExtensionId(1),
-            });
-            group.add_automorphism(Automorphism {
-                root_permutation: vec![1, 2, 0], // (0 1 2) cycle
-                extension_id: ExtensionId(1),
-            });
-            group.add_automorphism(Automorphism {
-                root_permutation: vec![2, 0, 1], // (0 2 1) cycle
-                extension_id: ExtensionId(1),
-            });
-        }
-
-        Some(group)
     }
 }
 
