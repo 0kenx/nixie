@@ -327,3 +327,56 @@ fn numeric_array_arrangements_close_over_a_thirteen_point_interval() {
         assert_eq!(run(&script), ["unsat"], "{script}");
     }
 }
+
+/// A watch moved onto a parked literal makes it relevant again.  The
+/// quasigroup cell's unit axiom ends in `(or (= e0 unit) … (= e5 unit))`;
+/// three of its disjuncts were decided false mid-descent, the clause's
+/// watches moved onto two of the three left, and those stayed parked – the
+/// deferral's memo was dated by the search epoch alone, which an
+/// assignment does not change.  The model gave `unit` a value of its own
+/// and the printed-model net read the disjunction false: `unknown` for z3's
+/// `sat`.  The memo is dated by the watches placed on a variable's lists
+/// since (`nixie_sat`'s `TouchTable`).  The corpus file is external: the
+/// test is skipped where it is absent.
+#[test]
+fn a_watch_moved_onto_a_parked_literal_decides_it() {
+    for (cell, expected) in [
+        ("QG-classification/loops6/iso_brn056.smt2", "sat"),
+        ("QG-classification/loops6/iso_icl050.smt2", "unsat"),
+    ] {
+        let Some(script) =
+            nixie_testcorpus::read_opt(&format!("smt-lib/non-incremental/QF_UF/{cell}"))
+        else {
+            continue;
+        };
+        assert_eq!(run(&script), [expected], "{cell}");
+    }
+}
+
+/// `(distinct (h (select a x)) (h (select a y)))`: the two results are kept
+/// apart, so the two rows must differ, and the rows differ only if the
+/// search decides `x` against `y`.  Under the arm nothing needed
+/// `(= (select a x) (select a y))` – congruence lives in the e-graph, not
+/// in a clause – so it stayed unassigned and the model builder gave both
+/// rows one value, two spellings of the constant array read equal by the
+/// printed-model net: `unknown` for a `sat`.  A committed `f(A) ≠ f(B)`
+/// now asks for the arrangement of every pair of its arguments the search
+/// has not decided.
+#[test]
+fn arguments_of_distinguished_applications_are_arranged() {
+    let out = run("(set-logic ALL)
+        (declare-datatype E ((ea) (eb) (ec)))
+        (declare-const x Int) (declare-const y Int)
+        (assert (<= 0 x 4)) (assert (<= 0 y 4))
+        (declare-fun h ((Array Int E)) Int)
+        (declare-const a (Array Int (Array Int E)))
+        (assert (distinct (h (select a x)) (h (select a y))))
+        (assert (= (select (select a x) 0) ea))
+        (check-sat)
+        (get-value ((distinct (h (select a x)) (h (select a y)))))
+        (push 1) (assert (= x y)) (check-sat) (pop 1) (check-sat)");
+    assert_eq!(out[0], "sat", "{out:?}");
+    assert!(out[1].ends_with("true))"), "{out:?}");
+    assert_eq!(out[2], "unsat", "{out:?}");
+    assert_eq!(out[3], "sat", "{out:?}");
+}

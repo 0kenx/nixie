@@ -31,7 +31,7 @@ impl Solver {
         let mut queue = session.queue;
         let mut arena = self.clauses.propagation();
         let csr_mode = self.watches.csr_mode;
-        let (destinations, phantom, ghost_debt, csr) = self.watches.propagation_parts();
+        let (destinations, phantom, ghost_debt, csr, touch) = self.watches.propagation_parts();
         let stable_mode = self.restarts.stable;
         let graph = &self.binary_graph;
         let ticks = if self.restarts.stable {
@@ -255,6 +255,7 @@ impl Solver {
                     } else {
                         None
                     },
+                    touch: &mut *touch,
                 };
                 let r1 = list_kernel::scan_list(
                     span,
@@ -310,6 +311,7 @@ impl Solver {
                     destinations: &mut *destinations,
                     csr: &mut *csr,
                     swapped: false,
+                    touch: &mut *touch,
                 };
                 list_kernel::scan_list(
                     &mut watches,

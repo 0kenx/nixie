@@ -1781,6 +1781,9 @@ impl Solver {
         // chosen at construction from the configuration's knobs (ADR 0028).
         let csr_mode = CsrMode::from_knobs(&config.knobs);
         let scan_probes = crate::solver::propagate::list_kernel::ScanProbes::new(&config.knobs);
+        // Relevancy dates a deferral by the watches placed since (the
+        // mode's own bookkeeping; nothing is written under the plain search).
+        let track_touches = config.relevancy != 0;
 
         Self {
             restarts: state::Restarts {
@@ -1838,7 +1841,12 @@ impl Solver {
             num_vars: 0,
             clauses: ClauseDatabase::new(),
             trail: Trail::new(0),
-            watches: WatchLists::with_csr_mode(0, csr_mode),
+            watches: {
+                #[allow(unused_mut, reason = "mutated only under relevancy")]
+                let mut watches = WatchLists::with_csr_mode(0, csr_mode);
+                watches.set_touch_tracking(track_touches);
+                watches
+            },
             probes: state::Probes {
                 #[cfg(test)]
                 propagate_legacy_oracle: false,

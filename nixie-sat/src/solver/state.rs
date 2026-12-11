@@ -198,6 +198,15 @@ pub(crate) struct LratIds {
     pub(super) lrat_minimized: Vec<i32>,
 }
 
+/// The date a relevancy deferral is memoised under (see
+/// [`Phases::relevancy_irrel_epoch`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RelevancyStamp {
+    pub(super) base: u64,
+    pub(super) pos: u64,
+    pub(super) neg: u64,
+}
+
 /// Saved, best and target phases, rephasing and the SAT-caching schedule.
 #[derive(Debug)]
 pub(crate) struct Phases {
@@ -208,13 +217,17 @@ pub(crate) struct Phases {
     /// [`BranchSource`]; set inside [`Solver::pick_branch_var`], read by the
     /// optional decision tracer.
     pub(super) last_branch_source: BranchSource,
-    /// Relevancy (`NIXIE_SAT_RELEVANCY=1`): the search epoch – the trail's
-    /// backtrack count plus the clause database's and the binary graph's
-    /// ever-added counts – at which each variable was last found to have no
-    /// unsatisfied clause (`u64::MAX`: never).  Within one epoch that can
-    /// only stay true: an assignment satisfies clauses, never unsatisfies
-    /// one, and a clause is added only with a new epoch.
-    pub(super) relevancy_irrel_epoch: Vec<u64>,
+    /// Relevancy (`NIXIE_SAT_RELEVANCY=1`): the date at which each variable
+    /// was last found to have no unsatisfied clause (`u64::MAX`: never) –
+    /// the search epoch (the trail's backtrack count plus the clause
+    /// database's and the binary graph's ever-added counts) and the clock of
+    /// the last watch placed on either of its lists.  Within one epoch an
+    /// assignment satisfies clauses and never unsatisfies one, and a clause
+    /// is added only with a new epoch; what an assignment does change is
+    /// which literals a clause is watched by – a falsified watch moves onto
+    /// an unassigned literal, and that literal's variable is relevant from
+    /// then on.
+    pub(super) relevancy_irrel_epoch: Vec<RelevancyStamp>,
     /// Variables found irrelevant and popped off the VSIDS heap: out of the
     /// heap until a rescan at a drained heap finds one of theirs unsatisfied.
     pub(super) relevancy_deferred: Vec<Var>,

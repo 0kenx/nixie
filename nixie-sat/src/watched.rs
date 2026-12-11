@@ -153,6 +153,45 @@ pub struct WatchLists {
     /// `None` on default paths: every mirror below is a single None-check,
     /// and nothing on a default path constructs one.
     csr: Option<CsrWatchLists>,
+    /// Relevancy bookkeeping, under that search mode only
+    /// ([`TouchTable`]): `None` under the plain search.
+    pub(crate) touch: Option<TouchTable>,
+}
+
+/// The relevancy search's watch bookkeeping: the clock of the last watch
+/// placed on each literal's list.
+///
+/// A variable found with no unsatisfied clause it is watched by keeps that
+/// property until one of its clauses is watched by it again – and that is
+/// what an assignment does, within a search epoch: a falsified watch of an
+/// unsatisfied clause moves onto an unassigned literal.  Six disjuncts
+/// `(= e_k unit)`, three decided false: the clause's watches moved onto two
+/// of the three left, the model gave `unit` a value of its own, and the
+/// printed-model net read the disjunction false.  Every placement of a
+/// watch is dated here ([`WatchLists::add`], the propagation kernels'
+/// destination pushes) and a deferral's stamp reads the two dates of its
+/// variable's lists ([`WatchLists::touch_of`]).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TouchTable {
+    clock: u64,
+    touched: Vec<u64>,
+}
+
+impl TouchTable {
+    #[inline]
+    pub(crate) fn note(&mut self, lit: Lit) {
+        self.clock += 1;
+        let code = lit.code() as usize;
+        if self.touched.len() <= code {
+            self.touched.resize(code + 1, 0);
+        }
+        self.touched[code] = self.clock;
+    }
+
+    #[inline]
+    fn of(&self, lit: Lit) -> u64 {
+        self.touched.get(lit.code() as usize).copied().unwrap_or(0)
+    }
 }
 
 /// Packed snapshot of a [`WatchLists`] (see [`WatchLists::packed_snapshot`]):
@@ -1147,6 +1186,7 @@ pub(crate) type PropagationParts<'a> = (
     &'a [u32],
     &'a mut [u32],
     &'a mut Option<CsrWatchLists>,
+    &'a mut Option<TouchTable>,
 );
 
 impl WatchLists {
@@ -1156,6 +1196,7 @@ impl WatchLists {
             &self.bin_phantom,
             &mut self.ghost_debt,
             &mut self.csr,
+            &mut self.touch,
         )
     }
 
@@ -1186,6 +1227,7 @@ impl WatchLists {
             },
             bin_phantom: vec![0; num_vars * 2],
             ghost_debt: vec![0; num_vars * 2],
+            touch: None,
             // The CSR shadow is a diagnostic/experimental mirror, documented
             // "Default off; the flag-off path is byte-identical" – but it was
             // attached unconditionally, so every `add` paid `push_overflow`
@@ -1375,6 +1417,9 @@ impl WatchLists {
     // always is load-bearing for the flag-off screen bar.
     #[inline(always)]
     pub fn add(&mut self, lit: Lit, watcher: Watcher) {
+        if let Some(touch) = &mut self.touch {
+            touch.note(lit);
+        }
         crate::mut_trace!(
             lit.index(),
             "side=vec act=push ref={} blk={} path=add",
@@ -1399,11 +1444,31 @@ impl WatchLists {
     /// worker-class).
     #[inline(always)]
     pub(crate) fn push_only(&mut self, lit: Lit, watcher: Watcher) {
+        if let Some(touch) = &mut self.touch {
+            touch.note(lit);
+        }
         let idx = lit.index();
         if idx >= self.watches.len() {
             self.watches.resize(idx + 1, Vec::new());
         }
         self.watches[idx].push(watcher);
+    }
+
+    /// Start or stop dating the watches placed on each list
+    /// ([`Self::touch_of`]): the relevancy search's bookkeeping.
+    pub(crate) fn set_touch_tracking(&mut self, on: bool) {
+        self.touch = if on {
+            Some(TouchTable::default())
+        } else {
+            None
+        };
+    }
+
+    /// The clock of the last watch placed on `lit`'s list (0: none – also
+    /// while nothing is tracked).
+    #[must_use]
+    pub(crate) fn touch_of(&self, lit: Lit) -> u64 {
+        self.touch.as_ref().map_or(0, |t| t.of(lit))
     }
 
     /// Get the watch list for a literal

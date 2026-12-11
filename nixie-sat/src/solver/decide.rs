@@ -1,5 +1,6 @@
 //! Decision heuristics, phase saving, backtracking, and restarts
 
+use super::state::RelevancyStamp;
 use super::*;
 
 /// A clause of a noted equality's trichotomy family (see
@@ -254,6 +255,7 @@ impl Solver {
     /// relevancy`'s values).
     pub fn set_relevancy(&mut self, mode: u8) {
         self.config.relevancy = mode;
+        self.watches.set_touch_tracking(mode != 0);
     }
 
     /// Mark `var` as decided by relevancy like any clause's variable: one a
@@ -420,9 +422,6 @@ impl Solver {
 
     /// The relevancy epoch: the trail's backtrack count plus the clause
     /// database's and the binary graph's ever-added counts, each monotone.
-    /// Within one epoch a variable found with no unsatisfied clause keeps
-    /// that property (assignments only satisfy clauses; a clause is added
-    /// or a literal unassigned only with a new epoch).
     #[cfg(feature = "std")]
     pub(super) fn relevancy_epoch(&self) -> u64 {
         self.trail
@@ -431,24 +430,48 @@ impl Solver {
             .wrapping_add(self.binary_graph.added_ever)
     }
 
+    /// The date a deferral of `v` is memoised under: the epoch, and the
+    /// clock of the last watch placed on either of `v`'s lists.  A variable
+    /// found with no unsatisfied *watched* clause keeps that property until
+    /// one of its clauses is watched by it again – which a falsified watch
+    /// of that clause does, on assignment, within the epoch.  (Six
+    /// disjuncts `(= e_k unit)`, three of them decided false: the clause's
+    /// watches moved onto two of the three left, the model gave `unit` its
+    /// own value, and the printed-model net read the disjunction false.)
+    #[cfg(feature = "std")]
+    fn relevancy_stamp(&self, v: Var) -> RelevancyStamp {
+        RelevancyStamp {
+            base: self.relevancy_epoch(),
+            pos: self.watches.touch_of(Lit::pos(v)),
+            neg: self.watches.touch_of(Lit::neg(v)),
+        }
+    }
+
     /// Relevancy: `v` is decided now (some clause of its is unsatisfied),
     /// or found without one – memoised for the epoch and parked in
     /// [`Phases::relevancy_deferred`], out of the heap until
     /// [`Solver::pick_among_deferred`] finds a clause of its unsatisfied.
     #[cfg(feature = "std")]
     pub(super) fn relevant_or_defer(&mut self, v: Var) -> bool {
-        let epoch = self.relevancy_epoch();
+        let stamp = self.relevancy_stamp(v);
         let memo = self.phases.relevancy_irrel_epoch.get(v.index()).copied();
-        let fresh = memo == Some(epoch);
+        let fresh = memo == Some(stamp);
         if !fresh && self.relevant(v) {
             return true;
         }
         if !fresh {
             let memos = &mut self.phases.relevancy_irrel_epoch;
             if memos.len() <= v.index() {
-                memos.resize(v.index() + 1, u64::MAX);
+                memos.resize(
+                    v.index() + 1,
+                    RelevancyStamp {
+                        base: u64::MAX,
+                        pos: u64::MAX,
+                        neg: u64::MAX,
+                    },
+                );
             }
-            memos[v.index()] = epoch;
+            memos[v.index()] = stamp;
         }
         self.phases.relevancy_deferred.push(v);
         false
@@ -459,7 +482,6 @@ impl Solver {
     /// once per epoch; one still without an unsatisfied clause stays parked.
     #[cfg(feature = "std")]
     pub(super) fn pick_among_deferred(&mut self) -> Option<Var> {
-        let epoch = self.relevancy_epoch();
         let mut i = 0;
         while i < self.phases.relevancy_deferred.len() {
             let var = self.phases.relevancy_deferred[i];
@@ -467,8 +489,9 @@ impl Solver {
                 self.phases.relevancy_deferred.swap_remove(i);
                 continue;
             }
+            let stamp = self.relevancy_stamp(var);
             let memo = self.phases.relevancy_irrel_epoch.get(var.index()).copied();
-            if memo == Some(epoch) {
+            if memo == Some(stamp) {
                 i += 1;
                 continue;
             }
@@ -476,7 +499,7 @@ impl Solver {
                 self.phases.relevancy_deferred.swap_remove(i);
                 return Some(var);
             }
-            self.phases.relevancy_irrel_epoch[var.index()] = epoch;
+            self.phases.relevancy_irrel_epoch[var.index()] = stamp;
             i += 1;
         }
         None

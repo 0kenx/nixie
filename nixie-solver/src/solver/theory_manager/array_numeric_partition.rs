@@ -23,6 +23,7 @@ impl TheoryManager<'_> {
     /// numeric results, or induces new array equalities whose read consequences
     /// have not been refined. Compatible scalar partitions need no extra atoms.
     pub(super) fn check_array_numeric_partition(&mut self) {
+        self.split_arguments_of_distinguished_applications();
         let mut terms: Vec<_> = self
             .theories
             .euf()
@@ -139,6 +140,111 @@ impl TheoryManager<'_> {
         self.theories.euf().pop();
         if needs_split {
             self.arrangement_splits.extend(pairs);
+        }
+    }
+
+    /// A committed `f(A) ≠ f(B)` says its arguments differ, and a model in
+    /// which `A` and `B` are one value is no model.  The plain search
+    /// decides `(= A B)` in its own descent – a care split, or a free choice
+    /// – and the conflict `A = B → f(A) = f(B)` teaches it `A ≠ B`, which
+    /// the array theory's extensionality then turns into a differing read.
+    /// Under the relevancy search nothing needs that equality: it has no
+    /// clause (congruence lives in the e-graph), its sort has no
+    /// trichotomy, and so it stayed unassigned while the model builder gave
+    /// the two rows one value – two spellings of `((as const ..) ea)`, read
+    /// equal by the printed-model net, `(distinct (h (select a x)) (h
+    /// (select a y)))` false on a `sat`.  The disequality is read through
+    /// the e-graph: its sides are often the purification proxies of the two
+    /// results, and the applications are the members of their classes.
+    /// Numeric arguments are the care graph's
+    /// (`arrange_model_equal_pairs`, by arithmetic value); every other sort
+    /// is asked for here, by structure alone.
+    fn split_arguments_of_distinguished_applications(&mut self) {
+        // The plain search decides these equalities itself.
+        if self.round.knobs.sat_relevancy == 0 {
+            return;
+        }
+        for (l, r) in self.theories.euf().live_diseq_pairs() {
+            let (Some(nl), Some(nr)) = (
+                self.theories.euf().term_to_node(l),
+                self.theories.euf().term_to_node(r),
+            ) else {
+                continue;
+            };
+            let (rl, rr) = (
+                self.theories.euf().find_immutable(nl),
+                self.theories.euf().find_immutable(nr),
+            );
+            let left = self.theories.euf().class_members(rl);
+            let right = self.theories.euf().class_members(rr);
+            for &al in &left {
+                let Some(fl) = self.theories.euf().node_func(al) else {
+                    continue;
+                };
+                // One argument: `f(A) ≠ f(B)` is `A ≠ B`.  With more, the
+                // two tuples differ, which says no single argument does –
+                // and the reads of the array theory are all binary.
+                if self
+                    .theories
+                    .euf()
+                    .node_args(al)
+                    .is_some_and(|args| args.len() != 1)
+                {
+                    continue;
+                }
+                for &ar in &right {
+                    if self.theories.euf().node_func(ar) != Some(fl) {
+                        continue;
+                    }
+                    let largs = self
+                        .theories
+                        .euf()
+                        .node_args(al)
+                        .cloned()
+                        .unwrap_or_default();
+                    let rargs = self
+                        .theories
+                        .euf()
+                        .node_args(ar)
+                        .cloned()
+                        .unwrap_or_default();
+                    for (&a, &b) in largs.iter().zip(rargs.iter()) {
+                        if a == b || self.theories.euf().are_equal_immutable(a, b) {
+                            continue;
+                        }
+                        let (Some(ta), Some(tb)) = (
+                            self.theories.euf().node_term(a),
+                            self.theories.euf().node_term(b),
+                        ) else {
+                            continue;
+                        };
+                        let decided = self.tables.term_to_var.iter().any(|(&atom, &var)| {
+                            matches!(
+                                self.manager.get(atom).map(|d| &d.kind),
+                                Some(TermKind::Eq(x, y))
+                                    if (*x, *y) == (ta, tb) || (*x, *y) == (tb, ta)
+                            ) && self.is_level_assigned(var)
+                        });
+                        // Numeric arguments are the care graph's (by arithmetic
+                        // value, `arrange_model_equal_pairs` and the grouping
+                        // below); constants apart are not a question.
+                        let numeric = |t: TermId| {
+                            self.manager.get(t).is_some_and(|d| {
+                                d.sort == self.manager.sorts.int_sort
+                                    || d.sort == self.manager.sorts.real_sort
+                            })
+                        };
+                        if decided
+                            || numeric(ta)
+                            || self.theories.euf().are_proven_disequal(a, b)
+                            || self.theories.euf().classes_value_apart(a, b)
+                        {
+                            continue;
+                        }
+                        self.arrangement_splits.push((ta, tb));
+                    }
+                }
+            }
         }
     }
 }

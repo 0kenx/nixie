@@ -66,11 +66,16 @@ pub(super) struct VecDest<'a, const MIRROR: bool> {
     /// Whether a swapped-dual `VecScanMirror` rides this scan (its CSR
     /// side is mirrored, not authoritative).
     pub(super) swapped: bool,
+    /// The relevancy search's watch bookkeeping (see `TouchTable`).
+    pub(super) touch: &'a mut Option<crate::watched::TouchTable>,
 }
 
 impl<const MIRROR: bool> ScanDest for VecDest<'_, MIRROR> {
     #[inline]
     fn push(&mut self, _scanned_code: usize, key: Lit, watcher: Watcher) {
+        if let Some(touch) = self.touch.as_mut() {
+            touch.note(key);
+        }
         crate::mut_trace!(
             key.index(),
             "side=vec act=push ref={} blk={} path=push_watch",
@@ -78,6 +83,9 @@ impl<const MIRROR: bool> ScanDest for VecDest<'_, MIRROR> {
             watcher.blocker.code()
         );
         self.destinations[key.index()].push(watcher);
+        if let Some(touch) = self.touch.as_mut() {
+            touch.note(key);
+        }
         if MIRROR && let Some(c) = self.csr.as_mut() {
             c.scan_push(key, watcher);
         } else if self.swapped
@@ -97,6 +105,9 @@ impl<const MIRROR: bool> ScanDest for VecDest<'_, MIRROR> {
                 watcher.r.byte_offset()
             );
             return;
+        }
+        if let Some(touch) = self.touch.as_mut() {
+            touch.note(key);
         }
         crate::mut_trace!(
             key.index(),
@@ -144,11 +155,16 @@ impl<const MIRROR: bool> ScanDest for VecDest<'_, MIRROR> {
 pub(super) struct CsrPartsDest<'a, 'c> {
     pub(super) ctx: &'c mut crate::watched::ScanCtx<'a>,
     pub(super) vec_dest: Option<&'c mut [Vec<Watcher>]>,
+    /// The relevancy search's watch bookkeeping (see `TouchTable`).
+    pub(super) touch: &'c mut Option<crate::watched::TouchTable>,
 }
 
 impl ScanDest for CsrPartsDest<'_, '_> {
     #[inline]
     fn push(&mut self, _scanned_code: usize, key: Lit, watcher: Watcher) {
+        if let Some(touch) = self.touch.as_mut() {
+            touch.note(key);
+        }
         crate::mut_trace!(
             key.index(),
             "side=csr act=push ref={} blk={} path=push_watch",
@@ -184,6 +200,9 @@ impl ScanDest for CsrPartsDest<'_, '_> {
             );
             list.push(watcher);
             self.ctx.push_entry(key, watcher);
+            if let Some(touch) = self.touch.as_mut() {
+                touch.note(key);
+            }
             return;
         }
         if self.ctx.contains_ref(scanned_code, key, watcher.r) {
@@ -201,6 +220,9 @@ impl ScanDest for CsrPartsDest<'_, '_> {
             watcher.blocker.code()
         );
         self.ctx.push_entry(key, watcher);
+        if let Some(touch) = self.touch.as_mut() {
+            touch.note(key);
+        }
     }
 
     #[inline]
