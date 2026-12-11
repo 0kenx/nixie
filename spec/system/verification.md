@@ -9,7 +9,7 @@ integration configuration: the merge gate is run locally, before a landing.
 A contribution lands on `main` only after:
 
 1. `just verify` is green: build, clippy with warnings denied, `rustfmt`
-   check, `cargo doc`, the three gates (§3), the `no_std` configuration and
+   check, `cargo doc`, the gates (§3), the `no_std` configuration and
    both shipped wasm profiles (§4).
 2. `just test` is green: every test of every crate, with every feature on
    (`cargo nextest run --workspace --all-features --lib --bins --tests`).
@@ -21,7 +21,7 @@ A contribution lands on `main` only after:
    differential against the reference solver with zero verdict
    disagreements at the landing commit.
 5. `just lint` is green when only documentation changed: `cargo deny check
-   bans` and the three gates.
+   bans` and the gates.
 
 ## 2. Soundness rules
 

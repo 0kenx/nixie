@@ -74,6 +74,7 @@ lint:
     just config-gate
     just fields-gate
     just dead-state-gate
+    just audit-pub
 
 # The clock is read through `nixie-time` (issue #54): `std::time::Instant::now`
 # aborts on wasm32-unknown-unknown, where `nixie-time`'s stand-ins freeze
@@ -173,6 +174,7 @@ verify:
     just config-gate
     just fields-gate
     just dead-state-gate
+    just audit-pub
     # The `no_std` configuration: the library crates built without their
     # `std` feature (`--no-default-features`), warnings denied, then run.
     # `-p nixie` is the root of the no_std dependency graph; `-p
