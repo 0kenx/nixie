@@ -40,8 +40,6 @@ mod audit_parser_sort_cycles;
 mod audit_parser_terms;
 #[path = "audit_printer_proof.rs"]
 mod audit_printer_proof;
-#[path = "audit_qe_arith.rs"]
-mod audit_qe_arith;
 #[path = "audit_sweep_core_math.rs"]
 mod audit_sweep_core_math;
 #[path = "audit_tactic_misc.rs"]
@@ -70,10 +68,6 @@ mod pr27_define_fun_params;
 mod property_based;
 #[path = "qe_elimination_equiv.rs"]
 mod qe_elimination_equiv;
-#[path = "qe_lra_elimination.rs"]
-mod qe_lra_elimination;
-#[path = "qe_virtual_substitution.rs"]
-mod qe_virtual_substitution;
 #[path = "regex_sublanguage.rs"]
 mod regex_sublanguage;
 #[path = "upstream034_model_interfaces.rs"]

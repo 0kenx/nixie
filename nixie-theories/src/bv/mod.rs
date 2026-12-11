@@ -1,33 +1,20 @@
 //! BitVector theory solver
 //!
-//! Implements bit-blasting for fixed-width bit vectors with AIG (And-Inverter Graph) representation.
+//! Implements bit-blasting for fixed-width bit vectors through a hash-consed
+//! boolean IR (`bool_ir`, AIG-style complement edges).
 //!
 //! # Modules
 //!
-//! - **aig**: And-Inverter Graph circuit representation
-//! - **aig_builder**: Builder for constructing AIG circuits
 //! - **propagator**: Word-level interval propagation
 //! - **solver**: Main bitvector solver with bit-blasting
-//! - **bitblast_advanced**: Advanced bit-blasting strategies (AIG-based, lazy, cuts)
 //! - **word_level**: Word-level reasoning without bit-blasting
-//! - **division_opt**: Optimized division and modulo operations
 
-mod aig;
-mod aig_builder;
-mod bitblast_advanced;
 mod bool_ir;
-mod division_opt;
 pub mod ground_check;
 mod propagator;
 mod solver;
 mod word_level;
 
-pub use aig::{AigCircuit, AigEdge, AigNode, AigStats, NodeId};
-pub use aig_builder::AigBvBuilder;
-pub use bitblast_advanced::{AdvancedBitBlaster, AigCut, BitBlastConfig, BitBlastStats, Polarity};
-pub use division_opt::{
-    BarrettParams, DivisionConfig, DivisionOptimizer, DivisionStats, MontgomeryParams,
-};
 pub use propagator::{Constraint, Interval, WordLevelPropagator};
 pub use solver::{AbstractionKind, BvAbstraction, BvSolver};
 pub use word_level::{

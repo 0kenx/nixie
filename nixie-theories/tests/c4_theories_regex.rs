@@ -1,20 +1,18 @@
-//! Regressions for the regex engines and the AIG walks in `nixie-theories`.
+//! Regressions for the regex engines in `nixie-theories`.
 //!
 //! Two classes of defect are pinned here:
 //!
 //! * **stack depth** – walks whose return type has no error channel and which
 //!   are now explicit-stack driven (`compile_regex`, `const_string`,
-//!   `collect_atoms`, `AigCut::evaluate_node`, `compute_cuts`, the two
-//!   Plaisted-Greenbaum encoders). Reaching the assertion is the proof: an
-//!   overflow aborts the process.
+//!   `collect_atoms`). Reaching the assertion is the proof: an overflow
+//!   aborts the process.
 //! * **wrong or fatal answers** – a `while match(inner) {}` loop that never
 //!   terminated on an ε-matching body, `split_at` panicking off a UTF-8
 //!   boundary, `{5,2}` underflowing a repetition count, and a
 //!   `_ => Ok(true)` arm that reported every string as a member of the regex
 //!   operators the procedure had not implemented.
 
-use nixie_core::ast::{TermId, TermManager};
-use nixie_theories::bv::{AdvancedBitBlaster, AigCircuit, AigCut, BitBlastConfig, NodeId};
+use nixie_core::ast::TermManager;
 use nixie_theories::string::advanced_regex::{AdvancedRegex, RegexMatcher};
 use nixie_theories::string::regex_membership::compile_regex;
 use nixie_theories::string::regex_solver::{Regex as SolverRegex, RegexSolver};
@@ -214,67 +212,4 @@ fn implemented_operators_still_match_what_they_should() {
     assert_eq!(plus_yes, Ok(true));
     assert_eq!(repeat_yes, Ok(true));
     assert_eq!(range_yes, Ok(true));
-}
-
-// ========  ========
-// bv::bitblast_advanced – AIG cut evaluation, cut enumeration, PG encoding
-// ========  ========
-
-/// An AIG that is a chain of `levels` `And` nodes over two primary inputs.
-fn deep_aig(levels: usize) -> (AigCircuit, NodeId) {
-    let mut aig = AigCircuit::new();
-    let a = aig.new_input("a".to_string());
-    let b = aig.new_input("b".to_string());
-    let mut edge = aig.and(a, b);
-    for _ in 0..levels {
-        edge = aig.and(edge, b);
-    }
-    aig.add_output(edge);
-    (aig, edge.node())
-}
-
-#[test]
-fn deep_aig_cut_truth_table_returns() {
-    // `AigCut::compute_truth_table` walks the whole cone below the cut root
-    // through `evaluate_node`, which had neither a memo of internal nodes nor
-    // a bound on its depth.
-    const LEVELS: usize = 12_500;
-    let table = on_worker_stack(|| {
-        let (aig, root) = deep_aig(LEVELS);
-        let mut cut = AigCut::trivial(root);
-        cut.compute_truth_table(&aig);
-        cut.truth_table
-    });
-    // A trivial (one-input) cut of a node evaluates to the input's own value:
-    // 0 when the input is false, 1 when it is true.
-    assert_eq!(table, Some(0b10));
-}
-
-#[test]
-fn deep_aig_blaster_walks_return() {
-    // Drive the blaster's own AIG to a comparable depth through its public
-    // encoders, then run the two walks that used to recurse over it.
-    const LEVELS: usize = 6_250;
-    let outcome = on_worker_stack(|| {
-        let mut blaster = AdvancedBitBlaster::new(BitBlastConfig::default());
-        let a = blaster.create_variable(TermId::new(1), 1);
-        let b = blaster.create_variable(TermId::new(2), 1);
-        let mut acc = blaster.encode_and(&a, &b);
-        for _ in 0..LEVELS {
-            acc = blaster.encode_and(&acc, &b);
-        }
-        let root = match acc.first() {
-            Some(edge) => edge.node(),
-            None => return Err("encoder produced no output edge".to_string()),
-        };
-        let cuts = blaster
-            .compute_cuts(root)
-            .map_err(|e| format!("compute_cuts: {e:?}"))?;
-        let mut sat = nixie_sat::Solver::new();
-        blaster
-            .to_cnf_plaisted_greenbaum(&mut sat)
-            .map_err(|e| format!("pg: {e:?}"))?;
-        Ok(cuts.len())
-    });
-    assert!(matches!(outcome, Ok(n) if n >= 1), "{outcome:?}");
 }

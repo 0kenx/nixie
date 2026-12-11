@@ -186,14 +186,6 @@ fn main() {
     println!("| Algorithm        | Domain | Complexity    | Use Case              |");
     println!("|------------------|--------|---------------|----------------------|");
     println!("| QE-Lite          | Any    | O(n)          | Simple patterns       |");
-    println!("| Cooper           | LIA    | O(2^n)        | Integer arithmetic    |");
-    println!("| Ferrante-Rackoff | LRA    | O(n^4)        | Real arithmetic       |");
-    println!("| Omega Test       | LIA    | O(n*m) avg    | Integer constraints   |");
-    println!("| CAD              | NRA    | Doubly exp    | Polynomial constraints|");
-    println!();
-    println!("LIA = Linear Integer Arithmetic");
-    println!("LRA = Linear Real Arithmetic");
-    println!("NRA = Nonlinear Real Arithmetic");
     println!();
 
     // ======== Example 10: Non-Linear (QE-Lite incomplete) ========

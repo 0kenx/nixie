@@ -2,19 +2,16 @@
 //! that were hardened in this wave:
 //!
 //! * `qe::MbiSolver` – propositional Craig interpolation (validated).
-//! * `qe::cad::CadSolver` – real term→polynomial extraction.
 //! * `qe::datatype::DatatypeQePlugin` – constructor case-split QE.
 //! * `qe::bv::BvQePlugin` – sound bit-vector QE (unused var / definitional /
 //!   small-width brute force).
 //!
 //! Each "eliminated" result is checked for equivalence against the original
-//! quantified formula (or, for CAD, the extracted polynomial is checked
-//! against `lhs - rhs` by evaluation).
+//! quantified formula.
 
 use nixie_core::model::{Model, ModelEvaluator, Value};
 use nixie_core::qe::MbiSolver;
 use nixie_core::qe::bv::BvQePlugin;
-use nixie_core::qe::cad::{CadError, CadSolver};
 use nixie_core::qe::datatype::{Constructor, Datatype, DatatypeQePlugin};
 use nixie_core::{TermId, TermKind, TermManager};
 
@@ -91,57 +88,6 @@ fn mbi_no_interpolant_when_satisfiable() {
     let y = tm.mk_var("y", bool_sort);
     let mut solver = MbiSolver::new();
     assert!(solver.interpolate(x, y, &mut tm).is_none());
-}
-
-// ========  ========
-// CAD: real polynomial extraction.
-// ========  ========
-
-#[test]
-fn cad_extracts_faithful_polynomial() {
-    // (x*x + 2*y) vs (3): polynomial is x^2 + 2y - 3.
-    let mut tm = TermManager::new();
-    let int_sort = tm.sorts.int_sort;
-    let x = tm.mk_var("x", int_sort);
-    let y = tm.mk_var("y", int_sort);
-    let two = tm.mk_int(2);
-    let three = tm.mk_int(3);
-    let x_sq = tm.mk_mul([x, x]);
-    let two_y = tm.mk_mul([two, y]);
-    let lhs = tm.mk_add([x_sq, two_y]);
-
-    let solver = CadSolver::new();
-    let poly = solver
-        .term_to_polynomial(lhs, three, &tm)
-        .expect("polynomial extraction should succeed");
-    assert_eq!(poly.degree(), 2);
-
-    use num_bigint::BigInt;
-    use num_rational::BigRational;
-    use std::collections::HashMap;
-    let rat = |n: i64| BigRational::from_integer(BigInt::from(n));
-    for (xv, yv) in [(0i64, 0i64), (2, 3), (-1, 4)] {
-        let mut point = HashMap::new();
-        point.insert("x".to_string(), rat(xv));
-        point.insert("y".to_string(), rat(yv));
-        let expected = rat(xv) * rat(xv) + rat(2) * rat(yv) - rat(3);
-        assert_eq!(poly.evaluate(&point), expected);
-    }
-}
-
-#[test]
-fn cad_rejects_non_polynomial() {
-    let mut tm = TermManager::new();
-    let int_sort = tm.sorts.int_sort;
-    let x = tm.mk_var("x", int_sort);
-    let y = tm.mk_var("y", int_sort);
-    let div = tm.mk_div(x, y);
-    let zero = tm.mk_int(0);
-    let solver = CadSolver::new();
-    assert_eq!(
-        solver.term_to_polynomial(div, zero, &tm),
-        Err(CadError::DivisionByNonConstant)
-    );
 }
 
 // ========  ========

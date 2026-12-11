@@ -135,11 +135,12 @@ paragraph in `lib.rs` SHALL be kept true by deletion (ADR
 2. Trigger inference SHALL consider only heads that are uninterpreted
    function applications or theory functions with a documented trigger
    rule; a loop-producing inferred trigger is not a trigger.
-3. `nixie_core::qe` decides quantifier elimination for linear integer and
-   real arithmetic (`QeLiteSolver`: Cooper's procedure, Ferrante–Rackoff,
-   virtual substitution) and is the engine behind the wasm
-   `quantifier_elimination` API. A variable outside the decidable fragment
-   is returned uneliminated, never guessed.
+3. `nixie_core::qe::QeLiteSolver` is the engine behind the wasm
+   `quantifier_elimination` API. It eliminates by equivalence-preserving
+   rewrites only – an unused variable is dropped, a definitional equality
+   is substituted (`∃x.(x = t ∧ φ) ≡ φ[x := t]`), `x`-free operands are
+   distributed out – and decides no arithmetic fragment. A variable no rule
+   removes is returned uneliminated, never guessed.
 
 ## 8. Models and values
 

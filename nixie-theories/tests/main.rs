@@ -54,8 +54,8 @@ mod bv_soundness;
 mod bv_wide_scope_and_model;
 #[path = "c4_theories_deep_recursion.rs"]
 mod c4_theories_deep_recursion;
-#[path = "c4_theories_regex_and_aig.rs"]
-mod c4_theories_regex_and_aig;
+#[path = "c4_theories_regex.rs"]
+mod c4_theories_regex;
 #[path = "cp_domain_certificates.rs"]
 mod cp_domain_certificates;
 #[path = "cp_table_certificates.rs"]
