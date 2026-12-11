@@ -18,6 +18,11 @@ off, 2 694 do, and nixie-sat's 1 159.
 
 ## The six open ends of mode `2` (study §3)
 
+**All closed – `2026-12-11-relevancy-open-ends.md`** (the commit
+`ae650951`; under the knob 2 705 of nixie-solver's tests pass, as with it
+off, and the checker carries the knob as `--sat-relevancy=N`).  The list as
+it stood:
+
 1. A class merged with its own store (`b = store(b, 1, "issued")`): the
    renderer cannot build its value – `array_class_value` needs the
    fixpoint the datatype-field path already has.

@@ -51,7 +51,7 @@ of 264) and `mis.tla` (16 of 256). No wrong verdict came of it there –
 ## Open, in order
 
 1. The arm's six red tests and its wiring through the checker's typed
-   configuration (previous handoff) – unchanged by this.
+   configuration – done in `2026-12-11-relevancy-open-ends.md`.
 2. `NIXIE_THEORY_CONFLICT_DUMP` cannot express what it dumps on most of
    the corpus: a term it cannot name prints as `(_term TermId(6))` and a
    reserved name is declared with a raw backslash; 28–100 % of a cell's
