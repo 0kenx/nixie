@@ -72,7 +72,7 @@ use nixie_core::sort::SortId;
 #[cfg(test)]
 use nixie_sat::RestartStrategy;
 use nixie_sat::{
-    Lit, Solver as SatSolver, SolverConfig as SatConfig, SolverResult as SatResult, Var,
+    Lit, SearchPoll, Solver as SatSolver, SolverConfig as SatConfig, SolverResult as SatResult, Var,
 };
 use nixie_theories::BvConfig;
 use nixie_theories::Theory;
@@ -705,6 +705,8 @@ impl Solver {
             budget: state::CheckBudget {
                 check_deadline: None,
                 check_theory_conflict_ceiling: 0,
+                interrupt: None,
+                poll: None,
             },
             arith_enc: state::ArithEncoding {
                 arith_abstracted_big_const: false,

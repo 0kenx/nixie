@@ -39,6 +39,7 @@
 //! takes.
 
 use super::BvSolver;
+use crate::prelude::Arc;
 
 impl BvSolver {
     /// Bound every embedded `solve()` this solver runs.
@@ -71,6 +72,16 @@ impl BvSolver {
         self.budget.conflicts_spent = 0;
     }
 
+    /// Hand the embedded solves the caller's interrupt flag (`None` takes it
+    /// back). It is armed on the embedded solver with the deadline at every
+    /// `solve()`, so a flag raised while one is running ends it with
+    /// `SolverResult::Unknown` – a cancel reaches an embedded solve on the
+    /// same terms as the wall-clock limit does, and no verdict can change
+    /// but into `unknown`.
+    pub fn set_interrupt(&mut self, interrupt: Option<Arc<core::sync::atomic::AtomicBool>>) {
+        self.budget.interrupt = interrupt;
+    }
+
     /// Embedded SAT conflicts charged against the current allowance so far.
     ///
     /// Survives [`crate::theory::Theory::reset`] (which zeroes the embedded
@@ -93,10 +104,14 @@ impl BvSolver {
     }
 
     /// Arm the embedded solver for one `solve()`: install the shared deadline
-    /// and a conflict ceiling `allowance` above the conflicts it has already
-    /// counted. `None` clears the ceiling.
+    /// and interrupt flag, and a conflict ceiling `allowance` above the
+    /// conflicts it has already counted. `None` clears the ceiling.
     pub(crate) fn apply_budget_to_embedded(&mut self, allowance: Option<u64>) {
         self.sat.set_deadline(self.budget.deadline);
+        match self.budget.interrupt.clone() {
+            Some(flag) => self.sat.set_interrupt(flag),
+            None => self.sat.clear_interrupt(),
+        }
         // Computed into a local first: `stats()` borrows `self.sat` immutably
         // and `set_max_conflicts` borrows it mutably, so the ceiling must not be
         // produced inside the argument expression.

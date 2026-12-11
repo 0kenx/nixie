@@ -264,6 +264,8 @@ mod scaled_row_canonicalization;
 mod scope_leak_hazard;
 #[path = "scope_rebase_adversarial.rs"]
 mod scope_rebase_adversarial;
+#[path = "search_control.rs"]
+mod search_control;
 #[path = "set_axiom_budget.rs"]
 mod set_axiom_budget;
 #[path = "set_element_witness_storm.rs"]

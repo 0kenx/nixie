@@ -1,7 +1,36 @@
-//! Web-based dashboard for monitoring solver progress
+//! The live dashboard (`nixie --dashboard`, feature `dashboard`): a page
+//! served while the inputs are solved, showing the search's own counters and
+//! able to pause it and to cancel it (issue #144).
 //!
-//! This module provides a real-time web dashboard for monitoring SAT/SMT solver
-//! statistics, including conflicts, decisions, propagations, memory usage, and more.
+//! # What is on the page is the solver's
+//!
+//! Every number is read from the search that is running, or ran last – its
+//! conflicts, decisions, propagations, restarts and clause counts, for the
+//! solve in progress alone (a batch of inputs shows one solve at a time).
+//! Nothing on the page is a placeholder, and a control is on it only if the
+//! solver honours it: the restart schedule is adaptive and has no threshold
+//! to set, so the page offers none.
+//!
+//! # How the controls reach the search
+//!
+//! The search polls a hook of this module's at most once per 256 loop
+//! iterations ([`nixie_sat::Solver::set_poll`]). That one call is all three
+//! controls. A **pause** is the hook not returning: it waits, on the
+//! solver's own thread, until resumed. A **cancel** is a flag the solver
+//! reads wherever it reads its wall-clock limit – the search loop, the
+//! theory callbacks and the embedded bit-vector solves – and a raised flag
+//! ends the check with `unknown`, as a spent budget does. The **stats** are
+//! published from the same call, at most ten times a second.
+//!
+//! The CLI's DIMACS fast paths solve on a bare [`nixie_sat::Solver`] of
+//! their own; [`arm_sat`] puts one under the same eye.
+//!
+//! Both are cooperative, and the page says so by what it can't do: a
+//! preprocessing pass, a theory callback or an embedded solve that is under
+//! way runs to its own end first, and a `--timeout` keeps counting through a
+//! pause. A cancel is final for the check it cuts short, and it ends a
+//! one-shot run; the REPL and `--watch` keep going, each later solve
+//! cancellable on its own.
 
 use axum::{
     Router,
@@ -12,32 +41,23 @@ use axum::{
     response::{Html, IntoResponse},
     routing::get,
 };
+use nixie_sat::{SearchPoll, SearchProgress, SolverStats};
+use nixie_solver::Context;
 use serde::{Deserialize, Serialize};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
-/// Dashboard state shared across all connections
-#[derive(Debug)]
-pub struct DashboardState {
-    /// Broadcast channel for sending updates to all WebSocket clients
-    pub tx: broadcast::Sender<DashboardStats>,
-    /// Whether solving is currently paused
-    pub paused: AtomicBool,
-    /// Whether solving should be cancelled
-    pub cancelled: AtomicBool,
-    /// Current restart threshold
-    pub restart_threshold: AtomicU64,
-    /// Current phase
-    pub phase: std::sync::Mutex<String>,
-    /// Start time for elapsed calculation
-    pub start_time: std::sync::Mutex<Option<std::time::Instant>>,
-}
+/// How often the page is sent fresh counters while a search runs.
+const PUBLISH_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Solver statistics for the dashboard
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// How often a paused search looks at the flags again.
+const PAUSE_TICK: Duration = Duration::from_millis(20);
+
+/// Solver statistics for the dashboard: the search's own counters, for the
+/// solve in progress (or the last one finished).
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct DashboardStats {
     /// Number of conflicts
     pub conflicts: u64,
@@ -55,7 +75,8 @@ pub struct DashboardStats {
     pub memory_bytes: u64,
     /// Time elapsed in milliseconds
     pub time_elapsed_ms: u64,
-    /// Current phase (preprocessing, solving, etc.)
+    /// Current phase: `idle`, `loading` (a script is being read and
+    /// asserted), `solving` (the search is polling), `done` or `cancelled`
     pub phase: String,
     /// Current decision level
     pub decision_level: u32,
@@ -67,12 +88,89 @@ pub struct DashboardStats {
     pub unit_clauses: u64,
     /// Whether solving is paused
     pub paused: bool,
-    /// Learned clause size distribution (buckets: 1-2, 3-5, 6-10, 11-20, 21+)
-    pub clause_size_distribution: Vec<u64>,
-    /// Variable activity levels (top 20 most active)
-    pub top_variable_activities: Vec<f64>,
-    /// Decision level history (last 100 values)
-    pub decision_level_history: Vec<u32>,
+}
+
+/// When the solve on the page started and ended; `ended` is `None` while it
+/// runs, so the page's clock stops with the solve.
+#[derive(Debug, Default)]
+struct Timer {
+    started: Option<Instant>,
+    ended: Option<Instant>,
+}
+
+/// Dashboard state shared between the HTTP handlers and the search's poll.
+#[derive(Debug)]
+pub struct DashboardState {
+    /// The feed every WebSocket client reads.
+    tx: broadcast::Sender<DashboardStats>,
+    /// The last statistics sent: what the page is shown when the search has
+    /// nothing new to offer.
+    latest: Mutex<DashboardStats>,
+    /// Whether the search is paused, until resumed.
+    paused: AtomicBool,
+    /// The solver's interrupt flag. Raised by a cancel, it ends the running
+    /// check with `unknown`; lowered when the next solve begins.
+    cancelled: Arc<AtomicBool>,
+    /// Whether a `--timeout` watchdog, not a cancel, raised `cancelled`: the
+    /// bare SAT engines of the DIMACS fast paths share the one flag.
+    timed_out: AtomicBool,
+    /// A cancel ends a one-shot run: once set, no later script is started.
+    run_cancelled: AtomicBool,
+    /// The `--timeout` watchdog of the bare SAT engine being solved on, if
+    /// one is armed: disarmed when that solve ends, so it can never raise
+    /// the cancel flag of a later one.
+    watchdog: Mutex<Option<Arc<AtomicBool>>>,
+    phase: Mutex<String>,
+    timer: Mutex<Timer>,
+    /// The search's counters as the solve began: what the page's are counted
+    /// from, so a batch shows the solve in progress rather than a running
+    /// total.
+    baseline: Mutex<SolverStats>,
+    last_publish: Mutex<Option<Instant>>,
+}
+
+/// A mutex this module never lets panic a request or a search: a poisoned
+/// lock is still a lock whose data is whole.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The dashboard this process solves under, set once by `--dashboard`.
+static CURRENT: OnceLock<Arc<DashboardState>> = OnceLock::new();
+
+/// Make `state` the dashboard this process solves under.
+pub fn install(state: Arc<DashboardState>) {
+    let _ = CURRENT.set(state);
+}
+
+/// The dashboard this process solves under, if `--dashboard` is serving one.
+pub fn current() -> Option<&'static Arc<DashboardState>> {
+    CURRENT.get()
+}
+
+/// Bind the dashboard on `port` and serve it until the process ends. The
+/// bind is reported before the solve starts, so a port that cannot be
+/// listened on is an error now rather than a dashboard nobody can reach.
+pub async fn serve(state: Arc<DashboardState>, port: u16) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
+    tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, app(state)).await {
+            eprintln!("Dashboard server error: {e}");
+        }
+    });
+    eprintln!("Dashboard at http://localhost:{port}");
+    Ok(())
+}
+
+fn app(state: Arc<DashboardState>) -> Router {
+    Router::new()
+        .route("/", get(serve_dashboard))
+        .route("/ws", get(websocket_handler))
+        .route("/api/stats", get(get_stats))
+        .route("/api/pause", get(pause_solver))
+        .route("/api/resume", get(resume_solver))
+        .route("/api/cancel", get(cancel_solver))
+        .with_state(state)
 }
 
 impl DashboardState {
@@ -82,12 +180,138 @@ impl DashboardState {
         let (tx, _) = broadcast::channel(100);
         Arc::new(Self {
             tx,
+            latest: Mutex::new(DashboardStats {
+                phase: "idle".to_string(),
+                ..Default::default()
+            }),
             paused: AtomicBool::new(false),
-            cancelled: AtomicBool::new(false),
-            restart_threshold: AtomicU64::new(100),
-            phase: std::sync::Mutex::new("idle".to_string()),
-            start_time: std::sync::Mutex::new(None),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            timed_out: AtomicBool::new(false),
+            run_cancelled: AtomicBool::new(false),
+            watchdog: Mutex::new(None),
+            phase: Mutex::new("idle".to_string()),
+            timer: Mutex::new(Timer::default()),
+            baseline: Mutex::new(SolverStats::default()),
+            last_publish: Mutex::new(None),
         })
+    }
+
+    /// The flag the solver reads: raise it and the running check ends with
+    /// `unknown`.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
+
+    /// The hook the searches poll: it waits out a pause, refuses on a
+    /// cancel, and hands the page the live counters. It holds a handle on the
+    /// dashboard, which outlives the process's solves.
+    fn poll(self: &Arc<Self>) -> SearchPoll {
+        let state = Arc::clone(self);
+        SearchPoll::new(move |progress: &SearchProgress<'_>| state.tick(progress))
+    }
+
+    /// Put a solving context under the dashboard's eye: its searches read the
+    /// cancel flag and poll the hook.
+    pub fn attach(self: &Arc<Self>, ctx: &mut Context) {
+        ctx.set_interrupt(self.cancel_flag());
+        ctx.set_search_poll(Some(self.poll()));
+    }
+
+    /// Put a bare SAT engine under the dashboard's eye.
+    ///
+    /// The engine's interrupt is the dashboard's cancel flag and it polls the
+    /// dashboard's hook. A `deadline` is watched on that same flag, and
+    /// recorded as a timeout when it fires, so the solve is not taken for a
+    /// cancelled one; the watchdog is disarmed when the solve ends
+    /// ([`Self::finish`]), so one that outlives its solve does so as a
+    /// sleeping thread and never as a cancel of the next.
+    fn arm_sat(self: &Arc<Self>, sat: &mut nixie_sat::Solver, deadline: Option<Instant>) {
+        let flag = self.cancel_flag();
+        sat.set_interrupt(Arc::clone(&flag));
+        sat.set_poll(Some(self.poll()));
+        if let Some(deadline) = deadline {
+            let armed = Arc::new(AtomicBool::new(true));
+            *locked(&self.watchdog) = Some(Arc::clone(&armed));
+            let state = Arc::clone(self);
+            let raised = Arc::clone(&flag);
+            std::thread::spawn(move || {
+                let now = Instant::now();
+                if now < deadline {
+                    std::thread::sleep(deadline - now);
+                }
+                if armed.load(Ordering::Relaxed) {
+                    state.timed_out.store(true, Ordering::Relaxed);
+                    raised.store(true, Ordering::Relaxed);
+                }
+            });
+        }
+    }
+
+    /// The poll's body.
+    fn tick(&self, progress: &SearchProgress<'_>) -> bool {
+        // A pause: the search stands still on this thread until resumed or
+        // cancelled. The solver holds no lock of ours here, so the handlers
+        // keep answering while it waits.
+        while self.is_paused() && !self.is_cancelled() {
+            std::thread::sleep(PAUSE_TICK);
+        }
+        if self.is_cancelled() {
+            return true;
+        }
+        if self.due() {
+            // Only the search loop calls here: its first poll is where a
+            // solve stops loading and starts searching.
+            if *locked(&self.phase) != "solving" {
+                self.set_phase("solving");
+            }
+            self.publish(Some((progress.stats, progress.decision_level)));
+        }
+        false
+    }
+
+    /// Whether the counters are due on the page.
+    fn due(&self) -> bool {
+        locked(&self.last_publish).is_none_or(|last| last.elapsed() >= PUBLISH_INTERVAL)
+    }
+
+    /// A solve begins: its counters are counted from `baseline` and its clock
+    /// from now, a cancel left over from the last solve is lowered, and a
+    /// pause stays in force until resumed. It is `loading` until the search
+    /// first polls.
+    pub fn begin(&self, baseline: &SolverStats) {
+        self.cancelled.store(false, Ordering::Relaxed);
+        self.timed_out.store(false, Ordering::Relaxed);
+        *locked(&self.baseline) = baseline.clone();
+        *locked(&self.timer) = Timer {
+            started: Some(Instant::now()),
+            ended: None,
+        };
+        *locked(&self.last_publish) = None;
+        self.set_phase("loading");
+        self.publish(None);
+    }
+
+    /// A solve ended with these counters. Returns whether a cancel ended it,
+    /// and if one did, ends the run with it: no later script of a one-shot
+    /// run is started, and the pause – if the cancel found one – is over.
+    pub fn finish(&self, stats: &SolverStats) -> bool {
+        locked(&self.timer).ended = Some(Instant::now());
+        if let Some(armed) = locked(&self.watchdog).take() {
+            armed.store(false, Ordering::Relaxed);
+        }
+        let cancelled = self.is_cancelled() && !self.timed_out.load(Ordering::Relaxed);
+        if cancelled {
+            self.paused.store(false, Ordering::Relaxed);
+            self.run_cancelled.store(true, Ordering::Relaxed);
+        }
+        self.set_phase(if cancelled { "cancelled" } else { "done" });
+        self.publish(Some((stats, 0)));
+        cancelled
+    }
+
+    /// Whether a cancel ended a solve of this run.
+    pub fn run_cancelled(&self) -> bool {
+        self.run_cancelled.load(Ordering::Relaxed)
     }
 
     /// Check if solving is paused
@@ -96,17 +320,102 @@ impl DashboardState {
         self.paused.load(Ordering::Relaxed)
     }
 
-    /// Get elapsed time in milliseconds
+    /// Check whether a cancel is asked for and not yet answered.
     #[must_use]
-    #[allow(clippy::collapsible_if)]
-    pub fn elapsed_ms(&self) -> u64 {
-        if let Ok(start) = self.start_time.lock() {
-            if let Some(s) = *start {
-                return s.elapsed().as_millis() as u64;
-            }
-        }
-        0
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
     }
+
+    fn set_phase(&self, phase: &str) {
+        *locked(&self.phase) = phase.to_string();
+    }
+
+    /// Get elapsed time in milliseconds: of the solve in progress, or up to
+    /// the end of the last one.
+    #[must_use]
+    pub fn elapsed_ms(&self) -> u64 {
+        let timer = locked(&self.timer);
+        timer.started.map_or(0, |start| {
+            timer
+                .ended
+                .map_or_else(|| start.elapsed(), |end| end - start)
+                .as_millis() as u64
+        })
+    }
+
+    /// The page's statistics: the search's `live` counters counted from the
+    /// baseline, or the last ones sent; the flags and the clock as they are
+    /// now.
+    fn snapshot(&self, live: Option<(&SolverStats, u32)>) -> DashboardStats {
+        let mut latest = locked(&self.latest);
+        if let Some((live, decision_level)) = live {
+            let base = locked(&self.baseline);
+            let since = |now: u64, then: u64| now.saturating_sub(then);
+            let learned = since(live.learned_clauses, base.learned_clauses);
+            *latest = DashboardStats {
+                conflicts: since(live.conflicts, base.conflicts),
+                decisions: since(live.decisions, base.decisions),
+                propagations: since(live.propagations, base.propagations),
+                restarts: since(live.restarts, base.restarts),
+                learned_clauses: learned,
+                deleted_clauses: since(live.deleted_clauses, base.deleted_clauses),
+                binary_clauses: since(live.binary_clauses, base.binary_clauses),
+                unit_clauses: since(live.unit_clauses, base.unit_clauses),
+                avg_lbd: if learned == 0 {
+                    0.0
+                } else {
+                    since(live.total_lbd, base.total_lbd) as f64 / learned as f64
+                },
+                decision_level,
+                ..Default::default()
+            };
+        }
+        latest.phase = locked(&self.phase).clone();
+        latest.paused = self.is_paused();
+        latest.time_elapsed_ms = self.elapsed_ms();
+        latest.memory_bytes = crate::memory::rss_and_peak().0;
+        latest.clone()
+    }
+
+    /// Send the page its statistics.
+    fn publish(&self, live: Option<(&SolverStats, u32)>) {
+        let _ = self.tx.send(self.snapshot(live));
+    }
+}
+
+/// Put a solving context under the live dashboard's eye, if one is serving.
+pub fn attach(ctx: &mut Context) {
+    if let Some(dashboard) = current() {
+        dashboard.attach(ctx);
+    }
+}
+
+/// Put a bare SAT engine – a DIMACS fast path's – under the live dashboard's
+/// eye, if one is serving, and return the flag its solve reads. `None` when
+/// no dashboard is serving: the caller then arms an interrupt of its own.
+pub fn arm_sat(sat: &mut nixie_sat::Solver, deadline: Option<Instant>) -> Option<Arc<AtomicBool>> {
+    let state = current()?;
+    state.arm_sat(sat, deadline);
+    Some(state.cancel_flag())
+}
+
+/// A bare SAT engine's solve begins, counted from these counters.
+pub fn begin_sat(baseline: &SolverStats) {
+    if let Some(dashboard) = current() {
+        dashboard.begin(baseline);
+    }
+}
+
+/// A bare SAT engine's solve ended with these counters.
+pub fn finish_sat(stats: &SolverStats) {
+    if let Some(dashboard) = current() {
+        dashboard.finish(stats);
+    }
+}
+
+/// Whether a cancel already ended a solve of this run.
+pub fn run_cancelled() -> bool {
+    current().is_some_and(|dashboard| dashboard.run_cancelled())
 }
 
 /// Command from the web interface to control the solver
@@ -119,30 +428,6 @@ pub enum DashboardCommand {
     Resume,
     /// Cancel solving
     Cancel,
-    /// Update a parameter
-    SetParameter { name: String, value: String },
-}
-
-/// Start the dashboard HTTP server
-pub async fn start_dashboard_server(
-    state: Arc<DashboardState>,
-    port: u16,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let app = Router::new()
-        .route("/", get(serve_dashboard))
-        .route("/ws", get(websocket_handler))
-        .route("/api/stats", get(get_stats))
-        .route("/api/pause", get(pause_solver))
-        .route("/api/resume", get(resume_solver))
-        .route("/api/cancel", get(cancel_solver))
-        .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await?;
-    eprintln!("Dashboard server running at http://localhost:{}", port);
-
-    axum::serve(listener, app).await?;
-
-    Ok(())
 }
 
 /// Serve the main dashboard HTML page
@@ -158,29 +443,19 @@ async fn websocket_handler(
     ws.on_upgrade(move |socket| handle_websocket(socket, state))
 }
 
-/// Handle an individual WebSocket connection
-#[allow(clippy::collapsible_if)]
+/// Handle an individual WebSocket connection: the page's commands in, the
+/// statistics feed out.
 async fn handle_websocket(mut socket: WebSocket, state: Arc<DashboardState>) {
+    let _ = socket
+        .send(Message::Text(
+            serde_json::to_string(&state.snapshot(None))
+                .unwrap_or_default()
+                .into(),
+        ))
+        .await;
     let mut rx = state.tx.subscribe();
-
-    // Send initial stats
-    let initial_stats = DashboardStats {
-        phase: state
-            .phase
-            .lock()
-            .map_or_else(|_| "unknown".to_string(), |p| p.clone()),
-        paused: state.is_paused(),
-        time_elapsed_ms: state.elapsed_ms(),
-        ..Default::default()
-    };
-
-    if let Ok(json) = serde_json::to_string(&initial_stats) {
-        let _ = socket.send(Message::Text(json.into())).await;
-    }
-
     loop {
         tokio::select! {
-            // Handle incoming messages from client
             msg = socket.recv() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
@@ -192,14 +467,12 @@ async fn handle_websocket(mut socket: WebSocket, state: Arc<DashboardState>) {
                     _ => {}
                 }
             }
-            // Forward stats updates to client
             stats = rx.recv() => {
-                if let Ok(stats) = stats {
-                    if let Ok(json) = serde_json::to_string(&stats) {
-                        if socket.send(Message::Text(json.into())).await.is_err() {
-                            break;
-                        }
-                    }
+                if let Ok(stats) = stats
+                    && let Ok(json) = serde_json::to_string(&stats)
+                    && socket.send(Message::Text(json.into())).await.is_err()
+                {
+                    break;
                 }
             }
         }
@@ -207,62 +480,63 @@ async fn handle_websocket(mut socket: WebSocket, state: Arc<DashboardState>) {
 }
 
 /// Handle a command from the web interface
-#[allow(clippy::collapsible_if)]
 fn handle_command(state: &DashboardState, cmd: DashboardCommand) {
     match cmd {
-        DashboardCommand::Pause => {
-            state.paused.store(true, Ordering::Relaxed);
-        }
-        DashboardCommand::Resume => {
-            state.paused.store(false, Ordering::Relaxed);
-        }
-        DashboardCommand::Cancel => {
-            state.cancelled.store(true, Ordering::Relaxed);
-        }
-        DashboardCommand::SetParameter { name, value } => {
-            if name == "restart_threshold" {
-                if let Ok(v) = value.parse::<u64>() {
-                    state.restart_threshold.store(v, Ordering::Relaxed);
-                }
-            }
-        }
+        DashboardCommand::Pause => state.pause(),
+        DashboardCommand::Resume => state.resume(),
+        DashboardCommand::Cancel => state.cancel(),
     }
 }
 
 /// Get current stats as JSON
 async fn get_stats(State(state): State<Arc<DashboardState>>) -> impl IntoResponse {
-    let stats = DashboardStats {
-        phase: state
-            .phase
-            .lock()
-            .map_or_else(|_| "unknown".to_string(), |p| p.clone()),
-        paused: state.is_paused(),
-        time_elapsed_ms: state.elapsed_ms(),
-        ..Default::default()
-    };
+    axum::Json(state.snapshot(None))
+}
 
-    axum::Json(stats)
+impl DashboardState {
+    /// Pause the solver: the search waits at its next poll.
+    fn pause(&self) {
+        self.paused.store(true, Ordering::Relaxed);
+        // No poll may come for a while – between two solves, or inside a pass
+        // that does not poll – so the page hears of it now.
+        self.publish(None);
+    }
+
+    /// Resume the solver. The search's next poll publishes at once, so the
+    /// page does not wait out a throttle that started before the pause.
+    fn resume(&self) {
+        self.paused.store(false, Ordering::Relaxed);
+        *locked(&self.last_publish) = None;
+        self.publish(None);
+    }
+
+    /// Cancel the solve: the running check ends with `unknown` at the next
+    /// place the solver reads its limits.
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.publish(None);
+    }
 }
 
 /// Pause the solver
 async fn pause_solver(State(state): State<Arc<DashboardState>>) -> &'static str {
-    state.paused.store(true, Ordering::Relaxed);
+    state.pause();
     "paused"
 }
 
 /// Resume the solver
 async fn resume_solver(State(state): State<Arc<DashboardState>>) -> &'static str {
-    state.paused.store(false, Ordering::Relaxed);
+    state.resume();
     "resumed"
 }
 
 /// Cancel the solver
 async fn cancel_solver(State(state): State<Arc<DashboardState>>) -> &'static str {
-    state.cancelled.store(true, Ordering::Relaxed);
+    state.cancel();
     "cancelled"
 }
 
-/// Embedded HTML/CSS/JS for the dashboard
+/// The page: HTML, CSS and JS in one string, served as is.
 const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -413,20 +687,6 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             height: 100%;
         }
 
-        .heatmap {
-            display: grid;
-            grid-template-columns: repeat(10, 1fr);
-            gap: 2px;
-            margin-top: 10px;
-        }
-
-        .heatmap-cell {
-            aspect-ratio: 1;
-            border-radius: 2px;
-            background: var(--bg-secondary);
-            transition: background 0.3s ease;
-        }
-
         .control-panel {
             display: flex;
             gap: 10px;
@@ -471,55 +731,12 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             transform: none;
         }
 
-        .param-control {
-            display: flex;
-            align-items: center;
-            gap: 10px;
+        .panel-note {
             margin-top: 15px;
-        }
-
-        .param-control label {
+            font-size: 0.85em;
             color: var(--text-secondary);
-            font-size: 0.9em;
+            line-height: 1.5;
         }
-
-        .param-control input {
-            background: var(--bg-secondary);
-            border: 1px solid var(--bg-card);
-            color: var(--text-primary);
-            padding: 8px 12px;
-            border-radius: 5px;
-            width: 100px;
-        }
-
-        .distribution-bars {
-            display: flex;
-            align-items: flex-end;
-            justify-content: space-around;
-            height: 150px;
-            margin-top: 10px;
-            padding: 10px 0;
-        }
-
-        .dist-bar {
-            width: 40px;
-            background: linear-gradient(180deg, var(--accent-blue), var(--accent));
-            border-radius: 4px 4px 0 0;
-            transition: height 0.3s ease;
-            position: relative;
-        }
-
-        .dist-bar::after {
-            content: attr(data-label);
-            position: absolute;
-            bottom: -25px;
-            left: 50%;
-            transform: translateX(-50%);
-            font-size: 0.75em;
-            color: var(--text-secondary);
-            white-space: nowrap;
-        }
-
         .phase-indicator {
             display: inline-block;
             padding: 5px 15px;
@@ -653,10 +870,11 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                     <span>Cancel</span>
                 </button>
             </div>
-            <div class="param-control">
-                <label for="restart-threshold">Restart Threshold:</label>
-                <input type="number" id="restart-threshold" value="100" min="1" onchange="updateParameter('restart_threshold', this.value)">
-            </div>
+            <p class="panel-note">
+                The counters are the solver's own, for the solve in progress.
+                Pause and cancel are cooperative: a pass that is under way finishes first,
+                and a cancel answers the current check <code>unknown</code>.
+            </p>
         </div>
 
         <!-- Decision Level Graph -->
@@ -667,25 +885,6 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             </div>
         </div>
 
-        <!-- Learned Clause Size Distribution -->
-        <div class="card">
-            <h2>Clause Size Distribution</h2>
-            <div class="distribution-bars" id="clause-distribution">
-                <div class="dist-bar" data-label="1-2" style="height: 10%"></div>
-                <div class="dist-bar" data-label="3-5" style="height: 10%"></div>
-                <div class="dist-bar" data-label="6-10" style="height: 10%"></div>
-                <div class="dist-bar" data-label="11-20" style="height: 10%"></div>
-                <div class="dist-bar" data-label="21+" style="height: 10%"></div>
-            </div>
-        </div>
-
-        <!-- Variable Activity Heatmap -->
-        <div class="card">
-            <h2>Variable Activity (Top 20)</h2>
-            <div class="heatmap" id="activity-heatmap">
-                <!-- Will be populated by JS -->
-            </div>
-        </div>
     </div>
 
     <script>
@@ -765,15 +964,6 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                 drawDecisionLevelChart();
             }
 
-            // Update clause size distribution
-            if (stats.clause_size_distribution && stats.clause_size_distribution.length > 0) {
-                updateClauseDistribution(stats.clause_size_distribution);
-            }
-
-            // Update activity heatmap
-            if (stats.top_variable_activities && stats.top_variable_activities.length > 0) {
-                updateActivityHeatmap(stats.top_variable_activities);
-            }
         }
 
         function formatNumber(num) {
@@ -848,41 +1038,6 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             ctx.fill();
         }
 
-        function updateClauseDistribution(distribution) {
-            const bars = document.querySelectorAll('#clause-distribution .dist-bar');
-            const maxVal = Math.max(...distribution, 1);
-
-            bars.forEach((bar, i) => {
-                if (i < distribution.length) {
-                    const percent = (distribution[i] / maxVal) * 100;
-                    bar.style.height = Math.max(percent, 5) + '%';
-                }
-            });
-        }
-
-        function updateActivityHeatmap(activities) {
-            const container = document.getElementById('activity-heatmap');
-            container.innerHTML = '';
-
-            const maxActivity = Math.max(...activities, 0.001);
-
-            for (let i = 0; i < 20; i++) {
-                const cell = document.createElement('div');
-                cell.className = 'heatmap-cell';
-
-                if (i < activities.length) {
-                    const intensity = activities[i] / maxActivity;
-                    const r = Math.round(15 + intensity * 218);
-                    const g = Math.round(49 + intensity * 120);
-                    const b = Math.round(96 - intensity * 16);
-                    cell.style.background = `rgb(${r}, ${g}, ${b})`;
-                    cell.title = `Var ${i + 1}: ${activities[i].toFixed(4)}`;
-                }
-
-                container.appendChild(cell);
-            }
-        }
-
         function pauseSolver() {
             if (ws && ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({ type: 'Pause' }));
@@ -901,16 +1056,6 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             }
         }
 
-        function updateParameter(name, value) {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({
-                    type: 'SetParameter',
-                    name: name,
-                    value: value
-                }));
-            }
-        }
-
         // Initialize
         connect();
 
@@ -922,3 +1067,6 @@ const DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
 </body>
 </html>
 "##;
+
+#[cfg(test)]
+mod tests;

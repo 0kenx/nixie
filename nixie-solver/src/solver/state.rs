@@ -277,11 +277,20 @@ impl Outcome {
     }
 }
 
-/// The running check's deadline and conflict ceiling.
+/// The running check's deadline and conflict ceiling, and the caller's
+/// handle on the check – an interrupt flag and a poll hook.
 #[derive(Debug)]
 pub(crate) struct CheckBudget {
     pub(super) check_deadline: Option<nixie_time::Instant>,
     pub(super) check_theory_conflict_ceiling: u64,
+    /// The caller's interrupt flag ([`crate::Context::set_interrupt`]). A
+    /// raised flag ends the check with `Unknown` wherever the deadline is
+    /// read: the main search, the theory callbacks and the embedded
+    /// bit-vector solves.
+    pub(super) interrupt: Option<Arc<core::sync::atomic::AtomicBool>>,
+    /// The caller's poll hook ([`crate::Context::set_search_poll`]), armed on
+    /// the main search with the flag.
+    pub(super) poll: Option<SearchPoll>,
 }
 
 /// Quantifier bookkeeping beside the instantiation engines.

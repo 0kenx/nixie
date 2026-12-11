@@ -51,6 +51,12 @@
 //!   is bounded. The flag is **caller-owned**: clearing it between `solve`
 //!   calls is the caller's responsibility (CaDiCaL's `Terminator` has the
 //!   same semantics).
+//! * **A running search can be watched.** [`Solver::set_poll`] attaches a
+//!   hook the CDCL loop calls with its counters and decision level, at most
+//!   once per 256 polls. A hook that returns `true` ends the search the way a
+//!   raised interrupt flag does, and one that waits holds the search still –
+//!   which is how a progress display and a pause are built without a second
+//!   thread inside the solver.
 //!
 //! # Examples
 //!
@@ -403,9 +409,9 @@ pub use smoothed_lbd::{SmoothedLbdStats, SmoothedLbdTracker};
 #[cfg(feature = "bcp-work")]
 pub use solver::PropagationWork;
 pub use solver::{
-    BoxedBranchingHeuristic, BranchingHeuristic, RestartStrategy, SatEnvOverrides, Solver,
-    SolverConfig, SolverError, SolverResult, SolverStats, TheoryCallback, TheoryCheckResult,
-    boxed_heuristic,
+    BoxedBranchingHeuristic, BranchingHeuristic, RestartStrategy, SatEnvOverrides, SearchPoll,
+    SearchProgress, Solver, SolverConfig, SolverError, SolverResult, SolverStats, TheoryCallback,
+    TheoryCheckResult, boxed_heuristic,
 };
 pub use stabilization::{
     SearchMode, StabilizationConfig, StabilizationManager, StabilizationStats,

@@ -1668,6 +1668,40 @@ impl Context {
         self.solver.set_config(config);
     }
 
+    /// Hand the searches a cooperative interrupt flag; the flag is the
+    /// caller's, and another thread may raise it at any moment.
+    ///
+    /// A raised flag ends the running `check-sat` with `unknown` wherever the
+    /// wall-clock limit is read – the main search's loop, the theory
+    /// callbacks and the embedded bit-vector solves – and a check that starts
+    /// with it raised answers `unknown` at once. It can only ever turn a
+    /// verdict into `unknown`. Lowering it is the caller's business and needs
+    /// no announcement: the `unknown` a raised flag produced is not kept as
+    /// the goal's verdict, so a later `(check-sat)` searches for real.
+    /// [`Context::clear_interrupt`] takes the flag back.
+    pub fn set_interrupt(&mut self, flag: Arc<core::sync::atomic::AtomicBool>) {
+        self.solver.set_interrupt(flag);
+    }
+
+    /// Take the interrupt flag back ([`Context::set_interrupt`]).
+    pub fn clear_interrupt(&mut self) {
+        self.solver.clear_interrupt();
+    }
+
+    /// Attach a poll hook to the main search (`None` detaches it).
+    ///
+    /// The CDCL loop calls the hook with its counters and decision level, at
+    /// most once per 256 polls. A hook that returns `true` ends the search
+    /// with `unknown`, and one that waits holds the search still – which is
+    /// how a live progress display and a pause are built without a second
+    /// thread inside the solver. The loop is the only caller: a preprocessing
+    /// pass, a theory callback and an embedded solve run to their own end
+    /// first, so a pause asked for in one of them takes effect when the loop
+    /// next polls.
+    pub fn set_search_poll(&mut self, poll: Option<nixie_sat::SearchPoll>) {
+        self.solver.set_search_poll(poll);
+    }
+
     /// Set the maximum number of conflicts before answering `unknown`
     /// (`0` = unlimited).
     pub fn set_max_conflicts(&mut self, max_conflicts: u64) {

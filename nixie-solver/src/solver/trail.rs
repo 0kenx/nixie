@@ -240,6 +240,11 @@ impl super::Solver {
                     check_deadline: _, // NOT trailed: recomputed by `begin_check_budget`
                     // at every `check` entry; a stale value never gates a new check.
                     check_theory_conflict_ceiling: _, // NOT trailed: ditto
+                    // NOT trailed: the caller's handle on the check, set by
+                    // `set_interrupt` / `set_search_poll` and re-armed on the
+                    // engines at every `check` entry.
+                    interrupt: _,
+                    poll: _,
                 },
             arrays:
                 super::state::ArrayState {

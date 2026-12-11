@@ -254,7 +254,22 @@ impl Solver {
     /// of which move the fingerprint.  Comparing the next call's entry state
     /// against this one is what makes "nothing happened in between" the
     /// condition for a hit.
+    ///
+    /// An `Unknown` the caller's interrupt flag produced is the exception:
+    /// it is a statement about the cancel, not about the goal, and the flag
+    /// is the caller's – lowered behind this solver's back, with no setter to
+    /// drop the cache on the way.  Remembered, it would answer a re-check
+    /// that nobody cancelled with the cancel's `unknown`; so it is not
+    /// remembered, and that re-check searches for real.
     pub(super) fn remember_verdict(&mut self, result: SolverResult) {
+        let interrupt_raised = self
+            .budget
+            .interrupt
+            .as_ref()
+            .is_some_and(|flag| flag.load(core::sync::atomic::Ordering::Relaxed));
+        if result == SolverResult::Unknown && interrupt_raised {
+            return;
+        }
         self.outcome.last_check = Some((self.goal_fingerprint(), result));
     }
 }

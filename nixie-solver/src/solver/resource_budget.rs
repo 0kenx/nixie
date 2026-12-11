@@ -17,7 +17,16 @@ impl Solver {
         self.sat.set_max_conflicts(conflict_ceiling);
         self.sat.set_max_decisions(decision_ceiling);
         self.sat.set_deadline(self.budget.check_deadline);
+        // The caller's handle on the check is re-armed here for the same
+        // reason the deadline is: a check must not inherit a stale one, and
+        // an engine rebuilt behind a reset must not lose it.
+        match self.budget.interrupt.clone() {
+            Some(flag) => self.sat.set_interrupt(flag),
+            None => self.sat.clear_interrupt(),
+        }
+        self.sat.set_poll(self.budget.poll.clone());
         self.bv.set_budget(conflicts, self.budget.check_deadline);
+        self.bv.set_interrupt(self.budget.interrupt.clone());
         self.statistics.bv_embedded_checks = 0;
         self.statistics.array_refinement_rounds = 0;
         self.statistics.array_lemma_instances = 0;

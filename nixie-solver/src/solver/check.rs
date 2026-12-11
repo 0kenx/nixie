@@ -2,7 +2,7 @@
 //! module so that file holds the struct, the configuration and construction only
 //! (issue #64).
 
-use super::theory_manager::{Accounting, AtomTables, Round, TheoryHandles};
+use super::theory_manager::{Accounting, AtomTables, Limits, Round, TheoryHandles};
 use super::*;
 
 /// The theory manager of one search round: the solver's theory solvers
@@ -49,7 +49,12 @@ macro_rules! theory_manager {
                 max_conflicts: $solver.budget.check_theory_conflict_ceiling,
                 max_bv_embedded_checks: $solver.config.max_bv_embedded_checks,
                 has_array_ops: $solver.arrays.has_array_ops,
-                deadline: $solver.budget.check_deadline,
+                limits: ($solver.budget.check_deadline.is_some()
+                    || $solver.budget.interrupt.is_some())
+                .then(|| Limits {
+                    deadline: $solver.budget.check_deadline,
+                    interrupt: $solver.budget.interrupt.clone(),
+                }),
                 logic: $solver.asserted.logic.as_deref(),
                 pure_dl: $pure_dl,
                 sparse_dl: $sparse_dl,

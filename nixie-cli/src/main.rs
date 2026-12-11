@@ -7,8 +7,9 @@ mod checkpointing;
 mod cicd;
 mod core_min;
 // The dashboards: `perf` under `bench`, `live` under `dashboard` (which
-// needs `server` too); the module's own lines gate the two.
-#[cfg(any(feature = "bench", feature = "dashboard"))]
+// needs `server` too); the module's own lines gate the two, and without the
+// latter its calls are no-ops.  The module itself is always compiled, so a
+// solve asks to be watched without a `cfg` of its own.
 mod dashboard;
 mod dependency;
 mod diagnostic;
@@ -347,7 +348,8 @@ struct Args {
     #[arg(long, default_value = "8080")]
     port: u16,
 
-    /// Enable web dashboard for monitoring solver progress
+    /// Serve a live dashboard of the solve: the search's own counters, and
+    /// pause and cancel buttons that reach the solver
     #[arg(long)]
     dashboard: bool,
 
@@ -793,22 +795,6 @@ async fn cli_main() {
         return;
     }
 
-    // Handle dashboard mode (feature `dashboard`).
-    if args.dashboard {
-        #[cfg(feature = "dashboard")]
-        {
-            let state = dashboard::DashboardState::new();
-            if let Err(e) = dashboard::start_dashboard_server(state, args.dashboard_port).await {
-                eprintln!("Dashboard server error: {}", e);
-                std::process::exit(1);
-            }
-        }
-        #[cfg(not(feature = "dashboard"))]
-        feature_missing("--dashboard", "dashboard");
-        #[cfg(feature = "dashboard")]
-        return;
-    }
-
     // Handle distributed worker mode (feature `distributed`).
     if let Some(ref coordinator_addr) = args.worker {
         #[cfg(feature = "distributed")]
@@ -892,6 +878,43 @@ async fn cli_main() {
     let config = CliConfig::load();
     config.merge_with_args(&mut args);
 
+    // Dashboard mode (feature `dashboard`): the page is served while the
+    // inputs are solved. It follows the search – its counters, and a pause
+    // and a cancel that reach the solver – and goes away with the process.
+    // It comes after the configuration file is merged, so a `parallel` or a
+    // `threads` set there is refused like one on the command line.
+    if args.dashboard {
+        #[cfg(feature = "dashboard")]
+        {
+            // The page shows one search. With several solving at once there is
+            // no "the" search whose counters it could show, so the two ways of
+            // asking for that are refused rather than shown a mix.
+            if args.parallel || (args.threads != DEFAULT_THREADS && args.threads >= 1) {
+                eprintln!(
+                    "error: --dashboard follows one search: it goes with neither --parallel nor a \
+                     --threads other than {DEFAULT_THREADS}"
+                );
+                std::process::exit(2);
+            }
+            // A `--timeout` makes this process a supervisor that re-executes
+            // its own command line and watches the child that solves: the
+            // child is the one that serves the page, and the port is its own.
+            if !is_timeout_supervisor(&args) {
+                let state = dashboard::DashboardState::new();
+                if let Err(e) =
+                    dashboard::serve(std::sync::Arc::clone(&state), args.dashboard_port).await
+                {
+                    eprintln!("Dashboard server error: {e}");
+                    std::process::exit(1);
+                }
+                dashboard::install(state);
+            }
+        }
+        #[cfg(not(feature = "dashboard"))]
+        feature_missing("--dashboard", "dashboard");
+        // No `return`: this process goes on to solve its inputs.
+    }
+
     // Enforce a wall-clock `--timeout` from a separate supervisor process for
     // the ordinary solving modes. See `supervise_timeout` for why an
     // out-of-process deadline is reliable where an in-process timer thread can
@@ -919,12 +942,7 @@ async fn cli_main() {
                 std::thread::sleep(std::time::Duration::from_secs(backstop));
                 std::process::exit(TIMEOUT_EXIT_CODE);
             });
-    } else if args.timeout > 0
-        && !args.interactive
-        && !args.watch
-        && !args.portfolio_mode
-        && args.strategy.as_deref() != Some("portfolio")
-    {
+    } else if timeout_supervises(&args) {
         // Parent supervisor: terminates the process on completion or deadline.
         // Only returns here if it could not spawn the child, in which case we
         // fall through to the in-process timeout path as an honest fallback.
@@ -1014,6 +1032,8 @@ async fn cli_main() {
         eprintln!("error: {e}");
         std::process::exit(2);
     }
+    // Under `--dashboard`, every search this context runs is watched.
+    dashboard::attach(&mut ctx);
     // Stream modes always consume SMT-LIB2: a SAT-core preset has nothing
     // to configure there and must not be silently ignored.  (File mode
     // performs the same check per file in `processor`, so mixed-format
@@ -1325,6 +1345,28 @@ const TIMEOUT_EXIT_CODE: i32 = 124;
 /// the wall-clock deadline, so the child must solve directly (in process, with
 /// no timeout of its own) rather than recursively re-supervising.
 const TIMEOUT_SUPERVISOR_GUARD: &str = "NIXIE_TIMEOUT_SUPERVISED";
+
+/// Whether a `--timeout` has a supervisor process enforce it for this
+/// command line: the ordinary solving modes, where the deadline is worth a
+/// process of their own.
+fn timeout_supervises(args: &Args) -> bool {
+    args.timeout > 0
+        && !args.interactive
+        && !args.watch
+        && !args.portfolio_mode
+        && args.strategy.as_deref() != Some("portfolio")
+}
+
+/// Whether this process is that supervisor – the one that re-executes the
+/// command line rather than solving. The child it spawns carries
+/// [`TIMEOUT_SUPERVISOR_GUARD`] and solves.
+///
+/// Only the dashboard asks: it is the one thing that must not be started in
+/// the supervisor, since the child – not it – solves.
+#[cfg(feature = "dashboard")]
+fn is_timeout_supervisor(args: &Args) -> bool {
+    std::env::var_os(TIMEOUT_SUPERVISOR_GUARD).is_none() && timeout_supervises(args)
+}
 
 /// In a supervised child, the `--timeout` the parent enforces (the child's
 /// own `args.timeout` is zeroed). A solver that can answer usefully before
@@ -1776,7 +1818,44 @@ fn enumerate_additional_models(ctx: &mut Context, max_models: usize) -> Vec<Stri
     lines
 }
 
+/// What a script a dashboard cancel kept from being solved is answered
+/// with: an error, never a verdict the solver did not reach.
+#[cfg(feature = "dashboard")]
+fn not_solved_after_cancel() -> String {
+    format!(
+        "(error {})",
+        nixie_core::smtlib::format_string_literal("cancelled from the dashboard: not solved")
+    )
+}
+
+/// Solve `script` and format what it answered.
+///
+/// Every SMT-LIB solve of the CLI goes through here, which is what makes it
+/// the one place the live dashboard (`--dashboard`) brackets: a solve begins
+/// when this is entered and ends when it returns, so the page's counters are
+/// the solve's own and its clock stops with it. A cancel ends the solve in
+/// progress with `unknown`, and a one-shot run with it – the REPL and
+/// `--watch` keep going, each later solve cancellable on its own.
 pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -> String {
+    #[cfg(feature = "dashboard")]
+    if let Some(dashboard) = dashboard::current() {
+        if !args.interactive && !args.watch && dashboard.run_cancelled() {
+            return not_solved_after_cancel();
+        }
+        dashboard.begin(&ctx.stats());
+        let output = execute_and_format_inner(ctx, script, args);
+        if dashboard.finish(&ctx.stats()) && !args.smtcomp {
+            eprintln_colored(
+                args,
+                "; cancelled from the dashboard: the search was cut short, reporting unknown",
+            );
+        }
+        return output;
+    }
+    execute_and_format_inner(ctx, script, args)
+}
+
+fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> String {
     // If format-smtlib mode, just format and return
     if args.format_smtlib {
         return format_smtlib_script(script, args.indent_width);

@@ -43,6 +43,11 @@ pub(crate) struct Control {
     /// Set by `propagate` when it bailed early due to `propagate_step_limit`.
     pub(super) propagate_aborted: bool,
     pub(super) interrupt: Option<Arc<AtomicBool>>,
+    /// The flag a poll hook is read under when the caller attached none of
+    /// their own; nothing raises it. `Some` only while it *is* the attached
+    /// flag, so that detaching the hook takes back exactly this one and
+    /// never a caller's.
+    pub(super) own_flag: Option<Arc<AtomicBool>>,
     /// Optional conflict budget. When `Some(n)`, the search loop returns
     /// [`SolverResult::Unknown`] once `n` conflicts have been reached instead of
     /// running unbounded. `None` (the default) means no conflict limit. This is
@@ -54,6 +59,13 @@ pub(crate) struct Control {
     /// Explicit caller deadline; never used as a search heuristic.
     pub(super) deadline: Option<nixie_time::Instant>,
     pub(super) deadline_poll_countdown: u16,
+    /// The caller's poll hook ([`Solver::set_poll`]); `None` unless one is
+    /// attached. Read under `interrupt`'s branch, so a search with neither
+    /// pays for neither.
+    pub(super) poll: Option<SearchPoll>,
+    /// Counts the polls down to the next call of the hook, as
+    /// `deadline_poll_countdown` does for the clock.
+    pub(super) poll_countdown: u16,
 }
 
 /// Conflict analysis: the learnt clause under construction, its marks, minimization and shrinking.

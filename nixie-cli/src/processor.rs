@@ -26,6 +26,7 @@ use crate::{Args, InputFormat, Verbosity, apply_solver_options, execute_and_form
 // Import from crate modules
 use crate::cache;
 use crate::cicd;
+use crate::dashboard;
 use crate::dimacs;
 use crate::memory;
 #[cfg(feature = "tptp")]
@@ -36,6 +37,18 @@ use crate::format::{
     ProfilingData, SolverResult, SolverStats, eprintln_colored, export_statistics,
     format_dimacs_output, output_results, print_statistics, println_colored,
 };
+
+/// The outcome of a file a dashboard cancel kept from being solved: an
+/// error on stderr, never a verdict the solver did not reach. A cancel ends
+/// a one-shot run.
+fn not_solved_after_cancel(file: &Path) -> SolverResult {
+    SolverResult {
+        file: Some(file.display().to_string()),
+        result: String::new(),
+        error: Some("cancelled from the dashboard: not solved".to_string()),
+        time_ms: 0,
+    }
+}
 
 /// Process multiple files based on command-line arguments
 pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
@@ -478,6 +491,8 @@ fn process_files_sequential(
             }
             continue;
         }
+        // Under `--dashboard`, this file's search is the one on the page.
+        dashboard::attach(&mut file_ctx);
 
         let result = process_single_file(file, &mut file_ctx, args, cache);
         accumulate_sat_stats(&mut aggregated_sat_stats, &file_ctx.stats());
@@ -827,6 +842,9 @@ fn process_single_file(
             && !args.validate_only
             && !args.dimacs_output; // `v`-line models come from the SMT path
         if fast_path_ok {
+            if dashboard::run_cancelled() {
+                return not_solved_after_cancel(file);
+            }
             let flat = {
                 // mmap first: zero-copy scan straight off the page cache
                 // (no 531 MB heap copy on the anatomy class – that copy
@@ -902,17 +920,26 @@ fn process_single_file(
             } else {
                 None
             };
-            let interrupt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            sat.set_interrupt(std::sync::Arc::clone(&interrupt));
-            if let Some(d) = deadline {
+            // The interrupt flag: the live dashboard's own when one is
+            // serving – it watches the deadline on that flag, too – and
+            // otherwise one only when something will raise it. A search with
+            // no deadline reads none, and spends nothing on one.
+            if dashboard::arm_sat(&mut sat, deadline).is_none()
+                && let Some(d) = deadline
+            {
+                let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                sat.set_interrupt(std::sync::Arc::clone(&flag));
+                // Watchdog: flip the interrupt flag at the deadline so the
+                // search returns `Unknown` (never a fabricated verdict).
                 std::thread::spawn(move || {
                     let now = std::time::Instant::now();
                     if now < d {
                         std::thread::sleep(d - now);
                     }
-                    interrupt.store(true, std::sync::atomic::Ordering::Relaxed);
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
                 });
             }
+            dashboard::begin_sat(&nixie_sat::SolverStats::default());
             // Walk the flat stream: each run of non-zero literals up to its
             // `0` terminator is one clause, in file order – the exact
             // sequence the `Vec<Vec<i32>>` path produced.
@@ -953,6 +980,7 @@ fn process_single_file(
                 },
             };
             ctx.absorb_sat_stats(sat.stats());
+            dashboard::finish_sat(sat.stats());
             let time_ms = start.elapsed().as_millis();
             // Skip the solver's teardown: its drop is millions of small
             // deallocations (the per-literal watch `Vec`s alone) – measured
@@ -1007,6 +1035,9 @@ fn process_single_file(
             && !args.validate_only
             && !args.dimacs_output; // `v`-line models come from the SMT path
         let result = if fast_path_ok {
+            if dashboard::run_cancelled() {
+                return not_solved_after_cancel(file);
+            }
             // NOTE on `enable_bve`: the fast-path *default* below keeps BVE
             // off.  BVE's historical false-UNSAT on satisfiable input
             // (`summle_X4044…cnf`: the elimination/unit-cascade pass derived
@@ -1059,9 +1090,15 @@ fn process_single_file(
             } else {
                 None
             };
-            let interrupt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            sat.set_interrupt(std::sync::Arc::clone(&interrupt));
-            if let Some(d) = deadline {
+            // The interrupt flag: the live dashboard's own when one is
+            // serving – it watches the deadline on that flag, too – and
+            // otherwise one only when something will raise it. A search with
+            // no deadline reads none, and spends nothing on one.
+            if dashboard::arm_sat(&mut sat, deadline).is_none()
+                && let Some(d) = deadline
+            {
+                let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                sat.set_interrupt(std::sync::Arc::clone(&flag));
                 // Watchdog: flip the interrupt flag at the deadline so the
                 // search returns `Unknown` (never a fabricated verdict).
                 std::thread::spawn(move || {
@@ -1069,12 +1106,14 @@ fn process_single_file(
                     if now < d {
                         std::thread::sleep(d - now);
                     }
-                    interrupt.store(true, std::sync::atomic::Ordering::Relaxed);
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
                 });
             }
+            dashboard::begin_sat(&nixie_sat::SolverStats::default());
             for clause in &cnf.clauses {
                 if clause.is_empty() {
                     // The empty clause (falsum) – see `to_smtlib2`.
+                    dashboard::finish_sat(sat.stats());
                     let result = String::from("unsat");
                     let time_ms = start.elapsed().as_millis();
                     return SolverResult {
@@ -1107,6 +1146,7 @@ fn process_single_file(
             // context's counters, which were zero for DIMACS fast-path
             // files before this absorption.
             ctx.absorb_sat_stats(sat.stats());
+            dashboard::finish_sat(sat.stats());
             verdict.to_string()
         } else {
             let script = dimacs::cnf_to_smtlib2(&cnf);

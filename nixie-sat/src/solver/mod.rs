@@ -1467,6 +1467,52 @@ pub struct WalkCounters {
     pub warmup_conflicts: u64,
 }
 
+/// What a search shows its poll hook at each call ([`Solver::set_poll`]).
+#[derive(Debug, Clone, Copy)]
+pub struct SearchProgress<'a> {
+    /// The search's counters as of this poll.
+    pub stats: &'a SolverStats,
+    /// The decision level the trail sits at.
+    pub decision_level: u32,
+}
+
+/// A hook the search calls while it runs ([`Solver::set_poll`]).
+///
+/// It is given the search's counters and decision level, and it may block: a
+/// caller implements a pause by waiting inside the hook until it is told to
+/// go on. Returning `true` ends the search with [`SolverResult::Unknown`],
+/// exactly as a raised interrupt flag does – never a wrong verdict.
+///
+/// It is called from the solver's own thread, with the search at a standstill
+/// behind it, so it must not touch the [`Solver`] it watches.
+#[derive(Clone)]
+pub struct SearchPoll(Arc<Box<dyn Fn(&SearchProgress<'_>) -> bool + Send + Sync>>);
+
+impl SearchPoll {
+    /// Wrap `hook`.
+    ///
+    /// The erasure happens on the box, the way [`boxed_heuristic`]'s does:
+    /// the `no_std` build's `Arc` does not perform an unsized coercion itself.
+    #[must_use]
+    pub fn new<F>(hook: F) -> Self
+    where
+        F: Fn(&SearchProgress<'_>) -> bool + Send + Sync + 'static,
+    {
+        Self(Arc::new(Box::new(hook)))
+    }
+
+    /// Call the hook.
+    pub(crate) fn call(&self, progress: &SearchProgress<'_>) -> bool {
+        (self.0.as_ref())(progress)
+    }
+}
+
+impl core::fmt::Debug for SearchPoll {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SearchPoll")
+    }
+}
+
 impl SolverStats {
     /// Get average LBD of learned clauses
     #[must_use]
@@ -1933,10 +1979,13 @@ impl Solver {
                 propagate_step_limit: None,
                 propagate_aborted: false,
                 interrupt: None,
+                own_flag: None,
                 max_conflicts: None,
                 max_decisions: None,
                 deadline: None,
                 deadline_poll_countdown: 0,
+                poll: None,
+                poll_countdown: 0,
             },
             inproc: state::Inprocessing {
                 diag_fresh_from: 0,

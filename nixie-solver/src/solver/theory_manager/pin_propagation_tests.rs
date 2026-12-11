@@ -68,7 +68,7 @@ impl Scratch {
                 max_conflicts: 0,
                 max_bv_embedded_checks: 0,
                 has_array_ops: false,
-                deadline: None,
+                limits: None,
                 logic: Some("ALL"),
                 pure_dl: false,
                 sparse_dl: false,

@@ -15,6 +15,9 @@ use smallvec::SmallVec;
 pub(super) struct Budget {
     pub(super) max_conflicts: Option<u64>,
     pub(super) deadline: Option<nixie_time::Instant>,
+    /// The caller's interrupt flag, shared by every embedded solve as the
+    /// deadline is; `None` until the owning solver hands one over.
+    pub(super) interrupt: Option<Arc<core::sync::atomic::AtomicBool>>,
     pub(super) conflicts_spent: u64,
 }
 

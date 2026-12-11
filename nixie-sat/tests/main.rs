@@ -92,6 +92,8 @@ mod root_clause;
 mod sat_final_regressions;
 #[path = "sbva_soundness.rs"]
 mod sbva_soundness;
+#[path = "search_poll.rs"]
+mod search_poll;
 #[path = "shrink_inprocessing_regression.rs"]
 mod shrink_inprocessing_regression;
 #[path = "shrink_trail_index_regression.rs"]

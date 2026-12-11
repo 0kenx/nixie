@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// Polls between two calls of the poll hook ([`Solver::set_poll`]): the
+/// deadline's throttle, so a clock read and a hook never crowd the loop.
+const SEARCH_POLL_PERIOD: u16 = 255;
+
 impl Solver {
     /// Attach a cooperative interrupt flag.
     ///
@@ -14,6 +18,94 @@ impl Solver {
     /// wall-clock time (via an external timer that sets the flag) and work.
     pub fn set_interrupt(&mut self, flag: Arc<AtomicBool>) {
         self.control.interrupt = Some(flag);
+        self.control.own_flag = None;
+    }
+
+    /// Detach the interrupt flag: the search reads none until one is
+    /// attached again. A poll hook keeps a flag of the engine's own to be
+    /// read under ([`Solver::set_poll`]).
+    pub fn clear_interrupt(&mut self) {
+        self.control.interrupt = None;
+        self.control.own_flag = None;
+        if self.control.poll.is_some() {
+            self.attach_own_flag();
+        }
+    }
+
+    /// Attach a poll hook (`None` detaches it).
+    ///
+    /// While the CDCL loop runs it calls the hook with its counters and
+    /// decision level – on the very first poll, then at most once per 256
+    /// polls, the throttle the deadline uses, so a hook that does real work
+    /// costs the search nothing measurable. A hook that returns `true` ends
+    /// the search with [`SolverResult::Unknown`], as a raised interrupt flag
+    /// does, and a hook may block: a caller that waits inside it holds the
+    /// search still until it returns.
+    ///
+    /// The loop is the only caller. The pre-search passes are not polled:
+    /// a hook asked to wait before the search starts does so at the loop's
+    /// first poll, and one asked while a pass is running at its next.
+    ///
+    /// The loop reads the hook where it reads an interrupt flag, so a search
+    /// with neither spends nothing on either. A hook attached with no flag of
+    /// the caller's therefore gets one of the engine's own, which nothing
+    /// raises.
+    pub fn set_poll(&mut self, poll: Option<SearchPoll>) {
+        let had_own_flag = self.reading_own_flag();
+        self.control.poll = poll;
+        self.control.poll_countdown = 0;
+        if self.control.poll.is_some() {
+            if self.control.interrupt.is_none() {
+                self.attach_own_flag();
+            }
+        } else if had_own_flag {
+            // Detached, and the flag was only ever there to be read under the
+            // hook: the search goes back to reading neither.
+            self.control.interrupt = None;
+            self.control.own_flag = None;
+        }
+    }
+
+    /// Call the poll hook if this poll is one it is called on.
+    ///
+    /// Out of line on purpose: it is reached from the CDCL loop's one call
+    /// of [`Solver::should_stop_search`], and keeping its body – a
+    /// [`SearchProgress`] built and a call made through the hook – out of
+    /// that inlined function leaves the check the loop runs on every
+    /// iteration as it was without a hook. Called at most once per 256
+    /// polls, the call itself costs nothing worth inlining away.
+    #[inline(never)]
+    fn poll_due(&mut self) -> bool {
+        if self.control.poll_countdown != 0 {
+            self.control.poll_countdown -= 1;
+            return false;
+        }
+        self.control.poll_countdown = SEARCH_POLL_PERIOD;
+        let Some(poll) = self.control.poll.as_ref() else {
+            return false;
+        };
+        let progress = SearchProgress {
+            stats: &self.stats,
+            decision_level: self.trail.decision_level(),
+        };
+        poll.call(&progress)
+    }
+
+    /// Put one of the engine's own flags under a poll hook: the loop reads
+    /// the hook where it reads a flag, and the caller attached none.
+    fn attach_own_flag(&mut self) {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.control.own_flag = Some(Arc::clone(&flag));
+        self.control.interrupt = Some(flag);
+    }
+
+    /// Whether the flag the search reads is one of the engine's own.
+    fn reading_own_flag(&self) -> bool {
+        self.control
+            .own_flag
+            .as_ref()
+            .zip(self.control.interrupt.as_ref())
+            .is_some_and(|(own, flag)| Arc::ptr_eq(own, flag))
     }
 
     /// Set the conflict budget (`None` clears it). When set, the CDCL search
@@ -248,7 +340,8 @@ impl Solver {
     }
 
     /// Returns `true` when the search must stop early: the conflict budget has
-    /// been reached, a caller deadline expired, or an interrupt was raised.
+    /// been reached, a caller deadline expired, an interrupt was raised, or
+    /// the poll hook asked for it.
     #[inline]
     pub(crate) fn should_stop_search(&mut self) -> bool {
         if let Some(max) = self.control.max_conflicts
@@ -261,10 +354,15 @@ impl Solver {
         {
             return true;
         }
-        if let Some(flag) = &self.control.interrupt
-            && flag.load(Ordering::Relaxed)
-        {
-            return true;
+        if let Some(flag) = self.control.interrupt.as_deref() {
+            if flag.load(Ordering::Relaxed) {
+                return true;
+            }
+            // The hook is read under the flag's branch, and only there: a
+            // search with no flag and no hook never looks for either.
+            if self.control.poll.is_some() && self.poll_due() {
+                return true;
+            }
         }
         if let Some(deadline) = self.control.deadline {
             if self.control.deadline_poll_countdown == 0 {
@@ -472,3 +570,6 @@ impl Solver {
         self.phases.rng_state = seed;
     }
 }
+
+#[cfg(test)]
+mod tests;

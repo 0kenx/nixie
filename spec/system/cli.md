@@ -41,7 +41,7 @@ instead of solving without it (ADR [0013](../ADRs/0013-cli-features.md)).
 |---|---|---|
 | `lsp` | `--lsp` | a Language Server Protocol server for SMT-LIB files |
 | `server` | `--server [--port N]` | a REST/WebSocket API: solve scripts, `/optimize`, progress events |
-| `dashboard` (needs `server`, `bench`) | `--dashboard [--dashboard-port N]` | the live monitoring dashboard over the server's events |
+| `dashboard` (needs `server`, `bench`) | `--dashboard [--dashboard-port N]` | the live dashboard: the solve's own counters over HTTP and a WebSocket feed of its own, with pause and cancel that reach the solver (issue #144) |
 | `bench` | `nixie dashboard render` | the SMT-COMP-style performance report |
 | `ml` | `--ml-tactic-selection` | the learned tactic selector (`nixie-ml`) choosing a solver posture per formula and learning from outcomes |
 | `tptp` | `--input-format tptp`, `--tptp-output`, a `.p` or `.tptp` file | the TPTP front end: TPTP in, SMT-LIB out of it, SZS status output |
@@ -114,9 +114,15 @@ Rules for every mode:
 
 1. The server accepts an SMT-LIB script and returns the responses; it
    exposes `/optimize` for the `Optimizer` ([`optimization.md`](optimization.md)
-   §2) and publishes progress events over WebSocket for the dashboard.
-2. A request's solve runs with the request's limits; a cancelled request
-   stops the search and answers `unknown`.
+   §2). It publishes no progress events: the live dashboard (`--dashboard`,
+   §4) is a server of its own, fed by the search's poll.
+2. A request's solve runs with the request's `timeout_ms`: handed to the
+   solver as a leading `(set-option :timeout N)` is, it is read where the
+   search polls and in the theory callbacks, and a `check-sat` that runs out
+   of it answers `unknown` (issue #144). `None` and `0` leave the solver
+   unbounded. The limit is the solver's cooperative one: it bounds the
+   search, not the request, and a request whose client goes away is not
+   stopped – no route observes the connection.
 3. The server is a library consumer like any other: the verdict contract
    holds, and nothing it prints reaches the response stream.
 4. **A panic in a request is that request's error, not the server's

@@ -21,6 +21,7 @@
 
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
+use nixie_sat::SearchPoll;
 use nixie_theories::arithmetic::ArithSolver;
 
 use super::Solver;
@@ -114,6 +115,49 @@ impl Solver {
     /// Set the maximum number of SAT decisions.
     pub fn set_decision_limit(&mut self, max_decisions: u64) {
         self.config.max_decisions = max_decisions;
+        self.settings_changed();
+    }
+
+    /// Hand the checks a cooperative interrupt flag; [`Self::clear_interrupt`]
+    /// takes it back.
+    ///
+    /// The flag is the caller's. Raised at any moment, it ends the running
+    /// check with `SolverResult::Unknown` wherever the wall-clock limit is
+    /// read – the main search's loop, the theory callbacks and the embedded
+    /// bit-vector solves – and a check that starts with it already raised
+    /// answers `Unknown` at once. It can only ever turn a verdict into
+    /// `unknown`, never into a different definite answer. Lowering it again
+    /// is the caller's business, and it needs no announcement: the `unknown`
+    /// a raised flag produced is never remembered as the goal's verdict, so a
+    /// later check searches for real.
+    pub fn set_interrupt(&mut self, flag: Arc<core::sync::atomic::AtomicBool>) {
+        self.budget.interrupt = Some(flag);
+        self.settings_changed();
+    }
+
+    /// Take the interrupt flag back: later checks read none.
+    pub fn clear_interrupt(&mut self) {
+        self.budget.interrupt = None;
+        self.settings_changed();
+    }
+
+    /// Attach a poll hook to the main search (`None` detaches it).
+    ///
+    /// The CDCL loop calls the hook with its counters and decision level, at
+    /// most once per 256 polls; a hook that returns `true` ends the search
+    /// with `SolverResult::Unknown`, and one that waits holds the search
+    /// still. It is the search loop alone that calls it: a preprocessing
+    /// pass, a theory callback and an embedded solve run to their own end
+    /// first. Like the flag, it is re-armed on the engine at every `check`
+    /// entry, so it survives a `reset`.
+    ///
+    /// An `Unknown` the hook itself asked for is remembered like any other,
+    /// until the hook is detached or a setting changes: a hook that cuts a
+    /// search short *and* means the caller to stop for good raises the
+    /// interrupt flag as well, which is what keeps that `unknown` off the
+    /// goal.
+    pub fn set_search_poll(&mut self, poll: Option<SearchPoll>) {
+        self.budget.poll = poll;
         self.settings_changed();
     }
 

@@ -88,6 +88,21 @@ pub(crate) struct AtomTables<'a> {
     pub(crate) injective_specs: &'a [(TermId, Vec<TermId>)],
 }
 
+/// What can end a round on the caller's account.
+pub(crate) struct Limits {
+    /// Wall-clock deadline for this solve, derived from `timeout_ms`.  `None`
+    /// means no timeout.  Checked in the theory callbacks so a single
+    /// uninterruptible `solve_with_theory` call cannot run past the budget:
+    /// once the deadline passes we set `resource_exhausted` and stop reporting
+    /// conflicts, forcing the search to terminate; the owning `Solver` then
+    /// answers `Unknown`.
+    pub(crate) deadline: Option<nixie_time::Instant>,
+    /// The caller's interrupt flag, read wherever the deadline is and to the
+    /// same effect: a raised flag sets `resource_exhausted` here too, so a
+    /// cancel does not wait for a theory callback to finish.
+    pub(crate) interrupt: Option<Arc<core::sync::atomic::AtomicBool>>,
+}
+
 /// How this round is configured: the solver's settings and the routing the
 /// round was started with. The manager keeps the group whole; the facts it
 /// derives from the routing (`is_dl_family`, `dl_pure`, `bv_pure`, the
@@ -102,7 +117,10 @@ pub(crate) struct Round<'a> {
     /// The ceiling on embedded BV checks before the round gives up on them.
     pub(crate) max_bv_embedded_checks: u64,
     pub(crate) has_array_ops: bool,
-    pub(crate) deadline: Option<nixie_time::Instant>,
+    /// What can end this round on the caller's account: `None` when neither
+    /// a deadline nor an interrupt flag is set, which leaves a round with
+    /// nothing to read one branch for neither.
+    pub(crate) limits: Option<Limits>,
     /// The benchmark's declared logic, if any.
     pub(crate) logic: Option<&'a str>,
     /// The round's routing: pure difference logic, and the sparse DL engine.
@@ -141,12 +159,6 @@ pub(crate) struct Accounting<'a> {
 /// trail with its levels and index, the polarity map and the current
 /// decision level.
 pub(crate) struct SatAssignment {
-    /// Wall-clock deadline for this solve, derived from `timeout_ms`.  `None`
-    /// means no timeout.  Checked in the theory callbacks so a single
-    /// uninterruptible `solve_with_theory` call cannot run past the budget:
-    /// once the deadline passes we set `resource_exhausted` and stop reporting
-    /// conflicts, forcing the search to terminate; the owning `Solver` then
-    /// answers `Unknown`.
     /// Latest SAT-assignment polarity of each theory-atom variable
     /// (`true` = atom assigned true, `false` = assigned false).  Recorded in
     /// `on_assignment` / lazy `final_check` so that `terms_to_conflict_clause`

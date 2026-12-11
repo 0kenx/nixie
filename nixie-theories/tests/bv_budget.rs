@@ -18,6 +18,8 @@
 use nixie_core::ast::TermId;
 use nixie_theories::bv::BvSolver;
 use nixie_theories::{EqualityNotification, Theory, TheoryCheckResult, TheoryCombination};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A goal that needs real search, asserted directly through the bit-blasting
 /// API so each `check()` is one probe.
@@ -208,6 +210,60 @@ fn an_exhausted_allowance_makes_a_probe_report_unknown_not_sat() {
         solver.conflicts_spent(),
         0,
         "a probe that never entered the search cannot have spent conflicts"
+    );
+}
+
+/// An interrupt flag raised before a probe ends its embedded solve with
+/// `Unknown` – the verdict an exhausted allowance gives, and for the same
+/// reason: `nixie-solver` arms the flag on the embedded solver together with
+/// the deadline at every `solve()`. Without that a cancel would wait for the
+/// whole probe, the way a timeout once did (U-Z12). Lowered, the same call
+/// solves for real.
+#[test]
+fn a_raised_interrupt_flag_ends_a_probe_with_unknown() {
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut solver = BvSolver::new();
+    solver.set_budget(None, None);
+    solver.set_interrupt(Some(Arc::clone(&flag)));
+    build_multiplier_chain(&mut solver, 4);
+
+    let equality = EqualityNotification {
+        lhs: TermId::new(1),
+        rhs: TermId::new(2),
+        reason: None,
+    };
+    flag.store(true, Ordering::SeqCst);
+    assert!(
+        solver.notify_equality(equality),
+        "an interrupted solve cannot refute an equality, so it must not report a conflict"
+    );
+    assert!(
+        solver.get_shared_equalities().is_empty(),
+        "a solve the flag ended derives nothing: {:?} equalities came out of it",
+        solver.get_shared_equalities().len()
+    );
+    assert_eq!(
+        solver.conflicts_spent(),
+        0,
+        "a solve that never entered the search cannot have spent conflicts"
+    );
+
+    // The flag is the caller's: lowered behind the solver's back, the same
+    // call reaches the solve and reads its model out.
+    flag.store(false, Ordering::SeqCst);
+    assert!(solver.notify_equality(equality));
+    assert!(
+        !solver.get_shared_equalities().is_empty(),
+        "with the flag lowered the same call derives equalities"
+    );
+
+    // Taken back, the flag is not read at all.
+    flag.store(true, Ordering::SeqCst);
+    solver.set_interrupt(None);
+    assert!(solver.notify_equality(equality));
+    assert!(
+        !solver.get_shared_equalities().is_empty(),
+        "a flag that was taken back changes nothing"
     );
 }
 

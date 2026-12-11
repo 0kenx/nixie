@@ -66,6 +66,137 @@ async fn body_json<T: for<'de> Deserialize<'de>>(response: axum::response::Respo
     serde_json::from_slice(&bytes).expect("valid json")
 }
 
+/// POST `body` to `uri` and return the response.
+async fn post(app: axum::Router, uri: &str, body: serde_json::Value) -> axum::response::Response {
+    let request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(&body).expect("serialize")))
+        .expect("build request");
+    app.oneshot(request).await.expect("request should succeed")
+}
+
+/// Pigeonhole as a QF_UF goal: `pigeons > holes`, UNSAT, as plain clauses.
+/// (8,7) is a search of tens of milliseconds; (10,9) one of seconds – far
+/// past any budget the `timeout_ms` tests hand it.
+fn boolean_pigeonhole(pigeons: usize, holes: usize) -> String {
+    let mut script = String::from("(set-logic QF_UF)\n");
+    for p in 0..pigeons {
+        for h in 0..holes {
+            script.push_str(&format!("(declare-const p{p}_{h} Bool)\n"));
+        }
+    }
+    for p in 0..pigeons {
+        let some: Vec<String> = (0..holes).map(|h| format!("p{p}_{h}")).collect();
+        script.push_str(&format!("(assert (or {}))\n", some.join(" ")));
+    }
+    for h in 0..holes {
+        for a in 0..pigeons {
+            for b in (a + 1)..pigeons {
+                script.push_str(&format!("(assert (or (not p{a}_{h}) (not p{b}_{h})))\n"));
+            }
+        }
+    }
+    script
+}
+
+/// A `timeout_ms` reaches the solver: a search of seconds answers `unknown`
+/// within its 100 ms budget, on each endpoint that takes the field (issue
+/// #144: they used to be deserialized and dropped).
+#[tokio::test]
+async fn test_timeout_ms_ends_a_long_search_with_unknown_on_every_endpoint() {
+    let app = create_router();
+    let long = boolean_pigeonhole(10, 9);
+    for (uri, field) in [("/solve", "script"), ("/check-sat", "script")] {
+        let started = std::time::Instant::now();
+        let response = post(
+            app.clone(),
+            uri,
+            serde_json::json!({ field: long, "timeout_ms": 100 }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        let status = match body_json::<serde_json::Value>(response).await {
+            value if uri == "/solve" => value["status"].as_str().unwrap_or_default().to_string(),
+            value => value["result"].as_str().unwrap_or_default().to_string(),
+        };
+        assert_eq!(status, "unknown", "{uri}: a spent budget answers unknown");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "{uri}: the budget bounds the search, not the patience of the client"
+        );
+    }
+
+    // `/optimize` spells its script around the caller's objective.
+    let started = std::time::Instant::now();
+    let response = post(
+        app,
+        "/optimize",
+        serde_json::json!({ "script": long, "objective": "p0_0", "timeout_ms": 100 }),
+    )
+    .await;
+    let parsed: serde_json::Value = body_json(response).await;
+    assert_eq!(parsed["status"], "unknown", "/optimize");
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+}
+
+/// No `timeout_ms`, and a `0`, leave the solver unbounded: the same instance
+/// is refuted.
+#[tokio::test]
+async fn test_no_timeout_and_a_zero_timeout_are_unbounded() {
+    let app = create_router();
+    let script = boolean_pigeonhole(8, 7);
+    for body in [
+        serde_json::json!({ "script": script }),
+        serde_json::json!({ "script": script, "timeout_ms": 0 }),
+    ] {
+        let response = post(app.clone(), "/check-sat", body).await;
+        let parsed: CheckSatResponse = body_json(response).await;
+        assert_eq!(parsed.result, "unsat");
+        assert!(parsed.error.is_none());
+    }
+}
+
+/// A budget the search does not need changes no answer.
+#[tokio::test]
+async fn test_a_generous_timeout_ms_changes_no_answer() {
+    let app = create_router();
+    let response = post(
+        app,
+        "/solve",
+        serde_json::json!({
+            "script": "(declare-const x Int)(assert (and (> x 2) (< x 5)))(check-sat)",
+            "timeout_ms": 5_000
+        }),
+    )
+    .await;
+    let parsed: serde_json::Value = body_json(response).await;
+    assert_eq!(parsed["status"], "sat", "{parsed}");
+    assert!(parsed.get("error").is_none(), "{parsed}");
+}
+
+/// The request's budget is a leading `(set-option :timeout N)`: a script's
+/// own option takes over from where it appears.
+#[tokio::test]
+async fn test_a_scripts_own_timeout_option_takes_over() {
+    let app = create_router();
+    let response = post(
+        app,
+        "/solve",
+        serde_json::json!({
+            "script": format!("{}(set-option :timeout 0)(check-sat)", boolean_pigeonhole(8, 7)),
+            "timeout_ms": 1
+        }),
+    )
+    .await;
+    let parsed: serde_json::Value = body_json(response).await;
+    assert_eq!(
+        parsed["status"], "unsat",
+        "the script lifted the request's budget"
+    );
+}
+
 #[tokio::test]
 async fn test_check_sat_with_declarations_does_not_error() {
     // Previously, assertions referencing any variable would fail to

@@ -5,16 +5,29 @@
 use super::*;
 
 impl TheoryManager<'_> {
-    /// Returns `true` once the configured wall-clock deadline has passed.
-    /// Always `false` when no timeout was set or in `no_std` builds (no clock).
+    /// Returns `true` once the check must stop on the caller's account: the
+    /// caller's interrupt flag is raised, or the configured wall-clock
+    /// deadline has passed.  `false` when neither is set, at the cost of the
+    /// one branch a round without them always spent here.  The deadline half
+    /// is always `false` in `no_std` builds (no clock); the flag's is not,
+    /// since reading a flag needs no clock.
     #[inline]
     pub(crate) fn timed_out(&self) -> bool {
+        let Some(limits) = self.round.limits.as_ref() else {
+            return false;
+        };
+        if limits
+            .interrupt
+            .as_ref()
+            .is_some_and(|flag| flag.load(core::sync::atomic::Ordering::Relaxed))
+        {
+            return true;
+        }
         #[cfg(feature = "std")]
         {
-            match self.round.deadline {
-                Some(d) => nixie_time::Instant::now() >= d,
-                None => false,
-            }
+            limits
+                .deadline
+                .is_some_and(|d| nixie_time::Instant::now() >= d)
         }
         #[cfg(not(feature = "std"))]
         {

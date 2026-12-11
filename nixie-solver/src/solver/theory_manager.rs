@@ -144,7 +144,7 @@ mod tight_equalities;
 
 pub(crate) use derived_reasons::DerivedReasons;
 use pin_propagation::PinAtom;
-pub(super) use state::{Accounting, AtomTables, Round, TheoryHandles};
+pub(super) use state::{Accounting, AtomTables, Limits, Round, TheoryHandles};
 use state::{SatAssignment, ScopeMemos};
 
 /// One entry of the theory manager's own deduplicated assignment trail.
@@ -611,7 +611,7 @@ impl<'a> TheoryManager<'a> {
             max_conflicts,
             max_bv_embedded_checks,
             has_array_ops,
-            deadline,
+            limits,
             logic,
             pure_dl,
             sparse_dl,
@@ -621,8 +621,6 @@ impl<'a> TheoryManager<'a> {
             statistics,
             derived_reasons,
         } = accounting;
-        #[cfg(not(feature = "std"))]
-        let _ = deadline;
         let bv_relevant = !bv_terms.is_empty()
             || bv.has_circuits()
             || var_to_constraint.values().any(|constraint| {
@@ -650,7 +648,7 @@ impl<'a> TheoryManager<'a> {
                 max_conflicts,
                 max_bv_embedded_checks,
                 has_array_ops,
-                deadline,
+                limits,
                 logic,
                 pure_dl,
                 sparse_dl,

@@ -91,10 +91,13 @@ pub struct SolveRequest {
     /// Optional logic to use (e.g., "QF_LIA", "QF_BV")
     #[serde(default)]
     pub logic: Option<String>,
-    /// Optional timeout in milliseconds – accepted and, as yet, ignored: the
-    /// solver has no time limit to hand it to (#144).
+    /// Optional wall-clock budget in milliseconds for each `check-sat` of
+    /// the script. It is handed to the solver as a leading
+    /// `(set-option :timeout N)` would be: read inside the search and in the
+    /// theory callbacks, and a check that runs out of it answers `unknown`.
+    /// `None` and `0` leave the solver unbounded, and a `(set-option
+    /// :timeout …)` of the script's own takes over from where it appears.
     #[serde(default)]
-    #[allow(dead_code)]
     pub timeout_ms: Option<u64>,
     /// See module docs on session isolation.
     #[serde(default = "default_session_id")]
@@ -140,6 +143,14 @@ pub struct CheckSatRequest {
     /// Optional logic to use
     #[serde(default)]
     pub logic: Option<String>,
+    /// Optional wall-clock budget in milliseconds for each `check-sat` of
+    /// the script. It is handed to the solver as a leading
+    /// `(set-option :timeout N)` would be: read inside the search and in the
+    /// theory callbacks, and a check that runs out of it answers `unknown`.
+    /// `None` and `0` leave the solver unbounded, and a `(set-option
+    /// :timeout …)` of the script's own takes over from where it appears.
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
     /// See module docs on session isolation.
     #[serde(default = "default_session_id")]
     pub session_id: String,
@@ -192,10 +203,13 @@ pub struct OptimizeRequest {
     pub direction: String,
     /// Variable to optimize
     pub objective: String,
-    /// Optional timeout in milliseconds – accepted and, as yet, ignored: the
-    /// solver has no time limit to hand it to (#144).
+    /// Optional wall-clock budget in milliseconds for each `check-sat` of
+    /// the script. It is handed to the solver as a leading
+    /// `(set-option :timeout N)` would be: read inside the search and in the
+    /// theory callbacks, and a check that runs out of it answers `unknown`.
+    /// `None` and `0` leave the solver unbounded, and a `(set-option
+    /// :timeout …)` of the script's own takes over from where it appears.
     #[serde(default)]
-    #[allow(dead_code)]
     pub timeout_ms: Option<u64>,
     /// See module docs on session isolation.
     #[serde(default = "default_session_id")]
@@ -336,6 +350,21 @@ pub async fn run_server(port: u16) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Hand a request's `timeout_ms` to the solver, as a leading
+/// `(set-option :timeout N)` would be (see the request fields): `None` and
+/// `0` leave it unbounded.
+///
+/// The limit is the solver's cooperative one. It is read where the search
+/// polls – the CDCL loop, the theory callbacks between their steps – so it
+/// bounds the search, not the request: a step the solver cannot interrupt
+/// runs to its end first, and a client that needs a hard bound still needs
+/// one of its own.
+fn apply_timeout(ctx: &mut Context, timeout_ms: Option<u64>) {
+    if let Some(ms) = timeout_ms.filter(|&ms| ms > 0) {
+        ctx.set_option("timeout", &ms.to_string());
+    }
+}
+
 /// Handle POST /solve requests
 async fn handle_solve(
     State(state): State<Arc<ServerState>>,
@@ -355,6 +384,7 @@ async fn handle_solve(
     {
         eprintln!("error: {e}");
     }
+    apply_timeout(&mut ctx, request.timeout_ms);
 
     // Execute the script
     let result = ctx.execute_script(&request.script);
@@ -458,6 +488,7 @@ async fn handle_check_sat(
     {
         eprintln!("error: {e}");
     }
+    apply_timeout(&mut ctx, request.timeout_ms);
 
     let script = build_check_sat_script(&request);
 
@@ -621,6 +652,7 @@ async fn handle_optimize(
 
     // Reset context for fresh solve
     *ctx = Context::new();
+    apply_timeout(&mut ctx, request.timeout_ms);
 
     // Enable optimization mode
     ctx.set_option("optimize", "true");
