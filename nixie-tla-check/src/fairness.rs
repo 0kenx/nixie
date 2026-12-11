@@ -583,6 +583,8 @@ pub struct EnabledQuery<'a> {
     pub assumed: &'a [nixie_core::TermId],
     /// The search's conflict budget, if any.
     pub limit: Option<u64>,
+    /// How the solver for this query is built.
+    pub settings: crate::settings::SolverSettings,
     /// The depth of the search this candidate came from.
     pub depth: u32,
 }
@@ -610,7 +612,7 @@ pub fn enabled(
     let term = encoder.encode_at(&pinned, step, tm).map_err(|e| {
         format!("the fairness condition's action does not encode on a loop state: {e}")
     })?;
-    let mut solver = nixie_solver::Solver::new();
+    let mut solver = query.settings.solver();
     if let Some(limit) = query.limit {
         solver.set_conflict_limit(limit);
     }

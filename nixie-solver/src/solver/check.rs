@@ -661,6 +661,14 @@ impl Solver {
             }
             let eq_term = manager.mk_eq(pair.0, pair.1);
             let eq_lit = self.encode(eq_term, manager);
+            // An atom minted for the search to decide, as
+            // `refine_colocated_splits` keeps its demanded trichotomy's
+            // equality: under relevancy the trichotomy clause lends it no
+            // relevance until it is assigned, so it was left alone, the
+            // candidate co-located the pair again, and the next round found
+            // the same pairs already internalized and answered `unknown`
+            // (the token ring's deadlock query).
+            self.sat.keep_relevant(eq_lit.var());
             // cvc5 parity: prefer trying the merge first – a true polarity
             // feeds the merge to EUF, where either congruence fires usefully
             // or the diseq side of the pair's context refutes it.
@@ -2501,6 +2509,19 @@ impl Solver {
                         // out of the loop structure instead of being a rule
                         // to remember.
                         let refutation = self.model_refutation_kind(manager);
+                        if refutation == model_eval::ModelRefutation::Genuine
+                            && self.config.knobs.sat_relevancy != 0
+                            && self.keep_collided_disequalities_strict_atoms(manager) > 0
+                        {
+                            // The candidate collided two terms the core
+                            // keeps apart, and their trichotomies were
+                            // parked (relevancy; the function's note).
+                            // Deciding them restricts nothing, so the
+                            // re-solve needs no block.
+                            self.reset_theories_for_round();
+                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
+                            continue;
+                        }
                         if refutation != model_eval::ModelRefutation::No {
                             // Bounded blocking (upstream #40): this one
                             // assignment did not hold up, which says nothing

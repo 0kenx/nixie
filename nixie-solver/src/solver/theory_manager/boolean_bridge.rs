@@ -41,7 +41,16 @@ impl TheoryManager<'_> {
                     self.resource_exhausted = true;
                     return Some(TheoryCheckResult::Sat);
                 };
-                let Some(assigned) = self.assigned_pol_of(lit.var()) else {
+                // The live value, not the polarity stamp: `assigned_pol_of`
+                // answers for any variable "set at some point", and one the
+                // search has since unassigned (a backjump) or never decided
+                // (relevancy) still carries its stamp.  A merge by a stale
+                // value is a merge nothing on the trail justifies.
+                let assigned = self
+                    .is_level_assigned(lit.var())
+                    .then(|| self.assigned_pol_of(lit.var()))
+                    .flatten();
+                let Some(assigned) = assigned else {
                     self.resource_exhausted = true;
                     return Some(TheoryCheckResult::Sat);
                 };

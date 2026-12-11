@@ -481,7 +481,7 @@ impl Context {
         // model builder resolved through one (issue #187) answered `0` here
         // beside a printed `(store … 1 5)`.
         if let Some(installed) = model.get(array)
-            && crate::solver::array_completion_certify::is_array_value(installed, &self.terms)
+            && self.is_installed_array_value(installed)
         {
             let mut current = installed;
             loop {
@@ -615,7 +615,7 @@ impl Context {
             return None;
         }
         let base = model.get(current)?;
-        if !crate::solver::array_completion_certify::is_array_value(base, &self.terms) {
+        if !self.is_installed_array_value(base) {
             return None;
         }
         let mut chain = base;

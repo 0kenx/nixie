@@ -248,3 +248,55 @@ fn arrays_of_strings_are_read_by_value() {
     let same = ctx.terms.mk_eq(with_x, again);
     assert_eq!(ctx.ground_truth(same, &none), Some(true));
 }
+
+/// Two arrays over a small finite index sort – `Bool`, a bit-vector sort of
+/// at most ten bits – whose defaults differ are decided at the indices
+/// neither names.  `a = ((as const ..) #b00)` against `b = (store ((as
+/// const ..) #b01) #b0 #b00)` agree at the one index either writes and are
+/// apart at the other; the reading used to stop open there (over an
+/// infinite index sort a differing default is an index neither names, and
+/// only that case was read), and `(get-value ((distinct a b)))` echoed its
+/// term beside a model the two arrays differ in.  Past ten bits of index
+/// the reading stays open: nothing enumerates that domain.
+#[test]
+fn arrays_over_a_small_finite_index_sort_are_decided_at_their_unnamed_indices() {
+    let (mut ctx, _, _) = context();
+    let none = FxHashSet::default();
+    const CONST: &str = nixie_core::smtlib::CONST_ARRAY_FUNC;
+    for (width, decided) in [(1u32, Some(false)), (10, Some(false)), (11, None)] {
+        let index = ctx.terms.sorts.bitvec(width);
+        let value = ctx.terms.sorts.bitvec(2);
+        let array_sort = ctx.terms.sorts.array(index, value);
+        let zero = ctx.terms.mk_bitvec(0u32, 2);
+        let one = ctx.terms.mk_bitvec(1u32, 2);
+        let at_zero = ctx.terms.mk_bitvec(0u32, width);
+        let a = ctx.terms.mk_apply(CONST, [zero], array_sort);
+        let base_b = ctx.terms.mk_apply(CONST, [one], array_sort);
+        let b = ctx.terms.mk_store(base_b, at_zero, zero);
+        let apart = ctx.terms.mk_eq(a, b);
+        assert_eq!(
+            ctx.ground_truth(apart, &none),
+            decided,
+            "width {width}: equal at the written index, apart at the default"
+        );
+        // The default written over itself changes nothing: equal defaults
+        // and agreeing entries are equal at every index, named or not.
+        let a_again = ctx.terms.mk_store(a, at_zero, zero);
+        let unchanged = ctx.terms.mk_eq(a, a_again);
+        assert_eq!(ctx.ground_truth(unchanged, &none), Some(true));
+    }
+    // `Bool` as the index sort: two indices, one named.
+    let boolean = ctx.terms.sorts.bool_sort;
+    let int = ctx.terms.sorts.int_sort;
+    let array_sort = ctx.terms.sorts.array(boolean, int);
+    let (zero, one) = (ctx.terms.mk_int(0), ctx.terms.mk_int(1));
+    let (f, t) = (ctx.terms.mk_bool(false), ctx.terms.mk_bool(true));
+    let a = ctx.terms.mk_apply(CONST, [zero], array_sort);
+    let base_b = ctx.terms.mk_apply(CONST, [one], array_sort);
+    let b = ctx.terms.mk_store(base_b, f, zero);
+    let eq = ctx.terms.mk_eq(a, b);
+    assert_eq!(ctx.ground_truth(eq, &none), Some(false));
+    let a_again = ctx.terms.mk_store(a, t, zero);
+    let eq = ctx.terms.mk_eq(a, a_again);
+    assert_eq!(ctx.ground_truth(eq, &none), Some(true));
+}

@@ -15,6 +15,7 @@ pub mod library;
 /// The `server` mode: Apalache's command executor over gRPC (issue #30).
 #[cfg(feature = "server")]
 pub mod server;
+pub mod settings;
 pub mod sorts;
 pub mod temporal;
 pub mod trace;

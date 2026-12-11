@@ -105,6 +105,22 @@ impl Context {
         self.array_class_value(array, sort, model, class_values, 0)
     }
 
+    /// Whether an installed model entry is an array value to print and read
+    /// as itself: a chain the completion certificate verified
+    /// (`array_completion_certify::is_array_value`: literal elements only),
+    /// or any closed array value the model builder installed – over strings
+    /// and constructor applications too
+    /// (`solver::model_builder::is_array_model_value`).  A datatype field's
+    /// named class members receive the second kind
+    /// (`Solver::record_array_fields`): a string array a sequence's field
+    /// was built over – `(store ((as const (Array Int String)) "") 1
+    /// "issued")` – printed as the bare constant while the field printed
+    /// the chain, two values for one congruence class.
+    pub(super) fn is_installed_array_value(&self, value: TermId) -> bool {
+        crate::solver::array_completion_certify::is_array_value(value, &self.terms)
+            || crate::solver::model_builder::is_array_model_value(value, &self.terms)
+    }
+
     /// The printed form of an installed array value – the constant array or
     /// the `store` chain over one that `solver::array_completion_certify`
     /// certified – or `None` when `value` is not one.
@@ -113,7 +129,7 @@ impl Context {
     /// ([`Context::format_value`]): a `Real` default prints as `0.0` here as it
     /// does everywhere else in `(get-model)`, not as the shared printer's `0`.
     pub(in crate::context) fn format_installed_array(&self, value: TermId) -> Option<String> {
-        if !crate::solver::array_completion_certify::is_array_value(value, &self.terms) {
+        if !self.is_installed_array_value(value) {
             return None;
         }
         let mut levels: Vec<(TermId, TermId)> = Vec::new();

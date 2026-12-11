@@ -104,6 +104,13 @@ struct Args {
     /// A query that exhausts it reports `Unknown` – the same honest answer
     /// the corpus harness gets from `NIXIE_BMC_CONFLICTS`. Unset: no budget.
     max_conflicts: Option<u64>,
+    /// `--sat-relevancy=N`: build the check's solvers with the SAT core's
+    /// relevancy search (`nixie_solver`'s `NIXIE_SAT_RELEVANCY`).  `0`, the
+    /// default, is the plain search; `2` leaves a variable every clause of
+    /// which is satisfied undecided and reads the partial assignment – a
+    /// study arm (issue #157): 15–130× on the array-update queries, `unknown`
+    /// where a reader of a total assignment refuses the model.
+    sat_relevancy: u8,
     /// `--temporal=NAME`: check the temporal property `NAME` with the lasso
     /// encoding (issue #29), in a pass of its own beside the invariants.
     /// Overrides `PROPERTY` in the configuration, with a warning. Apalache's
@@ -172,6 +179,7 @@ OPTIONS:
     --out-dir=DIR       where to write violation<N>.itf.json
     --seed=N            the simulation PRNG seed         [default: 0]
     --max-conflicts=N   per-query solver budget; exhausted = Unknown (deterministic)
+    --sat-relevancy=N   SAT relevancy search (0 plain, 2 partial assignment; a study arm)
     --no-deadlock       do not look for deadlocks (default: look)
     --deadlock          look for deadlocks under --temporal too (off there by
                         default: a lasso has none by construction, and the
@@ -280,6 +288,7 @@ fn parse_args() -> Result<Args, String> {
         run_dir: None,
         temporal: None,
         max_conflicts: None,
+        sat_relevancy: 0,
         paranoid: false,
         no_stutter: false,
         prove: None,
@@ -323,6 +332,11 @@ fn parse_args() -> Result<Args, String> {
                             .parse()
                             .map_err(|_| "`--max-conflicts` needs a whole number".to_string())?,
                     )
+                }
+                "sat-relevancy" | "sat_relevancy" => {
+                    a.sat_relevancy = need(value)?
+                        .parse()
+                        .map_err(|_| "`--sat-relevancy` needs 0, 1 or 2".to_string())?;
                 }
                 "init" => a.init = Some(need(value)?),
                 "next" => a.next = Some(need(value)?),
@@ -1770,6 +1784,7 @@ fn prepare(ctx: &PassCtx<'_>, pass: Pass<'_>, tm: &mut TermManager) -> Result<Bm
     if let Some(n) = ctx.args.max_conflicts {
         bmc.set_conflict_limit(n);
     }
+    bmc.set_sat_relevancy(ctx.args.sat_relevancy);
 
     // The view: a state-level definition whose value at a step is what the
     // author considers "the same" counterexample. Anything above state

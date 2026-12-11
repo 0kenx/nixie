@@ -1493,14 +1493,22 @@ impl Solver {
     /// atoms the core actually assigned `False` are considered; `LBool::Undef`
     /// and `True` are ignored.
     ///
-    /// The collision half of the gate, returning the offending pair so the
-    /// repair hook at the call site can emit exactly that pair's trichotomy.
+    /// The collision half of the gate: the first pair
+    /// [`Self::negated_equality_collisions`] finds.
     pub(super) fn refuted_negated_equality(
         &self,
         manager: &TermManager,
     ) -> Option<(TermId, TermId)> {
+        self.negated_equality_collisions(manager).into_iter().next()
+    }
+
+    /// Every committed-false numeric equality whose two sides the candidate
+    /// model reads at one value – the pairs the collision half of the gate
+    /// stops at the first of.
+    fn negated_equality_collisions(&self, manager: &TermManager) -> Vec<(TermId, TermId)> {
         use super::types::Constraint;
         use nixie_sat::LBool;
+        let mut out = Vec::new();
 
         // Array-bearing stacks are out of scope for the collision half: their
         // reads live in a value graph this fork re-derives incompletely (the
@@ -1513,10 +1521,12 @@ impl Solver {
         // functional store equality).  Every array-free collision shape is
         // repaired and gated.
         if self.arrays.has_array_ops || !self.config.enable_collision_gate {
-            return None;
+            return out;
         }
 
-        let model = self.outcome.model.as_ref()?;
+        let Some(model) = self.outcome.model.as_ref() else {
+            return out;
+        };
         for (&var, constraint) in &self.atoms.var_to_constraint {
             let Constraint::Eq(lhs, rhs) = *constraint else {
                 continue;
@@ -1581,10 +1591,43 @@ impl Solver {
                 continue;
             };
             if lhs_val == rhs_val {
-                return Some((lhs, rhs));
+                out.push((lhs, rhs));
             }
         }
-        None
+        out
+    }
+
+    /// Keep the strict atoms of every pair [`Self::negated_equality_collisions`]
+    /// names, and return how many variables the keeping was new to.
+    ///
+    /// The candidate read `x` and `y` at one value under a committed
+    /// `x ≠ y`.  The plain search orders the pair in the same descent: the
+    /// trichotomy `(= x y) ∨ x < y ∨ x > y` is unit once the equality is
+    /// false, and a free decision takes a strict disjunct, which the tableau
+    /// then honours.  Under relevancy the strict atoms were parked while the
+    /// equality was unassigned and their deferral memoised for the epoch; the
+    /// equality's assignment opened no new epoch, so they stayed parked, the
+    /// model builder declined to move a side an assertion pins, and the gate
+    /// refuted the candidate: forty distinct integers, then `x2 = x3`,
+    /// blocked its way to `unknown` where the answer is `unsat`.  Kept, they
+    /// are decided in the next search.  Returns `0` when nothing was new,
+    /// and the caller then blocks the candidate as before.
+    pub(super) fn keep_collided_disequalities_strict_atoms(
+        &mut self,
+        manager: &mut TermManager,
+    ) -> usize {
+        let pairs = self.negated_equality_collisions(manager);
+        let mut kept = 0;
+        for (a, b) in pairs {
+            for strict in [manager.mk_lt(a, b), manager.mk_gt(a, b)] {
+                if let Some(&var) = self.atoms.term_to_var.get(&strict)
+                    && self.sat.keep_relevant(var)
+                {
+                    kept += 1;
+                }
+            }
+        }
+        kept
     }
 
     /// The value `model` determines for `term`, or `None` when it determines

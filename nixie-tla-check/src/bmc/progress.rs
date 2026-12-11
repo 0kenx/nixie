@@ -720,7 +720,7 @@ fn assumed_instances(
             guard = Some(next);
         }
         let Some(guard) = guard else { continue };
-        let mut solver = nixie_solver::Solver::new();
+        let mut solver = bmc.solver_settings.solver();
         for a in assumed {
             solver.assert(*a, tm);
         }

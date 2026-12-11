@@ -192,6 +192,7 @@ struct Facts {
 struct Query<'a> {
     assumed: &'a [TermId],
     limit: Option<u64>,
+    settings: crate::settings::SolverSettings,
     /// The names a positive existential may be skolemized over.
     skolem: &'a [String],
     state_constraints: &'a [KeraRef],
@@ -323,6 +324,7 @@ impl Bmc {
         let query = Query {
             assumed: &assumed,
             limit: self.conflict_limit,
+            settings: self.solver_settings,
             skolem: &self.skolem_syms,
             state_constraints: &self.state_constraints,
             action_constraints: &self.action_constraints,
@@ -560,7 +562,7 @@ fn go(
 
 impl Context<'_> {
     fn solver(&mut self) -> Res<Solver> {
-        let mut solver = Solver::new();
+        let mut solver = self.query.settings.solver();
         if let Some(limit) = self.query.limit {
             solver.set_conflict_limit(limit);
         }
@@ -922,6 +924,7 @@ fn fairness_facts(
         syms: ctx.query.syms(),
         assumed: ctx.query.assumed,
         limit: ctx.query.limit,
+        settings: ctx.query.settings,
         // Encoded one step past: no variable of any unrolling lives there.
         depth: 1,
     };

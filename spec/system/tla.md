@@ -74,6 +74,11 @@ rather than slipping through a catch-all.
    (`--max-conflicts`) or an undecided query makes the run end with the
    exit code of "could not be evaluated" naming the query, never with a
    verdict the oracle did not give.
+   The checker reads no solver environment: a solver knob reaches it only
+   through its own typed configuration, as `--sat-relevancy=N` carries the
+   SAT core's relevancy search (`0` the plain search, the default; `2` a
+   partial assignment the theories and the model builder read – a study
+   arm, whose refusals are `unknown`, never a wrong verdict).
 5. **Temporal properties** (`--temporal`) are checked with a lasso
    encoding over the specification's transition relation `[Next]_v = Next
    \/ UNCHANGED v` – the stuttering step included, as TLA+'s behaviours

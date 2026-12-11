@@ -53,7 +53,18 @@ impl TheoryManager<'_> {
             ) else {
                 continue;
             };
-            if !self.theories.euf().are_equal_immutable(a, b) {
+            // A pair the e-graph keeps apart is an arrangement CDCL has
+            // already decided (or a disequality the formula states): the
+            // arithmetic model reads both at one value only because it has
+            // no order atom between them yet, and that is the model
+            // builder's to separate, not a merge to ask about.  Asked for
+            // again after its split was decided false, the pair came back
+            // with the same request and no atom to add, and the round read
+            // that as exhaustion (the token ring's deadlock query under
+            // relevancy answered `unknown` where the plain search says `sat`).
+            if !self.theories.euf().are_equal_immutable(a, b)
+                && !self.theories.euf().are_proven_disequal(a, b)
+            {
                 pairs.push((first, term));
             }
         }

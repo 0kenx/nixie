@@ -40,6 +40,7 @@ use nixie_tla::{Kera, KeraRef, Lowerer, Name};
 use nixie_tla_syntax::{ConfigValue, LoadedSpec, Module, TlcConfig, UnitKind};
 
 use crate::encode::{EncodeError, Encoder, SetEncoding};
+use crate::settings::SolverSettings;
 use crate::sorts::sort_of;
 use crate::trace::{State, Trace};
 
@@ -404,6 +405,8 @@ pub struct Bmc {
     unapplied_config: Vec<String>,
     /// A deterministic per-query budget, in conflicts.
     conflict_limit: Option<u64>,
+    /// How every solver of this checker is built (`--sat-relevancy=N`).
+    solver_settings: SolverSettings,
     /// The counterexample behind the last reported [`Outcome::Violation`].
     ///
     /// Kept beside the verdict rather than inside it: a verdict is compared
@@ -1991,6 +1994,7 @@ impl Bmc {
             action_constraints,
             unapplied_config: unapplied,
             conflict_limit: None,
+            solver_settings: SolverSettings::default(),
             counterexample: None,
             view: None,
             sampled: Vec::new(),
@@ -2166,7 +2170,7 @@ impl Bmc {
             // learning this pass loses is the price of never letting a
             // probe perturb an invariant query's trajectory (see the note
             // above – that perturbation was measurable, not theoretical).
-            let mut dl_solver = Solver::new();
+            let mut dl_solver = self.new_solver();
             if let Some(limit) = self.conflict_limit {
                 dl_solver.set_conflict_limit(limit);
             }
@@ -2219,7 +2223,7 @@ impl Bmc {
                 // The scan, on a solver that sees exactly the prefix through
                 // each step's transitions: built as the full-length query's
                 // was, transition by transition.
-                let mut dl_solver = Solver::new();
+                let mut dl_solver = self.new_solver();
                 if let Some(limit) = self.conflict_limit {
                     dl_solver.set_conflict_limit(limit);
                 }
@@ -2347,7 +2351,7 @@ impl Bmc {
         // `Init`, the transitions, the `.cfg` constraints, the definitional
         // side constraints – is a fact about the specification, not about
         // the query, and stays asserted for every later depth.
-        let mut solver = Solver::new();
+        let mut solver = self.new_solver();
         // A **deterministic** budget per query, not a wall-clock timeout.
         // Some specifications now reach the solver with hundreds of set
         // and datatype terms and do not finish in any useful time; a
@@ -2840,7 +2844,7 @@ impl Bmc {
         // fall through: an assumption set the solver cannot decide is not
         // evidence of emptiness.
         if !assumed.is_empty() {
-            let mut probe = Solver::new();
+            let mut probe = self.new_solver();
             if let Some(limit) = self.conflict_limit {
                 probe.set_conflict_limit(limit);
             }
@@ -2990,7 +2994,7 @@ impl Bmc {
         }
         times.lap(&format!("encode Next x{depth} (the slice)"));
 
-        let mut solver = Solver::new();
+        let mut solver = self.new_solver();
         if let Some(limit) = self.conflict_limit {
             solver.set_conflict_limit(limit);
         }
@@ -3256,7 +3260,7 @@ impl Bmc {
             name: name.to_string(),
             why: e.to_string(),
         };
-        let mut solver = Solver::new();
+        let mut solver = self.new_solver();
         if let Some(limit) = self.conflict_limit {
             solver.set_conflict_limit(limit);
         }
@@ -3388,7 +3392,7 @@ impl Bmc {
             name: name.to_string(),
             why: e.to_string(),
         };
-        let mut solver = Solver::new();
+        let mut solver = self.new_solver();
         solver.set_conflict_limit(self.conflict_limit.map_or(INDUCTION_STEP_BUDGET, |limit| {
             limit.min(INDUCTION_STEP_BUDGET)
         }));
@@ -3785,7 +3789,7 @@ impl Bmc {
             }
         }
 
-        let mut solver = Solver::new();
+        let mut solver = self.new_solver();
         if let Some(limit) = self.conflict_limit {
             solver.set_conflict_limit(limit);
         }
@@ -4060,6 +4064,7 @@ impl Bmc {
             syms: nixie_tla::lower::Syms::from_names(self.skolem_syms.iter().cloned()),
             assumed: &self.assumed,
             limit: self.conflict_limit,
+            settings: self.solver_settings,
             depth,
         };
         let fairness = self.fairness.clone();
@@ -4528,7 +4533,7 @@ impl Bmc {
         // The constants, pinned from the first model for every later step.
         let mut constants: Vec<TermId> = Vec::new();
         for step in 0..=depth {
-            let mut solver = Solver::new();
+            let mut solver = self.new_solver();
             if let Some(limit) = step_budget {
                 solver.set_conflict_limit(limit);
             }
@@ -4795,6 +4800,18 @@ impl Bmc {
     /// not.
     pub fn set_conflict_limit(&mut self, conflicts: u64) {
         self.conflict_limit = Some(conflicts);
+    }
+
+    /// Build every solver of the checks that follow with the SAT core's
+    /// relevancy search (`--sat-relevancy=N`; see
+    /// [`SolverSettings::sat_relevancy`]).  `0` is the plain search.
+    pub fn set_sat_relevancy(&mut self, mode: u8) {
+        self.solver_settings.sat_relevancy = mode;
+    }
+
+    /// A solver under the checker's settings.
+    fn new_solver(&self) -> Solver {
+        self.solver_settings.solver()
     }
 
     /// What the configuration said that this check did not act on.

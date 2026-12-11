@@ -250,6 +250,8 @@ mod qfidl_dl_regressions;
 mod real_division_dispatch;
 #[path = "recfun_e2e.rs"]
 mod recfun_e2e;
+#[path = "relevancy_open_ends.rs"]
+mod relevancy_open_ends;
 #[path = "repro_disjunctive_lia.rs"]
 mod repro_disjunctive_lia;
 #[path = "rounding_mode_first_class.rs"]

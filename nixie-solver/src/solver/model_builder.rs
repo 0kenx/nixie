@@ -3465,7 +3465,13 @@ fn array_domain_range(manager: &TermManager, sort: SortId) -> Option<(SortId, So
 /// element may itself be an array value, or any value term
 /// ([`is_value_term`]: strings and constructor applications included, which
 /// `array_completion_certify::is_array_value`'s scalar literals are not).
-fn is_array_model_value(term: TermId, manager: &TermManager) -> bool {
+///
+/// The wider of the two predicates: the model builder installs such a value
+/// for a datatype field's named class members
+/// ([`Solver::record_array_fields`]), and `(get-model)`/`(get-value)` in the
+/// context print an installed entry by it
+/// (`Context::is_installed_array_value`).
+pub(crate) fn is_array_model_value(term: TermId, manager: &TermManager) -> bool {
     let mut current = term;
     loop {
         let Some(data) = manager.get(current) else {

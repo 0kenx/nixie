@@ -258,13 +258,16 @@ impl Solver {
 
     /// Mark `var` as decided by relevancy like any clause's variable: one a
     /// propagator constrains without clauses (a user propagator's watches),
-    /// which the clause test of [`Solver::relevant`] cannot see.
-    pub fn keep_relevant(&mut self, var: Var) {
+    /// which the clause test of [`Solver::relevant`] cannot see.  Returns
+    /// whether the mark is new.
+    pub fn keep_relevant(&mut self, var: Var) -> bool {
         let idx = var.index();
         if self.phases.relevancy_always.len() <= idx {
             self.phases.relevancy_always.resize(idx + 1, false);
         }
+        let was = self.phases.relevancy_always[idx];
         self.phases.relevancy_always[idx] = true;
+        !was
     }
 
     /// Record `eq`, an equality atom between ordered-sort terms, as one whose

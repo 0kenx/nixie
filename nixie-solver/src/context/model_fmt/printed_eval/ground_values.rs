@@ -67,6 +67,9 @@ const MAX_VALUE_PAIRS: usize = 4_096;
 
 /// Entries one array value may hold (a longer printed store chain is open).
 const MAX_ARRAY_ENTRIES: usize = 4_096;
+/// Greatest bit-vector index width whose every index is enumerated when two
+/// arrays over it are compared (1 024 indices, inside the pair budget).
+const MAX_FINITE_INDEX_WIDTH: u32 = 10;
 
 /// The value of a closed term.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,10 +91,16 @@ enum GroundValue {
     /// (`Int` / `Real`: two arrays whose defaults differ then differ at an
     /// index neither names).  An array of arrays reads by value at every
     /// level (recheck 17's `b05`, `#P2b-89` one level down).
+    ///
+    /// `unnamed_indices` is the rest of a small finite index sort – every
+    /// index, as a value – where the index sort is `Bool` or a bit-vector
+    /// sort of at most [`MAX_FINITE_INDEX_WIDTH`] bits: two arrays over it
+    /// whose defaults differ are decided by the indices neither names.
     Array {
         default: usize,
         entries: Vec<(usize, usize)>,
         infinite_index: bool,
+        unnamed_indices: Option<Vec<usize>>,
     },
 }
 
@@ -312,6 +321,7 @@ impl GroundReader<'_> {
                     default,
                     mut entries,
                     infinite_index,
+                    unnamed_indices,
                 } = self.value(inner, next)?
                 else {
                     return None;
@@ -328,6 +338,7 @@ impl GroundReader<'_> {
                     default,
                     entries,
                     infinite_index,
+                    unnamed_indices,
                 })
             }
             TermKind::Apply { func, args }
@@ -335,10 +346,12 @@ impl GroundReader<'_> {
                     && self.ctx.terms.resolve_str(func) == nixie_core::smtlib::CONST_ARRAY_FUNC =>
             {
                 let default = self.value(*args.first()?, next)?;
+                let unnamed_indices = self.unnamed_indices(sort);
                 Some(GroundValue::Array {
                     default: self.store_value(default),
                     entries: Vec::new(),
                     infinite_index: self.infinite_index(sort),
+                    unnamed_indices,
                 })
             }
             TermKind::Neg(inner) => {
@@ -476,6 +489,31 @@ impl GroundReader<'_> {
         )
     }
 
+    /// Every index of a small finite index sort – `Bool`, or a bit-vector
+    /// sort of at most [`MAX_FINITE_INDEX_WIDTH`] bits – as a value of this
+    /// reading; `None` for any other index sort.
+    fn unnamed_indices(&mut self, sort: SortId) -> Option<Vec<usize>> {
+        let SortKind::Array { domain, .. } = self.ctx.terms.sorts.get(sort).map(|s| &s.kind)?
+        else {
+            return None;
+        };
+        let values: Vec<EvalVal> = match self.ctx.terms.sorts.get(*domain).map(|s| &s.kind) {
+            Some(SortKind::Bool) => vec![EvalVal::Bool(false), EvalVal::Bool(true)],
+            Some(SortKind::BitVec(width)) if *width <= MAX_FINITE_INDEX_WIDTH => (0..1u64 << width)
+                .map(|i| EvalVal::Bv {
+                    value: num_bigint::BigInt::from(i),
+                    width: *width,
+                })
+                .collect(),
+            _ => return None,
+        };
+        Some(
+            values
+                .into_iter()
+                .map(|value| self.store_value(GroundValue::Scalar(value)))
+                .collect(),
+        )
+    }
     /// Whether two values are one: `Some(true)` / `Some(false)` where they
     /// decide it, `None` otherwise (see the module docs).
     fn equal(&mut self, left: &GroundValue, right: &GroundValue) -> Option<bool> {
@@ -546,6 +584,7 @@ impl GroundReader<'_> {
                     default: da,
                     entries: ea,
                     infinite_index,
+                    unnamed_indices,
                 },
                 GroundValue::Array {
                     default: db,
@@ -568,7 +607,32 @@ impl GroundReader<'_> {
                 }
                 match lookup(*da, *db)? {
                     Some(true) => (!open).then_some(true),
+                    // Over an infinite index sort a differing default is an
+                    // index neither names.
                     Some(false) if *infinite_index => Some(false),
+                    // Over a small finite one the arrays differ exactly where
+                    // an unnamed index reads two values: `(distinct a b)`
+                    // for `a = ((as const ..) #b00)` against
+                    // `b = (store ((as const ..) #b01) #b0 #b00)` – equal at
+                    // the one index either names, and the reading was open.
+                    Some(false) => {
+                        let Some(indices) = unnamed_indices else {
+                            return Ok(None);
+                        };
+                        for &index in indices {
+                            let a = self.read_ready(*da, ea, index, lookup)?;
+                            let b = self.read_ready(*db, eb, index, lookup)?;
+                            match (a, b) {
+                                (Some(a), Some(b)) => match lookup(a, b)? {
+                                    Some(false) => return Ok(Some(false)),
+                                    Some(true) => {}
+                                    None => open = true,
+                                },
+                                _ => open = true,
+                            }
+                        }
+                        (!open).then_some(true)
+                    }
                     _ => None,
                 }
             }

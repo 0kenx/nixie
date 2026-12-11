@@ -101,8 +101,20 @@ impl Solver {
             // arguments of its kind (two reads at indices that are the same
             // Boolean must agree).  Under relevancy its trichotomy with an
             // unassigned equality is left alone, and so would it be: decided
-            // as a clause's variable is.
-            if let Some(&var) = self.atoms.term_to_var.get(&arg) {
+            // as a clause's variable is.  A compound argument – `(not p)`,
+            // `(and p q)` – has no atom of its own: its variable is the one
+            // its encoding names (a negation reads its atom's, a conjunction
+            // its Tseitin var's).  Left alone, `(select a (not (>= x y)))`
+            // was evaluated by the Boolean bridge against a polarity stamp
+            // from an earlier descent – a merge nothing on the trail
+            // justified.
+            let var = self
+                .atoms
+                .term_to_var
+                .get(&arg)
+                .copied()
+                .or_else(|| self.atoms.encoded_terms.get(&arg).map(|(lit, _)| lit.var()));
+            if let Some(var) = var {
                 self.sat.keep_relevant(var);
             }
         }
