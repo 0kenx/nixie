@@ -444,8 +444,8 @@ pub(super) fn reduce(
         // a cone of confined sets, or of literals, counts at no greater cost
         // whatever its length.
         let cap = max_count_elements(knobs);
-        let budget = (cap.saturating_mul(cap.saturating_sub(1)) / 2)
-            .saturating_mul(max_cone_sets(knobs));
+        let budget =
+            (cap.saturating_mul(cap.saturating_sub(1)) / 2).saturating_mul(max_cone_sets(knobs));
         let ground_pairs = guarded_pairs(ground_elements, manager);
         let mut guards = 0usize;
         for &set in &cone.sets {

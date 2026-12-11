@@ -467,7 +467,11 @@ type Confined = FxHashMap<TermId, Vec<TermId>>;
 /// off an **asserted** disjunction ([`pinned_supports`]), so the confinement
 /// is a fact about every model of the stack; a branch that does not assign
 /// `v` leaves it unconfined.
-fn confined_by(t: TermId, manager: &TermManager, memo: &mut FxHashMap<TermId, Confined>) -> Confined {
+fn confined_by(
+    t: TermId,
+    manager: &TermManager,
+    memo: &mut FxHashMap<TermId, Confined>,
+) -> Confined {
     if let Some(c) = memo.get(&t) {
         return c.clone();
     }
@@ -515,7 +519,11 @@ fn confined_by(t: TermId, manager: &TermManager, memo: &mut FxHashMap<TermId, Co
             }
             c
         }
-        Some(TermKind::Ite(_, x, y)) if manager.get(t).is_some_and(|d| d.sort == manager.sorts.bool_sort) => {
+        Some(TermKind::Ite(_, x, y))
+            if manager
+                .get(t)
+                .is_some_and(|d| d.sort == manager.sorts.bool_sort) =>
+        {
             let mut c = confined_by(x, manager, memo);
             let other = confined_by(y, manager, memo);
             c.retain(|v, _| other.contains_key(v));

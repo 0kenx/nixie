@@ -3,8 +3,8 @@
 //! `nixie-tla-check` builds its solvers from a typed configuration and reads
 //! no environment: a solver knob reaches the checker only by being carried
 //! through [`SolverSettings`], which every query site builds from
-//! ([`Bmc::new_solver`](crate::bmc::Bmc::new_solver)). The command line sets
-//! it with `--sat-relevancy=N`.
+//! ([`Bmc`](crate::bmc::Bmc)'s `new_solver`). The command line sets it with
+//! `--sat-relevancy=N`.
 
 use nixie_solver::{Solver, SolverConfig};
 

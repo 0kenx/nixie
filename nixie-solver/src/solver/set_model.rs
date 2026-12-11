@@ -1480,7 +1480,10 @@ impl Solver {
         // only grows. The final verification judges whatever this leaves.
         let mut cyclic: Vec<(Vec<TermId>, Vec<TermId>)> = Vec::new();
         for members in peers.values() {
-            if members.iter().any(|m| matches!(values.get(m), Some(Some(_)))) {
+            if members
+                .iter()
+                .any(|m| matches!(values.get(m), Some(Some(_))))
+            {
                 continue;
             }
             let opaque: Vec<TermId> = members
@@ -2274,7 +2277,11 @@ impl Solver {
                     if !closable {
                         break;
                     }
-                    closed.push(if map.is_empty() { e } else { manager.substitute(e, &map) });
+                    closed.push(if map.is_empty() {
+                        e
+                    } else {
+                        manager.substitute(e, &map)
+                    });
                 }
                 if !closable {
                     continue;

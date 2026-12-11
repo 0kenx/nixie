@@ -374,14 +374,12 @@ fn unconstrained_sets_decline_honestly() {
 /// `q ⊄ p` beside `q = q ∪ p`: `q = {1}`, `p = {}` is a model.
 #[test]
 fn a_set_equal_to_its_union_with_another_has_a_model() {
-    let out = run(
-        "(set-logic ALL)\n\
+    let out = run("(set-logic ALL)\n\
          (declare-fun p () (Set Int))\n\
          (declare-fun q () (Set Int))\n\
          (assert (not (set.subset q p)))\n\
          (assert (= q (set.union q p)))\n\
-         (check-sat)\n",
-    );
+         (check-sat)\n");
     assert_eq!(out[0], "sat", "{out:?}");
 }
 
@@ -389,15 +387,13 @@ fn a_set_equal_to_its_union_with_another_has_a_model() {
 /// union, beside the member the denied subset puts in `q` alone.
 #[test]
 fn a_set_equal_to_its_union_takes_the_other_operands_members() {
-    let out = run(
-        "(set-logic ALL)\n\
+    let out = run("(set-logic ALL)\n\
          (declare-fun p () (Set Int))\n\
          (declare-fun q () (Set Int))\n\
          (assert (set.member 5 p))\n\
          (assert (not (set.subset q p)))\n\
          (assert (= q (set.union q p)))\n\
-         (check-sat)\n",
-    );
+         (check-sat)\n");
     assert_eq!(out[0], "sat", "{out:?}");
 }
 
@@ -408,15 +404,13 @@ fn a_set_equal_to_its_union_takes_the_other_operands_members() {
 /// model declined the sort (`unknown`).
 #[test]
 fn elements_the_arithmetic_puts_together_are_separated_by_membership() {
-    let out = run(
-        "(set-logic ALL)\n\
+    let out = run("(set-logic ALL)\n\
          (declare-fun x () Int)\n\
          (declare-fun y () Int)\n\
          (declare-fun p () (Set Int))\n\
          (declare-fun r () (Set Int))\n\
          (assert (set.member y (set.minus p (set.singleton x))))\n\
          (assert (set.subset r p))\n\
-         (check-sat)\n",
-    );
+         (check-sat)\n");
     assert_eq!(out[0], "sat", "{out:?}");
 }

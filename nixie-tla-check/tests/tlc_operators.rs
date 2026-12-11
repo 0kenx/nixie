@@ -217,8 +217,16 @@ fn nested_case(last: u32) -> String {
 
 #[test]
 fn an_arm_after_a_nested_other_is_the_outer_cases() {
-    holds("e, t", r#"e = "c" /\ t = "w""#, &format!("{} = 4", nested_case(4)));
-    holds("e, t", r#"e = "b" /\ t = "z""#, &format!("{} = 3", nested_case(4)));
+    holds(
+        "e, t",
+        r#"e = "c" /\ t = "w""#,
+        &format!("{} = 4", nested_case(4)),
+    );
+    holds(
+        "e, t",
+        r#"e = "b" /\ t = "z""#,
+        &format!("{} = 3", nested_case(4)),
+    );
 }
 
 #[test]

@@ -171,11 +171,7 @@ impl Solver {
 impl Solver {
     /// The arithmetic model's exact value of a numeric element (through a
     /// purification proxy where the term has one); `None` for any other sort.
-    fn arith_point(
-        &self,
-        t: TermId,
-        manager: &TermManager,
-    ) -> Option<num_rational::BigRational> {
+    fn arith_point(&self, t: TermId, manager: &TermManager) -> Option<num_rational::BigRational> {
         let sort = manager.get(t)?.sort;
         if sort != manager.sorts.int_sort && sort != manager.sorts.real_sort {
             return None;
@@ -215,8 +211,7 @@ impl Solver {
         // Collect before encoding anything: installing a lemma can backtrack
         // the candidate, whose membership assignment must remain one snapshot.
         let mut candidates = Vec::new();
-        let mut points: FxHashMap<TermId, Option<num_rational::BigRational>> =
-            FxHashMap::default();
+        let mut points: FxHashMap<TermId, Option<num_rational::BigRational>> = FxHashMap::default();
         // Pairs the congruence closure does **not** merge in this candidate.
         // The lemma `x = y => (x in S <=> y in S)` can only refute a model in
         // which `x` and `y` are one value, and every theory-derived equality

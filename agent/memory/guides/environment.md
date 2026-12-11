@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-169 variables, 177 read sites, 7 knob tables, 44 tracing targets.
+170 variables, 179 read sites, 7 knob tables, 44 tracing targets.
 
 ## The three lists
 
@@ -89,7 +89,7 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_BV_WIRING_FORCE` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_wiring_force` (bool, default `false`) |
 | `NIXIE_CADICAL_REDUCE` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.cadical_reduce` (bool, default `false`) |
 | `NIXIE_CADICAL_REDUCE_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.cadical_reduce_null` (bool, default `false`) |
-| `NIXIE_CAPS` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.set_derived_elements` (usize, default `24`); `nixie-solver/src/knobs.rs` `SolverKnobs.set_pair_budget` (usize, default `256`); `nixie-solver/src/knobs.rs` `SolverKnobs.set_cone_sets` (usize, default `40`); `nixie-solver/src/knobs.rs` `SolverKnobs.set_count_elements` (usize, default `24`); `nixie-solver/src/knobs.rs` `SolverKnobs.bag_elements` (usize, default `24`); `nixie-solver/src/knobs.rs` `SolverKnobs.bag_pairs` (usize, default `128`) |
+| `NIXIE_CAPS` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.set_derived_elements` (usize, default `24`); `nixie-solver/src/knobs.rs` `SolverKnobs.set_pair_budget` (usize, default `4096`); `nixie-solver/src/knobs.rs` `SolverKnobs.set_axiom_budget` (usize, default `200_000`); `nixie-solver/src/knobs.rs` `SolverKnobs.set_cone_sets` (usize, default `192`); `nixie-solver/src/knobs.rs` `SolverKnobs.set_count_elements` (usize, default `24`); `nixie-solver/src/knobs.rs` `SolverKnobs.bag_elements` (usize, default `24`); `nixie-solver/src/knobs.rs` `SolverKnobs.bag_pairs` (usize, default `128`) |
 | `NIXIE_CERT_DUMP` | diagnostic | `nixie-solver/src/diagnostics.rs` `SolverDiagnostics.cert_dump` (Value<'static>, default `None`) |
 | `NIXIE_CHECK_FIXPOINT` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.check_fixpoint` (bool, default `false`) |
 | `NIXIE_CHRONOREUSE_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.chrono_reuse_null` (bool, default `false`) |
@@ -190,6 +190,7 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_S6_NDIR2` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.s6_ndir2` (bool, default `false`) |
 | `NIXIE_S6_PINNED` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.s6_pinned` (bool, default `true`) |
 | `NIXIE_SAT_CACHING` | typed | `nixie-sat/src/solver/mod.rs` `SatEnvOverrides.sat_caching` (Option<u8>, default `None`) |
+| `NIXIE_SAT_RELEVANCY` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.sat_relevancy` (u8, default `0`) |
 | `NIXIE_SAT_VMTF_FOCUS` | typed | `nixie-solver/src/solver/types.rs` `from_env` (value) |
 | `NIXIE_SBVA` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.sbva` (bool, default `false`) |
 | `NIXIE_SBVA_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.sbva_null` (bool, default `false`) |
