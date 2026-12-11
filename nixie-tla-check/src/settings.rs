@@ -32,3 +32,30 @@ impl SolverSettings {
         Solver::with_config(config)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The knob reaches the solver the checker builds – the typed road the
+    /// environment never had.
+    #[test]
+    fn a_solver_under_the_settings_carries_the_knob() {
+        assert_eq!(
+            SolverSettings::default()
+                .solver()
+                .config()
+                .knobs
+                .sat_relevancy,
+            0
+        );
+        assert_eq!(
+            SolverSettings { sat_relevancy: 2 }
+                .solver()
+                .config()
+                .knobs
+                .sat_relevancy,
+            2
+        );
+    }
+}
