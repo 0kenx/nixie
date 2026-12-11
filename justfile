@@ -130,19 +130,24 @@ audit:
 # Unreachable public API (issue #58): `dead_code` cannot see a `pub` item
 # reachable from a crate root, so an exported item nothing in the workspace
 # names is invisible to every other gate. `scripts/unreachable_pub.py` is a
-# name scan (8+ characters, not named by any other crate's sources): a
+# name scan (unrestricted `pub`, 8+ characters, not named by any other
+# member's sources, tests, examples or benches, or by the fuzz targets): a
 # report, and a ratchet – the count may fall freely and may not rise above
-# the ceiling recorded here. Most of it is the published library surface;
-# what is not is found by reading the report, not by the number. A `pub
-# mod` no other crate names is the second line of the report and has its
-# own ceiling (ADR 0023): a module no product reaches is deleted with its
-# tests, and the number can only go down.
+# the ceiling recorded here. A `pub(crate)` or `pub(super)` item is not
+# public and is not counted; `dead_code` audits it. A `pub mod` no other
+# member names is the second line of the report and has its own ceiling
+# (ADR 0023): a module no product reaches is deleted with its tests, and
+# the number can only go down.
 audit-pub:
     #!/usr/bin/env bash
-    set -uo pipefail
+    # `-e`: a count above the ceiling fails the recipe. Until issue #129 the
+    # line ran without it, so the error went to stderr and the `echo` below
+    # set the exit status to 0 – the count rose 5 012 to 5 054 above the
+    # ceiling and the gate said it passed.
+    set -euo pipefail
     python3 scripts/unreachable_pub.py --crates
-    python3 scripts/unreachable_pub.py --fail-over 4944 --fail-over-mods 13 > /dev/null
-    echo "unreachable public API: at or below 4944 items and 13 modules (ratchet)"
+    python3 scripts/unreachable_pub.py --fail-over 3548 --fail-over-mods 13 > /dev/null
+    echo "unreachable public API: at or below 3548 items and 13 modules (ratchet)"
 
 # ======== Docs / Verify ========
 

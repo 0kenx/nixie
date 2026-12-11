@@ -24,9 +24,11 @@ A `pub mod` is the second line of the same report (ADR 0023): a module
 whose name no other crate's sources name is a module no product reaches,
 and the items inside it are counted on their own. The module count has its
 own ceiling (`--fail-over-mods N`), and a module behind a `pub(crate)` or
-`pub(super)` is not public API, so it is not counted. The method is a name
-scan: a `pub mod` inside a private module is listed with the rest, and the
-reader decides.
+`pub(super)` is not public API, so it is not counted. The same holds for an
+item: `pub(crate)`, `pub(super)` and `pub(in ..)` are not public, `dead_code`
+already audits them, and only an unrestricted `pub` is counted (issue #129).
+The method is a name scan: a `pub mod` inside a private module is listed
+with the rest, and the reader decides.
 
     python3 scripts/unreachable_pub.py               # the report
     python3 scripts/unreachable_pub.py --crates      # per-crate counts
@@ -41,6 +43,26 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+def consumers() -> list[pathlib.Path]:
+    """Every workspace member's directory (the manifest's parent), plus the
+    fuzz targets: where an item may be used. `cargo metadata` is the list of
+    members, so a member added anywhere under the tree (`bench/z3_parity`,
+    a new front end) is a consumer from the day it is added; the directory
+    heuristic that preceded it saw only the members at the root."""
+    import json
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout
+        dirs = sorted({(ROOT / pathlib.Path(p["manifest_path"]).resolve().parent).resolve()
+                       for p in json.loads(out)["packages"]})
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError):
+        dirs = [p.resolve() for p in ROOT.iterdir() if p.is_dir() and (p / "Cargo.toml").exists()]
+    return dirs + [ROOT / "fuzz"]
+
+
 LIBRARY = [
     "nixie-base",
     "nixie-core",
@@ -53,13 +75,9 @@ LIBRARY = [
     "nixie-spacer",
     "nixie-opt",
 ]
-# Where an item may be used: every other member's sources, tests, examples,
-# benches and the fuzz targets.
-CONSUMERS = [p for p in ROOT.iterdir() if p.is_dir() and (p / "Cargo.toml").exists()] + [
-    ROOT / "fuzz"
-]
+# Only an unrestricted `pub` is public API.
 ITEM = re.compile(
-    r"^\s*pub(?:\([^)]*\))?\s+(?:async\s+|unsafe\s+|const\s+)*(fn|struct|enum|trait|type|const|static)\s+([A-Za-z_][A-Za-z0-9_]*)",
+    r"^\s*pub\s+(?:async\s+|unsafe\s+|const\s+)*(fn|struct|enum|trait|type|const|static)\s+([A-Za-z_][A-Za-z0-9_]*)",
     re.MULTILINE,
 )
 MODULE = re.compile(r"^\s*pub\s+mod\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
@@ -84,7 +102,7 @@ def main() -> int:
     # every other crate's text is minutes; this is seconds).
     IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     consumer_idents: dict[str, set[str]] = {}
-    for c in CONSUMERS:
+    for c in consumers():
         if not c.exists():
             continue
         idents: set[str] = set()
