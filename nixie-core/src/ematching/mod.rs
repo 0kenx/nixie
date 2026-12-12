@@ -52,12 +52,105 @@ pub use substitution::{Substitution, SubstitutionBuilder};
 pub(crate) use trigger::TriggerGenerator;
 pub use trigger::{Trigger, TriggerConfig, TriggerQuality, TriggerSelection};
 
-// The names this module uses come from `std`'s prelude under `std` and
-// from the crate prelude without it (the glob is unused under `std`).
-use crate::ast::{TermId, TermManager};
+use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
-#[cfg(not(feature = "std"))]
+use crate::interner::Spur;
 use crate::prelude::*;
+use smallvec::SmallVec;
+
+/// Sub-terms an E-matching pattern or trigger walk descends into.
+///
+/// Uses the exhaustive [`crate::ast::traversal::get_children`] with one
+/// deliberate exception: nested binders (`forall`, `exists`, `let`, `match`)
+/// are opaque, because a nested binder may rebind an outer name so a `Var`
+/// underneath it is not an occurrence of the outer quantifier's variable.
+pub(super) fn non_binder_children(kind: &TermKind) -> SmallVec<[TermId; 4]> {
+    match kind {
+        TermKind::Forall { .. }
+        | TermKind::Exists { .. }
+        | TermKind::Let { .. }
+        | TermKind::Match { .. } => SmallVec::new(),
+        other => crate::ast::traversal::get_children(other),
+    }
+}
+
+/// Children-before-parents listing of the non-binder sub-terms of `root`,
+/// computed with an explicit stack. Shared sub-terms appear exactly once.
+pub(super) fn non_binder_postorder(root: TermId, manager: &TermManager) -> Vec<TermId> {
+    let mut order = Vec::new();
+    let mut visited: FxHashSet<TermId> = FxHashSet::default();
+    let mut stack = vec![(root, false)];
+
+    while let Some((current, expanded)) = stack.pop() {
+        if expanded {
+            order.push(current);
+            continue;
+        }
+        if !visited.insert(current) {
+            continue;
+        }
+        stack.push((current, true));
+        if let Some(t) = manager.get(current) {
+            for child in non_binder_children(&t.kind) {
+                if !visited.contains(&child) {
+                    stack.push((child, false));
+                }
+            }
+        }
+    }
+
+    order
+}
+
+/// Iterative DAG reachability check for whether `term` contains any free
+/// variable satisfying `is_bound`, stopping at nested binders via
+/// [`non_binder_children`].
+pub(super) fn contains_bound_var_matching(
+    term: TermId,
+    manager: &TermManager,
+    is_bound: impl Fn(Spur) -> bool,
+) -> bool {
+    let mut stack = vec![term];
+    let mut visited: FxHashSet<TermId> = FxHashSet::default();
+
+    while let Some(current) = stack.pop() {
+        if !visited.insert(current) {
+            continue;
+        }
+        let Some(t) = manager.get(current) else {
+            continue;
+        };
+        if let TermKind::Var(name) = &t.kind {
+            if is_bound(*name) {
+                return true;
+            }
+            continue;
+        }
+        stack.extend(non_binder_children(&t.kind));
+    }
+
+    false
+}
+
+/// Depth of `root` measured through [`non_binder_children`], computed bottom-up
+/// with a memo so shared sub-terms are evaluated once.
+pub(super) fn non_binder_depth(root: TermId, manager: &TermManager) -> usize {
+    let mut memo: FxHashMap<TermId, usize> = FxHashMap::default();
+    for current in non_binder_postorder(root, manager) {
+        let Some(t) = manager.get(current) else {
+            memo.insert(current, 0);
+            continue;
+        };
+        let child_depth = non_binder_children(&t.kind)
+            .iter()
+            .map(|c| memo.get(c).copied().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        memo.insert(current, child_depth + 1);
+    }
+
+    memo.get(&root).copied().unwrap_or(0)
+}
 
 /// Main E-matching facade providing a unified interface
 #[derive(Debug)]

@@ -16,6 +16,9 @@
 //!
 //! Based on Z3's trigger generation in src/sat/smt/q_mam.cpp
 
+use super::{
+    contains_bound_var_matching, non_binder_children, non_binder_depth, non_binder_postorder,
+};
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::{NixieError, Result};
 use crate::interner::Spur;
@@ -23,30 +26,6 @@ use crate::prelude::*;
 use crate::sort::SortId;
 use core::fmt;
 use smallvec::SmallVec;
-
-/// Sub-terms a trigger walk descends into.
-///
-/// This is the exhaustive [`crate::ast::traversal::get_children`] with one
-/// deliberate exception: nested binders are opaque. A `forall`/`exists`/
-/// `let`/`match` below the quantifier being analyzed may rebind the same
-/// name, so a `Var` found under it is *not* an occurrence of the outer bound
-/// variable and terms below it are not valid trigger material for the outer
-/// quantifier.
-///
-/// Every other kind is descended into. The previous per-kind lists ended in
-/// a silent catch-all, so array, string, bit-vector, floating-point,
-/// datatype, `ite`, `not` and `implies` sub-terms were invisible: a bound
-/// variable occurring only under one of them was reported as absent, and the
-/// enclosing term was dropped as "ground" – losing the trigger entirely.
-fn trigger_children(kind: &TermKind) -> SmallVec<[TermId; 4]> {
-    match kind {
-        TermKind::Forall { .. }
-        | TermKind::Exists { .. }
-        | TermKind::Let { .. }
-        | TermKind::Match { .. } => SmallVec::new(),
-        other => crate::ast::traversal::get_children(other),
-    }
-}
 
 /// A trigger for quantifier instantiation
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,7 +254,7 @@ impl TriggerGenerator {
     /// Pre-order walk with an explicit stack and a visited set (children are
     /// pushed in reverse so they are processed left-to-right, preserving the
     /// candidate order of the recursive form). Terms below a nested binder
-    /// are not descended into – see [`trigger_children`].
+    /// are not descended into – see [`non_binder_children`].
     fn collect_candidates_recursive(
         &self,
         term: TermId,
@@ -327,7 +306,7 @@ impl TriggerGenerator {
                 candidates.push(current);
             }
 
-            let children = trigger_children(&t.kind);
+            let children = non_binder_children(&t.kind);
             stack.extend(children.iter().rev().copied());
         }
 
@@ -402,26 +381,9 @@ impl TriggerGenerator {
         var_names: &FxHashSet<Spur>,
         manager: &TermManager,
     ) -> Result<bool> {
-        let mut stack = vec![term];
-        let mut visited: FxHashSet<TermId> = FxHashSet::default();
-
-        while let Some(current) = stack.pop() {
-            if !visited.insert(current) {
-                continue;
-            }
-            let Some(t) = manager.get(current) else {
-                continue;
-            };
-            if let TermKind::Var(name) = &t.kind {
-                if var_names.contains(name) {
-                    return Ok(true);
-                }
-                continue;
-            }
-            stack.extend(trigger_children(&t.kind));
-        }
-
-        Ok(false)
+        Ok(contains_bound_var_matching(term, manager, |name| {
+            var_names.contains(&name)
+        }))
     }
 
     /// Select best triggers from candidates
@@ -575,7 +537,7 @@ impl TriggerGenerator {
     /// Iterative helper for collecting the bound variables a pattern covers.
     ///
     /// Explicit stack plus a visited set, descending through every kind (see
-    /// [`trigger_children`]). Under-reporting coverage here made a perfectly
+    /// [`non_binder_children`]). Under-reporting coverage here made a perfectly
     /// good trigger look like it left variables uncovered, which downgrades
     /// it to [`TriggerQuality::Unusable`] and discards it.
     fn collect_vars_recursive(
@@ -601,7 +563,7 @@ impl TriggerGenerator {
                 }
                 continue;
             }
-            stack.extend(trigger_children(&t.kind));
+            stack.extend(non_binder_children(&t.kind));
         }
 
         Ok(())
@@ -616,7 +578,7 @@ impl TriggerGenerator {
     /// the accumulation saturates instead of overflowing.
     fn estimate_cost(&self, pattern: TermId, manager: &TermManager) -> Result<u32> {
         let mut memo: FxHashMap<TermId, u32> = FxHashMap::default();
-        for current in Self::postorder(pattern, manager) {
+        for current in non_binder_postorder(pattern, manager) {
             let Some(t) = manager.get(current) else {
                 memo.insert(current, 100);
                 continue;
@@ -657,49 +619,7 @@ impl TriggerGenerator {
     /// arbitrarily deep patterns pass the `max_depth` filter that exists
     /// precisely to reject them.
     fn compute_depth(&self, term: TermId, manager: &TermManager) -> Result<usize> {
-        let mut memo: FxHashMap<TermId, usize> = FxHashMap::default();
-        for current in Self::postorder(term, manager) {
-            let Some(t) = manager.get(current) else {
-                memo.insert(current, 0);
-                continue;
-            };
-            let child_depth = trigger_children(&t.kind)
-                .iter()
-                .map(|c| memo.get(c).copied().unwrap_or(0))
-                .max()
-                .unwrap_or(0);
-            memo.insert(current, child_depth + 1);
-        }
-
-        Ok(memo.get(&term).copied().unwrap_or(0))
-    }
-
-    /// Children-before-parents listing of the sub-terms of `root`, computed
-    /// with an explicit stack. Shared sub-terms appear exactly once.
-    fn postorder(root: TermId, manager: &TermManager) -> Vec<TermId> {
-        let mut order = Vec::new();
-        let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        let mut stack = vec![(root, false)];
-
-        while let Some((current, expanded)) = stack.pop() {
-            if expanded {
-                order.push(current);
-                continue;
-            }
-            if !visited.insert(current) {
-                continue;
-            }
-            stack.push((current, true));
-            if let Some(t) = manager.get(current) {
-                for child in trigger_children(&t.kind) {
-                    if !visited.contains(&child) {
-                        stack.push((child, false));
-                    }
-                }
-            }
-        }
-
-        order
+        Ok(non_binder_depth(term, manager))
     }
 
     /// Assess trigger quality

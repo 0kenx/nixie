@@ -241,41 +241,36 @@ impl TermManager {
 
     /// Create a logical AND
     pub fn mk_and(&mut self, args: impl IntoIterator<Item = TermId>) -> TermId {
-        let mut flat_args: SmallVec<[TermId; 4]> = SmallVec::new();
-
-        for arg in args {
-            if let Some(term) = self.get(arg) {
-                match &term.kind {
-                    TermKind::False => return self.false_id,
-                    TermKind::True => continue,
-                    TermKind::And(inner) => flat_args.extend(inner.iter().copied()),
-                    _ => flat_args.push(arg),
-                }
-            } else {
-                flat_args.push(arg);
-            }
-        }
-
-        match flat_args.len() {
-            0 => self.true_id,
-            1 => flat_args[0],
-            _ => {
-                let sort = self.sorts.bool_sort;
-                self.intern(TermKind::And(flat_args), sort)
-            }
-        }
+        self.mk_bool_nary::<true>(args)
     }
 
     /// Create a logical OR
     pub fn mk_or(&mut self, args: impl IntoIterator<Item = TermId>) -> TermId {
+        self.mk_bool_nary::<false>(args)
+    }
+
+    /// Shared flattening builder for n-ary Boolean conjunction (`IS_AND = true`)
+    /// and disjunction (`IS_AND = false`).
+    fn mk_bool_nary<const IS_AND: bool>(
+        &mut self,
+        args: impl IntoIterator<Item = TermId>,
+    ) -> TermId {
         let mut flat_args: SmallVec<[TermId; 4]> = SmallVec::new();
+        let (absorbing, identity) = if IS_AND {
+            (self.false_id, self.true_id)
+        } else {
+            (self.true_id, self.false_id)
+        };
 
         for arg in args {
             if let Some(term) = self.get(arg) {
                 match &term.kind {
-                    TermKind::True => return self.true_id,
-                    TermKind::False => continue,
-                    TermKind::Or(inner) => flat_args.extend(inner.iter().copied()),
+                    TermKind::False if IS_AND => return absorbing,
+                    TermKind::True if !IS_AND => return absorbing,
+                    TermKind::True if IS_AND => continue,
+                    TermKind::False if !IS_AND => continue,
+                    TermKind::And(inner) if IS_AND => flat_args.extend(inner.iter().copied()),
+                    TermKind::Or(inner) if !IS_AND => flat_args.extend(inner.iter().copied()),
                     _ => flat_args.push(arg),
                 }
             } else {
@@ -284,11 +279,16 @@ impl TermManager {
         }
 
         match flat_args.len() {
-            0 => self.false_id,
+            0 => identity,
             1 => flat_args[0],
             _ => {
                 let sort = self.sorts.bool_sort;
-                self.intern(TermKind::Or(flat_args), sort)
+                let kind = if IS_AND {
+                    TermKind::And(flat_args)
+                } else {
+                    TermKind::Or(flat_args)
+                };
+                self.intern(kind, sort)
             }
         }
     }

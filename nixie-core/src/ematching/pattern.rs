@@ -17,6 +17,10 @@
 //! Patterns are compiled into efficient matching instructions that can be
 //! executed against the term index.
 
+#[cfg(test)]
+use super::{
+    contains_bound_var_matching, non_binder_children, non_binder_depth, non_binder_postorder,
+};
 use crate::ast::TermId;
 #[cfg(test)]
 use crate::ast::{TermKind, TermManager};
@@ -29,59 +33,6 @@ use crate::prelude::*;
 use crate::sort::SortId;
 use core::fmt;
 use smallvec::SmallVec;
-
-/// Sub-terms a pattern walk descends into.
-///
-/// The exhaustive [`crate::ast::traversal::get_children`], except that
-/// nested binders are opaque: a `forall`/`exists`/`let`/`match` inside a
-/// pattern may rebind a name, so a `Var` below it is not an occurrence of
-/// the pattern's own variable.
-///
-/// Everything else is descended into. The per-kind lists these walks used
-/// ended in silent catch-alls, so the operands of string, bit-vector,
-/// floating-point, datatype and `distinct` terms were invisible: pattern
-/// variables under them were never collected, and
-/// [`PatternCompiler::build_dag`] produced a node with no children for
-/// them – a pattern DAG that cannot match what the pattern says.
-#[cfg(test)]
-fn pattern_children(kind: &TermKind) -> SmallVec<[TermId; 4]> {
-    match kind {
-        TermKind::Forall { .. }
-        | TermKind::Exists { .. }
-        | TermKind::Let { .. }
-        | TermKind::Match { .. } => SmallVec::new(),
-        other => crate::ast::traversal::get_children(other),
-    }
-}
-
-/// Children-before-parents listing of the sub-terms of `root`, computed with
-/// an explicit stack. Shared sub-terms appear exactly once.
-#[cfg(test)]
-fn pattern_postorder(root: TermId, manager: &TermManager) -> Vec<TermId> {
-    let mut order = Vec::new();
-    let mut visited: FxHashSet<TermId> = FxHashSet::default();
-    let mut stack = vec![(root, false)];
-
-    while let Some((current, expanded)) = stack.pop() {
-        if expanded {
-            order.push(current);
-            continue;
-        }
-        if !visited.insert(current) {
-            continue;
-        }
-        stack.push((current, true));
-        if let Some(t) = manager.get(current) {
-            for child in pattern_children(&t.kind) {
-                if !visited.contains(&child) {
-                    stack.push((child, false));
-                }
-            }
-        }
-    }
-
-    order
-}
 
 /// A pattern for E-matching
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -345,7 +296,7 @@ impl PatternCompiler {
                 continue;
             }
 
-            let children = pattern_children(&t.kind);
+            let children = non_binder_children(&t.kind);
             stack.extend(children.iter().rev().copied());
         }
 
@@ -366,7 +317,7 @@ impl PatternCompiler {
     ) -> Result<PatternKind> {
         let mut memo: FxHashMap<TermId, PatternKind> = FxHashMap::default();
 
-        for current in pattern_postorder(term, manager) {
+        for current in non_binder_postorder(term, manager) {
             let Some(t) = manager.get(current) else {
                 return Err(NixieError::EmatchError(format!(
                     "Term {:?} not found in manager",
@@ -436,26 +387,9 @@ impl PatternCompiler {
         var_map: &FxHashMap<Spur, usize>,
         manager: &TermManager,
     ) -> Result<bool> {
-        let mut stack = vec![term];
-        let mut visited: FxHashSet<TermId> = FxHashSet::default();
-
-        while let Some(current) = stack.pop() {
-            if !visited.insert(current) {
-                continue;
-            }
-            let Some(t) = manager.get(current) else {
-                continue;
-            };
-            if let TermKind::Var(name) = &t.kind {
-                if var_map.contains_key(name) {
-                    return Ok(true);
-                }
-                continue;
-            }
-            stack.extend(pattern_children(&t.kind));
-        }
-
-        Ok(false)
+        Ok(contains_bound_var_matching(term, manager, |name| {
+            var_map.contains_key(&name)
+        }))
     }
 
     /// Compute the matching cost of a pattern
@@ -475,7 +409,7 @@ impl PatternCompiler {
     fn compute_cost(&self, term: TermId, manager: &TermManager) -> Result<u32> {
         let mut memo: FxHashMap<TermId, u32> = FxHashMap::default();
 
-        for current in pattern_postorder(term, manager) {
+        for current in non_binder_postorder(term, manager) {
             let Some(t) = manager.get(current) else {
                 memo.insert(current, 1000); // Penalty for missing terms
                 continue;
@@ -527,22 +461,7 @@ impl PatternCompiler {
     /// slip past the `max_depth` limit that exists to reject them.
     #[cfg(test)]
     fn compute_depth(&self, term: TermId, manager: &TermManager) -> Result<usize> {
-        let mut memo: FxHashMap<TermId, usize> = FxHashMap::default();
-
-        for current in pattern_postorder(term, manager) {
-            let Some(t) = manager.get(current) else {
-                memo.insert(current, 0);
-                continue;
-            };
-            let child_depth = pattern_children(&t.kind)
-                .iter()
-                .map(|c| memo.get(c).copied().unwrap_or(0))
-                .max()
-                .unwrap_or(0);
-            memo.insert(current, child_depth + 1);
-        }
-
-        Ok(memo.get(&term).copied().unwrap_or(0))
+        Ok(non_binder_depth(term, manager))
     }
 
     /// Build a pattern DAG for efficient matching
@@ -563,7 +482,7 @@ impl PatternCompiler {
     /// Children are created before their parent (post-order, left to
     /// right), so node indices are numbered exactly as the recursive form
     /// numbered them. The node's children now come from the exhaustive
-    /// [`pattern_children`]: the previous catch-all created a childless
+    /// [`non_binder_children`]: the previous catch-all created a childless
     /// node for every kind it did not enumerate, i.e. a DAG that silently
     /// claimed the pattern had no structure below that point.
     #[cfg(test)]
@@ -588,7 +507,7 @@ impl PatternCompiler {
                     current
                 )));
             };
-            let children = pattern_children(&t.kind);
+            let children = non_binder_children(&t.kind);
 
             if !expanded {
                 stack.push((current, true));
