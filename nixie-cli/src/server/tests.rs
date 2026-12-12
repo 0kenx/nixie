@@ -316,3 +316,37 @@ async fn test_a_panicking_request_is_answered_and_the_server_serves_the_next_one
     let response = app.oneshot(request).await.expect("request ok");
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn test_horn_route_on_solve_and_check_sat() {
+    let app = create_router();
+    let horn_safe = "(set-logic HORN)
+(declare-fun Inv (Int) Bool)
+(assert (forall ((x Int)) (=> (= x 0) (Inv x))))
+(assert (forall ((x Int) (y Int)) (=> (and (Inv x) (< x 10) (= y (+ x 1))) (Inv y))))
+(assert (forall ((x Int)) (=> (and (Inv x) (> x 10)) false)))
+(check-sat)";
+    let response = post(
+        app.clone(),
+        "/solve",
+        serde_json::json!({ "script": horn_safe, "timeout_ms": 5_000 }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let parsed: serde_json::Value = body_json(response).await;
+    assert_eq!(parsed["status"], "sat", "{parsed}");
+
+    let response = post(
+        app,
+        "/check-sat",
+        serde_json::json!({
+            "script": horn_safe.replace("(> x 10)", "(= x 10)"),
+            "timeout_ms": 5_000
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let parsed: CheckSatResponse = body_json(response).await;
+    assert_eq!(parsed.result, "unsat");
+    assert!(parsed.error.is_none());
+}

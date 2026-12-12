@@ -378,16 +378,21 @@ async fn handle_solve(
     // Reset context for fresh solve
     *ctx = Context::new();
 
-    // Set logic if specified
-    if let Some(ref logic) = request.logic
-        && let Err(e) = ctx.set_logic(logic)
-    {
-        eprintln!("error: {e}");
-    }
-    apply_timeout(&mut ctx, request.timeout_ms);
-
-    // Execute the script
-    let result = ctx.execute_script(&request.script);
+    // Execute the script (routing `(set-logic HORN)` / `logic: "HORN"` to Spacer).
+    let result = if crate::horn::is_horn_with_logic(&request.script, request.logic.as_deref()) {
+        Ok(vec![crate::horn::solve_horn_with_timeout(
+            &request.script,
+            request.timeout_ms,
+        )])
+    } else {
+        if let Some(ref logic) = request.logic
+            && let Err(e) = ctx.set_logic(logic)
+        {
+            eprintln!("error: {e}");
+        }
+        apply_timeout(&mut ctx, request.timeout_ms);
+        ctx.execute_script(&request.script)
+    };
 
     let elapsed = start.elapsed().as_millis() as u64;
 
@@ -482,18 +487,23 @@ async fn handle_check_sat(
     // Reset context for fresh solve
     *ctx = Context::new();
 
-    // Set logic if specified
-    if let Some(ref logic) = request.logic
-        && let Err(e) = ctx.set_logic(logic)
-    {
-        eprintln!("error: {e}");
-    }
-    apply_timeout(&mut ctx, request.timeout_ms);
-
     let script = build_check_sat_script(&request);
 
-    // Execute
-    let result = ctx.execute_script(&script);
+    // Execute (routing `(set-logic HORN)` / `logic: "HORN"` to Spacer).
+    let result = if crate::horn::is_horn_with_logic(&script, request.logic.as_deref()) {
+        Ok(vec![crate::horn::solve_horn_with_timeout(
+            &script,
+            request.timeout_ms,
+        )])
+    } else {
+        if let Some(ref logic) = request.logic
+            && let Err(e) = ctx.set_logic(logic)
+        {
+            eprintln!("error: {e}");
+        }
+        apply_timeout(&mut ctx, request.timeout_ms);
+        ctx.execute_script(&script)
+    };
 
     let elapsed = start.elapsed().as_millis() as u64;
 

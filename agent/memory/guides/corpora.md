@@ -76,6 +76,9 @@ for n in 07e6413459f92b613498a719125b6239-j3037_10_mdd_bm1 \
     xz -d "$n.cnf.xz"
 done
 # (the other 395 are not read by any test; delete them)
+# 4. CHC-COMP 2026 arithmetic tracks (`LIA-Lin`, `LIA`, `LRA-Lin`; 2 970
+#    tasks, ~100 MB sparse checkout at a pinned commit).
+bench/chc/fetch.sh
 ```
 
 ### What reads what
@@ -84,6 +87,7 @@ done
 |---|---|---|
 | `smt-lib/` | `nixie-solver/tests/{known_unsound_regressions,model_soundness_regressions,qfidl_dl_regressions}.rs`, the `check_bv` unit test; `bench/differential` | the tests above skip under `NIXIE_CORPUS_MISSING=skip`, otherwise fail loudly; `bench/differential/sample/selected*.json` lists the 270 pinned paths |
 | `satcomp2024/bench/` | `nixie-sat/tests/{els_value_filter_soundness,preprocessor_slot_bound_regression,shrink_inprocessing_regression,watch_position_soundness}.rs` | same |
+| `chc-comp/` | `bench/chc/chc.py` (CHC-COMP'26 `LIA-Lin`, `LIA`, `LRA-Lin` tracks) | fetched on demand by `bench/chc/fetch.sh`; no unit test requires it |
 | `precompile/` | `nixie-sat/tests/otfs_tightness_regression.rs` (behind `NIXIE_SLOW_REGRESSIONS=1`); the perf gate's baseline binaries (`bench/perf_gate/BASELINE`) | the regression skips; the perf gate refuses to run |
 | `satcomp2025/main_2025/` | `bench/perf_gate` (its `external.d/*.list`), the 3-way benchmark scripts | the gate runs on its eight tracked cells |
 | `satlib/` | no test; a script corpus | – |

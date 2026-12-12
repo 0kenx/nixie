@@ -389,17 +389,15 @@ fn an_unchanged_argument_still_reaches_a_real_counterexample() {
     assert!(matches!(spacer.solve(), Ok(SpacerResult::Unsafe)));
 }
 
-// ======== a query or init rule with a variable of its own ========
+// ======== a query or init rule with a variable of its own (#207 MBP) ========
 
 /// `Inv(x) ∧ x' = x + 1 ∧ x' > 3 → false` over `x = 0 → Inv(x)`, `Inv(x)
-/// ∧ x' = x + 1 → Inv(x')`: the bad step exists (from `x = 3`), and the
-/// engine answered `Safe`, learning `¬(x' = x + 1 ∧ x' > 3)` with `x'`
-/// free – an existential of the rule read as one constant shared by every
-/// lemma. A rule whose constraint becomes a state fact may carry no
-/// variable of its own; one that does is outside the fragment, and the
-/// answer is `Unknown`, never a verdict.
+/// ∧ x' = x + 1 → Inv(x')`: the bad step exists (from `x = 3`, with witness
+/// `x' = 4`). With MBP eliminating `x'` from the query before creating a POB,
+/// Spacer projects `x > 2` and finds the counterexample (`Unsafe`) rather
+/// than leaking `x'` into a lemma or refusing the system.
 #[test]
-fn a_query_with_a_variable_of_its_own_is_outside_the_fragment() {
+fn a_query_with_a_variable_of_its_own_is_solved_via_mbp() {
     let mut terms = TermManager::new();
     let is = terms.sorts.int_sort;
     let (x, x1) = (terms.mk_var("x", is), terms.mk_var("x1", is));
@@ -418,33 +416,198 @@ fn a_query_with_a_variable_of_its_own_is_outside_the_fragment() {
     let bad = terms.mk_and([step, gt]);
     system.add_query(v2, [PredicateApp::new(inv, [x])], bad);
     let mut spacer = Spacer::new(&mut terms, &system);
-    assert!(
-        matches!(spacer.solve(), Ok(SpacerResult::Unknown)),
-        "a rule with a variable of its own is refused, not answered"
+    assert_eq!(
+        spacer.solve().expect("solve should not error"),
+        SpacerResult::Unsafe,
+        "x = 3 reaches x1 = 4 > 3"
     );
 }
 
-/// The same for an init rule: a witness of the initial state is a variable
-/// the fact `F_0` would carry dangling.
+/// An init rule with an existential witness `c`: `x = c + 1 -> Inv(x)` with
+/// query `Inv(x) ∧ x < 1 -> false` is `Unsafe` (witness `c = -1, x = 0`),
+/// while `c >= 0 ∧ x = c + 1 -> Inv(x)` with the same query is `Safe`.
 #[test]
-fn an_init_rule_with_a_witness_is_outside_the_fragment() {
+fn an_init_rule_with_a_witness_is_solved_soundly() {
+    // Unsafe case: unconstrained c.
+    {
+        let mut terms = TermManager::new();
+        let is = terms.sorts.int_sort;
+        let (x, c) = (terms.mk_var("x", is), terms.mk_var("c", is));
+        let one = terms.mk_int(1);
+        let mut system = ChcSystem::new();
+        let inv = system.declare_predicate("Inv", [is]);
+        let v = [("x".to_string(), is)];
+        let v2 = [("x".to_string(), is), ("c".to_string(), is)];
+        let plus = terms.mk_add([c, one]);
+        let init = terms.mk_eq(x, plus);
+        system.add_init_rule(v2, init, inv, [x]);
+        system.add_query(v, [PredicateApp::new(inv, [x])], terms.mk_lt(x, one));
+        let mut spacer = Spacer::new(&mut terms, &system);
+        assert_eq!(
+            spacer.solve().expect("solve should not error"),
+            SpacerResult::Unsafe
+        );
+    }
+
+    // Safe case: c >= 0 implies x >= 1.
+    {
+        let mut terms = TermManager::new();
+        let is = terms.sorts.int_sort;
+        let (x, c) = (terms.mk_var("x", is), terms.mk_var("c", is));
+        let zero = terms.mk_int(0);
+        let one = terms.mk_int(1);
+        let mut system = ChcSystem::new();
+        let inv = system.declare_predicate("Inv", [is]);
+        let v = [("x".to_string(), is)];
+        let v2 = [("x".to_string(), is), ("c".to_string(), is)];
+        let plus = terms.mk_add([c, one]);
+        let eq = terms.mk_eq(x, plus);
+        let ge = terms.mk_ge(c, zero);
+        let init = terms.mk_and([eq, ge]);
+        system.add_init_rule(v2, init, inv, [x]);
+        system.add_query(v, [PredicateApp::new(inv, [x])], terms.mk_lt(x, one));
+        let mut spacer = Spacer::new(&mut terms, &system);
+        assert_eq!(
+            spacer.solve().expect("solve should not error"),
+            SpacerResult::Safe
+        );
+    }
+}
+
+/// #207 obligation 4: LIA termination on a POB whose pre-image is infinite.
+/// `x = 0 -> Inv(x)`, `Inv(x) ∧ y >= 0 ∧ x' = x + y -> Inv(x')`,
+/// `Inv(x) ∧ x < 0 -> false`. Every `x < 0` has infinitely many integer
+/// predecessors `(x - y)` with `y >= 0`, so point-cube enumeration diverges,
+/// whereas MBP projects `y` and `x'` into `x < 0` and converges immediately.
+#[test]
+fn lia_infinite_preimage_pob_terminates_via_mbp() {
     let mut terms = TermManager::new();
     let is = terms.sorts.int_sort;
-    let (x, c) = (terms.mk_var("x", is), terms.mk_var("c", is));
-    let one = terms.mk_int(1);
+    let (x, y, x1) = (
+        terms.mk_var("x", is),
+        terms.mk_var("y", is),
+        terms.mk_var("x1", is),
+    );
+    let zero = terms.mk_int(0);
     let mut system = ChcSystem::new();
     let inv = system.declare_predicate("Inv", [is]);
-    let v = [("x".to_string(), is)];
-    let v2 = [("x".to_string(), is), ("c".to_string(), is)];
-    // x = c + 1 -> Inv(x)
-    let plus = terms.mk_add([c, one]);
-    let init = terms.mk_eq(x, plus);
-    system.add_init_rule(v2, init, inv, [x]);
-    system.add_query(
-        v.clone(),
-        [PredicateApp::new(inv, [x])],
-        terms.mk_lt(x, one),
-    );
+    let vx = [("x".to_string(), is)];
+    let vtrans = [
+        ("x".to_string(), is),
+        ("y".to_string(), is),
+        ("x1".to_string(), is),
+    ];
+    system.add_init_rule(vx.clone(), terms.mk_eq(x, zero), inv, [x]);
+    let y_ge_0 = terms.mk_ge(y, zero);
+    let sum = terms.mk_add([x, y]);
+    let step = terms.mk_eq(x1, sum);
+    let trans = terms.mk_and([y_ge_0, step]);
+    system.add_transition_rule(vtrans, [PredicateApp::new(inv, [x])], trans, inv, [x1]);
+    system.add_query(vx, [PredicateApp::new(inv, [x])], terms.mk_lt(x, zero));
+
     let mut spacer = Spacer::new(&mut terms, &system);
-    assert!(matches!(spacer.solve(), Ok(SpacerResult::Unknown)));
+    assert_eq!(
+        spacer.solve().expect("solve should not error"),
+        SpacerResult::Safe
+    );
+}
+
+/// LRA system with uncountably infinite predecessor region:
+/// `x = 0.0 -> Inv(x)`, `Inv(x) ∧ d >= 0.0 ∧ x' = x + d -> Inv(x')`,
+/// `Inv(x) ∧ x < 0.0 -> false`. Point-cube PDR diverges over the reals;
+/// Loos–Weispfenning MBP closes it immediately.
+#[test]
+fn lra_infinite_preimage_terminates_via_lw_mbp() {
+    use num_rational::Rational64;
+
+    let mut terms = TermManager::new();
+    let rs = terms.sorts.real_sort;
+    let (x, d, x1) = (
+        terms.mk_var("x", rs),
+        terms.mk_var("d", rs),
+        terms.mk_var("x1", rs),
+    );
+    let zero = terms.mk_real(Rational64::from_integer(0));
+    let mut system = ChcSystem::new();
+    let inv = system.declare_predicate("Inv", [rs]);
+    let vx = [("x".to_string(), rs)];
+    let vtrans = [
+        ("x".to_string(), rs),
+        ("d".to_string(), rs),
+        ("x1".to_string(), rs),
+    ];
+    system.add_init_rule(vx.clone(), terms.mk_eq(x, zero), inv, [x]);
+    let d_ge_0 = terms.mk_ge(d, zero);
+    let sum = terms.mk_add([x, d]);
+    let step = terms.mk_eq(x1, sum);
+    let trans = terms.mk_and([d_ge_0, step]);
+    system.add_transition_rule(vtrans, [PredicateApp::new(inv, [x])], trans, inv, [x1]);
+    system.add_query(vx, [PredicateApp::new(inv, [x])], terms.mk_lt(x, zero));
+
+    let mut spacer = Spacer::new(&mut terms, &system);
+    assert_eq!(
+        spacer.solve().expect("solve should not error"),
+        SpacerResult::Safe
+    );
+}
+
+/// Multi-predicate linear CHC with a 0-arity `fail` predicate (the standard
+/// CHC-COMP pattern in `aeval-benchmarks`).
+#[test]
+fn multi_predicate_linear_and_zero_arity_fail() {
+    let mut terms = TermManager::new();
+    let safe_script = "(set-logic HORN)
+(declare-fun |fail| () Bool)
+(declare-fun |p| (Int) Bool)
+(declare-fun |q| (Int) Bool)
+(assert (forall ((x Int)) (=> (= x 0) (p x))))
+(assert (forall ((x Int) (y Int)) (=> (and (p x) (= y (+ x 1))) (q y))))
+(assert (forall ((x Int) (y Int)) (=> (and (q x) (= y (+ x 1))) (p y))))
+(assert (forall ((x Int)) (=> (and (q x) (< x 0)) fail)))
+(assert (forall ((u Bool)) (=> fail false)))
+(check-sat)";
+    let sys_safe = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(safe_script)
+        .expect("parse safe");
+    let mut sp_safe = Spacer::new(&mut terms, &sys_safe);
+    assert_eq!(sp_safe.solve().expect("solve safe"), SpacerResult::Safe);
+
+    let unsafe_script = safe_script.replace("(< x 0)", "(= x 3)");
+    let sys_unsafe = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(&unsafe_script)
+        .expect("parse unsafe");
+    let mut sp_unsafe = Spacer::new(&mut terms, &sys_unsafe);
+    assert_eq!(
+        sp_unsafe.solve().expect("solve unsafe"),
+        SpacerResult::Unsafe
+    );
+}
+
+/// Non-linear CHC (two predicates in rule body): `Leaf(x)` has `x >= 1`,
+/// `Node(z)` combines two `Node`s by addition `z = x + y`. Query `Node(x) ∧ x < 1`
+/// is `Safe`; query `Node(x) ∧ x = 3` is `Unsafe`.
+#[test]
+fn nonlinear_tree_chc_safe_and_unsafe() {
+    let mut terms = TermManager::new();
+    let safe_script = "(set-logic HORN)
+(declare-fun Node (Int) Bool)
+(assert (forall ((x Int)) (=> (= x 1) (Node x))))
+(assert (forall ((x Int) (y Int) (z Int)) (=> (and (Node x) (Node y) (= z (+ x y))) (Node z))))
+(assert (forall ((x Int)) (=> (and (Node x) (< x 1)) false)))
+(check-sat)";
+    let sys_safe = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(safe_script)
+        .expect("parse safe");
+    let mut sp_safe = Spacer::new(&mut terms, &sys_safe);
+    assert_eq!(sp_safe.solve().expect("solve safe"), SpacerResult::Safe);
+
+    let unsafe_script = safe_script.replace("(< x 1)", "(= x 3)");
+    let sys_unsafe = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(&unsafe_script)
+        .expect("parse unsafe");
+    let mut sp_unsafe = Spacer::new(&mut terms, &sys_unsafe);
+    assert_eq!(
+        sp_unsafe.solve().expect("solve unsafe"),
+        SpacerResult::Unsafe
+    );
 }

@@ -141,6 +141,8 @@ pub struct SmtSolver<'a> {
     interpolator: Interpolator,
     /// Statistics
     stats: SmtStats,
+    /// Optional cooperative wall-clock deadline forwarded to the solver.
+    deadline: Option<nixie_time::Instant>,
 }
 
 /// Statistics for SMT queries
@@ -185,7 +187,19 @@ impl<'a> SmtSolver<'a> {
             frame_cache: FxHashMap::default(),
             interpolator: Interpolator::new(),
             stats: SmtStats::default(),
+            deadline: None,
         }
+    }
+
+    /// Create a new SMT solver bound by an optional cooperative wall-clock deadline.
+    pub(crate) fn with_deadline(
+        terms: &'a mut TermManager,
+        system: &'a ChcSystem,
+        deadline: Option<nixie_time::Instant>,
+    ) -> Self {
+        let mut s = Self::new(terms, system);
+        s.deadline = deadline;
+        s
     }
 
     /// Borrow the canonical term manager.
@@ -242,6 +256,16 @@ impl<'a> SmtSolver<'a> {
     pub fn check_sat(&mut self) -> Result<bool, SmtError> {
         use nixie_time::Instant;
 
+        if let Some(deadline) = self.deadline {
+            let now = Instant::now();
+            if now >= deadline {
+                self.stats.num_unknown += 1;
+                return Err(SmtError::Unknown);
+            }
+            self.solver
+                .set_timeout(deadline.saturating_duration_since(now));
+        }
+
         self.stats.num_queries += 1;
         let start = Instant::now();
         let result = self.solver.check(self.terms);
@@ -280,6 +304,14 @@ impl<'a> SmtSolver<'a> {
     pub fn check_sat_fresh(&mut self, assertions: &[TermId]) -> Result<bool, SmtError> {
         let mut solver = Solver::new();
         solver.set_logic("HORN");
+        if let Some(deadline) = self.deadline {
+            let now = nixie_time::Instant::now();
+            if now >= deadline {
+                self.stats.num_unknown += 1;
+                return Err(SmtError::Unknown);
+            }
+            solver.set_timeout(deadline.saturating_duration_since(now));
+        }
         for &a in assertions {
             assert_flat(&mut solver, self.terms, a);
         }

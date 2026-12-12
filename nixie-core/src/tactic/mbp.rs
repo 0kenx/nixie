@@ -17,6 +17,10 @@
 //!
 //! - Bjørner, N., & Janota, M. (2015). Playing with quantified satisfaction.
 
+mod arith;
+mod eval;
+mod implicant;
+
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
 use crate::interner::Spur;
@@ -55,6 +59,11 @@ impl Model {
         self.ints.get(&term)
     }
 
+    /// Get real/rational value for a term
+    pub(crate) fn get_real(&self, term: TermId) -> Option<&BigRational> {
+        self.reals.get(&term)
+    }
+
     /// Set boolean value
     pub fn set_bool(&mut self, term: TermId, value: bool) {
         self.bools.insert(term, value);
@@ -63,6 +72,11 @@ impl Model {
     /// Set integer value
     pub fn set_int(&mut self, term: TermId, value: BigInt) {
         self.ints.insert(term, value);
+    }
+
+    /// Set real/rational value
+    pub fn set_real(&mut self, term: TermId, value: BigRational) {
+        self.reals.insert(term, value);
     }
 }
 
@@ -163,14 +177,17 @@ impl<'a> MbpEngine<'a> {
 
     /// Project variables from a formula using model-based projection
     ///
-    /// Given ∃vars. formula and a model, compute an equivalent formula
-    /// without the quantified variables.
+    /// Given `∃vars. formula` and a model `M` satisfying `formula`, computes a
+    /// quantifier-free formula `ψ` such that `M ⊨ ψ`, `ψ ⇒ ∃vars. formula`,
+    /// and no eliminated variable occurs in `ψ`.
     pub fn project(&mut self, formula: TermId, vars: &[Spur], model: &Model) -> Result<MbpResult> {
-        // Collect the variables to eliminate
-        let vars_set: FxHashSet<_> = vars.iter().copied().collect();
-
-        // Extract literals from the formula
-        let literals = self.extract_literals(formula);
+        let mut vars_set: FxHashSet<Spur> = FxHashSet::default();
+        let mut unique_vars: Vec<Spur> = Vec::with_capacity(vars.len());
+        for &v in vars {
+            if vars_set.insert(v) {
+                unique_vars.push(v);
+            }
+        }
 
         // Determine which projector to use.
         let detected = self.detect_projector(formula, &vars_set);
@@ -190,21 +207,81 @@ impl<'a> MbpEngine<'a> {
 
         // Project based on theory
         match projector {
-            ProjectorKind::Lra => self.project_lra(&literals, &vars_set, model),
-            ProjectorKind::Lia => self.project_lia(&literals, &vars_set, model),
-            ProjectorKind::Array => self.project_array(&literals, &vars_set, model),
-            ProjectorKind::Datatype => self.project_datatype(&literals, &vars_set, model),
-            ProjectorKind::Nonlinear => self.project_nonlinear(&literals, &vars_set, model),
-            ProjectorKind::Auto => {
-                // Try LRA first, then LIA
-                let lra_result = self.project_lra(&literals, &vars_set, model)?;
-                if lra_result.is_complete() {
-                    Ok(lra_result)
-                } else {
-                    self.project_lia(&literals, &vars_set, model)
-                }
+            ProjectorKind::Lra
+            | ProjectorKind::Lia
+            | ProjectorKind::Nonlinear
+            | ProjectorKind::Auto => {
+                self.project_linear_and_bool(formula, &unique_vars, &vars_set, model)
+            }
+            ProjectorKind::Array => {
+                let literals = self.extract_literals(formula);
+                self.project_array(&literals, &vars_set, model)
+            }
+            ProjectorKind::Datatype => {
+                let literals = self.extract_literals(formula);
+                self.project_datatype(&literals, &vars_set, model)
             }
         }
+    }
+
+    /// Unified model-guided projection for Boolean, LRA, and LIA variables,
+    /// keeping nonlinear or non-linearizable literals untouched in `residue`
+    /// and leaving any variable occurring in them in `remaining`.
+    fn project_linear_and_bool(
+        &mut self,
+        formula: TermId,
+        unique_vars: &[Spur],
+        vars_set: &FxHashSet<Spur>,
+        model: &Model,
+    ) -> Result<MbpResult> {
+        let (literals, mut eliminated, bool_elim_set) =
+            if let Some(imp) = implicant::extract(self.manager, formula, vars_set, model) {
+                let set: FxHashSet<Spur> = imp.eliminated_bools.iter().copied().collect();
+                (imp.literals, imp.eliminated_bools, set)
+            } else {
+                (
+                    self.extract_literals(formula),
+                    Vec::new(),
+                    FxHashSet::default(),
+                )
+            };
+
+        let arith_targets: Vec<Spur> = unique_vars
+            .iter()
+            .copied()
+            .filter(|v| !bool_elim_set.contains(v))
+            .collect();
+
+        let arith_proj = arith::project(self.manager, &literals, &arith_targets, model);
+        eliminated.extend(arith_proj.eliminated);
+        let mut remaining = arith_proj.remaining;
+
+        let final_formula = if arith_proj.literals.is_empty() {
+            self.manager.mk_true()
+        } else if arith_proj.literals.len() == 1 {
+            arith_proj.literals[0]
+        } else {
+            self.manager.mk_and(arith_proj.literals.iter().copied())
+        };
+
+        // Defense in depth: never report a variable as eliminated if it still
+        // occurs anywhere in the projected formula.
+        let mut verified_eliminated = Vec::with_capacity(eliminated.len());
+        for v in eliminated {
+            if self.mentions_var(final_formula, v) {
+                if !remaining.contains(&v) {
+                    remaining.push(v);
+                }
+            } else {
+                verified_eliminated.push(v);
+            }
+        }
+
+        Ok(MbpResult {
+            formulas: vec![final_formula],
+            eliminated: verified_eliminated,
+            remaining,
+        })
     }
 
     /// Extract literals from a formula (conjunctive form)
@@ -370,19 +447,32 @@ impl<'a> MbpEngine<'a> {
         })
     }
 
-    /// Whether `formula` contains only linear real arithmetic.
-    ///
-    /// Linearity is theory-agnostic (a product of two variables is
-    /// nonlinear whether the variables range over `Int` or `Real`), so this
-    /// currently coincides with [`Self::is_linear_int`]; `detect_projector`
-    /// tries this one first and falls back to the LIA check, matching the
-    /// existing "try LRA, then LIA" `Auto` dispatch order.
+    /// Whether `formula` uses linear real arithmetic (no nonlinear terms and
+    /// at least one `Real`-sorted subterm).
     fn is_linear_real(&self, term: TermId, _vars: &FxHashSet<Spur>) -> bool {
-        !self.contains_nonlinear_arith(term)
+        if self.contains_nonlinear_arith(term) {
+            return false;
+        }
+        let real_sort = self.manager.sorts.real_sort;
+        let mut stack = vec![term];
+        let mut visited = FxHashSet::default();
+        while let Some(id) = stack.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let Some(node) = self.manager.get(id) else {
+                continue;
+            };
+            if node.sort == real_sort {
+                return true;
+            }
+            stack.extend(crate::ast::traversal::get_children(&node.kind));
+        }
+        false
     }
 
-    /// Whether `formula` contains only linear integer arithmetic. See
-    /// [`Self::is_linear_real`].
+    /// Whether `formula` contains only linear integer arithmetic (no nonlinear
+    /// terms).
     fn is_linear_int(&self, term: TermId, _vars: &FxHashSet<Spur>) -> bool {
         !self.contains_nonlinear_arith(term)
     }
@@ -422,171 +512,6 @@ impl<'a> MbpEngine<'a> {
         )
     }
 
-    /// LRA projector: Fourier-Motzkin style projection
-    fn project_lra(
-        &mut self,
-        literals: &[TermId],
-        vars: &FxHashSet<Spur>,
-        model: &Model,
-    ) -> Result<MbpResult> {
-        let mut result_formulas = Vec::new();
-        let mut eliminated = Vec::new();
-        let mut remaining: Vec<Spur> = vars.iter().copied().collect();
-
-        // Process each variable
-        for &var in vars.iter() {
-            // Classify literals by variable occurrence
-            let (lower_bounds, upper_bounds, others) = self.classify_bounds_for_var(literals, var);
-
-            // Literals that mention `var` but weren't recognized as a bound
-            // on it -- e.g. it appears inside a nonlinear term like
-            // `x * y <= 5`, or a linear combination such as `x + y <= 5`
-            // that this bare-variable bound matcher doesn't decompose --
-            // cannot be soundly eliminated here: doing so anyway would drop
-            // `var`'s occurrence from the projected formula while still
-            // reporting `var` as eliminated, silently changing the
-            // formula's meaning (this is what let nonlinear literals slip
-            // through as if they were linear). Leave `var` in `remaining`
-            // and keep the untouched literal(s) instead of fabricating an
-            // unsound projection.
-            let unprojectable: Vec<TermId> = others
-                .iter()
-                .copied()
-                .filter(|&lit| self.mentions_var(lit, var))
-                .collect();
-
-            if lower_bounds.is_empty() && upper_bounds.is_empty() {
-                if unprojectable.is_empty() {
-                    // Variable doesn't appear at all - trivially eliminate.
-                    eliminated.push(var);
-                    remaining.retain(|&v| v != var);
-                } else {
-                    result_formulas.extend(unprojectable);
-                }
-                continue;
-            }
-
-            if !unprojectable.is_empty() {
-                // At least one occurrence of `var` can't be decomposed into
-                // a bound; keep every literal mentioning `var` unchanged
-                // rather than eliminating `var` only partially/unsoundly.
-                result_formulas.extend(lower_bounds.iter().copied());
-                result_formulas.extend(upper_bounds.iter().copied());
-                result_formulas.extend(unprojectable);
-                continue;
-            }
-
-            // Use model to pick a "good" bound
-            let projected = self.project_var_lra(var, &lower_bounds, &upper_bounds, &others, model);
-
-            result_formulas.extend(projected);
-            eliminated.push(var);
-            remaining.retain(|&v| v != var);
-        }
-
-        // Add literals that don't mention any variables
-        let non_var_literals: Vec<_> = literals
-            .iter()
-            .filter(|&&lit| !self.mentions_any_var(lit, vars))
-            .copied()
-            .collect();
-
-        result_formulas.extend(non_var_literals);
-
-        // Build final formula
-        let final_formula = if result_formulas.is_empty() {
-            self.manager.mk_true()
-        } else if result_formulas.len() == 1 {
-            result_formulas[0]
-        } else {
-            self.manager.mk_and(result_formulas.iter().copied())
-        };
-
-        Ok(MbpResult {
-            formulas: vec![final_formula],
-            eliminated,
-            remaining,
-        })
-    }
-
-    /// Classify literals into lower bounds, upper bounds, and others for a variable
-    fn classify_bounds_for_var(
-        &self,
-        literals: &[TermId],
-        var: Spur,
-    ) -> (Vec<TermId>, Vec<TermId>, Vec<TermId>) {
-        let mut lower = Vec::new();
-        let mut upper = Vec::new();
-        let mut others = Vec::new();
-
-        for &lit in literals {
-            match self.get_bound_type(lit, var) {
-                Some(BoundType::Lower) => lower.push(lit),
-                Some(BoundType::Upper) => upper.push(lit),
-                None => others.push(lit),
-            }
-        }
-
-        (lower, upper, others)
-    }
-
-    /// Determine if a literal is a lower bound, upper bound, or neither for a variable
-    fn get_bound_type(&self, lit: TermId, var: Spur) -> Option<BoundType> {
-        let t = self.manager.get(lit)?;
-
-        match &t.kind {
-            // x <= e  -> upper bound on x
-            TermKind::Le(lhs, rhs) => {
-                if self.is_var(*lhs, var) && !self.mentions_var(*rhs, var) {
-                    return Some(BoundType::Upper);
-                }
-                if self.is_var(*rhs, var) && !self.mentions_var(*lhs, var) {
-                    return Some(BoundType::Lower);
-                }
-                None
-            }
-            // x < e  -> upper bound on x (strict)
-            TermKind::Lt(lhs, rhs) => {
-                if self.is_var(*lhs, var) && !self.mentions_var(*rhs, var) {
-                    return Some(BoundType::Upper);
-                }
-                if self.is_var(*rhs, var) && !self.mentions_var(*lhs, var) {
-                    return Some(BoundType::Lower);
-                }
-                None
-            }
-            // x >= e  -> lower bound on x
-            TermKind::Ge(lhs, rhs) => {
-                if self.is_var(*lhs, var) && !self.mentions_var(*rhs, var) {
-                    return Some(BoundType::Lower);
-                }
-                if self.is_var(*rhs, var) && !self.mentions_var(*lhs, var) {
-                    return Some(BoundType::Upper);
-                }
-                None
-            }
-            // x > e  -> lower bound on x (strict)
-            TermKind::Gt(lhs, rhs) => {
-                if self.is_var(*lhs, var) && !self.mentions_var(*rhs, var) {
-                    return Some(BoundType::Lower);
-                }
-                if self.is_var(*rhs, var) && !self.mentions_var(*lhs, var) {
-                    return Some(BoundType::Upper);
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-
-    fn is_var(&self, term: TermId, var: Spur) -> bool {
-        if let Some(t) = self.manager.get(term) {
-            matches!(&t.kind, TermKind::Var(name) if *name == var)
-        } else {
-            false
-        }
-    }
-
     /// Whether the variable named `var` occurs anywhere in `term`.
     ///
     /// A `false` here is what tells the projectors "this literal is
@@ -605,101 +530,6 @@ impl<'a> MbpEngine<'a> {
 
     fn mentions_any_var(&self, term: TermId, vars: &FxHashSet<Spur>) -> bool {
         vars.iter().any(|&v| self.mentions_var(term, v))
-    }
-
-    /// Project a single variable using LRA (model-guided)
-    fn project_var_lra(
-        &mut self,
-        _var: Spur,
-        lower_bounds: &[TermId],
-        upper_bounds: &[TermId],
-        others: &[TermId],
-        _model: &Model,
-    ) -> Vec<TermId> {
-        let mut result = Vec::new();
-
-        // For each pair of lower and upper bound, generate: lower <= upper
-        for &lower in lower_bounds {
-            for &upper in upper_bounds {
-                // Extract the bound expressions
-                let lower_expr = self.extract_bound_expr(lower, true);
-                let upper_expr = self.extract_bound_expr(upper, false);
-
-                if let (Some(l), Some(u)) = (lower_expr, upper_expr) {
-                    // Generate: l <= u
-                    let constraint = self.manager.mk_le(l, u);
-                    result.push(constraint);
-                }
-            }
-        }
-
-        // Add other constraints that don't mention the variable
-        result.extend(others.iter().copied());
-
-        result
-    }
-
-    /// Extract the bound expression from a constraint
-    fn extract_bound_expr(&self, constraint: TermId, is_lower: bool) -> Option<TermId> {
-        let t = self.manager.get(constraint)?;
-
-        match &t.kind {
-            TermKind::Le(lhs, rhs) | TermKind::Lt(lhs, rhs) => {
-                if is_lower {
-                    Some(*lhs) // lower bound: rhs
-                } else {
-                    Some(*rhs) // upper bound: rhs
-                }
-            }
-            TermKind::Ge(lhs, rhs) | TermKind::Gt(lhs, rhs) => {
-                if is_lower {
-                    Some(*rhs) // lower bound: rhs
-                } else {
-                    Some(*lhs) // upper bound: lhs
-                }
-            }
-            _ => None,
-        }
-    }
-
-    /// LIA projector: Integer arithmetic projection
-    fn project_lia(
-        &mut self,
-        literals: &[TermId],
-        vars: &FxHashSet<Spur>,
-        model: &Model,
-    ) -> Result<MbpResult> {
-        // LIA projection is more complex due to divisibility constraints
-        // For now, use a simplified version similar to LRA but with divisibility
-        self.project_lra(literals, vars, model)
-    }
-
-    /// Nonlinear projector: sound *partial* projection for formulas containing
-    /// nonlinear arithmetic.
-    ///
-    /// `nixie-core`'s MBP has no NLSAT/CAD-based projector, so nonlinear input
-    /// cannot be given a complete quantifier elimination here. Rather than
-    /// silently applying the LRA projector's completeness assumptions to
-    /// nonlinear literals (TODO-940), this handler eliminates each target
-    /// variable **only** through literals that are genuinely linear bounds on
-    /// it, keeps every nonlinear literal opaque and unchanged, and leaves any
-    /// variable occurring in a nonlinear literal in [`MbpResult::remaining`]
-    /// (so [`MbpResult::is_complete`] honestly reports `false`).
-    ///
-    /// The bound-classification / `unprojectable` logic in [`Self::project_lra`]
-    /// already implements exactly this per-variable discipline – a literal
-    /// that does not decompose into a recognized linear bound on the variable
-    /// (which includes every nonlinear literal) is preserved verbatim and the
-    /// variable is not reported as eliminated – so this method delegates to it.
-    /// The distinct routing exists so nonlinear input is never *labelled* as a
-    /// complete LRA/LIA elimination.
-    fn project_nonlinear(
-        &mut self,
-        literals: &[TermId],
-        vars: &FxHashSet<Spur>,
-        model: &Model,
-    ) -> Result<MbpResult> {
-        self.project_lra(literals, vars, model)
     }
 
     /// Array projector
@@ -751,13 +581,6 @@ impl<'a> MbpEngine<'a> {
     ) -> Result<MbpResult> {
         self.project_array(literals, vars, model)
     }
-}
-
-/// Type of bound for a variable
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BoundType {
-    Lower,
-    Upper,
 }
 
 /// MBP-based quantifier elimination tactic

@@ -16,9 +16,10 @@ nixie [OPTIONS] [FILE]...
    `--input-format` selects `smtlib`, `dimacs`, `qdimacs`, `tptp` or
    `wcnf`; a `.wcnf` file selects the MaxSAT path on its own, `--dimacs`
    the DIMACS path, `--maxsat` the MaxSAT path. An SMT-LIB script whose
-   first `set-logic` is `HORN` selects the Horn-clause path on its own, from
-   a file or the standard input. `tptp` (and a `.p` or `.tptp` file) needs
-   the `tptp` feature (§2).
+   first top-level `set-logic` is `HORN` (or a script with no `set-logic`
+   run under `--logic HORN`) selects the Horn-clause path on its own, from
+   a file, the standard input, or the REST server (`/solve`, `/check-sat`).
+   `tptp` (and a `.p` or `.tptp` file) needs the `tptp` feature (§2).
 2. **Streams.** SMT-LIB responses go to the standard output (or `-o`); every
    diagnostic – the progress line, statistics, warnings – goes to the
    standard error stream. A pipe on the standard output carries the
@@ -86,7 +87,7 @@ than failed in a default build.
 | DIMACS | `--dimacs` / `--input-format dimacs` | the verdict in SMT-LIB spelling; with `--dimacs-output`, the SAT-competition spelling `s SATISFIABLE`/`s UNSATISFIABLE` and a `v …` model line |
 | QDIMACS | `--input-format qdimacs` | posed to the solver as a quantified formula ([`sat-core.md`](sat-core.md) §5.4) |
 | MaxSAT | `--maxsat` / `--optimize` with CNF input | `unsat`, `optimal <cost>`, `sat <cost>` or `unknown`, then the model ([`optimization.md`](optimization.md) §1.1) |
-| Horn clauses | `(set-logic HORN)` in the script | the CHC-COMP verdict: `sat` (an interpretation of the predicates exists), `unsat` (a derivation of `false` exists) or `unknown`; one verdict per script, `get-model` unanswered ([`model-checking.md`](model-checking.md) §4) |
+| Horn clauses | `(set-logic HORN)` in the script, or `--logic HORN` | the CHC-COMP verdict: `sat` (an interpretation of the predicates exists), `unsat` (a derivation of `false` exists) or `unknown`; honors `--timeout` / REST `timeout_ms`; one verdict per script, `get-model` unanswered ([`model-checking.md`](model-checking.md) §4) |
 | TPTP (`tptp`) | `--input-format tptp`, `--tptp-output` | the TPTP front end; SZS status output |
 | model enumeration | `--enumerate-models`, `--max-models` | every model distinct and validated |
 | model counting (`count`) | `--count-models`, `--count-method`, `--count-samples`, `--count-export` | a count is exact or an estimate, labelled |

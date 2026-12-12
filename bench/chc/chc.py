@@ -100,10 +100,10 @@ def solver_command(solver, binary, timeout, task):
     return [binary, "--timeout", str(timeout), str(task)]
 
 
-def run_one(solver, binary, timeout, track, task):
+def run_one(solver, binary, timeout, corpus, track, task):
     start = time.monotonic()
     try:
-        proc = subprocess.run(solver_command(solver, binary, timeout, CORPUS / task),
+        proc = subprocess.run(solver_command(solver, binary, timeout, corpus / task),
                               capture_output=True, text=True, timeout=timeout + 15)
         lines = [l.strip() for l in proc.stdout.splitlines()]
         verdict = next((l for l in lines if l in VERDICTS), None)
@@ -120,13 +120,14 @@ def run_one(solver, binary, timeout, track, task):
 
 
 def cmd_run(args):
+    corpus = pathlib.Path(args.corpus)
     tasks = [r for r in load_tsv(EXPECTED) if args.track in (None, r["track"])]
     if args.limit:
         tasks = tasks[: args.limit]
     done = 0
     with open(args.out, "w") as out, concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         out.write("track\ttask\tverdict\tseconds\n")
-        futures = [pool.submit(run_one, args.solver, args.bin, args.timeout, r["track"], r["task"])
+        futures = [pool.submit(run_one, args.solver, args.bin, args.timeout, corpus, r["track"], r["task"])
                    for r in tasks]
         for fut in concurrent.futures.as_completed(futures):
             out.write("\t".join(fut.result()) + "\n")
@@ -140,8 +141,10 @@ def cmd_run(args):
 def cmd_compare(args):
     expected = {r["task"]: r for r in load_tsv(EXPECTED)}
     status = 0
+    loaded = []
     for path in args.results:
         rows = load_tsv(path)
+        loaded.append((path, {r["task"]: r["verdict"] for r in rows}))
         print(f"== {path}")
         print(f"{'track':10} {'tasks':>6} {'sat':>6} {'unsat':>6} {'unknown':>8} {'timeout':>8} "
               f"{'error':>6} {'wrong':>6}")
@@ -162,6 +165,21 @@ def cmd_compare(args):
             print(f"  wrong: {r['task']}: {r['verdict']}, expected {e['expected']} ({e['basis']})")
             if e["basis"].endswith("_validated"):
                 status = 1
+    # Check pairwise cross-solver disagreements (`sat` vs `unsat`) across inputs.
+    for i in range(len(loaded)):
+        for j in range(i + 1, len(loaded)):
+            p1, m1 = loaded[i]
+            p2, m2 = loaded[j]
+            disagree = [
+                (t, v1, m2[t])
+                for t, v1 in m1.items()
+                if v1 in ("sat", "unsat") and m2.get(t) in ("sat", "unsat") and v1 != m2[t]
+            ]
+            if disagree:
+                print(f"== DISAGREEMENTS: {p1} vs {p2} ({len(disagree)})")
+                for t, v1, v2 in disagree:
+                    print(f"  disagree: {t}: {p1}={v1}, {p2}={v2}")
+                status = 1
     return status
 
 
@@ -175,6 +193,7 @@ def main():
     p = sub.add_parser("run", help="run a solver over the corpus")
     p.add_argument("--solver", choices=("nixie", "eldarica", "z3"), required=True)
     p.add_argument("--bin", required=True)
+    p.add_argument("--corpus", default=str(CORPUS))
     p.add_argument("--track", choices=TRACKS)
     p.add_argument("--timeout", type=int, default=60)
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))

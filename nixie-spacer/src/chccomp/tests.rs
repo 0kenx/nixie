@@ -39,7 +39,48 @@ fn test_parse_sort_names() {
 
     let mut parser = ChcCompParser::new(&mut terms);
 
-    assert_eq!(parser.parse_sort_name("Bool"), bool_sort);
-    assert_eq!(parser.parse_sort_name("Int"), int_sort);
-    assert_eq!(parser.parse_sort_name("Real"), real_sort);
+    assert_eq!(parser.parse_sort_name("Bool").expect("Bool"), bool_sort);
+    assert_eq!(parser.parse_sort_name("Int").expect("Int"), int_sort);
+    assert_eq!(parser.parse_sort_name("Real").expect("Real"), real_sort);
+    assert!(matches!(
+        parser.parse_sort_name("(Array Int Int)"),
+        Err(ChcCompError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn parses_zero_arity_predicate_in_head_and_body() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun |fail| () Bool)
+(declare-fun |inv| (Int) Bool)
+(assert (forall ((x Int)) (=> (= x 0) (inv x))))
+(assert (forall ((x Int)) (=> (and (inv x) (< x 0)) fail)))
+(assert (forall ((u Bool)) (=> (and fail true) false)))
+(check-sat)";
+    let system = ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse must succeed");
+    assert_eq!(system.num_predicates(), 2);
+    let fail_id = system.get_predicate_by_name("fail").expect("fail").id;
+    let queries: Vec<_> = system.queries().collect();
+    assert_eq!(queries.len(), 1);
+    assert_eq!(queries[0].body.predicates.len(), 1);
+    assert_eq!(queries[0].body.predicates[0].pred, fail_id);
+    assert!(queries[0].body.predicates[0].args.is_empty());
+}
+
+#[test]
+fn parses_constraint_head_and_negated_query() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun Inv (Int) Bool)
+(assert (forall ((x Int)) (=> (= x 0) (Inv x))))
+(assert (forall ((x Int)) (=> (Inv x) (>= x 0))))
+(assert (forall ((x Int)) (not (and (Inv x) (< x 0)))))
+(check-sat)";
+    let system = ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse must succeed");
+    assert_eq!(system.queries().count(), 2);
 }

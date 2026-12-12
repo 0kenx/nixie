@@ -34,8 +34,24 @@ fn other_logics_and_comments_do_not() {
         "(set-info :source |(set-logic HORN)|)\n(set-logic ALL)\n"
     ));
     assert!(!is_horn("(declare-fun x () Int)\n(check-sat)\n"));
-    // Only the first `set-logic` names the script's logic.
+    // Only the first top-level `set-logic` names the script's logic.
     assert!(!is_horn("(set-logic LIA)\n(set-logic HORN)\n"));
+    // A nested `(set-logic HORN)` inside another command is not a top-level command.
+    assert!(!is_horn(
+        "(set-info :note (set-logic HORN))\n(set-logic QF_LIA)\n"
+    ));
+}
+
+#[test]
+fn cli_logic_horn_selects_route_unless_script_overrides() {
+    let bare = "(declare-fun Inv (Int) Bool)\n(assert (forall ((x Int)) (=> (= x 0) (Inv x))))\n";
+    assert!(is_horn_with_logic(bare, Some("HORN")));
+    assert!(!is_horn_with_logic(bare, Some("QF_LIA")));
+    assert!(!is_horn_with_logic(
+        "(set-logic QF_LIA)\n(check-sat)\n",
+        Some("HORN")
+    ));
+    assert!(is_horn_with_logic(SAFE, Some("QF_LIA")));
 }
 
 #[test]

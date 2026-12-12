@@ -37,13 +37,22 @@ SMT oracle. The crate is a client of the orchestrator
 ## 3. How it decides
 
 1. **PDR/IC3** (`pdr::Spacer`): a sequence of frames (`FrameManager`) of
-   clauses (`Lemma`) over the predicates, proof obligations (`Pob`) popped
-   from a queue and either blocked by a frame or generalised
-   (`Generalizer`: MIC – minimal inductive clauses – and CTG –
-   counterexample-guided); a frame equal to its predecessor is the invariant.
-2. **Generalization** is sound: a generalised clause is implied by the
-   frame together with the transition relation, checked by the oracle;
-   model-based projection (`MbpResult`) selects the literals.
+   clauses (`Lemma`) over the predicates together with under-approximation
+   reach facts (`ReachFactStore`), handling single-predicate,
+   multi-predicate linear, and non-linear Horn rules (including 0-arity
+   predicates and rules with auxiliary variables or non-variable/repeated
+   arguments via rule normalization); proof obligations (`Pob`) are blocked
+   by frames, generalized (`Generalizer`: binary-chunked MIC – minimal
+   inductive clauses), or witnessed by reach facts; a frame equal to its
+   predecessor across all predicates is the invariant.
+2. **Generalization and projection** are sound: a generalized clause is
+   implied by the frame together with every rule whose head is the
+   predicate, checked by the oracle; predecessor cubes and reach facts are
+   computed via model-based projection (`nixie_core::tactic::MbpEngine`:
+   model-guided Loos–Weispfenning for LRA, Cooper / Omega dark shadow for
+   LIA, and Boolean implicant / `ite` splitting), falling back to concrete
+   point cubes only when linear/Boolean projection leaves a variable
+   uneliminated.
 3. **BMC** (`bmc`) unrolls the system to a bound and asks the oracle for a
    violation at each depth; K-induction extends it; the hybrid engine
    switches between BMC and PDR by configuration.

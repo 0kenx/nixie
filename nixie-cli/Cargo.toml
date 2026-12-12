@@ -44,7 +44,6 @@ indicatif = { workspace = true }
 walkdir = { workspace = true }
 globset = { workspace = true }
 notify = { workspace = true }
-sysinfo = { workspace = true }
 pprof = { version = "0.15", features = ["flamegraph"], optional = true }
 rayon = { workspace = true }
 dirs = { workspace = true }
@@ -77,6 +76,13 @@ nixie-spacer = { workspace = true }
 # The one way a test obtains its input (agent/memory/guides/corpora.md): the nixie-sat
 # fixture this crate's DIMACS test reads is tracked xz-compressed.
 nixie-testcorpus = { path = "../nixie-testcorpus" }
+# Used by integration tests (`cli_integration.rs`) to verify memory reporting.
+sysinfo = { workspace = true }
+
+# Non-Linux fallback for process RSS sampling (`memory.rs`); Linux reads
+# `/proc/self/status` directly.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+sysinfo = { workspace = true }
 
 [lints]
 workspace = true

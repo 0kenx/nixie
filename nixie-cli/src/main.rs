@@ -1019,8 +1019,10 @@ async fn cli_main() {
     // Create solver context
     let mut ctx = Context::new();
 
-    // Set logic if provided
+    // Set logic if provided (`HORN` is routed to Spacer in `execute_and_format`
+    // rather than configured on the CDCL(T) context).
     if let Some(logic) = &args.logic
+        && logic != "HORN"
         && let Err(e) = ctx.set_logic(logic)
     {
         eprintln!("error: {e}");
@@ -2016,10 +2018,17 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
         // Continue with normal execution after tuning
     }
 
-    // `(set-logic HORN)`: constrained Horn clauses go to Spacer, as z3 routes
-    // them (issue #207). The CDCL(T) stack has no logic of that name.
-    if horn::is_horn(script) {
-        return horn::solve_horn(script);
+    // `(set-logic HORN)` or `--logic HORN`: constrained Horn clauses go to
+    // Spacer, as z3 routes them (issue #207). The CDCL(T) stack has no logic
+    // of that name.
+    if horn::is_horn_with_logic(script, args.logic.as_deref()) {
+        let timeout_secs = if args.timeout > 0 {
+            args.timeout
+        } else {
+            SUPERVISED_TIMEOUT_SECS.load(std::sync::atomic::Ordering::Relaxed)
+        };
+        let timeout_ms = (timeout_secs > 0).then(|| timeout_secs.saturating_mul(1000));
+        return horn::solve_horn_with_timeout(script, timeout_ms);
     }
 
     // --resume/--resume-from: replay a previously-checkpointed result for this

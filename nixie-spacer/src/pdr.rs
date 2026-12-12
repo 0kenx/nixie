@@ -1,27 +1,35 @@
 //! Property Directed Reachability (PDR/IC3) algorithm.
 //!
-//! This implements the Spacer algorithm for solving Constrained Horn Clauses.
+//! This implements the Spacer algorithm (Komuravelli, Gurfinkel, Chaki, CAV
+//! 2014) for solving linear and non-linear Constrained Horn Clauses with
+//! model-based projection (`nixie_core::tactic::MbpEngine`).
 //!
 //! Reference: Z3's `muz/spacer/spacer_context.cpp`
 //!
 //! ## Algorithm Overview
 //!
-//! 1. Initialize: F_0 = Init, F_i = True for i > 0
-//! 2. Main loop:
-//!    a. Check if Bad is reachable from F_N
-//!    b. If reachable: create POB and try to block
-//!    c. If blocked: propagate lemmas, check for fixpoint
-//!    d. If fixpoint: SAFE
-//!    e. If counterexample: UNSAFE
+//! 1. Normalize every rule so all predicate applications carry pairwise
+//!    disjoint plain variables, and initialize `F_0(P) = Init(P)`, `R(P) = Init(P)`.
+//! 2. Main loop (increasing frame level `N = 1, 2, …`):
+//!    - For every query `B_1 ∧ … ∧ B_m ∧ C ⇒ false`, check `F_N(B_1) ∧ … ∧ C`.
+//!    - If reachable under reach facts `R`, report `Unsafe`.
+//!    - Otherwise project a proof obligation onto the first uncovered body
+//!      predicate and recursively block (shrinking `F`) or derive a reach fact
+//!      (growing `R`).
+//!    - Once all queries are unreachable at `N`, propagate lemmas and check
+//!      for a fixpoint `F_k = F_{k+1}` across all predicates → `Safe`.
 
-use crate::chc::{ChcSystem, PredId, Rule};
+mod mbp;
+
+use crate::chc::{ChcSystem, PredId, RuleId};
 use crate::frames::{FrameManager, LemmaId};
 use crate::generalize::Generalizer;
 use crate::pob::{PobId, PobManager};
 use crate::reach::{CexState, Counterexample, ReachFactStore};
 use crate::smt::{SmtError, SmtSolver, canon_cur_vars, var_subst};
-use nixie_core::ast::TermKind;
+use nixie_core::ast::{TermKind, collect_free_vars};
 use nixie_core::{TermId, TermManager};
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use thiserror::Error;
 use tracing::{debug, trace};
@@ -145,6 +153,16 @@ pub struct SpacerStats {
     pub generalization_time_us: u64,
 }
 
+/// A rule normalized so every predicate application carries distinct plain
+/// variables that are pairwise disjoint across body occurrences and head.
+#[derive(Debug, Clone)]
+struct NormRule {
+    rule_id: RuleId,
+    body_preds: SmallVec<[(PredId, SmallVec<[TermId; 4]>); 2]>,
+    head: Option<(PredId, SmallVec<[TermId; 4]>)>,
+    constraint: TermId,
+}
+
 /// The Spacer solver for Constrained Horn Clauses
 pub struct Spacer<'a> {
     /// Term manager for creating formulas
@@ -153,11 +171,21 @@ pub struct Spacer<'a> {
     system: &'a ChcSystem,
     /// Configuration
     config: SpacerConfig,
+    /// Optional cooperative wall-clock deadline
+    deadline: Option<nixie_time::Instant>,
+    /// Normalized rules (populated by `initialize`)
+    norm_rules: Vec<NormRule>,
+    /// Normalized transition/init rules indexed by head predicate
+    rules_by_head: FxHashMap<PredId, Vec<usize>>,
+    /// Indices of normalized query rules (`head == None`)
+    query_rules: Vec<usize>,
+    /// Monotonic tag for fresh auxiliary-variable instantiation
+    aux_counter: u64,
     /// Frame manager
     frames: FrameManager,
     /// POB manager
     pobs: PobManager,
-    /// Reach facts
+    /// Reach facts (under-approximations per predicate)
     reach_facts: ReachFactStore,
     /// Statistics
     stats: SpacerStats,
@@ -181,12 +209,25 @@ impl<'a> Spacer<'a> {
             terms,
             system,
             config,
+            deadline: None,
+            norm_rules: Vec::new(),
+            rules_by_head: FxHashMap::default(),
+            query_rules: Vec::new(),
+            aux_counter: 0,
             frames: FrameManager::new(),
             pobs: PobManager::new(),
             reach_facts: ReachFactStore::new(),
             stats: SpacerStats::default(),
             counterexample: None,
         }
+    }
+
+    /// Set a cooperative wall-clock deadline for [`Self::solve`].
+    ///
+    /// Checked at every PDR iteration and forwarded to every underlying SMT
+    /// query; expiring it returns `Ok(SpacerResult::Unknown)`.
+    pub fn set_deadline(&mut self, deadline: Option<nixie_time::Instant>) {
+        self.deadline = deadline;
     }
 
     /// Solve the CHC system.
@@ -203,10 +244,31 @@ impl<'a> Spacer<'a> {
         }
     }
 
+    fn deadline_expired(&self) -> bool {
+        self.deadline
+            .is_some_and(|d| nixie_time::Instant::now() >= d)
+    }
+
+    fn check_limits(&self) -> Result<(), SpacerError> {
+        if self.deadline_expired() {
+            return Err(SpacerError::ResourceLimit);
+        }
+        if self.stats.num_frames > self.config.max_level
+            || self.stats.num_pobs > self.config.max_pobs
+            || self.stats.num_smt_queries > self.config.max_smt_queries
+        {
+            return Err(SpacerError::ResourceLimit);
+        }
+        Ok(())
+    }
+
+    fn next_aux_tag(&mut self) -> u64 {
+        self.aux_counter = self.aux_counter.wrapping_add(1);
+        self.aux_counter
+    }
+
     fn solve_inner(&mut self) -> Result<SpacerResult, SpacerError> {
-        // Validate system
         if self.system.is_empty() {
-            // Empty system is trivially safe - nothing can go wrong
             return Ok(SpacerResult::Safe);
         }
 
@@ -214,266 +276,651 @@ impl<'a> Spacer<'a> {
             return Err(SpacerError::NoQuery);
         }
 
-        // Spacer's PDR engine here is sound only for the single-predicate
-        // linear fragment (one predicate, at most one body predicate per rule,
-        // and predicate arguments that are plain variables).  For anything
-        // outside it we return `Unknown` rather than risk an unsound answer.
-        if !self.is_supported_fragment() {
-            debug!("Spacer: unsupported CHC fragment – returning Unknown");
+        if !self.initialize()? {
+            debug!("Spacer: CHC system failed normalization – returning Unknown");
             return Ok(SpacerResult::Unknown);
         }
 
-        // Initialize frames for all predicates
-        self.initialize()?;
+        // Level 0: check whether any ground query or 0-step init query is
+        // already satisfiable.
+        if self.check_queries_at_level_zero()? {
+            return Ok(SpacerResult::Unsafe);
+        }
 
-        // Main PDR loop
+        // Advance from F_0 (= Init) to F_1.
+        self.frames.next_level();
+        self.stats.num_frames = self.stats.num_frames.saturating_add(1);
+
+        // Main PDR/Spacer loop at `current_level >= 1`.
         loop {
-            // Check resource limits
-            if self.stats.num_frames > self.config.max_level {
-                return Ok(SpacerResult::Unknown);
-            }
-            if self.stats.num_pobs > self.config.max_pobs {
-                return Ok(SpacerResult::Unknown);
-            }
-            if self.stats.num_smt_queries > self.config.max_smt_queries {
-                return Ok(SpacerResult::Unknown);
-            }
+            self.check_limits()?;
 
-            // Try to find a counterexample at the current level
-            match self.check_reachability()? {
-                ReachabilityResult::Unreachable => {
-                    // Try to propagate lemmas
+            match self.check_and_block_queries()? {
+                QueryCheckResult::Unsafe => return Ok(SpacerResult::Unsafe),
+                QueryCheckResult::Unreachable => {
                     if self.propagate()? {
-                        // Fixpoint found - system is safe
                         return Ok(SpacerResult::Safe);
                     }
-                    // Move to next level
                     self.frames.next_level();
                     self.stats.num_frames = self.stats.num_frames.saturating_add(1);
                 }
-                ReachabilityResult::Reachable(pob_id) => {
-                    // Try to block the POB
-                    match self.block(pob_id)? {
-                        BlockResult::Blocked => {
-                            // Continue processing POBs
-                        }
-                        BlockResult::Counterexample => {
-                            // Real counterexample found
-                            return Ok(SpacerResult::Unsafe);
-                        }
-                    }
-                }
             }
         }
     }
 
-    /// Check whether the system is in the single-predicate linear fragment
-    /// that this PDR engine can handle soundly.
-    fn is_supported_fragment(&self) -> bool {
-        // Exactly one declared predicate.
-        if self.system.predicates().count() != 1 {
-            return false;
-        }
-        let the_pred = match self.system.predicates().next() {
-            Some(p) => p.id,
-            None => return false,
-        };
+    /// Initialize frames, normalized rules, and initial reach facts.
+    ///
+    /// Returns `Ok(false)` if a rule references an unknown predicate or has an
+    /// argument-arity mismatch (caller surfaces `Unknown`).
+    fn initialize(&mut self) -> Result<bool, SpacerError> {
+        self.norm_rules.clear();
+        self.rules_by_head.clear();
+        self.query_rules.clear();
 
-        for rule in self.system.rules() {
-            // At most one body predicate, and it must be `the_pred`.
-            if rule.body.predicates.len() > 1 {
-                return false;
-            }
-            for app in &rule.body.predicates {
-                if app.pred != the_pred || !self.args_are_distinct_vars(&app.args) {
-                    return false;
-                }
-            }
-            // Head predicate arguments must be distinct plain variables.
-            if let Some(app) = rule.head.as_predicate()
-                && (app.pred != the_pred || !self.args_are_distinct_vars(&app.args))
-            {
-                return false;
-            }
-
-            // An init rule's constraint and a query rule's constraint become
-            // a **state fact** of the predicate's canonical variables (`F_0`
-            // and the blocked bad state). A variable of either that is not
-            // an argument of that application would dangle in the fact: an
-            // existential of the rule read as one constant shared by every
-            // lemma. That answered `Safe` on `Inv(x) ∧ x' = x + 1 ∧ x' > 3 →
-            // false` over `x = 0 → Inv(x)`, `Inv(x) ∧ x' = x + 1 → Inv(x')`,
-            // by learning `¬(x' = x + 1 ∧ x' > 3)` with `x'` free. Such a
-            // rule is outside the fragment: `Unknown`, never an answer.
-            // (A transition rule's witnesses are existentials of a
-            // satisfiability query, which is what they should be.)
-            if rule.is_init() || rule.is_query() {
-                let args: SmallVec<[TermId; 4]> = rule
-                    .head
-                    .as_predicate()
-                    .map(|app| app.args.clone())
-                    .unwrap_or_else(|| {
-                        rule.body
-                            .predicates
-                            .first()
-                            .map(|app| app.args.clone())
-                            .unwrap_or_default()
-                    });
-                let free = nixie_core::ast::collect_free_vars(rule.body.constraint, self.terms);
-                if free.iter().any(|v| !args.contains(v)) {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-
-    /// True iff every argument is a distinct plain variable term.
-    fn args_are_distinct_vars(&self, args: &[TermId]) -> bool {
-        for (i, &a) in args.iter().enumerate() {
-            match self.terms.get(a).map(|d| &d.kind) {
-                Some(TermKind::Var(_)) => {}
-                _ => return false,
-            }
-            if args[..i].contains(&a) {
-                return false;
-            }
-        }
-        true
-    }
-
-    /// Canonicalize a constraint expressed over the argument terms `app_args`
-    /// of predicate `pred` into `pred`'s canonical current-state variables.
-    /// Returns `None` if the args are not plain variables.
-    fn canonicalize(
-        &mut self,
-        constraint: TermId,
-        app_args: &[TermId],
-        pred: PredId,
-    ) -> Option<TermId> {
-        let cur = canon_cur_vars(self.terms, self.system, pred);
-        let subst = var_subst(self.terms, app_args, &cur)?;
-        Some(self.terms.substitute(constraint, &subst))
-    }
-
-    /// Initialize the solver
-    fn initialize(&mut self) -> Result<(), SpacerError> {
-        // Initialize frames for all predicates
         for pred in self.system.predicates() {
             self.frames.get_or_create(pred.id);
         }
 
-        // Process init rules to establish initial reach facts
-        for rule in self.system.entries() {
-            self.process_init_rule(rule)?;
-        }
+        // Collect rule snapshots up front to release the immutable borrow on `self.system`.
+        let raw_rules: Vec<(
+            RuleId,
+            SmallVec<[(PredId, SmallVec<[TermId; 4]>); 2]>,
+            Option<(PredId, SmallVec<[TermId; 4]>)>,
+            TermId,
+        )> = self
+            .system
+            .rules()
+            .map(|rule| {
+                let body_preds = rule
+                    .body
+                    .predicates
+                    .iter()
+                    .map(|app| (app.pred, app.args.clone()))
+                    .collect();
+                let head = rule
+                    .head
+                    .as_predicate()
+                    .map(|app| (app.pred, app.args.clone()));
+                (rule.id, body_preds, head, rule.body.constraint)
+            })
+            .collect();
 
-        Ok(())
-    }
-
-    /// Process an init rule.
-    ///
-    /// The init constraint is normalized into the head predicate's canonical
-    /// current-state variables so that it can be intersected with POB cubes
-    /// (which live in the same namespace) during `is_init_reachable`.
-    fn process_init_rule(&mut self, rule: &Rule) -> Result<(), SpacerError> {
-        if let Some(head_app) = rule.head.as_predicate() {
-            let head_pred = head_app.pred;
-            let args = head_app.args.clone();
-            let rule_id = rule.id;
-            let constraint = rule.body.constraint;
-            if let Some(init_fact) = self.canonicalize(constraint, &args, head_pred) {
-                self.reach_facts.add(head_pred, init_fact, rule_id, true);
-            }
-        }
-        Ok(())
-    }
-
-    /// Check reachability of bad states at the current frame level.
-    fn check_reachability(&mut self) -> Result<ReachabilityResult, SpacerError> {
-        let level = self.frames.current_level();
-
-        // Collect (pred, args, constraint) for every query body predicate.  The
-        // query constraint is normalized into the predicate's canonical
-        // current-state variables so that it can be checked against frames and
-        // intersected with init facts consistently.
-        let mut targets: Vec<(PredId, SmallVec<[TermId; 4]>, TermId)> = Vec::new();
-        for query in self.system.queries() {
-            for body_app in &query.body.predicates {
-                targets.push((body_app.pred, body_app.args.clone(), query.body.constraint));
-            }
-        }
-
-        for (pred, args, constraint) in targets {
-            let Some(post) = self.canonicalize(constraint, &args, pred) else {
-                continue;
+        for (rule_idx, (rule_id, orig_body, orig_head, orig_constraint)) in
+            raw_rules.into_iter().enumerate()
+        {
+            let Some(norm) = self.normalize_rule(
+                rule_idx,
+                rule_id,
+                &orig_body,
+                orig_head.as_ref(),
+                orig_constraint,
+            ) else {
+                return Ok(false);
             };
-            if self.is_bad_reachable(pred, post, level)? {
-                let pob_id = self.pobs.create(pred, post, level, 0);
-                self.stats.num_pobs = self.stats.num_pobs.saturating_add(1);
-                return Ok(ReachabilityResult::Reachable(pob_id));
+
+            let idx = self.norm_rules.len();
+            match &norm.head {
+                Some((head_pred, head_args)) => {
+                    self.rules_by_head.entry(*head_pred).or_default().push(idx);
+                    if norm.body_preds.is_empty() {
+                        // Init rule: record initial reach fact in canonical current vars.
+                        let cur = canon_cur_vars(self.terms, self.system, *head_pred);
+                        let init_fact = if head_args.is_empty() {
+                            norm.constraint
+                        } else if let Some(subst) = var_subst(self.terms, head_args, &cur) {
+                            self.terms.substitute(norm.constraint, &subst)
+                        } else {
+                            return Ok(false);
+                        };
+                        self.reach_facts
+                            .add(*head_pred, init_fact, norm.rule_id, true);
+                        self.stats.num_under_approx_states =
+                            self.stats.num_under_approx_states.saturating_add(1);
+                    }
+                }
+                None => {
+                    self.query_rules.push(idx);
+                }
+            }
+            self.norm_rules.push(norm);
+        }
+
+        Ok(true)
+    }
+
+    /// Normalize one rule so every body predicate application and head
+    /// predicate application carries distinct plain variables that are
+    /// pairwise disjoint across the entire rule and disjoint from Spacer's
+    /// internal `__sp_*` namespace.
+    fn normalize_rule(
+        &mut self,
+        rule_idx: usize,
+        rule_id: RuleId,
+        orig_body: &[(PredId, SmallVec<[TermId; 4]>)],
+        orig_head: Option<&(PredId, SmallVec<[TermId; 4]>)>,
+        orig_constraint: TermId,
+    ) -> Option<NormRule> {
+        // Rename any user variable whose name starts with `__sp_` so it can
+        // never alias canonical or rule-fresh variables.
+        let mut sanitize: FxHashMap<TermId, TermId> = FxHashMap::default();
+        let mut scan_terms: Vec<TermId> = vec![orig_constraint];
+        for (_, args) in orig_body {
+            scan_terms.extend(args.iter().copied());
+        }
+        if let Some((_, hargs)) = orig_head {
+            scan_terms.extend(hargs.iter().copied());
+        }
+        for t in scan_terms {
+            for v in collect_free_vars(t, self.terms) {
+                if sanitize.contains_key(&v) {
+                    continue;
+                }
+                if let Some(node) = self.terms.get(v)
+                    && let TermKind::Var(spur) = node.kind
+                    && self.terms.resolve_str(spur).starts_with("__sp_")
+                {
+                    let fresh_name = format!("__sp_u#{rule_idx}#{}", v.raw());
+                    let sort = node.sort;
+                    let fresh = self.terms.mk_var(&fresh_name, sort);
+                    sanitize.insert(v, fresh);
+                }
             }
         }
 
-        Ok(ReachabilityResult::Unreachable)
+        let constraint_base = if sanitize.is_empty() {
+            orig_constraint
+        } else {
+            self.terms.substitute(orig_constraint, &sanitize)
+        };
+
+        let mut claimed: FxHashSet<TermId> = FxHashSet::default();
+        let mut extra_eqs: Vec<TermId> = Vec::new();
+        let mut body_preds: SmallVec<[(PredId, SmallVec<[TermId; 4]>); 2]> = SmallVec::new();
+
+        for (body_idx, (pred_id, orig_args)) in orig_body.iter().enumerate() {
+            let params: SmallVec<[nixie_core::sort::SortId; 4]> =
+                self.system.get_predicate(*pred_id)?.params.clone();
+            if orig_args.len() != params.len() {
+                return None;
+            }
+            let mut norm_args: SmallVec<[TermId; 4]> = SmallVec::with_capacity(params.len());
+            for (slot, (&arg, &sort)) in orig_args.iter().zip(params.iter()).enumerate() {
+                let arg = if sanitize.is_empty() {
+                    arg
+                } else {
+                    self.terms.substitute(arg, &sanitize)
+                };
+                let is_plain_var =
+                    matches!(self.terms.get(arg).map(|t| &t.kind), Some(TermKind::Var(_)));
+                if is_plain_var && claimed.insert(arg) {
+                    norm_args.push(arg);
+                } else {
+                    let fresh_name = format!("__sp_rb#{rule_idx}#{body_idx}#{slot}");
+                    let fresh = self.terms.mk_var(&fresh_name, sort);
+                    claimed.insert(fresh);
+                    let eq = self.terms.mk_eq(fresh, arg);
+                    extra_eqs.push(eq);
+                    norm_args.push(fresh);
+                }
+            }
+            body_preds.push((*pred_id, norm_args));
+        }
+
+        let head = if let Some((head_pred, orig_hargs)) = orig_head {
+            let params: SmallVec<[nixie_core::sort::SortId; 4]> =
+                self.system.get_predicate(*head_pred)?.params.clone();
+            if orig_hargs.len() != params.len() {
+                return None;
+            }
+            let mut norm_hargs: SmallVec<[TermId; 4]> = SmallVec::with_capacity(params.len());
+            for (slot, (&arg, &sort)) in orig_hargs.iter().zip(params.iter()).enumerate() {
+                let arg = if sanitize.is_empty() {
+                    arg
+                } else {
+                    self.terms.substitute(arg, &sanitize)
+                };
+                let is_plain_var =
+                    matches!(self.terms.get(arg).map(|t| &t.kind), Some(TermKind::Var(_)));
+                if is_plain_var && claimed.insert(arg) {
+                    norm_hargs.push(arg);
+                } else {
+                    let fresh_name = format!("__sp_rh#{rule_idx}#{slot}");
+                    let fresh = self.terms.mk_var(&fresh_name, sort);
+                    claimed.insert(fresh);
+                    let eq = self.terms.mk_eq(fresh, arg);
+                    extra_eqs.push(eq);
+                    norm_hargs.push(fresh);
+                }
+            }
+            Some((*head_pred, norm_hargs))
+        } else {
+            None
+        };
+
+        let constraint = if extra_eqs.is_empty() {
+            constraint_base
+        } else {
+            let mut all = Vec::with_capacity(extra_eqs.len() + 1);
+            if constraint_base != self.terms.mk_true() {
+                all.push(constraint_base);
+            }
+            all.extend(extra_eqs);
+            if all.len() == 1 {
+                all[0]
+            } else {
+                self.terms.mk_and(all)
+            }
+        };
+
+        Some(NormRule {
+            rule_id,
+            body_preds,
+            head,
+            constraint,
+        })
     }
 
-    /// Check whether the (already canonicalized) bad state `post` intersects
-    /// the current over-approximation `F_level(pred)`.
-    ///
-    /// Query: is `F_level(pred) ∧ post` SAT?
-    fn is_bad_reachable(
+    /// Instantiate a state formula (expressed in `pred`'s canonical current
+    /// variables plus any rule-local auxiliary variables) onto `target_args`,
+    /// freshly renaming every auxiliary variable so multiple occurrences never
+    /// share an existential witness.
+    fn instantiate_state_formula(
         &mut self,
         pred: PredId,
-        post: TermId,
-        level: u32,
-    ) -> Result<bool, SpacerError> {
-        let frame_formula = self.build_frame_formula(pred, level);
-
-        let mut smt = SmtSolver::new(self.terms, self.system);
-        smt.push();
-        smt.assert(frame_formula);
-        smt.assert(post);
-        let is_sat = smt.check_sat()?;
-        smt.pop();
-
-        self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
-        if is_sat {
-            debug!("Bad state reachable at level {}", level);
+        formula: TermId,
+        target_args: &[TermId],
+    ) -> TermId {
+        if formula == self.terms.mk_true() || formula == self.terms.mk_false() {
+            return formula;
         }
-        Ok(is_sat)
+        let cur = canon_cur_vars(self.terms, self.system, pred);
+        let free = collect_free_vars(formula, self.terms);
+        if free.is_empty() {
+            return formula;
+        }
+
+        let mut subst: FxHashMap<TermId, TermId> = FxHashMap::default();
+        let cur_set: FxHashSet<TermId> = cur.iter().copied().collect();
+        for (&c, &t) in cur.iter().zip(target_args.iter()) {
+            subst.insert(c, t);
+        }
+
+        let mut aux_tag: Option<u64> = None;
+        for v in free {
+            if cur_set.contains(&v) {
+                continue;
+            }
+            let tag = *aux_tag.get_or_insert_with(|| self.next_aux_tag());
+            if let Some(sort) = self.terms.get(v).map(|t| t.sort) {
+                let name = format!("__sp_aux#{tag}#{}", v.raw());
+                let fresh = self.terms.mk_var(&name, sort);
+                subst.insert(v, fresh);
+            }
+        }
+
+        self.terms.substitute(formula, &subst)
     }
 
-    /// Block a proof obligation.
+    /// Instantiate the over-approximation frame `F_level(pred)` onto `target_args`.
     ///
-    /// Standard IC3/PDR recursive blocking:
-    ///
-    /// * If the POB is already excluded by a frame lemma, close it.
-    /// * At level 0, if the (canonical) bad state intersects Init, a real
-    ///   counterexample has been found.
-    /// * Otherwise repeatedly look for a concrete predecessor at `level-1`.
-    ///   Each predecessor found is recursively blocked; if it turns out to be
-    ///   init-reachable the counterexample propagates up.  When no further
-    ///   predecessor exists, the POB is generalized into a blocking lemma at
-    ///   `level` and closed.
-    fn block(&mut self, pob_id: PobId) -> Result<BlockResult, SpacerError> {
-        self.block_at_depth(pob_id, 0)
+    /// At `level == 0`, `F_0(pred)` is exact `Init(pred)` (disjunction of init
+    /// rules, or `false` if `pred` has no init rules). At `level >= 1`,
+    /// `F_level(pred)` is the conjunction of all active lemmas at `>= level`.
+    fn effective_frame_at(&mut self, pred: PredId, level: u32, target_args: &[TermId]) -> TermId {
+        if level == 0 {
+            let init_facts: Vec<TermId> = self
+                .reach_facts
+                .for_pred(pred)
+                .filter(|f| f.is_init())
+                .map(|f| f.fact)
+                .collect();
+            if init_facts.is_empty() {
+                return self.terms.mk_false();
+            }
+            let inst: Vec<TermId> = init_facts
+                .into_iter()
+                .map(|f| self.instantiate_state_formula(pred, f, target_args))
+                .collect();
+            return if inst.len() == 1 {
+                inst[0]
+            } else {
+                self.terms.mk_or(inst)
+            };
+        }
+
+        let frame = self.build_frame_formula(pred, level);
+        self.instantiate_state_formula(pred, frame, target_args)
     }
 
-    /// [`Self::block`] with the current blocking-recursion depth.
+    /// Instantiate the under-approximation disjunction `R(pred)` onto `target_args`.
     ///
-    /// Blocking recurses on a POB one level lower each time, so the depth is
-    /// bounded by `SpacerConfig::max_level` -- which is a *user-supplied*
-    /// number, and a legitimate-looking `max_level: 100_000` would overflow
-    /// the native stack. Because this function already returns a `Result`,
-    /// the bound is enforced honestly: exceeding it reports
-    /// [`SpacerError::ResourceLimit`], which the caller surfaces as
-    /// `Unknown`, rather than truncating the search and reporting `Safe` on
-    /// an unexplored obligation.
+    /// Returns `None` when no reach fact is known yet for `pred` (`R(pred) = false`).
+    fn reach_formula_at(&mut self, pred: PredId, target_args: &[TermId]) -> Option<TermId> {
+        let facts: Vec<TermId> = self.reach_facts.for_pred(pred).map(|f| f.fact).collect();
+        if facts.is_empty() {
+            return None;
+        }
+        let inst: Vec<TermId> = facts
+            .into_iter()
+            .map(|f| self.instantiate_state_formula(pred, f, target_args))
+            .collect();
+        Some(if inst.len() == 1 {
+            inst[0]
+        } else {
+            self.terms.mk_or(inst)
+        })
+    }
+
+    /// Check all queries at level 0 (`F_0 = Init`). Any SAT query is an
+    /// immediate genuine counterexample (`Unsafe`).
+    fn check_queries_at_level_zero(&mut self) -> Result<bool, SpacerError> {
+        let queries = self.query_rules.clone();
+        for q_idx in queries {
+            self.check_limits()?;
+            let rule = self.norm_rules[q_idx].clone();
+            let mut assertions = Vec::with_capacity(rule.body_preds.len() + 1);
+            let mut impossible = false;
+            for (b_pred, b_args) in &rule.body_preds {
+                let f0 = self.effective_frame_at(*b_pred, 0, b_args);
+                if f0 == self.terms.mk_false() {
+                    impossible = true;
+                    break;
+                }
+                assertions.push(f0);
+            }
+            if impossible {
+                continue;
+            }
+            assertions.push(rule.constraint);
+            let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+            let is_sat = smt.check_sat_fresh(&assertions)?;
+            self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
+            if is_sat {
+                self.record_direct_counterexample(rule.rule_id, rule.constraint);
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Check every query at `current_level` and recursively block or witness
+    /// any reachable proof obligation until all queries are unreachable at
+    /// `current_level` or a genuine counterexample is found.
+    fn check_and_block_queries(&mut self) -> Result<QueryCheckResult, SpacerError> {
+        let level = self.frames.current_level();
+        let queries = self.query_rules.clone();
+
+        for q_idx in queries {
+            let rule = self.norm_rules[q_idx].clone();
+            if rule.body_preds.is_empty() {
+                // Ground query already checked at level 0.
+                continue;
+            }
+
+            loop {
+                self.check_limits()?;
+                match self.probe_rule(&rule, level, None)? {
+                    RuleProbe::Blocked => break,
+                    RuleProbe::Reachable(_) => {
+                        self.record_direct_counterexample(rule.rule_id, rule.constraint);
+                        return Ok(QueryCheckResult::Unsafe);
+                    }
+                    RuleProbe::NeedChild {
+                        body_pred,
+                        child_post,
+                    } => {
+                        let before_lemmas = self.lemmas_geq_count(body_pred, level);
+                        let before_reach = self.reach_fact_count(body_pred);
+
+                        let pob_id = self.pobs.create(body_pred, child_post, level, 0);
+                        self.stats.num_pobs = self.stats.num_pobs.saturating_add(1);
+                        let _ = self.block_at_depth(pob_id, 0)?;
+
+                        let after_lemmas = self.lemmas_geq_count(body_pred, level);
+                        let after_reach = self.reach_fact_count(body_pred);
+                        if after_lemmas == before_lemmas && after_reach == before_reach {
+                            debug!(
+                                "Spacer: no progress blocking query child POB on {:?} at level {}",
+                                body_pred, level
+                            );
+                            return Err(SpacerError::ResourceLimit);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(QueryCheckResult::Unreachable)
+    }
+
+    /// Probe whether `rule` can fire at frame `body_level` (with optional head
+    /// post-condition `post_h`, expressed in `rule.head`'s variables).
+    ///
+    /// Implements Spacer's mixed over-/under-approximation rule:
+    /// - If `F_{body_level}(B_0) ∧ … ∧ F_{body_level}(B_{m-1}) ∧ C ∧ post_h`
+    ///   is UNSAT, returns [`RuleProbe::Blocked`].
+    /// - Otherwise finds the largest prefix `k ∈ 0..=m` where
+    ///   `R(B_0) ∧ … ∧ R(B_{k-1}) ∧ F_{body_level}(B_k) ∧ … ∧ C ∧ post_h` is
+    ///   SAT:
+    ///   - If `k == m` (or `body_level == 0`, where `F_0 ⊆ R`), projects a new
+    ///     reach fact for the head (if any) and returns [`RuleProbe::Reachable`].
+    ///   - Otherwise projects all variables except `a_k` out of the peer
+    ///     formula (`R(B_0) ∧ … ∧ R(B_{k-1}) ∧ F(B_{k+1}) ∧ … ∧ C ∧ post_h`)
+    ///     and returns [`RuleProbe::NeedChild`] for `B_k`.
+    fn probe_rule(
+        &mut self,
+        rule: &NormRule,
+        body_level: u32,
+        post_h: Option<TermId>,
+    ) -> Result<RuleProbe, SpacerError> {
+        let m = rule.body_preds.len();
+        debug_assert!(m >= 1);
+
+        // 1. Check all-over-approximation (`k = 0`).
+        let mut f_terms: Vec<TermId> = Vec::with_capacity(m);
+        for (b_pred, b_args) in &rule.body_preds {
+            let f = self.effective_frame_at(*b_pred, body_level, b_args);
+            if f == self.terms.mk_false() {
+                return Ok(RuleProbe::Blocked);
+            }
+            f_terms.push(f);
+        }
+
+        let max_possible_k = rule
+            .body_preds
+            .iter()
+            .take_while(|(p, _)| self.reach_fact_count(*p) > 0)
+            .count();
+
+        let mut base_assertions = Vec::with_capacity(m + 2);
+        base_assertions.extend(f_terms.iter().copied());
+        base_assertions.push(rule.constraint);
+        if let Some(p) = post_h {
+            base_assertions.push(p);
+        }
+
+        let mut smt_base = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+        for &a in &base_assertions {
+            smt_base.assert(a);
+        }
+        let sat_base = smt_base.check_sat()?;
+        self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
+        if !sat_base {
+            return Ok(RuleProbe::Blocked);
+        }
+
+        // At `body_level == 0`, `F_0(B_i) == Init(B_i) ⊆ R(B_i)` for every `i`,
+        // so `sat_base` already witnesses a genuine reach fact for the head!
+        if body_level == 0 {
+            let new_reach = if let Some((head_pred, head_args)) = &rule.head {
+                let mut reach_conj = Vec::with_capacity(m + 1);
+                reach_conj.extend(f_terms.iter().copied());
+                reach_conj.push(rule.constraint);
+                let formula = if reach_conj.len() == 1 {
+                    reach_conj[0]
+                } else {
+                    smt_base.terms().mk_and(reach_conj)
+                };
+                let projected = mbp::project(&mut smt_base, formula, head_args)
+                    .ok_or(SpacerError::Smt(SmtError::Unknown))?;
+                let cur = canon_cur_vars(smt_base.terms(), self.system, *head_pred);
+                let canon = if head_args.is_empty() {
+                    projected
+                } else {
+                    let subst = var_subst(smt_base.terms(), head_args, &cur)
+                        .ok_or(SpacerError::Smt(SmtError::Unknown))?;
+                    smt_base.terms().substitute(projected, &subst)
+                };
+                Some((*head_pred, canon))
+            } else {
+                None
+            };
+            return Ok(RuleProbe::Reachable(new_reach));
+        }
+
+        // Project the `k = 0` child POB directly from `smt_base`'s model BEFORE
+        // dropping `smt_base`, so if `k = 1..=usable_k` all turn out UNSAT we
+        // never re-run the expensive `F`-query.
+        let (b0_pred, b0_args) = &rule.body_preds[0];
+        let fallback_child_post = {
+            let mut peer = Vec::with_capacity(m + 1);
+            peer.extend(f_terms[1..].iter().copied());
+            peer.push(rule.constraint);
+            if let Some(p) = post_h {
+                peer.push(p);
+            }
+            let formula = if peer.len() == 1 {
+                peer[0]
+            } else {
+                smt_base.terms().mk_and(peer)
+            };
+            mbp::project(&mut smt_base, formula, b0_args).and_then(|projected| {
+                let cur = canon_cur_vars(smt_base.terms(), self.system, *b0_pred);
+                if b0_args.is_empty() {
+                    Some(projected)
+                } else {
+                    let subst = var_subst(smt_base.terms(), b0_args, &cur)?;
+                    Some(smt_base.terms().substitute(projected, &subst))
+                }
+            })
+        };
+
+        // Fast path: if `R(B_0)` is empty, no `k >= 1` can be SAT.
+        if max_possible_k == 0 {
+            let child_post = fallback_child_post.ok_or(SpacerError::Smt(SmtError::Unknown))?;
+            return Ok(RuleProbe::NeedChild {
+                body_pred: *b0_pred,
+                child_post,
+            });
+        }
+
+        // Release `smt_base` before instantiating `R(B_i)` (which mutates `self`).
+        drop(smt_base);
+
+        // Instantiate `R(B_0) .. R(B_{max_possible_k - 1})`.
+        let mut r_inst: Vec<TermId> = Vec::with_capacity(max_possible_k);
+        for (b_pred, b_args) in rule.body_preds.iter().take(max_possible_k) {
+            let Some(rf) = self.reach_formula_at(*b_pred, b_args) else {
+                break;
+            };
+            r_inst.push(rf);
+        }
+        let usable_k = r_inst.len();
+
+        // Try `k` from `usable_k` down to `1` to find the largest prefix
+        // covered by reach facts.
+        for k in (1..=usable_k).rev() {
+            let mut assertions = Vec::with_capacity(m + 2);
+            assertions.extend(r_inst[..k].iter().copied());
+            assertions.extend(f_terms[k..].iter().copied());
+            assertions.push(rule.constraint);
+            if let Some(p) = post_h {
+                assertions.push(p);
+            }
+
+            let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+            for &a in &assertions {
+                smt.assert(a);
+            }
+            let is_sat = smt.check_sat()?;
+            self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
+            if !is_sat {
+                continue;
+            }
+
+            if k == m {
+                let new_reach = if let Some((head_pred, head_args)) = &rule.head {
+                    let mut reach_conj = Vec::with_capacity(m + 1);
+                    reach_conj.extend(r_inst[..m].iter().copied());
+                    reach_conj.push(rule.constraint);
+                    let formula = if reach_conj.len() == 1 {
+                        reach_conj[0]
+                    } else {
+                        smt.terms().mk_and(reach_conj)
+                    };
+                    let projected = mbp::project(&mut smt, formula, head_args)
+                        .ok_or(SpacerError::Smt(SmtError::Unknown))?;
+                    let cur = canon_cur_vars(smt.terms(), self.system, *head_pred);
+                    let canon = if head_args.is_empty() {
+                        projected
+                    } else {
+                        let subst = var_subst(smt.terms(), head_args, &cur)
+                            .ok_or(SpacerError::Smt(SmtError::Unknown))?;
+                        smt.terms().substitute(projected, &subst)
+                    };
+                    Some((*head_pred, canon))
+                } else {
+                    None
+                };
+                return Ok(RuleProbe::Reachable(new_reach));
+            }
+
+            // `k < m`: project onto `B_k` (`a_k`), excluding `F(B_k)` itself.
+            let (bk_pred, bk_args) = &rule.body_preds[k];
+            let mut peer = Vec::with_capacity(m + 1);
+            peer.extend(r_inst[..k].iter().copied());
+            peer.extend(f_terms[(k + 1)..].iter().copied());
+            peer.push(rule.constraint);
+            if let Some(p) = post_h {
+                peer.push(p);
+            }
+            let formula = if peer.len() == 1 {
+                peer[0]
+            } else {
+                smt.terms().mk_and(peer)
+            };
+            let projected = mbp::project(&mut smt, formula, bk_args)
+                .ok_or(SpacerError::Smt(SmtError::Unknown))?;
+            let cur = canon_cur_vars(smt.terms(), self.system, *bk_pred);
+            let child_post = if bk_args.is_empty() {
+                projected
+            } else {
+                let subst = var_subst(smt.terms(), bk_args, &cur)
+                    .ok_or(SpacerError::Smt(SmtError::Unknown))?;
+                smt.terms().substitute(projected, &subst)
+            };
+            return Ok(RuleProbe::NeedChild {
+                body_pred: *bk_pred,
+                child_post,
+            });
+        }
+
+        // None of `k = 1..=usable_k` was SAT: reuse `fallback_child_post`
+        // already projected from `smt_base` without re-solving.
+        let child_post = fallback_child_post.ok_or(SpacerError::Smt(SmtError::Unknown))?;
+        Ok(RuleProbe::NeedChild {
+            body_pred: *b0_pred,
+            child_post,
+        })
+    }
+
+    /// Recursively block a proof obligation or prove it reachable by deriving
+    /// a new reach fact.
     fn block_at_depth(&mut self, pob_id: PobId, depth: usize) -> Result<BlockResult, SpacerError> {
         if depth > BLOCK_RECURSION_LIMIT {
             return Err(SpacerError::ResourceLimit);
         }
+        self.check_limits()?;
 
         let (level, pred, post) = {
             let pob = self
@@ -483,111 +930,202 @@ impl<'a> Spacer<'a> {
             (pob.level(), pob.pred, pob.post)
         };
 
-        // Check if already blocked by an existing lemma.
-        if self.is_blocked_by_lemma(pred, post, level)? {
-            if let Some(lemma_id) = self.find_blocking_lemma(pred, post, level)? {
-                self.pobs.close(pob_id, lemma_id);
-                self.stats.num_blocked = self.stats.num_blocked.saturating_add(1);
-            }
+        // 1. Already blocked by `F_level(pred)`?
+        if level >= 1 && self.is_blocked_by_frame(pred, post, level)? {
+            self.stats.num_blocked = self.stats.num_blocked.saturating_add(1);
             return Ok(BlockResult::Blocked);
         }
 
-        // Level 0: the frame is exactly Init, so the only way to block is to
-        // prove the bad state is not an initial state.
+        // 2. Already covered by an existing reach fact `R(pred)` (which includes Init)?
+        if self.is_reach_covered(pred, post)? {
+            self.stats.num_under_approx_hits = self.stats.num_under_approx_hits.saturating_add(1);
+            return Ok(BlockResult::Reachable);
+        }
+
+        // 3. Level 0: only init facts exist, and `is_reach_covered` already
+        // checked them.
         if level == 0 {
-            if self.is_init_reachable(pred, post)? {
-                self.build_counterexample(pob_id)?;
-                return Ok(BlockResult::Counterexample);
-            }
             let lemma = self.generalize_blocking_lemma(pob_id)?;
-            let lemma_id = self.frames.add_lemma(pred, lemma, level);
+            let lemma_id = self.add_lemma_dedup(pred, lemma, level);
             self.pobs.close(pob_id, lemma_id);
             self.stats.num_blocked = self.stats.num_blocked.saturating_add(1);
-            self.stats.num_lemmas = self.stats.num_lemmas.saturating_add(1);
             return Ok(BlockResult::Blocked);
         }
 
-        // Level > 0: search for predecessors until none remain.
-        loop {
-            // Bound the search so a diverging predecessor chain surfaces as
-            // Unknown rather than looping forever.
-            if self.stats.num_pobs > self.config.max_pobs {
-                return Err(SpacerError::ResourceLimit);
+        // 4. `level >= 1`: probe every transition rule with head `pred`.
+        let rule_indices = self.rules_by_head.get(&pred).cloned().unwrap_or_default();
+        for r_idx in rule_indices {
+            let rule = self.norm_rules[r_idx].clone();
+            if rule.body_preds.is_empty() {
+                // Init rules are already covered by step 2 (`R(pred)`).
+                continue;
             }
+            let Some((_, head_args)) = &rule.head else {
+                continue;
+            };
+            let post_h = self.instantiate_state_formula(pred, post, head_args);
 
-            match self.find_predecessor(pob_id)? {
-                Some(pred_pob_id) => match self.block_at_depth(pred_pob_id, depth + 1)? {
-                    BlockResult::Counterexample => return Ok(BlockResult::Counterexample),
-                    BlockResult::Blocked => {
-                        // Predecessor blocked; loop to look for another one.
-                        continue;
+            loop {
+                self.check_limits()?;
+                match self.probe_rule(&rule, level - 1, Some(post_h))? {
+                    RuleProbe::Blocked => break,
+                    RuleProbe::Reachable(Some((h_pred, new_fact))) => {
+                        self.add_reach_fact_dedup(h_pred, new_fact, rule.rule_id);
+                        return Ok(BlockResult::Reachable);
                     }
-                },
-                None => {
-                    // No predecessor: generalize into a blocking lemma.
-                    let lemma = self.generalize_blocking_lemma(pob_id)?;
-                    let lemma_id = self.frames.add_lemma(pred, lemma, level);
-                    self.pobs.close(pob_id, lemma_id);
-                    self.stats.num_blocked = self.stats.num_blocked.saturating_add(1);
-                    self.stats.num_lemmas = self.stats.num_lemmas.saturating_add(1);
-                    return Ok(BlockResult::Blocked);
+                    RuleProbe::Reachable(None) => {
+                        return Ok(BlockResult::Reachable);
+                    }
+                    RuleProbe::NeedChild {
+                        body_pred,
+                        child_post,
+                    } => {
+                        let before_lemmas = self.lemmas_geq_count(body_pred, level - 1);
+                        let before_reach = self.reach_fact_count(body_pred);
+
+                        let child_pob = self.pobs.create_derived(
+                            body_pred,
+                            child_post,
+                            level - 1,
+                            (depth + 1) as u32,
+                            pob_id,
+                        );
+                        self.stats.num_pobs = self.stats.num_pobs.saturating_add(1);
+                        let _ = self.block_at_depth(child_pob, depth + 1)?;
+
+                        let after_lemmas = self.lemmas_geq_count(body_pred, level - 1);
+                        let after_reach = self.reach_fact_count(body_pred);
+                        if after_lemmas == before_lemmas && after_reach == before_reach {
+                            debug!(
+                                "Spacer: no progress blocking child POB on {:?} at level {}",
+                                body_pred,
+                                level - 1
+                            );
+                            return Err(SpacerError::ResourceLimit);
+                        }
+                    }
                 }
             }
         }
+
+        // All transition rules with head `pred` are UNSAT from `F_{level-1}`:
+        // generalize `¬post` into a blocking lemma at `level`, then push it as
+        // high as consecution allows (up to `current_level`).
+        let lemma = self.generalize_blocking_lemma(pob_id)?;
+        let current_level = self.frames.current_level();
+        let mut target_level = level;
+        while target_level < current_level {
+            match self.check_consecution(pred, lemma, target_level, true) {
+                Ok(true) => target_level += 1,
+                Ok(false) => break,
+                Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => break,
+                Err(e) => return Err(e),
+            }
+        }
+        let lemma_id = self.add_lemma_dedup(pred, lemma, target_level);
+        self.pobs.close(pob_id, lemma_id);
+        self.stats.num_blocked = self.stats.num_blocked.saturating_add(1);
+        Ok(BlockResult::Blocked)
     }
 
-    /// Check if a state is blocked by an existing lemma
-    fn is_blocked_by_lemma(
+    fn lemmas_geq_count(&self, pred: PredId, level: u32) -> usize {
+        self.frames
+            .get(pred)
+            .map_or(0, |pf| pf.lemmas_geq_level(level).count())
+    }
+
+    fn reach_fact_count(&self, pred: PredId) -> usize {
+        self.reach_facts.for_pred(pred).count()
+    }
+
+    fn add_lemma_dedup(&mut self, pred: PredId, formula: TermId, level: u32) -> LemmaId {
+        let existing = self.frames.get(pred).and_then(|pf| {
+            pf.active_lemmas()
+                .find(|l| l.formula == formula)
+                .map(|l| (l.id, l.level()))
+        });
+        if let Some((id, existing_level)) = existing {
+            if existing_level < level
+                && let Some(pf_mut) = self.frames.get_mut(pred)
+            {
+                pf_mut.propagate(id, level);
+            }
+            return id;
+        }
+        let id = self.frames.add_lemma(pred, formula, level);
+        self.stats.num_lemmas = self.stats.num_lemmas.saturating_add(1);
+        id
+    }
+
+    fn add_reach_fact_dedup(&mut self, pred: PredId, fact: TermId, rule_id: RuleId) {
+        if self.reach_facts.for_pred(pred).any(|r| r.fact == fact) {
+            return;
+        }
+        self.reach_facts.add(pred, fact, rule_id, false);
+        self.stats.num_under_approx_states = self.stats.num_under_approx_states.saturating_add(1);
+    }
+
+    /// Check whether `F_level(pred) ∧ state` is UNSAT.
+    fn is_blocked_by_frame(
         &mut self,
         pred: PredId,
         state: TermId,
         level: u32,
     ) -> Result<bool, SpacerError> {
-        // Check if any lemma at this level or higher blocks the state
-        if let Some(pred_frames) = self.frames.get(pred) {
-            // Collect lemma formulas to check
-            let lemmas: Vec<TermId> = pred_frames
-                .lemmas_geq_level(level)
-                .map(|l| l.formula)
-                .collect();
-
-            // Check each lemma
-            for lemma in lemmas {
-                let mut smt = SmtSolver::new(self.terms, self.system);
-                if smt.is_blocked_by(lemma, state)? {
-                    self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
-                    return Ok(true);
-                }
-                self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
-            }
+        let frame = self.build_frame_formula(pred, level);
+        if frame == self.terms.mk_true() {
+            return Ok(false);
         }
-        Ok(false)
+        let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+        let is_sat = smt.check_sat_fresh(&[frame, state])?;
+        self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
+        Ok(!is_sat)
     }
 
-    /// Find the specific lemma that actually blocks `state` at `level`
-    /// (i.e. the one `is_blocked_by_lemma` found), rather than blindly
-    /// returning whatever lemma happens to be first in the level's lemma
-    /// list. Returning an unrelated lemma here made `self.pobs.close`
-    /// record the wrong lemma as the reason a POB was closed whenever
-    /// more than one lemma existed at `level` -- corrupting lemma
-    /// provenance/usage accounting (and any downstream proof/certificate
-    /// construction that trusts it) for every such POB.
+    /// Check whether `R(pred) ∧ state` is SAT.
+    fn is_reach_covered(&mut self, pred: PredId, state: TermId) -> Result<bool, SpacerError> {
+        let cur = canon_cur_vars(self.terms, self.system, pred);
+        let Some(reach) = self.reach_formula_at(pred, &cur) else {
+            return Ok(false);
+        };
+        let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+        let is_sat = smt.check_sat_fresh(&[reach, state])?;
+        self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
+        Ok(is_sat)
+    }
+
+    /// Check whether `Init(pred) ∧ state` is SAT.
+    fn is_init_reachable(&mut self, pred: PredId, state: TermId) -> Result<bool, SpacerError> {
+        let cur = canon_cur_vars(self.terms, self.system, pred);
+        let init = self.effective_frame_at(pred, 0, &cur);
+        if init == self.terms.mk_false() {
+            return Ok(false);
+        }
+        let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+        let is_sat = smt.check_sat_fresh(&[init, state])?;
+        self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
+        Ok(is_sat)
+    }
+
+    /// Find the specific lemma that actually blocks `state` at `level`.
+    #[cfg(test)]
     fn find_blocking_lemma(
         &mut self,
         pred: PredId,
         state: TermId,
         level: u32,
     ) -> Result<Option<LemmaId>, SpacerError> {
-        let lemmas: Vec<(LemmaId, TermId)> = match self.frames.get(pred) {
+        let mut lemmas: Vec<(LemmaId, TermId)> = match self.frames.get(pred) {
             Some(pred_frames) => pred_frames
                 .lemmas_geq_level(level)
                 .map(|lemma| (lemma.id, lemma.formula))
                 .collect(),
             None => return Ok(None),
         };
+        lemmas.sort_by_key(|(id, _)| *id);
 
         for (id, formula) in lemmas {
-            let mut smt = SmtSolver::new(self.terms, self.system);
+            let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
             let blocks = smt.is_blocked_by(formula, state)?;
             self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
             if blocks {
@@ -597,165 +1135,7 @@ impl<'a> Spacer<'a> {
         Ok(None)
     }
 
-    /// Check whether the (canonical) state `state` intersects the initial
-    /// states of `pred`: is `init_fact ∧ state` SAT for any init fact?
-    fn is_init_reachable(&mut self, pred: PredId, state: TermId) -> Result<bool, SpacerError> {
-        let facts: Vec<TermId> = self
-            .reach_facts
-            .for_pred(pred)
-            .filter(|f| f.is_init())
-            .map(|f| f.fact)
-            .collect();
-
-        for fact in facts {
-            let mut smt = SmtSolver::new(self.terms, self.system);
-            smt.push();
-            smt.assert(fact);
-            smt.assert(state);
-            let is_sat = smt.check_sat()?;
-            smt.pop();
-            self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
-            if is_sat {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Find a concrete predecessor state for a POB via a model-based SMT query.
-    ///
-    /// For each transition rule `Q(body_args) ∧ C ⇒ P(head_args)` we ask:
-    ///   `F_{level-1}(Q) ∧ C[body_args ↦ cur] ∧ post[cur_P ↦ head_args]`
-    /// where `cur` are `Q`'s canonical current-state variables.  A SAT result
-    /// exhibits a concrete state (read from the model as a cube of equalities)
-    /// that transitions in one step into the POB's bad state – a genuine
-    /// predecessor.  This is what makes `SpacerResult::Unsafe` reachable.
-    fn find_predecessor(&mut self, pob_id: PobId) -> Result<Option<PobId>, SpacerError> {
-        let (pred, level, depth, post) = {
-            let pob = self
-                .pobs
-                .get(pob_id)
-                .ok_or_else(|| SpacerError::Internal("POB not found".to_string()))?;
-            (pob.pred, pob.level(), pob.depth(), pob.post)
-        };
-
-        if level == 0 {
-            return Ok(None);
-        }
-
-        // Collect transition-rule data (skip init rules, which have no body
-        // predicate) up-front to release the borrow on `self.system`.
-        let rules: Vec<(PredId, SmallVec<[TermId; 4]>, SmallVec<[TermId; 4]>, TermId)> = self
-            .system
-            .rules_by_head(pred)
-            .filter_map(|rule| {
-                let body_app = rule.body.predicates.first()?;
-                let head_app = rule.head.as_predicate()?;
-                Some((
-                    body_app.pred,
-                    body_app.args.clone(),
-                    head_app.args.clone(),
-                    rule.body.constraint,
-                ))
-            })
-            .collect();
-
-        for (body_pred, body_args, head_args, constraint) in rules {
-            // Canonical current-state variables of the predecessor predicate.
-            let cur = canon_cur_vars(self.terms, self.system, body_pred);
-            let frame = self.build_frame_formula(body_pred, level - 1);
-
-            // Transition constraint with the body args mapped to canonical
-            // current-state variables; the next state stays as the head args.
-            let Some(cur_subst) = var_subst(self.terms, &body_args, &cur) else {
-                continue;
-            };
-            let trans = self.terms.substitute(constraint, &cur_subst);
-
-            // Move `post` (over `pred`'s canonical current vars) onto the
-            // next-state (head arg) variables. An argument the rule passes
-            // from the body to the head unchanged (`Inv(x, n) ∧ … ⇒ Inv(x',
-            // n)`) is `cur`'s variable in `trans` now, so it is the same
-            // variable the post image must land on: left as the rule's own
-            // `n`, the two halves of the query spoke of two variables, and a
-            // state reached the bad region through an unconstrained one.
-            let head_args: SmallVec<[TermId; 4]> = head_args
-                .iter()
-                .map(|a| self.terms.substitute(*a, &cur_subst))
-                .collect();
-            let pred_cur = canon_cur_vars(self.terms, self.system, pred);
-            let Some(next_subst) = var_subst(self.terms, &pred_cur, &head_args) else {
-                continue;
-            };
-            let post_next = self.terms.substitute(post, &next_subst);
-
-            let mut smt = SmtSolver::new(self.terms, self.system);
-            smt.push();
-            smt.assert(frame);
-            smt.assert(trans);
-            smt.assert(post_next);
-            let is_sat = smt.check_sat()?;
-            self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
-
-            if !is_sat {
-                smt.pop();
-                continue;
-            }
-
-            // Extract a concrete predecessor cube from the model.  Every state
-            // variable must be pinned to a concrete value, otherwise the "cube"
-            // would be an over-approximation and claiming Unsafe from it would
-            // be unsound – in that case we surface Unknown.
-            let mut lits: Vec<TermId> = Vec::new();
-            let mut underdetermined = false;
-            for &v in &cur {
-                match smt.eval_in_model(v) {
-                    Some(val) if is_concrete_value(smt.terms(), val) => {
-                        let eq = smt.terms().mk_eq(v, val);
-                        lits.push(eq);
-                    }
-                    _ => {
-                        underdetermined = true;
-                        break;
-                    }
-                }
-            }
-            smt.pop();
-
-            if underdetermined {
-                return Err(SpacerError::Smt(SmtError::Unknown));
-            }
-
-            let cube = match lits.len() {
-                0 => self.terms.mk_true(),
-                1 => lits[0],
-                _ => self.terms.mk_and(lits),
-            };
-
-            let pred_pob = self
-                .pobs
-                .create_derived(body_pred, cube, level - 1, depth + 1, pob_id);
-            self.stats.num_pobs = self.stats.num_pobs.saturating_add(1);
-            return Ok(Some(pred_pob));
-        }
-
-        Ok(None)
-    }
-
     /// Generalize a blocking lemma via MIC-style inductive generalization.
-    ///
-    /// The ungeneralized blocking lemma is `¬post`. When inductive
-    /// generalization is enabled we compute a minimal subcube `c ⊆ post` such
-    /// that the *stronger* blocking clause `¬c` is still a sound frame lemma –
-    /// it excludes every initial state and (for `level > 0`) is inductive
-    /// relative to `F_{level-1}` – and return `¬c`. Because `post ⇒ c` we have
-    /// `¬c ⇒ ¬post`, so the generalized clause still blocks the bad state while
-    /// excluding a strictly larger region. Without this, frames accumulate only
-    /// exact single-cube exclusions and the engine cannot converge on
-    /// non-trivial inductive invariants.
-    ///
-    /// Reference: Z3's `muz/spacer/spacer_generalizers.cpp` (inductive
-    /// generalization / MIC).
     fn generalize_blocking_lemma(&mut self, pob_id: PobId) -> Result<TermId, SpacerError> {
         let (pred, level, post) = {
             let pob = self
@@ -777,8 +1157,6 @@ impl<'a> Spacer<'a> {
             .saturating_add(start.elapsed().as_micros() as u64);
 
         let generalized = match cube.len() {
-            // MIC keeps the cube non-empty; guard defensively so we never emit
-            // `¬true = false`, which would unsoundly collapse the frame to UNSAT.
             0 => return Ok(self.terms.mk_not(post)),
             1 => cube[0],
             _ => self.terms.mk_and(cube),
@@ -788,12 +1166,11 @@ impl<'a> Spacer<'a> {
 
     /// MIC (Minimal Inductive Clause) generalization of a blocking cube.
     ///
-    /// Starting from the literals of `post`, greedily drop literals as long as
-    /// the blocking clause `¬(∧ remaining)` stays a sound frame lemma – see
-    /// [`Self::subcube_is_inductive_blocker`]. The returned subcube is a
-    /// non-empty subset of `post`'s literals. Increments
-    /// [`SpacerStats::num_mic_attempts`] whenever a real (multi-literal)
-    /// generalization is attempted.
+    /// Uses binary chunk-dropping (delta debugging) down to single literals so
+    /// large cubes (30–60 literals on industrial LRA/LIA transition systems)
+    /// shrink in `O(k log n)` SMT queries instead of `O(n)`. A non-deadline
+    /// `SmtError::Unknown` on a speculative drop simply keeps the literal(s)
+    /// rather than aborting the whole PDR solve.
     fn mic_generalize_cube(
         &mut self,
         pred: PredId,
@@ -802,45 +1179,127 @@ impl<'a> Spacer<'a> {
     ) -> Result<Vec<TermId>, SpacerError> {
         let mut cube = Generalizer::extract_cube(self.terms, post);
         if cube.len() <= 1 {
-            // A single-literal (or empty) cube cannot be generalized further.
             return Ok(cube);
         }
 
+        // Order literals so MIC tries to drop strict inequalities,
+        // disequalities, and divisibilities before simple non-strict bounds.
+        cube.sort_by_key(|&lit| match self.terms.get(lit).map(|t| &t.kind) {
+            Some(TermKind::Not(_) | TermKind::Lt(_, _) | TermKind::Gt(_, _)) => 0u8,
+            Some(TermKind::Le(_, _) | TermKind::Ge(_, _)) => 1u8,
+            Some(TermKind::Eq(_, _)) => 2u8,
+            _ => 1u8,
+        });
+
         self.stats.num_mic_attempts = self.stats.num_mic_attempts.saturating_add(1);
 
-        let mut i = 0;
-        while i < cube.len() {
-            // Never drop the last remaining literal: `¬true = false` is not a
-            // sound frame lemma.
-            if cube.len() <= 1 {
+        // At `level == 1` on small cubes, first prefer drops that stay
+        // inductive at `level = 1` (pushable to `level = 2`), tracking
+        // init-required literals so pass 2 never re-tests them.
+        let mut init_required: FxHashSet<TermId> = FxHashSet::default();
+        if level == 1 && cube.len() <= 12 {
+            let mut i = 0;
+            while i < cube.len() {
+                if cube.len() <= 1 {
+                    break;
+                }
+                self.check_limits()?;
+                let removed = cube.remove(i);
+                let cube_conj = match cube.len() {
+                    1 => cube[0],
+                    _ => self.terms.mk_and(cube.iter().copied()),
+                };
+                match self.is_init_reachable(pred, cube_conj) {
+                    Ok(true) => {
+                        init_required.insert(removed);
+                        cube.insert(i, removed);
+                        i += 1;
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => {
+                        cube.insert(i, removed);
+                        i += 1;
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+                let neg_cube = self.terms.mk_not(cube_conj);
+                match self.check_consecution(pred, neg_cube, 1, true) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => {}
+                    Err(e) => return Err(e),
+                }
+                cube.insert(i, removed);
+                i += 1;
+            }
+        }
+
+        // Binary chunk-dropping down to chunk size 1.
+        let mut chunk = if cube.len() >= 8 { cube.len() / 2 } else { 1 };
+        while chunk >= 1 {
+            let mut i = 0;
+            while i < cube.len() && cube.len() > 1 {
+                self.check_limits()?;
+                let end = (i + chunk).min(cube.len());
+                // Never drop all literals from the cube.
+                if end - i >= cube.len() {
+                    break;
+                }
+                if chunk == 1 && init_required.contains(&cube[i]) {
+                    i += 1;
+                    continue;
+                }
+                let removed: Vec<TermId> = cube.drain(i..end).collect();
+                match self.subcube_is_inductive_blocker(pred, &cube, level) {
+                    Ok(true) => {
+                        // Whole chunk dropped; keep `i`.
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => {}
+                    Err(e) => return Err(e),
+                }
+                // Restore chunk in original order and advance past it.
+                for (offset, lit) in removed.into_iter().enumerate() {
+                    cube.insert(i + offset, lit);
+                }
+                i += chunk;
+            }
+            if chunk == 1 {
                 break;
             }
-            let removed = cube.remove(i);
-            if self.subcube_is_inductive_blocker(pred, &cube, level)? {
-                // Literal dropped successfully; keep `i` (the next literal has
-                // shifted into this slot).
-                continue;
-            }
-            // Restore: this literal is required for soundness.
-            cube.insert(i, removed);
-            i += 1;
+            chunk /= 2;
         }
 
         Ok(cube)
     }
 
-    /// Check that the blocking clause `¬(∧ cube)` is a sound frame lemma at
-    /// `level`:
-    ///
-    /// * **Initiation** – `Init ∧ (∧ cube)` is UNSAT, so `¬(∧ cube)` holds in
-    ///   every initial state. Checked at all levels.
-    /// * **Consecution** (`level > 0` only) – `¬(∧ cube)` is inductive relative
-    ///   to `F_{level-1}`: `F_{level-1} ∧ ¬(∧ cube) ∧ T ⇒ ¬(∧ cube)'` for every
-    ///   transition rule, with the clause assumed on the current state
-    ///   (standard Bradley relative inductive generalization).
-    ///
-    /// A `false` return means dropping the corresponding literal would break
-    /// one of these properties, so the literal must be kept.
+    /// Check that `¬(∧ cube)` satisfies initiation and consecution relative to
+    /// `F_prev_level` across every rule with head `pred`.
+    fn subcube_is_inductive_at_prev(
+        &mut self,
+        pred: PredId,
+        cube: &[TermId],
+        prev_level: u32,
+    ) -> Result<bool, SpacerError> {
+        if cube.is_empty() {
+            return Ok(false);
+        }
+        let cube_conj = match cube.len() {
+            1 => cube[0],
+            _ => self.terms.mk_and(cube.iter().copied()),
+        };
+        if self.is_init_reachable(pred, cube_conj)? {
+            return Ok(false);
+        }
+        let neg_cube = self.terms.mk_not(cube_conj);
+        self.check_consecution(pred, neg_cube, prev_level, true)
+    }
+
+    /// Check that `¬(∧ cube)` satisfies initiation and consecution relative to
+    /// `F_{level-1}` across every rule with head `pred`.
     fn subcube_is_inductive_blocker(
         &mut self,
         pred: PredId,
@@ -850,85 +1309,124 @@ impl<'a> Spacer<'a> {
         if cube.is_empty() {
             return Ok(false);
         }
-        let cube_conj = match cube.len() {
-            1 => cube[0],
-            _ => self.terms.mk_and(cube.iter().copied()),
-        };
-
-        // Initiation: the clause must still exclude every initial state.
-        if self.is_init_reachable(pred, cube_conj)? {
-            return Ok(false);
-        }
-
         if level == 0 {
-            // F_0 is exactly Init, so initiation is the only requirement.
-            return Ok(true);
+            let cube_conj = match cube.len() {
+                1 => cube[0],
+                _ => self.terms.mk_and(cube.iter().copied()),
+            };
+            return Ok(!self.is_init_reachable(pred, cube_conj)?);
         }
-
-        // Consecution relative to F_{level-1}, with the clause assumed on the
-        // current state. `is_lemma_inductive` checks, per rule, that
-        // `frame ∧ T ∧ ¬lemma'` is UNSAT; conjoining `¬cube` into the frame
-        // yields `F_{level-1} ∧ ¬cube ∧ T ∧ cube'` UNSAT.
-        let neg_cube = self.terms.mk_not(cube_conj);
-        let frame = self.build_frame_formula(pred, level - 1);
-        let frame_with_lemma = self.terms.mk_and([frame, neg_cube]);
-        let mut smt = SmtSolver::new(self.terms, self.system);
-        let inductive = smt.is_lemma_inductive(pred, neg_cube, level, frame_with_lemma)?;
-        self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
-        Ok(inductive)
+        self.subcube_is_inductive_at_prev(pred, cube, level - 1)
     }
 
-    /// Build a counterexample trace
-    fn build_counterexample(&mut self, pob_id: PobId) -> Result<(), SpacerError> {
-        let mut cex = Counterexample::new();
+    /// Check whether `lemma` (in `pred`'s canonical variables) is preserved by
+    /// every transition rule with head `pred` from frame `prev_level`.
+    ///
+    /// When `assume_self` is true, `lemma` is also assumed on any body
+    /// occurrence of `pred` itself (relative inductive generalization, sound
+    /// for both linear and non-linear self-loops by induction on derivation
+    /// height).
+    fn check_consecution(
+        &mut self,
+        pred: PredId,
+        lemma: TermId,
+        prev_level: u32,
+        assume_self: bool,
+    ) -> Result<bool, SpacerError> {
+        let rule_indices = self.rules_by_head.get(&pred).cloned().unwrap_or_default();
+        for r_idx in rule_indices {
+            self.check_limits()?;
+            let rule = self.norm_rules[r_idx].clone();
+            if rule.body_preds.is_empty() {
+                continue;
+            }
+            let Some((_, head_args)) = &rule.head else {
+                continue;
+            };
 
-        // Trace back from POB to initial state
-        let mut current = Some(pob_id);
-        while let Some(id) = current {
-            if let Some(pob) = self.pobs.get(id) {
-                cex.push(CexState {
-                    pred: pob.pred,
-                    state: pob.post,
-                    rule: None,
-                    assignments: SmallVec::new(),
-                });
-                current = pob.parent();
-            } else {
-                break;
+            let mut assertions = Vec::with_capacity(rule.body_preds.len() * 2 + 2);
+            let mut impossible = false;
+            for (b_pred, b_args) in &rule.body_preds {
+                let frame = self.effective_frame_at(*b_pred, prev_level, b_args);
+                if frame == self.terms.mk_false() {
+                    impossible = true;
+                    break;
+                }
+                assertions.push(frame);
+                if assume_self && *b_pred == pred {
+                    let self_lemma = self.instantiate_state_formula(pred, lemma, b_args);
+                    assertions.push(self_lemma);
+                }
+            }
+            if impossible {
+                continue;
+            }
+            assertions.push(rule.constraint);
+            let lemma_h = self.instantiate_state_formula(pred, lemma, head_args);
+            let not_lemma_h = self.terms.mk_not(lemma_h);
+            assertions.push(not_lemma_h);
+
+            let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+            let is_sat = smt.check_sat_fresh(&assertions)?;
+            self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
+            if is_sat {
+                return Ok(false);
             }
         }
-
-        cex.reverse();
-        self.counterexample = Some(cex);
-        Ok(())
+        Ok(true)
     }
 
-    /// Propagate lemmas to higher levels
+    fn record_direct_counterexample(&mut self, rule_id: RuleId, state: TermId) {
+        let mut cex = Counterexample::new();
+        let pred = self
+            .system
+            .predicates()
+            .next()
+            .map_or(PredId::new(0), |p| p.id);
+        cex.push(CexState {
+            pred,
+            state,
+            rule: Some(rule_id),
+            assignments: SmallVec::new(),
+        });
+        self.counterexample = Some(cex);
+    }
+
+    /// Propagate lemmas to higher levels and detect a fixpoint `F_level = F_{level+1}`
+    /// across all predicates.
     fn propagate(&mut self) -> Result<bool, SpacerError> {
         self.stats.num_propagations = self.stats.num_propagations.saturating_add(1);
 
-        // Try to push lemmas to higher levels
         let current_level = self.frames.current_level();
+        let pred_ids: Vec<PredId> = self.system.predicates().map(|p| p.id).collect();
 
         for level in 1..=current_level {
             let mut all_pushed = true;
 
-            // Collect all predicates to process
-            let pred_ids: Vec<_> = self.system.predicates().map(|p| p.id).collect();
+            for &pred_id in &pred_ids {
+                let mut lemmas_to_push: Vec<(LemmaId, TermId)> =
+                    if let Some(pred_frames) = self.frames.get(pred_id) {
+                        pred_frames
+                            .lemmas_at_level(level)
+                            .map(|l| (l.id, l.formula))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                lemmas_to_push.sort_by_key(|(id, _)| *id);
 
-            for pred_id in pred_ids {
-                // Collect lemmas to push (immutable borrow)
-                let lemmas_to_push: Vec<_> = if let Some(pred_frames) = self.frames.get(pred_id) {
-                    pred_frames.lemmas_at_level(level).map(|l| l.id).collect()
-                } else {
-                    Vec::new()
-                };
-
-                // Check and propagate each lemma
-                for lemma_id in lemmas_to_push {
-                    // Check if lemma can be pushed: F_level /\ T => lemma'
-                    let can_push = self.can_push_lemma(pred_id, lemma_id, level)?;
-
+                for (lemma_id, formula) in lemmas_to_push {
+                    let can_push = match self.check_consecution(pred_id, formula, level, false) {
+                        Ok(b) => b,
+                        Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => {
+                            false
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    trace!(
+                        "Lemma {:?} on {:?} at level {} can_push: {}",
+                        lemma_id, pred_id, level, can_push
+                    );
                     if can_push {
                         if let Some(pred_frames) = self.frames.get_mut(pred_id) {
                             pred_frames.propagate(lemma_id, level + 1);
@@ -939,13 +1437,14 @@ impl<'a> Spacer<'a> {
                 }
             }
 
-            // If all lemmas at this level were pushed, we found a fixpoint
-            if all_pushed && level == current_level {
-                // Mark all pushed lemmas as inductive
-                let pred_ids: Vec<_> = self.system.predicates().map(|p| p.id).collect();
-                for pred_id in pred_ids {
+            // `F_level(P) == F_{level+1}(P)` for every predicate `P`, and every
+            // lemma in `F_{level+1}` is inductive relative to `F_level` (hence
+            // `F_{level+1}` itself) while `F_level ⇒ F_{current_level}`
+            // excludes every query.
+            if all_pushed {
+                for &pred_id in &pred_ids {
                     if let Some(pred_frames) = self.frames.get_mut(pred_id) {
-                        pred_frames.propagate_to_infinity(level);
+                        pred_frames.propagate_to_infinity(level + 1);
                     }
                 }
                 return Ok(true);
@@ -953,40 +1452,6 @@ impl<'a> Spacer<'a> {
         }
 
         Ok(false)
-    }
-
-    /// Check if a lemma can be pushed to the next level
-    fn can_push_lemma(
-        &mut self,
-        pred: PredId,
-        lemma_id: LemmaId,
-        level: u32,
-    ) -> Result<bool, SpacerError> {
-        // Get the lemma formula
-        let lemma = if let Some(pred_frames) = self.frames.get(pred) {
-            if let Some(lemma_data) = pred_frames.get_lemma(lemma_id) {
-                lemma_data.formula
-            } else {
-                return Ok(false);
-            }
-        } else {
-            return Ok(false);
-        };
-
-        // Build frame formula at current level
-        let frame_formula = self.build_frame_formula(pred, level);
-
-        // Check if lemma is inductive: F_level /\ T => lemma'
-        // This is checked by verifying UNSAT of: F_level /\ T /\ ¬lemma'
-        let mut smt = SmtSolver::new(self.terms, self.system);
-        let can_push = smt.is_lemma_inductive(pred, lemma, level, frame_formula)?;
-
-        self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
-        trace!(
-            "Lemma {:?} at level {} can_push: {}",
-            lemma_id, level, can_push
-        );
-        Ok(can_push)
     }
 
     /// Get the counterexample (if found)
@@ -1019,6 +1484,10 @@ impl<'a> Spacer<'a> {
 
     /// Reset the solver for a new run
     pub fn reset(&mut self) {
+        self.norm_rules.clear();
+        self.rules_by_head.clear();
+        self.query_rules.clear();
+        self.aux_counter = 0;
         self.frames.reset();
         self.pobs.clear();
         self.reach_facts.clear();
@@ -1026,62 +1495,47 @@ impl<'a> Spacer<'a> {
         self.counterexample = None;
     }
 
-    /// Build a frame formula for a predicate at a given level
-    /// Returns the conjunction of all lemmas at level or higher
+    /// Build a frame formula for a predicate at a given level (`level >= 1`):
+    /// the conjunction of all active lemmas at level or higher.
     fn build_frame_formula(&mut self, pred: PredId, level: u32) -> TermId {
         if let Some(pred_frames) = self.frames.get(pred) {
-            let lemmas: Vec<TermId> = pred_frames
+            let mut lemmas: Vec<(LemmaId, TermId)> = pred_frames
                 .lemmas_geq_level(level)
-                .map(|l| l.formula)
+                .map(|l| (l.id, l.formula))
                 .collect();
+            lemmas.sort_by_key(|(id, _)| *id);
 
             if lemmas.is_empty() {
-                // No lemmas, frame is true
                 self.terms.mk_true()
             } else if lemmas.len() == 1 {
-                lemmas[0]
+                lemmas[0].1
             } else {
-                // Conjunction of all lemmas
-                self.terms.mk_and(lemmas)
+                let forms: Vec<TermId> = lemmas.into_iter().map(|(_, f)| f).collect();
+                self.terms.mk_and(forms)
             }
         } else {
-            // No frames for this predicate, return true
             self.terms.mk_true()
         }
     }
 }
 
-/// True iff `term` is a concrete value (a model literal), not a variable or
-/// compound term.  Used to confirm that a predecessor cube extracted from a
-/// model pins every state variable to a definite value.
-fn is_concrete_value(terms: &TermManager, term: TermId) -> bool {
-    matches!(
-        terms.get(term).map(|d| &d.kind),
-        Some(
-            TermKind::IntConst(_)
-                | TermKind::RealConst(_)
-                | TermKind::BitVecConst { .. }
-                | TermKind::True
-                | TermKind::False
-                | TermKind::StringLit(_)
-        )
-    )
-}
-
-/// Result of reachability check
-enum ReachabilityResult {
-    /// Bad state is unreachable at current level
+enum QueryCheckResult {
     Unreachable,
-    /// Bad state is reachable, POB created
-    Reachable(PobId),
+    Unsafe,
 }
 
-/// Result of blocking a POB
-enum BlockResult {
-    /// POB was successfully blocked
+enum RuleProbe {
     Blocked,
-    /// A real counterexample was found
-    Counterexample,
+    Reachable(Option<(PredId, TermId)>),
+    NeedChild {
+        body_pred: PredId,
+        child_post: TermId,
+    },
+}
+
+enum BlockResult {
+    Blocked,
+    Reachable,
 }
 
 /// Legacy interface for backward compatibility

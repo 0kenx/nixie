@@ -64,3 +64,43 @@ fn a_horn_script_on_stdin_is_answered() {
     let out = child.wait_with_output().expect("nixie exits");
     assert_eq!(verdict(&out.stdout), "sat");
 }
+
+#[test]
+fn cli_logic_horn_flag_solves_script_without_set_logic() {
+    let bare = SAFE.replace("(set-logic HORN)\n", "");
+    let file = common::TempPath::write("horn_cli_flag", "smt2", &bare);
+    let out = Command::new(nixie_bin())
+        .args(["--logic", "HORN"])
+        .arg(file.path())
+        .output()
+        .expect("nixie runs");
+    assert_eq!(
+        verdict(&out.stdout),
+        "sat",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn lra_horn_script_is_solved_via_mbp() {
+    let lra = "(set-logic HORN)
+(declare-fun Inv (Real) Bool)
+(assert (forall ((x Real)) (=> (= x 0.0) (Inv x))))
+(assert (forall ((x Real) (d Real) (y Real)) (=> (and (Inv x) (>= d 0.0) (= y (+ x d))) (Inv y))))
+(assert (forall ((x Real)) (=> (and (Inv x) (< x 0.0)) false)))
+(check-sat)
+";
+    let file = common::TempPath::write("horn_lra_safe", "smt2", lra);
+    let out = Command::new(nixie_bin())
+        .args(["--timeout", "5"])
+        .arg(file.path())
+        .output()
+        .expect("nixie runs");
+    assert_eq!(
+        verdict(&out.stdout),
+        "sat",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

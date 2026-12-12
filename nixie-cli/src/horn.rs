@@ -15,26 +15,74 @@
 //! verdict is printed whatever the script's other commands; `get-model`
 //! is not answered.
 
+use core::time::Duration;
 use nixie_core::TermManager;
 use nixie_core::smtlib::format_string_literal;
 use nixie_spacer::{ChcCompError, ChcCompParser, Spacer, SpacerError, SpacerResult};
 
-/// Whether `script`'s first `set-logic` command names `HORN`.
+/// The logic named by `script`'s first top-level `(set-logic …)` command, if any.
 ///
-/// Only the first command counts, as for any SMT-LIB logic; comments are
-/// skipped so a commented-out `(set-logic HORN)` does not select the route.
-pub(crate) fn is_horn(script: &str) -> bool {
+/// Tracks parenthesis nesting depth so a `(set-logic HORN)` embedded inside a
+/// metadata s-expression (e.g. `(set-info :source (set-logic HORN))`) does not
+/// select the route; comments, string literals and `|quoted|` symbols are
+/// stepped over.
+fn first_set_logic(script: &str) -> Option<&str> {
     let mut tokens = Tokens::new(script);
+    let mut depth: usize = 0;
     while let Some(tok) = tokens.next() {
-        if tok == "(" && tokens.next() == Some("set-logic") {
-            return tokens.next() == Some("HORN");
+        match tok {
+            "(" => {
+                if depth == 0 {
+                    depth = 1;
+                    match tokens.next()? {
+                        "set-logic" => {
+                            let logic = tokens.next()?;
+                            if logic != "(" && logic != ")" {
+                                return Some(logic);
+                            }
+                            if logic == "(" {
+                                depth += 1;
+                            } else {
+                                depth = depth.saturating_sub(1);
+                            }
+                        }
+                        "(" => depth += 1,
+                        ")" => depth = 0,
+                        _ => {}
+                    }
+                } else {
+                    depth += 1;
+                }
+            }
+            ")" => {
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
         }
     }
-    false
+    None
 }
 
-/// Solve a HORN script and render the line the CLI prints.
-pub(crate) fn solve_horn(script: &str) -> String {
+/// Whether `script` selects the HORN route on its own (its first top-level
+/// `set-logic` names `HORN`).
+#[cfg(test)]
+pub(crate) fn is_horn(script: &str) -> bool {
+    is_horn_with_logic(script, None)
+}
+
+/// Whether `script` combined with an optional CLI/request `--logic` selects
+/// the HORN route (`spec/system/cli.md` §3.2: a script's own `set-logic`
+/// replaces `--logic`).
+pub(crate) fn is_horn_with_logic(script: &str, default_logic: Option<&str>) -> bool {
+    match first_set_logic(script) {
+        Some(logic) => logic == "HORN",
+        None => default_logic == Some("HORN"),
+    }
+}
+
+/// Solve a HORN script with an optional cooperative wall-clock timeout in
+/// milliseconds, and render the line the CLI prints.
+pub(crate) fn solve_horn_with_timeout(script: &str, timeout_ms: Option<u64>) -> String {
     let mut terms = TermManager::new();
     let system = match ChcCompParser::new(&mut terms).parse(script) {
         Ok(system) => system,
@@ -47,6 +95,9 @@ pub(crate) fn solve_horn(script: &str) -> String {
         Err(e) => return error_line(&format!("HORN: {e}")),
     };
     let mut spacer = Spacer::new(&mut terms, &system);
+    if let Some(ms) = timeout_ms.filter(|&ms| ms > 0) {
+        spacer.set_deadline(Some(std::time::Instant::now() + Duration::from_millis(ms)));
+    }
     match spacer.solve() {
         Ok(SpacerResult::Safe) => "sat".to_string(),
         Ok(SpacerResult::Unsafe) => "unsat".to_string(),
@@ -58,12 +109,18 @@ pub(crate) fn solve_horn(script: &str) -> String {
     }
 }
 
+/// Solve a HORN script without a deadline and render the line the CLI prints.
+#[cfg(test)]
+pub(crate) fn solve_horn(script: &str) -> String {
+    solve_horn_with_timeout(script, None)
+}
+
 fn error_line(message: &str) -> String {
     format!("(error {})", format_string_literal(message))
 }
 
-/// The tokens `is_horn` needs: parentheses and atoms, with `;` comments,
-/// string literals and `|quoted|` symbols stepped over.
+/// The tokens `first_set_logic` needs: parentheses and atoms, with `;`
+/// comments, string literals and `|quoted|` symbols stepped over.
 struct Tokens<'a> {
     rest: &'a str,
 }
@@ -98,7 +155,9 @@ impl<'a> Tokens<'a> {
                 _ => {
                     let end = self
                         .rest
-                        .find(|ch: char| ch.is_whitespace() || matches!(ch, '(' | ')' | ';'))
+                        .find(|ch: char| {
+                            ch.is_whitespace() || matches!(ch, '(' | ')' | ';' | '"' | '|')
+                        })
                         .unwrap_or(self.rest.len());
                     let (tok, rest) = self.rest.split_at(end);
                     self.rest = rest;

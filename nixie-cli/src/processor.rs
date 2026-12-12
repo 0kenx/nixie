@@ -471,6 +471,7 @@ fn process_files_sequential(
         // from the previous file leaking into the next (issue #5 follow-up).
         let mut file_ctx = Context::new();
         if let Some(ref logic) = args.logic
+            && logic != "HORN"
             && let Err(e) = file_ctx.set_logic(logic)
         {
             eprintln!("error: {e}");
@@ -547,6 +548,7 @@ fn process_files_parallel(
         .map(|file| {
             let mut ctx = Context::new();
             if let Some(ref logic) = args.logic
+                && logic != "HORN"
                 && let Err(e) = ctx.set_logic(logic)
             {
                 // Preserve the closure's result shape: surface the
