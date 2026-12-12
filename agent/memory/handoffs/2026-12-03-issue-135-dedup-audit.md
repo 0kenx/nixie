@@ -344,3 +344,84 @@ Remove it with `git worktree remove /media/data/proj/nixie-135` when the
 audit is done or the disk is wanted; the baselines are reproducible from
 the commits. The primary worktree was kept on `main`, clean, after every
 push.
+
+## The sixth session (2026-12-12): the children closed
+
+**Handoff** – on `main` at `f8d9e579`, after the commit that follows. Seven
+children of #135 are closed; #129 stays open in another session's worktree
+(`/media/data/proj/nixie-wt-129`, branch `refactor/129-items-rest`), which
+this session did not touch. Every step landed as its own commit on `main`
+with the paired SMT probe A/B against `precompile/efaff658/nixie` (the `main`
+the session started from) counter-identical on all 25 cells, instruction
+geomean 1.0003–1.0012.
+
+| commit | child | what |
+|---|---|---|
+| `bb06b501` | #132 | `mk_and` / `mk_or` are one `mk_bool_nary<const IS_AND: bool>`; `ematching/{pattern,trigger}.rs` share `non_binder_children`, `non_binder_postorder`, `contains_bound_var_matching` and `non_binder_depth` in `ematching/mod.rs` (the `ematching` pair the fifth session left: the two walks differ only in their child function and bound-variable container, so the shared helpers are parameterized over neither – each calls the same non-binder child list) |
+| `060d0210` | #131 | `fp/ground_check.rs`: the six conversion-chain scans are two helpers (`has_lossy_chained_conversion`, `has_simplified_lossy_chain`) over `terms_asserted_equal` / `eq_other` / `real_const_f64` / `loses_f32_precision` / `same_real_const`; the 1-hop equality lookups are `any_eq_class_member`; `find_fp_conversion_source` lost its redundant re-scan. `set/operations.rs` stays (three rule sets that share only signatures) |
+| `e3dc850a` | #127 | `get_children` and `structural_children` delegate to `TermKind::for_each_child`; `postorder_dag(_with)` and `fold_dag_postorder(_with)` in `ast/traversal.rs` replace the hand-rolled `(TermId, bool)` stacks (`size_depth.rs`, `utils/stats.rs`, `interpolation.rs`, `ematching/mod.rs`, `context/recfun.rs`, `model_fmt/{mint,published}.rs`); the per-kind child tables of `stats.rs`, `tactic/bitblast.rs`, `encode_guards.rs`, `encode/skolem_candidates.rs`, `mbqi/model_checker.rs` and `string/ground_solver/mod.rs` are gone |
+| `878b0653` | #127 | the fix below |
+| `e72c19a2` | #128 | `check_core_solving` 1 300 → 159 lines over `CoreSolvingState`: `run_cdcl_t_round` (the one `TheoryManager::new` site; the `theory_manager!` macro is gone), `finalize_unsat_outcome`, `handle_lia_branch_refinement`, `handle_theory_refinements`, `finalize_qf_sat`, `emit_mbqi_instance`, `handle_mbqi_round`, `apply_mbqi_instantiations`, `handle_mbqi_unknown` |
+| `a7b17ed6` | #133 | the value-level combiners: `nixie_core::ast::eval_ops` (in `ast`, not `model`: `model` is `std`-only and `model_eval.rs` is reached by the `no_std` build) holds the operator semantics once – `BoolOp`, `CmpOp` (with the strict-at-boundary policy as a parameter: the LP model's dropped δ), `eval_distinct`, `eval_int_div_euclid` over `nixie_math::rational`, `NumericPolicy` + `eval_arith`, and the `bv_fold`-backed `eval_bv_*`. `combine.rs` (`Fixed64Numeric`), `model_eval.rs` (`EvalValNumeric`) and `model_certify/eval.rs` (`CertNumeric`, the 4 096-bit budget) each keep their precision policy |
+| `f8d9e579` | #134 | the CLI `Args` (92 fields) as 7 fields plus nine `#[command(flatten)]` groups in `cli_args.rs`; `synthesize_sort` (1 740 lines) as a 40-line driver over `SortSynth` and eleven helpers; `frames.rs::expand` (1 038) as a dispatcher over seven helpers; `encode.rs::go_inner` (3 167) as a 208-line dispatcher over `encode/{arith,funs,sets,records,quant,opaque}.rs` |
+
+### The probe passed a bug, again
+
+`e3dc850a` delegated `structural_children` to `for_each_child`
+unconditionally. The old function had been deliberately narrower: it did
+not descend into set, bag, finite-field or sequence constructors.
+Descending, `dt_axioms` walked through `set.member` into tuple constructors
+and emitted datatype axioms over tuples the set theory owns;
+`finite_sets_relations::{join_value_prints, join_witnesses_freely}` then
+declined the sort (`Unknown` where `sat` was due). The 25-cell probe was
+counter-identical on that build – no standing cell reaches the shape. The
+unit suite caught it; `878b0653` restores the exclusion in front of the
+delegation. Same lesson as the fifth session's `x ∨ ¬x`: a child-set change
+is a semantics change, and the unit suites are the gate for it.
+
+### A trap in the tools: worktrees that share one `target/`
+
+Every worktree of this session built into the primary's `target/`
+(`CARGO_TARGET_DIR=/media/data/proj/nixie/target`) to spare the disk. Cargo's
+dep-info paths are relative to the building checkout's cwd, so two checkouts
+with the same sources are "fresh" in each other's directory: the last
+builder's objects win, and a test binary's `env!("CARGO_MANIFEST_DIR")` –
+which every `tests/main.rs` and `nixie-testcorpus` use to find fixtures and
+corpora – points at whichever worktree compiled it last. Symptom, once that
+worktree is removed: `[corpus-missing] external corpus file not present:
+<removed worktree>/smt-lib/...` from the primary checkout, on tests that
+pass in the worktree. The probe above was unaffected (it reads a release
+binary built from the worktree that ran it), but a primary-checkout test run
+after a worktree build is not evidence about the primary's sources.
+Remediation used here: `cargo clean`, then the full suite from the primary.
+Build a step in a per-worktree `CARGO_TARGET_DIR`, or clean after removing
+worktrees, before believing a run from the primary.
+
+### The landing bar at `f8d9e579`
+
+* `just verify`: green in the landing worktree on the identical sources
+  (`audit-pub` 2 812 items / 13 modules, `fields-gate`, `dead-state-gate`,
+  `no_std`, both wasm32 profiles, `member-check`).
+* `just test`, from the primary after `cargo clean`: 11 190 run, **11 188
+  pass, 0 fail, 2 time out** – `bv_odd_width_blast_differential::odd_width_identity_pairs_hold`
+  and `order::tests::order_network_random_differential`, the two the fifth
+  session's record names on the pristine tree under this machine's load
+  (load average 20–29 on 20 cores throughout). Neither finishes in 20
+  minutes in a debug build here, alone.
+* `just test-doc`: red on one doctest, `nixie-tla/src/slice.rs` (line 19) –
+  its example expects a dropped disjunct to leave the other disjunct kept,
+  while `slice` returns `None` when the projection says nothing, as the
+  module's own doc says it does. It fails the same way at `05b262dd`, the
+  `main` before this session; filed as #214.
+* `bench/perf_gate/run_gate.sh` against `precompile/efaff658/nixie` (the
+  pinned `750bab4b` predates every landing since and its trajectories
+  differ): **PASS** – conflicts and decisions 1.000 on all nine cells,
+  wall 1.01.
+
+### What it left
+
+Nothing: the six worktrees this session opened (`nixie-wt-{127,128,131,132,133,134}`
+and the fix's `nixie-wt-127-fix`) are removed with their branches.
+`precompile/efaff658/nixie` is kept as the baseline of this session's
+probe. `/media/data/proj/nixie-wt-spacer-perf` (`perf/spacer-chc`) is not
+this session's and was left alone.
