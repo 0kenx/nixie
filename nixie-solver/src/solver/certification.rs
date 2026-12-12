@@ -136,11 +136,12 @@ impl Solver {
         self.outcome.certification_failure = None;
 
         let checked = match raw_result {
-            SolverResult::Sat => match self.check_model_with(CertStrategy::IndependentExit, manager)
-            {
-                CertOutcome::Certified => Ok(()),
-                CertOutcome::Refuted(reason) | CertOutcome::Declined(reason) => Err(reason),
-            },
+            SolverResult::Sat => {
+                match self.check_model_with(CertStrategy::IndependentExit, manager) {
+                    CertOutcome::Certified => Ok(()),
+                    CertOutcome::Refuted(reason) | CertOutcome::Declined(reason) => Err(reason),
+                }
+            }
             SolverResult::Unsat => self.certify_unsat(manager),
             SolverResult::Unknown => return SolverResult::Unknown,
         };

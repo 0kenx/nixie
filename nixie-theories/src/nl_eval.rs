@@ -193,7 +193,12 @@ impl Interpretation {
 /// model searches carry their own goal-specific verification, so publication
 /// is gated on the weaker, still-sound "definitely not a model" test.)
 #[must_use]
-pub fn refuted_under(formulas: &[TermId], manager: &TermManager, interp: &Interpretation) -> bool {
+#[cfg(feature = "nlsat")]
+pub(crate) fn refuted_under(
+    formulas: &[TermId],
+    manager: &TermManager,
+    interp: &Interpretation,
+) -> bool {
     let mut memo: FxHashMap<TermId, Value> = FxHashMap::default();
     formulas.iter().any(|&f| {
         matches!(

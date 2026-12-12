@@ -635,7 +635,7 @@ impl EufSolver {
     /// callers can decode the constant's value; any member of the class
     /// denotes the same constant.  `None` when `term` is not interned or its
     /// class carries no distinguished value.
-    pub fn class_const_witness(&self, term: TermId) -> Option<TermId> {
+    pub(crate) fn class_const_witness(&self, term: TermId) -> Option<TermId> {
         let node = self.term_to_node(term)?;
         let root = self.uf.find_no_compress(node);
         let (_, witness) = self.class_value.get(root as usize).copied().flatten()?;

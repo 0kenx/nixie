@@ -261,11 +261,11 @@ impl super::Solver {
                     // `assert`s; no consumer yet (Stages 2–5 of ARRAY_THEORY_PLAN),
                     // so a stale entry after `pop` is harmless; cleared by `reset`.
                     array_store_terms: _,      // same as `array_select_terms`
-                    axioms: _,                 // TRAIL: ArrayAxiomInstanceAdded; per-check budget; monotone guards
+                    axioms: _, // TRAIL: ArrayAxiomInstanceAdded; per-check budget; monotone guards
                     array_axioms_saturated: _, // recomputed by every check's loop
-                    array_ite_definitions: _,  // TRAIL: ArrayIteDefined
+                    array_ite_definitions: _, // TRAIL: ArrayIteDefined
                     array_free_memo: _, // INVARIANT: ditto, terms proven free of
-                                        // array operations.
+                               // array operations.
                 },
             bv_route:
                 super::state::BvRouting {
@@ -497,8 +497,8 @@ impl super::Solver {
             parity: _, // TRAIL: ParityScanAdded, ParityLemmaAdded; generation monotone
             dt:
                 super::state::DatatypeState {
-                    dt_var_constructors: _, // TRAIL: DtVarConstructorAdded
-                    axioms: _,              // TRAIL: DtAxiomInstanceAdded; incomplete SNAPSHOT
+                    dt_var_constructors: _,  // TRAIL: DtVarConstructorAdded
+                    axioms: _,               // TRAIL: DtAxiomInstanceAdded; incomplete SNAPSHOT
                     dt_derived_size_vars: _, // RESULT: cleared and repopulated per build
                 },
             fp:

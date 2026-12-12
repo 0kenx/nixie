@@ -133,14 +133,16 @@ contract, certified mode's gate and optimization over SMT formulas.
    `Unknown` from a registered theory makes the answer `unknown`.
 4. **A theory that needs a new sort, new term kinds, axioms and model
    construction** follows the pattern of the built-in ones: sort and term
-   kinds in `nixie-core`; the solver behind `impl Theory`, and every pass
-   that reads the goal and nothing else (its definite-conflict scan, a
-   concrete-model finder), in `nixie-theories` under the theory, written
-   against `nixie_theories::goal::Goal` or a view that names what else it
-   reads; its encoding and the passes that write the orchestrator's state
-   (lemmas, atoms, the model) in `nixie-solver`. The orchestrator builds
-   the views in one file, `solver::goal_view`, so a theory pass's reach
-   into it is what that file names (ADR
+   kinds in `nixie-core`; the solver behind `impl Theory`, its ground
+   scans, its ground axiom passes, its model synthesis and its whole-goal
+   dispatcher in `nixie-theories` under the theory, written against the
+   read views (`nixie_theories::goal::{Goal, FpGoal}`) and write channels
+   (`nixie_theories::goal::{LemmaSink, ModelSink}`) or a theory-specific
+   host view; its encoding and thin dispatch shims in `nixie-solver`. A
+   registered theory contributes model values directly through
+   `Theory::contribute_model` against `ModelSink`. The orchestrator
+   implements every view and sink in one file, `solver::goal_view`, so a
+   theory pass's reach into it is what that file names (ADR
    [0030](../ADRs/0030-theory-passes-live-with-their-theory.md)). The
    passes SHALL be reachable through the registry as the built-ins are.
 5. **Resynchronization is a soundness backstop.** Where an incremental
@@ -177,11 +179,14 @@ contract, certified mode's gate and optimization over SMT formulas.
    a placeholder.
 7. **The pipeline is named once.** A model passes through five stages, each
    owned by one module: the **candidate** (`model_builder`: the values the
-   theories provide), **completion** (`mbqi::model_completion`: the
-   unassigned constants), **evaluation** (`model_eval`: a term under a
-   candidate), **certification** (`certification`,
-   `array_completion_certify`, `mbqi::model_certify`,
-   `mbqi::model_checker`, with the theory plug-ins of
+   theories provide through `ModelSink`), **completion**
+   (`mbqi::model_completion`: the unassigned constants), **evaluation**
+   (`model_eval`: a term under a candidate), **certification**
+   (`certification`, behind its single entry point
+   `Solver::check_model_with` over `CertStrategy::{IndependentExit,
+   ExactValue, QuantifiedSymbolic, ArrayCompletion, UfConsistency}`,
+   wrapping `array_completion_certify`, `mbqi::model_certify`,
+   `uf_consistency`, `model_eval` and the theory plug-ins of
    `nixie_theories::checking`: the proof that the candidate satisfies every
    active assertion) and **publication** (`context::model_fmt`). A stage's
    name belongs to one module: a second builder or completion under that

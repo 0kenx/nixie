@@ -7,12 +7,12 @@
 //! path takes them (Phase 4), and its honesty gate answers `Unknown`
 //! for the FF atoms it does not own.
 
+use super::{FfOutcome, check_conjunction, validate_model};
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::SortKind;
 use nixie_core::sort::field::FieldId;
 use nixie_sat::{Lit, Solver as SatSolver, Var};
-use super::{FfOutcome, check_conjunction, validate_model};
 use num_bigint::BigUint;
 
 use super::FfCertificate;
@@ -74,60 +74,60 @@ fn goal_fields(assertions: &[TermId], manager: &TermManager) -> Vec<FieldId> {
     let mut fields: Vec<FieldId> = Vec::new();
     let mut visited: FxHashSet<TermId> = FxHashSet::default();
     let mut stack: Vec<TermId> = assertions.to_vec();
-        while let Some(t) = stack.pop() {
-            if !visited.insert(t) {
-                continue;
+    while let Some(t) = stack.pop() {
+        if !visited.insert(t) {
+            continue;
+        }
+        let Some(term) = manager.get(t) else {
+            continue;
+        };
+        match &term.kind {
+            TermKind::FfConst { field, .. } => {
+                if !fields.contains(field) {
+                    fields.push(*field);
+                }
             }
-            let Some(term) = manager.get(t) else {
-                continue;
-            };
-            match &term.kind {
-                TermKind::FfConst { field, .. } => {
-                    if !fields.contains(field) {
-                        fields.push(*field);
-                    }
+            // A `QF_UFFF` application contributes exactly its RESULT
+            // field. Its arguments may belong to other fields, whose
+            // slices own them; descending here would pull the literal
+            // into the wrong field's check.
+            TermKind::Apply { .. } => {
+                if let Some(SortKind::FiniteField(id)) =
+                    manager.sorts.get(term.sort).map(|s| s.kind.clone())
+                    && !fields.contains(&id)
+                {
+                    fields.push(id);
                 }
-                // A `QF_UFFF` application contributes exactly its RESULT
-                // field. Its arguments may belong to other fields, whose
-                // slices own them; descending here would pull the literal
-                // into the wrong field's check.
-                TermKind::Apply { .. } => {
-                    if let Some(SortKind::FiniteField(id)) =
-                        manager.sorts.get(term.sort).map(|s| s.kind.clone())
-                        && !fields.contains(&id)
-                    {
-                        fields.push(id);
-                    }
+            }
+            // A field-sorted variable contributes its sort's field, as
+            // `literal_mentions_field` reads it. Without this arm a goal
+            // of equalities between field variables alone – no constant,
+            // no application – named no field, and the dispatch declined
+            // it: `(= x1 x0) (= x2 x0)` over 𝔽₇ read `unknown`, and
+            // `sat` as soon as one constant was mentioned anywhere.
+            TermKind::Var(_) => {
+                if let Some(SortKind::FiniteField(id)) =
+                    manager.sorts.get(term.sort).map(|s| s.kind.clone())
+                    && !fields.contains(&id)
+                {
+                    fields.push(id);
                 }
-                // A field-sorted variable contributes its sort's field, as
-                // `literal_mentions_field` reads it. Without this arm a goal
-                // of equalities between field variables alone – no constant,
-                // no application – named no field, and the dispatch declined
-                // it: `(= x1 x0) (= x2 x0)` over 𝔽₇ read `unknown`, and
-                // `sat` as soon as one constant was mentioned anywhere.
-                TermKind::Var(_) => {
-                    if let Some(SortKind::FiniteField(id)) =
-                        manager.sorts.get(term.sort).map(|s| s.kind.clone())
-                        && !fields.contains(&id)
-                    {
-                        fields.push(id);
-                    }
-                }
-                _ => {
-                    stack.extend(nixie_core::ast::get_children(&term.kind));
-                }
+            }
+            _ => {
+                stack.extend(nixie_core::ast::get_children(&term.kind));
             }
         }
-        fields.sort_by_key(|f| f.raw());
-        fields
     }
+    fields.sort_by_key(|f| f.raw());
+    fields
+}
 
-    /// Decide a conjunctive `QF_FF` goal eagerly.
-    ///
-    /// Returns `None` when the goal is not this dispatcher's to answer:
-    /// no FF structure, quantifiers present, or an assertion that is not
-    /// (a conjunction of) FF literals – those fall through to CDCL(T),
-    /// whose honesty gate keeps the answer `Unknown` until Phase 4.
+/// Decide a conjunctive `QF_FF` goal eagerly.
+///
+/// Returns `None` when the goal is not this dispatcher's to answer:
+/// no FF structure, quantifiers present, or an assertion that is not
+/// (a conjunction of) FF literals – those fall through to CDCL(T),
+/// whose honesty gate keeps the answer `Unknown` until Phase 4.
 /// Decide a quantifier-free `QF_FF` / `QF_UFFF` goal eagerly, writing any
 /// validated model witness into `sink`. Returns `None` when the goal has no
 /// FF structure, contains quantifiers, or lies outside the supported fragment.
@@ -156,202 +156,196 @@ pub fn dispatch_ff(
         return dpll_ufff(assertions, sink, manager);
     }
 
-        // Shape gate: every assertion must be built from FF atoms with
-        // Boolean structure only (`and`/`or`/`not`/`ite`/`xor`/`=>`/
-        // `distinct`, `=`, `true`/`false`). A foreign-theory leaf anywhere
-        // declines the whole goal (the honesty gate answers `unknown`);
-        // pure conjunctions take the fast path below; anything with real
-        // Boolean structure goes to the lazy DPLL(T).
-        let mut has_structure = false;
-        for &a in assertions {
-            let term = manager.get(a)?;
-            // A literal is exactly {true, false, `=`, `not =`} – anything
-            // else (including `not (distinct ...)`, which is a
-            // *disjunction* of equalities) is Boolean structure for the
-            // DPLL(T) path.
-            let is_literal = matches!(
-                &term.kind,
-                TermKind::True | TermKind::False | TermKind::Eq(_, _)
-            ) || matches!(
-                &term.kind,
-                TermKind::Not(inner)
-                    if matches!(
-                        manager.get(*inner).map(|t| &t.kind),
-                        Some(TermKind::Eq(_, _))
-                    )
-            );
-            let _ = &term;
-            if is_literal {
-                // A top-level foreign equality is still a foreign leaf.
-                // Boolean structure in another assertion must not send it
-                // to DPLL(FF) as an unconstrained propositional atom.
-                if !is_ff_literal(a, manager) {
-                    return None;
-                }
-            } else {
-                has_structure = true;
-                // Structure is allowed only over FF atoms; verify the
-                // whole sub-DAG before committing (a mixed leaf under
-                // the structure would otherwise be abstracted into a
-                // free Boolean – exactly the false-`sat` shape).
-                if !dag_is_ff_boolean(a, manager) {
-                    return None;
-                }
+    // Shape gate: every assertion must be built from FF atoms with
+    // Boolean structure only (`and`/`or`/`not`/`ite`/`xor`/`=>`/
+    // `distinct`, `=`, `true`/`false`). A foreign-theory leaf anywhere
+    // declines the whole goal (the honesty gate answers `unknown`);
+    // pure conjunctions take the fast path below; anything with real
+    // Boolean structure goes to the lazy DPLL(T).
+    let mut has_structure = false;
+    for &a in assertions {
+        let term = manager.get(a)?;
+        // A literal is exactly {true, false, `=`, `not =`} – anything
+        // else (including `not (distinct ...)`, which is a
+        // *disjunction* of equalities) is Boolean structure for the
+        // DPLL(T) path.
+        let is_literal = matches!(
+            &term.kind,
+            TermKind::True | TermKind::False | TermKind::Eq(_, _)
+        ) || matches!(
+            &term.kind,
+            TermKind::Not(inner)
+                if matches!(
+                    manager.get(*inner).map(|t| &t.kind),
+                    Some(TermKind::Eq(_, _))
+                )
+        );
+        let _ = &term;
+        if is_literal {
+            // A top-level foreign equality is still a foreign leaf.
+            // Boolean structure in another assertion must not send it
+            // to DPLL(FF) as an unconstrained propositional atom.
+            if !is_ff_literal(a, manager) {
+                return None;
             }
-        }
-        if has_structure {
-            return dpll_ff(assertions, sink, manager);
-        }
-
-        // Flatten the assertions into literals (and-conjunctions only;
-        // `true` contributes nothing).
-        let mut literals: Vec<TermId> = Vec::new();
-        for &assertion in assertions {
-            let term = manager.get(assertion)?;
-            match &term.kind {
-                TermKind::True => {}
-                TermKind::And(children) => {
-                    let mut work: Vec<TermId> = children.iter().rev().copied().collect();
-                    while let Some(t) = work.pop() {
-                        let node = manager.get(t)?;
-                        match &node.kind {
-                            TermKind::True => {}
-                            TermKind::And(inner) => {
-                                work.extend(inner.iter().rev().copied());
-                            }
-                            _ => literals.push(t),
-                        }
-                    }
-                }
-                _ => literals.push(assertion),
-            }
-        }
-
-        for &lit in &literals {
-            if !is_ff_literal(lit, manager) {
+        } else {
+            has_structure = true;
+            // Structure is allowed only over FF atoms; verify the
+            // whole sub-DAG before committing (a mixed leaf under
+            // the structure would otherwise be abstracted into a
+            // free Boolean – exactly the false-`sat` shape).
+            if !dag_is_ff_boolean(a, manager) {
                 return None;
             }
         }
+    }
+    if has_structure {
+        return dpll_ff(assertions, sink, manager);
+    }
 
-        let fields = goal_fields(assertions, manager);
-        if fields.is_empty() {
-            return None;
-        }
-
-        // Multiplexed per field: the conjunction splits across fields.
-        let mut combined_entries: Vec<(TermId, TermId)> = Vec::new();
-        let mut core: Vec<usize> = Vec::new();
-        for field in fields {
-            // The slice for this field: literals mentioning it (plus
-            // globally-true literals, which check_conjunction skips).
-            let slice: Vec<TermId> = literals
-                .iter()
-                .copied()
-                .filter(|&l| literal_mentions_field(l, field, manager))
-                .collect();
-            let outcome = check_conjunction(manager, field, &slice, FF_BUDGET_STEPS);
-            match outcome {
-                FfOutcome::Model(model) => {
-                    // Step 5: validate, always. A failing validation is an
-                    // internal error – fall through to the honest Unknown
-                    // of the CDCL path, never a `Sat`.
-                    if validate_model(manager, field, &slice, &model).is_err() {
-                        return None;
-                    }
-                    for (var, value) in model.assignments() {
-                        let value_term = manager.mk_ff_const(field, into_bigint(value)).ok()?;
-                        combined_entries.push((*var, value_term));
-                    }
-                }
-                FfOutcome::Unsat(ff_core) => {
-                    // Map the slice indices back to the global literal list
-                    // – the certificate's literal indices remap the same
-                    // way, so the stored object stays verifiable against
-                    // the literals it names.
-                    for &i in &ff_core.fact_indices {
-                        if let Some(&lit) = slice.get(i) {
-                            if let Some(global) = literals.iter().position(|&l| l == lit) {
-                                core.push(global);
-                            }
+    // Flatten the assertions into literals (and-conjunctions only;
+    // `true` contributes nothing).
+    let mut literals: Vec<TermId> = Vec::new();
+    for &assertion in assertions {
+        let term = manager.get(assertion)?;
+        match &term.kind {
+            TermKind::True => {}
+            TermKind::And(children) => {
+                let mut work: Vec<TermId> = children.iter().rev().copied().collect();
+                while let Some(t) = work.pop() {
+                    let node = manager.get(t)?;
+                    match &node.kind {
+                        TermKind::True => {}
+                        TermKind::And(inner) => {
+                            work.extend(inner.iter().rev().copied());
                         }
+                        _ => literals.push(t),
                     }
-                    let certificate = ff_core.certificate.map(|cert| {
-                        let remapped = match &cert {
-                            super::FfCertificate::IdealMembership {
-                                field,
-                                generators,
-                                cofactors,
-                            } => {
-                                let gens = generators
-                                    .iter()
-                                    .map(|(lit, poly)| {
-                                        let global = lit.and_then(|i| {
-                                            slice.get(i).and_then(|&l| {
-                                                literals.iter().position(|&x| x == l)
-                                            })
-                                        });
-                                        (global, poly.clone())
-                                    })
-                                    .collect();
-                                super::FfCertificate::IdealMembership {
-                                    field: *field,
-                                    generators: gens,
-                                    cofactors: cofactors.clone(),
-                                }
-                            }
-                            super::FfCertificate::Cardinality {
-                                field,
-                                literal,
-                                k,
-                            } => {
-                                let global = slice
-                                    .get(*literal)
-                                    .and_then(|&l| literals.iter().position(|&x| x == l))
-                                    .unwrap_or(*literal);
-                                super::FfCertificate::Cardinality {
-                                    field: *field,
-                                    literal: global,
-                                    k: *k,
-                                }
-                            }
-                            // The case tree's atoms are the replayed
-                            // generator list of the SLICE – the slice
-                            // itself is carried as the certificate's
-                            // literal list, so no remapping is needed.
-                            tree @ super::FfCertificate::CaseTree { .. } => {
-                                tree.clone()
-                            }
-                        };
-                        (remapped, literals.clone())
-                    });
-                    // An empty core cannot happen (check_conjunction
-                    // guarantees one), but an unwarranted whole-goal Unsat
-                    // is worse than a missed dispatch: only answer Unsat
-                    // with a nonempty core.
-                    if !core.is_empty() {
-                        return Some(FfDispatchOutcome::unsat(certificate));
-                    }
-                    return None;
-                }
-                FfOutcome::Exhausted { certificate } => {
-                    return Some(FfDispatchOutcome::unsat(
-                        certificate.map(|cert| (cert, literals.clone())),
-                    ));
-                }
-                FfOutcome::OutOfBudget { where_ } => {
-                    tracing::debug!("ff dispatch: budget exhausted at {where_}");
-                    return None;
-                }
-                FfOutcome::InvalidModel(reason) => {
-                    tracing::warn!("ff dispatch declined: {reason}");
-                    return None;
                 }
             }
+            _ => literals.push(assertion),
         }
-        for (var, value_term) in combined_entries {
-            sink.set(var, value_term);
+    }
+
+    for &lit in &literals {
+        if !is_ff_literal(lit, manager) {
+            return None;
         }
-        Some(FfDispatchOutcome::sat())
+    }
+
+    let fields = goal_fields(assertions, manager);
+    if fields.is_empty() {
+        return None;
+    }
+
+    // Multiplexed per field: the conjunction splits across fields.
+    let mut combined_entries: Vec<(TermId, TermId)> = Vec::new();
+    let mut core: Vec<usize> = Vec::new();
+    for field in fields {
+        // The slice for this field: literals mentioning it (plus
+        // globally-true literals, which check_conjunction skips).
+        let slice: Vec<TermId> = literals
+            .iter()
+            .copied()
+            .filter(|&l| literal_mentions_field(l, field, manager))
+            .collect();
+        let outcome = check_conjunction(manager, field, &slice, FF_BUDGET_STEPS);
+        match outcome {
+            FfOutcome::Model(model) => {
+                // Step 5: validate, always. A failing validation is an
+                // internal error – fall through to the honest Unknown
+                // of the CDCL path, never a `Sat`.
+                if validate_model(manager, field, &slice, &model).is_err() {
+                    return None;
+                }
+                for (var, value) in model.assignments() {
+                    let value_term = manager.mk_ff_const(field, into_bigint(value)).ok()?;
+                    combined_entries.push((*var, value_term));
+                }
+            }
+            FfOutcome::Unsat(ff_core) => {
+                // Map the slice indices back to the global literal list
+                // – the certificate's literal indices remap the same
+                // way, so the stored object stays verifiable against
+                // the literals it names.
+                for &i in &ff_core.fact_indices {
+                    if let Some(&lit) = slice.get(i) {
+                        if let Some(global) = literals.iter().position(|&l| l == lit) {
+                            core.push(global);
+                        }
+                    }
+                }
+                let certificate = ff_core.certificate.map(|cert| {
+                    let remapped = match &cert {
+                        super::FfCertificate::IdealMembership {
+                            field,
+                            generators,
+                            cofactors,
+                        } => {
+                            let gens = generators
+                                .iter()
+                                .map(|(lit, poly)| {
+                                    let global = lit.and_then(|i| {
+                                        slice
+                                            .get(i)
+                                            .and_then(|&l| literals.iter().position(|&x| x == l))
+                                    });
+                                    (global, poly.clone())
+                                })
+                                .collect();
+                            super::FfCertificate::IdealMembership {
+                                field: *field,
+                                generators: gens,
+                                cofactors: cofactors.clone(),
+                            }
+                        }
+                        super::FfCertificate::Cardinality { field, literal, k } => {
+                            let global = slice
+                                .get(*literal)
+                                .and_then(|&l| literals.iter().position(|&x| x == l))
+                                .unwrap_or(*literal);
+                            super::FfCertificate::Cardinality {
+                                field: *field,
+                                literal: global,
+                                k: *k,
+                            }
+                        }
+                        // The case tree's atoms are the replayed
+                        // generator list of the SLICE – the slice
+                        // itself is carried as the certificate's
+                        // literal list, so no remapping is needed.
+                        tree @ super::FfCertificate::CaseTree { .. } => tree.clone(),
+                    };
+                    (remapped, literals.clone())
+                });
+                // An empty core cannot happen (check_conjunction
+                // guarantees one), but an unwarranted whole-goal Unsat
+                // is worse than a missed dispatch: only answer Unsat
+                // with a nonempty core.
+                if !core.is_empty() {
+                    return Some(FfDispatchOutcome::unsat(certificate));
+                }
+                return None;
+            }
+            FfOutcome::Exhausted { certificate } => {
+                return Some(FfDispatchOutcome::unsat(
+                    certificate.map(|cert| (cert, literals.clone())),
+                ));
+            }
+            FfOutcome::OutOfBudget { where_ } => {
+                tracing::debug!("ff dispatch: budget exhausted at {where_}");
+                return None;
+            }
+            FfOutcome::InvalidModel(reason) => {
+                tracing::warn!("ff dispatch declined: {reason}");
+                return None;
+            }
+        }
+    }
+    for (var, value_term) in combined_entries {
+        sink.set(var, value_term);
+    }
+    Some(FfDispatchOutcome::sat())
 }
 
 /// Exact `BigUint → BigInt` (the residue is already in `[0, p)`).
@@ -491,189 +485,188 @@ fn dpll_ff(
     sink: &mut dyn ModelSink,
     manager: &mut TermManager,
 ) -> Option<FfDispatchOutcome> {
-        // Cardinality guard (§7) BEFORE the distinct terms are expanded
-        // into pairwise disequalities (after expansion the count is
-        // invisible): k pairwise-distinct terms of 𝔽_p need k ≤ p.
-        // SOUND ONLY on the asserted conjunct spine – a `distinct` under
-        // `or`/`not` is a SAT decision, not a fact, and refuting it would
-        // refute goals like `(not (distinct x y z))` over 𝔽₂ (satisfiable
-        // by any repeated assignment). Off-spine distincts are handled by
-        // the theory loop, which enumeration decides soundly at the tiny
-        // fields where k can exceed p at all.
-        if let Some((distinct_term, field, k)) =
-            asserted_spine_distinct_exceeds_field(manager, assertions)
-        {
-            // Pigeonhole UNSAT with its checkable certificate: the
-            // literal index names the distinct inside `assertions`.
-            let literal = assertions
-                .iter()
-                .position(|&a| a == distinct_term)
-                .unwrap_or(0);
-            return Some(FfDispatchOutcome::unsat(Some((
-                FfCertificate::Cardinality { field, literal, k },
-                assertions.to_vec(),
-            ))));
-        }
+    // Cardinality guard (§7) BEFORE the distinct terms are expanded
+    // into pairwise disequalities (after expansion the count is
+    // invisible): k pairwise-distinct terms of 𝔽_p need k ≤ p.
+    // SOUND ONLY on the asserted conjunct spine – a `distinct` under
+    // `or`/`not` is a SAT decision, not a fact, and refuting it would
+    // refute goals like `(not (distinct x y z))` over 𝔽₂ (satisfiable
+    // by any repeated assignment). Off-spine distincts are handled by
+    // the theory loop, which enumeration decides soundly at the tiny
+    // fields where k can exceed p at all.
+    if let Some((distinct_term, field, k)) =
+        asserted_spine_distinct_exceeds_field(manager, assertions)
+    {
+        // Pigeonhole UNSAT with its checkable certificate: the
+        // literal index names the distinct inside `assertions`.
+        let literal = assertions
+            .iter()
+            .position(|&a| a == distinct_term)
+            .unwrap_or(0);
+        return Some(FfDispatchOutcome::unsat(Some((
+            FfCertificate::Cardinality { field, literal, k },
+            assertions.to_vec(),
+        ))));
+    }
 
-        // 1. Collect the FF atoms (equalities between pure-FF terms) and
-        //    mint a SAT variable per atom.
-        let mut atoms: Vec<TermId> = Vec::new();
-        let mut atom_var: FxHashMap<TermId, Var> = FxHashMap::default();
-        let mut sat = SatSolver::new();
+    // 1. Collect the FF atoms (equalities between pure-FF terms) and
+    //    mint a SAT variable per atom.
+    let mut atoms: Vec<TermId> = Vec::new();
+    let mut atom_var: FxHashMap<TermId, Var> = FxHashMap::default();
+    let mut sat = SatSolver::new();
+    for &assertion in assertions {
+        collect_ff_atoms(assertion, manager, &mut atoms);
+    }
+    atoms.sort_unstable();
+    atoms.dedup();
+    for &atom in &atoms {
+        let var = sat.new_var();
+        atom_var.insert(atom, var);
+    }
+
+    // 2. Tseitin-encode each assertion over the atom variables. The
+    //    encoder borrows `sat`; the loop below uses the clauses it
+    //    left behind, so the borrow ends here.
+    let mut unit_lits: Vec<Lit> = Vec::with_capacity(assertions.len());
+    {
+        let mut encoder = FfTseitin {
+            sat: &mut sat,
+            atom_var: &mut atom_var,
+            encoded: FxHashMap::default(),
+        };
         for &assertion in assertions {
-            collect_ff_atoms(assertion, manager, &mut atoms);
-        }
-        atoms.sort_unstable();
-        atoms.dedup();
-        for &atom in &atoms {
-            let var = sat.new_var();
-            atom_var.insert(atom, var);
-        }
-
-        // 2. Tseitin-encode each assertion over the atom variables. The
-        //    encoder borrows `sat`; the loop below uses the clauses it
-        //    left behind, so the borrow ends here.
-        let mut unit_lits: Vec<Lit> = Vec::with_capacity(assertions.len());
-        {
-            let mut encoder = FfTseitin {
-                sat: &mut sat,
-                atom_var: &mut atom_var,
-                encoded: FxHashMap::default(),
-            };
-            for &assertion in assertions {
-                match encoder.encode(assertion, manager) {
-                    Some(l) => unit_lits.push(l),
-                    None => {
-                        return None;
-                    }
+            match encoder.encode(assertion, manager) {
+                Some(l) => unit_lits.push(l),
+                None => {
+                    return None;
                 }
             }
         }
-        // Atoms may have grown (distinct expansions register fresh
-        // equalities); rebuild the ordered list for the assignment loop.
-        let mut atoms: Vec<TermId> = atom_var.keys().copied().collect();
-        atoms.sort_unstable();
-        for lit in unit_lits {
-            if !sat.add_clause([lit]) {
+    }
+    // Atoms may have grown (distinct expansions register fresh
+    // equalities); rebuild the ordered list for the assignment loop.
+    let mut atoms: Vec<TermId> = atom_var.keys().copied().collect();
+    atoms.sort_unstable();
+    for lit in unit_lits {
+        if !sat.add_clause([lit]) {
+            return Some(FfDispatchOutcome::unsat_plain());
+        }
+    }
+
+    // Extension enumeration has a deterministic outer Boolean-case cap
+    // in addition to the per-conjunction arithmetic budget.
+    let mut binary_cases = goal_fields(assertions, manager)
+        .iter()
+        .any(|&f| {
+            manager
+                .sorts
+                .field_desc(f)
+                .and_then(|d| d.binary())
+                .is_some()
+        })
+        .then_some(1024u32);
+    // 3. The lazy loop.
+    loop {
+        if let Some(left) = &mut binary_cases {
+            *left = left.checked_sub(1)?;
+        }
+        match sat.solve() {
+            nixie_sat::SolverResult::Unsat => {
+                // Every Boolean assignment is refuted: UNSAT. (No
+                // traced core on this path – Phase 6.)
                 return Some(FfDispatchOutcome::unsat_plain());
             }
-        }
-
-        // Extension enumeration has a deterministic outer Boolean-case cap
-        // in addition to the per-conjunction arithmetic budget.
-        let mut binary_cases = goal_fields(assertions, manager)
-            .iter()
-            .any(|&f| {
-                manager
-                    .sorts
-                    .field_desc(f)
-                    .and_then(|d| d.binary())
-                    .is_some()
-            })
-            .then_some(1024u32);
-        // 3. The lazy loop.
-        loop {
-            if let Some(left) = &mut binary_cases {
-                *left = left.checked_sub(1)?;
-            }
-            match sat.solve() {
-                nixie_sat::SolverResult::Unsat => {
-                    // Every Boolean assignment is refuted: UNSAT. (No
-                    // traced core on this path – Phase 6.)
-                    return Some(FfDispatchOutcome::unsat_plain());
+            nixie_sat::SolverResult::Unknown => return None,
+            nixie_sat::SolverResult::Sat => {
+                // The literal set this Boolean model induces.
+                let mut slice: Vec<TermId> = Vec::new();
+                let mut blocking: Vec<Lit> = Vec::new();
+                for &atom in &atoms {
+                    let var = atom_var[&atom];
+                    let value = sat.model_value(var);
+                    use nixie_sat::LBool;
+                    match value {
+                        LBool::True => {
+                            slice.push(atom);
+                            blocking.push(Lit::neg(var));
+                        }
+                        LBool::False => {
+                            let neg = manager.mk_not(atom);
+                            slice.push(neg);
+                            blocking.push(Lit::pos(var));
+                        }
+                        LBool::Undef => {
+                            // Unassigned atom: unconstrained by the
+                            // skeleton; treat as true for the theory
+                            // check (any value works for a full
+                            // assignment – but the blocking clause
+                            // must not assume it, so this arm is
+                            // conservative: include it positively and
+                            // block on it too).
+                            slice.push(atom);
+                            blocking.push(Lit::neg(var));
+                        }
+                    }
                 }
-                nixie_sat::SolverResult::Unknown => return None,
-                nixie_sat::SolverResult::Sat => {
-                    // The literal set this Boolean model induces.
-                    let mut slice: Vec<TermId> = Vec::new();
-                    let mut blocking: Vec<Lit> = Vec::new();
-                    for &atom in &atoms {
-                        let var = atom_var[&atom];
-                        let value = sat.model_value(var);
-                        use nixie_sat::LBool;
-                        match value {
-                            LBool::True => {
-                                slice.push(atom);
-                                blocking.push(Lit::neg(var));
-                            }
-                            LBool::False => {
-                                let neg = manager.mk_not(atom);
-                                slice.push(neg);
-                                blocking.push(Lit::pos(var));
-                            }
-                            LBool::Undef => {
-                                // Unassigned atom: unconstrained by the
-                                // skeleton; treat as true for the theory
-                                // check (any value works for a full
-                                // assignment – but the blocking clause
-                                // must not assume it, so this arm is
-                                // conservative: include it positively and
-                                // block on it too).
-                                slice.push(atom);
-                                blocking.push(Lit::neg(var));
+                // Group by field and check each slice.
+                let fields = {
+                    let mut fs: Vec<FieldId> = Vec::new();
+                    for &l in &slice {
+                        for f in fields_of_literal(l, manager) {
+                            if !fs.contains(&f) {
+                                fs.push(f);
                             }
                         }
                     }
-                    // Group by field and check each slice.
-                    let fields = {
-                        let mut fs: Vec<FieldId> = Vec::new();
-                        for &l in &slice {
-                            for f in fields_of_literal(l, manager) {
-                                if !fs.contains(&f) {
-                                    fs.push(f);
-                                }
-                            }
-                        }
-                        fs.sort_by_key(|f| f.raw());
-                        fs
-                    };
-                    let mut any_refuted = false;
-                    let mut model_entries: Vec<(TermId, TermId)> = Vec::new();
-                    for field in fields {
-                        let field_slice: Vec<TermId> = slice
-                            .iter()
-                            .copied()
-                            .filter(|&l| literal_mentions_field(l, field, manager))
-                            .collect();
-                        match check_conjunction(manager, field, &field_slice, FF_BUDGET_STEPS) {
-                            FfOutcome::Model(ff_model) => {
-                                if validate_model(manager, field, &field_slice, &ff_model).is_err()
-                                {
-                                    return None;
-                                }
-                                for (var_term, value) in ff_model.assignments() {
-                                    let value_term =
-                                        manager.mk_ff_const(field, into_bigint(value)).ok()?;
-                                    model_entries.push((*var_term, value_term));
-                                }
-                            }
-                            FfOutcome::Unsat(_) | FfOutcome::Exhausted { .. } => {
-                                any_refuted = true;
-                                break;
-                            }
-                            FfOutcome::OutOfBudget { .. } | FfOutcome::InvalidModel(_) => {
+                    fs.sort_by_key(|f| f.raw());
+                    fs
+                };
+                let mut any_refuted = false;
+                let mut model_entries: Vec<(TermId, TermId)> = Vec::new();
+                for field in fields {
+                    let field_slice: Vec<TermId> = slice
+                        .iter()
+                        .copied()
+                        .filter(|&l| literal_mentions_field(l, field, manager))
+                        .collect();
+                    match check_conjunction(manager, field, &field_slice, FF_BUDGET_STEPS) {
+                        FfOutcome::Model(ff_model) => {
+                            if validate_model(manager, field, &field_slice, &ff_model).is_err() {
                                 return None;
                             }
+                            for (var_term, value) in ff_model.assignments() {
+                                let value_term =
+                                    manager.mk_ff_const(field, into_bigint(value)).ok()?;
+                                model_entries.push((*var_term, value_term));
+                            }
+                        }
+                        FfOutcome::Unsat(_) | FfOutcome::Exhausted { .. } => {
+                            any_refuted = true;
+                            break;
+                        }
+                        FfOutcome::OutOfBudget { .. } | FfOutcome::InvalidModel(_) => {
+                            return None;
                         }
                     }
-                    if any_refuted {
-                        if !sat.add_clause(blocking) {
-                            return Some(FfDispatchOutcome::unsat_plain());
-                        }
-                        continue;
-                    }
-                    for (term, value_term) in model_entries {
-                        sink.set(term, value_term);
-                    }
-                    for &atom in &atoms {
-                        let var = atom_var[&atom];
-                        let truth = matches!(sat.model_value(var), nixie_sat::LBool::True);
-                        sink.set(atom, manager.mk_bool(truth));
-                    }
-                    return Some(FfDispatchOutcome::sat());
                 }
+                if any_refuted {
+                    if !sat.add_clause(blocking) {
+                        return Some(FfDispatchOutcome::unsat_plain());
+                    }
+                    continue;
+                }
+                for (term, value_term) in model_entries {
+                    sink.set(term, value_term);
+                }
+                for &atom in &atoms {
+                    let var = atom_var[&atom];
+                    let truth = matches!(sat.model_value(var), nixie_sat::LBool::True);
+                    sink.set(atom, manager.mk_bool(truth));
+                }
+                return Some(FfDispatchOutcome::sat());
             }
         }
+    }
 }
 
 /// The cardinality guard's DPLL-side arm: a `distinct` over more terms
@@ -1216,193 +1209,187 @@ fn dpll_ufff(
     sink: &mut dyn ModelSink,
     manager: &mut TermManager,
 ) -> Option<FfDispatchOutcome> {
-        // Shape gate: Boolean structure over FF-or-UF atoms only. A
-        // foreign leaf anywhere declines (a mixed goal is the main
-        // CDCL(T) path's to answer, and its honesty gate says unknown).
-        for &a in assertions {
-            if !dag_is_ufff_boolean(a, manager) {
-                return None;
-            }
+    // Shape gate: Boolean structure over FF-or-UF atoms only. A
+    // foreign leaf anywhere declines (a mixed goal is the main
+    // CDCL(T) path's to answer, and its honesty gate says unknown).
+    for &a in assertions {
+        if !dag_is_ufff_boolean(a, manager) {
+            return None;
         }
+    }
 
-        // The spine cardinality guard (§7), BEFORE distinct expansion
-        // makes the count invisible – same contract as `dpll_ff`'s, with
-        // the certificate the certified gate re-verifies.
-        if let Some((distinct_term, field, k)) =
-            asserted_spine_distinct_exceeds_field(manager, assertions)
-        {
-            let literal = assertions
-                .iter()
-                .position(|&a| a == distinct_term)
-                .unwrap_or(0);
-            return Some(FfDispatchOutcome::unsat(Some((
-                FfCertificate::Cardinality { field, literal, k },
-                assertions.to_vec(),
-            ))));
-        }
+    // The spine cardinality guard (§7), BEFORE distinct expansion
+    // makes the count invisible – same contract as `dpll_ff`'s, with
+    // the certificate the certified gate re-verifies.
+    if let Some((distinct_term, field, k)) =
+        asserted_spine_distinct_exceeds_field(manager, assertions)
+    {
+        let literal = assertions
+            .iter()
+            .position(|&a| a == distinct_term)
+            .unwrap_or(0);
+        return Some(FfDispatchOutcome::unsat(Some((
+            FfCertificate::Cardinality { field, literal, k },
+            assertions.to_vec(),
+        ))));
+    }
 
-        // 1. Atoms + distinct families (Tseitin expands the latter into
-        //    pairwise equalities, registering them as atoms on demand).
-        let mut atoms: Vec<TermId> = Vec::new();
+    // 1. Atoms + distinct families (Tseitin expands the latter into
+    //    pairwise equalities, registering them as atoms on demand).
+    let mut atoms: Vec<TermId> = Vec::new();
+    for &assertion in assertions {
+        collect_ff_atoms(assertion, manager, &mut atoms);
+    }
+    atoms.sort_unstable();
+    atoms.dedup();
+    let mut distincts: Vec<SmallVec<[TermId; 4]>> = Vec::new();
+    for &assertion in assertions {
+        collect_ff_distincts(assertion, manager, &mut distincts);
+    }
+    let distinct_families = ufff_distinct_families(manager, &distincts);
+
+    // 2. Tseitin-encode the skeleton over the atom variables.
+    let mut atom_var: FxHashMap<TermId, Var> = FxHashMap::default();
+    let mut sat = SatSolver::new();
+    for &atom in &atoms {
+        let var = sat.new_var();
+        atom_var.insert(atom, var);
+    }
+    let mut unit_lits: Vec<Lit> = Vec::with_capacity(assertions.len());
+    {
+        let mut encoder = FfTseitin {
+            sat: &mut sat,
+            atom_var: &mut atom_var,
+            encoded: FxHashMap::default(),
+        };
         for &assertion in assertions {
-            collect_ff_atoms(assertion, manager, &mut atoms);
-        }
-        atoms.sort_unstable();
-        atoms.dedup();
-        let mut distincts: Vec<SmallVec<[TermId; 4]>> = Vec::new();
-        for &assertion in assertions {
-            collect_ff_distincts(assertion, manager, &mut distincts);
-        }
-        let distinct_families = ufff_distinct_families(manager, &distincts);
-
-        // 2. Tseitin-encode the skeleton over the atom variables.
-        let mut atom_var: FxHashMap<TermId, Var> = FxHashMap::default();
-        let mut sat = SatSolver::new();
-        for &atom in &atoms {
-            let var = sat.new_var();
-            atom_var.insert(atom, var);
-        }
-        let mut unit_lits: Vec<Lit> = Vec::with_capacity(assertions.len());
-        {
-            let mut encoder = FfTseitin {
-                sat: &mut sat,
-                atom_var: &mut atom_var,
-                encoded: FxHashMap::default(),
-            };
-            for &assertion in assertions {
-                {
-                    let l = encoder.encode(assertion, manager)?;
-                    unit_lits.push(l)
-                }
+            {
+                let l = encoder.encode(assertion, manager)?;
+                unit_lits.push(l)
             }
         }
-        let mut atoms: Vec<TermId> = atom_var.keys().copied().collect();
-        atoms.sort_unstable();
-        atoms.dedup();
-        for lit in unit_lits {
-            if !sat.add_clause([lit]) {
-                return Some(FfDispatchOutcome::unsat_plain());
-            }
+    }
+    let mut atoms: Vec<TermId> = atom_var.keys().copied().collect();
+    atoms.sort_unstable();
+    atoms.dedup();
+    for lit in unit_lits {
+        if !sat.add_clause([lit]) {
+            return Some(FfDispatchOutcome::unsat_plain());
         }
+    }
 
-        // 3. The lazy loop: SAT proposes an atom assignment, the
-        //    combination layer checks it. One shared node budget covers
-        //    the whole check (a pathological arrangement search must
-        //    degrade to `unknown`, not grind).
-        let mut node_budget: u64 = FF_UFFF_TOTAL_NODES;
-        loop {
-            match sat.solve() {
-                nixie_sat::SolverResult::Unsat => {
-                    // Every Boolean assignment refuted: UNSAT, with no
-                    // certificate (see the section comment).
-                    return Some(FfDispatchOutcome::unsat(None));
-                }
-                nixie_sat::SolverResult::Unknown => return None,
-                nixie_sat::SolverResult::Sat => {
-                    let mut slice: Vec<TermId> = Vec::new();
-                    let mut blocking: Vec<Lit> = Vec::new();
-                    let mut lit_to_sat: FxHashMap<TermId, Lit> = FxHashMap::default();
-                    for &atom in &atoms {
-                        let var = atom_var[&atom];
-                        use nixie_sat::LBool;
-                        match sat.model_value(var) {
-                            LBool::True | LBool::Undef => {
-                                slice.push(atom);
-                                lit_to_sat.insert(atom, Lit::neg(var));
-                                blocking.push(Lit::neg(var));
-                            }
-                            LBool::False => {
-                                let neg = manager.mk_not(atom);
-                                slice.push(neg);
-                                lit_to_sat.insert(neg, Lit::pos(var));
-                                blocking.push(Lit::pos(var));
-                            }
+    // 3. The lazy loop: SAT proposes an atom assignment, the
+    //    combination layer checks it. One shared node budget covers
+    //    the whole check (a pathological arrangement search must
+    //    degrade to `unknown`, not grind).
+    let mut node_budget: u64 = FF_UFFF_TOTAL_NODES;
+    loop {
+        match sat.solve() {
+            nixie_sat::SolverResult::Unsat => {
+                // Every Boolean assignment refuted: UNSAT, with no
+                // certificate (see the section comment).
+                return Some(FfDispatchOutcome::unsat(None));
+            }
+            nixie_sat::SolverResult::Unknown => return None,
+            nixie_sat::SolverResult::Sat => {
+                let mut slice: Vec<TermId> = Vec::new();
+                let mut blocking: Vec<Lit> = Vec::new();
+                let mut lit_to_sat: FxHashMap<TermId, Lit> = FxHashMap::default();
+                for &atom in &atoms {
+                    let var = atom_var[&atom];
+                    use nixie_sat::LBool;
+                    match sat.model_value(var) {
+                        LBool::True | LBool::Undef => {
+                            slice.push(atom);
+                            lit_to_sat.insert(atom, Lit::neg(var));
+                            blocking.push(Lit::neg(var));
+                        }
+                        LBool::False => {
+                            let neg = manager.mk_not(atom);
+                            slice.push(neg);
+                            lit_to_sat.insert(neg, Lit::pos(var));
+                            blocking.push(Lit::pos(var));
                         }
                     }
+                }
 
-                    // Interface cardinality guard: a distinct family the
-                    // current model asserts IN FULL over k > p terms of
-                    // one field is pigeonhole-unsatisfiable.
-                    if ufff_interface_cardinality_refutes(&distinct_families, &slice) {
-                        if !sat.add_clause(blocking) {
+                // Interface cardinality guard: a distinct family the
+                // current model asserts IN FULL over k > p terms of
+                // one field is pigeonhole-unsatisfiable.
+                if ufff_interface_cardinality_refutes(&distinct_families, &slice) {
+                    if !sat.add_clause(blocking) {
+                        return Some(FfDispatchOutcome::unsat_plain());
+                    }
+                    continue;
+                }
+
+                match ufff_case_search(manager, &atoms, &slice, &mut node_budget) {
+                    UfffSearch::Model(model) => {
+                        // Completion (unconstrained terms get
+                        // function-hood-preserving defaults) – a
+                        // completion failure is an honest Unknown.
+                        let completed = match ufff_complete(manager, assertions, model) {
+                            Some(c) => c,
+                            None => {
+                                tracing::warn!("ufff: model completion failed");
+                                return None;
+                            }
+                        };
+                        let mut model_entries: Vec<(TermId, TermId)> = Vec::new();
+                        for (field, map) in &completed.per_field {
+                            for (&term, value) in map {
+                                let value_term =
+                                    manager.mk_ff_const(*field, into_bigint(value)).ok()?;
+                                model_entries.push((term, value_term));
+                            }
+                        }
+                        for (term, value_term) in model_entries {
+                            sink.set(term, value_term);
+                        }
+                        for &atom in &atoms {
+                            let var = atom_var[&atom];
+                            let truth = matches!(sat.model_value(var), nixie_sat::LBool::True);
+                            sink.set(atom, manager.mk_bool(truth));
+                        }
+                        return Some(FfDispatchOutcome::sat());
+                    }
+                    UfffSearch::Refuted(hint) => {
+                        // Conflict-directed blocking when the
+                        // refutation named its literals; otherwise
+                        // destructively minimize the assignment
+                        // (each candidate subset is re-checked at
+                        // the ROOT – no case assumptions – so the
+                        // surviving subset really does refute).
+                        let minimized: Option<Vec<TermId>> = match &hint {
+                            Some(lits)
+                                if !lits.is_empty()
+                                    && lits.iter().all(|l| lit_to_sat.contains_key(l)) =>
+                            {
+                                Some(lits.clone())
+                            }
+                            _ => ufff_shrink_refutation(manager, &atoms, &slice, &mut node_budget),
+                        };
+                        let clause: Vec<Lit> = match minimized {
+                            Some(lits)
+                                if !lits.is_empty()
+                                    && lits.iter().all(|l| lit_to_sat.contains_key(l)) =>
+                            {
+                                lits.iter()
+                                    .filter_map(|l| lit_to_sat.get(l))
+                                    .copied()
+                                    .collect()
+                            }
+                            _ => blocking,
+                        };
+                        if !sat.add_clause(clause) {
                             return Some(FfDispatchOutcome::unsat_plain());
                         }
-                        continue;
                     }
-
-                    match ufff_case_search(manager, &atoms, &slice, &mut node_budget) {
-                        UfffSearch::Model(model) => {
-                            // Completion (unconstrained terms get
-                            // function-hood-preserving defaults) – a
-                            // completion failure is an honest Unknown.
-                            let completed =
-                                match ufff_complete(manager, assertions, model) {
-                                    Some(c) => c,
-                                    None => {
-                                        tracing::warn!("ufff: model completion failed");
-                                        return None;
-                                    }
-                                };
-                            let mut model_entries: Vec<(TermId, TermId)> = Vec::new();
-                            for (field, map) in &completed.per_field {
-                                for (&term, value) in map {
-                                    let value_term =
-                                        manager.mk_ff_const(*field, into_bigint(value)).ok()?;
-                                    model_entries.push((term, value_term));
-                                }
-                            }
-                            for (term, value_term) in model_entries {
-                                sink.set(term, value_term);
-                            }
-                            for &atom in &atoms {
-                                let var = atom_var[&atom];
-                                let truth = matches!(sat.model_value(var), nixie_sat::LBool::True);
-                                sink.set(atom, manager.mk_bool(truth));
-                            }
-                            return Some(FfDispatchOutcome::sat());
-                        }
-                        UfffSearch::Refuted(hint) => {
-                            // Conflict-directed blocking when the
-                            // refutation named its literals; otherwise
-                            // destructively minimize the assignment
-                            // (each candidate subset is re-checked at
-                            // the ROOT – no case assumptions – so the
-                            // surviving subset really does refute).
-                            let minimized: Option<Vec<TermId>> = match &hint {
-                                Some(lits)
-                                    if !lits.is_empty()
-                                        && lits.iter().all(|l| lit_to_sat.contains_key(l)) =>
-                                {
-                                    Some(lits.clone())
-                                }
-                                _ => ufff_shrink_refutation(
-                                    manager,
-                                    &atoms,
-                                    &slice,
-                                    &mut node_budget,
-                                ),
-                            };
-                            let clause: Vec<Lit> = match minimized {
-                                Some(lits)
-                                    if !lits.is_empty()
-                                        && lits.iter().all(|l| lit_to_sat.contains_key(l)) =>
-                                {
-                                    lits.iter()
-                                        .filter_map(|l| lit_to_sat.get(l))
-                                        .copied()
-                                        .collect()
-                                }
-                                _ => blocking,
-                            };
-                            if !sat.add_clause(clause) {
-                                return Some(FfDispatchOutcome::unsat_plain());
-                            }
-                        }
-                        UfffSearch::Unknown => return None,
-                    }
+                    UfffSearch::Unknown => return None,
                 }
             }
         }
+    }
 }
 
 /// The outcome of the arrangement search for one Boolean assignment.

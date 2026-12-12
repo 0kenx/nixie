@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used)]
 use nixie_core::ast::TermId;
 use nixie_theories::array::ArraySolver;
-use nixie_theories::fp::{Ieee754Engine, convert_format};
 use nixie_theories::fp::{FpFormat, FpRoundingMode, FpSolver, FpValue};
+use nixie_theories::fp::{Ieee754Engine, convert_format};
 use nixie_theories::set::{
     CardConstraintKind as CK, SetConstraint as SC, SetExpr as SE, SetSolver, SetSort,
 };

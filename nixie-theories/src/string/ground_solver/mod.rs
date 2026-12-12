@@ -103,7 +103,7 @@ pub(crate) fn solve_ground_string(
 /// could be certified within the search bounds (the caller must then keep an
 /// honest `Unknown`, or fall back to another model source).
 #[must_use]
-pub fn solve_ground_string_model(
+pub(crate) fn solve_ground_string_model(
     manager: &TermManager,
     assertions: &[TermId],
 ) -> Option<GroundStringModel> {
@@ -121,7 +121,7 @@ pub fn solve_ground_string_model(
 /// Evaluate a **closed** (variable-free) Boolean term to its unique truth
 /// value, or `None` when it is not closed / not fully interpreted.
 ///
-/// This is the refutation counterpart of [`solve_ground_string_model`]: it runs
+/// This is the refutation counterpart of `solve_ground_string_model`: it runs
 /// the very same concrete evaluator, but over an *empty* model, so a
 /// [`TermKind::Var`] never receives a value and the recursion collapses to
 /// `None` the moment anything unknown is reached. A `Some(v)` answer therefore

@@ -40,7 +40,7 @@ mod quantifier_elim;
 mod solver;
 
 // Re-export main solver
-pub use ground_check::provably_distinct_indices;
+pub(crate) use ground_check::provably_distinct_indices;
 pub use solver::ArraySolver;
 
 // Re-export quantifier elimination

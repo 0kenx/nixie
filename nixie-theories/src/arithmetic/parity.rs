@@ -3,7 +3,7 @@
 //!
 //! Every ingredient is a logical consequence of the asserted integer
 //! equalities and `ite` side-conditions, asserted as a ground unit lemma
-//! through [`ParityHost`] / [`LemmaSink`](crate::goal::LemmaSink) (ADR 0030).
+//! through [`ParityHost`] / [`LemmaSink`] (ADR 0030).
 //!
 //! Timing: derived once per assertion generation (bumped by `assert` /
 //! `assert_named` / `pop`), consumed at the next `check_core` entry – never

@@ -45,7 +45,7 @@
 //!
 //! # Cardinality
 //!
-//! [`cardinality`](self::cardinality) decides the ground cardinality
+//! `cardinality` decides the ground cardinality
 //! fragment: counting equations over the ground elements with one slack per
 //! (set, element-list), inclusion–exclusion over twin terms, the slack
 //! lattice, subset↔size rules, finite-universe bounds, complement over
@@ -122,7 +122,7 @@ enum Shape {
     /// has already happened. Leaving it opaque made `(= (ite c {1} {2}) {})`
     /// answer `Sat` – a wrong `sat`, since neither branch is empty.
     ///
-        Ite(TermId, TermId, TermId),
+    Ite(TermId, TermId, TermId),
     /// `(set.complement s)`.
     Complement(TermId),
     /// `(rel.join r s)`.
@@ -1091,11 +1091,7 @@ fn max_set_pairs(knobs: &SetCaps) -> usize {
     knobs.set_pair_budget
 }
 
-pub fn reduce(
-    roots: &[TermId],
-    manager: &mut TermManager,
-    knobs: &SetCaps,
-) -> Reduction {
+pub fn reduce(roots: &[TermId], manager: &mut TermManager, knobs: &SetCaps) -> Reduction {
     let mut s = survey(roots, manager);
     let mut axioms = Vec::new();
 
@@ -2713,11 +2709,7 @@ pub struct ModelSurvey {
 /// are conjoined onto the user's assertions, so surveying the stack sees
 /// every term the reduction created (twins, witnesses, counting sums) as
 /// well as the user's own.
-pub fn survey_for_model(
-    roots: &[TermId],
-    manager: &TermManager,
-    knobs: &SetCaps,
-) -> ModelSurvey {
+pub fn survey_for_model(roots: &[TermId], manager: &TermManager, knobs: &SetCaps) -> ModelSurvey {
     let s = survey(roots, manager);
     let (implicit, _overflowed) = implicit_pairs(
         &s,

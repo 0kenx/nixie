@@ -4,7 +4,7 @@
 //! (read-over-write, upward read-over-write, demanded extensionality,
 //! interface equality atoms, select congruence, write-index congruence,
 //! constant-array reads, merged-class read-over-write) as a lazy refinement
-//! pass written against [`ArrayAxiomHost`] / [`LemmaSink`](crate::goal::LemmaSink)
+//! pass written against [`ArrayAxiomHost`] / [`LemmaSink`]
 //! (ADR 0030).
 //!
 //! Reference: Z3's `src/smt/theory_array.cpp`, `theory_array_full.cpp`, and
@@ -410,9 +410,7 @@ impl ArrayAxiomState {
             }
             let mut class_row_added: FxHashSet<TermId> = FxHashSet::default();
             for &(probe, inst) in &class_row {
-                if self.array_axiom_instances.contains(&inst)
-                    || class_row_added.contains(&inst)
-                {
+                if self.array_axiom_instances.contains(&inst) || class_row_added.contains(&inst) {
                     continue;
                 }
                 if host.model_satisfies(probe, manager) {
@@ -1990,12 +1988,12 @@ fn extensionality_witness(
 }
 
 /// Whether `term` is an extensionality witness index minted by
-/// [`extensionality_witness`]: a variable whose name carries the
+/// `extensionality_witness`: a variable whose name carries the
 /// solver-internal [`nixie_core::reserved::ARRAY_EXT_WITNESS_PREFIX`] prefix (which cannot collide with an
 /// SMT-LIB source symbol – the same guarantee the mint relies on).  A read
 /// at such an index is a SYNTHETIC read: no input constraint mentions the
 /// index, so its read-over-write content is instantiated model-based (see
-/// the routing in [`build_read_over_write`]).
+/// the routing in `build_read_over_write`).
 pub fn is_extensionality_witness(term: TermId, manager: &TermManager) -> bool {
     match manager.get(term).map(|t| &t.kind) {
         Some(TermKind::Var(name)) => {

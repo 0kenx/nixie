@@ -6,7 +6,7 @@
 //! 1. the Boolean skeleton of the assertions is Tseitin-encoded over its
 //!    *arithmetic atoms* into a private `nixie-sat` instance;
 //! 2. each satisfying atom assignment is compiled to a conjunctive
-//!    [`TransProblem`] and decided by interval constraint propagation
+//!    `TransProblem` and decided by interval constraint propagation
 //!    (`nixie_theories::trans`); numeric `ite`s are resolved per
 //!    assignment (the branch is selected by evaluating the condition
 //!    under the assignment);
@@ -28,12 +28,12 @@
 //!   CLI prints `delta-sat`), never a claimed exact model;
 //! * everything else is `Unknown`.
 
+use super::{Cmp, TransOptions, TransOutcome, TransProblem};
 use crate::prelude::FxHashMap;
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::tactic::AckermannizeTactic;
 use nixie_sat::{Lit, Solver as SatSolver, Var};
-use super::{Cmp, TransOptions, TransOutcome, TransProblem};
 use num_rational::Rational64;
 use num_traits::{ToPrimitive, Zero};
 use smallvec::SmallVec;
@@ -119,275 +119,286 @@ pub fn dispatch_trans(
     sink: &mut dyn ModelSink,
     manager: &mut TermManager,
 ) -> Option<TransDispatchOutcome> {
-        if !assertions.iter().any(|&a| term_has_trans(a, manager)) {
-            return None;
-        }
-        let logic = logic.unwrap_or("ALL");
-        if logic != "ALL" && logic != "QF_NRT" {
-            return None;
-        }
+    if !assertions.iter().any(|&a| term_has_trans(a, manager)) {
+        return None;
+    }
+    let logic = logic.unwrap_or("ALL");
+    if logic != "ALL" && logic != "QF_NRT" {
+        return None;
+    }
 
-        let mut ack_apps: FxHashMap<TermId, TermId> = FxHashMap::default();
-        let mut goal_assertions: Vec<TermId> = assertions.to_vec();
-        if goal_assertions.iter().any(|&a| term_has_apply(a, manager)) {
-            let mut tactic = AckermannizeTactic::new(manager);
-            if let Some((new_assertions, app_to_var)) =
-                tactic.ackermannize_assertions(&goal_assertions)
-            {
-                goal_assertions = new_assertions;
-                ack_apps = app_to_var;
+    let mut ack_apps: FxHashMap<TermId, TermId> = FxHashMap::default();
+    let mut goal_assertions: Vec<TermId> = assertions.to_vec();
+    if goal_assertions.iter().any(|&a| term_has_apply(a, manager)) {
+        let mut tactic = AckermannizeTactic::new(manager);
+        if let Some((new_assertions, app_to_var)) = tactic.ackermannize_assertions(&goal_assertions)
+        {
+            goal_assertions = new_assertions;
+            ack_apps = app_to_var;
+        }
+    }
+
+    // ======== Boolean abstraction over the arithmetic atoms. ========
+    let mut build = TransBuild::new();
+    let mut root_units: Vec<i32> = Vec::new();
+    for &a in &goal_assertions {
+        match build.tseitin(a, manager, true) {
+            TseitinOut::Lit(l) => root_units.push(l),
+            TseitinOut::Const(true) => {}
+            TseitinOut::Const(false) => {
+                return Some(TransDispatchOutcome {
+                    verdict: DispatchVerdict::Unsat,
+                    answered: true,
+                    delta_sat: false,
+                });
             }
+            TseitinOut::Declined => return None,
         }
+    }
+    if build.atoms.is_empty() {
+        // Trans terms exist but no arithmetic atom constrains them:
+        // nothing for the ICP to decide.  The ordinary search owns the
+        // goal (the honesty gate still guards the trans atoms).
+        return None;
+    }
 
-        // ======== Boolean abstraction over the arithmetic atoms. ========
-        let mut build = TransBuild::new();
-        let mut root_units: Vec<i32> = Vec::new();
-        for &a in &goal_assertions {
-            match build.tseitin(a, manager, true) {
-                TseitinOut::Lit(l) => root_units.push(l),
-                TseitinOut::Const(true) => {}
-                TseitinOut::Const(false) => {
-                    return Some(TransDispatchOutcome {
-                        verdict: DispatchVerdict::Unsat,
-                        answered: true,
-                        delta_sat: false,
-                    });
-                }
-                TseitinOut::Declined => return None,
-            }
-        }
-        if build.atoms.is_empty() {
-            // Trans terms exist but no arithmetic atom constrains them:
-            // nothing for the ICP to decide.  The ordinary search owns the
-            // goal (the honesty gate still guards the trans atoms).
-            return None;
-        }
-
-        let n_atoms = build.atoms.len();
-        if n_atoms >= AUX_BASE {
-            // Absurd atom count for this fragment; decline honestly.
-            return None;
-        }
-        let n_vars = n_atoms + build.aux;
-        let remap = |l: i32| -> i32 {
-            let v = (l.unsigned_abs() as usize) - 1;
-            let sign = if l < 0 { -1i32 } else { 1 };
-            let nv = if v >= AUX_BASE {
-                n_atoms + (v - AUX_BASE)
-            } else {
-                v
-            };
-            sign * (nv as i32 + 1)
+    let n_atoms = build.atoms.len();
+    if n_atoms >= AUX_BASE {
+        // Absurd atom count for this fragment; decline honestly.
+        return None;
+    }
+    let n_vars = n_atoms + build.aux;
+    let remap = |l: i32| -> i32 {
+        let v = (l.unsigned_abs() as usize) - 1;
+        let sign = if l < 0 { -1i32 } else { 1 };
+        let nv = if v >= AUX_BASE {
+            n_atoms + (v - AUX_BASE)
+        } else {
+            v
         };
-        let mut sat = SatSolver::new();
-        for _ in 0..n_vars {
-            let _ = sat.new_var();
+        sign * (nv as i32 + 1)
+    };
+    let mut sat = SatSolver::new();
+    for _ in 0..n_vars {
+        let _ = sat.new_var();
+    }
+    let mut trivially_unsat = false;
+    for l in &root_units {
+        if !sat.add_clause_dimacs(&[remap(*l)]) {
+            trivially_unsat = true;
+            break;
         }
-        let mut trivially_unsat = false;
-        for l in &root_units {
-            if !sat.add_clause_dimacs(&[remap(*l)]) {
+    }
+    if !trivially_unsat {
+        for clause in &build.clauses {
+            let mapped: SmallVec<[i32; 4]> = clause.iter().map(|&l| remap(l)).collect();
+            if !sat.add_clause_dimacs(&mapped) {
                 trivially_unsat = true;
                 break;
             }
         }
-        if !trivially_unsat {
-            for clause in &build.clauses {
-                let mapped: SmallVec<[i32; 4]> = clause.iter().map(|&l| remap(l)).collect();
-                if !sat.add_clause_dimacs(&mapped) {
-                    trivially_unsat = true;
+    }
+    if trivially_unsat {
+        return Some(TransDispatchOutcome {
+            verdict: DispatchVerdict::Unsat,
+            answered: true,
+            delta_sat: false,
+        });
+    }
+
+    // ======== dPLL ∘ ICP. ========
+    for round in 0..MAX_DPLL_ROUNDS {
+        let (result, _) = sat.solve_with_assumptions(&[]);
+        if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+            tracing::debug!(target: "nixie_solver::trans", "[trans] sat round {round}: {result:?}");
+        }
+        match result {
+            nixie_sat::SolverResult::Unsat => {
+                // Every atom assignment was refuted by valid theory
+                // lemmas: a sound unsat.
+                return Some(TransDispatchOutcome {
+                    verdict: DispatchVerdict::Unsat,
+                    answered: true,
+                    delta_sat: false,
+                });
+            }
+            nixie_sat::SolverResult::Unknown => {
+                return Some(TransDispatchOutcome {
+                    verdict: DispatchVerdict::Unknown,
+                    answered: false,
+                    delta_sat: false,
+                });
+            }
+            nixie_sat::SolverResult::Sat => {}
+        }
+        let mut assignment: Vec<bool> = Vec::with_capacity(n_vars);
+        let mut all_decided = true;
+        for i in 0..n_vars {
+            match sat.model_value(Var::new(i as u32)) {
+                nixie_sat::LBool::True => assignment.push(true),
+                nixie_sat::LBool::False => assignment.push(false),
+                _ => {
+                    all_decided = false;
                     break;
                 }
             }
         }
-        if trivially_unsat {
+        if !all_decided {
             return Some(TransDispatchOutcome {
-                verdict: DispatchVerdict::Unsat,
-                answered: true,
+                verdict: DispatchVerdict::Unknown,
+                answered: false,
                 delta_sat: false,
             });
         }
-
-        // ======== dPLL ∘ ICP. ========
-        for round in 0..MAX_DPLL_ROUNDS {
-            let (result, _) = sat.solve_with_assumptions(&[]);
-            if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
-                tracing::debug!(target: "nixie_solver::trans", "[trans] sat round {round}: {result:?}");
+        // Compile the conjunction for this assignment (ite branches
+        // resolved under it).
+        let mut ctx = AssignmentCtx {
+            build: &build,
+            values: &assignment,
+            memo: FxHashMap::default(),
+        };
+        let mut prob = TransProblem::default();
+        let mut cache = FxHashMap::default();
+        let mut atom_terms: Vec<TermId> = Vec::with_capacity(n_atoms);
+        let mut ok = true;
+        for (i, &(lhs, rhs, kind)) in build.atoms.iter().enumerate() {
+            let positive = assignment[i];
+            let cmp = normalize_cmp(kind, positive);
+            atom_terms.push(build.atom_key(i));
+            let Some((root, rhs_const, cmp)) =
+                ctx.constraint_for(lhs, rhs, cmp, manager, &mut prob, &mut cache)
+            else {
+                if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::trans", "[trans] atom {i} declined to compile (outside fragment)");
+                }
+                ok = false;
+                break;
+            };
+            prob.add_constraint(root, rhs_const, cmp, opts.delta);
+        }
+        if !ok {
+            return Some(TransDispatchOutcome {
+                verdict: DispatchVerdict::Unknown,
+                answered: false,
+                delta_sat: false,
+            });
+        }
+        if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+            for (i, &(l, r, k)) in build.atoms.iter().enumerate() {
+                let desc = |t: TermId| {
+                    manager
+                        .get(t)
+                        .map(|x| {
+                            format!(
+                                "{:?}{}",
+                                x.kind,
+                                if let TermKind::Var(n) = &x.kind {
+                                    format!(":{}", manager.resolve_str(*n))
+                                } else {
+                                    String::new()
+                                }
+                            )
+                        })
+                        .unwrap_or_else(|| "?".into())
+                };
+                tracing::debug!(target: "nixie_solver::trans",
+                    "[trans] atom {i}: {} {} {} (key {:?})",
+                    desc(l),
+                    match k {
+                        0 => "<=",
+                        1 => "<",
+                        2 => ">=",
+                        3 => ">",
+                        _ => "=",
+                    },
+                    desc(r),
+                    build.atom_key(i)
+                );
             }
-            match result {
-                nixie_sat::SolverResult::Unsat => {
-                    // Every atom assignment was refuted by valid theory
-                    // lemmas: a sound unsat.
+            tracing::debug!("[trans] assignment={:?}", assignment);
+        }
+        #[cfg(feature = "std")]
+        let stats_t0 = nixie_time::Instant::now();
+        let outcome = super::solve_conjunction(&mut prob, &opts);
+        #[cfg(feature = "std")]
+        if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+            tracing::debug!(
+                target: "nixie_solver::trans",
+                "[trans-stats] round {round}: {:?} in {:?}",
+                super::last_stats(),
+                stats_t0.elapsed()
+            );
+        }
+        match outcome {
+            TransOutcome::DeltaSat { values } => {
+                install_trans_model(
+                    &prob,
+                    &values,
+                    &assignment,
+                    &atom_terms,
+                    &build,
+                    &ack_apps,
+                    sink,
+                    manager,
+                );
+                return Some(TransDispatchOutcome {
+                    verdict: DispatchVerdict::Sat,
+                    answered: true,
+                    delta_sat: true,
+                });
+            }
+            TransOutcome::Unsat { culprits } => {
+                if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::trans", "[trans] ICP unsat, culprits={culprits:?}");
+                }
+                // Theory lemma: ¬(conjunction of the implicated atoms
+                // under this assignment).  Culprit constraint indices
+                // are atom indices (constraints were added in atom
+                // order).  Without provenance, block the whole
+                // assignment – always valid.
+                let indices: Vec<usize> = if culprits.is_empty() {
+                    (0..n_atoms).collect()
+                } else {
+                    culprits.iter().map(|&c| c as usize).collect()
+                };
+                let clause: SmallVec<[Lit; 4]> = indices
+                    .into_iter()
+                    .filter(|&i| i < n_atoms)
+                    .map(|i| {
+                        if assignment[i] {
+                            Lit::neg(Var::new(i as u32))
+                        } else {
+                            Lit::pos(Var::new(i as u32))
+                        }
+                    })
+                    .collect();
+                let added = !clause.is_empty() && sat.add_clause(clause.iter().copied());
+                if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
+                    tracing::debug!(target: "nixie_solver::trans", "[trans] blocking clause {clause:?} added={added}");
+                }
+                if !added {
                     return Some(TransDispatchOutcome {
                         verdict: DispatchVerdict::Unsat,
                         answered: true,
                         delta_sat: false,
                     });
                 }
-                nixie_sat::SolverResult::Unknown => {
-                    return Some(TransDispatchOutcome {
-                        verdict: DispatchVerdict::Unknown,
-                        answered: false,
-                        delta_sat: false,
-                    });
-                }
-                nixie_sat::SolverResult::Sat => {}
             }
-            let mut assignment: Vec<bool> = Vec::with_capacity(n_vars);
-            let mut all_decided = true;
-            for i in 0..n_vars {
-                match sat.model_value(Var::new(i as u32)) {
-                    nixie_sat::LBool::True => assignment.push(true),
-                    nixie_sat::LBool::False => assignment.push(false),
-                    _ => {
-                        all_decided = false;
-                        break;
-                    }
-                }
-            }
-            if !all_decided {
-                return Some(TransDispatchOutcome { verdict: DispatchVerdict::Unknown, answered: false, delta_sat: false });
-            }
-            // Compile the conjunction for this assignment (ite branches
-            // resolved under it).
-            let mut ctx = AssignmentCtx {
-                build: &build,
-                values: &assignment,
-                memo: FxHashMap::default(),
-            };
-            let mut prob = TransProblem::default();
-            let mut cache = FxHashMap::default();
-            let mut atom_terms: Vec<TermId> = Vec::with_capacity(n_atoms);
-            let mut ok = true;
-            for (i, &(lhs, rhs, kind)) in build.atoms.iter().enumerate() {
-                let positive = assignment[i];
-                let cmp = normalize_cmp(kind, positive);
-                atom_terms.push(build.atom_key(i));
-                let Some((root, rhs_const, cmp)) =
-                    ctx.constraint_for(lhs, rhs, cmp, manager, &mut prob, &mut cache)
-                else {
-                    if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
-                        tracing::debug!(target: "nixie_solver::trans", "[trans] atom {i} declined to compile (outside fragment)");
-                    }
-                    ok = false;
-                    break;
-                };
-                prob.add_constraint(root, rhs_const, cmp, opts.delta);
-            }
-            if !ok {
-                return Some(TransDispatchOutcome { verdict: DispatchVerdict::Unknown, answered: false, delta_sat: false });
-            }
-            if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
-                for (i, &(l, r, k)) in build.atoms.iter().enumerate() {
-                    let desc = |t: TermId| {
-                        manager
-                            .get(t)
-                            .map(|x| {
-                                format!(
-                                    "{:?}{}",
-                                    x.kind,
-                                    if let TermKind::Var(n) = &x.kind {
-                                        format!(":{}", manager.resolve_str(*n))
-                                    } else {
-                                        String::new()
-                                    }
-                                )
-                            })
-                            .unwrap_or_else(|| "?".into())
-                    };
-                    tracing::debug!(target: "nixie_solver::trans",
-                        "[trans] atom {i}: {} {} {} (key {:?})",
-                        desc(l),
-                        match k {
-                            0 => "<=",
-                            1 => "<",
-                            2 => ">=",
-                            3 => ">",
-                            _ => "=",
-                        },
-                        desc(r),
-                        build.atom_key(i)
-                    );
-                }
-                tracing::debug!("[trans] assignment={:?}", assignment);
-            }
-            #[cfg(feature = "std")]
-            let stats_t0 = nixie_time::Instant::now();
-            let outcome = super::solve_conjunction(&mut prob, &opts);
-            #[cfg(feature = "std")]
-            if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
-                tracing::debug!(
-                    target: "nixie_solver::trans",
-                    "[trans-stats] round {round}: {:?} in {:?}",
-                    super::last_stats(),
-                    stats_t0.elapsed()
-                );
-            }
-            match outcome {
-                TransOutcome::DeltaSat { values } => {
-                    install_trans_model(
-                        &prob,
-                        &values,
-                        &assignment,
-                        &atom_terms,
-                        &build,
-                        &ack_apps,
-                        sink,
-                        manager,
-                    );
-                    return Some(TransDispatchOutcome {
-                        verdict: DispatchVerdict::Sat,
-                        answered: true,
-                        delta_sat: true,
-                    });
-                }
-                TransOutcome::Unsat { culprits } => {
-                    if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
-                        tracing::debug!(target: "nixie_solver::trans", "[trans] ICP unsat, culprits={culprits:?}");
-                    }
-                    // Theory lemma: ¬(conjunction of the implicated atoms
-                    // under this assignment).  Culprit constraint indices
-                    // are atom indices (constraints were added in atom
-                    // order).  Without provenance, block the whole
-                    // assignment – always valid.
-                    let indices: Vec<usize> = if culprits.is_empty() {
-                        (0..n_atoms).collect()
-                    } else {
-                        culprits.iter().map(|&c| c as usize).collect()
-                    };
-                    let clause: SmallVec<[Lit; 4]> = indices
-                        .into_iter()
-                        .filter(|&i| i < n_atoms)
-                        .map(|i| {
-                            if assignment[i] {
-                                Lit::neg(Var::new(i as u32))
-                            } else {
-                                Lit::pos(Var::new(i as u32))
-                            }
-                        })
-                        .collect();
-                    let added = !clause.is_empty() && sat.add_clause(clause.iter().copied());
-                    if tracing::enabled!(target: "nixie_solver::trans", tracing::Level::DEBUG) {
-                        tracing::debug!(target: "nixie_solver::trans", "[trans] blocking clause {clause:?} added={added}");
-                    }
-                    if !added {
-                        return Some(TransDispatchOutcome {
-                            verdict: DispatchVerdict::Unsat,
-                            answered: true,
-                            delta_sat: false,
-                        });
-                    }
-                }
-                TransOutcome::Unknown => {
-                    return Some(TransDispatchOutcome {
-                        verdict: DispatchVerdict::Unknown,
-                        answered: false,
-                        delta_sat: false,
-                    });
-                }
+            TransOutcome::Unknown => {
+                return Some(TransDispatchOutcome {
+                    verdict: DispatchVerdict::Unknown,
+                    answered: false,
+                    delta_sat: false,
+                });
             }
         }
-        // Round budget: honest Unknown.
-        Some(TransDispatchOutcome { verdict: DispatchVerdict::Unknown, answered: false, delta_sat: false })
+    }
+    // Round budget: honest Unknown.
+    Some(TransDispatchOutcome {
+        verdict: DispatchVerdict::Unknown,
+        answered: false,
+        delta_sat: false,
+    })
 }
 
 /// Publish the δ-witness into `sink`.
@@ -410,49 +421,49 @@ fn install_trans_model(
         let value_term = manager.mk_real(v);
         model.set(term, value_term);
     }
-        // Ackermannized applications publish their fresh variable's
-        // value – `(get-value (f x))` after a δ-witness answers with what
-        // the witness actually used, not an uninterpreted blank.
-        let value_of: FxHashMap<TermId, TermId> = prob
-            .var_terms()
-            .iter()
-            .zip(values.iter())
-            .map(|(&t, &v)| (t, manager.mk_real(v)))
-            .collect();
-        for (&app, &var) in ack_apps {
-            if let Some(&value) = value_of.get(&var) {
-                model.set(app, value);
-            }
+    // Ackermannized applications publish their fresh variable's
+    // value – `(get-value (f x))` after a δ-witness answers with what
+    // the witness actually used, not an uninterpreted blank.
+    let value_of: FxHashMap<TermId, TermId> = prob
+        .var_terms()
+        .iter()
+        .zip(values.iter())
+        .map(|(&t, &v)| (t, manager.mk_real(v)))
+        .collect();
+    for (&app, &var) in ack_apps {
+        if let Some(&value) = value_of.get(&var) {
+            model.set(app, value);
         }
-        for (i, &atom) in atom_terms.iter().enumerate() {
-            let value = if assignment.get(i).copied().unwrap_or(true) {
-                manager.mk_true()
-            } else {
-                manager.mk_false()
-            };
-            model.set(atom, value);
-        }
-        // The skeleton's free Boolean variables publish the values the
-        // witness actually used – an `ite` condition completed to a
-        // default would contradict the branch the Real values verify
-        // against (the t6 class: x = ite(b,4,9) with x≈4 must print b =
-        // true).
-        let n_atoms = atom_terms.len();
-        for (&t, &aux) in build.bool_vars.iter() {
-            // `aux` is the AUX_BASE-offset encoding index; the assignment
-            // vector uses the remapped `n_atoms + k` numbering.
-            let k = aux
-                .checked_sub(AUX_BASE)
-                .map(|k| n_atoms + k)
-                .unwrap_or(aux);
-            let v = assignment.get(k).copied().unwrap_or(true);
-            let value = if v {
-                manager.mk_true()
-            } else {
-                manager.mk_false()
-            };
-            model.set(t, value);
-        }
+    }
+    for (i, &atom) in atom_terms.iter().enumerate() {
+        let value = if assignment.get(i).copied().unwrap_or(true) {
+            manager.mk_true()
+        } else {
+            manager.mk_false()
+        };
+        model.set(atom, value);
+    }
+    // The skeleton's free Boolean variables publish the values the
+    // witness actually used – an `ite` condition completed to a
+    // default would contradict the branch the Real values verify
+    // against (the t6 class: x = ite(b,4,9) with x≈4 must print b =
+    // true).
+    let n_atoms = atom_terms.len();
+    for (&t, &aux) in build.bool_vars.iter() {
+        // `aux` is the AUX_BASE-offset encoding index; the assignment
+        // vector uses the remapped `n_atoms + k` numbering.
+        let k = aux
+            .checked_sub(AUX_BASE)
+            .map(|k| n_atoms + k)
+            .unwrap_or(aux);
+        let v = assignment.get(k).copied().unwrap_or(true);
+        let value = if v {
+            manager.mk_true()
+        } else {
+            manager.mk_false()
+        };
+        model.set(t, value);
+    }
 }
 
 // ======== Tseitin layer over arithmetic atoms ========

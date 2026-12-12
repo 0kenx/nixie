@@ -1,4 +1,4 @@
-//! String model synthesis and completion through [`ModelSink`](crate::goal::ModelSink).
+//! String model synthesis and completion through [`ModelSink`].
 //!
 //! Turns a verified ground string assignment into model entries and completes
 //! string variables left open by the search with EUF-class values or globally
@@ -91,7 +91,9 @@ fn complete_string_model(
             TermKind::StringLit(s) => {
                 literals.insert(s.clone());
             }
-            TermKind::Var(_) if goal.is_string_sorted(term, manager) && sink.get(term).is_none() => {
+            TermKind::Var(_)
+                if goal.is_string_sorted(term, manager) && sink.get(term).is_none() =>
+            {
                 open_vars.push(term);
             }
             _ => {}

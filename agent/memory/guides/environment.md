@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-170 variables, 179 read sites, 7 knob tables, 45 tracing targets.
+170 variables, 179 read sites, 7 knob tables, 44 tracing targets.
 
 ## The three lists
 
@@ -246,7 +246,6 @@ for one target), so a target that is off evaluates nothing. The former
 * `nixie_sat::walk`
 * `nixie_sat::watches`
 * `nixie_solver::arrays`
-* `nixie_solver::bags`
 * `nixie_solver::bv::blast`
 * `nixie_solver::bv::dispatch`
 * `nixie_solver::bv::elim_uncnstr`

@@ -387,7 +387,7 @@ impl Goal<'_> {
     }
 
     /// Whether `term` has the SMT-LIB `String` sort.
-    pub fn is_string_sorted(&self, term: TermId, manager: &TermManager) -> bool {
+    pub(crate) fn is_string_sorted(&self, term: TermId, manager: &TermManager) -> bool {
         manager
             .get(term)
             .and_then(|t| manager.sorts.get(t.sort))
@@ -760,7 +760,7 @@ impl Goal<'_> {
     ///
     /// Contradictory facts yield an empty map: `check_string_constraints` has
     /// already refuted such an assertion set, so no model is being built for it.
-    pub fn forced_string_values(&self, manager: &TermManager) -> FxHashMap<TermId, String> {
+    pub(crate) fn forced_string_values(&self, manager: &TermManager) -> FxHashMap<TermId, String> {
         let mut string_assignments: FxHashMap<TermId, String> = FxHashMap::default();
         let mut length_constraints: FxHashMap<TermId, i64> = FxHashMap::default();
         let mut concat_equalities: Vec<(Vec<TermId>, String)> = Vec::new();
@@ -784,7 +784,7 @@ impl Goal<'_> {
 
     /// Whether any assertion mentions a `String`-sorted variable.  Used to keep
     /// the string model-extraction pass off the hot path of string-free problems.
-    pub fn has_string_sorted_var(&self, manager: &TermManager) -> bool {
+    pub(crate) fn has_string_sorted_var(&self, manager: &TermManager) -> bool {
         self.any_subterm(manager, |term, kind| {
             matches!(kind, TermKind::Var(_)) && self.is_string_sorted(term, manager)
         })

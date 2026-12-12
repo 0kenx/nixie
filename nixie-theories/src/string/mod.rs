@@ -54,7 +54,8 @@ mod unicode;
 pub mod word_eq;
 
 // Core exports
-pub use ground_solver::{eval_ground_bool, solve_ground_string_model};
+pub use ground_solver::eval_ground_bool;
+pub(crate) use ground_solver::solve_ground_string_model;
 pub use regex::{Regex, RegexOp};
 pub use regex_membership::compile_regex;
 pub use regex_solver::{

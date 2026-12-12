@@ -8,7 +8,7 @@
 //!
 //! This module restores the missing meaning by asserting the *defining
 //! axioms* of every datatype term reachable from the assertion set through
-//! [`LemmaSink`](crate::goal::LemmaSink):
+//! [`LemmaSink`]:
 //!
 //! | axiom | lemma |
 //! |---|---|

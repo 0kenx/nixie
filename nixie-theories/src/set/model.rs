@@ -115,11 +115,7 @@ pub fn complete_rel_values(
 }
 
 /// Recompute query predicates from the installed sets.
-pub fn complete_set_query(
-    roots: &[TermId],
-    model: &mut dyn ModelSink,
-    manager: &mut TermManager,
-) {
+pub fn complete_set_query(roots: &[TermId], model: &mut dyn ModelSink, manager: &mut TermManager) {
     let mut stack = roots.to_vec();
     let mut seen = FxHashSet::default();
     while let Some(term) = stack.pop() {
@@ -461,7 +457,7 @@ impl<'a> SetView<'a> {
     /// tests, with complement polarities folded into the children; the
     /// walk is iterative for the same depth-safety reason as everything
     /// else here.
-    pub fn member_value(&mut self, value: TermId, set: TermId) -> Option<bool> {
+    fn member_value(&mut self, value: TermId, set: TermId) -> Option<bool> {
         enum Frame {
             /// One AND/OR node: which operand terms still decide it, at
             /// which polarity, and the results landed so far.
@@ -2019,7 +2015,7 @@ impl SetModelDriver<'_> {
         st: &mut SortSynth,
     ) -> ChooseContext {
         let elem_values = &st.elem_values;
-        // ---- choose elements, now that the members exist ----
+        // ======== choose elements, now that the members exist ========
         //
         // `choose(s) ∈ s ↔ |s| ≥ 1` is the SET_CHOOSE axiom the cardinality
         // pass asserts, so a choose's value is a function of its set's value:
@@ -2127,7 +2123,8 @@ impl SetModelDriver<'_> {
             });
             if pinned.get(&choose).is_some_and(Option::is_none)
                 && let Some(n) = proxy.and_then(|p| {
-                    self.host.arith()
+                    self.host
+                        .arith()
                         .value_exact(p)
                         .and_then(|r| r.is_integer().then(|| r.to_integer()))
                         .and_then(|n| num_traits::ToPrimitive::to_i64(&n))
@@ -2159,10 +2156,7 @@ impl SetModelDriver<'_> {
         // arithmetic constraints name the proxy, never the choose).
         let proxy_of: FxHashMap<TermId, TermId> = chooses_here
             .iter()
-            .filter_map(|&(choose, _)| {
-                self.host.purify_proxy_of(choose)
-                    .map(|p| (choose, p))
-            })
+            .filter_map(|&(choose, _)| self.host.purify_proxy_of(choose).map(|p| (choose, p)))
             .collect();
         let mut choose_constraints: Vec<AtomConstraint> = Vec::new();
         self.host.for_each_constraint(&mut |val, c| {
@@ -2202,7 +2196,8 @@ impl SetModelDriver<'_> {
             let ite = if let Some((c, a, b)) = self.host.ite_def(t) {
                 Some((c, a, b))
             } else {
-                self.host.purify_original_of(t)
+                self.host
+                    .purify_original_of(t)
                     .or_else(|| {
                         committed_partners(t)
                             .into_iter()
@@ -2228,7 +2223,8 @@ impl SetModelDriver<'_> {
                 None => FixedSide::Int(
                     int_const(t, manager)
                         .or_else(|| {
-                            self.host.arith()
+                            self.host
+                                .arith()
                                 .value_exact(t)
                                 .and_then(|r| r.is_integer().then(|| r.to_integer()))
                                 .and_then(|n| num_traits::ToPrimitive::to_i64(&n))

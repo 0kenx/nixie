@@ -1891,7 +1891,7 @@ enum IntOrdering {
 /// anything the solver could not refute (`i` vs `j+1`) is "not provably
 /// distinct" and forces the guard below.  (Part of the v0.3.3-port fix for
 /// the unguarded finite-disjunction lemma.)
-pub fn provably_distinct_indices(a: TermId, b: TermId, manager: &TermManager) -> bool {
+pub(crate) fn provably_distinct_indices(a: TermId, b: TermId, manager: &TermManager) -> bool {
     match (
         manager.get(a).map(|d| &d.kind),
         manager.get(b).map(|d| &d.kind),

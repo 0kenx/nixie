@@ -149,7 +149,9 @@ impl Solver {
             return false;
         };
         let name = manager.resolve_str(constructor).to_string();
-        let Some(constructor) = decl.constructors.iter().find(|c| c.name == name) else {
+        let Some(constructor): Option<&nixie_theories::datatype::axioms::ConstructorInfo> =
+            decl.constructors.iter().find(|c| c.name == name)
+        else {
             return false;
         };
         if constructor.fields.len() != args.len() {
@@ -168,7 +170,7 @@ impl Solver {
             if spend(work).is_none() {
                 return changed;
             }
-            let field = &constructor.fields[position];
+            let field: &nixie_theories::datatype::axioms::FieldInfo = &constructor.fields[position];
             let Some(remaining) = work.checked_sub(class.len()) else {
                 return changed;
             };

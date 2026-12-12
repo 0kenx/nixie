@@ -22,7 +22,7 @@ use smallvec::SmallVec;
 /// The bit-pattern key of an [`FpValue`]: `(eb, sb, sign, biased exponent,
 /// significand)`.  Two floats are `=` – datum identity, the SMT-LIB `=` on
 /// Floats – exactly when this tuple is equal.
-pub(crate) type FpConstKey = (u32, u32, bool, u64, u64);
+pub type FpConstKey = (u32, u32, bool, u64, u64);
 
 /// Decode an FP literal term into its exact [`FpValue`].  `None` for any
 /// non-literal kind (or a sort that is not a float format): those terms are
@@ -217,7 +217,7 @@ pub(crate) enum ClassOp {
 
 impl FpOpShape {
     /// The operand terms of this operation, in declaration order.
-    pub fn operands(&self) -> SmallVec<[TermId; 3]> {
+    fn operands(&self) -> SmallVec<[TermId; 3]> {
         match *self {
             Self::Binary(_, a, b, _) => smallvec::smallvec![a, b],
             Self::Fma(_, a, b, c) => smallvec::smallvec![a, b, c],
@@ -232,7 +232,7 @@ impl FpOpShape {
     }
 
     /// The exact value/truth of the operation at concrete operand values.
-    pub fn evaluate(&self, engine: &mut Ieee754Engine, vals: &[FpValue]) -> FpValueOrBool {
+    fn evaluate(&self, engine: &mut Ieee754Engine, vals: &[FpValue]) -> FpValueOrBool {
         match *self {
             // Intercepted in `fold_one` before evaluation (the operand is
             // Real-sorted; `vals` never carries it).  The placeholder keeps
@@ -720,7 +720,11 @@ pub(crate) fn real_term_arith_clean(root: TermId, manager: &TermManager) -> bool
 /// The exact rational value of a `BitVecConst` term under `signed`
 /// (two's-complement) or unsigned interpretation.  `None` for any other
 /// kind.
-pub(crate) fn bv_term_rational(term: TermId, signed: bool, manager: &TermManager) -> Option<BigRational> {
+pub(crate) fn bv_term_rational(
+    term: TermId,
+    signed: bool,
+    manager: &TermManager,
+) -> Option<BigRational> {
     let td = manager.get(term)?;
     let (value, width) = match &td.kind {
         TermKind::BitVecConst { value, width } => (value.clone(), *width),
@@ -1149,11 +1153,7 @@ fn resolve_fp_operand(
 }
 
 /// The `BitVecConst` term a bit-vector operand is pinned to.
-fn bv_pin_witness(
-    host: &dyn FpFoldHost,
-    term: TermId,
-    manager: &TermManager,
-) -> Option<TermId> {
+fn bv_pin_witness(host: &dyn FpFoldHost, term: TermId, manager: &TermManager) -> Option<TermId> {
     if let Some(w) = host.euf().class_const_witness(term) {
         return Some(w);
     }
