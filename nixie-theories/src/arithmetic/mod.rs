@@ -4,7 +4,6 @@
 //! with extensions for Linear Integer Arithmetic (LIA).
 
 mod delta;
-mod gaussian;
 mod lia;
 mod optimize;
 pub(crate) mod simplex;
@@ -12,13 +11,9 @@ mod simplex_opt;
 mod solver;
 
 pub use delta::{BigDeltaRational, DeltaRational};
-pub use gaussian::{GaussianElimination, LinearEquation};
-pub use lia::{HermiteNormalForm, LiaSolver, PseudoBooleanSolver};
-pub use optimize::{
-    ConstraintSense, LraOptimizer, Objective, ObjectiveBuilder, OptModel, OptResult,
-};
+pub use lia::{LiaSolver, PseudoBooleanSolver};
+pub use optimize::{ConstraintSense, Objective};
 pub use simplex::{LinExpr, S6_SCAN_TRACE, S6ScanKind, Simplex, VarId, scale_exact_row};
-pub use simplex_opt::SimplexOptStatus;
 pub use solver::ArithEqualityStatus;
 pub use solver::ArithSolver;
 pub use solver::ImpliedAtom;

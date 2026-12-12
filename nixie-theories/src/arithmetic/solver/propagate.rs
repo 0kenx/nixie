@@ -600,23 +600,6 @@ impl ArithSolver {
         }
     }
 
-    /// Tighten constraints for integer arithmetic
-    ///
-    /// Returns true if any tightening was performed
-    pub fn tighten_constraints(&mut self) -> bool {
-        if !self.is_integer() {
-            return false;
-        }
-
-        // In a full implementation, we would:
-        // 1. Iterate through all bounds
-        // 2. Apply tightening rules
-        // 3. Propagate tightened bounds
-        //
-        // For now, tightening is applied during assertion
-        false
-    }
-
     /// Whether some TERM-BACKED variable's exact value is unavailable: its
     /// defining row lives in the wide store and its exact value does not
     /// narrow.  Such a variable has no honest witness value – the model
@@ -659,7 +642,8 @@ impl ArithSolver {
     /// ever propagated.
     ///
     /// Uses probe-and-pop to avoid permanently modifying the simplex state.
-    pub fn derive_shared_equalities(&mut self) -> Vec<EqualityNotification> {
+    #[cfg(test)]
+    pub(crate) fn derive_shared_equalities(&mut self) -> Vec<EqualityNotification> {
         let num_interface_terms = self.var_to_term.len();
         if num_interface_terms < 2 {
             return self.shared_equalities.clone();
@@ -754,45 +738,6 @@ impl ArithSolver {
         }
 
         result
-    }
-
-    /// Group the interface (arith-interned) terms by their current simplex
-    /// model value, returning every group of size >= 2 (terms the arithmetic
-    /// model currently holds *equal*).  Cheap -- no feasibility probe, just a
-    /// value read and a sort.  These groups are the candidate set for
-    /// [`Self::entailed_equal_reason`]; the caller (which knows the EUF class
-    /// structure) filters out pairs already equal in EUF before paying for a
-    /// probe, which is what keeps theory combination affordable on large
-    /// interfaces.
-    pub fn interface_value_buckets(&self) -> Vec<Vec<TermId>> {
-        if self.var_to_term.len() < 2 {
-            return Vec::new();
-        }
-        let mut candidates: Vec<(super::super::delta::DeltaRational, TermId)> = self
-            .var_to_term
-            .iter()
-            .filter_map(|&term| {
-                let var = self.term_to_var.get(&term).copied()?;
-                // Wide-aware read (see the shared-equality candidates).
-                Some((self.simplex.delta_value_exact(var)?, term))
-            })
-            .collect();
-        if candidates.len() < 2 {
-            return Vec::new();
-        }
-        candidates.sort_by_key(|a| a.0);
-        let mut buckets: Vec<Vec<TermId>> = Vec::new();
-        let mut i = 0;
-        while i < candidates.len() {
-            let start = i;
-            while i < candidates.len() && candidates[i].0 == candidates[start].0 {
-                i += 1;
-            }
-            if i - start >= 2 {
-                buckets.push(candidates[start..i].iter().map(|(_, t)| *t).collect());
-            }
-        }
-        buckets
     }
 
     /// Sound comparison-entailment probe (bound propagation core).

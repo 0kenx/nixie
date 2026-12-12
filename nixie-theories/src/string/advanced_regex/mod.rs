@@ -168,18 +168,13 @@ impl CharacterClass {
     }
 
     /// Add a character
-    pub fn add_char(&mut self, c: char) {
+    pub(crate) fn add_char(&mut self, c: char) {
         self.chars.push(c);
     }
 
     /// Add a range
-    pub fn add_range(&mut self, start: char, end: char) {
+    pub(crate) fn add_range(&mut self, start: char, end: char) {
         self.ranges.push((start, end));
-    }
-
-    /// Add a Unicode property
-    pub fn add_property(&mut self, prop: UnicodeProperty) {
-        self.properties.push(prop);
     }
 
     /// Negate this class
@@ -516,7 +511,8 @@ impl RegexMatcher {
     }
 
     /// Find all matches in the string
-    pub fn find_all(&self, text: &str) -> Vec<Match> {
+    #[cfg(test)]
+    pub(crate) fn find_all(&self, text: &str) -> Vec<Match> {
         let mut matches = Vec::new();
         let mut pos = 0;
 
@@ -551,21 +547,21 @@ impl RegexMatcher {
 
 /// Regex builder for constructing patterns programmatically
 #[derive(Debug)]
-pub struct RegexBuilder {
+#[cfg(test)]
+pub(crate) struct RegexBuilder {
     parts: Vec<AdvancedRegex>,
-    next_group: usize,
 }
 
+#[cfg(test)]
 impl RegexBuilder {
     /// Create a new regex builder
+    #[cfg(test)]
     pub fn new() -> Self {
-        Self {
-            parts: Vec::new(),
-            next_group: 1,
-        }
+        Self { parts: Vec::new() }
     }
 
     /// Add a literal string
+    #[cfg(test)]
     pub fn literal(mut self, s: &str) -> Self {
         for c in s.chars() {
             self.parts.push(AdvancedRegex::Char(c));
@@ -573,94 +569,22 @@ impl RegexBuilder {
         self
     }
 
-    /// Add a character class
-    pub fn class(mut self, cls: CharacterClass) -> Self {
-        self.parts.push(AdvancedRegex::Class(cls));
-        self
-    }
-
-    /// Add any character (.)
-    pub fn any(mut self) -> Self {
-        self.parts.push(AdvancedRegex::AnyChar);
-        self
-    }
-
-    /// Add a digit class (\d)
-    pub fn digit(mut self) -> Self {
-        self.parts
-            .push(AdvancedRegex::Class(CharacterClass::digit()));
-        self
-    }
-
-    /// Add a word class (\w)
-    pub fn word(mut self) -> Self {
-        self.parts
-            .push(AdvancedRegex::Class(CharacterClass::word()));
-        self
-    }
-
-    /// Add a whitespace class (\s)
-    pub fn whitespace(mut self) -> Self {
-        self.parts
-            .push(AdvancedRegex::Class(CharacterClass::whitespace()));
-        self
-    }
-
-    /// Add a capturing group
-    pub fn capture(mut self, inner: AdvancedRegex) -> Self {
-        let group = CaptureGroup::numbered(self.next_group);
-        self.next_group += 1;
-        self.parts
-            .push(AdvancedRegex::Capture(Box::new(inner), group));
-        self
-    }
-
-    /// Add a named capturing group
-    pub fn named_capture(mut self, name: &str, inner: AdvancedRegex) -> Self {
-        let group = CaptureGroup::named(self.next_group, name.to_string());
-        self.next_group += 1;
-        self.parts
-            .push(AdvancedRegex::Capture(Box::new(inner), group));
-        self
-    }
-
-    /// Add zero or more (*)
-    pub fn star(mut self, inner: AdvancedRegex) -> Self {
-        self.parts.push(AdvancedRegex::Star(Box::new(inner)));
-        self
-    }
-
-    /// Add one or more (+)
-    pub fn plus(mut self, inner: AdvancedRegex) -> Self {
-        self.parts.push(AdvancedRegex::Plus(Box::new(inner)));
-        self
-    }
-
-    /// Add optional (?)
-    pub fn optional(mut self, inner: AdvancedRegex) -> Self {
-        self.parts.push(AdvancedRegex::Optional(Box::new(inner)));
-        self
-    }
-
-    /// Add alternation (|)
-    pub fn alt(mut self, branches: Vec<AdvancedRegex>) -> Self {
-        self.parts.push(AdvancedRegex::Alt(branches));
-        self
-    }
-
     /// Add start anchor (^)
-    pub fn start_anchor(mut self) -> Self {
+    #[cfg(test)]
+    pub(crate) fn start_anchor(mut self) -> Self {
         self.parts.push(AdvancedRegex::StartAnchor);
         self
     }
 
     /// Add end anchor ($)
-    pub fn end_anchor(mut self) -> Self {
+    #[cfg(test)]
+    pub(crate) fn end_anchor(mut self) -> Self {
         self.parts.push(AdvancedRegex::EndAnchor);
         self
     }
 
     /// Build the final regex
+    #[cfg(test)]
     pub fn build(mut self) -> AdvancedRegex {
         if self.parts.len() == 1 {
             // `pop` on a length-1 vec always yields the element; the fallback
@@ -676,6 +600,7 @@ impl RegexBuilder {
     }
 }
 
+#[cfg(test)]
 impl Default for RegexBuilder {
     fn default() -> Self {
         Self::new()

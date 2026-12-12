@@ -5,24 +5,6 @@
 use super::*;
 
 impl ArithSolver {
-    /// Diagnostic: reset the theory-combination probe counters.
-    #[cfg(feature = "std")]
-    pub fn diag_reset(&mut self) {
-        super::super::simplex::diag::reset();
-    }
-
-    /// Diagnostic: print the theory-combination probe counters.
-    #[cfg(feature = "std")]
-    pub fn diag_print(&mut self) {
-        super::super::simplex::diag::print();
-    }
-
-    /// Diagnostic: print timing shares against total solve wall-clock (ns).
-    #[cfg(feature = "std")]
-    pub fn diag_print_timing(&mut self, total_ns: u64) {
-        super::super::simplex::diag::print_timing(total_ns);
-    }
-
     /// Debug-only (NIXIE_SCAN_VIOL): one-line description of a term's current
     /// arithmetic state – simplex var id, model value, lower/upper bounds,
     /// and whether the integral B&B snapshot supplies the value.
@@ -44,18 +26,14 @@ impl ArithSolver {
         ))
     }
 
-    /// LP-implied integer range `[lo, hi]` for `term` over the simplex's
-    /// current feasible region, by minimizing then maximizing the term with the
-    /// primal simplex (`optimize_linexpr`).  Returns `None` if `term` is not a
-    /// TEMP DIAG (item 51 hunt).
-    pub fn debug_peek_crossing_lit(&self) -> Option<&Vec<u32>> {
-        self.simplex.debug_peek_crossing()
-    }
-
     /// Debug accessors for the `NIXIE_APROP_VERIFY` oracle dump: which
     /// store (tracker vs simplex) holds a variable's bound and its reasons.
     #[doc(hidden)]
-    pub fn debug_prop_bound(&self, var: VarId, lower: bool) -> Option<(DeltaRational, TermId)> {
+    pub(crate) fn debug_prop_bound(
+        &self,
+        var: VarId,
+        lower: bool,
+    ) -> Option<(DeltaRational, TermId)> {
         if lower {
             self.prop_get_lower(var).map(|e| (e.value, e.reason))
         } else {
@@ -152,7 +130,7 @@ impl ArithSolver {
 
     /// Debug: the simplex's live bounds (values only).
     #[doc(hidden)]
-    pub fn debug_simplex_bounds_simple(
+    pub(crate) fn debug_simplex_bounds_simple(
         &self,
         var: VarId,
     ) -> Option<(Option<DeltaRational>, Option<DeltaRational>)> {
@@ -162,31 +140,6 @@ impl ArithSolver {
             None
         } else {
             Some((lo, hi))
-        }
-    }
-
-    /// Debug: the simplex's live bounds for `var` (value, primary, aux len).
-    #[doc(hidden)]
-    pub fn debug_simplex_bounds(
-        &self,
-        var: VarId,
-    ) -> Option<(Option<DeltaRational>, Option<DeltaRational>, usize, usize)> {
-        let lo = self
-            .simplex
-            .get_lower(var)
-            .and_then(|b| b.value.narrow().map(|v| (v, b.reason, b.aux_reasons.len())));
-        let hi = self
-            .simplex
-            .get_upper(var)
-            .and_then(|b| b.value.narrow().map(|v| (v, b.reason, b.aux_reasons.len())));
-        match (lo, hi) {
-            (None, None) => None,
-            (l, h) => Some((
-                l.map(|x| x.0),
-                h.map(|x| x.0),
-                l.map(|x| x.2).unwrap_or(0),
-                h.map(|x| x.2).unwrap_or(0),
-            )),
         }
     }
 }

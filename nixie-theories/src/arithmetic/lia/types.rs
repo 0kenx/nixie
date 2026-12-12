@@ -12,7 +12,7 @@ use crate::prelude::*;
 
 /// A bound on an integer variable
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IntBound {
+pub(crate) enum IntBound {
     /// Lower bound: x >= value
     Lower(i64),
 }

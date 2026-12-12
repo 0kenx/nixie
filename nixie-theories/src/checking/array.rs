@@ -2,32 +2,31 @@
 //!
 //! Validates array theory inferences (select/store axioms).
 
-use super::{CheckResult, CheckerStats, Literal, TheoryChecker};
+#[cfg(test)]
+use super::CheckerStats;
+#[cfg(test)]
+use super::TheoryChecker;
+#[cfg(test)]
+use super::{CheckResult, Literal};
+#[cfg(test)]
 use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_time::Instant;
 
 /// Array theory checker
 #[derive(Debug)]
 pub struct ArrayChecker {
+    #[cfg(test)]
+    #[cfg(test)]
     stats: CheckerStats,
-    /// Whether to check extensionality axiom
-    check_extensionality: bool,
 }
 
 impl ArrayChecker {
     /// Create a new array checker
     pub fn new() -> Self {
         Self {
+            #[cfg(test)]
             stats: CheckerStats::default(),
-            check_extensionality: true,
-        }
-    }
-
-    /// Create with extensionality checking disabled
-    pub fn without_extensionality() -> Self {
-        Self {
-            stats: CheckerStats::default(),
-            check_extensionality: false,
         }
     }
 
@@ -36,6 +35,7 @@ impl ArrayChecker {
     /// - Read-over-write: select(store(a, i, v), i) = v
     /// - Read-over-write-miss: i != j => select(store(a, i, v), j) = select(a, j)
     /// - Extensionality: (forall i. select(a, i) = select(b, i)) => a = b
+    #[cfg(test)]
     fn check_array_conflict(&self, clause: &[Literal]) -> CheckResult {
         if clause.is_empty() {
             return CheckResult::Invalid("Empty conflict clause".to_string());
@@ -52,6 +52,7 @@ impl ArrayChecker {
     }
 
     /// Check array propagation.
+    #[cfg(test)]
     fn check_array_propagation(&self, literal: Literal, explanation: &[Literal]) -> CheckResult {
         if super::explanation_entails(literal, explanation) {
             CheckResult::Valid
@@ -63,17 +64,13 @@ impl ArrayChecker {
     }
 
     /// Check model for array consistency.
+    #[cfg(test)]
     fn check_array_model(&self, assignments: &[(TermId, bool)]) -> CheckResult {
         if assignments.is_empty() {
             CheckResult::Valid
         } else {
             CheckResult::Unknown("Array model consistency requires term evaluation".to_string())
         }
-    }
-
-    /// Enable/disable extensionality checking
-    pub fn set_extensionality(&mut self, enabled: bool) {
-        self.check_extensionality = enabled;
     }
 }
 
@@ -83,6 +80,7 @@ impl Default for ArrayChecker {
     }
 }
 
+#[cfg(test)]
 impl TheoryChecker for ArrayChecker {
     fn name(&self) -> &'static str {
         "array"

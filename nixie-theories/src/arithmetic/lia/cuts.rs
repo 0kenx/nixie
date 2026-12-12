@@ -229,7 +229,7 @@ impl LiaSolver {
     ///
     /// Reference: Gu, Nemhauser, Savelsbergh (1998), "Sequence Independent
     /// Lifting"; Wolsey, "Integer Programming", Chapter 8.
-    pub fn lift_gomory_cut(&self, cut: &mut LinExpr, var: VarId) -> bool {
+    pub(crate) fn lift_gomory_cut(&self, cut: &mut LinExpr, var: VarId) -> bool {
         // Intentionally a no-op: preserve validity by not modifying the cut.
         let _ = (&*cut, var);
         false
@@ -240,7 +240,7 @@ impl LiaSolver {
     /// Delegates to [`LiaSolver::lift_gomory_cut`], which is currently a
     /// validity-preserving no-op (see its documentation).  The cut is therefore
     /// returned unchanged.
-    pub fn lift_cut_all_vars(&self, cut: &mut LinExpr) {
+    pub(crate) fn lift_cut_all_vars(&self, cut: &mut LinExpr) {
         let vars: Vec<VarId> = cut.terms.iter().map(|(v, _)| *v).collect();
         for &var in &vars {
             let _ = self.lift_gomory_cut(cut, var);
@@ -252,7 +252,7 @@ impl LiaSolver {
     /// For a constraint: a_1*x_1 + a_2*x_2 + ... + a_n*x_n <= b
     /// where all a_i and x_i are integers, if gcd(a_1, a_2, ..., a_n) does not divide b,
     /// then the constraint is infeasible over integers.
-    pub fn check_gcd_infeasibility(coeffs: &[i64], bound: i64) -> bool {
+    pub(crate) fn check_gcd_infeasibility(coeffs: &[i64], bound: i64) -> bool {
         if coeffs.is_empty() {
             return false;
         }
@@ -267,25 +267,6 @@ impl LiaSolver {
         bound % g != 0
     }
 
-    /// Tighten bounds using GCD reasoning
-    ///
-    /// For: a_1*x_1 + a_2*x_2 + ... + a_n*x_n <= b
-    /// We can tighten to: a_1*x_1 + a_2*x_2 + ... + a_n*x_n <= floor(b / gcd) * gcd
-    pub fn tighten_bound(coeffs: &[i64], bound: i64) -> i64 {
-        if coeffs.is_empty() {
-            return bound;
-        }
-
-        let g = coeffs.iter().fold(0i64, |acc, &c| gcd(acc, c.abs()));
-
-        if g == 0 || g == 1 {
-            return bound;
-        }
-
-        // Tighten bound
-        (bound / g) * g
-    }
-
     /// Generate a Mixed-Integer Rounding (MIR) cut from the tableau row of `var`.
     ///
     /// For a single simplex row the Mixed-Integer Rounding cut coincides with the
@@ -296,7 +277,8 @@ impl LiaSolver {
     ///
     /// Reference: Marchand & Wolsey, "Aggregation and Mixed Integer Rounding to
     /// Solve MIPs" (2001) – MIR applied to a tableau row yields the GMI cut.
-    pub fn generate_mir_cut(&self, var: VarId, value: Rational64) -> Option<LinExpr> {
+    #[cfg(test)]
+    pub(crate) fn generate_mir_cut(&self, var: VarId, value: Rational64) -> Option<LinExpr> {
         if value.is_integer() {
             return None;
         }
@@ -311,7 +293,8 @@ impl LiaSolver {
     /// not tracked, a row that contains any continuous (e.g. slack) non-basic
     /// yields [`None`] rather than an unsound cut.  When it does fire, the cut is
     /// valid for the integer hull and separates the current fractional point.
-    pub fn generate_cg_cut(&self, var: VarId, value: Rational64) -> Option<LinExpr> {
+    #[cfg(test)]
+    pub(crate) fn generate_cg_cut(&self, var: VarId, value: Rational64) -> Option<LinExpr> {
         if value.is_integer() {
             return None;
         }
@@ -335,7 +318,12 @@ impl LiaSolver {
     /// Reference: Balas, "Disjunctive Programming" (1979); Cornuéjols (2008) –
     /// the GMI cut is the split cut for the elementary split on the basic
     /// variable.
-    pub fn generate_disjunctive_cut(&self, var: VarId, value: Rational64) -> Option<LinExpr> {
+    #[cfg(test)]
+    pub(crate) fn generate_disjunctive_cut(
+        &self,
+        var: VarId,
+        value: Rational64,
+    ) -> Option<LinExpr> {
         if value.is_integer() {
             return None;
         }
@@ -392,32 +380,6 @@ impl LiaSolver {
         // RHS is |cover| - 1
         cut.add_constant(-Rational64::from_integer((cover.len() as i64) - 1));
 
-        Some(cut)
-    }
-
-    /// Generate an extended cover cut (lifted cover cut)
-    ///
-    /// Extended cover cuts strengthen basic cover cuts by lifting coefficients
-    /// of variables not in the cover.
-    ///
-    /// For a cover cut sum(x_i for i in C) <= |C| - 1, we can add lifted variables:
-    /// sum(x_i for i in C) + sum(alpha_j * x_j for j not in C) <= |C| - 1
-    ///
-    /// where alpha_j is computed via lifting to maintain validity.
-    pub fn generate_extended_cover_cut(
-        &self,
-        coeffs: &[i64],
-        vars: &[VarId],
-        rhs: i64,
-    ) -> Option<LinExpr> {
-        // First generate a basic cover cut
-        let cut = self.generate_cover_cut(coeffs, vars, rhs)?;
-
-        // Lifting cover cuts requires solving small knapsack lifting problems to
-        // compute valid coefficients for the non-cover variables; a lift that is
-        // not validity preserving would remove integer-feasible points.  Until
-        // that is implemented we return the (valid) basic cover cut unchanged
-        // rather than adding unsound lifted terms.
         Some(cut)
     }
 }

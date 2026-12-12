@@ -90,7 +90,7 @@ impl LiaSolver {
     }
 
     /// Round the current solution to nearest integers
-    pub fn round_solution(&self) -> Vec<i64> {
+    pub(crate) fn round_solution(&self) -> Vec<i64> {
         self.int_vars
             .keys()
             .map(|&var| {

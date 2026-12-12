@@ -7,7 +7,7 @@ use super::*;
 impl ArithSolver {
     /// Cheap eager conflict probe for literal-assertion time: reports the
     /// bound-crossing conflicts only (see
-    /// [`Simplex::bound_crossing_conflict`]).  O(variables), no pivoting, no
+    /// `Simplex::bound_crossing_conflict`).  O(variables), no pivoting, no
     /// branch-and-bound – the full LP/integer feasibility solve stays with
     /// [`Self::check`] at final-check time.  A `None` result proves nothing.
     pub fn check_bound_conflicts(&mut self) -> Result<TheoryResult> {
@@ -191,7 +191,8 @@ impl ArithSolver {
     }
 
     /// The pending (undrained) request count – diagnostics only.
-    pub fn lia_branch_requests(&self) -> &[LiaBranchRequest] {
+    #[cfg(test)]
+    pub(crate) fn lia_branch_requests(&self) -> &[LiaBranchRequest] {
         &self.lia_branch_requests
     }
 

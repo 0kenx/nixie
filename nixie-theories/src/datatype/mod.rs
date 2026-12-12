@@ -27,9 +27,5 @@ pub(crate) mod constructor_theory;
 pub mod ground_check;
 mod solver;
 
-pub use constructor_theory::{
-    CaseBranch, ConstructorDefinition, ConstructorId, ConstructorPattern, ConstructorStats,
-    ConstructorTheory, DatatypeDefinition, DatatypeId, DisjointnessConstraint, InductionProof,
-    InductionProperty, InjectivityConstraint, SelectorDefinition,
-};
+pub use constructor_theory::{ConstructorId, DatatypeId};
 pub use solver::{Constructor, DatatypeDecl, DatatypeSolver, DatatypeSort, Field, Selector};

@@ -20,7 +20,7 @@ impl LiaSolver {
 
     /// Create a new LIA solver with custom LIA and Simplex configurations
     #[must_use]
-    pub fn with_configs(lia_config: LiaConfig, simplex_config: SimplexConfig) -> Self {
+    pub(crate) fn with_configs(lia_config: LiaConfig, simplex_config: SimplexConfig) -> Self {
         Self {
             simplex: Simplex::with_config(simplex_config),
             int_vars: FxHashMap::default(),

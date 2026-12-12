@@ -71,8 +71,6 @@ fn test_instantiation_strategy() {
 
     let pattern = EMatchingPattern {
         bound_vars: vec![1],
-        pattern: TermId::new(100),
-        body: TermId::new(200),
     };
 
     let insts = strategy.find_instantiations(&pattern);
@@ -109,7 +107,6 @@ fn test_array_eliminator() {
 fn test_elimination_result() {
     let result = EliminationResult {
         eliminated_var: 10,
-        result_formula: TermId::new(100),
 
         auxiliary_vars: vec![20, 21],
         auxiliary_constraints: vec![TermId::new(300)],
@@ -169,8 +166,6 @@ fn test_multiple_trigger_vars() {
 
     let pattern = EMatchingPattern {
         bound_vars: vec![1, 2],
-        pattern: TermId::new(100),
-        body: TermId::new(200),
     };
 
     let insts = strategy.find_instantiations(&pattern);

@@ -126,7 +126,7 @@ fn fully_evaluable(term: TermId, manager: &TermManager) -> bool {
 
 /// Try to decide a *pure* nonlinear-integer formula by exhaustive finite-domain
 /// enumeration. Diagnostic stub for now.
-pub fn try_decide_finite_domain_nia(
+pub(crate) fn try_decide_finite_domain_nia(
     assertions: &[TermId],
     manager: &TermManager,
 ) -> Option<NlDispatchResult> {
@@ -1393,7 +1393,7 @@ fn term_contains_store(term: TermId, manager: &TermManager) -> bool {
 /// `true` (an assertion that cannot be evaluated is *not* satisfied –
 /// the caller must treat the model as unverified).
 #[must_use]
-pub fn eval_assertions_true(
+pub(crate) fn eval_assertions_true(
     assertions: &[TermId],
     manager: &TermManager,
     env: &HashMap<TermId, BigInt>,

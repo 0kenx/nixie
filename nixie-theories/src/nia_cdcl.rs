@@ -48,7 +48,7 @@ const DEFAULT_MAX_CONFLICTS: u64 = 50_000;
 /// Entry point. Returns `Some(Sat)` on a concretely-verified integer model,
 /// `Some(Unsat)` when the relaxation is level-0 infeasible, or `None` to fall
 /// through. Bounded by a deadline and conflict budget so it never hangs.
-pub fn cdcl_nia_search(
+pub(crate) fn cdcl_nia_search(
     encode: &[TermId],
     verify: &[TermId],
     manager: &mut TermManager,

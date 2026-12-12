@@ -78,7 +78,7 @@ impl Default for Bound {
 }
 
 /// Bound tightening engine for LRA.
-pub struct BoundTightener {
+pub(crate) struct BoundTightener {
     /// Current bounds for each variable
     bounds: FxHashMap<VarId, Bound>,
     /// Propagation queue
@@ -91,7 +91,7 @@ pub struct BoundTightener {
 
 /// Statistics about bound tightening.
 #[derive(Clone, Debug, Default)]
-pub struct TighteningStats {
+pub(crate) struct TighteningStats {
     /// Number of bounds tightened
     pub bounds_tightened: usize,
     /// Number of propagations performed
@@ -224,7 +224,7 @@ impl BoundTightener {
     ///
     /// For constraint: a₁x₁ + a₂x₂ + ... + aₙxₙ ≤ b,
     /// we can derive: xᵢ ≤ (b - Σⱼ≠ᵢ aⱼxⱼ) / aᵢ
-    pub fn propagate_constraint(
+    pub(crate) fn propagate_constraint(
         &mut self,
         constraint: &LinearConstraint,
     ) -> Result<(), ()> {
@@ -288,7 +288,7 @@ impl BoundTightener {
     }
 
     /// Run bound propagation to fixed point.
-    pub fn propagate_to_fixpoint(
+    pub(crate) fn propagate_to_fixpoint(
         &mut self,
         constraints: &[LinearConstraint],
     ) -> Result<(), ()> {
@@ -313,7 +313,7 @@ impl BoundTightener {
     }
 
     /// Get all fixed variables (bounds are equal).
-    pub fn get_fixed_variables(&self) -> Vec<(VarId, BigRational)> {
+    pub(crate) fn get_fixed_variables(&self) -> Vec<(VarId, BigRational)> {
         self.bounds
             .iter()
             .filter_map(|(&var, bound)| {
@@ -385,11 +385,11 @@ impl LinearConstraint {
 }
 
 /// Interval arithmetic for bound propagation.
-pub struct IntervalAnalyzer;
+pub(crate) struct IntervalAnalyzer;
 
 impl IntervalAnalyzer {
     /// Compute the interval for a linear expression.
-    pub fn evaluate_expression(
+    pub(crate) fn evaluate_expression(
         expr: &[(VarId, BigRational)],
         bounds: &FxHashMap<VarId, Bound>,
     ) -> (Option<BigRational>, Option<BigRational>) {
@@ -440,7 +440,7 @@ impl IntervalAnalyzer {
     }
 
     /// Check if an expression is definitely positive/negative/zero.
-    pub fn sign_analysis(
+    pub(crate) fn sign_analysis(
         expr: &[(VarId, BigRational)],
         bounds: &FxHashMap<VarId, Bound>,
     ) -> SignResult {
@@ -465,7 +465,7 @@ impl IntervalAnalyzer {
 
 /// Result of sign analysis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SignResult {
+pub(crate) enum SignResult {
     /// Expression is definitely positive
     Positive,
     /// Expression is definitely negative

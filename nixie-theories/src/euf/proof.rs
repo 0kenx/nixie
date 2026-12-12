@@ -234,7 +234,8 @@ fn take_proof_children(step: &mut ProofStep, out: &mut Vec<ProofStep>) {
 ///
 /// Stores parent pointers with proof annotations.
 #[derive(Debug)]
-pub struct ProofForest {
+#[cfg(test)]
+pub(crate) struct ProofForest {
     /// Parent of each term (for union-find)
     parent: FxHashMap<TermId, TermId>,
     /// Proof from term to its parent
@@ -242,16 +243,17 @@ pub struct ProofForest {
     /// Rank for union-by-rank
     rank: FxHashMap<TermId, u32>,
 }
-
+#[cfg(test)]
 impl Default for ProofForest {
     fn default() -> Self {
         Self::new()
     }
 }
-
+#[cfg(test)]
 impl ProofForest {
     /// Create a new proof forest
     #[must_use]
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             parent: FxHashMap::default(),
@@ -261,6 +263,7 @@ impl ProofForest {
     }
 
     /// Make a term (ensure it exists)
+    #[cfg(test)]
     pub fn make(&mut self, term: TermId) {
         if let crate::prelude::hash_map::Entry::Vacant(e) = self.parent.entry(term) {
             e.insert(term);
@@ -270,6 +273,7 @@ impl ProofForest {
 
     /// Find the representative of a term
     #[must_use]
+    #[cfg(test)]
     pub fn find(&self, term: TermId) -> TermId {
         let mut current = term;
         while let Some(&parent) = self.parent.get(&current) {
@@ -282,6 +286,7 @@ impl ProofForest {
     }
 
     /// Union two terms with a proof
+    #[cfg(test)]
     pub fn union(&mut self, a: TermId, b: TermId, proof: ProofStep) {
         let root_a = self.find(a);
         let root_b = self.find(b);
@@ -308,80 +313,6 @@ impl ProofForest {
                 self.rank.insert(root_a, rank_a + 1);
             }
         }
-    }
-
-    /// Explain why two terms are equal
-    pub fn explain(&self, a: TermId, b: TermId) -> Option<ProofStep> {
-        if a == b {
-            return Some(ProofStep::Refl { term: a });
-        }
-
-        // Find paths from a and b to their common root
-        let path_a = self.path_to_root(a);
-        let path_b = self.path_to_root(b);
-
-        if path_a.is_empty() || path_b.is_empty() {
-            return None;
-        }
-
-        // Check if they have the same root
-        if path_a.last() != path_b.last() {
-            return None;
-        }
-
-        // Build proof: a →* root ←* b
-        let proof_a_to_root = self.build_proof_path(&path_a)?;
-        let proof_b_to_root = self.build_proof_path(&path_b)?;
-
-        // Combine: a = root ∧ b = root → a = b
-        Some(ProofStep::Trans {
-            left: Box::new(proof_a_to_root),
-            right: Box::new(ProofStep::Symm {
-                proof: Box::new(proof_b_to_root),
-            }),
-        })
-    }
-
-    /// Find path from term to root
-    fn path_to_root(&self, term: TermId) -> Vec<TermId> {
-        let mut path = vec![term];
-        let mut current = term;
-
-        while let Some(&parent) = self.parent.get(&current) {
-            if parent == current {
-                break;
-            }
-            path.push(parent);
-            current = parent;
-        }
-
-        path
-    }
-
-    /// Build proof for a path
-    fn build_proof_path(&self, path: &[TermId]) -> Option<ProofStep> {
-        if path.len() == 1 {
-            return Some(ProofStep::Refl { term: path[0] });
-        }
-
-        let mut current_proof = self.proof_to_parent.get(&path[0])?.clone();
-
-        for &term in path.iter().take(path.len() - 1).skip(1) {
-            let next_proof = self.proof_to_parent.get(&term)?.clone();
-            current_proof = ProofStep::Trans {
-                left: Box::new(current_proof),
-                right: Box::new(next_proof),
-            };
-        }
-
-        Some(current_proof)
-    }
-
-    /// Reset the forest
-    pub fn reset(&mut self) {
-        self.parent.clear();
-        self.proof_to_parent.clear();
-        self.rank.clear();
     }
 }
 
@@ -439,35 +370,38 @@ impl fmt::Display for Conflict {
 
 /// Proof manager for EUF solver
 #[derive(Debug)]
-pub struct ProofManager {
+#[cfg(test)]
+pub(crate) struct ProofManager {
     /// Proof forest
     forest: ProofForest,
-    /// Conflicts detected
-    conflicts: Vec<Conflict>,
 }
 
+#[cfg(test)]
 impl Default for ProofManager {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl ProofManager {
     /// Create a new proof manager
     #[must_use]
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             forest: ProofForest::new(),
-            conflicts: Vec::new(),
         }
     }
 
     /// Add a term
+    #[cfg(test)]
     pub fn add_term(&mut self, term: TermId) {
         self.forest.make(term);
     }
 
     /// Merge two terms with a proof
+    #[cfg(test)]
     pub fn merge(&mut self, a: TermId, b: TermId, proof: ProofStep) {
         self.forest.make(a);
         self.forest.make(b);
@@ -476,38 +410,9 @@ impl ProofManager {
 
     /// Check if two terms are equal
     #[must_use]
+    #[cfg(test)]
     pub fn are_equal(&self, a: TermId, b: TermId) -> bool {
         self.forest.find(a) == self.forest.find(b)
-    }
-
-    /// Explain why two terms are equal
-    pub fn explain(&self, a: TermId, b: TermId) -> Option<ProofStep> {
-        self.forest.explain(a, b)
-    }
-
-    /// Record a conflict
-    pub fn add_conflict(&mut self, left: TermId, right: TermId, diseq_reason: u32) {
-        if let Some(proof) = self.explain(left, right) {
-            self.conflicts
-                .push(Conflict::new(left, right, proof, diseq_reason));
-        }
-    }
-
-    /// Get all conflicts
-    #[must_use]
-    pub fn conflicts(&self) -> &[Conflict] {
-        &self.conflicts
-    }
-
-    /// Clear conflicts
-    pub fn clear_conflicts(&mut self) {
-        self.conflicts.clear();
-    }
-
-    /// Reset the manager
-    pub fn reset(&mut self) {
-        self.forest.reset();
-        self.conflicts.clear();
     }
 }
 

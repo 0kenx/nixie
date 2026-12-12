@@ -94,7 +94,7 @@ impl FpGoal<'_> {
     /// Collect FP constraints from a term (extended version with additional
     /// tracking), driven by an explicit worklist -- see the module doc for why
     /// this single function now covers what used to be two.
-    pub fn collect_fp_constraints_extended(
+    pub(crate) fn collect_fp_constraints_extended(
         &self,
         term: TermId,
         manager: &TermManager,

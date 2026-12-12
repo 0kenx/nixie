@@ -113,7 +113,8 @@ enum IncAdd {
 
 /// Result of a single-source shortest-path run: per-node distance and
 /// predecessor edge (see `DiffLogicSolver::sssp_from`).
-pub type SsspResult = (Vec<Option<Rational64>>, Vec<Option<usize>>);
+#[cfg(test)]
+pub(crate) type SsspResult = (Vec<Option<Rational64>>, Vec<Option<usize>>);
 
 /// Difference Logic Theory Solver
 ///
@@ -220,7 +221,8 @@ impl DiffLogicSolver {
     /// Whether the dense core is installed (active or degraded). Integer
     /// solvers install it eagerly at construction (see
     /// [`DiffLogicSolver::with_config`]); real solvers never do.
-    pub fn dense_active(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn dense_active(&self) -> bool {
         self.dense.is_some()
     }
 
@@ -251,13 +253,8 @@ impl DiffLogicSolver {
         Some(id)
     }
 
-    /// Dense-core node of `term`, if interned.
-    pub fn dense_node_of(&self, term: TermId) -> Option<u32> {
-        self.dense_terms.get(&term).copied()
-    }
-
     /// Whether `k` fits the dense core's exact integer envelope.
-    pub fn dense_weight_ok(k: i64) -> bool {
+    pub(crate) fn dense_weight_ok(k: i64) -> bool {
         k.unsigned_abs() <= DL_MAX_ABS_WEIGHT as u64
     }
 
@@ -682,7 +679,14 @@ impl DiffLogicSolver {
     /// bound* on the true shortest path `d(y, x)`, so it over-reports. For
     /// sound theory propagation use [`Self::entailed_reason`], which computes
     /// the actual shortest path.
-    pub fn would_conflict(&mut self, x: TermId, y: TermId, c: Rational64, strict: bool) -> bool {
+    #[cfg(test)]
+    pub(crate) fn would_conflict(
+        &mut self,
+        x: TermId,
+        y: TermId,
+        c: Rational64,
+        strict: bool,
+    ) -> bool {
         if !self.distances_valid
             && let DiffLogicResult::Conflict(_) = self.check()
         {
@@ -701,11 +705,6 @@ impl DiffLogicSolver {
         }
     }
 
-    /// Look up the difference-logic variable for a term, if registered.
-    pub fn get_diff_var(&self, term: TermId) -> Option<DiffVar> {
-        self.graph.get_var(term)
-    }
-
     /// Run single-source shortest path from `src` over the sparse constraint
     /// edges.
     ///
@@ -718,7 +717,8 @@ impl DiffLogicSolver {
     /// shortest-path distance `d(src, node)` over asserted edges, not a
     /// multi-source distance difference (a lower bound – see
     /// [`Self::would_conflict`]).
-    pub fn sssp_from(&self, src: DiffVar) -> Option<SsspResult> {
+    #[cfg(test)]
+    pub(crate) fn sssp_from(&self, src: DiffVar) -> Option<SsspResult> {
         let zero = Rational64::from_integer(0);
         let n = self.graph.num_vars() as usize;
         let mut dist: Vec<Option<Rational64>> = vec![None; n];
@@ -767,6 +767,7 @@ impl DiffLogicSolver {
 
     /// Reconstruct the asserted-atom origins on the predecessor path
     /// `src -> ... -> x`, in path order. Returns an empty `Vec` if `x == src`.
+    #[cfg(test)]
     fn reason_path(&self, src: DiffVar, x: DiffVar, pred: &[Option<usize>]) -> Vec<TermId> {
         if x == src {
             return Vec::new();
@@ -801,7 +802,8 @@ impl DiffLogicSolver {
     /// (or `< c` if `strict`), requiring the ACTUAL `d(yv, xv) ≤ c_eff`, or
     /// `None`. Integer tightening applies for `strict`. Returns `None` for an
     /// empty reason path (a trivial bound not derived from asserted atoms).
-    pub fn entailed_from_sssp(
+    #[cfg(test)]
+    pub(crate) fn entailed_from_sssp(
         &self,
         xv: DiffVar,
         yv: DiffVar,
@@ -835,7 +837,8 @@ impl DiffLogicSolver {
     /// (or `x - y < c` when `strict`), or `None` if the bound is not entailed
     /// by the currently-asserted difference constraints. See
     /// [`Self::entailed_from_sssp`] for the soundness argument.
-    pub fn entailed_reason(
+    #[cfg(test)]
+    pub(crate) fn entailed_reason(
         &self,
         x: TermId,
         y: TermId,

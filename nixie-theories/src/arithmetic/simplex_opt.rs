@@ -49,7 +49,7 @@ fn checked_neg(r: Rational64) -> Option<Rational64> {
 
 /// Status of a simplex optimization call.
 #[derive(Debug, Clone, PartialEq)]
-pub enum SimplexOptStatus {
+pub(crate) enum SimplexOptStatus {
     /// Optimal value found.
     Optimal(Rational64),
     /// Objective is unbounded (can be improved without limit).
@@ -152,7 +152,7 @@ impl Simplex {
     /// - [`SimplexOptStatus::Unknown`] – pivot limit hit; result undetermined.
     ///
     /// Uses Bland's rule throughout to prevent cycling.
-    pub fn optimize_linexpr(&mut self, obj: &LinExpr) -> SimplexOptStatus {
+    pub(crate) fn optimize_linexpr(&mut self, obj: &LinExpr) -> SimplexOptStatus {
         // Phase 0: verify feasibility and find a primal feasible point.
         if self.check().is_err() {
             return SimplexOptStatus::Infeasible;

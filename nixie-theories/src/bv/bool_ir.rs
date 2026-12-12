@@ -131,7 +131,7 @@ impl BoolIr {
     /// materializer re-seeds from the *current* level-0 units each time,
     /// so a stale fold from a previous (possibly popped) scope can never
     /// canonicalize a later circuit.
-    pub fn clear_fold_snapshot(&mut self) {
+    pub(crate) fn clear_fold_snapshot(&mut self) {
         self.pinned.clear();
         self.folded.clear();
     }
@@ -245,7 +245,7 @@ impl BoolIr {
     /// order (children before parents, mostly), requeuing parents of
     /// folded nodes.  Sound by construction: a fold entry maps a node to
     /// a literal that is equal to it under the pins.
-    pub fn refold_consts(&mut self) -> usize {
+    pub(crate) fn refold_consts(&mut self) -> usize {
         let mut folded_count = 0usize;
         // Seed: pinned vars fold to their constant.
         for (i, node) in self.nodes.iter().enumerate() {
@@ -320,7 +320,7 @@ impl BoolIr {
     /// *same signal* (same node, any polarity) – the check the equality
     /// encoder uses to fold bit-pair comparisons (`encode_eq_node`'s
     /// var-equality check, lifted to nodes).
-    pub fn same_signal(&self, a: u32, b: u32) -> Option<bool> {
+    pub(crate) fn same_signal(&self, a: u32, b: u32) -> Option<bool> {
         let (ca, cb) = (self.canonical(a), self.canonical(b));
         if ca == cb {
             Some(true)

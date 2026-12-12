@@ -89,7 +89,7 @@ fn test_card_propagator_add_constraint() {
     let mut prop = CardPropagator::new();
     let var = SetVarId(0);
 
-    let constraint = CardConstraint::new(var, CardConstraintKind::Le, 10, 0);
+    let constraint = CardConstraint::new(var, CardConstraintKind::Le, 10);
     assert!(prop.add_constraint(constraint).is_ok());
 
     let domain = prop.get_domain(var);
@@ -101,11 +101,11 @@ fn test_card_propagator_conflict() {
     let mut prop = CardPropagator::new();
     let var = SetVarId(0);
 
-    prop.add_constraint(CardConstraint::new(var, CardConstraintKind::Ge, 10, 0))
+    prop.add_constraint(CardConstraint::new(var, CardConstraintKind::Ge, 10))
         .expect("test operation should succeed");
 
     // This should conflict
-    let result = prop.add_constraint(CardConstraint::new(var, CardConstraintKind::Le, 5, 0));
+    let result = prop.add_constraint(CardConstraint::new(var, CardConstraintKind::Le, 5));
     assert!(result.is_err());
 }
 

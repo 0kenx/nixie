@@ -206,7 +206,7 @@ impl<'a> TermPolyTranslator<'a> {
     }
 
     /// Return the variable mapping (for model extraction).
-    pub fn var_cache(&self) -> &HashMap<TermId, u32> {
+    pub(crate) fn var_cache(&self) -> &HashMap<TermId, u32> {
         &self.var_cache
     }
 }

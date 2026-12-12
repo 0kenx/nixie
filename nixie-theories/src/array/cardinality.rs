@@ -8,14 +8,20 @@
 //!
 //! Reference: Z3's array cardinality reasoning and finite model finding
 
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
+#[cfg(test)]
 use core::fmt;
+#[cfg(test)]
 use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_core::error::{NixieError, Result};
 
 /// Cardinality bound for a set/domain
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CardinalityBound {
+#[cfg(test)]
+pub(crate) enum CardinalityBound {
     /// Exactly n elements
     Exact(u64),
     /// At most n elements
@@ -27,7 +33,7 @@ pub enum CardinalityBound {
     /// Infinite (unbounded)
     Infinite,
 }
-
+#[cfg(test)]
 impl fmt::Display for CardinalityBound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -39,14 +45,16 @@ impl fmt::Display for CardinalityBound {
         }
     }
 }
-
+#[cfg(test)]
 impl CardinalityBound {
     /// Check if this bound is finite
+    #[cfg(test)]
     pub fn is_finite(&self) -> bool {
         !matches!(self, CardinalityBound::Infinite)
     }
 
     /// Get the maximum value (if finite)
+    #[cfg(test)]
     pub fn max_value(&self) -> Option<u64> {
         match self {
             CardinalityBound::Exact(n) | CardinalityBound::AtMost(n) => Some(*n),
@@ -56,6 +64,7 @@ impl CardinalityBound {
     }
 
     /// Get the minimum value
+    #[cfg(test)]
     pub fn min_value(&self) -> u64 {
         match self {
             CardinalityBound::Exact(n) | CardinalityBound::AtLeast(n) => *n,
@@ -65,6 +74,7 @@ impl CardinalityBound {
     }
 
     /// Intersect two cardinality bounds
+    #[cfg(test)]
     pub fn intersect(&self, other: &Self) -> Option<Self> {
         match (self, other) {
             (CardinalityBound::Exact(n1), CardinalityBound::Exact(n2)) => {
@@ -129,7 +139,8 @@ impl CardinalityBound {
 
 /// Cardinality constraint for arrays
 #[derive(Debug, Clone)]
-pub struct ArrayCardinalityConstraint {
+#[cfg(test)]
+pub(crate) struct ArrayCardinalityConstraint {
     /// Array variable
     pub array: u32,
     /// Domain cardinality (number of valid indices)
@@ -140,8 +151,10 @@ pub struct ArrayCardinalityConstraint {
     pub modified_locations: Option<CardinalityBound>,
 }
 
+#[cfg(test)]
 impl ArrayCardinalityConstraint {
     /// Create a new cardinality constraint
+    #[cfg(test)]
     pub fn new(array: u32) -> Self {
         Self {
             array,
@@ -152,92 +165,75 @@ impl ArrayCardinalityConstraint {
     }
 
     /// Set domain cardinality
-    pub fn with_domain_cardinality(mut self, bound: CardinalityBound) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_domain_cardinality(mut self, bound: CardinalityBound) -> Self {
         self.domain_cardinality = bound;
         self
     }
 
     /// Set range cardinality
-    pub fn with_range_cardinality(mut self, bound: CardinalityBound) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_range_cardinality(mut self, bound: CardinalityBound) -> Self {
         self.range_cardinality = bound;
         self
     }
 
-    /// Set modified locations bound
-    pub fn with_modified_locations(mut self, bound: CardinalityBound) -> Self {
-        self.modified_locations = Some(bound);
-        self
-    }
-
     /// Check if this is a finite array
+    #[cfg(test)]
     pub fn is_finite(&self) -> bool {
         self.domain_cardinality.is_finite()
     }
 }
 
 /// Cardinality constraint manager for arrays
-pub struct CardinalityConstraintManager {
+#[cfg(test)]
+pub(crate) struct CardinalityConstraintManager {
     /// Constraints for each array
     constraints: FxHashMap<u32, ArrayCardinalityConstraint>,
-    /// Global domain bounds (for index sorts)
-    domain_bounds: FxHashMap<u32, CardinalityBound>,
     /// Pigeonhole constraints
     pigeonhole_constraints: Vec<PigeonholeConstraint>,
 }
 
 /// Pigeonhole principle constraint
 #[derive(Debug, Clone)]
-pub struct PigeonholeConstraint {
+#[cfg(test)]
+pub(crate) struct PigeonholeConstraint {
     /// Number of pigeons
     pub num_pigeons: u64,
     /// Number of holes
     pub num_holes: u64,
-    /// Array representing the mapping
-    pub array: u32,
-    /// Indices (pigeons)
-    pub indices: Vec<u32>,
 }
-
+#[cfg(test)]
 impl Default for CardinalityConstraintManager {
     fn default() -> Self {
         Self::new()
     }
 }
-
+#[cfg(test)]
 impl CardinalityConstraintManager {
     /// Create a new manager
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             constraints: FxHashMap::default(),
-            domain_bounds: FxHashMap::default(),
             pigeonhole_constraints: Vec::new(),
         }
     }
 
     /// Add a cardinality constraint
+    #[cfg(test)]
     pub fn add_constraint(&mut self, constraint: ArrayCardinalityConstraint) {
         self.constraints.insert(constraint.array, constraint);
     }
 
     /// Get constraint for an array
-    pub fn get_constraint(&self, array: u32) -> Option<&ArrayCardinalityConstraint> {
+    #[cfg(test)]
+    pub(crate) fn get_constraint(&self, array: u32) -> Option<&ArrayCardinalityConstraint> {
         self.constraints.get(&array)
     }
 
-    /// Set domain bound for a sort
-    pub fn set_domain_bound(&mut self, sort: u32, bound: CardinalityBound) {
-        self.domain_bounds.insert(sort, bound);
-    }
-
-    /// Get domain bound for a sort
-    pub fn get_domain_bound(&self, sort: u32) -> CardinalityBound {
-        self.domain_bounds
-            .get(&sort)
-            .copied()
-            .unwrap_or(CardinalityBound::Infinite)
-    }
-
     /// Add a pigeonhole constraint
+    #[cfg(test)]
     pub fn add_pigeonhole(&mut self, constraint: PigeonholeConstraint) -> Result<()> {
         // Check if constraint is satisfiable
         if constraint.num_pigeons > constraint.num_holes {
@@ -250,7 +246,8 @@ impl CardinalityConstraintManager {
     }
 
     /// Check if pigeonhole principle applies
-    pub fn check_pigeonhole(&self) -> Option<Vec<TermId>> {
+    #[cfg(test)]
+    pub(crate) fn check_pigeonhole(&self) -> Option<Vec<TermId>> {
         for constraint in &self.pigeonhole_constraints {
             if constraint.num_pigeons > constraint.num_holes {
                 // Violation found
@@ -261,7 +258,8 @@ impl CardinalityConstraintManager {
     }
 
     /// Infer cardinality bounds from array operations
-    pub fn infer_bounds(&mut self, array: u32, operations: &[ArrayOperation]) {
+    #[cfg(test)]
+    pub(crate) fn infer_bounds(&mut self, array: u32, operations: &[ArrayOperation]) {
         let mut constraint = self
             .constraints
             .remove(&array)
@@ -275,9 +273,6 @@ impl CardinalityConstraintManager {
                 ArrayOperation::Store { indices, value, .. } => {
                     modified_locations.insert(indices.clone());
                     range_values.insert(*value);
-                }
-                ArrayOperation::Select { .. } => {
-                    // Doesn't affect cardinality
                 }
             }
         }
@@ -303,71 +298,51 @@ impl CardinalityConstraintManager {
     }
 
     /// Generate finite model finding constraints
-    pub fn generate_finite_model_constraints(&self, array: u32) -> Vec<FiniteModelConstraint> {
+    #[cfg(test)]
+    pub(crate) fn generate_finite_model_constraints(
+        &self,
+        array: u32,
+    ) -> Vec<FiniteModelConstraint> {
         let mut constraints = Vec::new();
 
         if let Some(constraint) = self.constraints.get(&array) {
-            if let Some(max_domain) = constraint.domain_cardinality.max_value() {
+            if constraint.domain_cardinality.max_value().is_some() {
                 // Generate domain enumeration
-                constraints.push(FiniteModelConstraint::DomainEnumeration {
-                    array,
-                    max_size: max_domain,
-                });
+                constraints.push(FiniteModelConstraint::DomainEnumeration {});
             }
 
-            if let Some(max_range) = constraint.range_cardinality.max_value() {
+            if constraint.range_cardinality.max_value().is_some() {
                 // Generate range bound
-                constraints.push(FiniteModelConstraint::RangeBound {
-                    array,
-                    max_distinct_values: max_range,
-                });
+                constraints.push(FiniteModelConstraint::RangeBound {});
             }
         }
 
         constraints
     }
-
-    /// Clear all constraints
-    pub fn clear(&mut self) {
-        self.constraints.clear();
-        self.domain_bounds.clear();
-        self.pigeonhole_constraints.clear();
-    }
 }
 
 /// Array operation for cardinality analysis
 #[derive(Debug, Clone)]
-pub enum ArrayOperation {
-    /// Select operation
-    Select { array: u32, indices: Vec<u32> },
+#[cfg(test)]
+pub(crate) enum ArrayOperation {
     /// Store operation
-    Store {
-        array: u32,
-        indices: Vec<u32>,
-        value: u32,
-    },
+    Store { indices: Vec<u32>, value: u32 },
 }
 
 /// Finite model finding constraint
 #[derive(Debug, Clone)]
-pub enum FiniteModelConstraint {
+#[cfg(test)]
+pub(crate) enum FiniteModelConstraint {
     /// Enumerate domain up to a maximum size
-    DomainEnumeration { array: u32, max_size: u64 },
+    DomainEnumeration {},
     /// Bound the number of distinct range values
-    RangeBound {
-        array: u32,
-        max_distinct_values: u64,
-    },
-    /// Symmetry breaking for finite arrays
-    SymmetryBreaking {
-        array: u32,
-        pattern: SymmetryPattern,
-    },
+    RangeBound {},
 }
 
 /// Symmetry pattern for finite arrays
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SymmetryPattern {
+#[cfg(test)]
+pub(crate) enum SymmetryPattern {
     /// Lexicographic ordering
     Lexicographic,
     /// Value-based ordering
@@ -377,7 +352,8 @@ pub enum SymmetryPattern {
 }
 
 /// Cardinality reasoning engine
-pub struct CardinalityReasoner {
+#[cfg(test)]
+pub(crate) struct CardinalityReasoner {
     /// Constraint manager
     manager: CardinalityConstraintManager,
     /// Conflict detection
@@ -386,23 +362,20 @@ pub struct CardinalityReasoner {
 
 /// Cardinality conflict
 #[derive(Debug, Clone)]
-pub struct CardinalityConflict {
-    /// Array involved
-    pub array: u32,
-    /// Conflicting bounds
-    pub bounds: Vec<CardinalityBound>,
-    /// Explanation
-    pub explanation: String,
-}
+#[cfg(test)]
+pub(crate) struct CardinalityConflict {}
 
+#[cfg(test)]
 impl Default for CardinalityReasoner {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl CardinalityReasoner {
     /// Create a new reasoner
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             manager: CardinalityConstraintManager::new(),
@@ -411,11 +384,13 @@ impl CardinalityReasoner {
     }
 
     /// Add a constraint
+    #[cfg(test)]
     pub fn add_constraint(&mut self, constraint: ArrayCardinalityConstraint) {
         self.manager.add_constraint(constraint);
     }
 
     /// Propagate cardinality constraints
+    #[cfg(test)]
     pub fn propagate(&mut self) -> Result<Vec<CardinalityImplication>> {
         let mut implications = Vec::new();
 
@@ -427,7 +402,7 @@ impl CardinalityReasoner {
         }
 
         // Derive bounds through constraint propagation
-        for (&array, constraint) in &self.manager.constraints {
+        for constraint in self.manager.constraints.values() {
             // Domain-range relationship
             if let (Some(domain_max), Some(range_max)) = (
                 constraint.domain_cardinality.max_value(),
@@ -435,11 +410,7 @@ impl CardinalityReasoner {
             ) && range_max > domain_max
             {
                 // More distinct values than domain elements is impossible
-                self.conflicts.push(CardinalityConflict {
-                    array,
-                    bounds: vec![constraint.domain_cardinality, constraint.range_cardinality],
-                    explanation: "Range cardinality exceeds domain cardinality".to_string(),
-                });
+                self.conflicts.push(CardinalityConflict {});
                 return Err(NixieError::Unsupported(
                     "Cardinality conflict detected".to_string(),
                 ));
@@ -449,11 +420,7 @@ impl CardinalityReasoner {
             if let Some(domain_max) = constraint.domain_cardinality.max_value() {
                 let range_min = constraint.range_cardinality.min_value();
                 if range_min > domain_max {
-                    self.conflicts.push(CardinalityConflict {
-                        array,
-                        bounds: vec![constraint.domain_cardinality, constraint.range_cardinality],
-                        explanation: "Range minimum exceeds domain maximum".to_string(),
-                    });
+                    self.conflicts.push(CardinalityConflict {});
                     return Err(NixieError::Unsupported(
                         "Cardinality conflict detected".to_string(),
                     ));
@@ -474,53 +441,19 @@ impl CardinalityReasoner {
                 if let CardinalityBound::Exact(n) = constraint.domain_cardinality
                     && modified_bound.min_value() == n
                 {
-                    implications.push(CardinalityImplication {
-                        array,
-                        bound_type: BoundType::Range,
-                        old_bound: constraint.range_cardinality,
-                        new_bound: CardinalityBound::AtMost(n),
-                    });
+                    implications.push(CardinalityImplication {});
                 }
             }
         }
 
         Ok(implications)
     }
-
-    /// Get manager
-    pub fn manager(&self) -> &CardinalityConstraintManager {
-        &self.manager
-    }
-
-    /// Get mutable manager
-    pub fn manager_mut(&mut self) -> &mut CardinalityConstraintManager {
-        &mut self.manager
-    }
-
-    /// Get conflicts
-    pub fn get_conflicts(&self) -> &[CardinalityConflict] {
-        &self.conflicts
-    }
-
-    /// Clear all state
-    pub fn clear(&mut self) {
-        self.manager.clear();
-        self.conflicts.clear();
-    }
 }
 
 /// Cardinality implication (derived bound)
 #[derive(Debug, Clone)]
-pub struct CardinalityImplication {
-    /// Array affected
-    pub array: u32,
-    /// Type of bound
-    pub bound_type: BoundType,
-    /// Old bound
-    pub old_bound: CardinalityBound,
-    /// New bound
-    pub new_bound: CardinalityBound,
-}
+#[cfg(test)]
+pub(crate) struct CardinalityImplication {}
 
 /// Type of cardinality bound
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

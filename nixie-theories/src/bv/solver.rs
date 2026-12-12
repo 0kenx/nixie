@@ -664,7 +664,7 @@ impl BvSolver {
 
     /// Worktree test accessor: pin a circuit bit var to a constant.
     #[cfg(test)]
-    pub fn pin_for_test(&mut self, var: nixie_sat::Var, value: bool) {
+    pub(crate) fn pin_for_test(&mut self, var: nixie_sat::Var, value: bool) {
         let lit = if value {
             nixie_sat::Lit::pos(var)
         } else {
@@ -675,11 +675,11 @@ impl BvSolver {
 
     /// Worktree test accessor: unpin is a no-op marker (tests re-build).
     #[cfg(test)]
-    pub fn unpin_for_test(&mut self, _var: nixie_sat::Var) {}
+    pub(crate) fn unpin_for_test(&mut self, _var: nixie_sat::Var) {}
 
     /// Worktree test accessor: solve the embedded instance.
     #[cfg(test)]
-    pub fn check_embedded_for_test(&mut self) -> nixie_sat::SolverResult {
+    pub(crate) fn check_embedded_for_test(&mut self) -> nixie_sat::SolverResult {
         // Mirror check_body's entry: deferred IR circuits must become
         // clauses before the solve (this entry bypasses check(), so the
         // blast-only tests under NIXIE_BV_IR=1 were solving an instance
@@ -699,12 +699,6 @@ impl BvSolver {
             .map(|(t, v)| (t, v.width, v.bits.as_slice()))
     }
 
-    /// Every currently defined bit-vector circuit term, in unspecified order.
-    /// Pair with `get_value_big` to inspect values chosen by the circuit.
-    pub fn circuit_terms(&self) -> impl Iterator<Item = TermId> + '_ {
-        self.slb_iter().map(|(t, _)| t)
-    }
-
     /// Debug-only (worktree instrumentation): Bool nodes with their vars.
     #[cfg_attr(not(feature = "std"), allow(dead_code))]
     pub fn debug_bool_nodes(&self) -> impl Iterator<Item = (TermId, nixie_sat::Var)> + '_ {
@@ -722,7 +716,7 @@ impl BvSolver {
     /// constant-flow regression tests to assert that folded results *are*
     /// the constants (not fresh variables pinned to them).
     #[cfg(test)]
-    pub fn const_bit_value(&self, var: nixie_sat::Var) -> Option<bool> {
+    pub(crate) fn const_bit_value(&self, var: nixie_sat::Var) -> Option<bool> {
         if var == self.const_true {
             Some(true)
         } else if var == self.const_false {
@@ -1084,7 +1078,7 @@ impl BvSolver {
     /// `value` supplies the low 64 bits; every higher bit of a wider vector is
     /// pinned to `0`, which is only the intended meaning when the constant
     /// really does fit in a `u64`.  A caller holding a *wider* constant must
-    /// use [`Self::assert_const_big`] (or [`Self::assert_const_limbs`]):
+    /// use [`Self::assert_const_big`] (or `Self::assert_const_limbs`):
     /// truncating it to a `u64` here would pin the wrong bits and admit
     /// assignments the constant forbids – the shape that answered `sat` for
     /// `x = 2^64 ∧ x <u 1` at width 128.
@@ -1119,7 +1113,7 @@ impl BvSolver {
     /// beyond the end of the slice reads as `0`, which is the value of that bit
     /// in the little-endian encoding – not a fallback.  See
     /// [`Self::assert_const`] for the return value.
-    pub fn assert_const_limbs(&mut self, term: TermId, limbs: &[u64], width: u32) -> bool {
+    pub(crate) fn assert_const_limbs(&mut self, term: TermId, limbs: &[u64], width: u32) -> bool {
         let bv = self.new_bv(term, width).clone();
         if bv.width != width {
             return false;
@@ -1898,7 +1892,7 @@ impl BvSolver {
     /// `bvmul` encoding with the CEGAR switch: when the configured
     /// abstraction width is set, the term's width is at least it, and BOTH
     /// operands are already-blasted non-constant wires, the term is
-    /// abstracted ([`Self::abstract_mul`]) instead of bit-blasted; every
+    /// abstracted (`Self::abstract_mul`) instead of bit-blasted; every
     /// other case (abstraction off, too narrow, or a constant operand whose
     /// exact circuit constant-folds cheaply) takes the exact circuit.  With
     /// abstraction off this is `bv_mul` exactly – the general CDCL(T) path's
@@ -1957,7 +1951,7 @@ impl BvSolver {
     ///
     /// Returns `false` (and encodes nothing) when the operands are not
     /// blasted at equal widths.
-    pub fn abstract_mul(&mut self, result: TermId, a: TermId, b: TermId) -> bool {
+    pub(crate) fn abstract_mul(&mut self, result: TermId, a: TermId, b: TermId) -> bool {
         let Some((va, vb)) = self.binop_bits(a, b) else {
             return false;
         };
@@ -2091,7 +2085,13 @@ impl BvSolver {
     ///
     /// Returns `false` (encoding nothing) when the operands are not
     /// blasted at equal widths.
-    pub fn abstract_udiv_urem(&mut self, result: TermId, a: TermId, b: TermId, urem: bool) -> bool {
+    pub(crate) fn abstract_udiv_urem(
+        &mut self,
+        result: TermId,
+        a: TermId,
+        b: TermId,
+        urem: bool,
+    ) -> bool {
         let Some((va, vb)) = self.binop_bits(a, b) else {
             return false;
         };
@@ -2416,12 +2416,6 @@ impl BvSolver {
     // ordinary signal variables and never emit a clause that unit propagation
     // would immediately subsume.
 
-    /// Test-only override of the `mul_array_default` memo (the env memo is
-    /// process-wide, so in-process tests set the field directly).
-    pub fn enable_mul_array_for_test(&mut self) {
-        self.mul_array = true;
-    }
-
     /// The IR literal of a bit variable: its recorded definition's node
     /// (inlined – the var itself disappears from the circuit) or a fresh
     /// leaf node.
@@ -2664,7 +2658,7 @@ impl BvSolver {
     /// read at construction, which parallel tests in one process cannot
     /// flip per-solver).
     #[cfg(test)]
-    pub fn enable_const_flow_for_test(&mut self) {
+    pub(crate) fn enable_const_flow_for_test(&mut self) {
         self.const_flow_enabled = true;
     }
 

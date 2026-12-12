@@ -505,7 +505,8 @@ impl FsmModel {
     /// tests, tooling and certificate building; an empty list with a
     /// missing-word `Err` distinguishes an unasked query from one with no
     /// accepting states.
-    pub fn acceptance_reach_atoms(
+    #[cfg(test)]
+    pub(crate) fn acceptance_reach_atoms(
         &self,
         a: AutomatonHandle,
         word: &[u32],
@@ -519,31 +520,6 @@ impl FsmModel {
             .ok_or(FsmError("acceptance not queried for this word"))?
             .iter()
             .map(|&(qf, atom)| (qf as usize, atom))
-            .collect())
-    }
-
-    /// The automaton's state count.
-    pub fn num_states(&self, a: AutomatonHandle) -> Result<usize, FsmError> {
-        Ok(self.automaton(a)?.states as usize)
-    }
-
-    /// The automaton's alphabet size.
-    pub fn alphabet_size(&self, a: AutomatonHandle) -> Result<usize, FsmError> {
-        Ok(self.automaton(a)?.alphabet as usize)
-    }
-
-    /// The automaton's initial state, if declared.
-    pub fn initial_state(&self, a: AutomatonHandle) -> Result<Option<usize>, FsmError> {
-        Ok(self.automaton(a)?.initial.map(|s| s as usize))
-    }
-
-    /// The automaton's accepting states, in declaration order.
-    pub fn accepting_states(&self, a: AutomatonHandle) -> Result<Vec<usize>, FsmError> {
-        Ok(self
-            .automaton(a)?
-            .accepting
-            .iter()
-            .map(|&s| s as usize)
             .collect())
     }
 

@@ -87,8 +87,6 @@ fn test_pigeonhole_violation() {
     let constraint = PigeonholeConstraint {
         num_pigeons: 11,
         num_holes: 10,
-        array: 100,
-        indices: vec![],
     };
 
     let result = manager.add_pigeonhole(constraint);
@@ -102,8 +100,6 @@ fn test_pigeonhole_satisfiable() {
     let constraint = PigeonholeConstraint {
         num_pigeons: 10,
         num_holes: 10,
-        array: 100,
-        indices: vec![],
     };
 
     let result = manager.add_pigeonhole(constraint);
@@ -116,12 +112,10 @@ fn test_infer_bounds() {
 
     let operations = vec![
         ArrayOperation::Store {
-            array: 100,
             indices: vec![1],
             value: 42,
         },
         ArrayOperation::Store {
-            array: 100,
             indices: vec![2],
             value: 43,
         },

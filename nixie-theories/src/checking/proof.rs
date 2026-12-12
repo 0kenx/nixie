@@ -2,10 +2,16 @@
 //!
 //! Validates proof steps and integrates with DRAT/Alethe proof generation.
 
-use super::{CheckResult, CheckerStats, Literal};
+#[cfg(test)]
+use super::CheckResult;
+use super::{CheckerStats, Literal};
+#[cfg(test)]
 use crate::prelude::FxHashMap;
 use crate::prelude::*;
-use nixie_core::ast::{TermId, TermKind, TermManager};
+use nixie_core::ast::TermId;
+#[cfg(test)]
+use nixie_core::ast::{TermKind, TermManager};
+#[cfg(test)]
 use nixie_time::Instant;
 use std::collections::{HashMap, HashSet};
 
@@ -90,7 +96,8 @@ impl ProofStep {
     }
 
     /// Create with antecedents
-    pub fn with_antecedents(
+    #[cfg(test)]
+    pub(crate) fn with_antecedents(
         id: usize,
         kind: ProofStepKind,
         clause: Vec<Literal>,
@@ -106,6 +113,7 @@ impl ProofStep {
 }
 
 /// Outcome of beginning exploration of a step in [`ProofChecker::validate_step`].
+#[cfg(test)]
 enum StepEntry {
     /// The step's verdict is already known without exploring its
     /// antecedents (already validated, unknown, or a cyclic back-edge).
@@ -117,6 +125,7 @@ enum StepEntry {
 
 /// One level of [`ProofChecker::validate_step`]'s explicit exploration
 /// stack, equivalent to one still-open recursive call.
+#[cfg(test)]
 struct StepFrame {
     /// The step this frame is validating.
     step_id: usize,
@@ -139,6 +148,7 @@ pub struct ProofChecker {
     /// Statistics
     stats: CheckerStats,
     /// Whether to check thoroughly
+    #[cfg(test)]
     thorough: bool,
 }
 
@@ -149,6 +159,7 @@ impl ProofChecker {
             steps: HashMap::new(),
             validated: HashSet::new(),
             stats: CheckerStats::default(),
+            #[cfg(test)]
             thorough: true,
         }
     }
@@ -159,6 +170,7 @@ impl ProofChecker {
             steps: HashMap::new(),
             validated: HashSet::new(),
             stats: CheckerStats::default(),
+            #[cfg(test)]
             thorough: false,
         }
     }
@@ -192,7 +204,12 @@ impl ProofChecker {
     /// forever. A cyclic proof is unsound by construction (its "premises"
     /// include its own conclusion), so rejecting it is the correct verdict,
     /// not merely a safe one.
-    pub fn validate_step(&mut self, step_id: usize, manager: &mut TermManager) -> CheckResult {
+    #[cfg(test)]
+    pub(crate) fn validate_step(
+        &mut self,
+        step_id: usize,
+        manager: &mut TermManager,
+    ) -> CheckResult {
         // Steps currently being explored on the current path (as opposed to
         // already validated or not yet visited). Revisiting one of these
         // means the antecedent graph has a cycle back to an ancestor.
@@ -263,6 +280,7 @@ impl ProofChecker {
     /// through each waiting caller in turn), then hand back `result` once
     /// none are left -- the empty case is not a failure, it is the answer
     /// for the original `validate_step` call.
+    #[cfg(test)]
     fn unwind_invalid(
         stack: &mut Vec<StepFrame>,
         in_progress: &mut HashSet<usize>,
@@ -278,6 +296,7 @@ impl ProofChecker {
     /// immediately if possible (already validated, unknown, or a cyclic
     /// back-edge), otherwise stake out `in_progress` and hand back a frame
     /// for the caller to push.
+    #[cfg(test)]
     fn enter_step(&self, id: usize, in_progress: &mut HashSet<usize>) -> StepEntry {
         if self.validated.contains(&id) {
             return StepEntry::Immediate(CheckResult::Valid);
@@ -308,6 +327,7 @@ impl ProofChecker {
     }
 
     /// Check a single proof step
+    #[cfg(test)]
     fn check_step(&self, step: &ProofStep, manager: &mut TermManager) -> CheckResult {
         match &step.kind {
             ProofStepKind::Axiom => {
@@ -373,6 +393,7 @@ impl ProofChecker {
     }
 
     /// Decode a positive equality literal into its two sides, if it is one.
+    #[cfg(test)]
     fn as_equality(manager: &TermManager, lit: &Literal) -> Option<(TermId, TermId)> {
         if !lit.positive {
             return None;
@@ -384,6 +405,7 @@ impl ProofChecker {
     }
 
     /// Decode a clause that is a single positive equality literal.
+    #[cfg(test)]
     fn single_equality(manager: &TermManager, clause: &[Literal]) -> Option<(TermId, TermId)> {
         if clause.len() != 1 {
             return None;
@@ -392,11 +414,13 @@ impl ProofChecker {
     }
 
     /// Test whether an equality `(x, y)` equates the unordered pair `{a, b}`.
+    #[cfg(test)]
     fn equates(pair: (TermId, TermId), a: TermId, b: TermId) -> bool {
         (pair.0 == a && pair.1 == b) || (pair.0 == b && pair.1 == a)
     }
 
     /// Collect the equalities established by a step's antecedent clauses.
+    #[cfg(test)]
     fn antecedent_equalities(
         &self,
         manager: &TermManager,
@@ -410,6 +434,7 @@ impl ProofChecker {
     }
 
     /// Check resolution step
+    #[cfg(test)]
     fn check_resolution(
         &self,
         pivot: TermId,
@@ -460,6 +485,7 @@ impl ProofChecker {
     /// side-condition (every other antecedent literal is falsified by the
     /// current trail) cannot be certified without a trail model, so a
     /// well-formed step is reported as `Unknown` rather than silently accepted.
+    #[cfg(test)]
     fn check_unit_propagation(
         &self,
         unit: Literal,
@@ -496,6 +522,7 @@ impl ProofChecker {
     /// to the same term, so the verifiable content is that the conclusion is an
     /// equality over exactly the pair `{a, b}` (and, when the premise is
     /// supplied as an antecedent, that it too equates `{a, b}`).
+    #[cfg(test)]
     fn check_symmetry(
         &self,
         a: TermId,
@@ -531,6 +558,7 @@ impl ProofChecker {
     }
 
     /// Check transitivity: from `a = b` and `b = c` conclude `a = c`.
+    #[cfg(test)]
     fn check_transitivity(
         &self,
         a: TermId,
@@ -572,6 +600,7 @@ impl ProofChecker {
 
     /// Check congruence: from `args1[i] = args2[i]` conclude
     /// `f(args1) = f(args2)`.
+    #[cfg(test)]
     fn check_congruence(
         &self,
         _function: TermId,
@@ -621,6 +650,7 @@ impl ProofChecker {
 
     /// Check that `side_x` is `f(exp_x)` and `side_y` is `f(exp_y)` for a
     /// common function symbol `f`.
+    #[cfg(test)]
     fn is_application_of(
         manager: &TermManager,
         side_x: TermId,
@@ -640,6 +670,7 @@ impl ProofChecker {
     }
 
     /// Check quantifier instantiation: `result` should contain `body[subst]`.
+    #[cfg(test)]
     fn check_instantiation(
         &self,
         quantifier: TermId,
@@ -675,6 +706,7 @@ impl ProofChecker {
     /// Skolemized form introduces genuinely fresh Skolem symbols requires
     /// context this checker does not track, so a well-formed step stays
     /// `Unknown` rather than being accepted.
+    #[cfg(test)]
     fn check_skolemization(
         &self,
         original: TermId,
@@ -692,7 +724,8 @@ impl ProofChecker {
     }
 
     /// Check if proof derives empty clause
-    pub fn check_proof(&mut self, manager: &mut TermManager) -> CheckResult {
+    #[cfg(test)]
+    pub(crate) fn check_proof(&mut self, manager: &mut TermManager) -> CheckResult {
         // Find contradiction step
         for (&id, step) in &self.steps.clone() {
             if matches!(step.kind, ProofStepKind::Contradiction) {
@@ -709,7 +742,8 @@ impl ProofChecker {
     }
 
     /// Get number of validated steps
-    pub fn num_validated(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_validated(&self) -> usize {
         self.validated.len()
     }
 

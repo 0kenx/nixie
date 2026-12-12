@@ -2,58 +2,49 @@
 //!
 //! Validates arithmetic theory inferences (LIA, LRA, NIA, NRA).
 
-use super::{CheckResult, CheckerStats, Literal, TheoryChecker};
+#[cfg(test)]
+use super::TheoryChecker;
+#[cfg(test)]
+use super::{CheckResult, CheckerStats, Literal};
+#[cfg(test)]
 use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_time::Instant;
 
 /// Configuration for arithmetic checking
 #[derive(Debug, Clone)]
-pub struct ArithCheckConfig {
+#[cfg(test)]
+pub(crate) struct ArithCheckConfig {
     /// Check for integer overflow
     pub check_overflow: bool,
     /// Use exact rational arithmetic
     pub exact_arithmetic: bool,
-    /// Maximum coefficient size to check
-    pub max_coefficient: i64,
 }
-
+#[cfg(test)]
 impl Default for ArithCheckConfig {
     fn default() -> Self {
         Self {
             check_overflow: true,
             exact_arithmetic: true,
-            max_coefficient: i64::MAX / 1000,
         }
     }
 }
 
 /// Arithmetic theory checker
 #[derive(Debug)]
-pub struct ArithChecker {
-    config: ArithCheckConfig,
+#[cfg(test)]
+pub(crate) struct ArithChecker {
     stats: CheckerStats,
 }
 
+#[cfg(test)]
 impl ArithChecker {
     /// Create a new arithmetic checker
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
-            config: ArithCheckConfig::default(),
             stats: CheckerStats::default(),
         }
-    }
-
-    /// Create with custom configuration
-    pub fn with_config(config: ArithCheckConfig) -> Self {
-        Self {
-            config,
-            stats: CheckerStats::default(),
-        }
-    }
-
-    /// Get the configuration
-    pub fn config(&self) -> &ArithCheckConfig {
-        &self.config
     }
 
     /// Check that a conflict clause is T-valid, i.e. the conjunction of its
@@ -66,6 +57,7 @@ impl ArithChecker {
     /// infeasibility (e.g. `x+y>=5 ∧ x+y<=4`) requires Simplex/Fourier–Motzkin
     /// over the actual atoms and is reported as `Unknown` rather than being
     /// rubber-stamped as `Valid`.
+    #[cfg(test)]
     fn check_linear_conflict(&self, clause: &[Literal]) -> CheckResult {
         if clause.is_empty() {
             return CheckResult::Invalid(
@@ -88,6 +80,7 @@ impl ArithChecker {
     /// the propagated literal (or is itself contradictory) the entailment
     /// holds; otherwise a real check would negate the literal and refute the
     /// system, which is not available here, so the result is `Unknown`.
+    #[cfg(test)]
     fn check_linear_propagation(&self, literal: Literal, explanation: &[Literal]) -> CheckResult {
         if super::explanation_entails(literal, explanation) {
             CheckResult::Valid
@@ -104,6 +97,7 @@ impl ArithChecker {
     /// otherwise verifying that the assignment satisfies the arithmetic atoms
     /// requires evaluating the terms, which this checker cannot do, so the
     /// result is `Unknown`.
+    #[cfg(test)]
     fn check_arith_model(&self, assignments: &[(TermId, bool)]) -> CheckResult {
         if assignments.is_empty() {
             CheckResult::Valid
@@ -115,12 +109,14 @@ impl ArithChecker {
     }
 }
 
+#[cfg(test)]
 impl Default for ArithChecker {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl TheoryChecker for ArithChecker {
     fn name(&self) -> &'static str {
         "arithmetic"

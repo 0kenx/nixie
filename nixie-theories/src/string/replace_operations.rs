@@ -25,13 +25,17 @@
 //! For pure-ASCII input the two coincide, so ASCII behaviour is unchanged.
 
 use super::regex::Regex;
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_core::error::{NixieError, Result};
 
 /// Replace operation mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ReplaceMode {
+#[cfg(test)]
+pub(crate) enum ReplaceMode {
     /// Replace first occurrence only
     First,
     /// Replace all occurrences
@@ -40,7 +44,8 @@ pub enum ReplaceMode {
 
 /// String replace constraint
 #[derive(Debug, Clone)]
-pub struct ReplaceConstraint {
+#[cfg(test)]
+pub(crate) struct ReplaceConstraint {
     /// Result variable
     pub result: TermId,
     /// Source string variable
@@ -66,7 +71,8 @@ pub enum Pattern {
 
 /// Replace constraint solver
 #[derive(Debug)]
-pub struct ReplaceSolver {
+#[cfg(test)]
+pub(crate) struct ReplaceSolver {
     /// Active replace constraints
     constraints: Vec<ReplaceConstraint>,
     /// String variable assignments
@@ -77,8 +83,10 @@ pub struct ReplaceSolver {
     conflict: Option<Vec<TermId>>,
 }
 
+#[cfg(test)]
 impl ReplaceSolver {
     /// Create a new replace solver
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             constraints: Vec::new(),
@@ -89,16 +97,19 @@ impl ReplaceSolver {
     }
 
     /// Add a replace constraint
+    #[cfg(test)]
     pub fn add_constraint(&mut self, constraint: ReplaceConstraint) {
         self.constraints.push(constraint);
     }
 
     /// Assign a value to a string variable
+    #[cfg(test)]
     pub fn assign(&mut self, var: TermId, value: String) {
         self.assignments.insert(var, value);
     }
 
     /// Propagate replace constraints
+    #[cfg(test)]
     pub fn propagate(&mut self) -> Result<Vec<(TermId, String)>> {
         self.deductions.clear();
 
@@ -111,6 +122,7 @@ impl ReplaceSolver {
     }
 
     /// Propagate a single replace constraint
+    #[cfg(test)]
     fn propagate_constraint(&mut self, constraint: &ReplaceConstraint) -> Result<()> {
         // Get source value
         let source_val = match self.assignments.get(&constraint.source) {
@@ -166,6 +178,7 @@ impl ReplaceSolver {
     }
 
     /// Replace first occurrence of pattern with replacement
+    #[cfg(test)]
     fn replace_first(&self, source: &str, pattern: &str, replacement: &str) -> String {
         if pattern.is_empty() {
             // Empty pattern - prepend replacement
@@ -189,6 +202,7 @@ impl ReplaceSolver {
     /// replace infinitely many empty occurrences), unlike `str.replace`, which
     /// prepends the replacement. This matches
     /// `ground_solver::eval`'s `eval_replace`.
+    #[cfg(test)]
     fn replace_all(&self, source: &str, pattern: &str, replacement: &str) -> String {
         if pattern.is_empty() {
             source.to_string()
@@ -198,6 +212,7 @@ impl ReplaceSolver {
     }
 
     /// Replace first regex match with replacement
+    #[cfg(test)]
     fn replace_regex_first(
         &self,
         source: &str,
@@ -221,6 +236,7 @@ impl ReplaceSolver {
     }
 
     /// Replace all regex matches with replacement
+    #[cfg(test)]
     fn replace_regex_all(&self, source: &str, regex: &Regex, replacement: &str) -> Result<String> {
         let chars: Vec<char> = source.chars().collect();
         let mut result = String::new();
@@ -260,6 +276,7 @@ impl ReplaceSolver {
     ///
     /// `chars` is the source string decoded into Unicode scalars; `offset` and
     /// the returned position are character indices into it.
+    #[cfg(test)]
     fn find_regex_match(
         &self,
         chars: &[char],
@@ -275,6 +292,7 @@ impl ReplaceSolver {
     }
 
     /// Check if regex matches the suffix starting at character position `pos`
+    #[cfg(test)]
     fn matches_regex_at(&self, chars: &[char], regex: &Regex, pos: usize) -> bool {
         // Simplified regex matching - in production, use a full regex engine
         // For now, delegate to the regex's matches method on the suffix
@@ -284,6 +302,7 @@ impl ReplaceSolver {
 
     /// Get the length (in characters) of the longest regex match at the start
     /// of `chars`
+    #[cfg(test)]
     fn match_length_at(&self, chars: &[char], regex: &Regex) -> Result<usize> {
         // Try to find the longest match
         for len in (1..=chars.len()).rev() {
@@ -302,31 +321,23 @@ impl ReplaceSolver {
         }
     }
 
-    /// Check for conflicts
-    pub fn check(&self) -> Result<()> {
-        if self.conflict.is_some() {
-            return Err(NixieError::Internal(
-                "replace constraint conflict".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
     /// Get the conflict clause
-    pub fn get_conflict(&self) -> Option<&[TermId]> {
+    #[cfg(test)]
+    pub(crate) fn get_conflict(&self) -> Option<&[TermId]> {
         self.conflict.as_deref()
     }
 
     /// Statistics
+    #[cfg(test)]
     pub fn stats(&self) -> ReplaceSolverStats {
         ReplaceSolverStats {
             num_constraints: self.constraints.len(),
             num_assignments: self.assignments.len(),
-            num_deductions: self.deductions.len(),
         }
     }
 }
 
+#[cfg(test)]
 impl Default for ReplaceSolver {
     fn default() -> Self {
         Self::new()
@@ -335,26 +346,27 @@ impl Default for ReplaceSolver {
 
 /// Statistics for replace solver
 #[derive(Debug, Clone, Copy)]
-pub struct ReplaceSolverStats {
+#[cfg(test)]
+pub(crate) struct ReplaceSolverStats {
     /// Number of replace constraints
     pub num_constraints: usize,
     /// Number of string assignments
     pub num_assignments: usize,
-    /// Number of deduced values
-    pub num_deductions: usize,
 }
 
 /// Replace operation builder
 #[derive(Debug)]
-pub struct ReplaceBuilder {
+#[cfg(test)]
+pub(crate) struct ReplaceBuilder {
     source: Option<TermId>,
     pattern: Option<Pattern>,
     replacement: Option<TermId>,
     mode: ReplaceMode,
 }
-
+#[cfg(test)]
 impl ReplaceBuilder {
     /// Create a new replace builder
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             source: None,
@@ -365,42 +377,35 @@ impl ReplaceBuilder {
     }
 
     /// Set the source string
+    #[cfg(test)]
     pub fn source(mut self, source: TermId) -> Self {
         self.source = Some(source);
         self
     }
 
     /// Set a literal pattern
+    #[cfg(test)]
     pub fn pattern(mut self, pattern: TermId) -> Self {
         self.pattern = Some(Pattern::Literal(pattern));
         self
     }
 
-    /// Set a regex pattern
-    pub fn pattern_regex(mut self, regex: Regex) -> Self {
-        self.pattern = Some(Pattern::Regex(regex));
-        self
-    }
-
     /// Set the replacement string
+    #[cfg(test)]
     pub fn replacement(mut self, replacement: TermId) -> Self {
         self.replacement = Some(replacement);
         self
     }
 
     /// Set mode to replace all
+    #[cfg(test)]
     pub fn replace_all(mut self) -> Self {
         self.mode = ReplaceMode::All;
         self
     }
 
-    /// Set mode to replace first
-    pub fn replace_first(mut self) -> Self {
-        self.mode = ReplaceMode::First;
-        self
-    }
-
     /// Build the replace constraint
+    #[cfg(test)]
     pub fn build(self, result: TermId, origin: TermId) -> Result<ReplaceConstraint> {
         let source = self
             .source
@@ -422,7 +427,7 @@ impl ReplaceBuilder {
         })
     }
 }
-
+#[cfg(test)]
 impl Default for ReplaceBuilder {
     fn default() -> Self {
         Self::new()
@@ -431,13 +436,16 @@ impl Default for ReplaceBuilder {
 
 /// Replace operation analyzer
 #[derive(Debug)]
-pub struct ReplaceAnalyzer {
+#[cfg(test)]
+pub(crate) struct ReplaceAnalyzer {
     /// Occurrence count cache
     occurrence_cache: FxHashMap<(String, String), usize>,
 }
 
+#[cfg(test)]
 impl ReplaceAnalyzer {
     /// Create a new replace analyzer
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             occurrence_cache: FxHashMap::default(),
@@ -448,7 +456,8 @@ impl ReplaceAnalyzer {
     ///
     /// The empty pattern occurs once at every character position plus once
     /// after the last character (character counts, per the module convention).
-    pub fn count_occurrences(&mut self, text: &str, pattern: &str) -> usize {
+    #[cfg(test)]
+    pub(crate) fn count_occurrences(&mut self, text: &str, pattern: &str) -> usize {
         let key = (text.to_string(), pattern.to_string());
         if let Some(&count) = self.occurrence_cache.get(&key) {
             return count;
@@ -476,7 +485,8 @@ impl ReplaceAnalyzer {
     /// All lengths are character counts. Occurrence data that cannot come from
     /// a real string (more pattern characters consumed than the source has)
     /// saturates at `0` rather than overflowing.
-    pub fn compute_result_length(
+    #[cfg(test)]
+    pub(crate) fn compute_result_length(
         &mut self,
         source_len: usize,
         pattern_len: usize,
@@ -492,7 +502,8 @@ impl ReplaceAnalyzer {
     }
 
     /// Estimate result length bounds (in characters) for replace operation
-    pub fn estimate_result_bounds(
+    #[cfg(test)]
+    pub(crate) fn estimate_result_bounds(
         &self,
         source_len: usize,
         pattern_len: usize,
@@ -529,7 +540,8 @@ impl ReplaceAnalyzer {
     }
 
     /// Check if a replacement is idempotent (applying twice gives same result)
-    pub fn is_idempotent(&mut self, text: &str, pattern: &str, replacement: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_idempotent(&mut self, text: &str, pattern: &str, replacement: &str) -> bool {
         let first = if pattern.is_empty() {
             format!("{}{}", replacement, text)
         } else {
@@ -550,7 +562,8 @@ impl ReplaceAnalyzer {
     /// Positions count Unicode scalars, matching the rest of the string theory
     /// (`str.indexof` in `ground_solver::eval`); for ASCII input this is
     /// identical to the byte offsets.
-    pub fn find_all_positions(&self, text: &str, pattern: &str) -> Vec<usize> {
+    #[cfg(test)]
+    pub(crate) fn find_all_positions(&self, text: &str, pattern: &str) -> Vec<usize> {
         let text_chars: Vec<char> = text.chars().collect();
         if pattern.is_empty() {
             // Empty pattern matches at every position, including after the
@@ -581,7 +594,8 @@ impl ReplaceAnalyzer {
     /// True when some proper non-empty prefix of the pattern equals the suffix
     /// of the same character length. Compared scalar-by-scalar, so multi-byte
     /// patterns are handled correctly (and never sliced mid-character).
-    pub fn pattern_has_overlap(&self, pattern: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn pattern_has_overlap(&self, pattern: &str) -> bool {
         let chars: Vec<char> = pattern.chars().collect();
         if chars.len() <= 1 {
             return false;
@@ -596,6 +610,7 @@ impl ReplaceAnalyzer {
     }
 }
 
+#[cfg(test)]
 impl Default for ReplaceAnalyzer {
     fn default() -> Self {
         Self::new()
@@ -604,15 +619,18 @@ impl Default for ReplaceAnalyzer {
 
 /// Replace constraint generator
 #[derive(Debug)]
-pub struct ReplaceConstraintGen {
+#[cfg(test)]
+pub(crate) struct ReplaceConstraintGen {
     /// Generated constraints
     constraints: Vec<ReplaceConstraint>,
     /// Next constraint ID
     next_id: usize,
 }
 
+#[cfg(test)]
 impl ReplaceConstraintGen {
     /// Create a new constraint generator
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             constraints: Vec::new(),
@@ -621,6 +639,7 @@ impl ReplaceConstraintGen {
     }
 
     /// Generate a replace constraint
+    #[cfg(test)]
     pub fn generate(
         &mut self,
         result: TermId,
@@ -646,16 +665,13 @@ impl ReplaceConstraintGen {
     }
 
     /// Get all generated constraints
+    #[cfg(test)]
     pub fn constraints(&self) -> &[ReplaceConstraint] {
         &self.constraints
     }
-
-    /// Clear all constraints
-    pub fn clear(&mut self) {
-        self.constraints.clear();
-    }
 }
 
+#[cfg(test)]
 impl Default for ReplaceConstraintGen {
     fn default() -> Self {
         Self::new()

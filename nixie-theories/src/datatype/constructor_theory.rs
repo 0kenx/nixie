@@ -7,11 +7,15 @@
 //! - Exhaustiveness checking
 //! - Structural induction
 
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
+#[cfg(test)]
 use nixie_core::ast::{TermId, TermKind, TermManager};
 
 /// Constructor theory solver.
-pub struct ConstructorTheory {
+#[cfg(test)]
+pub(crate) struct ConstructorTheory {
     /// Datatype definitions
     datatypes: FxHashMap<DatatypeId, DatatypeDefinition>,
     /// Term to constructor mapping
@@ -32,9 +36,8 @@ pub type ConstructorId = (DatatypeId, usize);
 
 /// Definition of an algebraic datatype.
 #[derive(Debug, Clone)]
-pub struct DatatypeDefinition {
-    /// Datatype name
-    pub name: String,
+#[cfg(test)]
+pub(crate) struct DatatypeDefinition {
     /// List of constructors
     pub constructors: Vec<ConstructorDefinition>,
     /// Whether this is a recursive datatype
@@ -43,52 +46,31 @@ pub struct DatatypeDefinition {
 
 /// Definition of a constructor.
 #[derive(Debug, Clone)]
-pub struct ConstructorDefinition {
-    /// Constructor name
-    pub name: String,
-    /// Argument types (simplified as strings)
-    pub arg_types: Vec<String>,
+#[cfg(test)]
+pub(crate) struct ConstructorDefinition {
     /// Selectors for accessing fields
     pub selectors: Vec<SelectorDefinition>,
 }
 
 /// Definition of a selector (field accessor).
 #[derive(Debug, Clone)]
-pub struct SelectorDefinition {
-    /// Selector name
-    pub name: String,
-    /// Index into constructor arguments
-    pub index: usize,
-    /// Return type
-    pub return_type: String,
-}
+#[cfg(test)]
+pub(crate) struct SelectorDefinition {}
 
 /// Disjointness constraint: C₁(args1) ≠ C₂(args2) for C₁ ≠ C₂.
 #[derive(Debug, Clone)]
-pub struct DisjointnessConstraint {
-    /// First constructor term
-    pub term1: TermId,
-    /// Second constructor term
-    pub term2: TermId,
-    /// Constructor IDs
-    pub constructor1: ConstructorId,
-    pub constructor2: ConstructorId,
-}
+#[cfg(test)]
+pub(crate) struct DisjointnessConstraint {}
 
 /// Injectivity constraint: C(x₁,...,xₙ) = C(y₁,...,yₙ) ⇒ x₁=y₁ ∧ ... ∧ xₙ=yₙ.
 #[derive(Debug, Clone)]
-pub struct InjectivityConstraint {
-    /// LHS constructor term
-    pub lhs: TermId,
-    /// RHS constructor term
-    pub rhs: TermId,
-    /// Constructor ID
-    pub constructor: ConstructorId,
-}
+#[cfg(test)]
+pub(crate) struct InjectivityConstraint {}
 
 /// Constructor theory statistics.
 #[derive(Debug, Clone, Default)]
-pub struct ConstructorStats {
+#[cfg(test)]
+pub(crate) struct ConstructorStats {
     /// Datatypes defined
     pub datatypes_defined: usize,
     /// Constructor terms analyzed
@@ -97,12 +79,11 @@ pub struct ConstructorStats {
     pub disjointness_conflicts: usize,
     /// Injectivity propagations
     pub injectivity_props: usize,
-    /// Exhaustiveness checks
-    pub exhaustiveness_checks: usize,
 }
-
+#[cfg(test)]
 impl ConstructorTheory {
     /// Create a new constructor theory solver.
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             datatypes: FxHashMap::default(),
@@ -114,9 +95,10 @@ impl ConstructorTheory {
     }
 
     /// Define a new datatype.
-    pub fn define_datatype(
+    #[cfg(test)]
+    pub(crate) fn define_datatype(
         &mut self,
-        name: String,
+        _name: String,
         constructors: Vec<ConstructorDefinition>,
         is_recursive: bool,
     ) -> DatatypeId {
@@ -125,7 +107,6 @@ impl ConstructorTheory {
         self.datatypes.insert(
             datatype_id,
             DatatypeDefinition {
-                name,
                 constructors,
                 is_recursive,
             },
@@ -137,13 +118,15 @@ impl ConstructorTheory {
     }
 
     /// Register a term as a constructor application.
-    pub fn register_constructor_term(&mut self, term: TermId, constructor: ConstructorId) {
+    #[cfg(test)]
+    pub(crate) fn register_constructor_term(&mut self, term: TermId, constructor: ConstructorId) {
         self.term_constructors.insert(term, constructor);
         self.stats.terms_analyzed += 1;
     }
 
     /// Assert equality between two constructor terms.
-    pub fn assert_equality(
+    #[cfg(test)]
+    pub(crate) fn assert_equality(
         &mut self,
         lhs: TermId,
         rhs: TermId,
@@ -165,12 +148,7 @@ impl ConstructorTheory {
                     // Different constructors - disjointness conflict
                     self.stats.disjointness_conflicts += 1;
 
-                    self.disjointness.push(DisjointnessConstraint {
-                        term1: lhs,
-                        term2: rhs,
-                        constructor1: ctor1,
-                        constructor2: ctor2,
-                    });
+                    self.disjointness.push(DisjointnessConstraint {});
 
                     return Err(format!(
                         "Disjointness conflict: constructors {:?} and {:?} are distinct",
@@ -181,11 +159,7 @@ impl ConstructorTheory {
                 // Same constructor - apply injectivity
                 self.stats.injectivity_props += 1;
 
-                self.injectivity.push(InjectivityConstraint {
-                    lhs,
-                    rhs,
-                    constructor: ctor1,
-                });
+                self.injectivity.push(InjectivityConstraint {});
 
                 // Generate equalities for arguments
                 let equalities = self.apply_injectivity(lhs, rhs, ctor1, tm)?;
@@ -200,6 +174,7 @@ impl ConstructorTheory {
     }
 
     /// Apply injectivity: C(x₁,...,xₙ) = C(y₁,...,yₙ) ⇒ xᵢ = yᵢ.
+    #[cfg(test)]
     fn apply_injectivity(
         &self,
         lhs: TermId,
@@ -235,6 +210,7 @@ impl ConstructorTheory {
     /// kind is *not* a constructor application, and answering `vec![]` for it
     /// would silently erase the injectivity equalities derived from it, so it
     /// is an explicit error instead.
+    #[cfg(test)]
     fn get_constructor_args(&self, term: TermId, tm: &TermManager) -> Result<Vec<TermId>, String> {
         let t = tm.get(term).ok_or("term not found")?;
 
@@ -250,197 +226,55 @@ impl ConstructorTheory {
         }
     }
 
-    /// Check exhaustiveness: ensure all constructors are covered.
-    pub fn check_exhaustiveness(
-        &mut self,
-        datatype: DatatypeId,
-        covered_constructors: &[ConstructorId],
-    ) -> Result<bool, String> {
-        self.stats.exhaustiveness_checks += 1;
-
-        let dt = self.datatypes.get(&datatype).ok_or("datatype not found")?;
-
-        let num_constructors = dt.constructors.len();
-
-        // Check if all constructors are covered
-        let mut covered_set = FxHashSet::default();
-        for &(dt_id, ctor_idx) in covered_constructors {
-            if dt_id == datatype {
-                covered_set.insert(ctor_idx);
-            }
-        }
-
-        Ok(covered_set.len() == num_constructors)
-    }
-
-    /// Generate case split for a datatype term.
-    pub fn generate_case_split(
-        &self,
-        term: TermId,
-        datatype: DatatypeId,
-    ) -> Result<Vec<CaseBranch>, String> {
-        let dt = self.datatypes.get(&datatype).ok_or("datatype not found")?;
-
-        let mut branches = Vec::new();
-
-        for (idx, _constructor) in dt.constructors.iter().enumerate() {
-            branches.push(CaseBranch {
-                constructor: (datatype, idx),
-                pattern: term,
-                fresh_vars: vec![],
-            });
-        }
-
-        Ok(branches)
-    }
-
-    /// Recognize constructor patterns in a term.
-    pub fn recognize_pattern(&self, term: TermId, tm: &TermManager) -> Option<ConstructorPattern> {
-        if let Some(&constructor) = self.term_constructors.get(&term) {
-            let args = self.get_constructor_args(term, tm).ok()?;
-
-            Some(ConstructorPattern { constructor, args })
-        } else {
-            None
-        }
-    }
-
-    /// Apply structural induction principle.
-    pub fn structural_induction(
-        &self,
-        datatype: DatatypeId,
-        property: InductionProperty,
-    ) -> Result<InductionProof, String> {
-        let dt = self.datatypes.get(&datatype).ok_or("datatype not found")?;
-
-        let mut base_cases = Vec::new();
-        let mut inductive_cases = Vec::new();
-
-        for (idx, constructor) in dt.constructors.iter().enumerate() {
-            if constructor.arg_types.is_empty() {
-                // Base case: constructor with no arguments
-                base_cases.push((datatype, idx));
-            } else {
-                // Inductive case: constructor with arguments
-                inductive_cases.push((datatype, idx));
-            }
-        }
-
-        Ok(InductionProof {
-            datatype,
-            property,
-            base_cases,
-            inductive_cases,
-        })
-    }
-
     /// Get all constructors for a datatype.
-    pub fn get_constructors(&self, datatype: DatatypeId) -> Option<&[ConstructorDefinition]> {
+    #[cfg(test)]
+    pub(crate) fn get_constructors(
+        &self,
+        datatype: DatatypeId,
+    ) -> Option<&[ConstructorDefinition]> {
         self.datatypes
             .get(&datatype)
             .map(|dt| dt.constructors.as_slice())
     }
 
     /// Check if two constructors are from the same datatype.
-    pub fn same_datatype(&self, c1: ConstructorId, c2: ConstructorId) -> bool {
+    #[cfg(test)]
+    pub(crate) fn same_datatype(&self, c1: ConstructorId, c2: ConstructorId) -> bool {
         c1.0 == c2.0
     }
-
-    /// Get statistics.
-    pub fn stats(&self) -> &ConstructorStats {
-        &self.stats
-    }
 }
-
-/// A branch in a case split.
-#[derive(Debug, Clone)]
-pub struct CaseBranch {
-    /// Constructor for this case
-    pub constructor: ConstructorId,
-    /// Pattern term
-    pub pattern: TermId,
-    /// Fresh variables for constructor arguments
-    pub fresh_vars: Vec<TermId>,
-}
-
-/// Recognized constructor pattern.
-#[derive(Debug, Clone)]
-pub struct ConstructorPattern {
-    /// Constructor ID
-    pub constructor: ConstructorId,
-    /// Arguments
-    pub args: Vec<TermId>,
-}
-
-/// Property for structural induction.
-#[derive(Debug, Clone)]
-pub struct InductionProperty {
-    /// Property name
-    pub name: String,
-    /// Predicate to prove
-    pub predicate: TermId,
-}
-
-/// Proof by structural induction.
-#[derive(Debug, Clone)]
-pub struct InductionProof {
-    /// Datatype being inducted on
-    pub datatype: DatatypeId,
-    /// Property being proved
-    pub property: InductionProperty,
-    /// Base case constructors
-    pub base_cases: Vec<ConstructorId>,
-    /// Inductive case constructors
-    pub inductive_cases: Vec<ConstructorId>,
-}
-
+#[cfg(test)]
 impl Default for ConstructorTheory {
     fn default() -> Self {
         Self::new()
     }
 }
-
 // Common datatype definitions
 
+#[cfg(test)]
 impl ConstructorTheory {
     /// Define boolean datatype: Bool = True | False.
-    pub fn define_bool(&mut self) -> DatatypeId {
+    #[cfg(test)]
+    pub(crate) fn define_bool(&mut self) -> DatatypeId {
         self.define_datatype(
             "Bool".to_string(),
             vec![
-                ConstructorDefinition {
-                    name: "True".to_string(),
-                    arg_types: vec![],
-                    selectors: vec![],
-                },
-                ConstructorDefinition {
-                    name: "False".to_string(),
-                    arg_types: vec![],
-                    selectors: vec![],
-                },
+                ConstructorDefinition { selectors: vec![] },
+                ConstructorDefinition { selectors: vec![] },
             ],
             false,
         )
     }
 
     /// Define natural numbers: Nat = Zero | Succ(Nat).
-    pub fn define_nat(&mut self) -> DatatypeId {
+    #[cfg(test)]
+    pub(crate) fn define_nat(&mut self) -> DatatypeId {
         self.define_datatype(
             "Nat".to_string(),
             vec![
+                ConstructorDefinition { selectors: vec![] },
                 ConstructorDefinition {
-                    name: "Zero".to_string(),
-                    arg_types: vec![],
-                    selectors: vec![],
-                },
-                ConstructorDefinition {
-                    name: "Succ".to_string(),
-                    arg_types: vec!["Nat".to_string()],
-                    selectors: vec![SelectorDefinition {
-                        name: "pred".to_string(),
-                        index: 0,
-                        return_type: "Nat".to_string(),
-                    }],
+                    selectors: vec![SelectorDefinition {}],
                 },
             ],
             true,
@@ -448,89 +282,14 @@ impl ConstructorTheory {
     }
 
     /// Define list datatype: List = Nil | Cons(α, List).
-    pub fn define_list(&mut self, element_type: String) -> DatatypeId {
+    #[cfg(test)]
+    pub(crate) fn define_list(&mut self, element_type: String) -> DatatypeId {
         self.define_datatype(
             format!("List<{}>", element_type),
             vec![
+                ConstructorDefinition { selectors: vec![] },
                 ConstructorDefinition {
-                    name: "Nil".to_string(),
-                    arg_types: vec![],
-                    selectors: vec![],
-                },
-                ConstructorDefinition {
-                    name: "Cons".to_string(),
-                    arg_types: vec![element_type.clone(), format!("List<{}>", element_type)],
-                    selectors: vec![
-                        SelectorDefinition {
-                            name: "head".to_string(),
-                            index: 0,
-                            return_type: element_type,
-                        },
-                        SelectorDefinition {
-                            name: "tail".to_string(),
-                            index: 1,
-                            return_type: format!("List<{}>", "α"),
-                        },
-                    ],
-                },
-            ],
-            true,
-        )
-    }
-
-    /// Define option/maybe datatype: Option = None | Some(α).
-    pub fn define_option(&mut self, element_type: String) -> DatatypeId {
-        self.define_datatype(
-            format!("Option<{}>", element_type),
-            vec![
-                ConstructorDefinition {
-                    name: "None".to_string(),
-                    arg_types: vec![],
-                    selectors: vec![],
-                },
-                ConstructorDefinition {
-                    name: "Some".to_string(),
-                    arg_types: vec![element_type.clone()],
-                    selectors: vec![SelectorDefinition {
-                        name: "value".to_string(),
-                        index: 0,
-                        return_type: element_type,
-                    }],
-                },
-            ],
-            false,
-        )
-    }
-
-    /// Define binary tree: Tree = Leaf(α) | Node(Tree, Tree).
-    pub fn define_tree(&mut self, element_type: String) -> DatatypeId {
-        self.define_datatype(
-            format!("Tree<{}>", element_type),
-            vec![
-                ConstructorDefinition {
-                    name: "Leaf".to_string(),
-                    arg_types: vec![element_type.clone()],
-                    selectors: vec![SelectorDefinition {
-                        name: "value".to_string(),
-                        index: 0,
-                        return_type: element_type,
-                    }],
-                },
-                ConstructorDefinition {
-                    name: "Node".to_string(),
-                    arg_types: vec![format!("Tree<{}>", "α"), format!("Tree<{}>", "α")],
-                    selectors: vec![
-                        SelectorDefinition {
-                            name: "left".to_string(),
-                            index: 0,
-                            return_type: format!("Tree<{}>", "α"),
-                        },
-                        SelectorDefinition {
-                            name: "right".to_string(),
-                            index: 1,
-                            return_type: format!("Tree<{}>", "α"),
-                        },
-                    ],
+                    selectors: vec![SelectorDefinition {}, SelectorDefinition {}],
                 },
             ],
             true,

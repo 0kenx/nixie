@@ -200,8 +200,6 @@ pub struct EGraph {
     trail_limits: Vec<usize>,
     /// Dirty classes that need rebuilding
     dirty: FxHashSet<EClassId>,
-    /// Theory propagation callbacks
-    propagators: Vec<Box<dyn TheoryPropagator>>,
 }
 
 /// State to save for push/pop
@@ -216,18 +214,6 @@ struct ContextState {
 enum UndoEntry {
     /// Undo a union
     Union { child: EClassId, old_parent: u32 },
-}
-
-/// Theory propagator trait
-pub trait TheoryPropagator: Send + Sync {
-    /// Called when two E-classes are merged
-    fn on_merge(&mut self, a: EClassId, b: EClassId, egraph: &EGraph);
-
-    /// Called to propagate after a merge
-    fn propagate(&mut self, egraph: &mut EGraph) -> Vec<(EClassId, EClassId)>;
-
-    /// Get the name of this propagator
-    fn name(&self) -> &'static str;
 }
 
 impl Default for EGraph {
@@ -255,13 +241,7 @@ impl EGraph {
             trail: Vec::new(),
             trail_limits: vec![0],
             dirty: FxHashSet::default(),
-            propagators: Vec::new(),
         }
-    }
-
-    /// Add a theory propagator
-    pub fn add_propagator(&mut self, propagator: Box<dyn TheoryPropagator>) {
-        self.propagators.push(propagator);
     }
 
     /// Add an E-node to the E-graph, returning its E-class
@@ -547,7 +527,8 @@ impl EGraph {
     }
 
     /// Extract the smallest term from an E-class
-    pub fn extract_smallest(&self, id: EClassId) -> Option<ENode> {
+    #[cfg(test)]
+    pub(crate) fn extract_smallest(&self, id: EClassId) -> Option<ENode> {
         let class = self.get_class(id)?;
 
         // Find the node with the smallest size
@@ -568,6 +549,7 @@ impl EGraph {
     /// any node that (directly or transitively) depends on the cycle, and
     /// [`Self::extract_smallest`]'s `min_by_key` then naturally prefers any
     /// other, genuinely finite representative of the class.
+    #[cfg(test)]
     const UNBOUNDED_NODE_SIZE: usize = usize::MAX;
 
     /// Compute the size of an E-node.
@@ -584,6 +566,7 @@ impl EGraph {
     /// shared structure is evaluated once rather than exponentially, and a
     /// deep-but-acyclic chain cannot overflow the native stack (the explicit
     /// work-stack lives on the heap).
+    #[cfg(test)]
     fn node_size(&self, node: &ENode) -> usize {
         /// One level of the explicit work-stack, equivalent to one
         /// still-active recursive call to `node_size` on some node's
@@ -671,12 +654,15 @@ impl EGraph {
 }
 
 /// Builder for E-graphs
-pub struct EGraphBuilder {
+#[cfg(test)]
+pub(crate) struct EGraphBuilder {
     config: EGraphConfig,
 }
 
+#[cfg(test)]
 impl EGraphBuilder {
     /// Create a new builder
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             config: EGraphConfig::default(),
@@ -684,35 +670,34 @@ impl EGraphBuilder {
     }
 
     /// Set maximum classes
-    pub fn max_classes(mut self, max: usize) -> Self {
+    #[cfg(test)]
+    pub(crate) fn max_classes(mut self, max: usize) -> Self {
         self.config.max_classes = max;
         self
     }
 
     /// Enable analysis
-    pub fn enable_analysis(mut self, enable: bool) -> Self {
+    #[cfg(test)]
+    pub(crate) fn enable_analysis(mut self, enable: bool) -> Self {
         self.config.enable_analysis = enable;
         self
     }
 
-    /// Enable theory propagation
-    pub fn enable_theory_propagation(mut self, enable: bool) -> Self {
-        self.config.enable_theory_propagation = enable;
-        self
-    }
-
     /// Set rebuild batch size
-    pub fn rebuild_batch_size(mut self, size: usize) -> Self {
+    #[cfg(test)]
+    pub(crate) fn rebuild_batch_size(mut self, size: usize) -> Self {
         self.config.rebuild_batch_size = size;
         self
     }
 
     /// Build the E-graph
+    #[cfg(test)]
     pub fn build(self) -> EGraph {
         EGraph::with_config(self.config)
     }
 }
 
+#[cfg(test)]
 impl Default for EGraphBuilder {
     fn default() -> Self {
         Self::new()

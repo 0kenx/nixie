@@ -16,11 +16,11 @@ fn test_combining_class() {
 fn test_normalization_form_parse() {
     assert_eq!(
         NormalizationForm::parse("NFC"),
-        Some(NormalizationForm::NFC)
+        Some(NormalizationForm::Nfc)
     );
     assert_eq!(
         NormalizationForm::parse("nfd"),
-        Some(NormalizationForm::NFD)
+        Some(NormalizationForm::Nfd)
     );
     assert_eq!(NormalizationForm::parse("invalid"), None);
 }
@@ -81,15 +81,15 @@ fn test_equivalence() {
 #[test]
 fn test_is_normalized_nfc() {
     let normalizer = UnicodeNormalizer::new();
-    assert!(normalizer.is_normalized("é", NormalizationForm::NFC));
-    assert!(!normalizer.is_normalized("e\u{0301}", NormalizationForm::NFC));
+    assert!(normalizer.is_normalized("é", NormalizationForm::Nfc));
+    assert!(!normalizer.is_normalized("e\u{0301}", NormalizationForm::Nfc));
 }
 
 #[test]
 fn test_is_normalized_nfd() {
     let normalizer = UnicodeNormalizer::new();
-    assert!(normalizer.is_normalized("e\u{0301}", NormalizationForm::NFD));
-    assert!(!normalizer.is_normalized("é", NormalizationForm::NFD));
+    assert!(normalizer.is_normalized("e\u{0301}", NormalizationForm::Nfd));
+    assert!(!normalizer.is_normalized("é", NormalizationForm::Nfd));
 }
 
 #[test]
@@ -145,13 +145,11 @@ fn test_normalization_solver_basic() {
     let mut solver = NormalizationSolver::new();
     let source = TermId(0);
     let result = TermId(1);
-    let origin = TermId(2);
 
     solver.add_constraint(NormalizationConstraint {
         source,
         result,
-        form: NormalizationForm::NFC,
-        origin,
+        form: NormalizationForm::Nfc,
     });
 
     solver.assign(source, "e\u{0301}".to_string());
@@ -167,13 +165,11 @@ fn test_normalization_solver_conflict() {
     let mut solver = NormalizationSolver::new();
     let source = TermId(0);
     let result = TermId(1);
-    let origin = TermId(2);
 
     solver.add_constraint(NormalizationConstraint {
         source,
         result,
-        form: NormalizationForm::NFC,
-        origin,
+        form: NormalizationForm::Nfc,
     });
 
     solver.assign(source, "e\u{0301}".to_string());

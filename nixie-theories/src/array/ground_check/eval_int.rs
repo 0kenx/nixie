@@ -264,7 +264,7 @@ impl Goal<'_> {
     /// recursive version, whose every arm propagated the failure with `?` to the
     /// root.  `check_int_ordering_conflict` skips an assertion it cannot fold both
     /// sides of, so `None` is never a value standing in for one.
-    pub fn evaluate_int_expr_with_array_axiom(
+    pub(crate) fn evaluate_int_expr_with_array_axiom(
         &self,
         term: TermId,
         aliases: &Aliases,

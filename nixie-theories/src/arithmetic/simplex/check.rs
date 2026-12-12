@@ -1096,7 +1096,8 @@ impl Simplex {
     /// order: passes run, passes that walked the narrow tableau, and the
     /// tableau rows the skipped walks would have visited.  Resets never.
     #[must_use]
-    pub fn s6_scan_census(&self) -> [u64; S6ScanKind::KindCount as usize] {
+    #[cfg(test)]
+    pub(crate) fn s6_scan_census(&self) -> [u64; S6ScanKind::KindCount as usize] {
         self.s6.census
     }
 
@@ -1153,7 +1154,7 @@ impl Simplex {
     }
 
     /// Pop the next stale row's basic (empty once the set is drained).
-    pub fn take_dirty_row(&mut self) -> Option<VarId> {
+    pub(crate) fn take_dirty_row(&mut self) -> Option<VarId> {
         let basic = self.aprop_dirty_rows.pop()?;
         self.aprop_row_marked[basic as usize] = false;
         Some(basic)

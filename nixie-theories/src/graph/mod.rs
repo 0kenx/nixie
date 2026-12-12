@@ -542,7 +542,7 @@ pub static TRACE: [core::sync::atomic::AtomicU64; TraceKind::KindCount as usize]
     [const { core::sync::atomic::AtomicU64::new(0) }; TraceKind::KindCount as usize];
 
 /// Bump a [`TraceKind`] counter.
-pub fn trace_bump(kind: TraceKind) {
+pub(crate) fn trace_bump(kind: TraceKind) {
     use core::sync::atomic::Ordering;
     TRACE[kind as usize].fetch_add(1, Ordering::Relaxed);
 }
@@ -1497,11 +1497,6 @@ impl GraphModel {
         Ok(atom)
     }
 
-    /// Number of vertices in graph `g`'s fixed universe.
-    pub fn num_vertices(&self, g: GraphHandle) -> Result<usize, GraphError> {
-        Ok(self.graph(g)?.vertices)
-    }
-
     /// Graph `g`'s edges as `(from, to, atom)` triples, in declaration order.
     pub fn edges(&self, g: GraphHandle) -> Result<Vec<(VertexId, VertexId, TermId)>, GraphError> {
         Ok(self
@@ -1513,7 +1508,8 @@ impl GraphModel {
     }
 
     /// Graph `g`'s reachability atoms as `(from, to, atom)` triples.
-    pub fn reach_atoms(
+    #[cfg(test)]
+    pub(crate) fn reach_atoms(
         &self,
         g: GraphHandle,
     ) -> Result<Vec<(VertexId, VertexId, TermId)>, GraphError> {
@@ -1526,7 +1522,8 @@ impl GraphModel {
     }
 
     /// Graph `g`'s acyclicity atom, if declared.
-    pub fn acyclic_atom(&self, g: GraphHandle) -> Result<Option<TermId>, GraphError> {
+    #[cfg(test)]
+    pub(crate) fn acyclic_atom(&self, g: GraphHandle) -> Result<Option<TermId>, GraphError> {
         Ok(self.graph(g)?.acyclic.map(|(atom, _)| atom))
     }
 

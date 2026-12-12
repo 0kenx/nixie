@@ -62,6 +62,7 @@ use crate::prelude::*;
 /// outputs are `i64` matrices, so its intermediates must stay in a range
 /// whose products and Bézout cofactors narrow back to `i64` (it has no
 /// production callers today; the contract is kept for its API role).
+#[cfg(test)]
 const MAG_BOUND: i128 = 1 << 40;
 
 /// The bound [`solve_integer_eq_system`] runs under.  Its inputs are
@@ -81,7 +82,7 @@ const MAX_ENTRIES: usize = 200_000;
 
 /// Result of [`solve_integer_eq_system`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EqSolution {
+pub(crate) enum EqSolution {
     /// The system `A·x = b` has no integer solution, with the indices of
     /// the input rows responsible (the lineage of the reduced row whose
     /// exact-divisibility failed, or the failing consistency row).  This
@@ -97,7 +98,8 @@ pub enum EqSolution {
 
 /// Hermite (column-echelon) normal form with its unimodular transform.
 #[derive(Debug, Clone)]
-pub struct HermiteNormalForm {
+#[cfg(test)]
+pub(crate) struct HermiteNormalForm {
     /// `H` with `A · U = H`.
     pub matrix: Vec<Vec<i64>>,
     /// Unimodular `U` with `A · U = H`.
@@ -271,7 +273,7 @@ fn column_echelon(a: &[Vec<i128>], mag: i128) -> Option<ColEchelon> {
 /// row-Gaussian elimination with free variables, where integrality can
 /// depend on the free choice, this substitution order never consults
 /// them).
-pub fn solve_integer_eq_system(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
+pub(crate) fn solve_integer_eq_system(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
     let rows = a.len();
     if rows != b.len() {
         return EqSolution::GiveUp;
@@ -486,6 +488,7 @@ fn solve_single_integer_eq(row: &[i128], b: i128) -> EqSolution {
     EqSolution::Feasible(x)
 }
 
+#[cfg(test)]
 impl HermiteNormalForm {
     /// Compute the canonical column-echelon (Hermite) normal form of
     /// `matrix` with checked arithmetic. Returns `None` when a magnitude
@@ -495,7 +498,8 @@ impl HermiteNormalForm {
     ///
     /// Panics only on ragged input (rows of differing length), which is a
     /// caller bug, not a data property.
-    pub fn try_compute(matrix: &[Vec<i64>]) -> Option<Self> {
+    #[cfg(test)]
+    pub(crate) fn try_compute(matrix: &[Vec<i64>]) -> Option<Self> {
         let cols = matrix.first().map_or(0, |r| r.len());
         let wide: Vec<Vec<i128>> = matrix
             .iter()

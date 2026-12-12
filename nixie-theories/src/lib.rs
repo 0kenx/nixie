@@ -81,17 +81,14 @@ mod prelude;
 // ======== Always-available modules (no_std compatible) ========
 pub mod arithmetic;
 pub mod array;
-pub(crate) mod array_eager_expand;
 /// The finite-bag (multiset) theory: an eager count reduction (`bag.rs`),
 /// the model side of which (`bag_model.rs`) the solver drives.
 pub mod bag;
 pub mod bv;
-pub mod character;
 pub mod config;
 pub mod cp;
 pub mod datatype;
 pub mod diff_logic;
-pub mod error;
 pub mod euf;
 pub mod ff_euf;
 pub mod ff_theory;
@@ -99,28 +96,25 @@ pub mod fp;
 pub mod fsm;
 pub mod goal;
 pub mod graph;
-pub mod hashcons;
 pub mod pb;
-pub mod propagation;
 #[cfg(feature = "std")]
 pub mod quantifier;
-pub(crate) mod quantifier_code_tree;
 pub mod set;
 pub(crate) mod special_relations;
 pub mod string;
-pub(crate) mod string_length_prop;
 mod theory;
 pub mod trans;
 pub mod user_propagator;
 pub mod utvpi;
-pub mod watched;
-pub mod wmaxsat;
 
 // ======== std-only modules ========
+#[cfg(feature = "nlsat")]
 pub mod ania_ground;
 #[cfg(feature = "std")]
 pub mod checking;
+#[cfg(feature = "nlsat")]
 pub mod nia_cdcl;
+#[cfg(feature = "nlsat")]
 pub(crate) mod nl_dispatch;
 #[cfg(feature = "nlsat")]
 pub mod nl_dpll;
@@ -136,44 +130,16 @@ pub(crate) mod nl_preprocess;
 pub mod nl_witness;
 #[cfg(feature = "nlsat")]
 pub mod nlsat;
-#[cfg(feature = "std")]
-pub mod sls;
 
 // ======== Always-available exports ========
-pub use config::{
-    BranchingHeuristic, BvConfig, CombinationConfig, CombinationMode, LiaConfig, SimplexConfig,
-    TheoryConfig,
-};
+pub use config::{BranchingHeuristic, BvConfig, LiaConfig, SimplexConfig};
 pub use datatype::{Constructor, DatatypeDecl, DatatypeSolver, DatatypeSort, Field, Selector};
-pub use error::{ConflictInfo, ResourceLimit, SolverStats, TheoryError, TheoryResult};
 pub use fp::{FpFormat, FpRoundingMode, FpSolver, FpValue};
-pub use hashcons::{HashConsTable, HcTerm};
-pub use knobs::{AtomSlackMemo, GraphDecide, Knobs, NiaCdcl};
-pub use propagation::{Propagation, PropagationPriority, PropagationQueue, PropagationStats};
+pub use knobs::{Knobs, NiaCdcl};
 pub use string::{Regex, RegexOp, StringSolver};
 pub use theory::{
     EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult as TheoryCheckResult,
 };
-pub use watched::{WatchList, WatchStats, WatchedConstraint};
-
-// Array eager expansion exports
-pub use array_eager_expand::{
-    EagerArrayExpander, EagerExpandConfig, EagerExpandStats, ExpandedArray,
-};
-
-// String length propagation exports
-pub use string_length_prop::{LengthConstraint, LengthDomain, LengthPropStats, LengthPropagator};
-
-// Quantifier solver exports
-#[cfg(feature = "std")]
-pub use quantifier::{
-    InstantiationLemma, QuantifierConfig, QuantifierSolver, QuantifierStats, TrackedQuantifier,
-};
-pub use quantifier_code_tree::{
-    CodeTree, CodeTreeInstr, CodeTreeStats, CompiledPattern, Match, PatternVar,
-};
-
-// Recursive function solver exports
 
 // User propagator exports
 pub use user_propagator::{
@@ -192,9 +158,8 @@ pub use pb::{PbConfig, PbConstraint, PbConstraintKind, PbSolver, PbStats, Weight
 
 // Difference Logic exports
 pub use diff_logic::{
-    BellmanFord, ConstraintGraph, DenseDlCore, DiffConstraint, DiffEdge, DiffLogicConfig,
-    DiffLogicResult, DiffLogicSolver, DiffLogicStats, DiffVar, DlAssert, DlPropagation,
-    NegativeCycle,
+    ConstraintGraph, DenseDlCore, DiffConstraint, DiffEdge, DiffLogicConfig, DiffLogicResult,
+    DiffLogicSolver, DiffLogicStats, DiffVar, DlAssert, DlPropagation, NegativeCycle,
 };
 
 // UTVPI exports
@@ -204,86 +169,25 @@ pub use utvpi::{
 };
 
 // Weighted MaxSAT exports
-pub use wmaxsat::{
-    SoftClause, WMaxSatConfig, WMaxSatResult, WMaxSatSolver, WMaxSatStats, Weight as WMaxWeight,
-};
 
 // Character theory exports
-pub use character::{
-    AdvancedCharSolver, CaseFoldMode, CaseFolder, CharClass, CharConfig, CharConstraint,
-    CharDomain, CharNormalizer, CharResult, CharSolver, CharStats, CharValue, CharVar, CharWidth,
-    CodePoint, NormalizationForm, UnicodeBlock, UnicodeCategory, UnicodeScript,
-};
 
 // Set theory exports
 pub use set::{
-    CardConstraint, CardConstraintKind, CardDomain, CardPropagator, CardResult, CardStats, EnumSet,
-    FiniteSetEnumerator, MemberConstraint, MemberDomain, MemberPropagator, MemberResult,
-    MemberStats, MemberVar, PowersetBuilder, PowersetConstraint, PowersetIter, PowersetResult,
-    PowersetStats, SetBinOp, SetComplement, SetConfig, SetConstraint, SetDifference, SetElement,
-    SetEnumConfig, SetEnumResult, SetEnumStats, SetExpr, SetIntersection, SetOp, SetOpBuilder,
-    SetOpResult, SetOpStats, SetResult, SetSolver, SetSort, SetStats, SetUnion, SetVar, SetVarId,
-    SubsetConstraint, SubsetDomain, SubsetGraph, SubsetPropagator, SubsetResult, SubsetStats,
+    CardConstraintKind, EnumSet, MemberConstraint, MemberDomain, MemberPropagator, MemberResult,
+    MemberStats, MemberVar, SetBinOp, SetComplement, SetConfig, SetConstraint, SetExpr, SetOp,
+    SetSolver, SetSort, SetStats, SetUnion, SetVar, SetVarId, SubsetConstraint, SubsetDomain,
+    SubsetGraph, SubsetPropagator, SubsetResult, SubsetStats,
 };
 
 // ======== std-only exports ========
 
 // Theory checking exports
 #[cfg(feature = "std")]
+#[cfg(feature = "std")]
 pub use checking::{
-    ArithCheckConfig, ArithChecker, ArrayChecker, BvChecker, CheckResult, CheckerStats,
-    CombinedChecker, Literal, ProofChecker, ProofStep, ProofStepKind, QuantChecker, TheoryChecker,
-    TheoryKind,
+    ArrayChecker, BvChecker, CheckResult, CheckerStats, Literal, ProofChecker, ProofStep,
+    ProofStepKind,
 };
 
 // SLS theory exports
-#[cfg(feature = "std")]
-pub use sls::{
-    // Backbone detection
-    BackboneDetector,
-    // BMS selector
-    BmsConfig,
-    BmsSelector,
-    // CCAnr enhancements
-    CcanrConfig,
-    CcanrEnhancer,
-    // Core SLS
-    ClauseId,
-    // Clause importance
-    ClauseImportance,
-    // Clause simplification
-    ClauseSimplifier,
-    ClauseWeightManager,
-    // DDFW weights
-    DdfwConfig,
-    DdfwManager,
-    // Diversification
-    DiversificationManager,
-    DiversificationStrategy,
-    FocusedWalk,
-    FocusedWalkConfig,
-    // Novelty heuristics
-    NoveltyConfig,
-    NoveltySelector,
-    PhaseMode,
-    PhaseSaver,
-    // Restart strategies
-    RestartManager,
-    RestartStrategy,
-    SlsAlgorithm,
-    SlsConfig,
-    SlsResult,
-    SlsSolver,
-    SlsStats,
-    // Solution learning
-    SolutionLearner,
-    // Solution verification
-    SolutionVerifier,
-    // Sparrow algorithm
-    SparrowConfig,
-    SparrowSelector,
-    VarActivity,
-    VarSelectHeuristic,
-    VerificationResult,
-    WeightingScheme,
-};

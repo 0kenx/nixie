@@ -122,23 +122,10 @@ impl FpClass {
     }
 }
 
-/// Rounding direction result
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RoundDirection {
-    /// Round down (toward -infinity)
-    Down,
-    /// Round to nearest (with tie-breaking)
-    Nearest,
-    /// Round up (toward +infinity)
-    Up,
-    /// Exact (no rounding needed)
-    Exact,
-}
-
 impl UnpackedFloat {
     /// Create a canonical quiet NaN
     #[must_use]
-    pub fn quiet_nan(sign: bool) -> Self {
+    pub(crate) fn quiet_nan(sign: bool) -> Self {
         Self {
             sign,
             exponent: 0,
@@ -150,7 +137,7 @@ impl UnpackedFloat {
 
     /// Create a signaling NaN
     #[must_use]
-    pub fn signaling_nan(sign: bool) -> Self {
+    pub(crate) fn signaling_nan(sign: bool) -> Self {
         Self {
             sign,
             exponent: 0,
@@ -162,7 +149,7 @@ impl UnpackedFloat {
 
     /// Create positive infinity
     #[must_use]
-    pub fn positive_infinity() -> Self {
+    pub(crate) fn positive_infinity() -> Self {
         Self {
             sign: false,
             exponent: 0,
@@ -174,7 +161,7 @@ impl UnpackedFloat {
 
     /// Create negative infinity
     #[must_use]
-    pub fn negative_infinity() -> Self {
+    pub(crate) fn negative_infinity() -> Self {
         Self {
             sign: true,
             exponent: 0,
@@ -186,7 +173,7 @@ impl UnpackedFloat {
 
     /// Create positive zero
     #[must_use]
-    pub fn positive_zero() -> Self {
+    pub(crate) fn positive_zero() -> Self {
         Self {
             sign: false,
             exponent: 0,
@@ -198,7 +185,7 @@ impl UnpackedFloat {
 
     /// Create negative zero
     #[must_use]
-    pub fn negative_zero() -> Self {
+    pub(crate) fn negative_zero() -> Self {
         Self {
             sign: true,
             exponent: 0,
@@ -210,7 +197,12 @@ impl UnpackedFloat {
 
     /// Create from normal components
     #[must_use]
-    pub fn from_components(sign: bool, exponent: i32, significand: u128, precision: u32) -> Self {
+    pub(crate) fn from_components(
+        sign: bool,
+        exponent: i32,
+        significand: u128,
+        precision: u32,
+    ) -> Self {
         if significand == 0 {
             if sign {
                 Self::negative_zero()
@@ -1766,7 +1758,8 @@ pub fn convert_format(
 
 /// Convert floating-point to signed integer
 #[must_use]
-pub fn fp_to_sint(engine: &mut Ieee754Engine, value: &FpValue, width: u32) -> Option<i64> {
+#[cfg(test)]
+pub(crate) fn fp_to_sint(engine: &mut Ieee754Engine, value: &FpValue, width: u32) -> Option<i64> {
     let unpacked = engine.unpack(value);
 
     // NaN or Infinity -> None
@@ -1836,7 +1829,8 @@ pub fn fp_to_sint(engine: &mut Ieee754Engine, value: &FpValue, width: u32) -> Op
 
 /// Convert floating-point to unsigned integer
 #[must_use]
-pub fn fp_to_uint(engine: &mut Ieee754Engine, value: &FpValue, width: u32) -> Option<u64> {
+#[cfg(test)]
+pub(crate) fn fp_to_uint(engine: &mut Ieee754Engine, value: &FpValue, width: u32) -> Option<u64> {
     let unpacked = engine.unpack(value);
 
     if unpacked.is_nan() || unpacked.class.is_infinite() {
@@ -1891,7 +1885,8 @@ pub fn fp_to_uint(engine: &mut Ieee754Engine, value: &FpValue, width: u32) -> Op
 }
 
 /// Convert signed integer to floating-point
-pub fn sint_to_fp(engine: &mut Ieee754Engine, value: i64, format: FpFormat) -> FpValue {
+#[cfg(test)]
+pub(crate) fn sint_to_fp(engine: &mut Ieee754Engine, value: i64, format: FpFormat) -> FpValue {
     if value == 0 {
         return FpValue::pos_zero(format);
     }
@@ -1912,7 +1907,8 @@ pub fn sint_to_fp(engine: &mut Ieee754Engine, value: i64, format: FpFormat) -> F
 }
 
 /// Convert unsigned integer to floating-point
-pub fn uint_to_fp(engine: &mut Ieee754Engine, value: u64, format: FpFormat) -> FpValue {
+#[cfg(test)]
+pub(crate) fn uint_to_fp(engine: &mut Ieee754Engine, value: u64, format: FpFormat) -> FpValue {
     if value == 0 {
         return FpValue::pos_zero(format);
     }

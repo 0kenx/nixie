@@ -511,67 +511,6 @@ impl ArraySolver {
         }
         None
     }
-
-    /// Get all select operations with their array, index, and result nodes.
-    /// Returns (result_term, array_term, index_term) for each select.
-    pub fn get_select_operations(&self) -> Vec<(TermId, TermId, TermId)> {
-        let mut result = Vec::new();
-        for (sel_node, sel_op) in &self.selects {
-            let sel_term = self.node_to_term.get(*sel_node as usize).and_then(|t| *t);
-            let arr_term = self
-                .node_to_term
-                .get(sel_op.array as usize)
-                .and_then(|t| *t);
-            let idx_term = self
-                .node_to_term
-                .get(sel_op.index as usize)
-                .and_then(|t| *t);
-            if let (Some(s), Some(a), Some(i)) = (sel_term, arr_term, idx_term) {
-                result.push((s, a, i));
-            }
-        }
-        result
-    }
-
-    /// Get all store operations with their array, index, value, and result nodes.
-    /// Returns (result_term, array_term, index_term, value_term) for each store.
-    pub fn get_store_operations(&self) -> Vec<(TermId, TermId, TermId, TermId)> {
-        let mut result = Vec::new();
-        for (store_node, store_op) in &self.stores {
-            let store_term = self.node_to_term.get(*store_node as usize).and_then(|t| *t);
-            let arr_term = self
-                .node_to_term
-                .get(store_op.array as usize)
-                .and_then(|t| *t);
-            let idx_term = self
-                .node_to_term
-                .get(store_op.index as usize)
-                .and_then(|t| *t);
-            let val_term = self
-                .node_to_term
-                .get(store_op.value as usize)
-                .and_then(|t| *t);
-            if let (Some(s), Some(a), Some(i), Some(v)) = (store_term, arr_term, idx_term, val_term)
-            {
-                result.push((s, a, i, v));
-            }
-        }
-        result
-    }
-
-    /// Get all interned terms (node -> term mapping).
-    /// Useful for model construction to identify which terms belong to the array theory.
-    pub fn get_interned_terms(&self) -> Vec<TermId> {
-        self.term_to_node.keys().copied().collect()
-    }
-
-    /// Check if two nodes are in the same equivalence class by their term IDs.
-    pub fn are_terms_equal(&self, a: TermId, b: TermId) -> bool {
-        match (self.term_to_node.get(&a), self.term_to_node.get(&b)) {
-            (Some(&na), Some(&nb)) => self.find(na) == self.find(nb),
-            _ => false,
-        }
-    }
 }
 
 impl Theory for ArraySolver {

@@ -30,7 +30,7 @@ impl NegativeCycle {
     }
 
     /// Get the constraint indices in the cycle.
-    pub fn constraint_indices(&self) -> &[usize] {
+    pub(crate) fn constraint_indices(&self) -> &[usize] {
         &self.edges
     }
 }
@@ -47,7 +47,7 @@ pub enum BellmanFordResult {
 
 /// Bellman-Ford algorithm: `|V|` relaxation passes over all edges.
 #[derive(Debug, Default)]
-pub struct BellmanFord {
+pub(crate) struct BellmanFord {
     /// Per-node distance (index = node id).
     distances: Vec<Option<Rational64>>,
     /// Per-node parent edge (index = node id).
@@ -208,7 +208,7 @@ impl Spfa {
     /// Returns `Some(())` when a negative cycle was detected – the caller
     /// must then re-run the full multi-source SPFA to extract the conflict
     /// (this run's parent forest is partial and cannot explain the cycle).
-    pub fn seed_from(
+    pub(crate) fn seed_from(
         &mut self,
         graph: &ConstraintGraph,
         distances: &mut Vec<Option<Rational64>>,

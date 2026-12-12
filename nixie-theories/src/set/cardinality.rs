@@ -5,7 +5,11 @@
 //! - Cardinality arithmetic: |S1 ∪ S2|, |S1 ∩ S2|, etc.
 //! - Cardinality-based propagation
 
-use super::{SetConflict, SetLiteral, SetProofStep, SetVar, SetVarId};
+use super::SetVarId;
+#[cfg(test)]
+use super::{SetConflict, SetLiteral, SetProofStep};
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
 
 /// Cardinality constraint kind
@@ -60,90 +64,32 @@ impl CardConstraintKind {
 
 /// Cardinality constraint
 #[derive(Debug, Clone)]
-pub struct CardConstraint {
+pub(crate) struct CardConstraint {
     /// Set variable
     pub set: SetVarId,
     /// Constraint kind
     pub kind: CardConstraintKind,
     /// Bound value
     pub bound: i64,
-    /// Decision level when added
-    pub level: usize,
 }
 
 impl CardConstraint {
     /// Create a new cardinality constraint
-    pub fn new(set: SetVarId, kind: CardConstraintKind, bound: i64, level: usize) -> Self {
-        Self {
-            set,
-            kind,
-            bound,
-            level,
-        }
-    }
-
-    /// Check if this constraint is satisfied by a variable
-    pub fn is_satisfied(&self, var: &SetVar) -> Option<bool> {
-        let (lower, upper) = var.cardinality_bounds();
-
-        match self.kind {
-            CardConstraintKind::Equal => {
-                if upper == Some(self.bound) && lower == self.bound {
-                    Some(true)
-                } else if upper.is_some_and(|u| u < self.bound) || lower > self.bound {
-                    Some(false)
-                } else {
-                    None
-                }
-            }
-            CardConstraintKind::Le => {
-                if upper.is_some_and(|u| u <= self.bound) {
-                    Some(true)
-                } else if lower > self.bound {
-                    Some(false)
-                } else {
-                    None
-                }
-            }
-            CardConstraintKind::Lt => {
-                if upper.is_some_and(|u| u < self.bound) {
-                    Some(true)
-                } else if lower >= self.bound {
-                    Some(false)
-                } else {
-                    None
-                }
-            }
-            CardConstraintKind::Ge => {
-                if lower >= self.bound {
-                    Some(true)
-                } else if upper.is_some_and(|u| u < self.bound) {
-                    Some(false)
-                } else {
-                    None
-                }
-            }
-            CardConstraintKind::Gt => {
-                if lower > self.bound {
-                    Some(true)
-                } else if upper.is_some_and(|u| u <= self.bound) {
-                    Some(false)
-                } else {
-                    None
-                }
-            }
-        }
+    pub fn new(set: SetVarId, kind: CardConstraintKind, bound: i64) -> Self {
+        Self { set, kind, bound }
     }
 
     /// Get implied bounds from this constraint
-    pub fn implied_bounds(&self) -> (Option<i64>, Option<i64>) {
+    #[cfg(test)]
+    pub(crate) fn implied_bounds(&self) -> (Option<i64>, Option<i64>) {
         self.kind.bounds(self.bound)
     }
 }
 
 /// Cardinality domain for a set variable
 #[derive(Debug, Clone)]
-pub struct CardDomain {
+#[cfg(test)]
+pub(crate) struct CardDomain {
     /// Lower bound (minimum cardinality)
     pub lower: i64,
     /// Upper bound (maximum cardinality, None = infinite)
@@ -152,8 +98,10 @@ pub struct CardDomain {
     pub exact: Option<i64>,
 }
 
+#[cfg(test)]
 impl CardDomain {
     /// Create a new cardinality domain
+    #[cfg(test)]
     pub fn new(lower: i64, upper: Option<i64>) -> Self {
         let exact = if upper == Some(lower) {
             Some(lower)
@@ -168,11 +116,13 @@ impl CardDomain {
     }
 
     /// Create an unbounded domain
+    #[cfg(test)]
     pub fn unbounded() -> Self {
         Self::new(0, None)
     }
 
     /// Create a singleton domain
+    #[cfg(test)]
     pub fn singleton(k: i64) -> Self {
         Self {
             lower: k,
@@ -182,6 +132,7 @@ impl CardDomain {
     }
 
     /// Tighten the lower bound
+    #[cfg(test)]
     pub fn tighten_lower(&mut self, bound: i64) -> bool {
         if bound <= self.lower {
             return true;
@@ -201,6 +152,7 @@ impl CardDomain {
     }
 
     /// Tighten the upper bound
+    #[cfg(test)]
     pub fn tighten_upper(&mut self, bound: i64) -> bool {
         if bound < 0 {
             return false; // Conflict
@@ -222,16 +174,8 @@ impl CardDomain {
         true
     }
 
-    /// Check if this domain is empty (conflicting)
-    pub fn is_empty(&self) -> bool {
-        if let Some(u) = self.upper {
-            u < self.lower
-        } else {
-            false
-        }
-    }
-
     /// Intersect with another domain
+    #[cfg(test)]
     pub fn intersect(&self, other: &CardDomain) -> Option<CardDomain> {
         let lower = self.lower.max(other.lower);
         let upper = match (self.upper, other.upper) {
@@ -251,6 +195,7 @@ impl CardDomain {
     }
 
     /// Union with another domain
+    #[cfg(test)]
     pub fn union(&self, other: &CardDomain) -> CardDomain {
         let lower = self.lower.min(other.lower);
         let upper = match (self.upper, other.upper) {
@@ -263,15 +208,15 @@ impl CardDomain {
 }
 
 /// Cardinality result
-pub type CardResult<T> = Result<T, SetConflict>;
+#[cfg(test)]
+pub(crate) type CardResult<T> = Result<T, SetConflict>;
 
 /// Cardinality statistics
 #[derive(Debug, Clone, Default)]
-pub struct CardStats {
+#[cfg(test)]
+pub(crate) struct CardStats {
     /// Number of cardinality constraints
     pub num_constraints: usize,
-    /// Number of propagations
-    pub num_propagations: usize,
     /// Number of conflicts
     pub num_conflicts: usize,
     /// Number of fixed cardinalities
@@ -280,15 +225,18 @@ pub struct CardStats {
 
 /// Cardinality propagator
 #[derive(Debug)]
-pub struct CardPropagator {
+#[cfg(test)]
+pub(crate) struct CardPropagator {
     /// Cardinality domains for each variable
     domains: FxHashMap<SetVarId, CardDomain>,
     /// Statistics
     stats: CardStats,
 }
 
+#[cfg(test)]
 impl CardPropagator {
     /// Create a new cardinality propagator
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             domains: FxHashMap::default(),
@@ -297,13 +245,15 @@ impl CardPropagator {
     }
 
     /// Get or create a domain for a variable
-    pub fn get_domain(&mut self, var: SetVarId) -> &mut CardDomain {
+    #[cfg(test)]
+    pub(crate) fn get_domain(&mut self, var: SetVarId) -> &mut CardDomain {
         self.domains
             .entry(var)
             .or_insert_with(CardDomain::unbounded)
     }
 
     /// Add a cardinality constraint
+    #[cfg(test)]
     pub fn add_constraint(&mut self, constraint: CardConstraint) -> CardResult<()> {
         self.stats.num_constraints += 1;
 
@@ -365,84 +315,11 @@ impl CardPropagator {
         Ok(())
     }
 
-    /// Propagate cardinality bounds for a variable
-    pub fn propagate(
-        &mut self,
-        var: SetVarId,
-        vars: &mut [SetVar],
-        constraints: &[CardConstraint],
-    ) -> CardResult<()> {
-        if let Some(set_var) = vars.get(var.id() as usize) {
-            let (var_lower, var_upper) = set_var.cardinality_bounds();
-
-            let domain = self.get_domain(var);
-
-            // Update domain from variable
-            if !domain.tighten_lower(var_lower)
-                || !domain.tighten_upper(var_upper.unwrap_or(i64::MAX))
-            {
-                return Ok(()); // Already propagated
-            }
-
-            // Extract domain values to avoid borrow checker issues when mutating stats
-            let domain_lower = domain.lower;
-            let domain_upper = domain.upper;
-
-            // Propagate back to variable
-            if let Some(set_var) = vars.get_mut(var.id() as usize) {
-                if !set_var.tighten_lower_card(domain_lower) {
-                    let set_var_upper = set_var.card_bounds.1.unwrap_or(i64::MAX);
-                    self.stats.num_conflicts += 1;
-                    return Err(SetConflict {
-                        literals: vec![],
-                        reason: format!(
-                            "Cardinality conflict: lower bound {} cannot be satisfied",
-                            domain_lower
-                        ),
-                        proof_steps: vec![SetProofStep::CardConflict {
-                            set: var,
-                            lower: domain_lower,
-                            upper: set_var_upper,
-                        }],
-                    });
-                }
-
-                if let Some(u) = domain_upper
-                    && !set_var.tighten_upper_card(u)
-                {
-                    self.stats.num_conflicts += 1;
-                    return Err(SetConflict {
-                        literals: vec![],
-                        reason: format!(
-                            "Cardinality conflict: upper bound {} cannot be satisfied",
-                            u
-                        ),
-                        proof_steps: vec![SetProofStep::CardConflict {
-                            set: var,
-                            lower: set_var.card_bounds.0.unwrap_or(0),
-                            upper: u,
-                        }],
-                    });
-                }
-
-                self.stats.num_propagations += 1;
-            }
-
-            // Propagate cardinality constraints
-            for constraint in constraints {
-                if constraint.set == var {
-                    self.add_constraint(constraint.clone())?;
-                }
-            }
-        }
-
-        Ok(())
-    }
-
     /// Propagate union cardinality: |result| = |lhs ∪ rhs|
     ///
     /// max(|lhs|, |rhs|) ≤ |result| ≤ |lhs| + |rhs|
-    pub fn propagate_union(
+    #[cfg(test)]
+    pub(crate) fn propagate_union(
         &mut self,
         lhs: SetVarId,
         rhs: SetVarId,
@@ -482,7 +359,8 @@ impl CardPropagator {
     /// Propagate intersection cardinality: |result| = |lhs ∩ rhs|
     ///
     /// 0 ≤ |result| ≤ min(|lhs|, |rhs|)
-    pub fn propagate_intersection(
+    #[cfg(test)]
+    pub(crate) fn propagate_intersection(
         &mut self,
         lhs: SetVarId,
         rhs: SetVarId,
@@ -512,95 +390,9 @@ impl CardPropagator {
 
         Ok(())
     }
-
-    /// Propagate difference cardinality: |result| = |lhs \ rhs|
-    ///
-    /// max(0, |lhs| - |rhs|) ≤ |result| ≤ |lhs|
-    pub fn propagate_difference(
-        &mut self,
-        lhs: SetVarId,
-        rhs: SetVarId,
-        result: SetVarId,
-    ) -> CardResult<()> {
-        let lhs_domain = self.get_domain(lhs).clone();
-        let rhs_domain = self.get_domain(rhs).clone();
-
-        let result_upper = lhs_domain.upper;
-
-        let result_lower = if let Some(rhs_u) = rhs_domain.upper {
-            (lhs_domain.lower - rhs_u).max(0)
-        } else {
-            0
-        };
-
-        let result_domain = self.get_domain(result);
-        if !result_domain.tighten_lower(result_lower) {
-            return Err(SetConflict {
-                literals: vec![],
-                reason: "Difference cardinality lower bound conflict".to_string(),
-                proof_steps: vec![],
-            });
-        }
-
-        if let Some(u) = result_upper
-            && !result_domain.tighten_upper(u)
-        {
-            return Err(SetConflict {
-                literals: vec![],
-                reason: "Difference cardinality upper bound conflict".to_string(),
-                proof_steps: vec![],
-            });
-        }
-
-        Ok(())
-    }
-
-    /// Propagate complement cardinality: |result| = |universe| - |set|
-    pub fn propagate_complement(
-        &mut self,
-        set: SetVarId,
-        result: SetVarId,
-        universe_size: Option<i64>,
-    ) -> CardResult<()> {
-        if let Some(univ) = universe_size {
-            let set_domain = self.get_domain(set).clone();
-
-            let result_lower = match set_domain.upper {
-                Some(u) => (univ - u).max(0),
-                None => 0,
-            };
-
-            let result_upper = Some(univ - set_domain.lower);
-
-            let result_domain = self.get_domain(result);
-            if !result_domain.tighten_lower(result_lower) {
-                return Err(SetConflict {
-                    literals: vec![],
-                    reason: "Complement cardinality lower bound conflict".to_string(),
-                    proof_steps: vec![],
-                });
-            }
-
-            if let Some(u) = result_upper
-                && !result_domain.tighten_upper(u)
-            {
-                return Err(SetConflict {
-                    literals: vec![],
-                    reason: "Complement cardinality upper bound conflict".to_string(),
-                    proof_steps: vec![],
-                });
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Get statistics
-    pub fn stats(&self) -> &CardStats {
-        &self.stats
-    }
 }
 
+#[cfg(test)]
 impl Default for CardPropagator {
     fn default() -> Self {
         Self::new()

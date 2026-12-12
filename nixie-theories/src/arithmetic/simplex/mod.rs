@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /// Diagnosis counters of the slice-6 candidate scan
-/// ([`Simplex::propagate_bounds_in`]), printed by the CLI's `--stats`
+/// (`Simplex::propagate_bounds_in`), printed by the CLI's `--stats`
 /// (`; stats s6: ...`): how often a pass ran, how often it had to walk the
 /// narrow tableau for marked rows, and how many rows the walks that were
 /// skipped would have visited.  Plain atomics, bumped once per pass (a
@@ -92,15 +92,16 @@ pub mod diag {
     use std::sync::atomic::{AtomicU64, Ordering};
     // stateless: a diagnostic probe marker (whether the current check is a probe), read by the counters.
     std::thread_local! { static PROBE: Cell<bool> = const { Cell::new(false) }; }
-    pub static CHECKS_TOTAL: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static CHECKS_TOTAL: AtomicU64 = AtomicU64::new(0);
     // stateless: a diagnostic probe marker (whether the current check is a probe), read by the counters.
-    pub static CHECKS_PROBE: AtomicU64 = AtomicU64::new(0);
-    pub static CRASH_TOTAL: AtomicU64 = AtomicU64::new(0);
-    pub static CRASH_PROBE: AtomicU64 = AtomicU64::new(0);
-    pub static PIVOTS_TOTAL: AtomicU64 = AtomicU64::new(0);
-    pub static PIVOTS_PROBE: AtomicU64 = AtomicU64::new(0);
-    pub static CRASH_NS: AtomicU64 = AtomicU64::new(0);
-    pub static FEASIBLE_NS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static CHECKS_PROBE: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static CRASH_TOTAL: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static CRASH_PROBE: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static PIVOTS_TOTAL: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static PIVOTS_PROBE: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static CRASH_NS: AtomicU64 = AtomicU64::new(0);
+    #[cfg(test)]
+    pub(crate) static FEASIBLE_NS: AtomicU64 = AtomicU64::new(0);
     /// Scoped wall-clock timer that adds elapsed nanos to `target` on drop
     /// (so early returns in the timed function are covered).
     pub struct Timer {
@@ -125,6 +126,7 @@ pub mod diag {
     fn probe() -> bool {
         PROBE.with(|p| p.get())
     }
+    #[cfg(test)]
     pub fn reset() {
         for c in [
             &CHECKS_TOTAL,
@@ -157,6 +159,7 @@ pub mod diag {
             PIVOTS_PROBE.fetch_add(1, Ordering::Relaxed);
         }
     }
+    #[cfg(test)]
     pub fn print() {
         let (ct, cp, krt, krp, pt, pp, cns, fns) = (
             CHECKS_TOTAL.load(Ordering::Relaxed),
@@ -210,20 +213,6 @@ pub mod diag {
             "[diag] ns/call: crash_basis={:.0}  make_feasible={:.0}",
             crash_per,
             feas_per
-        );
-    }
-    /// Print timing shares against the total solve wall-clock.
-    pub fn print_timing(total_ns: u64) {
-        let cns = CRASH_NS.load(Ordering::Relaxed);
-        let fns = FEASIBLE_NS.load(Ordering::Relaxed);
-        let tf = fns as f64 / total_ns as f64 * 100.0;
-        let tc = cns as f64 / total_ns as f64 * 100.0;
-        let tms = total_ns as f64 / 1_000_000.0;
-        tracing::debug!(
-            "[diag] wall={:.0}ms  crash_basis={:.1}%  make_feasible={:.1}%",
-            tms,
-            tc,
-            tf
         );
     }
 }
@@ -695,7 +684,7 @@ fn split_reasons(reasons: SmallVec<[u32; 4]>) -> Option<(u32, SmallVec<[u32; 4]>
 /// (that is the point: at least one coefficient or the constant does not
 /// fit `Rational64`).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct BigLinExpr {
+pub(crate) struct BigLinExpr {
     /// Terms: (variable, exact coefficient)
     pub terms: Vec<(VarId, num_rational::BigRational)>,
     /// Constant term
@@ -1596,7 +1585,7 @@ impl Bound {
 }
 /// A propagated bound derived from constraint analysis
 #[derive(Debug, Clone)]
-pub struct PropagatedBound {
+pub(crate) struct PropagatedBound {
     /// The variable that got a new bound
     pub var: VarId,
     /// Whether it's a lower bound (true) or upper bound (false)
@@ -1903,40 +1892,6 @@ impl Simplex {
         }
     }
 
-    /// TEMP DIAG helper reused by tests.
-    pub fn dbg_tableau(&mut self) -> String {
-        use core::fmt::Write;
-        let mut out = String::new();
-        let _ = writeln!(out, "rows={}", self.tableau.len());
-        let keys: Vec<VarId> = self.tableau.keys().copied().collect();
-        let mut rows: Vec<(VarId, Arc<LinExpr>)> = keys
-            .into_iter()
-            .filter_map(|v| self.row_lin(v).map(|r| (v, r)))
-            .collect();
-        rows.sort_by_key(|(v, _)| *v);
-        for (v, row) in rows {
-            let _ = writeln!(
-                out,
-                "  s{} = {:?} + {:?}  [val={:?} lo={:?} hi={:?} basic={}]",
-                v,
-                row.constant,
-                row.terms
-                    .iter()
-                    .map(|(t, c)| (t.to_string(), c.to_string()))
-                    .collect::<Vec<_>>(),
-                self.assignment.get(v as usize),
-                self.lower
-                    .get(v as usize)
-                    .and_then(|b| b.as_ref().map(|b| b.value.narrow())),
-                self.upper
-                    .get(v as usize)
-                    .and_then(|b| b.as_ref().map(|b| b.value.narrow())),
-                self.basic.get(v as usize).copied().unwrap_or(false),
-            );
-        }
-        out
-    }
-
     /// Grow every per-variable parallel array by exactly one slot, in
     /// lockstep, and return the new (non-basic) variable's id.
     ///
@@ -2044,17 +1999,19 @@ impl Simplex {
 
     /// Get pending propagated bounds
     #[must_use]
-    pub fn get_propagated(&self) -> &[PropagatedBound] {
+    #[cfg(test)]
+    pub(crate) fn get_propagated(&self) -> &[PropagatedBound] {
         &self.propagated
     }
 
     /// Clear propagated bounds
-    pub fn clear_propagated(&mut self) {
+    pub(crate) fn clear_propagated(&mut self) {
         self.propagated.clear();
     }
     /// Get the number of original (non-slack) variables
     #[must_use]
-    pub fn num_original_vars(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_original_vars(&self) -> usize {
         self.num_vars
     }
     /// Get lower bound of a variable (if any)
@@ -2073,7 +2030,7 @@ impl Simplex {
     /// re-home a constraint whose original slack lost its defining row (see
     /// `ArithSolver::rehome_stranded_row_bounds`).
     /// Whether `var` carries any bound at all.
-    pub fn has_any_bound(&self, var: VarId) -> bool {
+    pub(crate) fn has_any_bound(&self, var: VarId) -> bool {
         let i = var as usize;
         self.lower.get(i).is_some_and(Option::is_some)
             || self.upper.get(i).is_some_and(Option::is_some)
@@ -2108,7 +2065,7 @@ impl Simplex {
         self.upper.get(idx).and_then(|b| b.as_ref())
     }
 }
-pub use super::simplex_opt::SimplexOptStatus;
+pub(crate) use super::simplex_opt::SimplexOptStatus;
 
 // The implementation's halves, split out so this file holds the struct, its
 // configuration and construction, and the small core (issue #64).
