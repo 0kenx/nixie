@@ -1,13 +1,9 @@
 //! Tactic combinators for composing tactics.
 
-#[cfg(any(test, feature = "std"))]
 use super::core::*;
-#[cfg(any(test, feature = "std"))]
 use crate::error::Result;
 #[cfg(feature = "std")]
-#[cfg(any(test, feature = "std"))]
 use crate::prelude::Arc;
-#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
 #[cfg(feature = "std")]
 use core::cell::RefCell;
@@ -46,8 +42,7 @@ thread_local! {
 /// thread is always eventually joined, see `TimeoutTactic::apply`), just
 /// not promptly.
 #[cfg(feature = "std")]
-#[cfg(test)]
-pub(crate) fn cancellation_requested() -> bool {
+pub fn cancellation_requested() -> bool {
     TACTIC_CANCEL_FLAG.with(|flag| {
         flag.borrow()
             .as_ref()
@@ -57,17 +52,15 @@ pub(crate) fn cancellation_requested() -> bool {
 
 /// Without threads there is no [`TimeoutTactic`] to ask: nothing is cancelled.
 #[cfg(not(feature = "std"))]
-pub(crate) fn cancellation_requested() -> bool {
+pub fn cancellation_requested() -> bool {
     false
 }
 
 /// Sequential combinator - applies tactics in sequence
-#[cfg(test)]
-pub(crate) struct ThenTactic {
+pub struct ThenTactic {
     tactics: Vec<Box<dyn Tactic>>,
 }
 
-#[cfg(test)]
 impl core::fmt::Debug for ThenTactic {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ThenTactic")
@@ -76,16 +69,13 @@ impl core::fmt::Debug for ThenTactic {
     }
 }
 
-#[cfg(test)]
 impl ThenTactic {
     /// Create a new sequential combinator
-    #[cfg(test)]
     pub fn new(tactics: Vec<Box<dyn Tactic>>) -> Self {
         Self { tactics }
     }
 }
 
-#[cfg(test)]
 impl Tactic for ThenTactic {
     fn name(&self) -> &str {
         "then"
@@ -142,6 +132,97 @@ impl Tactic for ThenTactic {
     }
 }
 
+/// Combinator: try tactics in order, use first that applies
+pub struct OrElseTactic {
+    tactics: Vec<Box<dyn Tactic>>,
+}
+
+impl core::fmt::Debug for OrElseTactic {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OrElseTactic")
+            .field("tactics_count", &self.tactics.len())
+            .finish()
+    }
+}
+
+impl OrElseTactic {
+    /// Create a new or-else combinator
+    pub fn new(tactics: Vec<Box<dyn Tactic>>) -> Self {
+        Self { tactics }
+    }
+}
+
+impl Tactic for OrElseTactic {
+    fn name(&self) -> &str {
+        "or-else"
+    }
+
+    fn apply(&self, goal: &Goal) -> Result<TacticResult> {
+        for tactic in &self.tactics {
+            match tactic.apply(goal)? {
+                TacticResult::NotApplicable => continue,
+                result => return Ok(result),
+            }
+        }
+        Ok(TacticResult::NotApplicable)
+    }
+}
+/// Repeat combinator - applies a tactic repeatedly until fixpoint
+pub struct RepeatTactic {
+    tactic: Box<dyn Tactic>,
+    max_iterations: usize,
+}
+
+impl core::fmt::Debug for RepeatTactic {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RepeatTactic")
+            .field("max_iterations", &self.max_iterations)
+            .finish()
+    }
+}
+
+impl RepeatTactic {
+    /// Create a new repeat combinator
+    pub fn new(tactic: Box<dyn Tactic>, max_iterations: usize) -> Self {
+        Self {
+            tactic,
+            max_iterations,
+        }
+    }
+}
+
+impl Tactic for RepeatTactic {
+    fn name(&self) -> &str {
+        "repeat"
+    }
+
+    fn apply(&self, goal: &Goal) -> Result<TacticResult> {
+        let mut current = goal.clone();
+
+        for _ in 0..self.max_iterations {
+            match self.tactic.apply(&current)? {
+                TacticResult::Solved(result) => {
+                    return Ok(TacticResult::Solved(result));
+                }
+                TacticResult::SubGoals(sub) if sub.len() == 1 => {
+                    if sub[0].assertions == current.assertions {
+                        // Fixpoint reached
+                        break;
+                    }
+                    if let Some(next) = sub.into_iter().next() {
+                        current = next;
+                    } else {
+                        break;
+                    }
+                }
+                result => return Ok(result),
+            }
+        }
+
+        Ok(TacticResult::SubGoals(vec![current]))
+    }
+}
+
 /// Parallel combinator - runs multiple tactics concurrently
 ///
 /// This combinator executes multiple tactics concurrently using threads
@@ -172,6 +253,16 @@ impl ParallelTactic {
     /// Create a new parallel combinator from Arc-wrapped tactics
     pub fn new(tactics: Vec<Arc<dyn Tactic>>) -> Self {
         Self { tactics }
+    }
+
+    /// Create a new parallel combinator from boxed tactics
+    pub fn from_boxes(tactics: Vec<Box<dyn Tactic>>) -> Self {
+        Self {
+            tactics: tactics
+                .into_iter()
+                .map(|t| -> Arc<dyn Tactic> { t.into() })
+                .collect(),
+        }
     }
 }
 
@@ -302,8 +393,7 @@ impl TimeoutTactic {
     }
 
     /// Create a new timeout tactic from a boxed tactic
-    #[cfg(test)]
-    pub(crate) fn from_box(tactic: Box<dyn Tactic>, timeout_ms: u64) -> Self {
+    pub fn from_box(tactic: Box<dyn Tactic>, timeout_ms: u64) -> Self {
         Self {
             tactic: tactic.into(),
             timeout_ms,

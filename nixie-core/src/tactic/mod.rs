@@ -41,6 +41,7 @@ pub use ackermann::AckermannizeTactic;
 pub(crate) use ackermann::StatelessAckermannizeTactic;
 #[cfg(test)]
 pub(crate) use bitblast::{BitBlastTactic, StatelessBitBlastTactic};
+pub use combinators::{OrElseTactic, RepeatTactic, ThenTactic, cancellation_requested};
 #[cfg(feature = "std")]
 pub use combinators::{ParallelTactic, TimeoutTactic};
 pub use ctx_simplify::CtxSolverSimplifyTactic;

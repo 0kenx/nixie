@@ -141,10 +141,6 @@ impl TacticModel {
 /// lifts such a sub-goal model back to a model over the original goal's
 /// variables.
 ///
-/// Converters compose via `ChainConverter`: if tactic *A* transforms a goal
-/// and then tactic *B* transforms *A*'s output, the model found for *B*'s
-/// output is converted first by *B*'s converter and then by *A*'s.
-///
 /// Because [`TacticResult`] is a shared type matched exhaustively by several
 /// downstream crates, the converter is *not* stored inside the
 /// [`TacticResult::SubGoals`] variant (which would be a breaking change to
