@@ -856,17 +856,9 @@ impl WasmSolver {
             .set_option(&format!("{DECL_SORT_PREFIX}{name}"), sort_name);
     }
 
-    /// Build the `(declare-const ...)` prefix script text re-declaring every
-    /// symbol recorded by `record_declared_symbol`, so a subsequent command
-    /// parsed in the *same* [`parse_script`]/`execute_script` call resolves
-    /// those symbols to their true sorts (and, via `TermManager`'s
-    /// hash-consing of `Var` terms by `(name, sort)`, to the exact same
-    /// `TermId`s already used in this context's assertions/declarations).
-    ///
-    /// `pub(crate)` so other `js_api` modules whose script-based operations
-    /// suffer the same cross-call declared-symbol-visibility gap (see the
-    /// module docs) can reuse it.
-    pub(crate) fn declared_symbols_script_prefix(&self) -> String {
+    /// Only the standalone objective parser needs these declarations.
+    /// Context::execute_script already resolves the live symbols.
+    fn declared_symbols_script_prefix(&self) -> String {
         let names = self
             .ctx
             .get_option(DECL_NAMES_KEY)

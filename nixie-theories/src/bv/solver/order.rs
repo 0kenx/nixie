@@ -50,7 +50,8 @@
 //!
 //! The **identity arrangement** – input wire `i` carries the value `i` – is
 //! already sorted, so it satisfies every comparator, the strict chain, and
-//! the result.  After building, the builder *evaluates* the network under
+//! the result. When some wires are pinned, reserve their values and give
+//! the free wires distinct unused values. The builder *evaluates* the network under
 //! that arrangement with the SAT solver's own unit propagation
 //! ([`nixie_sat::Solver::assign_and_propagate_level0`]) and records every
 //! derived value as a deterministic decision phase.  A descent that follows
@@ -301,14 +302,9 @@ impl BvSolver {
     /// identity arrangement, using the SAT core's own propagation as the
     /// circuit evaluator.
     ///
-    /// Assigns every input bit to the identity value of its wire
-    /// (`wire i` carries `i`), propagates, records the derived value of
-    /// every variable created by this network (and of the input bits) as
-    /// its deterministic phase, then rewinds the trail.  If propagation
-    /// conflicts (the arrangement is not a model of the *rest* of the
-    /// instance – other clauses already asserted on these variables), the
-    /// phases are simply left as far as propagation got before the
-    /// conflict: phases are guidance, never constraints.
+    /// A pinned input can conflict with its index even when a distinct
+    /// arrangement exists. Keep those inputs and fill the other wires from
+    /// the unused indices. If propagation conflicts, discard the hints.
     fn hint_identity_arrangement(&mut self, first_network_var: usize, inputs: &[Wire]) {
         // The guidance propagates the identity arrangement through the
         // *clauses* of the network; with deferred IR circuits those do not
@@ -319,13 +315,25 @@ impl BvSolver {
         self.materialize_ir_pub();
         let snapshot = self.sat.trail_size();
         let mut lits: SmallVec<[Lit; 32]> = SmallVec::new();
-        for (i, wire) in inputs.iter().enumerate() {
+        let trail = self.sat.trail();
+        let pinned = |wire: &Wire| wire.iter().all(|&bit| trail.value(bit).is_defined());
+        let mut reserved = vec![false; inputs.len()];
+        for wire in inputs.iter().filter(|w| pinned(w)) {
+            // Saturate so a wide pinned value never aliases a low index.
+            let value = wire.iter().rev().fold(0usize, |acc, &bit| {
+                acc.saturating_mul(2) | usize::from(trail.value(bit).is_true())
+            });
+            if let Some(slot) = reserved.get_mut(value) {
+                *slot = true;
+            }
+        }
+        // Each pinned wire reserves at most one index. There are at least
+        // as many remaining indices as unpinned wires, including all pads.
+        let free = (0..inputs.len()).filter(|&i| !reserved[i]);
+        for (wire, i) in inputs.iter().filter(|w| !pinned(w)).zip(free) {
             for (j, &bit) in wire.iter().enumerate() {
-                if j < 128 && ((i as u128 >> j) & 1 == 1) {
-                    lits.push(Lit::pos(bit));
-                } else {
-                    lits.push(Lit::neg(bit));
-                }
+                let set = j < usize::BITS as usize && (i >> j) & 1 == 1;
+                lits.push(if set { Lit::pos(bit) } else { Lit::neg(bit) });
             }
         }
         let coherent = self.sat.assign_and_propagate_level0(&lits);

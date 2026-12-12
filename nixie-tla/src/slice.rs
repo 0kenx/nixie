@@ -26,14 +26,20 @@
 //! let eq = |a: KeraRef, b: KeraRef| Kera::Eq(a, b).rc();
 //! let init = Kera::And(vec![eq(var("x"), Kera::Int("0".into()).rc()),
 //!                           eq(var("y"), Kera::Int("0".into()).rc())]).rc();
-//! // One counter of the two increments a step; the other stays.
-//! let next = Kera::Or(vec![eq(prime("x"), var("x")), eq(prime("y"), var("y"))]).rc();
-//! let property = var("x");
-//! let s = slice(&init, &next, &[property], &["x".to_string(), "y".to_string()])
+//! let hold_x = eq(prime("x"), var("x"));
+//! let hold_y = eq(prime("y"), var("y"));
+//! let state = ["x".to_string(), "y".to_string()];
+//! let property = [eq(var("x"), Kera::Int("0".into()).rc())];
+//! // Both variables stay fixed. Only x matters to the property.
+//! let next = Kera::And(vec![hold_x.clone(), hold_y.clone()]).rc();
+//! let s = slice(&init, &next, &property, &state)
 //!     .expect("y is outside the cone of x");
 //! assert_eq!(s.dropped, vec!["y".to_string()]);
-//! assert_eq!(s.next, eq(prime("x"), var("x"))); // one disjunct: `y' = y` is left out
+//! assert_eq!(s.next, hold_x);
 //! assert_eq!(s.init, eq(var("x"), Kera::Int("0".into()).rc()));
+//! // With OR, the branch that fixes only y leaves x unconstrained.
+//! let either = Kera::Or(vec![hold_x, hold_y]).rc();
+//! assert!(slice(&init, &either, &property, &state).is_none());
 //! # }
 //! ```
 //!

@@ -3046,7 +3046,7 @@ impl TermManager {
 
     /// Create a bit vector addition.
     ///
-    /// Folds two literals and applies `t + 0 -> t`.
+    /// Folds two literals, the additive identity and quotient reconstruction.
     pub fn mk_bv_add(&mut self, lhs: TermId, rhs: TermId) -> TermId {
         let (lhs, rhs) = canonical_pair(lhs, rhs);
         if let Some(width) = self.bv_binop_width(lhs, rhs) {
@@ -3060,11 +3060,46 @@ impl TermManager {
             if rhs_value.is_some_and(|value| value == BigInt::ZERO) {
                 return lhs;
             }
+            if let Some(dividend) = self.bv_reconstructed_dividend(lhs, rhs, width) {
+                return dividend;
+            }
         }
 
         let sort = self.get(lhs).map(|t| t.sort);
         let sort = sort.unwrap_or_else(|| self.sorts.bitvec(32));
         self.intern(TermKind::BvAdd(lhs, rhs), sort)
+    }
+
+    /// `(x / d) * d + (x rem d) = x` in the bit-vector ring. This also
+    /// holds for signed MIN / -1 (wraparound) and for d = 0 (the product
+    /// vanishes and both remainders return x). Signed mod is different.
+    fn bv_reconstructed_dividend(&self, lhs: TermId, rhs: TermId, width: u32) -> Option<TermId> {
+        let (a, b, rem) = match (&self.get(lhs)?.kind, &self.get(rhs)?.kind) {
+            (TermKind::BvMul(a, b), rem) | (rem, TermKind::BvMul(a, b)) => (*a, *b, rem),
+            _ => return None,
+        };
+        let (x, d) = match *rem {
+            TermKind::BvUrem(x, d) | TermKind::BvSrem(x, d) => (x, d),
+            _ => return None,
+        };
+        let q = if a == d {
+            b
+        } else if b == d {
+            a
+        } else {
+            return None;
+        };
+        let (dividend, divisor) = match (&self.get(q)?.kind, rem) {
+            (TermKind::BvUdiv(u, v), TermKind::BvUrem(..))
+            | (TermKind::BvSdiv(u, v), TermKind::BvSrem(..)) => (*u, *v),
+            _ => return None,
+        };
+        (dividend == x
+            && divisor == d
+            && [x, d, q, lhs, rhs]
+                .iter()
+                .all(|&t| self.bv_width_of(t) == Some(width)))
+        .then_some(x)
     }
 
     /// Create a bit vector subtraction.
@@ -3739,3 +3774,6 @@ mod arith_folding_tests;
 
 #[cfg(test)]
 mod ac_bv_mul_tests;
+
+#[cfg(test)]
+mod bv_div_rem_tests;

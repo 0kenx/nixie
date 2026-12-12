@@ -147,9 +147,10 @@ fn assigned_scalars_read_their_values_as_get_model_prints_them() {
 #[test]
 fn readings_follow_the_publication() {
     let out = run("(set-logic ALL)\n\
-         (declare-const b Bool)\n(declare-const y Int)\n(assert b)\n(assert (= y 3))\n\
+         (declare-const b Bool)\n(declare-const y Int)\n(assert (= y 3))\n\
+         (push 1)\n(assert b)\n\
          (check-sat)\n(get-value (b))\n(get-value (y))\n\
-         (push 1)\n(declare-const b Int)\n(get-value (b))\n(pop 1)\n(get-value (b))\n\
+         (push 1)\n(declare-const w Int)\n(get-value (w))\n(pop 2)\n(get-value (b))\n\
          (check-sat)\n(declare-const w Real)\n(get-value (w y))\n\
          (assert (= w 1))\n(check-sat)\n(get-value (w y))\n\
          (set-option :produce-models false)\n(get-value (w))\n\
@@ -163,7 +164,7 @@ fn readings_follow_the_publication() {
         "(error \"No model available\")",
         // The pop ended `sat` mode; a new check opens it again.
         "sat",
-        // `w` was declared after the check: its default, from the new index.
+        // The scoped Int is gone. The new Real declaration has a Real default.
         "((w 0.0)\n (y 3))",
         "sat",
         "((w 1.0)\n (y 3))",

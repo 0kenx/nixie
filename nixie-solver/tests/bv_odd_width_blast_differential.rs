@@ -340,7 +340,7 @@ fn gen_case(seed: u64) -> IdentityCase {
         //    (T udiv c) * c + (T urem c) == T.  Division circuits are wide;
         //    keep this template at test-budget widths (the udiv encoding is
         //    width-independent in structure, so small widths cover it).
-        _ if width <= 33 => {
+        6 if width <= 33 => {
             let c = rng.below(15) * 2 + 1; // odd, 1..=29, never zero
             t.emit(&var_syms, &mut lhs);
             rhs = format!(
@@ -428,9 +428,9 @@ fn gen_case(seed: u64) -> IdentityCase {
         }
         // 13. Concat associativity: `(A ++ B) ++ C ≡ A ++ (B ++ C)` – the
         //     seam-splitting encoders.
-        12 => {
-            let wa = (rng.below(u64::from(width.saturating_sub(2))) as u32).max(1);
-            let wb = (rng.below(u64::from(width - wa - 1)) as u32).max(1);
+        12 if width >= 3 => {
+            let wa = 1 + rng.below(u64::from(width - 2)) as u32;
+            let wb = 1 + rng.below(u64::from(width - wa - 1)) as u32;
             let wc = width - wa - wb;
             let ta = gen_term(&mut rng, wa, &[], 1, &mut vars);
             let tb = gen_term(&mut rng, wb, &[], 1, &mut vars);
@@ -541,6 +541,28 @@ fn odd_width_identity_pairs_hold() {
             case.what,
             script(&case, false)
         );
+    }
+}
+
+/// Exercise the division circuits with a free dividend even when the
+/// builder can simplify the usual quotient/remainder sum. Subtracting the
+/// remainder keeps both operations live for the SAT proof.
+#[test]
+fn division_reconstruction_through_the_blaster() {
+    for width in [3, 5, 9] {
+        for (div, rem) in [("bvudiv", "bvurem"), ("bvsdiv", "bvsrem")] {
+            let d = format!("(_ bv3 {width})");
+            let case = IdentityCase {
+                decls: vec![("x".into(), width)],
+                lhs: format!("(bvsub x ({rem} x {d}))"),
+                rhs: format!("(bvmul ({div} x {d}) {d})"),
+                what: "division reconstruction",
+            };
+            for (negate, want) in [(true, SolverResult::Unsat), (false, SolverResult::Sat)] {
+                let input = script(&case, negate);
+                assert_eq!(verdict(&input), want, "{input}");
+            }
+        }
     }
 }
 

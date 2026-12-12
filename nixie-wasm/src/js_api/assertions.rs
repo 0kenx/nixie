@@ -44,21 +44,10 @@ impl WasmSolver {
             );
         }
 
-        // Use push/pop to validate without modifying the assertion stack.
-        //
-        // The prefix re-declares every symbol previously registered through
-        // `declareConst`/`declareFun` (see `js_api::optimize`'s module docs)
-        // in the *same* `execute_script` call: `nixie_solver::Context::
-        // execute_script` parses with a brand-new parser whose declared-
-        // symbol table starts empty, so a symbol declared via a separate,
-        // earlier call (whether `declareConst` or a previous `execute_script`)
-        // would otherwise be rejected as unknown here.
+        // The context seeds its parser with the live declarations. Only
+        // the temporary assertion belongs in the validation scope.
         self.ctx.push();
-        let script = format!(
-            "{}(assert {})",
-            self.declared_symbols_script_prefix(),
-            formula
-        );
+        let script = format!("(assert {formula})");
         let result = self.ctx.execute_script(&script);
         self.ctx.pop();
 
@@ -108,13 +97,7 @@ impl WasmSolver {
             );
         }
 
-        // See `validate_formula`'s comment above on why the declared-symbol
-        // prefix is required here.
-        let script = format!(
-            "{}(assert {})",
-            self.declared_symbols_script_prefix(),
-            formula
-        );
+        let script = format!("(assert {formula})");
         self.ctx.execute_script(&script).map_err(|e| -> JsValue {
             WasmError::new(
                 WasmErrorKind::ParseError,
@@ -289,14 +272,7 @@ impl WasmSolver {
             );
         }
 
-        // See `validate_formula`'s comment above on why the declared-symbol
-        // prefix is required here.
-        let script = format!(
-            "{}(assert (! {} :named {}))",
-            self.declared_symbols_script_prefix(),
-            formula,
-            name
-        );
+        let script = format!("(assert (! {formula} :named {name}))");
         self.ctx.execute_script(&script).map_err(|e| -> JsValue {
             WasmError::new(
                 WasmErrorKind::ParseError,
@@ -308,3 +284,6 @@ impl WasmSolver {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
