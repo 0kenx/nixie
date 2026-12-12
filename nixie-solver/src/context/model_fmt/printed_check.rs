@@ -483,7 +483,7 @@ impl Context {
     fn uninterpreted_function_names(&self) -> Vec<String> {
         self.declared_funs
             .iter()
-            .filter(|d| !d.interpreted && !d.arg_sorts.is_empty())
+            .filter(|d| !d.interpreted() && !d.arg_sorts.is_empty())
             .map(|d| d.name.clone())
             .collect()
     }

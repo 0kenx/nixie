@@ -14,7 +14,7 @@ impl Context {
             .declared_funs
             .iter()
             .filter(|d| {
-                !d.interpreted
+                !d.interpreted()
                     && d.arg_sorts.len() == 1
                     && (d.arg_sorts[0] == self.terms.sorts.int_sort
                         || d.arg_sorts[0] == self.terms.sorts.real_sort)

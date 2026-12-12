@@ -359,8 +359,7 @@ impl<'a> Parser<'a> {
     /// undeclared-symbol resolution is enabled: a *seeded* symbol resolves to a
     /// variable of its declared sort, while a genuinely-unknown symbol still
     /// produces an honest parse error instead of a silently mis-sorted term.
-    /// Seed further symbols incrementally with `Parser::seed_declaration` /
-    /// `Parser::seed_function`.
+    /// Seed further functions with [`Parser::seed_function`].
     ///
     pub fn with_context<I>(input: &'a str, manager: &'a mut TermManager, declarations: I) -> Self
     where
@@ -389,6 +388,39 @@ impl<'a> Parser<'a> {
     pub(crate) fn seed_declaration(&mut self, name: impl Into<String>, sort: SortId) -> &mut Self {
         self.constants.insert(name.into(), sort);
         self
+    }
+
+    /// Restore a live function signature for a later script fragment.
+    pub fn seed_function(&mut self, name: String, args: Vec<SortId>, result: SortId) {
+        self.functions.insert(name, (args, result));
+    }
+
+    /// Restore a nullary definition by its declared variable.
+    pub fn seed_constant_definition(&mut self, term: TermId, body: TermId) {
+        if let Some(crate::ast::TermKind::Var(name)) = self.manager.get(term).map(|t| &t.kind) {
+            self.seed_definition(
+                self.manager.resolve_str(*name).to_string(),
+                Vec::new(),
+                body,
+            );
+        }
+    }
+
+    /// Restore a macro with the exact parameter terms bound in its body.
+    pub fn seed_definition(&mut self, name: String, param_vars: Vec<TermId>, body: TermId) {
+        if param_vars.is_empty() {
+            self.bindings.insert(name.clone(), body);
+        }
+        self.function_defs
+            .insert(name, DefinedFun { param_vars, body });
+    }
+
+    /// A selector can be overloaded by the datatype of its argument.
+    pub fn seed_datatype_selector(&mut self, name: String, datatype: SortId, field: SortId) {
+        self.dt_selectors
+            .entry(name)
+            .or_default()
+            .push((datatype, field));
     }
 
     /// Pre-register a datatype constructor from an existing term manager.
@@ -482,28 +514,51 @@ pub fn parse_term(input: &str, manager: &mut TermManager) -> Result<TermId> {
 
 /// Parse an SMT-LIB2 script
 pub fn parse_script(input: &str, manager: &mut TermManager) -> Result<Vec<Command>> {
-    let mut parser = Parser::new(input, manager);
-    // A full script must reference only declared symbols; enable strict
-    // undeclared-symbol rejection regardless of how many declarations appear.
-    parser.script_mode = true;
-    let mut commands = Vec::new();
-    while let Some(cmd) = parser.parse_command()? {
-        commands.push(cmd);
+    Parser::with_context(input, manager, []).parse_commands()
+}
+
+impl Parser<'_> {
+    /// Parse a complete script in this environment, including lexical checks.
+    pub fn parse_commands(&mut self) -> Result<Vec<Command>> {
+        let mut commands = Vec::new();
+        while let Some(cmd) = self.parse_command()? {
+            commands.push(cmd);
+        }
+        self.check_lexer()?;
+        Ok(commands)
     }
-    // Surface any lexical errors accumulated while tokenizing. The lexer keeps
-    // producing a best-effort token stream after a malformed token (so the
-    // command loop above can still make progress), recording each problem in
-    // `errors()` instead of aborting. A genuine SMT-LIB script must be
-    // lexically well-formed, so once the whole input has been consumed we
-    // reject it if any lexical error was seen rather than silently solving a
-    // corrupted problem (leftover of todo-1174).
-    if let Some(err) = parser.lexer.errors().first() {
-        return Err(NixieError::ParseError {
-            position: err.pos,
-            message: format!("lexical error: {}", err.message),
-        });
+
+    /// Read exactly one term in the current environment.
+    pub fn parse_complete_term(&mut self) -> Result<TermId> {
+        let term = self.parse_term()?;
+        if let Some(extra) = self.lexer.next_token()
+            && !matches!(extra.kind, super::lexer::TokenKind::Eof)
+        {
+            return Err(NixieError::ParseError {
+                position: extra.start,
+                message: "expected a single term".to_string(),
+            });
+        }
+        self.check_lexer()?;
+        Ok(term)
     }
-    Ok(commands)
+
+    fn check_lexer(&self) -> Result<()> {
+        // Surface any lexical errors accumulated while tokenizing. The lexer keeps
+        // producing a best-effort token stream after a malformed token (so the
+        // command loop above can still make progress), recording each problem in
+        // `errors()` instead of aborting. A genuine SMT-LIB script must be
+        // lexically well-formed, so once the whole input has been consumed we
+        // reject it if any lexical error was seen rather than silently solving a
+        // corrupted problem (leftover of todo-1174).
+        if let Some(err) = self.lexer.errors().first() {
+            return Err(NixieError::ParseError {
+                position: err.pos,
+                message: format!("lexical error: {}", err.message),
+            });
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

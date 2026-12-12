@@ -284,7 +284,7 @@ impl Context {
         let tabulated: FxHashSet<&str> = self
             .declared_funs
             .iter()
-            .filter(|d| !d.interpreted && !d.arg_sorts.is_empty())
+            .filter(|d| !d.interpreted() && !d.arg_sorts.is_empty())
             .map(|d| d.name.as_str())
             .collect();
         self.solver

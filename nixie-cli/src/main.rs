@@ -1346,11 +1346,7 @@ fn resolve_basic_sort(ctx: &mut Context, sort_name: &str) -> Option<nixie_core::
 /// again; each additional `sat` result is one more distinct model, and
 /// `unsat` means every model has been found. The blocking equalities are
 /// built directly as terms (`TermManager::mk_var`/`mk_eq`/`mk_and`/`mk_not`)
-/// rather than through a re-parsed SMT-LIB snippet: `Context::execute_script`
-/// parses each call with a fresh, script-local symbol table (see
-/// `nixie_core::smtlib::parser::terms`), so a *separate* `execute_script`
-/// call referencing a constant declared by an *earlier* call would not
-/// resolve it -- `TermManager::mk_var` is hash-consed on `(name, sort)`,
+/// using hash-consing on `(name, sort)` in `TermManager::mk_var`,
 /// so reconstructing that same pair here yields the identical `TermId` the
 /// original `declare-const` produced, with no re-parsing and no risk of
 /// re-registering a duplicate declaration.

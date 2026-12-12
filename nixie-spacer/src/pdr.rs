@@ -26,11 +26,12 @@ use crate::frames::{FrameManager, LemmaId};
 use crate::generalize::Generalizer;
 use crate::pob::{PobId, PobManager};
 use crate::reach::{CexState, Counterexample, ReachFactStore};
-use crate::smt::{SmtError, SmtSolver, canon_cur_vars, var_subst};
+use crate::smt::{SearchLimits, SmtError, SmtSolver, canon_cur_vars, var_subst};
 use nixie_core::ast::{TermKind, collect_free_vars};
 use nixie_core::{TermId, TermManager};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+use std::sync::{Arc, atomic::AtomicBool};
 use thiserror::Error;
 use tracing::{debug, trace};
 
@@ -171,8 +172,7 @@ pub struct Spacer<'a> {
     system: &'a ChcSystem,
     /// Configuration
     config: SpacerConfig,
-    /// Optional cooperative wall-clock deadline
-    deadline: Option<nixie_time::Instant>,
+    limits: SearchLimits,
     /// Normalized rules (populated by `initialize`)
     norm_rules: Vec<NormRule>,
     /// Normalized transition/init rules indexed by head predicate
@@ -209,7 +209,7 @@ impl<'a> Spacer<'a> {
             terms,
             system,
             config,
-            deadline: None,
+            limits: SearchLimits::default(),
             norm_rules: Vec::new(),
             rules_by_head: FxHashMap::default(),
             query_rules: Vec::new(),
@@ -227,7 +227,12 @@ impl<'a> Spacer<'a> {
     /// Checked at every PDR iteration and forwarded to every underlying SMT
     /// query; expiring it returns `Ok(SpacerResult::Unknown)`.
     pub fn set_deadline(&mut self, deadline: Option<nixie_time::Instant>) {
-        self.deadline = deadline;
+        self.limits.deadline = deadline;
+    }
+
+    /// Stop at the next resource check or inside the active SMT search.
+    pub fn set_interrupt(&mut self, interrupt: Arc<AtomicBool>) {
+        self.limits.interrupt = Some(interrupt);
     }
 
     /// Solve the CHC system.
@@ -244,13 +249,8 @@ impl<'a> Spacer<'a> {
         }
     }
 
-    fn deadline_expired(&self) -> bool {
-        self.deadline
-            .is_some_and(|d| nixie_time::Instant::now() >= d)
-    }
-
     fn check_limits(&self) -> Result<(), SpacerError> {
-        if self.deadline_expired() {
+        if self.limits.stopped() {
             return Err(SpacerError::ResourceLimit);
         }
         if self.stats.num_frames > self.config.max_level
@@ -632,7 +632,7 @@ impl<'a> Spacer<'a> {
                 continue;
             }
             assertions.push(rule.constraint);
-            let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+            let mut smt = SmtSolver::with_limits(self.terms, self.system, &self.limits);
             let is_sat = smt.check_sat_fresh(&assertions)?;
             self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
             if is_sat {
@@ -739,7 +739,7 @@ impl<'a> Spacer<'a> {
             base_assertions.push(p);
         }
 
-        let mut smt_base = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+        let mut smt_base = SmtSolver::with_limits(self.terms, self.system, &self.limits);
         for &a in &base_assertions {
             smt_base.assert(a);
         }
@@ -838,7 +838,7 @@ impl<'a> Spacer<'a> {
                 assertions.push(p);
             }
 
-            let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+            let mut smt = SmtSolver::with_limits(self.terms, self.system, &self.limits);
             for &a in &assertions {
                 smt.assert(a);
             }
@@ -1018,7 +1018,7 @@ impl<'a> Spacer<'a> {
             match self.check_consecution(pred, lemma, target_level, true) {
                 Ok(true) => target_level += 1,
                 Ok(false) => break,
-                Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => break,
+                Err(SpacerError::Smt(SmtError::Unknown)) if !self.limits.stopped() => break,
                 Err(e) => return Err(e),
             }
         }
@@ -1076,7 +1076,7 @@ impl<'a> Spacer<'a> {
         if frame == self.terms.mk_true() {
             return Ok(false);
         }
-        let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+        let mut smt = SmtSolver::with_limits(self.terms, self.system, &self.limits);
         let is_sat = smt.check_sat_fresh(&[frame, state])?;
         self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
         Ok(!is_sat)
@@ -1088,7 +1088,7 @@ impl<'a> Spacer<'a> {
         let Some(reach) = self.reach_formula_at(pred, &cur) else {
             return Ok(false);
         };
-        let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+        let mut smt = SmtSolver::with_limits(self.terms, self.system, &self.limits);
         let is_sat = smt.check_sat_fresh(&[reach, state])?;
         self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
         Ok(is_sat)
@@ -1101,7 +1101,7 @@ impl<'a> Spacer<'a> {
         if init == self.terms.mk_false() {
             return Ok(false);
         }
-        let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+        let mut smt = SmtSolver::with_limits(self.terms, self.system, &self.limits);
         let is_sat = smt.check_sat_fresh(&[init, state])?;
         self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
         Ok(is_sat)
@@ -1125,7 +1125,7 @@ impl<'a> Spacer<'a> {
         lemmas.sort_by_key(|(id, _)| *id);
 
         for (id, formula) in lemmas {
-            let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+            let mut smt = SmtSolver::with_limits(self.terms, self.system, &self.limits);
             let blocks = smt.is_blocked_by(formula, state)?;
             self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
             if blocks {
@@ -1217,7 +1217,7 @@ impl<'a> Spacer<'a> {
                         continue;
                     }
                     Ok(false) => {}
-                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => {
+                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.limits.stopped() => {
                         cube.insert(i, removed);
                         i += 1;
                         continue;
@@ -1228,7 +1228,7 @@ impl<'a> Spacer<'a> {
                 match self.check_consecution(pred, neg_cube, 1, true) {
                     Ok(true) => continue,
                     Ok(false) => {}
-                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => {}
+                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.limits.stopped() => {}
                     Err(e) => return Err(e),
                 }
                 cube.insert(i, removed);
@@ -1258,7 +1258,7 @@ impl<'a> Spacer<'a> {
                         continue;
                     }
                     Ok(false) => {}
-                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => {}
+                    Err(SpacerError::Smt(SmtError::Unknown)) if !self.limits.stopped() => {}
                     Err(e) => return Err(e),
                 }
                 // Restore chunk in original order and advance past it.
@@ -1366,7 +1366,7 @@ impl<'a> Spacer<'a> {
             let not_lemma_h = self.terms.mk_not(lemma_h);
             assertions.push(not_lemma_h);
 
-            let mut smt = SmtSolver::with_deadline(self.terms, self.system, self.deadline);
+            let mut smt = SmtSolver::with_limits(self.terms, self.system, &self.limits);
             let is_sat = smt.check_sat_fresh(&assertions)?;
             self.stats.num_smt_queries = self.stats.num_smt_queries.saturating_add(1);
             if is_sat {
@@ -1418,9 +1418,7 @@ impl<'a> Spacer<'a> {
                 for (lemma_id, formula) in lemmas_to_push {
                     let can_push = match self.check_consecution(pred_id, formula, level, false) {
                         Ok(b) => b,
-                        Err(SpacerError::Smt(SmtError::Unknown)) if !self.deadline_expired() => {
-                            false
-                        }
+                        Err(SpacerError::Smt(SmtError::Unknown)) if !self.limits.stopped() => false,
                         Err(e) => return Err(e),
                     };
                     trace!(

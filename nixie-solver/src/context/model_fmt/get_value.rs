@@ -770,7 +770,7 @@ impl Context {
         let declared = self
             .declared_funs
             .iter()
-            .find(|d| d.name == name && !d.interpreted && !d.arg_sorts.is_empty())?;
+            .find(|d| d.name == name && !d.interpreted() && !d.arg_sorts.is_empty())?;
         if declared.arg_sorts.len() != args.len() {
             return None;
         }

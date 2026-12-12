@@ -1292,3 +1292,55 @@ fn sat_seed_env_changes_trajectory_not_verdict() {
         "fast path must report non-zero counters: {c1a}"
     );
 }
+
+#[test]
+fn interactive_keeps_live_declarations_and_expands_definitions() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let home = common::TempDirPath::reserve("repl");
+    let mut child = Command::new(nixie_bin())
+        .args(["--interactive", "--no-color"])
+        .env("HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start REPL");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(
+            b"\
+(declare-const x Int)
+(assert (> x 0))
+(push 1)
+(assert (< x 0))
+(check-sat)
+(pop 1)
+(define-fun f ((a Int)) Int (+ a 1))
+(define-fun two () Int (f 1))
+(assert (not (= (+ two (f 1)) 4)))
+(check-sat)
+(reset)
+(declare-const x Bool)
+(assert (forall ((x Int)) (= x x)))
+(assert x)
+(check-sat)
+(exit)
+",
+        )
+        .expect("send commands");
+    let output = child.wait_with_output().expect("REPL output");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && !text.contains("(error"),
+        "{text}"
+    );
+    assert_eq!(
+        text.split_whitespace()
+            .filter(|l| matches!(*l, "sat" | "unsat" | "unknown"))
+            .collect::<Vec<_>>(),
+        ["unsat", "unsat", "sat"],
+        "{text}"
+    );
+}

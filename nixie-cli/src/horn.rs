@@ -83,6 +83,14 @@ pub(crate) fn is_horn_with_logic(script: &str, default_logic: Option<&str>) -> b
 /// Solve a HORN script with an optional cooperative wall-clock timeout in
 /// milliseconds, and render the line the CLI prints.
 pub(crate) fn solve_horn_with_timeout(script: &str, timeout_ms: Option<u64>) -> String {
+    solve_horn_with_limits(script, timeout_ms, None)
+}
+
+pub(crate) fn solve_horn_with_limits(
+    script: &str,
+    timeout_ms: Option<u64>,
+    interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> String {
     let mut terms = TermManager::new();
     let system = match ChcCompParser::new(&mut terms).parse(script) {
         Ok(system) => system,
@@ -96,7 +104,10 @@ pub(crate) fn solve_horn_with_timeout(script: &str, timeout_ms: Option<u64>) -> 
     };
     let mut spacer = Spacer::new(&mut terms, &system);
     if let Some(ms) = timeout_ms.filter(|&ms| ms > 0) {
-        spacer.set_deadline(Some(std::time::Instant::now() + Duration::from_millis(ms)));
+        spacer.set_deadline(std::time::Instant::now().checked_add(Duration::from_millis(ms)));
+    }
+    if let Some(flag) = interrupt {
+        spacer.set_interrupt(flag);
     }
     match spacer.solve() {
         Ok(SpacerResult::Safe) => "sat".to_string(),

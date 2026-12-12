@@ -8,17 +8,8 @@
 //! assertions remain in scope for later files, and `push`/`pop` span the whole
 //! session.
 //!
-//! # Why a single combined execute rather than per-command streaming
-//!
-//! `Context::execute_script` parses each call with a *fresh, script-local*
-//! symbol table (a constant declared by an earlier separate call is unknown to
-//! a later one – see the note in `main::enumerate_additional_models`). Feeding
-//! commands one at a time through separate `execute_script` calls would
-//! therefore fail the moment an assertion referenced a previously-declared
-//! symbol. Concatenating the whole session into one script and executing it
-//! once keeps every declaration in scope while still processing the commands
-//! incrementally inside `execute_script` (which honors `push`/`pop` and
-//! sequential `check-sat`s).
+//! Parsing once lets the files share the parser's expansion caches. The
+//! context executes each command in order, including intermediate checks.
 
 use std::io::{self, Read};
 

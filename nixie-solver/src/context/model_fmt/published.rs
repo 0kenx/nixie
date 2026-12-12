@@ -325,7 +325,7 @@ impl Context {
         self.published.uncertified_functions = self
             .declared_funs
             .iter()
-            .filter(|d| !d.interpreted && !d.arg_sorts.is_empty())
+            .filter(|d| !d.interpreted() && !d.arg_sorts.is_empty())
             .map(|d| d.name.clone())
             .collect();
     }
@@ -482,7 +482,7 @@ impl Context {
             .iter()
             .any(|decl| self.sort_contains_value_sort(decl.sort))
             || self.declared_funs.iter().any(|d| {
-                !d.interpreted
+                !d.interpreted()
                     && (self.sort_contains_value_sort(d.ret_sort)
                         || d.arg_sorts
                             .iter()
@@ -735,7 +735,7 @@ impl Context {
             self.published.uncertified_functions = self
                 .declared_funs
                 .iter()
-                .filter(|d| !d.interpreted && !d.arg_sorts.is_empty())
+                .filter(|d| !d.interpreted() && !d.arg_sorts.is_empty())
                 .map(|d| d.name.clone())
                 .collect();
         } else {
@@ -940,7 +940,7 @@ impl Context {
     /// the table was open to the net, recheck-18 battery `n16`).
     pub(super) fn declared_value_roots(&self) -> Vec<SortId> {
         let mut roots: Vec<SortId> = self.declared_consts.iter().map(|d| d.sort).collect();
-        for decl in self.declared_funs.iter().filter(|d| !d.interpreted) {
+        for decl in self.declared_funs.iter().filter(|d| !d.interpreted()) {
             roots.push(decl.ret_sort);
             roots.extend(decl.arg_sorts.iter().copied());
         }

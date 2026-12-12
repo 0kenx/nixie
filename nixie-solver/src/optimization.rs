@@ -9,7 +9,9 @@
 use crate::prelude::*;
 use crate::solver::Model;
 use crate::solver::{Solver, SolverResult};
+use core::sync::atomic::{AtomicBool, Ordering};
 use nixie_core::ast::{TermId, TermKind, TermManager};
+use nixie_time::Instant;
 use num_bigint::BigInt;
 use num_rational::Rational64;
 use num_traits::ToPrimitive;
@@ -38,8 +40,6 @@ enum RealProbe {
 enum InitInt {
     /// Feasible with a concrete integer objective value.
     Sat { value: BigInt, model: Model },
-    /// Feasible but the objective is not a concrete integer in the model.
-    Symbolic { value: TermId, model: Model },
     /// The base problem is infeasible.
     Unsat,
     /// The solver could not decide.
@@ -185,6 +185,9 @@ pub struct Optimizer {
     assertions: Vec<TermId>,
     /// Logic passed to [`Optimizer::set_logic`], replayed onto each fresh solver.
     logic: Option<String>,
+    deadline: Option<Instant>,
+    interrupt: Option<Arc<AtomicBool>>,
+    incumbent: Option<(TermId, Model)>,
 }
 
 impl Optimizer {
@@ -196,7 +199,47 @@ impl Optimizer {
             objectives: Vec::new(),
             assertions: Vec::new(),
             logic: None,
+            deadline: None,
+            interrupt: None,
+            incumbent: None,
         }
+    }
+
+    /// Apply one absolute deadline and cancellation flag to all feasibility checks.
+    pub fn set_limits(&mut self, deadline: Option<Instant>, interrupt: Option<Arc<AtomicBool>>) {
+        self.deadline = deadline;
+        self.interrupt = interrupt;
+    }
+
+    /// Recover a feasible point after an inconclusive single-objective search.
+    /// Its value has no proof of optimality. Each call to `optimize` starts fresh.
+    pub fn take_incumbent(&mut self) -> Option<(TermId, Model)> {
+        self.incumbent.take()
+    }
+
+    fn incomplete(&mut self, value: TermId, model: Model) -> OptimizationResult {
+        if self.objectives.len() == 1 {
+            self.incumbent = Some((value, model));
+        }
+        OptimizationResult::Unknown
+    }
+
+    fn check_probe(&self, solver: &mut Solver, terms: &mut TermManager) -> SolverResult {
+        if let Some(flag) = &self.interrupt {
+            if flag.load(Ordering::Relaxed) {
+                return SolverResult::Unknown;
+            }
+            solver.set_interrupt(Arc::clone(flag));
+        }
+        if let Some(deadline) = self.deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            // Solver timeouts truncate to milliseconds and zero means unlimited.
+            if remaining.as_millis() == 0 {
+                return SolverResult::Unknown;
+            }
+            solver.set_timeout(remaining);
+        }
+        solver.check(terms)
     }
 
     /// Add an assertion
@@ -273,6 +316,7 @@ impl Optimizer {
     /// and is fully reusable: asserting more facts and calling `optimize` again
     /// always reflects exactly the accumulated assertions.
     pub fn optimize(&mut self, term_manager: &mut TermManager) -> OptimizationResult {
+        self.incumbent = None;
         if self.objectives.is_empty() {
             // No objectives were registered: this degenerates to a plain
             // satisfiability check. There is no objective to report an
@@ -293,7 +337,7 @@ impl Optimizer {
             // `value`'s *presence* (to stringify/print it) or matches on the
             // `OptimizationResult` variant, never on the sentinel's sort.
             let mut solver = self.build_solver(&[], term_manager);
-            return match solver.check(term_manager) {
+            return match self.check_probe(&mut solver, term_manager) {
                 SolverResult::Sat => match solver.model() {
                     Some(model) => {
                         let sentinel = term_manager.mk_bool(true);
@@ -387,7 +431,7 @@ impl Optimizer {
         probe_extra.push(constraint);
         let mut solver = self.build_solver(&probe_extra, term_manager);
 
-        match solver.check(term_manager) {
+        match self.check_probe(&mut solver, term_manager) {
             SolverResult::Sat => match solver.model() {
                 Some(model) => {
                     let model = model.clone();
@@ -428,7 +472,7 @@ impl Optimizer {
         probe_extra.push(constraint);
         let mut solver = self.build_solver(&probe_extra, term_manager);
 
-        match solver.check(term_manager) {
+        match self.check_probe(&mut solver, term_manager) {
             SolverResult::Sat => match solver.model() {
                 Some(model) => {
                     let model = model.clone();
@@ -487,11 +531,6 @@ impl Optimizer {
             match self.probe_unbounded_int(objective.term, extra, term_manager) {
                 InitInt::Unsat => return OptimizationResult::Unsat,
                 InitInt::Unknown => return OptimizationResult::Unknown,
-                InitInt::Symbolic { value, model } => {
-                    // Objective is not a concrete integer in the model; return the
-                    // feasible point rather than driving a numeric search.
-                    return OptimizationResult::Optimal { value, model };
-                }
                 InitInt::Sat { value, model } => (value, model),
             };
 
@@ -508,13 +547,17 @@ impl Optimizer {
                 magnitude.clone()
             };
             match self.probe_int(objective.term, &probe_bound, minimize, extra, term_manager) {
-                IntProbe::Unknown => return OptimizationResult::Unknown,
+                IntProbe::Unknown => {
+                    return self.incomplete(term_manager.mk_int(best_value), best_model);
+                }
                 IntProbe::Sat(val, model) => {
                     // Reachable at this magnitude: the true optimum (if
                     // finite) is at least this far out. Record the attained
                     // value as the new known-feasible anchor and double.
-                    best_value = val;
-                    best_model = model;
+                    if (minimize && val < best_value) || (!minimize && val > best_value) {
+                        best_value = val;
+                        best_model = model;
+                    }
                     if exponent >= MAX_MAGNITUDE_EXP {
                         // Exhausted the safe probing range without ever
                         // hitting infeasibility: documented trade-off (see
@@ -548,7 +591,7 @@ impl Optimizer {
                 // binary search never needs more than ~`MAX_MAGNITUDE_EXP`
                 // iterations; this guard only fires on a logic bug, but it
                 // must fail honest (`Unknown`) rather than loop forever.
-                return OptimizationResult::Unknown;
+                return self.incomplete(term_manager.mk_int(best_value), best_model);
             }
             let mid = if minimize {
                 // floor((lo + hi) / 2), strictly below hi
@@ -558,7 +601,9 @@ impl Optimizer {
                 floor_half(&lo + &hi + &one)
             };
             match self.probe_int(objective.term, &mid, minimize, extra, term_manager) {
-                IntProbe::Unknown => return OptimizationResult::Unknown,
+                IntProbe::Unknown => {
+                    return self.incomplete(term_manager.mk_int(best_value), best_model);
+                }
                 IntProbe::Sat(val, model) => {
                     best_model = model;
                     best_value = val.clone();
@@ -593,7 +638,7 @@ impl Optimizer {
         term_manager: &mut TermManager,
     ) -> InitInt {
         let mut solver = self.build_solver(extra, term_manager);
-        match solver.check(term_manager) {
+        match self.check_probe(&mut solver, term_manager) {
             SolverResult::Unsat => InitInt::Unsat,
             SolverResult::Unknown => InitInt::Unknown,
             SolverResult::Sat => match solver.model() {
@@ -602,10 +647,7 @@ impl Optimizer {
                     let value_term = model.eval(objective_term, term_manager);
                     match term_manager.get(value_term).map(|t| t.kind.clone()) {
                         Some(TermKind::IntConst(n)) => InitInt::Sat { value: n, model },
-                        _ => InitInt::Symbolic {
-                            value: value_term,
-                            model,
-                        },
+                        _ => InitInt::Unknown,
                     }
                 }
                 None => InitInt::Unknown,
@@ -638,7 +680,7 @@ impl Optimizer {
         // Phase 1: initial feasibility + attained value.
         let (mut best_value, mut best_model) = {
             let mut solver = self.build_solver(extra, term_manager);
-            match solver.check(term_manager) {
+            match self.check_probe(&mut solver, term_manager) {
                 SolverResult::Unsat => return OptimizationResult::Unsat,
                 SolverResult::Unknown => return OptimizationResult::Unknown,
                 SolverResult::Sat => match solver.model() {
@@ -651,12 +693,7 @@ impl Optimizer {
                                 Some(i) => (Rational64::from_integer(i), model),
                                 None => return OptimizationResult::Unknown,
                             },
-                            _ => {
-                                return OptimizationResult::Optimal {
-                                    value: value_term,
-                                    model,
-                                };
-                            }
+                            _ => return OptimizationResult::Unknown,
                         }
                     }
                     None => return OptimizationResult::Unknown,
@@ -687,14 +724,18 @@ impl Optimizer {
                 RealProbe::Sat(v, model) => {
                     // Reachable at this magnitude: record the attained value
                     // as the new pivot for Phase 3 and double.
-                    best_value = v;
-                    best_model = model;
+                    if (minimize && v < best_value) || (!minimize && v > best_value) {
+                        best_value = v;
+                        best_model = model;
+                    }
                     if exponent >= MAX_MAGNITUDE_EXP {
                         return OptimizationResult::Unbounded;
                     }
                     exponent += 1;
                 }
-                RealProbe::Unknown => return OptimizationResult::Unknown,
+                RealProbe::Unknown => {
+                    return self.incomplete(term_manager.mk_real(best_value), best_model);
+                }
                 RealProbe::Unsat => break,
             }
         }
@@ -721,12 +762,14 @@ impl Optimizer {
                         model: best_model,
                     };
                 }
-                RealProbe::Unknown => return OptimizationResult::Unknown,
+                RealProbe::Unknown => {
+                    return self.incomplete(term_manager.mk_real(best_value), best_model);
+                }
             }
         }
 
         // Iteration budget exhausted without proving optimality: be honest.
-        OptimizationResult::Unknown
+        self.incomplete(term_manager.mk_real(best_value), best_model)
     }
 }
 
@@ -842,7 +885,7 @@ impl Optimizer {
         let max_points = 100; // Limit to avoid runaway search
         for _ in 0..max_points {
             let mut solver = self.build_solver(&blocking, term_manager);
-            match solver.check(term_manager) {
+            match self.check_probe(&mut solver, term_manager) {
                 SolverResult::Sat => {
                     let Some(model) = solver.model() else {
                         // Sat with no model is a solver internal-consistency

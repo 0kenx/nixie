@@ -107,7 +107,7 @@ fn boolean_pigeonhole(pigeons: usize, holes: usize) -> String {
 #[tokio::test]
 async fn test_timeout_ms_ends_a_long_search_with_unknown_on_every_endpoint() {
     let app = create_router();
-    let long = boolean_pigeonhole(10, 9);
+    let long = format!("{}(check-sat)", boolean_pigeonhole(10, 9));
     for (uri, field) in [("/solve", "script"), ("/check-sat", "script")] {
         let started = std::time::Instant::now();
         let response = post(
@@ -128,12 +128,13 @@ async fn test_timeout_ms_ends_a_long_search_with_unknown_on_every_endpoint() {
         );
     }
 
-    // `/optimize` spells its script around the caller's objective.
+    // Time out in the optimizer's first feasibility probe.
+    let long = long.replace("(set-logic QF_UF)", "(declare-const x Int)(assert (> x 0))");
     let started = std::time::Instant::now();
     let response = post(
         app,
         "/optimize",
-        serde_json::json!({ "script": long, "objective": "p0_0", "timeout_ms": 100 }),
+        serde_json::json!({ "script": long, "objective": "x", "timeout_ms": 100 }),
     )
     .await;
     let parsed: serde_json::Value = body_json(response).await;
@@ -349,4 +350,141 @@ async fn test_horn_route_on_solve_and_check_sat() {
     let parsed: CheckSatResponse = body_json(response).await;
     assert_eq!(parsed.result, "unsat");
     assert!(parsed.error.is_none());
+}
+
+#[tokio::test]
+async fn optimize_returns_a_witness_for_both_directions_and_expressions() {
+    let app = create_router();
+    let script = "(declare-const x Int)(assert (> x 5))(assert (< x 20))";
+    for (direction, objective, suffix, value, x) in [
+        ("minimize", "x", "(check-sat)", "6", "6"),
+        ("maximize", "x", "(check-sat)", "19", "19"),
+        ("minimize", "(+ x 2)", "", "8", "6"),
+        (
+            "maximize",
+            "(f x)",
+            "(define-fun f ((a Int)) Int (+ a 1))",
+            "20",
+            "19",
+        ),
+    ] {
+        let response = post(
+            app.clone(),
+            "/optimize",
+            serde_json::json!({
+                "script": format!("{script}{suffix}"), "direction":direction, "objective":objective,
+            }),
+        )
+        .await;
+        let result: serde_json::Value = body_json(response).await;
+        assert_eq!(result["status"], "optimal", "{result}");
+        assert_eq!(result["optimal_value"], value, "{result}");
+        assert_eq!(result["model"]["x"], x, "{result}");
+        let cached: ModelResponse =
+            body_json(post(app.clone(), "/model", serde_json::json!({})).await).await;
+        assert_eq!(cached.model.expect("stored optimizer model")["x"], x);
+    }
+}
+
+#[tokio::test]
+async fn optimize_distinguishes_infeasible_unbounded_and_invalid_input() {
+    let app = create_router();
+    for (script, expected) in [
+        ("(declare-const x Int)(assert false)", "unsat"),
+        ("(declare-const x Int)(assert (< x 0))", "unbounded"),
+    ] {
+        let response = post(
+            app.clone(),
+            "/optimize",
+            serde_json::json!({"script":script, "objective":"x"}),
+        )
+        .await;
+        let result: serde_json::Value = body_json(response).await;
+        assert_eq!(result["status"], expected, "{result}");
+        assert!(result.get("model").is_none() && result.get("optimal_value").is_none());
+    }
+    for (direction, objective) in [
+        ("minimum", "x"),
+        ("minimize", "unknown_name"),
+        ("minimize", "x (check-sat)"),
+        ("maximize", "(> x 2)"),
+    ] {
+        let response = post(
+            app.clone(),
+            "/optimize",
+            serde_json::json!({
+                "script":"(declare-const x Int)", "direction": direction, "objective": objective,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let result: serde_json::Value = body_json(response).await;
+        assert_eq!(result["status"], "error", "{result}");
+    }
+}
+
+/// A single-thread runtime must still poll the handler's owner. Observe the
+/// worker's verdict separately so detaching a still-running worker fails too.
+#[tokio::test]
+async fn dropping_handler_interrupts_worker_and_releases_session() {
+    use tokio::sync::oneshot;
+    use tokio::time::{Duration, timeout};
+    let session = Arc::new(Session::default());
+    let script = format!("{}(check-sat)", boolean_pigeonhole(11, 10));
+    let (started, ready) = oneshot::channel();
+    let (finished, verdict) = oneshot::channel();
+    let request = tokio::spawn(run_search(session.clone(), move |flag| {
+        started.send(()).expect("announce worker");
+        let (response, last) = solve(&script, None, Some(10_000), flag);
+        let _ = finished.send(response.status);
+        (StatusCode::OK.into_response(), last)
+    }));
+    ready.await.expect("worker running");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(session.try_lock().is_err());
+    request.abort();
+    assert!(request.await.expect_err("handler cancelled").is_cancelled());
+    assert!(session.try_lock().expect("retry can start").is_none());
+    let result = timeout(Duration::from_secs(3), verdict)
+        .await
+        .expect("search stopped")
+        .expect("worker verdict");
+    assert_eq!(result, "unknown");
+}
+
+#[tokio::test]
+async fn optimize_returns_feasible_value_when_improvement_times_out() {
+    // x = 0 trivially satisfies every clause. Proving that no smaller x
+    // works requires refuting the pigeonhole instance.
+    let script = boolean_pigeonhole(11, 10)
+        .replace(
+            "(set-logic QF_UF)",
+            "(declare-const x Int)(assert (<= x 0))",
+        )
+        .replace("(assert (or ", "(assert (or (>= x 0) ");
+    let response = post(
+        create_router(),
+        "/optimize",
+        serde_json::json!({
+            "script": script, "objective": "x", "timeout_ms": 500,
+        }),
+    )
+    .await;
+    let result: serde_json::Value = body_json(response).await;
+    assert_eq!(result["status"], "sat", "{result}");
+    assert_eq!(result["optimal_value"], "0");
+    assert_eq!(result["model"]["x"], "0");
+}
+
+#[tokio::test]
+async fn optimize_projects_nullary_definitions_and_respects_scope() {
+    let response = post(create_router(), "/optimize", serde_json::json!({
+        "script": "(declare-const x Int)(define-fun y () Int (+ x 1))(assert (> x 5))(push)(assert false)(pop)(check-sat)",
+        "objective": "y"
+    })).await;
+    let result: serde_json::Value = body_json(response).await;
+    assert_eq!(result["status"], "optimal", "{result}");
+    assert_eq!(result["optimal_value"], "7");
+    assert_eq!(result["model"]["x"], "6");
+    assert_eq!(result["model"]["y"], "7");
 }

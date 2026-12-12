@@ -81,7 +81,7 @@ than failed in a default build.
 | Mode | Flags | Contract |
 |---|---|---|
 | batch solve | default | responses on stdout, exit per §1.3 |
-| interactive | `-i/--interactive` | a REPL with highlighting and completion: one command per input, its response printed before the next prompt |
+| interactive | `-i/--interactive` | a REPL with highlighting and completion. Commands share declarations and definitions in the current scope. Each response precedes the next prompt |
 | watch | `-w/--watch` | re-run on every change of the input file |
 | SMT-COMP output | `--smtcomp` | the verdict lines only, in the competition's spelling |
 | DIMACS | `--dimacs` / `--input-format dimacs` | the verdict in SMT-LIB spelling; with `--dimacs-output`, the SAT-competition spelling `s SATISFIABLE`/`s UNSATISFIABLE` and a `v …` model line |
@@ -124,9 +124,18 @@ Rules for every mode:
    solver as a leading `(set-option :timeout N)` is, it is read where the
    search polls and in the theory callbacks, and a `check-sat` that runs out
    of it answers `unknown` (issue #144). `None` and `0` leave the solver
-   unbounded. The limit is the solver's cooperative one: it bounds the
-   search, not the request, and a request whose client goes away is not
-   stopped – no route observes the connection.
+   unbounded. Searches run off the async runtime threads. When the server
+   detects a disconnect, it releases the session and signals the worker
+   to stop at the next search poll. The interrupted check answers
+   `unknown` internally and the abandoned request publishes no result.
+   A step without a poll can still run to completion (issue #212).
+
+   `/optimize` reads one Int or Real objective in the script's final scope
+   and minimizes it by default. The direction may also be `maximize`.
+   All probes share one timeout. The response contains `optimal_value`
+   and the attaining `model` for both `optimal` and `sat`. Only `optimal`
+   proves that no better solution exists. Other outcomes are `unsat`,
+   `unbounded`, `unknown` and an input error (issue #211).
 3. The server is a library consumer like any other: the verdict contract
    holds, and nothing it prints reaches the response stream.
 4. **A panic in a request is that request's error, not the server's

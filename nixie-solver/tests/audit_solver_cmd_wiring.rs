@@ -269,3 +269,49 @@ fn define_sort_alias_resolves_to_its_target() {
     );
     assert_eq!(value, "7");
 }
+
+#[test]
+fn script_fragments_see_only_live_symbols() {
+    let mut ctx = Context::new();
+    let int = ctx.terms.sorts.int_sort;
+    ctx.declare_const("x", int);
+    ctx.declare_fun("f", vec![int], int);
+    ctx.execute_script("(assert (= (f x) 3))(push 1)")
+        .expect("typed declarations");
+    ctx.execute_script("(define-fun a () Int (f x))(define-fun g ((i Int)) Int (+ i a))")
+        .expect("definitions");
+    assert!(ctx.execute_script("(declare-const x Bool)").is_err());
+    assert!(ctx.execute_script("(declare-fun g (Int) Int)").is_err());
+    assert!(ctx.execute_script("(assert missing)").is_err());
+    assert_eq!(
+        ctx.execute_script("(assert (= (g 2) 6))(check-sat)")
+            .expect("expand body"),
+        ["unsat"]
+    );
+    ctx.execute_script("(pop 1)").expect("pop");
+    assert!(ctx.execute_script("(assert (= a 3))").is_err());
+    assert!(ctx.execute_script("(assert (= (g 2) 5))").is_err());
+    ctx.execute_script("(declare-const a Bool)(assert a)(reset-assertions)")
+        .expect("reuse withdrawn name");
+    assert_eq!(
+        ctx.execute_script("(assert (not a))(check-sat)")
+            .expect("retained declaration"),
+        ["sat"]
+    );
+    ctx.execute_script("(reset)").expect("reset");
+    assert!(ctx.execute_script("(assert a)").is_err());
+}
+
+#[test]
+fn script_fragments_keep_datatype_constructors_and_selectors() {
+    let mut ctx = Context::new();
+    ctx.execute_script("(declare-datatype Pair ((pair (left Int) (right Int))))")
+        .expect("datatype");
+    ctx.execute_script("(declare-const p Pair)(assert (= p (pair 1 2)))")
+        .expect("constructor");
+    assert_eq!(
+        ctx.execute_script("(assert (= (left p) 2))(check-sat)")
+            .expect("selector"),
+        ["unsat"]
+    );
+}

@@ -12,6 +12,10 @@ use nixie_core::{TermId, TermManager};
 use nixie_solver::{Solver, SolverResult};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use thiserror::Error;
 use tracing::{debug, trace};
 
@@ -120,6 +124,41 @@ pub enum SmtError {
     Internal(String),
 }
 
+/// One search budget shared by PDR and its incremental and fresh SMT queries.
+#[derive(Default, Clone)]
+pub(crate) struct SearchLimits {
+    pub(crate) deadline: Option<nixie_time::Instant>,
+    pub(crate) interrupt: Option<Arc<AtomicBool>>,
+}
+
+impl SearchLimits {
+    pub(crate) fn stopped(&self) -> bool {
+        self.interrupt
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+            || self
+                .deadline
+                .is_some_and(|d| nixie_time::Instant::now() >= d)
+    }
+
+    fn apply(&self, solver: &mut Solver) -> Result<(), SmtError> {
+        if self.stopped() {
+            return Err(SmtError::Unknown);
+        }
+        if let Some(flag) = &self.interrupt {
+            solver.set_interrupt(Arc::clone(flag));
+        }
+        if let Some(deadline) = self.deadline {
+            let remaining = deadline.saturating_duration_since(nixie_time::Instant::now());
+            if remaining.as_millis() == 0 {
+                return Err(SmtError::Unknown);
+            }
+            solver.set_timeout(remaining);
+        }
+        Ok(())
+    }
+}
+
 /// SMT solver interface for Spacer.
 ///
 /// Uses a single canonical `TermManager` (borrowed from the caller) so that
@@ -141,8 +180,7 @@ pub struct SmtSolver<'a> {
     interpolator: Interpolator,
     /// Statistics
     stats: SmtStats,
-    /// Optional cooperative wall-clock deadline forwarded to the solver.
-    deadline: Option<nixie_time::Instant>,
+    limits: SearchLimits,
 }
 
 /// Statistics for SMT queries
@@ -187,18 +225,18 @@ impl<'a> SmtSolver<'a> {
             frame_cache: FxHashMap::default(),
             interpolator: Interpolator::new(),
             stats: SmtStats::default(),
-            deadline: None,
+            limits: SearchLimits::default(),
         }
     }
 
-    /// Create a new SMT solver bound by an optional cooperative wall-clock deadline.
-    pub(crate) fn with_deadline(
+    /// Bind all queries to the caller's search limits.
+    pub(crate) fn with_limits(
         terms: &'a mut TermManager,
         system: &'a ChcSystem,
-        deadline: Option<nixie_time::Instant>,
+        limits: &SearchLimits,
     ) -> Self {
         let mut s = Self::new(terms, system);
-        s.deadline = deadline;
+        s.limits = limits.clone();
         s
     }
 
@@ -256,14 +294,9 @@ impl<'a> SmtSolver<'a> {
     pub fn check_sat(&mut self) -> Result<bool, SmtError> {
         use nixie_time::Instant;
 
-        if let Some(deadline) = self.deadline {
-            let now = Instant::now();
-            if now >= deadline {
-                self.stats.num_unknown += 1;
-                return Err(SmtError::Unknown);
-            }
-            self.solver
-                .set_timeout(deadline.saturating_duration_since(now));
+        if let Err(e) = self.limits.apply(&mut self.solver) {
+            self.stats.num_unknown += 1;
+            return Err(e);
         }
 
         self.stats.num_queries += 1;
@@ -304,13 +337,9 @@ impl<'a> SmtSolver<'a> {
     pub fn check_sat_fresh(&mut self, assertions: &[TermId]) -> Result<bool, SmtError> {
         let mut solver = Solver::new();
         solver.set_logic("HORN");
-        if let Some(deadline) = self.deadline {
-            let now = nixie_time::Instant::now();
-            if now >= deadline {
-                self.stats.num_unknown += 1;
-                return Err(SmtError::Unknown);
-            }
-            solver.set_timeout(deadline.saturating_duration_since(now));
+        if let Err(e) = self.limits.apply(&mut solver) {
+            self.stats.num_unknown += 1;
+            return Err(e);
         }
         for &a in assertions {
             assert_flat(&mut solver, self.terms, a);

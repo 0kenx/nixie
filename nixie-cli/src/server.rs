@@ -6,13 +6,13 @@
 //! - GET /health - Health check endpoint
 //! - GET /version - Get solver version
 //! - POST /model - Get model after SAT result
-//! - POST /optimize - Run optimization (MaxSMT)
+//! - POST /optimize - Minimize or maximize an arithmetic objective
 //!
 //! # Session isolation
 //!
 //! All state-bearing requests (`/solve`, `/check-sat`, `/model`,
 //! `/optimize`) accept an optional `session_id` string. Each distinct
-//! `session_id` gets its own private [`Context`] and last-result slot, so
+//! `session_id` gets its own last-result slot, so
 //! concurrent clients using different session ids cannot observe or clobber
 //! each other's solver state. Clients that omit `session_id` all share a
 //! single `"default"` session -- this reproduces the older, unisolated
@@ -23,7 +23,10 @@
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Instant;
 
 use axum::{
@@ -37,7 +40,8 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::FutureExt;
-use nixie_solver::Context;
+use nixie_core::smtlib::Printer;
+use nixie_solver::{Context, OptimizationResult, Optimizer};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tower_http::cors::{Any, CorsLayer};
@@ -46,21 +50,8 @@ fn default_session_id() -> String {
     "default".to_string()
 }
 
-/// Per-client solving state: an independent [`Context`] plus the last
-/// solve's result, keyed by `session_id` in [`ServerState`].
-struct Session {
-    context: Mutex<Context>,
-    last_result: Mutex<Option<LastResult>>,
-}
-
-impl Session {
-    fn new() -> Self {
-        Self {
-            context: Mutex::new(Context::new()),
-            last_result: Mutex::new(None),
-        }
-    }
-}
+type Bindings = HashMap<String, String>;
+type Session = Mutex<Option<LastResult>>;
 
 /// Server state shared across all requests
 pub struct ServerState {
@@ -71,16 +62,13 @@ pub struct ServerState {
 /// Look up (creating if necessary) the session for `session_id`.
 async fn session_for(state: &ServerState, session_id: &str) -> Arc<Session> {
     let mut sessions = state.sessions.lock().await;
-    Arc::clone(
-        sessions
-            .entry(session_id.to_string())
-            .or_insert_with(|| Arc::new(Session::new())),
-    )
+    Arc::clone(sessions.entry(session_id.to_string()).or_default())
 }
 
 /// Stores the last solving result for model retrieval
 struct LastResult {
     status: String,
+    model: Option<Bindings>,
 }
 
 /// Request body for /solve endpoint
@@ -201,14 +189,9 @@ pub struct OptimizeRequest {
     /// Optimization direction: "minimize" or "maximize"
     #[serde(default = "default_direction")]
     pub direction: String,
-    /// Variable to optimize
+    /// One SMT-LIB Int or Real term in the script's final scope.
     pub objective: String,
-    /// Optional wall-clock budget in milliseconds for each `check-sat` of
-    /// the script. It is handed to the solver as a leading
-    /// `(set-option :timeout N)` would be: read inside the search and in the
-    /// theory callbacks, and a check that runs out of it answers `unknown`.
-    /// `None` and `0` leave the solver unbounded, and a `(set-option
-    /// :timeout …)` of the script's own takes over from where it appears.
+    /// Cooperative budget shared by all probes. A script's :timeout overrides it.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
     /// See module docs on session isolation.
@@ -223,14 +206,14 @@ fn default_direction() -> String {
 /// Response body for /optimize endpoint
 #[derive(Debug, Serialize)]
 pub struct OptimizeResponse {
-    /// Result status: "optimal", "sat", "unsat", "unknown", or "error"
+    /// Result status: "optimal", "sat", "unsat", "unbounded", "unknown", or "error"
     pub status: String,
-    /// Optimal value found (if optimal)
+    /// Attained value (proven best only for "optimal")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub optimal_value: Option<String>,
     /// Time taken in milliseconds
     pub time_ms: u64,
-    /// Model at optimal point
+    /// Model attaining the returned value
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<std::collections::HashMap<String, String>>,
     /// Error message (if status is "error")
@@ -326,7 +309,10 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     reason = "the panic boundary's test request panics on purpose"
 )]
 async fn handle_test_panic() -> Response {
-    panic!("the test request's deliberate panic");
+    run_search(Arc::default(), |_| {
+        panic!("the test request's deliberate panic")
+    })
+    .await
 }
 
 /// Run the REST API server
@@ -343,7 +329,7 @@ pub async fn run_server(port: u16) -> anyhow::Result<()> {
     println!("  GET  /health    - Health check endpoint");
     println!("  GET  /version   - Get solver version");
     println!("  POST /model     - Get model after SAT result");
-    println!("  POST /optimize  - Run optimization (MaxSMT)");
+    println!("  POST /optimize  - Minimize or maximize an arithmetic objective");
 
     axum::serve(listener, router).await?;
 
@@ -365,89 +351,123 @@ fn apply_timeout(ctx: &mut Context, timeout_ms: Option<u64>) {
     }
 }
 
+/// Hyper drops the handler future on disconnect. Dropping a blocking task's
+/// JoinHandle alone would leave the task running, so signal the solver too.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Only the handler owns the session lock. An abandoned worker can neither
+/// hold up a retry nor publish its stale model over the retry's answer.
+async fn run_search(
+    session: Arc<Session>,
+    search: impl FnOnce(Arc<AtomicBool>) -> (Response, Option<LastResult>) + Send + 'static,
+) -> Response {
+    let mut last = session.lock().await;
+    let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
+    let flag = Arc::clone(&cancel.0);
+    let job = tokio::task::spawn_blocking(move || search(flag));
+    match job.await {
+        Ok((response, result)) => {
+            *last = result;
+            response
+        }
+        // Preserve the panic payload for the request boundary.
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+fn solve(
+    script: &str,
+    logic: Option<&str>,
+    timeout_ms: Option<u64>,
+    flag: Arc<AtomicBool>,
+) -> (SolveResponse, Option<LastResult>) {
+    let start = Instant::now();
+    let mut ctx = Context::new();
+    let result = if crate::horn::is_horn_with_logic(script, logic) {
+        Ok(vec![crate::horn::solve_horn_with_limits(
+            script,
+            timeout_ms,
+            Some(flag),
+        )])
+    } else {
+        ctx.set_interrupt(flag);
+        apply_timeout(&mut ctx, timeout_ms);
+        logic
+            .map_or(Ok(()), |logic| ctx.set_logic(logic))
+            .and_then(|()| ctx.execute_script(script))
+    };
+    let (output, error) = match result {
+        Ok(lines) => {
+            let error = find_error_line(&lines);
+            (Some(lines), error)
+        }
+        Err(e) => (None, Some(e.to_string())),
+    };
+    let lines = output.as_deref().unwrap_or_default();
+    let status = if error.is_some() {
+        "error".to_string()
+    } else {
+        determine_status(lines)
+    };
+    let model = if status == "sat" {
+        extract_model(lines)
+    } else {
+        None
+    };
+    let last = error.is_none().then(|| LastResult {
+        status: status.clone(),
+        model: ctx.get_model().map(|rows| {
+            rows.into_iter()
+                .map(|(name, _, value)| (name, value))
+                .collect()
+        }),
+    });
+    (
+        SolveResponse {
+            status,
+            time_ms: start.elapsed().as_millis() as u64,
+            model,
+            error,
+            output,
+        },
+        last,
+    )
+}
+
+fn response_code(error: &Option<String>) -> StatusCode {
+    if error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    }
+}
+
 /// Handle POST /solve requests
 async fn handle_solve(
     State(state): State<Arc<ServerState>>,
     Json(request): Json<SolveRequest>,
-) -> impl IntoResponse {
-    let start = Instant::now();
-
+) -> Response {
     let session = session_for(&state, &request.session_id).await;
-    let mut ctx = session.context.lock().await;
-
-    // Reset context for fresh solve
-    *ctx = Context::new();
-
-    // Execute the script (routing `(set-logic HORN)` / `logic: "HORN"` to Spacer).
-    let result = if crate::horn::is_horn_with_logic(&request.script, request.logic.as_deref()) {
-        Ok(vec![crate::horn::solve_horn_with_timeout(
+    run_search(session, move |flag| {
+        let (response, last) = solve(
             &request.script,
+            request.logic.as_deref(),
             request.timeout_ms,
-        )])
-    } else {
-        if let Some(ref logic) = request.logic
-            && let Err(e) = ctx.set_logic(logic)
-        {
-            eprintln!("error: {e}");
-        }
-        apply_timeout(&mut ctx, request.timeout_ms);
-        ctx.execute_script(&request.script)
-    };
-
-    let elapsed = start.elapsed().as_millis() as u64;
-
-    match result {
-        Ok(output) => {
-            if let Some(err_line) = find_error_line(&output) {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(SolveResponse {
-                        status: "error".to_string(),
-                        time_ms: elapsed,
-                        model: None,
-                        error: Some(err_line),
-                        output: Some(output),
-                    }),
-                );
-            }
-
-            let status = determine_status(&output);
-            let model = if status == "sat" {
-                extract_model(&output)
-            } else {
-                None
-            };
-
-            // Store last result for model retrieval
-            {
-                let mut last = session.last_result.lock().await;
-                *last = Some(LastResult {
-                    status: status.clone(),
-                });
-            }
-
-            (
-                StatusCode::OK,
-                Json(SolveResponse {
-                    status,
-                    time_ms: elapsed,
-                    model,
-                    error: None,
-                    output: Some(output),
-                }),
-            )
-        }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(SolveResponse {
-                status: "error".to_string(),
-                time_ms: elapsed,
-                model: None,
-                error: Some(e.to_string()),
-                output: None,
-            }),
-        ),
-    }
+            flag,
+        );
+        (
+            (response_code(&response.error), Json(response)).into_response(),
+            last,
+        )
+    })
+    .await
 }
 
 /// Build the SMT-LIB2 script for a `/check-sat` request: either the raw
@@ -478,70 +498,22 @@ fn build_check_sat_script(request: &CheckSatRequest) -> String {
 async fn handle_check_sat(
     State(state): State<Arc<ServerState>>,
     Json(request): Json<CheckSatRequest>,
-) -> impl IntoResponse {
-    let start = Instant::now();
-
+) -> Response {
     let session = session_for(&state, &request.session_id).await;
-    let mut ctx = session.context.lock().await;
-
-    // Reset context for fresh solve
-    *ctx = Context::new();
-
-    let script = build_check_sat_script(&request);
-
-    // Execute (routing `(set-logic HORN)` / `logic: "HORN"` to Spacer).
-    let result = if crate::horn::is_horn_with_logic(&script, request.logic.as_deref()) {
-        Ok(vec![crate::horn::solve_horn_with_timeout(
-            &script,
-            request.timeout_ms,
-        )])
-    } else {
-        if let Some(ref logic) = request.logic
-            && let Err(e) = ctx.set_logic(logic)
-        {
-            eprintln!("error: {e}");
-        }
-        apply_timeout(&mut ctx, request.timeout_ms);
-        ctx.execute_script(&script)
-    };
-
-    let elapsed = start.elapsed().as_millis() as u64;
-
-    match result {
-        Ok(output) => {
-            if let Some(err_line) = find_error_line(&output) {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(CheckSatResponse {
-                        result: "error".to_string(),
-                        time_ms: elapsed,
-                        error: Some(err_line),
-                    }),
-                );
-            }
-
-            let result = determine_status(&output);
-            (
-                StatusCode::OK,
-                Json(CheckSatResponse {
-                    result,
-                    time_ms: elapsed,
-                    error: None,
-                }),
-            )
-        }
-        // A parse/execution failure is a real error, not "unknown" -- an
-        // "unknown" result is reserved for a solver that genuinely could
-        // not decide satisfiability.
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(CheckSatResponse {
-                result: "error".to_string(),
-                time_ms: elapsed,
-                error: Some(e.to_string()),
-            }),
-        ),
-    }
+    run_search(session, move |flag| {
+        let script = build_check_sat_script(&request);
+        let (response, last) = solve(&script, request.logic.as_deref(), request.timeout_ms, flag);
+        let body = CheckSatResponse {
+            result: response.status,
+            time_ms: response.time_ms,
+            error: response.error,
+        };
+        (
+            (response_code(&body.error), Json(body)).into_response(),
+            last,
+        )
+    })
+    .await
 }
 
 /// Handle GET /health requests
@@ -572,81 +544,97 @@ async fn handle_version() -> impl IntoResponse {
     })
 }
 
+fn model_response(last: Option<&LastResult>) -> Response {
+    let model = last.and_then(|result| result.model.clone());
+    let error = model.is_none().then(|| match last {
+        Some(result) => format!("Last result was {}, no model available", result.status),
+        None => "No previous solve result available".to_string(),
+    });
+    Json(ModelResponse {
+        available: model.is_some(),
+        model,
+        error,
+    })
+    .into_response()
+}
+
 /// Handle POST /model requests
 async fn handle_model(
     State(state): State<Arc<ServerState>>,
     Json(request): Json<ModelRequest>,
-) -> impl IntoResponse {
+) -> Response {
     let session = session_for(&state, &request.session_id).await;
-    let mut ctx = session.context.lock().await;
-
-    // If script is provided, solve it first
-    if let Some(ref script) = request.script {
-        // Reset context for fresh solve
-        *ctx = Context::new();
-
-        let result = ctx.execute_script(script);
-        return match result {
-            Ok(output) => {
-                let status = determine_status(&output);
-                if status == "sat" {
-                    // Get model
-                    let model_result = ctx.execute_script("(get-model)");
-                    if let Ok(model_output) = model_result
-                        && let Some(model) = extract_model(&model_output)
-                    {
-                        return Json(ModelResponse {
-                            available: true,
-                            model: Some(model),
-                            error: None,
-                        });
-                    }
-                }
-                Json(ModelResponse {
-                    available: false,
-                    model: None,
-                    error: Some(format!("Result is {}, no model available", status)),
-                })
-            }
-            Err(e) => Json(ModelResponse {
+    let Some(script) = request.script else {
+        return model_response(session.lock().await.as_ref());
+    };
+    run_search(session, move |flag| {
+        let (response, last) = solve(&script, None, None, flag);
+        let response = if let Some(error) = response.error {
+            Json(ModelResponse {
                 available: false,
                 model: None,
-                error: Some(format!("Failed to execute script: {}", e)),
-            }),
+                error: Some(error),
+            })
+            .into_response()
+        } else {
+            model_response(last.as_ref())
         };
-    }
+        (response, last)
+    })
+    .await
+}
 
-    // Otherwise, use this session's last result -- never another client's,
-    // since `session` is keyed by the caller's own `session_id`.
-    let last = session.last_result.lock().await;
-    if let Some(ref last_result) = *last {
-        if last_result.status == "sat" {
-            // Get model from this session's own context
-            let model_result = ctx.execute_script("(get-model)");
-            if let Ok(model_output) = model_result
-                && let Some(model) = extract_model(&model_output)
-            {
-                return Json(ModelResponse {
-                    available: true,
-                    model: Some(model),
-                    error: None,
-                });
-            }
-        }
-        return Json(ModelResponse {
-            available: false,
-            model: None,
-            error: Some(format!(
-                "Last result was {}, no model available",
-                last_result.status
-            )),
-        });
+fn optimize(request: OptimizeRequest, flag: Arc<AtomicBool>) -> Result<OptimizeResponse, String> {
+    let mut ctx = Context::new();
+    apply_timeout(&mut ctx, request.timeout_ms);
+    let objective = ctx
+        .prepare_optimization(&request.script, &request.objective)
+        .map_err(|e| e.to_string())?;
+    let mut optimizer = Optimizer::new();
+    if let Some(logic) = ctx.logic() {
+        optimizer.set_logic(logic);
     }
-
-    Json(ModelResponse {
-        available: false,
-        model: None,
-        error: Some("No previous solve result available".to_string()),
+    for &term in ctx.get_assertions() {
+        optimizer.assert(term);
+    }
+    match request.direction.as_str() {
+        "minimize" => optimizer.minimize(objective),
+        "maximize" => optimizer.maximize(objective),
+        _ => return Err("direction must be minimize or maximize".to_string()),
+    }
+    let timeout = ctx.solver_config().timeout_ms;
+    let deadline = if timeout > 0 {
+        Instant::now().checked_add(std::time::Duration::from_millis(timeout))
+    } else {
+        None
+    };
+    optimizer.set_limits(deadline, Some(flag));
+    let (status, point) = match optimizer.optimize(&mut ctx.terms) {
+        OptimizationResult::Optimal { value, model } => ("optimal", Some((value, model))),
+        OptimizationResult::Unsat => ("unsat", None),
+        OptimizationResult::Unbounded => ("unbounded", None),
+        OptimizationResult::Unknown => match optimizer.take_incumbent() {
+            Some(best) => ("sat", Some(best)),
+            None => ("unknown", None),
+        },
+    };
+    let (optimal_value, model) = if let Some((value, model)) = point {
+        let values = ctx.optimizer_bindings(&model);
+        let printer = Printer::new(&ctx.terms);
+        let bindings = values
+            .into_iter()
+            .map(|(name, v)| (name, printer.print_term(v)))
+            .collect();
+        (Some(printer.print_term(value)), Some(bindings))
+    } else {
+        (None, None)
+    };
+    Ok(OptimizeResponse {
+        status: status.to_string(),
+        optimal_value,
+        time_ms: 0,
+        model,
+        error: None,
     })
 }
 
@@ -654,89 +642,28 @@ async fn handle_model(
 async fn handle_optimize(
     State(state): State<Arc<ServerState>>,
     Json(request): Json<OptimizeRequest>,
-) -> impl IntoResponse {
-    let start = Instant::now();
-
+) -> Response {
     let session = session_for(&state, &request.session_id).await;
-    let mut ctx = session.context.lock().await;
-
-    // Reset context for fresh solve
-    *ctx = Context::new();
-    apply_timeout(&mut ctx, request.timeout_ms);
-
-    // Enable optimization mode
-    ctx.set_option("optimize", "true");
-
-    // Build optimization command
-    let direction_cmd = if request.direction == "maximize" {
-        format!("(maximize {})", request.objective)
-    } else {
-        format!("(minimize {})", request.objective)
-    };
-
-    // Insert optimization command before check-sat
-    let script = if request.script.contains("(check-sat)") {
-        request
-            .script
-            .replace("(check-sat)", &format!("{}\n(check-sat)", direction_cmd))
-    } else {
-        format!("{}\n{}\n(check-sat)", request.script, direction_cmd)
-    };
-
-    // Execute
-    let result = ctx.execute_script(&script);
-
-    let elapsed = start.elapsed().as_millis() as u64;
-
-    match result {
-        Ok(output) => {
-            if let Some(err_line) = find_error_line(&output) {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(OptimizeResponse {
-                        status: "error".to_string(),
-                        optimal_value: None,
-                        time_ms: elapsed,
-                        model: None,
-                        error: Some(err_line),
-                    }),
-                );
-            }
-
-            let status = determine_optimization_status(&output);
-            let (optimal_value, model) = if status == "optimal" || status == "sat" {
-                // Try to extract optimal value and model
-                let model = extract_model(&output);
-                let optimal = model
-                    .as_ref()
-                    .and_then(|m| m.get(&request.objective).cloned());
-                (optimal, model)
-            } else {
-                (None, None)
-            };
-
-            (
-                StatusCode::OK,
-                Json(OptimizeResponse {
-                    status,
-                    optimal_value,
-                    time_ms: elapsed,
-                    model,
-                    error: None,
-                }),
-            )
-        }
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(OptimizeResponse {
-                status: "error".to_string(),
-                optimal_value: None,
-                time_ms: elapsed,
-                model: None,
-                error: Some(e.to_string()),
-            }),
-        ),
-    }
+    run_search(session, move |flag| {
+        let start = Instant::now();
+        let mut response = optimize(request, flag).unwrap_or_else(|e| OptimizeResponse {
+            status: "error".to_string(),
+            optimal_value: None,
+            time_ms: 0,
+            model: None,
+            error: Some(e),
+        });
+        response.time_ms = start.elapsed().as_millis() as u64;
+        let last = response.error.is_none().then(|| LastResult {
+            status: response.status.clone(),
+            model: response.model.clone(),
+        });
+        (
+            (response_code(&response.error), Json(response)).into_response(),
+            last,
+        )
+    })
+    .await
 }
 
 /// Find the first `(error ...)` line in solver output, if any. `execute_script`
@@ -766,17 +693,6 @@ fn determine_status(output: &[String]) -> String {
         }
     }
     "unknown".to_string()
-}
-
-/// Determine optimization status from solver output
-fn determine_optimization_status(output: &[String]) -> String {
-    for line in output {
-        let trimmed = line.trim().to_lowercase();
-        if trimmed.contains("optimal") {
-            return "optimal".to_string();
-        }
-    }
-    determine_status(output)
 }
 
 /// Extract model from solver output

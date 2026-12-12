@@ -5,7 +5,7 @@ use crate::solver::{Solver, SolverResult};
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::error::Result;
 #[cfg(feature = "std")]
-use nixie_core::smtlib::{Command, parse_script};
+use nixie_core::smtlib::{Command, Parser};
 use nixie_core::sort::SortId;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
@@ -53,11 +53,32 @@ struct DeclaredConst {
     name: String,
 }
 
+#[derive(Debug, Clone)]
+enum FunctionKind {
+    Uninterpreted,
+    Recursive,
+    #[cfg(feature = "std")]
+    Definition {
+        params: Vec<TermId>,
+        body: TermId,
+    },
+    #[cfg(feature = "std")]
+    Constructor,
+    #[cfg(feature = "std")]
+    Selector(SortId),
+}
+
+impl DeclaredFun {
+    fn interpreted(&self) -> bool {
+        !matches!(self.kind, FunctionKind::Uninterpreted)
+    }
+}
+
 /// A declared function
 #[derive(Debug, Clone)]
 struct DeclaredFun {
     /// Constructor, selector, or defined macro rather than an uninterpreted function.
-    interpreted: bool,
+    kind: FunctionKind,
     /// The function name
     name: String,
     /// Argument sorts
@@ -168,7 +189,7 @@ pub struct Context {
     /// Declared constants
     declared_consts: Vec<DeclaredConst>,
     /// Declared constants stack for push/pop
-    const_stack: Vec<usize>,
+    const_stack: Vec<(usize, usize)>,
     /// Mapping from constant names to indices (for efficient removal)
     const_name_to_index: crate::prelude::HashMap<String, usize>,
     /// Nullary `define-fun` aliases `(named constant, defining body)`.  The
@@ -411,11 +432,11 @@ impl Context {
     /// Registers a function signature in the context. For nullary functions (constants),
     /// use `declare_const` instead.
     pub fn declare_fun(&mut self, name: &str, arg_sorts: Vec<SortId>, ret_sort: SortId) {
-        self.register_function_signature(name, arg_sorts, ret_sort, false);
+        self.register_function_signature(name, arg_sorts, ret_sort, FunctionKind::Uninterpreted);
     }
 
     fn declare_interpreted_fun(&mut self, name: &str, args: Vec<SortId>, result: SortId) {
-        self.register_function_signature(name, args, result, true);
+        self.register_function_signature(name, args, result, FunctionKind::Recursive);
     }
 
     fn register_function_signature(
@@ -423,12 +444,12 @@ impl Context {
         name: &str,
         arg_sorts: Vec<SortId>,
         ret_sort: SortId,
-        interpreted: bool,
+        kind: FunctionKind,
     ) {
         self.declarations_ever += 1;
         let index = self.declared_funs.len();
         self.declared_funs.push(DeclaredFun {
-            interpreted,
+            kind,
             name: name.to_string(),
             arg_sorts,
             ret_sort,
@@ -1119,7 +1140,8 @@ impl Context {
     /// Push a context level
     pub fn push(&mut self) {
         self.assertion_stack.push(self.assertions.len());
-        self.const_stack.push(self.declared_consts.len());
+        self.const_stack
+            .push((self.declared_consts.len(), self.define_fun_aliases.len()));
         self.fun_stack.push(self.declared_funs.len());
         self.recfun.push_scope();
         self.solver.push();
@@ -1135,7 +1157,8 @@ impl Context {
         self.recfun.pop_scope();
         if let Some(len) = self.assertion_stack.pop() {
             self.assertions.truncate(len);
-            if let Some(const_len) = self.const_stack.pop() {
+            if let Some((const_len, aliases)) = self.const_stack.pop() {
+                self.define_fun_aliases.truncate(aliases);
                 // Remove constants from the name-to-index mapping
                 while self.declared_consts.len() > const_len {
                     if let Some(decl) = self.declared_consts.pop() {
@@ -1169,6 +1192,7 @@ impl Context {
         self.solver.set_config(config);
         self.assertions.clear();
         self.assertion_stack.clear();
+        self.declared_sorts.clear();
         self.declared_consts.clear();
         self.model_epoch += 1;
         self.const_stack.clear();
@@ -1224,9 +1248,9 @@ impl Context {
         self.fsm_decls_done = 0;
         self.assertions.clear();
         self.assertion_stack.clear();
-        // Keep declared_consts, const_stack, const_name_to_index,
-        // declared_funs, fun_stack, and fun_name_to_index
-        // Re-assert nothing - solver is fresh
+        // Declarations survive at the base level. Retire the old scope marks.
+        self.const_stack.clear();
+        self.fun_stack.clear();
         self.declarations_ever += 1;
         self.rescan_bound_variables();
         self.invalidate_last_check();
@@ -1896,6 +1920,118 @@ impl Context {
         vec![status.to_string(), format!("({})", impls.join(" "))]
     }
 
+    /// Parse a new fragment against the live scope. Keeping the parser itself
+    /// would also keep temporary binders from a command that failed to parse.
+    #[cfg(feature = "std")]
+    fn script_parser<'a>(&'a mut self, text: &'a str) -> Parser<'a> {
+        let constants = self
+            .declared_consts
+            .iter()
+            .map(|d| (d.name.clone(), d.sort));
+        let mut parser = Parser::with_context(text, &mut self.terms, constants);
+        for &(term, body) in &self.define_fun_aliases {
+            parser.seed_constant_definition(term, body);
+        }
+        for f in &self.declared_funs {
+            match &f.kind {
+                FunctionKind::Uninterpreted | FunctionKind::Recursive => {
+                    parser.seed_function(f.name.clone(), f.arg_sorts.clone(), f.ret_sort)
+                }
+                FunctionKind::Definition { params, body } => {
+                    parser.seed_definition(f.name.clone(), params.clone(), *body)
+                }
+                FunctionKind::Constructor => {
+                    parser.seed_datatype_constructor(f.name.clone(), f.ret_sort);
+                }
+                FunctionKind::Selector(dt) => {
+                    parser.seed_datatype_selector(f.name.clone(), *dt, f.ret_sort)
+                }
+            }
+        }
+        parser
+    }
+
+    #[cfg(feature = "std")]
+    fn require_fresh_symbol(&self, name: &str) -> Result<()> {
+        if self.const_name_to_index.contains_key(name) || self.fun_name_to_index.contains_key(name)
+        {
+            return Err(nixie_core::error::NixieError::Unsupported(format!(
+                "symbol already declared: {name}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Load the final assertion stack for an optimizer and parse one objective
+    /// against its live declarations. Ordinary checks and model requests in the
+    /// input do not run a second, unrelated search.
+    ///
+    /// # Errors
+    /// Reject malformed input and commands whose constraints cannot be
+    /// represented by the optimizer's hard assertions.
+    #[cfg(feature = "std")]
+    pub fn prepare_optimization(&mut self, script: &str, objective: &str) -> Result<TermId> {
+        use nixie_core::error::NixieError;
+        let mut commands = self.script_parser(script).parse_commands()?;
+        commands.retain(|cmd| !matches!(cmd, Command::CheckSat | Command::GetModel));
+        for cmd in &commands {
+            match cmd {
+                Command::SetLogic(_)
+                | Command::SetOption(..)
+                | Command::SetInfo(..)
+                | Command::DeclareConst(..)
+                | Command::DeclareFun(..)
+                | Command::DeclareSort(..)
+                | Command::DeclareDatatype { .. }
+                | Command::DefineSort(..)
+                | Command::DefineFun(..)
+                | Command::Assert(_)
+                | Command::AssertNamed(..)
+                | Command::Push(_)
+                | Command::Pop(_)
+                | Command::Reset
+                | Command::ResetAssertions
+                | Command::Exit => {}
+                _ => {
+                    return Err(NixieError::Unsupported(format!(
+                        "command in optimization input: {cmd:?}"
+                    )));
+                }
+            }
+        }
+        self.execute_commands(commands)?;
+        let term = self.script_parser(objective).parse_complete_term()?;
+        let sort = self
+            .terms
+            .get(term)
+            .ok_or(NixieError::InvalidTermId(term.0))?
+            .sort;
+        if sort != self.terms.sorts.int_sort && sort != self.terms.sorts.real_sort {
+            return Err(NixieError::Unsupported(
+                "expected an Int or Real objective".to_string(),
+            ));
+        }
+        Ok(term)
+    }
+
+    /// Project an optimizer's witness onto declared constants, including
+    /// nullary definitions that the parser expanded in the objective.
+    pub fn optimizer_bindings(&mut self, model: &crate::Model) -> Vec<(String, TermId)> {
+        let mut values = Vec::new();
+        let aliases: FxHashMap<_, _> = self.define_fun_aliases.iter().copied().collect();
+        for decl in &self.declared_consts {
+            if let Some(&body) = aliases.get(&decl.term) {
+                let value = model.eval(body, &mut self.terms);
+                if self.is_closed_constant(value) {
+                    values.push((decl.name.clone(), value));
+                }
+            } else if let Some(value) = model.get(decl.term) {
+                values.push((decl.name.clone(), value));
+            }
+        }
+        values
+    }
+
     /// Execute an SMT-LIB2 script
     ///
     /// # Errors
@@ -1912,7 +2048,12 @@ impl Context {
     /// [`Self::check_sat`], ...).
     #[cfg(feature = "std")]
     pub fn execute_script(&mut self, script: &str) -> Result<Vec<String>> {
-        let commands = parse_script(script, &mut self.terms)?;
+        let commands = self.script_parser(script).parse_commands()?;
+        self.execute_commands(commands)
+    }
+
+    #[cfg(feature = "std")]
+    fn execute_commands(&mut self, commands: Vec<Command>) -> Result<Vec<String>> {
         let mut output = Vec::new();
 
         for cmd in commands {
@@ -1951,10 +2092,12 @@ impl Context {
                     self.set_logic(&logic)?;
                 }
                 Command::DeclareConst(name, sort_name) => {
+                    self.require_fresh_symbol(&name)?;
                     let sort = self.parse_sort_name(&sort_name)?;
                     self.declare_const(&name, sort);
                 }
                 Command::DeclareFun(name, arg_sorts, ret_sort) => {
+                    self.require_fresh_symbol(&name)?;
                     // Treat nullary functions as constants
                     if arg_sorts.is_empty() {
                         let sort = self.parse_sort_name(&ret_sort)?;
@@ -2354,9 +2497,13 @@ impl Context {
                     // definitions; the fuel-bounded unfolding driver in
                     // `context::recfun` discharges the definitional axiom
                     // `forall x. f(x) = body` at the next `check-sat`.
+                    for decl in &decls {
+                        self.require_fresh_symbol(&decl.name)?;
+                    }
                     self.define_funs_rec(decls)?;
                 }
                 Command::DefineFun(name, params, ret_sort, body) => {
+                    self.require_fresh_symbol(&name)?;
                     let sort = self.parse_sort_name(&ret_sort)?;
                     if params.is_empty() {
                         // The parser already inlined every in-script
@@ -2383,44 +2530,34 @@ impl Context {
                             .note_define_fun_alias(const_term, body, &mut self.terms);
                         self.define_fun_aliases.push((const_term, body));
                     } else {
-                        // Functions with parameters are macros: call sites
-                        // are meant to be substituted with `body` at parse
-                        // time (see `nixie_core`'s defined-function handling
-                        // in `smtlib/parser/terms.rs`), which is outside
-                        // this file's ownership -- so no further wiring for
-                        // *solving* belongs here. Still register the
-                        // signature so introspection (`get_fun_signature`,
-                        // `declared_function_names`) reflects the
-                        // definition, like `declare-fun` does.
+                        // Keep the expansion for future fragments and bag operators.
+                        // Hash-consing recovers the parser's parameter terms.
                         let arg_sorts: Vec<SortId> = params
                             .iter()
                             .map(|(_, sort_name)| self.parse_sort_name(sort_name))
                             .collect::<Result<_>>()?;
-                        self.declare_interpreted_fun(&name, arg_sorts, sort);
-                        // A definition is also recorded for the bag fun
-                        // operators (`bag.map`/`bag.filter` need unary,
-                        // `bag.fold` binary): the reduction inlines the
-                        // body per element/accumulator (the same
-                        // substitution the parser performs at call sites),
-                        // so it needs the full `(parameters, body)` pair.
-                        // The parameter variables are rebuilt by
-                        // name+sort – hash-consing makes them the very
-                        // variables the parser bound.
-                        if !params.is_empty() {
-                            let mut param_vars: Vec<TermId> = Vec::with_capacity(params.len());
-                            for (pname, psort) in params.iter() {
-                                let param_sort = self.parse_sort_name(psort)?;
-                                param_vars.push(self.terms.mk_var(pname, param_sort));
-                            }
-                            let spur = self.terms.intern_str(&name);
-                            self.solver.sets.bag_fun_defs.insert(
-                                spur,
-                                nixie_theories::bag::BagFunDef {
-                                    params: param_vars,
-                                    body,
-                                },
-                            );
-                        }
+                        let param_vars: Vec<_> = params
+                            .iter()
+                            .zip(&arg_sorts)
+                            .map(|((name, _), &sort)| self.terms.mk_var(name, sort))
+                            .collect();
+                        self.register_function_signature(
+                            &name,
+                            arg_sorts,
+                            sort,
+                            FunctionKind::Definition {
+                                params: param_vars.clone(),
+                                body,
+                            },
+                        );
+                        let spur = self.terms.intern_str(&name);
+                        self.solver.sets.bag_fun_defs.insert(
+                            spur,
+                            nixie_theories::bag::BagFunDef {
+                                params: param_vars,
+                                body,
+                            },
+                        );
                     }
                 }
                 Command::DeclareDatatype { name, .. } => {
@@ -2460,10 +2597,20 @@ impl Context {
                             let ctor_name = self.terms.sorts.resolve_spur(ctor.name).to_string();
                             let selector_sorts: Vec<SortId> =
                                 ctor.selectors.iter().map(|&(_, sort)| sort).collect();
-                            self.declare_interpreted_fun(&ctor_name, selector_sorts, dt_sort);
+                            self.register_function_signature(
+                                &ctor_name,
+                                selector_sorts,
+                                dt_sort,
+                                FunctionKind::Constructor,
+                            );
                             for &(sel_spur, sel_sort) in &ctor.selectors {
                                 let sel_name = self.terms.sorts.resolve_spur(sel_spur).to_string();
-                                self.declare_interpreted_fun(&sel_name, vec![dt_sort], sel_sort);
+                                self.register_function_signature(
+                                    &sel_name,
+                                    vec![dt_sort],
+                                    sel_sort,
+                                    FunctionKind::Selector(dt_sort),
+                                );
                             }
                         }
                     }

@@ -75,7 +75,7 @@ impl Context {
             sorts.insert(decl.sort);
         }
         for decl in &self.declared_funs {
-            if decl.interpreted {
+            if decl.interpreted() {
                 continue;
             }
             sorts.insert(decl.ret_sort);
@@ -149,7 +149,7 @@ impl Context {
             .collect::<Vec<_>>();
         let mut applications = Vec::new();
         for decl in self.declared_funs.clone() {
-            if decl.interpreted || decl.arg_sorts.is_empty() {
+            if decl.interpreted() || decl.arg_sorts.is_empty() {
                 continue;
             }
             for args in tuples(&decl.arg_sorts, domains)? {

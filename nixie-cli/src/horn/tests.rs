@@ -79,3 +79,9 @@ fn malformed_input_is_an_error_not_a_verdict() {
     let out = solve_horn("(set-logic HORN)\n(assert (forall ((x Int)) (=> (P x) false)))\n");
     assert!(out.starts_with("(error"), "{out}");
 }
+
+#[test]
+fn interrupt_reaches_horn_search() {
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    assert_eq!(solve_horn_with_limits(SAFE, None, Some(flag)), "unknown");
+}

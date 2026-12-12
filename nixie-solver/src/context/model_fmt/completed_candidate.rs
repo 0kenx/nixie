@@ -26,7 +26,7 @@ impl Context {
         }
         let mut functions = Vec::new();
         for decl in self.declared_funs.clone() {
-            if decl.interpreted || decl.arg_sorts.is_empty() {
+            if decl.interpreted() || decl.arg_sorts.is_empty() {
                 continue;
             }
             let mut parameters = FxHashSet::default();

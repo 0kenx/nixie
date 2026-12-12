@@ -933,7 +933,7 @@ impl Context {
         let uninterpreted: Vec<(String, Vec<SortId>, SortId)> = self
             .declared_funs
             .iter()
-            .filter(|d| !d.interpreted && !d.arg_sorts.is_empty())
+            .filter(|d| !d.interpreted() && !d.arg_sorts.is_empty())
             .map(|d| (d.name.clone(), d.arg_sorts.clone(), d.ret_sort))
             .collect();
         // A quantified goal's tables were certified as printed (`#P2b-74`:

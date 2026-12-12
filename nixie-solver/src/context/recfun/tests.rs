@@ -14,7 +14,7 @@ fn recursive_definitions_are_not_candidate_uninterpreted_tables() {
         .iter()
         .find(|decl| decl.name == "f")
         .expect("registered definition");
-    assert!(definition.interpreted);
+    assert!(definition.interpreted());
     assert_eq!(context.recfun_model_lines().len(), 1);
 }
 
