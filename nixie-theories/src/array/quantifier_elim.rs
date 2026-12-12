@@ -104,8 +104,6 @@ pub enum ArrayQuantifierPattern {
 
 /// Quantifier elimination context
 pub struct QuantifierEliminationContext {
-    /// Quantified variables
-    quantified_vars: Vec<QuantifiedVar>,
     /// Free variables
     free_vars: FxHashSet<u32>,
     /// Skolem functions/constants introduced
@@ -139,7 +137,6 @@ impl QuantifierEliminationContext {
     /// Create a new quantifier elimination context
     pub fn new() -> Self {
         Self {
-            quantified_vars: Vec::new(),
             free_vars: FxHashSet::default(),
             skolem_functions: FxHashMap::default(),
             patterns: Vec::new(),
@@ -202,7 +199,6 @@ impl QuantifierEliminationContext {
 
     /// Clear the context
     pub fn clear(&mut self) {
-        self.quantified_vars.clear();
         self.free_vars.clear();
         self.skolem_functions.clear();
         self.patterns.clear();

@@ -26,8 +26,6 @@ use nixie_core::ast::{TermId, TermManager};
 #[cfg(test)]
 use nixie_core::error::Result;
 #[cfg(test)]
-use nixie_core::interner::Spur;
-#[cfg(test)]
 use nixie_core::tactic::{GroundTermCollector, PatternMatcher};
 
 #[cfg(test)]
@@ -107,8 +105,6 @@ pub(crate) struct QuantifierSolver {
     pattern_matcher: PatternMatcher,
     /// Ground term collector
     ground_collector: GroundTermCollector,
-    /// Generated instantiations (for deduplication)
-    generated_instances: FxHashSet<(TermId, Vec<(Spur, TermId)>)>,
     /// Context stack (number of quantifiers at each level)
     context_stack: Vec<usize>,
     /// Pending lemmas to add
@@ -139,7 +135,6 @@ impl QuantifierSolver {
             quantifiers: Vec::new(),
             pattern_matcher: PatternMatcher::new(),
             ground_collector: GroundTermCollector::new(),
-            generated_instances: FxHashSet::default(),
             context_stack: Vec::new(),
             pending_lemmas: Vec::new(),
             stats: QuantifierStats::default(),
@@ -231,7 +226,6 @@ impl Theory for QuantifierSolver {
         self.quantifiers.clear();
         self.pattern_matcher = PatternMatcher::new();
         self.ground_collector.clear();
-        self.generated_instances.clear();
         self.context_stack.clear();
         self.pending_lemmas.clear();
         self.stats = QuantifierStats::default();
