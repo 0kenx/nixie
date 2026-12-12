@@ -46,18 +46,28 @@ mod elimination_model_reconstruction;
 mod elimination_soundness_regressions;
 #[path = "els_value_filter_soundness.rs"]
 mod els_value_filter_soundness;
+#[path = "external_branching.rs"]
+mod external_branching;
+#[path = "fold_class_unit_regression.rs"]
+mod fold_class_unit_regression;
 #[path = "fold_dedup_owner_rule.rs"]
 mod fold_dedup_owner_rule;
 #[path = "fs_watch_position_soundness.rs"]
 mod fs_watch_position_soundness;
+#[path = "gate_subsume_soundness.rs"]
+mod gate_subsume_soundness;
 #[path = "incremental_probe_soundness.rs"]
 mod incremental_probe_soundness;
 #[path = "inprocess_drat_deletion.rs"]
 mod inprocess_drat_deletion;
 #[path = "ite_gate_congruence_regressions.rs"]
 mod ite_gate_congruence_regressions;
+#[path = "knob_differential.rs"]
+mod knob_differential;
 #[path = "lrat_e2e.rs"]
 mod lrat_e2e;
+#[path = "mid_bva_soundness.rs"]
+mod mid_bva_soundness;
 #[path = "mid_factor_soundness.rs"]
 mod mid_factor_soundness;
 #[path = "minimizer_chrono_soundness.rs"]
@@ -78,12 +88,16 @@ mod pr26_search_core_regressions;
 mod preprocessor_slot_bound_regression;
 #[path = "probe_hbr_promotion_soundness.rs"]
 mod probe_hbr_promotion_soundness;
+#[path = "probe_wide_soundness.rs"]
+mod probe_wide_soundness;
 #[path = "profiling_pass.rs"]
 mod profiling_pass;
 #[path = "property_based.rs"]
 mod property_based;
 #[path = "random_seed_enforcement.rs"]
 mod random_seed_enforcement;
+#[path = "reduce_arm_soundness.rs"]
+mod reduce_arm_soundness;
 #[path = "rng_seed_reproducibility.rs"]
 mod rng_seed_reproducibility;
 #[path = "root_clause.rs"]
@@ -98,6 +112,8 @@ mod search_poll;
 mod shrink_inprocessing_regression;
 #[path = "shrink_trail_index_regression.rs"]
 mod shrink_trail_index_regression;
+#[path = "subsume2_soundness.rs"]
+mod subsume2_soundness;
 #[path = "test_add_after_solve.rs"]
 mod test_add_after_solve;
 #[path = "test_allsat_debug.rs"]

@@ -208,10 +208,6 @@ mod subsumption;
 mod symmetry;
 #[cfg(feature = "std")]
 pub mod tactics;
-/// Test-only overrides of a solver's knobs at its construction.
-#[cfg(test)]
-#[path = "solver/test_knobs.rs"]
-pub(crate) mod test_knobs;
 mod trail;
 mod trail_saving;
 mod uip_strategies;

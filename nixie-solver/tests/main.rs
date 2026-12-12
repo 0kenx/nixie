@@ -64,6 +64,10 @@ mod audit_sweep_solver;
 mod big_int_const_abstraction;
 #[path = "budget_bitblast.rs"]
 mod budget_bitblast;
+#[path = "bv_cegar_regressions.rs"]
+mod bv_cegar_regressions;
+#[path = "bv_defer_blast_regressions.rs"]
+mod bv_defer_blast_regressions;
 #[path = "bv_dispatch_folding_regressions.rs"]
 mod bv_dispatch_folding_regressions;
 #[path = "bv_dispatch_memo_isolation.rs"]
@@ -76,8 +80,12 @@ mod bv_eager_fragment_regressions;
 mod bv_elim_uncnstr_regressions;
 #[path = "bv_euf_combination.rs"]
 mod bv_euf_combination;
+#[path = "bv_gate_sh_regressions.rs"]
+mod bv_gate_sh_regressions;
 #[path = "bv_ir_dispatch_regressions.rs"]
 mod bv_ir_dispatch_regressions;
+#[path = "bv_mul_array_regressions.rs"]
+mod bv_mul_array_regressions;
 #[path = "bv_mul_hoist_regressions.rs"]
 mod bv_mul_hoist_regressions;
 #[path = "bv_odd_width_blast_differential.rs"]
@@ -178,6 +186,8 @@ mod issue40_model_blocking;
 mod issue71_combination;
 #[path = "ite_table_bounds.rs"]
 mod ite_table_bounds;
+#[path = "known_unsound_regressions.rs"]
+mod known_unsound_regressions;
 #[path = "lia_integration.rs"]
 mod lia_integration;
 #[path = "lia_quantifier_witnesses.rs"]

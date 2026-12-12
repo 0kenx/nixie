@@ -19,19 +19,16 @@
 //! gate-reused circuits, and that the flag's shared vars survive a
 //! check/pop/check sequence with correct verdicts.
 
-use nixie_solver::Context;
+use nixie_solver::{Context, SolverConfig};
 
-fn gate_sh_on() {
-    #[cfg(feature = "std")]
-    // SAFETY: this test binary owns its process (per-test processes under
-    // `cargo nextest`; every test here sets the same value first).
-    unsafe {
-        std::env::set_var("NIXIE_BV_GATE_SH", "1")
-    };
+fn gate_sh_context() -> Context {
+    let mut config = SolverConfig::default();
+    config.theory_knobs.bv_gate_sh = true;
+    Context::with_config(config)
 }
 
 fn verdict(script: &str) -> String {
-    let mut ctx = Context::new();
+    let mut ctx = gate_sh_context();
     let out = ctx.execute_script(script).expect("script executes");
     out.iter()
         .filter(|t| !t.trim().is_empty())
@@ -47,7 +44,6 @@ fn verdict(script: &str) -> String {
 /// equality folds.
 #[test]
 fn shared_gates_close_reencoded_product_identity() {
-    gate_sh_on();
     assert_eq!(
         verdict(
             r#"
@@ -67,7 +63,6 @@ fn shared_gates_close_reencoded_product_identity() {
 /// A second, differently-spelled sharing shape (bit-gathered operand).
 #[test]
 fn shared_gates_close_bitgathered_product() {
-    gate_sh_on();
     assert_eq!(
         verdict(
             r#"
@@ -99,8 +94,7 @@ fn shared_gates_close_bitgathered_product() {
 /// the popped scope's facts must not survive into the re-check.
 #[test]
 fn shared_gates_respect_pop_scopes() {
-    gate_sh_on();
-    let mut ctx = Context::new();
+    let mut ctx = gate_sh_context();
     let out = ctx
         .execute_script(
             r#"
@@ -130,7 +124,6 @@ fn shared_gates_respect_pop_scopes() {
 /// width with concrete operands so the verdict is exact.
 #[test]
 fn shared_gates_sign_extended_product_grid() {
-    gate_sh_on();
     for (x, y, p) in [
         (2u32, 3u32, 6u32),
         (7u32, 9u32, 63u32),

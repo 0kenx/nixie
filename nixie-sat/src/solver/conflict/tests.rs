@@ -137,15 +137,18 @@ fn test_compute_lbd_empty_literals() {
 /// assert on search-internal events (conflict hooks, LBD): the
 /// composed stack (now default-on) answers their small formulas in
 /// the pre-search fold, so no conflict analysis ever runs.
-fn legacy_search_only() {
-    crate::test_knobs::set_ssr_binaries(Some(false));
-    crate::test_knobs::set_els_presearch(Some(false));
-    crate::test_knobs::set_gate_subsume(Some(false));
+fn legacy_search_only() -> crate::SatKnobs {
+    crate::SatKnobs {
+        ssr_binaries: false,
+        els_presearch: false,
+        gate_subsume: false,
+        kitten_sweep: false,
+        ..Default::default()
+    }
 }
 
 #[test]
 fn test_conflict_analysis_passes_lbd_to_hook() {
-    legacy_search_only();
     // Solve PHP(3,2) – the same UNSAT formula used in the external_branching tests.
     // A ConflictLbdRecordingHeuristic records all LBD values received via
     // on_conflict_var_with_lbd.  After solving, assert:
@@ -178,13 +181,11 @@ fn test_conflict_analysis_passes_lbd_to_hook() {
     }));
 
     let config = SolverConfig {
+        knobs: legacy_search_only(),
         external_branching: Some(heuristic),
         ..SolverConfig::default()
     };
     let mut solver = Solver::with_config(config);
-    // The sweep (default on) pre-solves PHP(3,2) via backbone units,
-    // defeating this test's purpose (conflicts must happen).
-    solver.set_sweep_enabled(false);
 
     // PHP(3,2): 6 variables
     for _ in 0..6 {
@@ -220,7 +221,6 @@ fn test_conflict_analysis_passes_lbd_to_hook() {
 
 #[test]
 fn test_lbd_matches_learned_clause_glue() {
-    legacy_search_only();
     // The LBD passed to the hook must be the glue score of the ACTUAL learned
     // (1-UIP) clause – i.e. the distinct decision-level count of `self.learnt` –
     // NOT the distinct-level count of the larger `vars_to_bump` union.
@@ -262,15 +262,13 @@ fn test_lbd_matches_learned_clause_glue() {
     }));
 
     let config = SolverConfig {
+        knobs: legacy_search_only(),
         external_branching: Some(heuristic),
         // Disable clause deletion so every learned clause survives for inspection.
         clause_deletion_threshold: usize::MAX,
         ..SolverConfig::default()
     };
     let mut solver = Solver::with_config(config);
-    // The sweep (default on) pre-solves PHP(3,2) via backbone units,
-    // defeating this test's purpose (conflicts must happen).
-    solver.set_sweep_enabled(false);
 
     // PHP(3,2): 6 variables, UNSAT, produces multi-level conflicts.
     for _ in 0..6 {

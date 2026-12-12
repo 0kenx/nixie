@@ -3,11 +3,9 @@
 //! (`agent/memory/studies/2026-09-18-ssr-binaries.md`): when the pre-search ELS
 //! fixpoint collapsed the formula beyond the threshold, the unconditional
 //! phase-1 elimination is consumed without running.  Default off =
-//! bit-identical.  All arms drive the policy through `test_knobs`
-//! (the crate denies `unsafe`, so no env mutation here).
+//! bit-identical.
 
 use super::*;
-use crate::test_knobs;
 
 fn v(i: usize) -> Var {
     Var::new(i as u32)
@@ -26,8 +24,11 @@ fn l(i: usize, positive: bool) -> Lit {
 /// (a unit fixture would instead retire both clauses at level 0 before
 /// the eliminator ever connects them).  Uses the CaDiCaL preset because
 /// `Solver::default()` ships BVE off.
-fn eliminable_solver() -> Solver {
-    let mut s = Solver::with_config(crate::ConfigPreset::CaDiCaL.config());
+fn eliminable_solver(enabled: bool, percent: u64) -> Solver {
+    let mut config = crate::ConfigPreset::CaDiCaL.config();
+    config.knobs.fold_bve_skip = enabled;
+    config.knobs.fold_bve_skip_pct = percent;
+    let mut s = Solver::with_config(config);
     for _ in 0..4 {
         s.new_var();
     }
@@ -38,8 +39,7 @@ fn eliminable_solver() -> Solver {
 
 #[test]
 fn skip_consumes_phase_one_trigger_without_eliminating() {
-    test_knobs::set_fold_bve_skip(Some((true, 25)));
-    let mut s = eliminable_solver();
+    let mut s = eliminable_solver(true, 25);
     // Fake the fold-collapse bookkeeping the ELS arm would have recorded:
     // 2 of 3 originals retired (67% ≥ 25%).
     s.recon.fold_orig_at_entry = 3;
@@ -69,14 +69,12 @@ fn skip_consumes_phase_one_trigger_without_eliminating() {
     );
     // And the formula still solves correctly.
     assert_eq!(s.solve(), crate::SolverResult::Sat);
-    test_knobs::set_fold_bve_skip(None);
 }
 
 #[test]
 fn policy_off_or_below_threshold_runs_the_phase() {
     // Same solver, policy override off: the phase runs and eliminates var 0.
-    test_knobs::set_fold_bve_skip(Some((false, 25)));
-    let mut s = eliminable_solver();
+    let mut s = eliminable_solver(false, 25);
     s.recon.fold_orig_at_entry = 3;
     s.recon.fold_retired = 2;
     s.recon.lim_elim = 0;
@@ -88,8 +86,7 @@ fn policy_off_or_below_threshold_runs_the_phase() {
     );
 
     // Armed but collapse below the threshold: the phase still runs.
-    test_knobs::set_fold_bve_skip(Some((true, 90)));
-    let mut s2 = eliminable_solver();
+    let mut s2 = eliminable_solver(true, 90);
     s2.recon.fold_orig_at_entry = 100;
     s2.recon.fold_retired = 20; // 20% < 90%
     s2.recon.lim_elim = 0;
@@ -99,15 +96,13 @@ fn policy_off_or_below_threshold_runs_the_phase() {
         s2.stats.bve_eliminated >= 1,
         "below threshold the phase runs as usual"
     );
-    test_knobs::set_fold_bve_skip(None);
 }
 
 #[test]
 fn zero_fold_recording_never_skips_even_when_armed() {
-    // No ELS arm ran (the default world): fold_orig_at_entry == 0 must
+    // No ELS arm ran: fold_orig_at_entry == 0 must
     // disarm the policy, not divide by zero.
-    test_knobs::set_fold_bve_skip(Some((true, 0)));
-    let mut s = eliminable_solver();
+    let mut s = eliminable_solver(true, 0);
     assert_eq!(s.recon.fold_orig_at_entry, 0);
     assert_eq!(s.recon.fold_retired, 0);
     s.recon.lim_elim = 0;
@@ -117,13 +112,10 @@ fn zero_fold_recording_never_skips_even_when_armed() {
         "no fold bookkeeping: the phase runs (zero-denominator guard)"
     );
     assert!(s.stats.bve_eliminated >= 1, "the phase eliminated as usual");
-    test_knobs::set_fold_bve_skip(None);
 }
 
 #[test]
 fn fold_entry_is_recorded_by_the_els_arm() {
-    test_knobs::set_els_presearch(Some(true));
-    test_knobs::set_ssr_binaries(Some(true));
     // The ssr_binaries_tests gate-twin anatomy, with lucky pre-solving off
     // so the solve reaches the arm's block.  What this pins: the arm
     // records its accounting (the entry denominator); the retirements that
@@ -132,6 +124,11 @@ fn fold_entry_is_recorded_by_the_els_arm() {
     // powered experiment on the gate-dense corpus (bv_ILA), where the
     // study measured the fold retiring hundreds of thousands of clauses.
     let cfg = SolverConfig {
+        knobs: SatKnobs {
+            els_presearch: true,
+            ssr_binaries: true,
+            ..Default::default()
+        },
         enable_equiv_substitution: true,
         enable_gate_congruence: true,
         // Reach the ELS arm: this fixture is all-true satisfiable, which
@@ -158,16 +155,23 @@ fn fold_entry_is_recorded_by_the_els_arm() {
         "the ELS arm recorded the originals at entry (got {}) – did the solve reach the arm?",
         s.recon.fold_orig_at_entry
     );
-    test_knobs::set_els_presearch(None);
-    test_knobs::set_ssr_binaries(None);
 }
 
 #[test]
 fn armed_policy_preserves_verdicts_on_equivalence_fold_instances() {
     // End-to-end soundness screen: the same equivalence-fold formulas solve
     // to the same verdict with the policy armed (fold + skip) and unarmed.
-    let build = || {
-        let mut s = Solver::default();
+    let build = |fold_bve_skip| {
+        let mut s = Solver::with_config(SolverConfig {
+            knobs: SatKnobs {
+                els_presearch: true,
+                ssr_binaries: true,
+                fold_bve_skip,
+                fold_bve_skip_pct: 25,
+                ..Default::default()
+            },
+            ..SolverConfig::default()
+        });
         for _ in 0..8 {
             s.new_var();
         }
@@ -183,13 +187,7 @@ fn armed_policy_preserves_verdicts_on_equivalence_fold_instances() {
         }
         s
     };
-    let unarmed = build().solve();
-    test_knobs::set_els_presearch(Some(true));
-    test_knobs::set_ssr_binaries(Some(true));
-    test_knobs::set_fold_bve_skip(Some((true, 25)));
-    let armed = build().solve();
+    let unarmed = build(false).solve();
+    let armed = build(true).solve();
     assert_eq!(unarmed, armed);
-    test_knobs::set_els_presearch(None);
-    test_knobs::set_ssr_binaries(None);
-    test_knobs::set_fold_bve_skip(None);
 }

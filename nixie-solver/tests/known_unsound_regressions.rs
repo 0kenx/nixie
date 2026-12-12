@@ -35,19 +35,19 @@
 //! file is answered honestly on current main.  The wrong-verdict bar is
 //! `!= sat`; several also reach `unsat` outright.
 
-use nixie_solver::{Context, SolverResult};
+use nixie_solver::{Context, SolverConfig, SolverResult};
 
 /// Read an SMT-LIB file relative to the workspace root and solve it under a
 /// wall-clock budget, returning the solver's verdict (or `Unknown` on timeout
 /// / parse error). `rel` is relative to the workspace root (`smt-lib/...`).
-fn solve_file(rel: &str, timeout_ms: u64) -> SolverResult {
+fn solve_file(rel: &str, timeout_ms: u64, config: SolverConfig) -> SolverResult {
     // Missing corpus: loud `[corpus-missing]` diagnosis by default; under
     // NIXIE_CORPUS_MISSING=skip a visible `[corpus-skip]` note and `Unknown`
     // (a sound non-answer) – see the module docs above.
     let Some(script) = nixie_testcorpus::read_opt(rel) else {
         return SolverResult::Unknown;
     };
-    let mut ctx = Context::new();
+    let mut ctx = Context::with_config(config);
     ctx.set_timeout_ms(timeout_ms);
     let outputs = ctx.execute_script(&script).unwrap_or_default();
     for tok in outputs.iter().rev() {
@@ -63,7 +63,7 @@ fn solve_file(rel: &str, timeout_ms: u64) -> SolverResult {
 
 /// Soundness bar for a known-UNSAT instance: never answer `sat`.
 fn assert_not_sat(label: &str, rel: &str, timeout_ms: u64) {
-    let res = solve_file(rel, timeout_ms);
+    let res = solve_file(rel, timeout_ms, SolverConfig::default());
     assert_ne!(
         res,
         SolverResult::Sat,
@@ -124,15 +124,12 @@ fn xs_22_42_is_not_sat() {
 /// deferred verdict is `unsat`.
 #[test]
 fn s3_clnt_1_rewritten_only_equisatisfiable() {
-    #[cfg(feature = "std")]
-    // SAFETY: per-test process under `cargo nextest`; this test's env is the
-    // only one this binary reads before solving.
-    unsafe {
-        std::env::set_var("NIXIE_BV_DEFER_BLAST", "1")
-    };
+    let mut config = SolverConfig::default();
+    config.knobs.bv_defer_blast = true;
     let res = solve_file(
         "smt-lib/non-incremental/QF_BV/bmc-bv-svcomp14/s3_clnt_1_true.BV.c.cil.c.21.smt2",
         60_000,
+        config,
     );
     assert_ne!(
         res,

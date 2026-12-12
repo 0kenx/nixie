@@ -1,9 +1,22 @@
 //! Tests for gate-modulo forward subsumption (`gate_subsume.rs`) – the
 //! kissat `forward_subsume_matching_clauses` port inside the equivalence
-//! closure.  All arms drive the gate through `test_knobs`.
+//! closure.
 
 use super::*;
-use crate::test_knobs;
+
+// Bypass the volume floor for the tiny fixtures in both configurations.
+fn gate_solver(gate_subsume: bool) -> Solver {
+    Solver::with_config(SolverConfig {
+        knobs: SatKnobs {
+            gate_subsume,
+            gate_subsume_min: 0,
+            ssr_binaries: true,
+            els_presearch: true,
+            ..Default::default()
+        },
+        ..SolverConfig::default()
+    })
+}
 
 fn v(i: usize) -> Var {
     Var::new(i as u32)
@@ -56,8 +69,8 @@ fn strictly_smaller_set_subsumes_through_the_classes() {
     // repr so the probe's least-occurring choice lands on the shared x
     // (the pass is deliberately incomplete: it walks one list per
     // victim, kissat parity – see the module doc).
-    let build = || {
-        let mut s = Solver::default();
+    let build = |enabled| {
+        let mut s = gate_solver(enabled);
         for _ in 0..6 {
             s.new_var();
         }
@@ -72,11 +85,7 @@ fn strictly_smaller_set_subsumes_through_the_classes() {
         s.add_clause([l(3, true), l(5, false)]);
         s
     };
-    test_knobs::set_gate_subsume(Some(true));
-    // The volume floor guards corpus behavior; the direct fixture is far
-    // below it – bypass for the unit-level semantics pin.
-    test_knobs::set_gate_subsume_min(Some(0));
-    let mut armed = build();
+    let mut armed = build(true);
     assert_eq!(
         armed.substitute_equivalent_literals_round(),
         crate::solver::equiv::SubstOutcome::Ok
@@ -86,17 +95,15 @@ fn strictly_smaller_set_subsumes_through_the_classes() {
         "the strict-subset victim retired through the classes"
     );
     assert_eq!(armed.solve(), crate::SolverResult::Sat);
-    test_knobs::set_gate_subsume(None);
-    test_knobs::set_gate_subsume_min(None);
 
-    let mut unarmed = build();
+    let mut unarmed = build(false);
     assert_eq!(
         unarmed.substitute_equivalent_literals_round(),
         crate::solver::equiv::SubstOutcome::Ok
     );
     assert_eq!(
         unarmed.stats.gate_subsumed, 0,
-        "default off: the pass never runs"
+        "disabled pass retires nothing"
     );
     assert_eq!(unarmed.solve(), crate::SolverResult::Sat);
 }
@@ -107,8 +114,8 @@ fn armed_pass_preserves_models_on_gate_structure() {
     // with and without the pass, and the returned model satisfies every
     // ORIGINAL clause in both worlds (the wrong-model failure shape the
     // post-substitution sequence's ≈1/15k interaction is about).
-    let build = || {
-        let mut s = Solver::default();
+    let build = |enabled| {
+        let mut s = gate_solver(enabled);
         for _ in 0..8 {
             s.new_var();
         }
@@ -139,23 +146,21 @@ fn armed_pass_preserves_models_on_gate_structure() {
             assert!(sat, "original clause {cid:?} unsatisfied by the model");
         }
     };
-    let mut unarmed = build();
+    let mut unarmed = build(false);
     assert_eq!(unarmed.solve(), crate::SolverResult::Sat);
     check_model(&unarmed);
 
-    test_knobs::set_gate_subsume(Some(true));
-    let mut armed = build();
+    let mut armed = build(true);
     assert_eq!(armed.solve(), crate::SolverResult::Sat);
     check_model(&armed);
-    test_knobs::set_gate_subsume(None);
 }
 
 #[test]
 fn armed_pass_preserves_verdicts_on_equivalence_chains() {
     // The fold_bve_skip_tests chain fixture, with the pass armed on top
     // of the full study stack (SSR + pre-search + gate subsumption).
-    let build = || {
-        let mut s = Solver::default();
+    let build = |enabled| {
+        let mut s = gate_solver(enabled);
         for _ in 0..8 {
             s.new_var();
         }
@@ -169,15 +174,9 @@ fn armed_pass_preserves_verdicts_on_equivalence_chains() {
         }
         s
     };
-    let unarmed = build().solve();
-    test_knobs::set_ssr_binaries(Some(true));
-    test_knobs::set_els_presearch(Some(true));
-    test_knobs::set_gate_subsume(Some(true));
-    let armed = build().solve();
+    let unarmed = build(false).solve();
+    let armed = build(true).solve();
     assert_eq!(unarmed, armed);
-    test_knobs::set_ssr_binaries(None);
-    test_knobs::set_els_presearch(None);
-    test_knobs::set_gate_subsume(None);
 }
 
 #[test]
@@ -186,7 +185,9 @@ fn volume_floor_skips_the_pass_without_touching_state() {
     // then matches the fold-only arm exactly (the rewrite's own paths do
     // all the retiring).
     let build = || {
-        let mut s = Solver::default();
+        let mut config = SolverConfig::default();
+        config.knobs.gate_subsume = true;
+        let mut s = Solver::with_config(config);
         for _ in 0..6 {
             s.new_var();
         }
@@ -196,7 +197,6 @@ fn volume_floor_skips_the_pass_without_touching_state() {
         s.add_clause([l(1, true), l(2, true), l(3, true)]);
         s
     };
-    test_knobs::set_gate_subsume(Some(true));
     // Default floor (64) >> this fixture's candidate count.  (The
     // equivalence binaries themselves are binary-graph edges, not arena
     // clauses, so `num_original` never counted them – the pass's zero is
@@ -211,5 +211,4 @@ fn volume_floor_skips_the_pass_without_touching_state() {
         "guarded pass retires nothing"
     );
     assert_eq!(guarded.solve(), crate::SolverResult::Sat);
-    test_knobs::set_gate_subsume(None);
 }

@@ -6,10 +6,10 @@
 //! refinement tiers: the value lemma (tier 2) and the exact terminal
 //! circuit (tier 3), plus the relaxation-unsat transfer (tier 1).
 
-use nixie_solver::Context;
+use nixie_solver::{Context, SolverConfig};
 
-fn run(script: &str) -> Vec<String> {
-    let mut ctx = Context::new();
+fn run_with_config(script: &str, config: SolverConfig) -> Vec<String> {
+    let mut ctx = Context::with_config(config);
     let out = ctx.execute_script(script).expect("script executes");
     out.iter()
         .filter(|t| !t.trim().is_empty())
@@ -17,21 +17,15 @@ fn run(script: &str) -> Vec<String> {
         .collect()
 }
 
-/// `run` with division abstraction enabled (`NIXIE_BV_CEGAR_DIV=64`): the
-/// div tests below must exercise the *abstraction*, not silently fall back
-/// to the exact circuits (division CEGAR is sound but ships default-off –
-/// a measured negative on the available corpus).  `set_var` is process-
-/// global but safe here: nextest runs each test in its own process, and
-/// even under a threaded runner the only tests in this binary are the six
-/// CEGAR ones, for which this variable only *widens* abstraction (never
-/// changes a verdict – the relaxation argument).
+fn run(script: &str) -> Vec<String> {
+    run_with_config(script, SolverConfig::default())
+}
+
+/// Enable division abstraction up to 64 bits for these cases alone.
 fn run_div(script: &str) -> Vec<String> {
-    // SAFETY: see doc comment.
-    unsafe { std::env::set_var("NIXIE_BV_CEGAR_DIV", "64") };
-    let out = run(script);
-    // SAFETY: see doc comment.
-    unsafe { std::env::remove_var("NIXIE_BV_CEGAR_DIV") };
-    out
+    let mut config = SolverConfig::default();
+    config.knobs.bv_cegar_div_width = 64;
+    run_with_config(script, config)
 }
 
 /// Bounded zero-divisor (both operands non-constant, so the mul is

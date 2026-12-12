@@ -4,7 +4,9 @@ use nixie_proof::lrat_check::check_lrat_proof;
 #[test]
 fn freezing_after_marking_still_protects_every_scheduled_variable() {
     for armed in [false, true] {
-        let mut s = Solver::new();
+        let mut config = crate::SolverConfig::default();
+        config.knobs.definitions = armed;
+        let mut s = Solver::with_config(config);
         s.ensure_vars(2);
         s.add_clause_dimacs(&[1, -2]);
         s.add_clause_dimacs(&[-1, 2]);
@@ -17,7 +19,6 @@ fn freezing_after_marking_still_protects_every_scheduled_variable() {
         assert_eq!(s.recon.elim_mark_count, 0);
         s.freeze_theory_vars([Var::new(0), Var::new(1)]);
         assert_eq!(s.recon.elim_mark_count, 0);
-        crate::test_knobs::set_definitions(Some(armed));
         // Independently protect the consumer, even for an already prepared candidate.
         let mut ctx = Eliminator::new(2, &s.trail);
         for id in s.clauses.iter_ids() {
@@ -30,7 +31,6 @@ fn freezing_after_marking_still_protects_every_scheduled_variable() {
         s.elim_try_variable(&mut ctx, Var::new(0));
         assert!(!s.var_eliminated(Var::new(0)));
         let (eliminated, complete, _, _) = s.elim_round_with_budget(100, &mut 0);
-        crate::test_knobs::set_definitions(None);
         assert_eq!(eliminated, 0);
         assert!(complete);
         assert!(!s.var_eliminated(Var::new(0)));
@@ -79,7 +79,9 @@ fn root_conflicts_preserve_lrat_at_phase_entry_and_after_round_units() {
 #[test]
 fn phase_scope_assumption_and_theory_guards_precede_elimination() {
     for mode in 0..3 {
-        let mut s = Solver::new();
+        let mut config = crate::SolverConfig::default();
+        config.knobs.definitions = true;
+        let mut s = Solver::with_config(config);
         s.ensure_vars(4);
         for c in [vec![1, -2], vec![1, -3], vec![-1, 2, 3]] {
             s.add_clause_dimacs(&c);
@@ -90,9 +92,7 @@ fn phase_scope_assumption_and_theory_guards_precede_elimination() {
             2 => s.incr.real_theory_attached = true,
             _ => unreachable!(),
         }
-        crate::test_knobs::set_definitions(Some(true));
         assert!(matches!(s.eliminate_phase(), SubstOutcome::Ok));
-        crate::test_knobs::set_definitions(None);
         assert_eq!(s.elim.elim_phases, 0);
         assert_eq!(s.stats.definitions_extracted, 0);
         assert!(s.recon.bve_order.is_empty());

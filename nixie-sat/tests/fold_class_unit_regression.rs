@@ -20,7 +20,7 @@
 
 use std::io::Cursor;
 
-use nixie_sat::{DimacsParser, LBool, Solver, SolverConfig, SolverResult};
+use nixie_sat::{DimacsParser, SatKnobs, Solver, SolverConfig, SolverResult};
 
 const CE2_MIN: &str = "p cnf 18 16\n\
 -3 0\n\
@@ -40,86 +40,40 @@ const CE2_MIN: &str = "p cnf 18 16\n\
 6 -17 0\n\
 1 -6 0\n";
 
-fn solve_default(cnf: &str) -> (SolverResult, Vec<u8>) {
+fn solve(knobs: SatKnobs) -> SolverResult {
     let mut s = Solver::with_config(SolverConfig {
         enable_inprocessing: true,
         inprocessing_interval: 5,
         enable_equiv_substitution: true,
         enable_gate_congruence: true,
-        ..SolverConfig::default().with_env_overrides()
+        knobs,
+        ..SolverConfig::default()
     });
     let mut p = DimacsParser::new();
-    p.parse_reader(Cursor::new(cnf.as_bytes()), &mut s)
+    p.parse_reader(Cursor::new(CE2_MIN.as_bytes()), &mut s)
         .expect("parse");
-    let r = s.solve();
-    let model: Vec<u8> = (0..s.num_vars())
-        .map(|i| match s.model().get(i) {
-            Some(LBool::True) => 1u8,
-            Some(LBool::False) => 0u8,
-            _ => 2u8,
-        })
-        .collect();
-    (r, model)
+    s.solve()
 }
 
 #[test]
 fn class_crossing_unit_never_false_sats() {
-    let (r, m) = solve_default(CE2_MIN);
-    assert_ne!(
-        r,
-        SolverResult::Sat,
-        "UNSAT formula answered sat (the class-crossing-unit false-sat)"
-    );
-    if r == SolverResult::Unsat {
-        return;
-    }
-    // Unknown is sound; still validate the model if one came back.
-    let clauses: Vec<Vec<i32>> = CE2_MIN
-        .lines()
-        .skip(1)
-        .map(|l| {
-            l.split_whitespace()
-                .map(|t| t.parse::<i32>().unwrap_or(0))
-                .take_while(|&v| v != 0)
-                .collect()
-        })
-        .collect();
-    for c in &clauses {
-        let sat = c.iter().any(|&v| {
-            let vi = v.unsigned_abs() as usize - 1;
-            m.get(vi).copied() == Some(if v > 0 { 1 } else { 0 })
-        });
-        assert!(sat, "model violates original clause {c:?}");
-    }
+    assert_eq!(solve(SatKnobs::default()), SolverResult::Unsat);
 }
 
 #[test]
 fn class_crossing_unit_survives_the_fold_knob_matrix() {
-    // The same anatomy under the full study stack (SSR + pre-search +
-    // gate subsumption) must stay honest too – the composition is what
-    // originally exposed the base bug.
-    unsafe { std::env::set_var("NIXIE_GATE_SUBSUME", "1") };
-    let (r, m) = solve_default(CE2_MIN);
-    unsafe { std::env::remove_var("NIXIE_GATE_SUBSUME") };
-    assert_ne!(r, SolverResult::Sat);
-    if r == SolverResult::Unsat {
-        return;
-    }
-    let clauses: Vec<Vec<i32>> = CE2_MIN
-        .lines()
-        .skip(1)
-        .map(|l| {
-            l.split_whitespace()
-                .map(|t| t.parse::<i32>().unwrap_or(0))
-                .take_while(|&v| v != 0)
-                .collect()
-        })
-        .collect();
-    for c in &clauses {
-        let sat = c.iter().any(|&v| {
-            let vi = v.unsigned_abs() as usize - 1;
-            m.get(vi).copied() == Some(if v > 0 { 1 } else { 0 })
-        });
-        assert!(sat, "model violates original clause {c:?}");
+    for ssr_binaries in [false, true] {
+        for els_presearch in [false, true] {
+            for gate_subsume in [false, true] {
+                let knobs = SatKnobs {
+                    ssr_binaries,
+                    els_presearch,
+                    gate_subsume,
+                    gate_subsume_min: 0,
+                    ..Default::default()
+                };
+                assert_eq!(solve(knobs), SolverResult::Unsat, "{knobs:?}");
+            }
+        }
     }
 }

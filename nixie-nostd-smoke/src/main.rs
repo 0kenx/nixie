@@ -54,8 +54,10 @@ fn main() {
     // *unset* here, so `from_env` is the typed default, and the knobs the
     // `no_std` build once answered differently (gate subsumption, the SSR
     // cascade and the pre-search ELS round, all on) are the measured ones.
+    let config = nixie_solver::SolverConfig::from_env();
+    assert_eq!(config, nixie_solver::SolverConfig::default());
     let knobs = nixie_sat::SatKnobs::from_env();
-    assert_eq!(knobs, nixie_sat::SatKnobs::default());
+    assert_eq!(knobs, config.sat_knobs);
     assert!(knobs.gate_subsume && knobs.ssr_binaries && knobs.els_presearch);
 
     println!("no_std solver: LIA push/pop and EUF congruence answer as under std");

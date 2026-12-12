@@ -3,6 +3,12 @@
 
 use super::*;
 
+fn solver_with_definitions(definitions: bool) -> Solver {
+    let mut config = crate::SolverConfig::default();
+    config.knobs.definitions = definitions;
+    Solver::with_config(config)
+}
+
 /// x ≡ y gate plus 10+10 antecedent occurrences of both x and y: the
 /// full cross product needs 100 resolvents against a bound of ~38, so
 /// only the gate-aware products (10+10+tautologies ≈ 20) fit. With
@@ -26,8 +32,7 @@ fn definition_gate_elimination_beats_cross_product() {
     };
 
     // Knob off: the path must be inert (checked counter zero).
-    crate::test_knobs::set_definitions(Some(false));
-    let mut base = Solver::new();
+    let mut base = solver_with_definitions(false);
     formula(&mut base);
     let _ = base.eliminate_phase();
     assert_eq!(base.stats.definitions_checked, 0);
@@ -35,8 +40,7 @@ fn definition_gate_elimination_beats_cross_product() {
 
     // Knob on: at least one of x/y falls to a proved definition and
     // the formula still solves SAT (all a_i are free).
-    crate::test_knobs::set_definitions(Some(true));
-    let mut armed = Solver::new();
+    let mut armed = solver_with_definitions(true);
     formula(&mut armed);
     let _ = armed.eliminate_phase();
     assert!(
@@ -50,7 +54,6 @@ fn definition_gate_elimination_beats_cross_product() {
         eliminated_var.is_some(),
         "x or y must be gate-eliminated, not merely definition-checked"
     );
-    crate::test_knobs::set_definitions(None);
 
     assert_eq!(armed.solve(), crate::SolverResult::Sat);
     // The eliminated partner reconstructs from its definition: x and y
@@ -74,8 +77,7 @@ fn definition_gate_elimination_beats_cross_product() {
 /// the normal path and mask the definition mechanism).
 #[test]
 fn one_sided_definition_forces_unit() {
-    crate::test_knobs::set_definitions(Some(true));
-    let mut s = Solver::new();
+    let mut s = solver_with_definitions(true);
     for _ in 0..13 {
         s.new_var();
     }
@@ -97,7 +99,6 @@ fn one_sided_definition_forces_unit() {
         s.add_clause_dimacs(&[-2, i]); // ¬a ∨ d_i
     }
     let _ = s.eliminate_phase();
-    crate::test_knobs::set_definitions(None);
     assert!(
         s.stats.definition_units >= 1,
         "checked={} extracted={}",
@@ -140,8 +141,7 @@ fn definitions_verdict_differential() {
             clauses.push(c);
         }
 
-        crate::test_knobs::set_definitions(Some(false));
-        let mut base = Solver::new();
+        let mut base = solver_with_definitions(false);
         for _ in 0..n_vars {
             base.new_var();
         }
@@ -149,8 +149,7 @@ fn definitions_verdict_differential() {
             base.add_clause_dimacs(c);
         }
         let base_res = base.solve();
-        crate::test_knobs::set_definitions(Some(true));
-        let mut armed = Solver::new();
+        let mut armed = solver_with_definitions(true);
         for _ in 0..n_vars {
             armed.new_var();
         }
@@ -158,7 +157,6 @@ fn definitions_verdict_differential() {
             armed.add_clause_dimacs(c);
         }
         let armed_res = armed.solve();
-        crate::test_knobs::set_definitions(None);
         assert_eq!(
             base_res, armed_res,
             "verdict divergence on {clauses:?} (definitions {} extracted)",

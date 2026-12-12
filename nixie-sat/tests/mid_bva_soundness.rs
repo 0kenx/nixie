@@ -121,7 +121,7 @@ fn mid_cfg(interval: u64, null: bool) -> SolverConfig {
         inprocessing_interval: interval,
         enable_mid_bva: true,
         mid_bva_null: null,
-        ..SolverConfig::default().with_env_overrides()
+        ..SolverConfig::default()
     }
 }
 
@@ -131,7 +131,7 @@ fn gate_cfg(interval: u64, null: bool) -> SolverConfig {
         inprocessing_interval: interval,
         enable_mid_andgate: true,
         mid_andgate_null: null,
-        ..SolverConfig::default().with_env_overrides()
+        ..SolverConfig::default()
     }
 }
 
@@ -191,7 +191,7 @@ fn mid_andgate_differential_soundness() {
         let nvars = 5 + (rand(&mut seed) as usize) % 30;
         let f = gen_hub_formula(&mut seed, nvars);
         let cnf = to_cnf(nvars, &f);
-        let (r_off, _, _, _) = solve(SolverConfig::default().with_env_overrides(), &cnf);
+        let (r_off, _, _, _) = solve(SolverConfig::default(), &cnf);
         let (r_on, m_on, _, bva_n) = solve(gate_cfg(5, false), &cnf);
         if bva_n > 0 {
             introduced_seen = true;
@@ -242,7 +242,7 @@ fn mid_andgate_null_arm_soundness() {
         let nvars = 5 + (rand(&mut seed) as usize) % 30;
         let f = gen_hub_formula(&mut seed, nvars);
         let cnf = to_cnf(nvars, &f);
-        let (r_off, _, _, _) = solve(SolverConfig::default().with_env_overrides(), &cnf);
+        let (r_off, _, _, _) = solve(SolverConfig::default(), &cnf);
         let (r_null, m_null, _, _) = solve(gate_cfg(5, true), &cnf);
         let agree = matches!(
             (r_off, r_null),
@@ -299,7 +299,7 @@ fn pigeonhole_mid_andgate_interval_1_stays_unsat() {
         }
     }
     let cnf = to_cnf(pigeons * holes, &clauses);
-    let (r_off, _, _, _) = solve(SolverConfig::default().with_env_overrides(), &cnf);
+    let (r_off, _, _, _) = solve(SolverConfig::default(), &cnf);
     let (r_on, _, _, _) = solve(gate_cfg(1, false), &cnf);
     assert_eq!(r_off, SolverResult::Unsat);
     assert_eq!(r_on, SolverResult::Unsat);
@@ -319,7 +319,7 @@ fn mid_bva_differential_soundness() {
         let wide = rand(&mut seed).is_multiple_of(2);
         let f = gen_formula(&mut seed, nvars, nclauses, wide);
         let cnf = to_cnf(nvars, &f);
-        let (r_off, _, _, _) = solve(SolverConfig::default().with_env_overrides(), &cnf);
+        let (r_off, _, _, _) = solve(SolverConfig::default(), &cnf);
         let (r_on, m_on, vars_on, bva_n) = solve(mid_cfg(5, false), &cnf);
         if vars_on > nvars || bva_n > 0 {
             introduced_seen = true;
@@ -371,7 +371,7 @@ fn mid_bva_null_arm_soundness() {
         let wide = rand(&mut seed).is_multiple_of(2);
         let f = gen_formula(&mut seed, nvars, nclauses, wide);
         let cnf = to_cnf(nvars, &f);
-        let (r_off, _, _, _) = solve(SolverConfig::default().with_env_overrides(), &cnf);
+        let (r_off, _, _, _) = solve(SolverConfig::default(), &cnf);
         let (r_null, m_null, _, _) = solve(mid_cfg(5, true), &cnf);
         let agree = matches!(
             (r_off, r_null),
@@ -406,7 +406,7 @@ fn mid_bva_falsified_group_stays_unsat() {
     let cnf = "p cnf 6 10\
          \n1 2 3 0\n1 2 4 0\n1 2 5 0\n1 2 6 0\
          \n-3 0\n-4 0\n-5 0\n-6 0\n-1 0\n-2 0\n";
-    let (r_off, _, _, _) = solve(SolverConfig::default().with_env_overrides(), cnf);
+    let (r_off, _, _, _) = solve(SolverConfig::default(), cnf);
     let (r_on, _, _, _n) = solve(mid_cfg(2, false), cnf);
     assert_eq!(r_off, SolverResult::Unsat);
     // (Introductions are not guaranteed here: the pre-search simplifier
@@ -449,7 +449,7 @@ fn pigeonhole_mid_bva_interval_1_stays_unsat() {
         }
     }
     let cnf = to_cnf(pigeons * holes, &clauses);
-    let (r_off, _, _, _) = solve(SolverConfig::default().with_env_overrides(), &cnf);
+    let (r_off, _, _, _) = solve(SolverConfig::default(), &cnf);
     let (r_on, _, _, _) = solve(mid_cfg(1, false), &cnf);
     assert_eq!(r_off, SolverResult::Unsat);
     assert_eq!(r_on, SolverResult::Unsat);
@@ -480,13 +480,6 @@ fn mid_bva_reset_and_resolve() {
 /// pairs of hub literals).
 #[test]
 fn mid_andgate_pair_mode_soundness() {
-    // Construct config directly: pair mode is env-selected at the pass, so
-    // this test sets it via the same env read (one process per test under
-    // nextest; safe there, and `cargo test` runs it before any parallel
-    // solver test can race the OnceLock in this binary).
-    // Safety: single-threaded test start; nextest runs each test in its
-    // own process, and this is the first statement before any solver runs.
-    unsafe { std::env::set_var("NIXIE_ANDGATE", "2") };
     let mut seed: u64 = 0xB4A1_202B;
     let (mut mismatch, mut invalid, mut introduced_seen) = (0usize, 0usize, false);
     let iters = 15_000;
@@ -539,8 +532,10 @@ fn mid_andgate_pair_mode_soundness() {
             }
         }
         let cnf = to_cnf(nvars, &f);
-        let (r_off, _, _, _) = solve(SolverConfig::default().with_env_overrides(), &cnf);
-        let (r_on, m_on, _, bva_n) = solve(gate_cfg(5, false), &cnf);
+        let (r_off, _, _, _) = solve(SolverConfig::default(), &cnf);
+        let mut pair_config = gate_cfg(5, false);
+        pair_config.knobs.andgate_pair = true;
+        let (r_on, m_on, _, bva_n) = solve(pair_config, &cnf);
         if bva_n > 0 {
             introduced_seen = true;
         }
@@ -565,7 +560,6 @@ fn mid_andgate_pair_mode_soundness() {
             }
         }
     }
-    unsafe { std::env::remove_var("NIXIE_ANDGATE") };
     println!(
         "pair iters={iters} mismatches={mismatch} invalid_models={invalid} intros={introduced_seen}"
     );

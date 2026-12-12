@@ -14,23 +14,16 @@
 //! above-64-bit widths) via the solve API against exact expected values, plus
 //! the smulov-shaped operand class (conditional sign-extension concats).
 
-use nixie_solver::Context;
+use nixie_solver::{Context, SolverConfig};
 
-/// Enable the row-array encoder for this test binary.  The flag is read at
-/// `BvSolver` construction; this test binary is its own process under
-/// `cargo nextest` (and every test here wants the array arm).
-fn array_on() {
-    #[cfg(feature = "std")]
-    // SAFETY: this test binary owns its process (per-test processes under
-    // `cargo nextest`; under `cargo test` every test in this binary sets
-    // the same value before constructing a solver).
-    unsafe {
-        std::env::set_var("NIXIE_BV_MUL_ARRAY", "1")
-    };
+fn array_context() -> Context {
+    let mut config = SolverConfig::default();
+    config.theory_knobs.bv_mul_array = true;
+    Context::with_config(config)
 }
 
 fn verdict(script: &str) -> String {
-    let mut ctx = Context::new();
+    let mut ctx = array_context();
     let out = ctx.execute_script(script).expect("script executes");
     out.iter()
         .filter(|t| !t.trim().is_empty())
@@ -90,7 +83,6 @@ fn mul_grid(width: u32, xs: &[u128], ys: &[u128]) {
 /// last-row xor-only path, half-adder-only rows).
 #[test]
 fn row_array_mul_small_widths() {
-    array_on();
     mul_grid(1, &[0, 1], &[0, 1]);
     mul_grid(2, &[0, 1, 2, 3], &[0, 1, 2, 3]);
     mul_grid(3, &[0, 1, 3, 5, 7], &[0, 2, 3, 6, 7]);
@@ -99,7 +91,6 @@ fn row_array_mul_small_widths() {
 /// A mid width with carries crossing several rows.
 #[test]
 fn row_array_mul_width_12() {
-    array_on();
     mul_grid(
         12,
         &[0, 1, 4095, 1234, 2048, 4094],
@@ -111,7 +102,6 @@ fn row_array_mul_width_12() {
 /// paths must not truncate).
 #[test]
 fn row_array_mul_odd_and_wide() {
-    array_on();
     mul_grid(13, &[0, 1, 8191, 4321], &[0, 3, 8190, 777]);
     mul_grid(
         65,
@@ -125,7 +115,6 @@ fn row_array_mul_odd_and_wide() {
 /// sequences.
 #[test]
 fn row_array_mul_commutativity() {
-    array_on();
     assert_eq!(
         verdict(
             r#"
@@ -146,7 +135,6 @@ fn row_array_mul_commutativity() {
 /// pinned here as a concrete grid the array must decide.
 #[test]
 fn row_array_mul_sign_extended_operands() {
-    array_on();
     for (x, y) in [(3u32, 5), (7, 6), (1, 2047), (2047, 2047)] {
         let script = format!(
             "(set-logic QF_BV)\n\

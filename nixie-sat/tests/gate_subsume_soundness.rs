@@ -1,13 +1,12 @@
 //! Gate-modulo forward subsumption (`NIXIE_GATE_SUBSUME`) – differential
-//! soundness hunter/regression: verdicts must agree with the env-off
+//! soundness hunter/regression: verdicts must agree with the disabled
 //! base, and SAT models must satisfy the ORIGINAL clauses.  The
 //! generator is equivalence-dense (explicit equivalence pairs/chains +
 //! shared-tail spine groups + random fillers) – the shape the pass's
 //! class-modulo containment feeds on.
 
-use std::io::Cursor;
-
-use nixie_sat::{DimacsParser, LBool, Solver, SolverConfig, SolverResult};
+use super::knob_differential;
+use nixie_sat::{SatKnobs, SolverConfig, SolverResult};
 
 fn rand(seed: &mut u64) -> u64 {
     let mut x = *seed;
@@ -103,74 +102,29 @@ fn gen_formula(seed: &mut u64, nvars: usize, nclauses: usize) -> Vec<Vec<i32>> {
     f
 }
 
-fn to_cnf(nvars: usize, clauses: &[Vec<i32>]) -> String {
-    let mut s = format!("p cnf {nvars} {}\n", clauses.len());
-    for c in clauses {
-        let line: Vec<String> = c.iter().map(|v| v.to_string()).collect();
-        s.push_str(&line.join(" "));
-        s.push_str(" 0\n");
-    }
-    s
-}
-
-fn solve(cnf: &str) -> (SolverResult, Vec<u8>) {
-    let mut s = Solver::with_config(SolverConfig {
+fn config(gate_subsume: bool) -> SolverConfig {
+    SolverConfig {
+        knobs: SatKnobs {
+            gate_subsume,
+            ..Default::default()
+        },
         enable_inprocessing: true,
         inprocessing_interval: 5,
         enable_equiv_substitution: true,
         enable_gate_congruence: true,
-        ..SolverConfig::default().with_env_overrides()
-    });
-    let mut p = DimacsParser::new();
-    p.parse_reader(Cursor::new(cnf.as_bytes()), &mut s)
-        .expect("parse");
-    let r = s.solve();
-    let model: Vec<u8> = (0..s.num_vars())
-        .map(|i| match s.model().get(i) {
-            Some(LBool::True) => 1u8,
-            Some(LBool::False) => 0u8,
-            _ => 2u8,
-        })
-        .collect();
-    (r, model)
-}
-
-fn model_ok(model: &[u8], clauses: &[Vec<i32>]) -> bool {
-    clauses.iter().all(|c| {
-        c.iter().any(|&v| {
-            let vi = v.unsigned_abs() as usize - 1;
-            model.get(vi).copied() == Some(if v > 0 { 1 } else { 0 })
-        })
-    })
+        ..SolverConfig::default()
+    }
 }
 
 fn differential(label: &str, iters: usize, seed0: u64) {
     let mut seed = seed0;
     let mut sat = 0usize;
-    for i in 0..iters {
+    for _ in 0..iters {
         let nvars = 8 + (rand(&mut seed) as usize) % 24;
         let nclauses = 24 + (rand(&mut seed) as usize) % 120;
         let f = gen_formula(&mut seed, nvars, nclauses);
-        let cnf = to_cnf(nvars, &f);
-        let (r_off, _) = solve(&cnf);
-        let (r_on, m_on) = solve(&cnf);
-        let agree = matches!(
-            (r_off, r_on),
-            (SolverResult::Sat, SolverResult::Sat)
-                | (SolverResult::Unsat, SolverResult::Unsat)
-                | (SolverResult::Unknown, _)
-                | (_, SolverResult::Unknown)
-        );
-        assert!(
-            agree,
-            "{label} MISMATCH iter={i} nv={nvars}: {r_off:?} vs {r_on:?}\n{cnf}"
-        );
-        if matches!(r_on, SolverResult::Sat) {
+        if knob_differential::compare(nvars, &f, config(false), config(true)) == SolverResult::Sat {
             sat += 1;
-            assert!(
-                model_ok(&m_on, &f),
-                "{label} INVALID MODEL iter={i} nv={nvars}\n{cnf}"
-            );
         }
     }
     println!("{label}: iters={iters} sat={sat} mismatches=0 invalid=0");
@@ -182,11 +136,9 @@ fn gate_subsume_differential_soundness() {
     // counterexample): NIXIE_GS_FILE=<cnf> prints the armed verdict,
     // model, and violated original clauses.
     if let Ok(path) = std::env::var("NIXIE_GS_FILE") {
-        if std::env::var("NIXIE_GS_ARM").as_deref() != Ok("0") {
-            unsafe { std::env::set_var("NIXIE_GATE_SUBSUME", "1") };
-        }
+        let enabled = std::env::var("NIXIE_GS_ARM").as_deref() != Ok("0");
         let cnf = std::fs::read_to_string(&path).expect("read NIXIE_GS_FILE");
-        let (r, m) = solve(&cnf);
+        let (r, m) = knob_differential::solve(&cnf, config(enabled));
         println!("verdict={r:?}");
         let model: Vec<String> = m
             .iter()
@@ -219,8 +171,5 @@ fn gate_subsume_differential_soundness() {
         println!("violated={} {}", bad.len(), bad.join(" | "));
         return;
     }
-    // Process-wide env (nextest runs each test in its own process): this
-    // test IS the armed arm.
-    unsafe { std::env::set_var("NIXIE_GATE_SUBSUME", "1") };
     differential("gate-subsume", 20_000, 0x6A7E_2021);
 }

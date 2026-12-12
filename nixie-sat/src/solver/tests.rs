@@ -260,14 +260,17 @@ fn deterministic_theory_phase_ignores_randomization_and_rephasing() {
 
 #[test]
 fn test_lbd_computation() {
-    crate::test_knobs::set_ssr_binaries(Some(false));
-    crate::test_knobs::set_els_presearch(Some(false));
-    crate::test_knobs::set_gate_subsume(Some(false));
     // Test that clause deletion can handle a problem that generates learned clauses.
     // Lucky is disabled: it can refute small pigeonhole formulas (PHP(3,2))
     // without entering search, which would defeat the point of exercising the
     // clause-deletion path here.
     let mut solver = Solver::with_config(SolverConfig {
+        knobs: SatKnobs {
+            ssr_binaries: false,
+            els_presearch: false,
+            gate_subsume: false,
+            ..Default::default()
+        },
         clause_deletion_threshold: 5, // Trigger deletion quickly
         enable_lucky: false,
         ..SolverConfig::default()
@@ -2671,40 +2674,22 @@ fn big_compact_dead_drops_exactly_dead_edges() {
 }
 
 /// SAT-sweep integration tests (the kitten port, `solver/sweep.rs`).
-/// The env knobs are process-wide; tests arm the pass through the
-/// thread-local overrides (see `crate::test_knobs`). Formulas avoid
-/// unit-determined chains (UP alone fixes every variable, leaving
+/// Formulas avoid unit-determined chains (UP alone fixes every variable, leaving
 /// nothing for the sweep to do – the pass correctly skips those) and
 /// disable lucky pre-solving (which would answer before the sweep).
 mod sweep_tests {
     use super::*;
 
-    fn sweep_solver() -> Solver {
+    fn sweep_solver(kitten_sweep: bool, kitten_sweep_null: bool) -> Solver {
         Solver::with_config(SolverConfig {
             enable_lucky: false,
+            knobs: SatKnobs {
+                kitten_sweep,
+                kitten_sweep_null,
+                ..Default::default()
+            },
             ..SolverConfig::default()
         })
-    }
-
-    struct SweepArm {
-        _guard: (),
-    }
-    impl SweepArm {
-        fn on() -> Self {
-            crate::test_knobs::set_kitten_sweep(Some(true));
-            Self { _guard: () }
-        }
-        fn on_null() -> Self {
-            crate::test_knobs::set_kitten_sweep(Some(true));
-            crate::test_knobs::set_kitten_sweep_null(Some(true));
-            Self { _guard: () }
-        }
-    }
-    impl Drop for SweepArm {
-        fn drop(&mut self) {
-            crate::test_knobs::set_kitten_sweep(None);
-            crate::test_knobs::set_kitten_sweep_null(None);
-        }
     }
 
     /// An equivalence chain x1 ≡ x2 ≡ … ≡ xN by construction (the
@@ -2714,8 +2699,7 @@ mod sweep_tests {
     /// fold variables away through the substitution round.
     #[test]
     fn sweep_folds_equivalence_chain() {
-        let _arm = SweepArm::on();
-        let mut s = sweep_solver();
+        let mut s = sweep_solver(true, false);
         const N: i32 = 64;
         for _ in 0..=N {
             let _ = s.new_var();
@@ -2755,8 +2739,7 @@ mod sweep_tests {
     /// verdict and the model must be right.
     #[test]
     fn sweep_finds_backbone_unit() {
-        let _arm = SweepArm::on();
-        let mut s = sweep_solver();
+        let mut s = sweep_solver(true, false);
         for _ in 0..3 {
             let _ = s.new_var();
         }
@@ -2781,8 +2764,7 @@ mod sweep_tests {
     /// environment alone refutes.
     #[test]
     fn sweep_keeps_unsat_verdict() {
-        let _arm = SweepArm::on();
-        let mut s = sweep_solver();
+        let mut s = sweep_solver(true, false);
         let _ = s.new_var();
         let _ = s.new_var();
         for (a, b) in [(1, 2), (1, -2), (-1, 2), (-1, -2)] {
@@ -2796,8 +2778,7 @@ mod sweep_tests {
     /// UNSAT and must surface the empty clause (verdict Unsat).
     #[test]
     fn sweep_env_unsat_derives_unsat() {
-        let _arm = SweepArm::on();
-        let mut s = sweep_solver();
+        let mut s = sweep_solver(true, false);
         for _ in 0..6 {
             let _ = s.new_var();
         }
@@ -2815,8 +2796,7 @@ mod sweep_tests {
     /// treatment/null ratio.
     #[test]
     fn sweep_null_arm_fires_and_agrees() {
-        let _arm = SweepArm::on_null();
-        let mut s = sweep_solver();
+        let mut s = sweep_solver(true, true);
         const N: i32 = 48;
         for _ in 0..=N {
             let _ = s.new_var();
@@ -2838,8 +2818,7 @@ mod sweep_tests {
     /// `NIXIE_SWEEP=0` opt-out must be a faithful pre-port trajectory).
     #[test]
     fn sweep_disabled_is_inert() {
-        crate::test_knobs::set_kitten_sweep(Some(false));
-        let mut s = sweep_solver();
+        let mut s = sweep_solver(false, false);
         const N: i32 = 32;
         for _ in 0..=N {
             let _ = s.new_var();
@@ -2852,7 +2831,6 @@ mod sweep_tests {
         assert_eq!(s.solve(), SolverResult::Sat);
         assert_eq!(s.stats.sweep_rounds, 0);
         assert_eq!(s.stats.kitten_ticks, 0);
-        crate::test_knobs::set_kitten_sweep(None);
     }
 
     /// Sweep under an incremental push/pop cycle must not corrupt the
@@ -2860,8 +2838,7 @@ mod sweep_tests {
     /// are permanent and sound there).
     #[test]
     fn sweep_respects_base_scope() {
-        let _arm = SweepArm::on();
-        let mut s = sweep_solver();
+        let mut s = sweep_solver(true, false);
         let _ = s.new_var();
         let _ = s.new_var();
         s.add_clause_dimacs(&[1, 2]);

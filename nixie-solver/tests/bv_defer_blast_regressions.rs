@@ -25,19 +25,16 @@
 //!    that are merely the adopted assignment's all-false default for a
 //!    never-constrained variable.
 
-use nixie_solver::Context;
+use nixie_solver::{Context, SolverConfig};
 
-fn defer_on() {
-    #[cfg(feature = "std")]
-    // SAFETY: per-test processes under `cargo nextest`; every test in this
-    // binary sets the same value before constructing a solver.
-    unsafe {
-        std::env::set_var("NIXIE_BV_DEFER_BLAST", "1")
-    };
+fn defer_context() -> Context {
+    let mut config = SolverConfig::default();
+    config.knobs.bv_defer_blast = true;
+    Context::with_config(config)
 }
 
 fn verdicts(script: &str) -> Vec<String> {
-    let mut ctx = Context::new();
+    let mut ctx = defer_context();
     let out = ctx.execute_script(script).expect("script executes");
     out.iter()
         .filter(|t| !t.trim().is_empty())
@@ -49,7 +46,6 @@ fn verdicts(script: &str) -> Vec<String> {
 /// verdict must match the assert-time path's.
 #[test]
 fn deferred_incremental_sequence_matches() {
-    defer_on();
     let v = verdicts(
         r#"
         (set-logic QF_BV)
@@ -76,7 +72,6 @@ fn deferred_incremental_sequence_matches() {
 /// default.
 #[test]
 fn deferred_sat_replays_eliminated_variable() {
-    defer_on();
     let v = verdicts(
         r#"
         (set-logic QF_BV)
@@ -97,7 +92,6 @@ fn deferred_sat_replays_eliminated_variable() {
 /// Chained eliminations (`x := y+1`, `y := 7`) replay transitively.
 #[test]
 fn deferred_sat_replays_elimination_chain() {
-    defer_on();
     let v = verdicts(
         r#"
         (set-logic QF_BV)
@@ -122,7 +116,6 @@ fn deferred_sat_replays_elimination_chain() {
 /// all-false default, or the validation gate refutes `x = 7` as `x = 0`.
 #[test]
 fn deferred_record_wins_over_defaulted_bits() {
-    defer_on();
     let v = verdicts(
         r#"
         (set-logic QF_BV)

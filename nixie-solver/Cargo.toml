@@ -80,23 +80,3 @@ workspace = true
 [[test]]
 name = "integration"
 path = "tests/main.rs"
-
-[[test]]
-name = "bv_cegar_regressions"
-path = "tests/bv_cegar_regressions.rs"
-
-[[test]]
-name = "bv_defer_blast_regressions"
-path = "tests/bv_defer_blast_regressions.rs"
-
-[[test]]
-name = "bv_gate_sh_regressions"
-path = "tests/bv_gate_sh_regressions.rs"
-
-[[test]]
-name = "bv_mul_array_regressions"
-path = "tests/bv_mul_array_regressions.rs"
-
-[[test]]
-name = "known_unsound_regressions"
-path = "tests/known_unsound_regressions.rs"

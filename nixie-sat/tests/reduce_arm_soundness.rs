@@ -16,15 +16,13 @@
 //! Reproducer: `constraints_17_0.4_1.sanitized.cnf` (SAT per z3 and kissat)
 //! returned Unsat under `NIXIE_CADICAL_REDUCE_NULL=1` / `NIXIE_REDUCE_BY_USED=1`
 //! / `NIXIE_REDUCE_ADAPT=1` before the fix (2026-09-02).
-//!
-//! The arms are env-gated through process-global `OnceLock`s, so each test
-//! file is its own binary and each arm needs its own file: this one covers
-//! the random-deletion null; siblings cover the other arms.
 
-use nixie_sat::{ConfigPreset, DimacsParser, Solver, SolverResult};
+use nixie_sat::{ConfigPreset, DimacsParser, SatKnobs, Solver, SolverResult};
 
-fn solve_with_env() -> SolverResult {
-    let mut solver = Solver::with_config(ConfigPreset::CaDiCaL.config().with_env_overrides());
+fn solve(knobs: SatKnobs) -> SolverResult {
+    let mut config = ConfigPreset::CaDiCaL.config();
+    config.knobs = knobs;
+    let mut solver = Solver::with_config(config);
     let mut parser = DimacsParser::new();
     // The fixture is tracked xz-compressed (28.8 MB plain; no file over
     // 1 MB is in git – issue #70); the corpus loader decompresses it.
@@ -37,13 +35,37 @@ fn solve_with_env() -> SolverResult {
 }
 
 #[test]
+fn adaptive_reduce_never_yields_wrong_unsat() {
+    let knobs = SatKnobs {
+        reduce_adapt: true,
+        ..Default::default()
+    };
+    assert_eq!(solve(knobs), SolverResult::Sat);
+}
+
+#[test]
+fn usage_ranked_reduce_never_yields_wrong_unsat() {
+    let knobs = SatKnobs {
+        reduce_by_used: true,
+        ..Default::default()
+    };
+    assert_eq!(solve(knobs), SolverResult::Sat);
+}
+
+#[test]
+fn glue_ranked_reduce_never_yields_wrong_unsat() {
+    let knobs = SatKnobs {
+        cadical_reduce: true,
+        ..Default::default()
+    };
+    assert_eq!(solve(knobs), SolverResult::Sat);
+}
+
+#[test]
 fn random_null_reduce_never_yields_wrong_unsat_on_constraints_17() {
-    // Set before the solver first reads the flag (single test per binary).
-    // SAFETY: single test in this binary and nextest runs each test in its
-    // own process, so no other thread can observe the mutation; set before
-    // the solver's OnceLock flag readers run.
-    unsafe {
-        std::env::set_var("NIXIE_CADICAL_REDUCE_NULL", "1");
-    }
-    assert_eq!(solve_with_env(), SolverResult::Sat);
+    let knobs = SatKnobs {
+        cadical_reduce_null: true,
+        ..Default::default()
+    };
+    assert_eq!(solve(knobs), SolverResult::Sat);
 }

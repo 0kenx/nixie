@@ -1,9 +1,8 @@
 //! Tests for the ternary×binary SSR cascade (`extract_binary_resolvents`)
-//! and the pre-search ELS fixpoint arm – both default-off study machinery
+//! and the pre-search ELS fixpoint arm
 //! (2026-09-18, `agent/memory/studies/2026-09-18-ssr-binaries.md`).
 
 use super::*;
-use crate::test_knobs;
 
 fn v(i: usize) -> Var {
     Var::new(i as u32)
@@ -91,17 +90,20 @@ fn ssr_skips_assigned_and_tautological_shapes() {
 
 #[test]
 fn presearch_fixpoint_arm_folds_and_stays_sound() {
-    // Arm both study knobs (thread-local; no env races), run a gate-dense
+    // Arm both study knobs, run a gate-dense
     // SAT formula end-to-end: verdict + a total model satisfying every
     // original clause.
-    test_knobs::set_ssr_binaries(Some(true));
-    test_knobs::set_els_presearch(Some(true));
     let cfg = SolverConfig {
+        knobs: SatKnobs {
+            ssr_binaries: true,
+            els_presearch: true,
+            ..Default::default()
+        },
         enable_equiv_substitution: true,
         enable_gate_congruence: true,
         ..SolverConfig::default()
     };
-    let mut s = Solver::with_config(cfg);
+    let mut s = Solver::with_config(cfg.clone());
     for _ in 0..8 {
         s.new_var();
     }
@@ -133,12 +135,7 @@ fn presearch_fixpoint_arm_folds_and_stays_sound() {
     }
     // o4 ≡ o5 must have folded: forcing them apart is UNSAT through the
     // armed pipeline.
-    let s2_cfg = SolverConfig {
-        enable_equiv_substitution: true,
-        enable_gate_congruence: true,
-        ..SolverConfig::default()
-    };
-    let mut s2 = Solver::with_config(s2_cfg);
+    let mut s2 = Solver::with_config(cfg);
     for _ in 0..8 {
         s2.new_var();
     }
@@ -151,6 +148,4 @@ fn presearch_fixpoint_arm_folds_and_stays_sound() {
     s2.add_clause([l(4, true), l(5, true)]);
     s2.add_clause([l(4, false), l(5, false)]);
     assert_eq!(s2.solve(), crate::SolverResult::Unsat);
-    test_knobs::set_ssr_binaries(None);
-    test_knobs::set_els_presearch(None);
 }

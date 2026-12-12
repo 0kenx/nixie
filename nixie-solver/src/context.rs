@@ -290,14 +290,18 @@ impl Default for Context {
 }
 
 impl Context {
-    /// Create a new context
+    /// Create a context with the overrides from [`crate::SolverConfig::from_env`].
     #[must_use]
     pub fn new() -> Self {
-        // The user's configuration: the typed default with the environment's
-        // overrides (`SolverConfig::from_env`), so a user's `NIXIE_*` knobs
-        // reach the SMT-LIB solver they run – the term language's among
-        // them, applied to this context's term manager.
-        let config = crate::solver::SolverConfig::from_env();
+        Self::with_config(crate::SolverConfig::from_env())
+    }
+
+    /// Build the term manager and solver from one typed configuration.
+    ///
+    /// This applies construction-time switches without consulting the process
+    /// environment. Use [`crate::SolverConfig::default`] for the typed defaults.
+    #[must_use]
+    pub fn with_config(config: crate::SolverConfig) -> Self {
         Self {
             terms: TermManager::new().with_knobs(config.core_knobs),
             solver: Box::new(Solver::with_config(config)),
@@ -1656,7 +1660,8 @@ impl Context {
     /// `check_sat`.  The SAT search-schedule fields (`restart_strategy`,
     /// `enable_inprocessing`, `inprocessing_interval`) are propagated into the
     /// live SAT engine and therefore also take effect on the next `check_sat`;
-    /// every other SAT-side field is construction-only.
+    /// every other SAT-side field is construction-only. Use [`Self::with_config`]
+    /// to configure those fields, the term manager and the theory solvers.
     pub fn set_solver_config(&mut self, config: crate::solver::SolverConfig) {
         self.solver.set_config(config);
     }

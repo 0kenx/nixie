@@ -36,7 +36,9 @@ user's** – experiment switches and diagnostics.
    default; `SolverConfig::from_env()` is the one environment read at a
    solver's construction – the typed default with the overrides of the
    typed knobs and every knob table filled – and `Context::new()`, the
-   user's SMT-LIB solver, builds with it. Two `Solver`s in one process
+   user's SMT-LIB solver, builds with it. `Context::with_config` applies a
+   supplied configuration to both the term manager and the solver at
+   construction. Two `Solver`s in one process
    therefore run with different settings and no environment change, and a
    library's own constructions (a portfolio member, a proof's probe) take
    the typed default (ADR [0028](../ADRs/0028-the-typed-configuration-is-the-interface.md)).

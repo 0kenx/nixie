@@ -1,7 +1,9 @@
 use super::*;
 
 fn fixture() -> (Solver, Eliminator, Lit, [ClauseId; 4]) {
-    let mut solver = Solver::new();
+    let mut config = crate::SolverConfig::default();
+    config.knobs.definitions = false;
+    let mut solver = Solver::with_config(config);
     solver.ensure_vars(4);
     solver.recon.elim_mark.resize(4, false);
     solver.recon.elim_var_flag.resize(4, false);
@@ -59,7 +61,6 @@ fn both_resolution_products_stop_before_the_denied_pair() {
 #[test]
 fn interrupted_round_rearms_pivot_and_does_not_install_partial_plan() {
     for budget in [0, 1, 2, 3] {
-        crate::test_knobs::set_definitions(Some(false));
         let (mut s, _, x, ids) = fixture();
         for i in 1..4 {
             s.recon.frozen_vars.insert(Var::new(i));
@@ -81,7 +82,6 @@ fn interrupted_round_rearms_pivot_and_does_not_install_partial_plan() {
 
         // The preserved mark alone must suffice to resume at the next round.
         let (eliminated, complete, _, _) = s.elim_round_with_budget(4, &mut 0);
-        crate::test_knobs::set_definitions(None);
         assert_eq!(eliminated, 1);
         assert!(complete);
         assert!(s.var_eliminated(x.var()));
@@ -112,7 +112,9 @@ fn zero_budget_preserves_all_pending_variables_and_nonoverflowing_charge() {
 fn semantic_extraction_budget_is_carried_into_each_round() {
     let mut ticks = DEFINITION_PHASE_TICKS + 123;
     for _ in 0..2 {
-        let mut s = Solver::new();
+        let mut config = crate::SolverConfig::default();
+        config.knobs.definitions = true;
+        let mut s = Solver::with_config(config);
         s.ensure_vars(3);
         s.add_clause_dimacs(&[1, 2]);
         s.add_clause_dimacs(&[-1, 3]);
@@ -121,9 +123,7 @@ fn semantic_extraction_budget_is_carried_into_each_round() {
         s.recon.bve_def.resize(3, Vec::new());
         s.freeze_theory_vars([Var::new(1), Var::new(2)]);
         s.mark_elim_one(Var::new(0));
-        crate::test_knobs::set_definitions(Some(true));
         let (eliminated, complete, _, _) = s.elim_round_with_budget(10, &mut ticks);
-        crate::test_knobs::set_definitions(None);
         assert!(complete);
         assert_eq!(eliminated, 1);
         assert_eq!(s.stats.definitions_checked, 0);

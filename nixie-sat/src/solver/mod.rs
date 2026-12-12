@@ -1810,14 +1810,6 @@ impl Solver {
     /// the user's run ([`SolverConfig::with_env_overrides`]).
     #[must_use]
     pub fn with_config(config: SolverConfig) -> Self {
-        // A test's thread-local override is applied here, at construction,
-        // where a caller's configuration already carries its knobs.
-        #[cfg(test)]
-        let config = {
-            let mut config = config;
-            crate::test_knobs::apply(&mut config.knobs);
-            config
-        };
         let chrono_enabled = config.enable_chronological_backtrack;
         let chrono_threshold = config.chrono_backtrack_threshold;
         let chrono_always = config.chrono_always;

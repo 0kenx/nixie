@@ -3,6 +3,25 @@
 
 use super::*;
 
+#[test]
+fn each_context_builds_shifts_with_its_own_core_knobs() {
+    for wired in [false, true] {
+        let mut config = crate::SolverConfig::default();
+        config.core_knobs.bv_shift_wiring = wired;
+        let mut ctx = Context::with_config(config);
+        let sort = ctx.terms.sorts.bitvec(8);
+        let x = ctx.declare_const("x", sort);
+        let one = ctx.terms.mk_bitvec(1, 8);
+        let shifted = ctx.terms.mk_bv_shl(x, one);
+        let kind = &ctx.terms.get(shifted).expect("shift term").kind;
+        if wired {
+            assert!(matches!(kind, TermKind::BvConcat(..)));
+        } else {
+            assert!(matches!(kind, TermKind::BvShl(..)));
+        }
+    }
+}
+
 // `get_info`'s catch-all arm used to interpolate the (attacker- or
 // merely awkward-input-controlled) keyword straight into
 // `(error "unsupported info keyword: :{key}")` with no escaping, so a
