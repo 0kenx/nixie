@@ -379,7 +379,7 @@ pub fn solve_portfolio_custom(
     // SAT-core preset (`--preset cadical`, …) has nothing to configure on
     // this path.  Reject it up front instead of letting every strategy
     // silently ignore it.
-    if let Some(ref preset) = args.preset
+    if let Some(ref preset) = args.solve.preset
         && matches!(crate::parse_preset(preset), Ok(crate::CliPreset::Sat(_)))
     {
         return Err(format!(
@@ -417,7 +417,7 @@ pub fn solve_portfolio_custom(
             strategy.apply(&mut ctx);
 
             let mut modified_args = args_clone.clone();
-            modified_args.strategy = None;
+            modified_args.solve.strategy = None;
             // Names were validated in `main` and SAT presets rejected at the
             // top of `solve_portfolio_custom`, so the remaining failure mode
             // is an unparseable name from a non-CLI caller – surface it

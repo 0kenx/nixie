@@ -22,7 +22,7 @@ use crate::{Args, Verbosity};
 /// platform config dir under `nixie/checkpoints`. Never hardcodes an absolute
 /// path – the default is derived from the OS config dir.
 pub fn checkpoint_dir(args: &Args) -> Option<PathBuf> {
-    if let Some(ref dir) = args.checkpoint_dir {
+    if let Some(ref dir) = args.checkpoint.checkpoint_dir {
         return Some(dir.clone());
     }
     dirs::config_dir().map(|mut p| {
@@ -38,7 +38,7 @@ pub fn checkpoint_dir(args: &Args) -> Option<PathBuf> {
 /// checkpoint directory for one whose problem matches `script` exactly. Returns
 /// the recorded output lines when a matching, result-bearing checkpoint exists.
 pub fn try_resume(script: &str, args: &Args) -> Option<Vec<String>> {
-    if let Some(ref file) = args.resume_from {
+    if let Some(ref file) = args.checkpoint.resume_from {
         let checkpoint = checkpoint::Checkpoint::load(file).ok()?;
         if checkpoint.problem == script {
             return checkpoint.result_output();
@@ -85,7 +85,7 @@ pub fn write(script: &str, args: &Args, ctx: &Context, output: &[String]) {
 
     let mut cp = match checkpoint::Checkpoint::new(
         script.to_string(),
-        args.logic.clone(),
+        args.solve.logic.clone(),
         state,
         progress,
         Vec::new(),
@@ -100,12 +100,12 @@ pub fn write(script: &str, args: &Args, ctx: &Context, output: &[String]) {
 
     match cp.save(&dir) {
         Ok(path) => {
-            if args.verbosity >= Verbosity::Verbose {
+            if args.output.verbosity >= Verbosity::Verbose {
                 eprintln!("; checkpoint saved to {}", path.display());
             }
         }
         Err(e) => {
-            if !args.quiet {
+            if !args.output.quiet {
                 eprintln!("warning: failed to write checkpoint: {e}");
             }
         }

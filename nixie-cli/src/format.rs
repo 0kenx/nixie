@@ -349,9 +349,9 @@ pub(crate) fn format_smtlib_script(script: &str, indent_width: usize) -> String 
 
 /// Format complexity analysis results
 pub(crate) fn format_analysis(analysis: &ComplexityAnalysis, args: &Args) -> String {
-    if args.format == OutputFormat::Json {
+    if args.output.format == OutputFormat::Json {
         serde_json::to_string_pretty(analysis).unwrap_or_else(|_| "{}".to_string())
-    } else if args.format == OutputFormat::Yaml {
+    } else if args.output.format == OutputFormat::Yaml {
         serde_yaml::to_string(analysis).unwrap_or_else(|_| "".to_string())
     } else {
         let mut result = String::new();
@@ -401,13 +401,13 @@ pub(crate) fn format_classification(
     analysis: &ComplexityAnalysis,
     args: &Args,
 ) -> String {
-    if args.format == OutputFormat::Json {
+    if args.output.format == OutputFormat::Json {
         let combined = serde_json::json!({
             "classification": classification,
             "complexity": analysis
         });
         serde_json::to_string_pretty(&combined).unwrap_or_else(|_| "{}".to_string())
-    } else if args.format == OutputFormat::Yaml {
+    } else if args.output.format == OutputFormat::Yaml {
         serde_yaml::to_string(&(classification, analysis)).unwrap_or_else(|_| "".to_string())
     } else {
         let mut result = String::new();
@@ -490,7 +490,7 @@ pub(crate) fn pretty_print_model(model_str: &str, args: &Args) -> String {
             ' ' | '\t' | '\n' | '\r' if !in_string => {
                 if !current_word.is_empty() {
                     // Colorize keywords if colors are enabled
-                    let colored = if !args.no_color {
+                    let colored = if !args.output.no_color {
                         match current_word.as_str() {
                             "define-fun" => current_word
                                 .if_supports_color(Stream::Stdout, |t| t.blue())
@@ -611,7 +611,7 @@ pub(crate) fn pretty_print_proof(proof_str: &str, args: &Args) -> String {
 
 /// Colorize proof keywords (private helper)
 fn colorize_proof_word(word: &str, args: &Args) -> String {
-    if args.no_color {
+    if args.output.no_color {
         return word.to_string();
     }
 
@@ -637,9 +637,9 @@ fn colorize_proof_word(word: &str, args: &Args) -> String {
 
 /// Output results in the requested format
 pub(crate) fn output_results(results: &[SolverResult], args: &Args, stats: &SolverStats) {
-    match args.format {
+    match args.output.format {
         OutputFormat::Smtlib => {
-            if let Some(path) = args.output.as_ref() {
+            if let Some(path) = args.output.output.as_ref() {
                 // Previously this looped `fs::write(path, &result.result)`
                 // once per file, and `fs::write` truncates on every call, so
                 // with more than one input file only the *last* result ever
@@ -679,7 +679,7 @@ pub(crate) fn output_results(results: &[SolverResult], args: &Args, stats: &Solv
             let json = serde_json::to_string_pretty(&output)
                 .unwrap_or_else(|e| format!("{{\"error\": \"Failed to serialize JSON: {}\"}}", e));
 
-            if let Some(path) = args.output.as_ref() {
+            if let Some(path) = args.output.output.as_ref() {
                 if let Err(e) = fs::write(path, json) {
                     eprintln_colored(args, &format!("Error writing output: {}", e));
                 }
@@ -702,7 +702,7 @@ pub(crate) fn output_results(results: &[SolverResult], args: &Args, stats: &Solv
             let yaml = serde_yaml::to_string(&output)
                 .unwrap_or_else(|e| format!("error: \"Failed to serialize YAML: {}\"", e));
 
-            if let Some(path) = args.output.as_ref() {
+            if let Some(path) = args.output.output.as_ref() {
                 if let Err(e) = fs::write(path, yaml) {
                     eprintln_colored(args, &format!("Error writing output: {}", e));
                 }
@@ -753,7 +753,7 @@ pub(crate) fn export_statistics(
         }
         _ => {
             // Default to JSON if extension is not recognized
-            if !args.no_color {
+            if !args.output.no_color {
                 eprintln!(
                     "{}",
                     format!(
@@ -799,7 +799,7 @@ pub(crate) fn print_statistics(stats: &SolverStats, args: &Args) {
         None,
     );
 
-    if args.profile && stats.files_processed > 1 {
+    if args.output.profile && stats.files_processed > 1 {
         println_colored(
             args,
             &format!("  Average time/file: {}ms", stats.avg_time_per_file_ms),
@@ -817,7 +817,7 @@ pub(crate) fn print_statistics(stats: &SolverStats, args: &Args) {
         );
     }
 
-    if args.profile && stats.peak_memory_bytes > 0 {
+    if args.output.profile && stats.peak_memory_bytes > 0 {
         println_colored(
             args,
             &format!("  Peak memory: {} MB", stats.peak_memory_bytes / 1_048_576),
@@ -826,7 +826,7 @@ pub(crate) fn print_statistics(stats: &SolverStats, args: &Args) {
     }
 
     // Print SAT solver statistics if requested
-    if args.stats {
+    if args.output.stats {
         println!();
         println_colored(
             args,
@@ -872,7 +872,7 @@ pub(crate) fn print_statistics(stats: &SolverStats, args: &Args) {
     }
 
     // Print detailed profiling data if enabled
-    if args.profile
+    if args.output.profile
         && let Some(ref profiling_data) = stats.profiling_data
     {
         println!();
@@ -1404,7 +1404,7 @@ pub(crate) fn print_help(args: &Args) {
 
 /// Print colored output to stdout
 pub(crate) fn println_colored(args: &Args, text: &str, color: Option<owo_colors::AnsiColors>) {
-    if args.no_color {
+    if args.output.no_color {
         println!("{}", text);
     } else if let Some(c) = color {
         println!("{}", text.if_supports_color(Stream::Stdout, |t| t.color(c)));
@@ -1415,7 +1415,7 @@ pub(crate) fn println_colored(args: &Args, text: &str, color: Option<owo_colors:
 
 /// Print colored error message to stderr
 pub(crate) fn eprintln_colored(args: &Args, text: &str) {
-    if args.no_color {
+    if args.output.no_color {
         eprintln!("{}", text);
     } else {
         eprintln!("{}", text.if_supports_color(Stream::Stderr, |t| t.red()));

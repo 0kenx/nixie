@@ -59,27 +59,28 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
         std::process::exit(1);
     }
 
-    if verbosity >= Verbosity::Normal && !args.smtcomp {
+    if verbosity >= Verbosity::Normal && !args.output.smtcomp {
         eprintln!("Processing {} file(s)...", files.len());
     }
 
     // Initialize cache if enabled
-    let mut result_cache = if args.cache {
-        Some(cache::ResultCache::new(args.cache_dir.clone()))
+    let mut result_cache = if args.solve.cache {
+        Some(cache::ResultCache::new(args.solve.cache_dir.clone()))
     } else {
         None
     };
 
     // Initialize benchmark tracker if enabled
     let mut benchmark_tracker = args
+        .solve
         .benchmark_file
         .as_ref()
         .map(|path| cache::BenchmarkTracker::new(path.clone()));
 
     let start_time = Instant::now();
-    let track_memory = args.memory;
+    let track_memory = args.output.memory;
 
-    let (results, aggregated_sat_stats) = if args.parallel && files.len() > 1 {
+    let (results, aggregated_sat_stats) = if args.portfolio.parallel && files.len() > 1 {
         process_files_parallel(&files, ctx, args, verbosity, &mut result_cache)
     } else {
         process_files_sequential(&files, ctx, args, verbosity, &mut result_cache)
@@ -106,7 +107,7 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
     };
 
     // Profiling data (if enabled)
-    let profiling_data = if args.profile {
+    let profiling_data = if args.output.profile {
         let mut prof_data = vec![];
 
         prof_data.push(ProfilingData {
@@ -203,7 +204,7 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
     }
 
     // Generate CI/CD report if requested
-    if args.cicd {
+    if args.analysis.cicd {
         let mut report = cicd::CicdReport::new();
         for result in results.iter() {
             let file_name = result.file.clone().unwrap_or_else(|| "stdin".to_string());
@@ -226,7 +227,7 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
         }
 
         // Write report file if requested
-        if let Some(ref report_path) = args.cicd_report {
+        if let Some(ref report_path) = args.analysis.cicd_report {
             if let Err(e) = cicd::write_report(&report, report_path) {
                 eprintln_colored(args, &format!("Warning: {}", e));
             } else if verbosity >= Verbosity::Normal {
@@ -239,7 +240,7 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
         }
 
         // Exit with appropriate code if strict mode
-        if args.cicd_strict && report.exit_code() != 0 {
+        if args.analysis.cicd_strict && report.exit_code() != 0 {
             std::process::exit(report.exit_code());
         }
     }
@@ -248,12 +249,12 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
     output_results(&results, args, &stats);
 
     // Show statistics if requested
-    if (args.stats || args.time || args.memory) && !args.smtcomp {
+    if (args.output.stats || args.output.time || args.output.memory) && !args.output.smtcomp {
         print_statistics(&stats, args);
     }
 
     // Export statistics if requested
-    if let Some(ref export_path) = args.export_stats {
+    if let Some(ref export_path) = args.output.export_stats {
         if let Err(e) = export_statistics(&stats, export_path, args) {
             if verbosity >= Verbosity::Normal {
                 eprintln_colored(
@@ -278,7 +279,7 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
     // checking `$?` could not detect failure at all. `--cicd` (without
     // `--cicd-strict`) keeps its own documented, already-handled exit-code
     // contract above and is left untouched here.
-    if !args.cicd && stats.error_count > 0 {
+    if !args.analysis.cicd && stats.error_count > 0 {
         std::process::exit(1);
     }
 }
@@ -433,7 +434,7 @@ fn process_files_sequential(
     cache: &mut Option<cache::ResultCache>,
 ) -> (Vec<SolverResult>, nixie_solver::SolverStats) {
     // Show progress bar with ETA if requested
-    let progress = if args.progress && verbosity >= Verbosity::Normal {
+    let progress = if args.output.progress && verbosity >= Verbosity::Normal {
         let pb = ProgressBar::new(files.len() as u64);
         pb.set_style(
             ProgressStyle::default_bar()
@@ -470,7 +471,7 @@ fn process_files_sequential(
         // Each file gets a completely fresh solver context to prevent state
         // from the previous file leaking into the next (issue #5 follow-up).
         let mut file_ctx = Context::new();
-        if let Some(ref logic) = args.logic
+        if let Some(ref logic) = args.solve.logic
             && logic != "HORN"
             && let Err(e) = file_ctx.set_logic(logic)
         {
@@ -530,7 +531,7 @@ fn process_files_parallel(
     verbosity: Verbosity,
     _cache: &mut Option<cache::ResultCache>,
 ) -> (Vec<SolverResult>, nixie_solver::SolverStats) {
-    let progress = if args.progress && verbosity >= Verbosity::Normal {
+    let progress = if args.output.progress && verbosity >= Verbosity::Normal {
         let pb = ProgressBar::new(files.len() as u64);
         pb.set_style(
             ProgressStyle::default_bar()
@@ -547,7 +548,7 @@ fn process_files_parallel(
         .par_iter()
         .map(|file| {
             let mut ctx = Context::new();
-            if let Some(ref logic) = args.logic
+            if let Some(ref logic) = args.solve.logic
                 && logic != "HORN"
                 && let Err(e) = ctx.set_logic(logic)
             {
@@ -624,32 +625,32 @@ fn process_single_file(
     let start = Instant::now();
 
     // Determine input format
-    let use_dimacs = args.dimacs
-        || args.input_format == Some(InputFormat::Dimacs)
+    let use_dimacs = args.solve.dimacs
+        || args.solve.input_format == Some(InputFormat::Dimacs)
         || file.extension().and_then(|s| s.to_str()) == Some("cnf");
 
-    let use_qdimacs = args.input_format == Some(InputFormat::Qdimacs)
+    let use_qdimacs = args.solve.input_format == Some(InputFormat::Qdimacs)
         || file.extension().and_then(|s| s.to_str()) == Some("qdimacs")
         || file.extension().and_then(|s| s.to_str()) == Some("qcnf");
 
-    let use_tptp = args.input_format == Some(InputFormat::Tptp)
+    let use_tptp = args.solve.input_format == Some(InputFormat::Tptp)
         || file.extension().and_then(|s| s.to_str()) == Some("p")
         || file.extension().and_then(|s| s.to_str()) == Some("tptp");
 
     // MaxSAT through nixie-opt (issue #66): WCNF input, or DIMACS input
     // under `--optimize` (every clause soft at weight 1 is what `--optimize`
     // means for a plain CNF – the MaxSAT reader accepts the plain form).
-    let use_maxsat = args.maxsat
-        || args.input_format == Some(InputFormat::Wcnf)
+    let use_maxsat = args.solve.maxsat
+        || args.solve.input_format == Some(InputFormat::Wcnf)
         || file.extension().and_then(|s| s.to_str()) == Some("wcnf")
-        || (args.optimize && use_dimacs);
+        || (args.solve.optimize && use_dimacs);
     if use_maxsat {
         // A MaxSAT answer carries its model, as a DIMACS solver prints it.
-        // Under the timeout supervisor the child's `args.timeout` is zero; the
+        // Under the timeout supervisor the child's `args.solve.timeout` is zero; the
         // limit the parent enforces is kept for the solvers that can stop
         // early with an answer.
-        let timeout = if args.timeout > 0 {
-            args.timeout
+        let timeout = if args.solve.timeout > 0 {
+            args.solve.timeout
         } else {
             crate::SUPERVISED_TIMEOUT_SECS.load(std::sync::atomic::Ordering::Relaxed)
         };
@@ -679,7 +680,7 @@ fn process_single_file(
     // the batch keeps solving the files the preset *does* apply to.
     if !use_dimacs
         && matches!(
-            args.preset.as_deref().map(crate::parse_preset),
+            args.solve.preset.as_deref().map(crate::parse_preset),
             Some(Ok(crate::CliPreset::Sat(_)))
         )
     {
@@ -689,7 +690,7 @@ fn process_single_file(
             error: Some(format!(
                 "preset `{}` configures the SAT core and only applies to \
                  DIMACS/CNF input (`--dimacs`); it has no effect on SMT-LIB2 input",
-                args.preset.as_deref().unwrap_or_default()
+                args.solve.preset.as_deref().unwrap_or_default()
             )),
             time_ms: start.elapsed().as_millis(),
         };
@@ -749,7 +750,7 @@ fn process_single_file(
             let result = execute_and_format(ctx, &script, args);
 
             // Format output based on args
-            let formatted_result = if args.tptp_output {
+            let formatted_result = if args.output.tptp_output {
                 tptp::format_tptp_result(&result, has_conjecture)
             } else {
                 result.clone()
@@ -833,16 +834,16 @@ fn process_single_file(
         // upfront-var-creation + in-order `add_clause` sequence the
         // `Vec<Vec<i32>>` path ran – bit-identical trajectories by
         // construction (verified on the perf-gate corpus).
-        let fast_path_ok = !args.analyze
-            && !args.classify
-            && !args.dependencies
-            && !args.dependencies_detailed
-            && args.dependencies_export.is_none()
-            && !args.diagnostic
-            && args.diagnostic_export.is_none()
-            && !args.format_smtlib
-            && !args.validate_only
-            && !args.dimacs_output; // `v`-line models come from the SMT path
+        let fast_path_ok = !args.analysis.analyze
+            && !args.analysis.classify
+            && !args.analysis.dependencies
+            && !args.analysis.dependencies_detailed
+            && args.analysis.dependencies_export.is_none()
+            && !args.analysis.diagnostic
+            && args.analysis.diagnostic_export.is_none()
+            && !args.output.format_smtlib
+            && !args.solve.validate_only
+            && !args.output.dimacs_output; // `v`-line models come from the SMT path
         if fast_path_ok {
             if dashboard::run_cancelled() {
                 return not_solved_after_cancel(file);
@@ -877,7 +878,7 @@ fn process_single_file(
             };
             // Default = the CaDiCaL preset (folded 2026-09-16 by the
             // powered experiment; see the study and config_presets.rs).
-            let sat_config = match sat_config_for(args.preset.as_deref()) {
+            let sat_config = match sat_config_for(args.solve.preset.as_deref()) {
                 Ok(config) => config,
                 Err(msg) => {
                     return SolverResult {
@@ -917,8 +918,9 @@ fn process_single_file(
             // anatomy) and solve-entry materializes the graph in one
             // exact-size counting-sort build from the arena.
             sat.begin_deferred_big();
-            let deadline = if args.timeout > 0 {
-                std::time::Instant::now().checked_add(std::time::Duration::from_secs(args.timeout))
+            let deadline = if args.solve.timeout > 0 {
+                std::time::Instant::now()
+                    .checked_add(std::time::Duration::from_secs(args.solve.timeout))
             } else {
                 None
             };
@@ -1026,16 +1028,16 @@ fn process_single_file(
         // Interactive modes (analyze/classify/diagnostic/…) still take the
         // SMT-LIB2 route below, as does anything needing a model, since the
         // fast path only produces a verdict.
-        let fast_path_ok = !args.analyze
-            && !args.classify
-            && !args.dependencies
-            && !args.dependencies_detailed
-            && args.dependencies_export.is_none()
-            && !args.diagnostic
-            && args.diagnostic_export.is_none()
-            && !args.format_smtlib
-            && !args.validate_only
-            && !args.dimacs_output; // `v`-line models come from the SMT path
+        let fast_path_ok = !args.analysis.analyze
+            && !args.analysis.classify
+            && !args.analysis.dependencies
+            && !args.analysis.dependencies_detailed
+            && args.analysis.dependencies_export.is_none()
+            && !args.analysis.diagnostic
+            && args.analysis.diagnostic_export.is_none()
+            && !args.output.format_smtlib
+            && !args.solve.validate_only
+            && !args.output.dimacs_output; // `v`-line models come from the SMT path
         let result = if fast_path_ok {
             if dashboard::run_cancelled() {
                 return not_solved_after_cancel(file);
@@ -1064,7 +1066,7 @@ fn process_single_file(
             // balanced/thorough/minimal) configure `Context` options the
             // fast path never consults: honoring one here would be a
             // silent no-op, so reject it as a per-file error instead.
-            let sat_config = match sat_config_for(args.preset.as_deref()) {
+            let sat_config = match sat_config_for(args.solve.preset.as_deref()) {
                 Ok(config) => config,
                 Err(msg) => {
                     return SolverResult {
@@ -1087,8 +1089,9 @@ fn process_single_file(
             for _ in 0..cnf.num_vars {
                 sat.new_var();
             }
-            let deadline = if args.timeout > 0 {
-                std::time::Instant::now().checked_add(std::time::Duration::from_secs(args.timeout))
+            let deadline = if args.solve.timeout > 0 {
+                std::time::Instant::now()
+                    .checked_add(std::time::Duration::from_secs(args.solve.timeout))
             } else {
                 None
             };
@@ -1156,7 +1159,7 @@ fn process_single_file(
         };
 
         // Format output based on args
-        let formatted_result = if args.dimacs_output {
+        let formatted_result = if args.output.dimacs_output {
             format_dimacs_output(&result, cnf.num_vars)
         } else {
             result.clone()
@@ -1249,7 +1252,7 @@ pub(crate) fn run_stdin(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
         }
     }
 
-    let track_memory = args.memory;
+    let track_memory = args.output.memory;
 
     let start = Instant::now();
     let result = execute_and_format(ctx, &script, args);
@@ -1283,7 +1286,7 @@ pub(crate) fn run_stdin(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
         peak_memory_bytes: peak_memory,
         success_count: if solver_result.error.is_none() { 1 } else { 0 },
         error_count: if solver_result.error.is_some() { 1 } else { 0 },
-        profiling_data: if args.profile {
+        profiling_data: if args.output.profile {
             Some(vec![ProfilingData {
                 operation: "stdin".to_string(),
                 duration_us: time_ms * 1000,
@@ -1305,7 +1308,7 @@ pub(crate) fn run_stdin(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
 
     output_results(&[solver_result], args, &stats);
 
-    if (args.time || args.memory || args.stats) && !args.smtcomp {
+    if (args.output.time || args.output.memory || args.output.stats) && !args.output.smtcomp {
         print_statistics(&stats, args);
     }
 }

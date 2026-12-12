@@ -307,7 +307,7 @@ pub(crate) fn run_interactive(ctx: &mut Context, args: &Args, verbosity: Verbosi
         .auto_add_history(true)
         .build();
 
-    let highlighter = SmtHighlighter::new(!args.no_color);
+    let highlighter = SmtHighlighter::new(!args.output.no_color);
 
     let mut rl: Editor<SmtHighlighter, FileHistory> =
         Editor::with_config(config).unwrap_or_else(|e| {
@@ -373,7 +373,7 @@ pub(crate) fn run_interactive(ctx: &mut Context, args: &Args, verbosity: Verbosi
                     println!("{}", result);
                 }
 
-                if args.time && verbosity >= Verbosity::Verbose {
+                if args.output.time && verbosity >= Verbosity::Verbose {
                     println_colored(
                         args,
                         &format!("Time: {}ms", time_ms),

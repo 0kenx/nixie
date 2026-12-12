@@ -624,6 +624,7 @@ fn element_sort_of(manager: &TermManager, set_sort: SortId) -> Option<SortId> {
 
 /// A tiny union-find over set terms (equality classes of committed-equal
 /// sets). Path-halving `find`; no ranks needed at these sizes.
+#[derive(Default)]
 struct Classes {
     parent: FxHashMap<TermId, TermId>,
 }
@@ -671,6 +672,119 @@ impl Classes {
         }
         root
     }
+}
+
+/// Per-sort working state shared across the synthesis phases of
+/// [`Solver::synthesize_sort`].
+#[derive(Default)]
+struct SortSynth {
+    used: FxHashSet<TermId>,
+    elem_values: FxHashMap<TermId, Option<TermId>>,
+    member_true: Vec<(TermId, Vec<TermId>)>,
+    minted_total: usize,
+    target: FxHashMap<TermId, i64>,
+    ground: FxHashMap<TermId, Vec<TermId>>,
+    classes: Classes,
+    eq_true: Vec<(TermId, TermId)>,
+    eq_false: Vec<(TermId, TermId)>,
+    subset_true: Vec<(TermId, TermId)>,
+    subset_false: Vec<(TermId, TermId)>,
+    peers: FxHashMap<TermId, Vec<TermId>>,
+    values: FxHashMap<TermId, Option<Vec<TermId>>>,
+    fresh: FxHashMap<TermId, Vec<TermId>>,
+    ite_branch: FxHashMap<TermId, TermId>,
+    order: Vec<TermId>,
+}
+
+/// Choose-valuation constraints gathered before the choose search runs.
+struct ChooseContext {
+    committed_members: FxHashMap<(TermId, TermId), Option<bool>>,
+    excluded: FxHashMap<TermId, FxHashSet<TermId>>,
+    pinned: FxHashMap<TermId, Option<TermId>>,
+    int_sort: SortId,
+    chooses_here: Vec<(TermId, TermId)>,
+    proxy_of: FxHashMap<TermId, TermId>,
+    choose_constraints: Vec<super::types::Constraint>,
+    fixed: FxHashMap<TermId, FixedSide>,
+}
+
+fn synth_peers_of(t: TermId, peers: &FxHashMap<TermId, Vec<TermId>>) -> Vec<TermId> {
+    peers
+        .values()
+        .find(|v| v.contains(&t))
+        .cloned()
+        .unwrap_or_else(|| vec![t])
+}
+
+fn grow_set(
+    set: TermId,
+
+    v: TermId,
+
+    class: &[TermId],
+
+    classes: &mut Classes,
+
+    values: &mut FxHashMap<TermId, Option<Vec<TermId>>>,
+
+    fresh: &mut FxHashMap<TermId, Vec<TermId>>,
+
+    used: &mut FxHashSet<TermId>,
+
+    keep: &FxHashSet<TermId>,
+) -> bool {
+    let Some(members) = values.get(&set).cloned().flatten() else {
+        return false;
+    };
+
+    if members.contains(&v) {
+        return false;
+    }
+
+    let rep = classes.find(set);
+
+    // In place of a minted member no choose took.
+
+    let minted_pool = fresh.get(&rep).cloned().unwrap_or_default();
+
+    let replaced = members
+        .iter()
+        .copied()
+        .find(|m| minted_pool.contains(m) && !keep.contains(m));
+
+    for peer in class {
+        if let Some(Some(list)) = values.get_mut(peer) {
+            match replaced {
+                Some(old) => list.iter_mut().for_each(|x| {
+                    if *x == old {
+                        *x = v;
+                    }
+                }),
+
+                None => list.push(v),
+            }
+
+            list.sort_unstable();
+
+            list.dedup();
+        }
+    }
+
+    if let Some(old) = replaced {
+        used.remove(&old);
+
+        if let Some(pool) = fresh.get_mut(&rep) {
+            pool.retain(|x| *x != old);
+
+            pool.push(v);
+
+            pool.sort_unstable();
+
+            pool.dedup();
+        }
+    }
+
+    true
 }
 
 impl Solver {
@@ -753,7 +867,53 @@ impl Solver {
     ) {
         let empty_list: Vec<TermId> = Vec::new();
         let elements: &[TermId] = survey.elements.get(&elem_sort).unwrap_or(&empty_list);
+        let mut st = SortSynth::default();
 
+        if !self.synth_resolve_element_values(
+            survey, elem_sort, elements, sets, model, manager, &mut st,
+        ) {
+            return;
+        }
+        let Some(sweep_derived) =
+            self.synth_resolve_tuple_components(elements, model, manager, &mut st)
+        else {
+            return;
+        };
+        if !self.synth_repair_value_collisions(
+            elem_sort,
+            elements,
+            sets,
+            &sweep_derived,
+            model,
+            manager,
+            &mut st,
+        ) {
+            return;
+        }
+        self.synth_collect_targets_and_classes(survey, sets, model, manager, &mut st);
+        if !self.synth_opaque_and_dag(elem_sort, sets, manager, model, &mut st) {
+            return;
+        }
+        self.synth_repair_intersection_sharing(manager, &mut st);
+        if !self.synth_resolve_chooses(survey, elem_sort, elements, sets, model, manager, &mut st) {
+            return;
+        }
+        let installed = self.synth_publish_opaque_sets(elem_sort, sets, model, manager, &st);
+        self.synth_verify_or_rollback(
+            survey, elem_sort, elements, sets, &installed, model, manager, &st,
+        );
+    }
+
+    fn synth_resolve_element_values(
+        &mut self,
+        survey: &ModelSurvey,
+        elem_sort: SortId,
+        elements: &[TermId],
+        sets: &[TermId],
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &mut SortSynth,
+    ) -> bool {
         // ======== element values: resolve what the model pins ========
         let mut used: FxHashSet<TermId> = FxHashSet::default();
         let mut elem_values: FxHashMap<TermId, Option<TermId>> = FxHashMap::default();
@@ -845,14 +1005,30 @@ impl Solver {
                 None => {
                     // An element sort with no mintable witness: any set it
                     // is a member of cannot be given a faithful value.
-                    return;
+                    return false;
                 }
             }
         }
         if minted_total > MAX_MINTED_ELEMENTS {
-            return;
+            return false;
         }
 
+        st.used = used;
+        st.elem_values = elem_values;
+        st.member_true = member_true;
+        st.minted_total = minted_total;
+        true
+    }
+
+    fn synth_resolve_tuple_components(
+        &mut self,
+        elements: &[TermId],
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &mut SortSynth,
+    ) -> Option<FxHashSet<TermId>> {
+        let used = &mut st.used;
+        let elem_values = &mut st.elem_values;
         // ======== tuple-element component resolution ========
         //
         // A tuple constructor element may spell unresolvable terms inside
@@ -924,17 +1100,13 @@ impl Solver {
                             ) && minted.insert(arg)
                                 && self.skolem_pinned_to(arg, manager).is_none() =>
                         {
-                            match self.mint_component_value(
+                            let v = self.mint_component_value(
                                 manager.get(arg).map_or(manager.sorts.int_sort, |d| d.sort),
                                 &comp_used,
                                 manager,
-                            ) {
-                                Some(v) => {
-                                    comp_used.insert(v);
-                                    model.set(arg, v);
-                                }
-                                None => return,
-                            }
+                            )?;
+                            comp_used.insert(v);
+                            model.set(arg, v);
                         }
                         _ => {}
                     }
@@ -1001,16 +1173,48 @@ impl Solver {
                     ) && self.skolem_pinned_to(arg, manager).is_none()
                         && !minted.contains(&arg);
 
-                    let value =
-                        if is_join_skolem {
-                            if let Some(old) = model.get(arg) {
-                                used.remove(&old);
+                    let value = if is_join_skolem {
+                        if let Some(old) = model.get(arg) {
+                            used.remove(&old);
+                        }
+                        match self.mint_component_value(
+                            manager.get(arg).map_or(manager.sorts.int_sort, |d| d.sort),
+                            used,
+                            manager,
+                        ) {
+                            Some(v) => {
+                                used.insert(v);
+                                model.set(arg, v);
+                                v
                             }
-                            match self.mint_component_value(
-                                manager.get(arg).map_or(manager.sorts.int_sort, |d| d.sort),
-                                &used,
-                                manager,
-                            ) {
+                            None => {
+                                all = false;
+                                break;
+                            }
+                        }
+                    } else {
+                        match model.get(arg) {
+                            _ if is_value_term(arg, manager)
+                                && !matches!(
+                                    manager.get(arg).map(|d| &d.kind),
+                                    Some(TermKind::DtConstructor { .. })
+                                ) =>
+                            {
+                                arg
+                            }
+                            Some(v) if is_value_term(v, manager) => v,
+                            _ if is_value_term(arg, manager) => arg,
+                            // An unvalued component (an unconstrained
+                            // variable *inside* a committed member): mint a
+                            // fresh witness for it, exactly as for a
+                            // member-true element. Both splits of a join
+                            // resolve through the one entry, so the middles
+                            // meet.
+                            _ => match manager
+                                .get(arg)
+                                .map(|d| d.sort)
+                                .and_then(|sort| self.mint_component_value(sort, used, manager))
+                            {
                                 Some(v) => {
                                     used.insert(v);
                                     model.set(arg, v);
@@ -1020,40 +1224,9 @@ impl Solver {
                                     all = false;
                                     break;
                                 }
-                            }
-                        } else {
-                            match model.get(arg) {
-                                _ if is_value_term(arg, manager)
-                                    && !matches!(
-                                        manager.get(arg).map(|d| &d.kind),
-                                        Some(TermKind::DtConstructor { .. })
-                                    ) =>
-                                {
-                                    arg
-                                }
-                                Some(v) if is_value_term(v, manager) => v,
-                                _ if is_value_term(arg, manager) => arg,
-                                // An unvalued component (an unconstrained
-                                // variable *inside* a committed member): mint a
-                                // fresh witness for it, exactly as for a
-                                // member-true element. Both splits of a join
-                                // resolve through the one entry, so the middles
-                                // meet.
-                                _ => match manager.get(arg).map(|d| d.sort).and_then(|sort| {
-                                    self.mint_component_value(sort, &used, manager)
-                                }) {
-                                    Some(v) => {
-                                        used.insert(v);
-                                        model.set(arg, v);
-                                        v
-                                    }
-                                    None => {
-                                        all = false;
-                                        break;
-                                    }
-                                },
-                            }
-                        };
+                            },
+                        }
+                    };
                     resolved.push(value);
                 }
                 if all {
@@ -1080,6 +1253,21 @@ impl Solver {
             }
         }
 
+        Some(sweep_derived)
+    }
+
+    fn synth_repair_value_collisions(
+        &mut self,
+        elem_sort: SortId,
+        elements: &[TermId],
+        sets: &[TermId],
+        sweep_derived: &FxHashSet<TermId>,
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &mut SortSynth,
+    ) -> bool {
+        let used = &mut st.used;
+        let elem_values = &mut st.elem_values;
         // ======== value-collision repair ========
         // The arithmetic pass defaults every unconstrained integer variable
         // to 0, so two element terms the formula never related can carry the
@@ -1148,22 +1336,35 @@ impl Solver {
                         // Two pinned members (or a pinned and a
                         // sweep-derived one) disagreeing is a genuine
                         // contradiction the model cannot repair.
-                        return;
+                        return false;
                     }
-                    match self.mint_element_value(elem_sort, &mut used, manager) {
+                    match self.mint_element_value(elem_sort, used, manager) {
                         Some(fresh) => {
                             used.insert(fresh);
                             elem_values.insert(e, Some(fresh));
                             model.set(e, fresh);
                         }
                         None => {
-                            return;
+                            return false;
                         }
                     }
                 }
             }
         }
 
+        true
+    }
+
+    fn synth_collect_targets_and_classes(
+        &mut self,
+        survey: &ModelSurvey,
+        sets: &[TermId],
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &mut SortSynth,
+    ) {
+        let member_true = &st.member_true;
+        let elem_values = &st.elem_values;
         // ======== cardinality targets (the arithmetic solver's word) ========
         let mut target: FxHashMap<TermId, i64> = FxHashMap::default();
         let mut original_cards = FxHashSet::default();
@@ -1230,7 +1431,7 @@ impl Solver {
 
         // ======== ground members ========
         let mut ground: FxHashMap<TermId, Vec<TermId>> = FxHashMap::default();
-        for (set, members) in &member_true {
+        for (set, members) in member_true {
             let mut vals: Vec<TermId> = members
                 .iter()
                 .filter_map(|e| elem_values.get(e).copied().flatten())
@@ -1296,6 +1497,33 @@ impl Solver {
                 .unwrap_or_else(|| vec![t])
         };
 
+        let _ = peers_of;
+        st.target = target;
+        st.ground = ground;
+        st.classes = classes;
+        st.eq_true = eq_true;
+        st.eq_false = eq_false;
+        st.subset_true = subset_true;
+        st.subset_false = subset_false;
+        st.peers = peers;
+    }
+
+    fn synth_opaque_and_dag(
+        &mut self,
+        elem_sort: SortId,
+        sets: &[TermId],
+        manager: &mut TermManager,
+        model: &mut Model,
+        st: &mut SortSynth,
+    ) -> bool {
+        let used = &mut st.used;
+        let elem_values = &st.elem_values;
+        let target = &st.target;
+        let ground = &st.ground;
+        let classes = &mut st.classes;
+        let subset_true = &st.subset_true;
+        let peers = &st.peers;
+        let minted_total = &mut st.minted_total;
         // ======== synthesized values ========
         let mut values: FxHashMap<TermId, Option<Vec<TermId>>> = FxHashMap::default();
         let mut fresh: FxHashMap<TermId, Vec<TermId>> = FxHashMap::default();
@@ -1316,7 +1544,7 @@ impl Solver {
         }
         // Subset edges between classes, for fresh propagation.
         let mut edges: Vec<(TermId, TermId)> = Vec::new();
-        for &(a, b) in &subset_true {
+        for &(a, b) in subset_true {
             let (ra, rb) = (classes.find(a), classes.find(b));
             if ra != rb {
                 edges.push((ra, rb));
@@ -1365,26 +1593,26 @@ impl Solver {
             let ground_len = i64::try_from(class_ground.len()).unwrap_or(i64::MAX);
             let need = class_target - ground_len;
             if need < 0 {
-                return; // the ground part alone exceeds the target
+                return false; // the ground part alone exceeds the target
             }
             let inherited_len = i64::try_from(inherited.len()).unwrap_or(i64::MAX);
             if inherited_len > need {
-                return; // a subset's fresh pool exceeds this target
+                return false; // a subset's fresh pool exceeds this target
             }
             let private = usize::try_from(need - inherited_len).unwrap_or(usize::MAX);
             if minted_total.saturating_add(private) > MAX_MINTED_ELEMENTS {
-                return;
+                return false;
             }
             let mut pool = inherited;
             for _ in 0..private {
-                match self.mint_element_value(elem_sort, &mut used, manager) {
+                match self.mint_element_value(elem_sort, used, manager) {
                     Some(v) => {
                         used.insert(v);
                         pool.push(v);
-                        minted_total += 1;
+                        *minted_total += 1;
                     }
                     None => {
-                        return;
+                        return false;
                     }
                 }
             }
@@ -1438,7 +1666,7 @@ impl Solver {
         // writes for each function update.
         order.sort_by_key(|&t| (is_opaque_set(t, manager), term_depth(t, manager)));
         for &t in &order {
-            structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+            structural_value(t, &mut values, peers, elem_values, &ite_branch, manager);
         }
         // Depth is not the whole dependency: a compound over an opaque
         // operand reads the operand's class, whose value may be a *deeper*
@@ -1461,7 +1689,7 @@ impl Solver {
                 values.remove(t);
             }
             for &t in &order {
-                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+                structural_value(t, &mut values, peers, elem_values, &ite_branch, manager);
             }
             let still = order
                 .iter()
@@ -1518,7 +1746,7 @@ impl Solver {
             }
             values.retain(|_, v| v.is_some());
             for &t in &order {
-                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+                structural_value(t, &mut values, peers, elem_values, &ite_branch, manager);
             }
             let mut stable = true;
             for (opaque, compounds) in &cyclic {
@@ -1543,10 +1771,27 @@ impl Solver {
         }
         if !cyclic.is_empty() {
             for &t in &order {
-                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+                structural_value(t, &mut values, peers, elem_values, &ite_branch, manager);
             }
         }
 
+        st.values = values;
+        st.fresh = fresh;
+        st.ite_branch = ite_branch;
+        st.order = order;
+        true
+    }
+
+    fn synth_repair_intersection_sharing(&mut self, manager: &mut TermManager, st: &mut SortSynth) {
+        let used = &mut st.used;
+        let elem_values = &st.elem_values;
+        let target = &st.target;
+        let classes = &mut st.classes;
+        let peers = &st.peers;
+        let values = &mut st.values;
+        let fresh = &mut st.fresh;
+        let ite_branch = &st.ite_branch;
+        let order = &st.order;
         // ======== intersection-sharing repair ========
         // A compound whose target is smaller than its operands' combined
         // values needs the operands to SHARE elements (inclusion–
@@ -1558,7 +1803,7 @@ impl Solver {
         // everything regardless.
         for _round in 0..4 {
             let mut swapped = false;
-            for &t in &order {
+            for &t in order {
                 let Some(&want) = target.get(&t) else {
                     continue;
                 };
@@ -1639,8 +1884,8 @@ impl Solver {
             for t in compounds {
                 values.remove(&t);
             }
-            for &t in &order {
-                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+            for &t in order {
+                structural_value(t, values, peers, elem_values, ite_branch, manager);
             }
         }
 
@@ -1661,7 +1906,32 @@ impl Solver {
                 values.insert(m, shared.clone());
             }
         }
+    }
 
+    fn synth_resolve_chooses(
+        &mut self,
+        survey: &ModelSurvey,
+        elem_sort: SortId,
+        elements: &[TermId],
+        sets: &[TermId],
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &mut SortSynth,
+    ) -> bool {
+        let ctx = self.synth_collect_choose_context(survey, elements, sets, model, manager, st);
+        self.synth_search_choose_values(elem_sort, sets, model, manager, st, ctx)
+    }
+
+    fn synth_collect_choose_context(
+        &mut self,
+        survey: &ModelSurvey,
+        elements: &[TermId],
+        sets: &[TermId],
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &mut SortSynth,
+    ) -> ChooseContext {
+        let elem_values = &st.elem_values;
         // ---- choose elements, now that the members exist ----
         //
         // `choose(s) ∈ s ↔ |s| ≥ 1` is the SET_CHOOSE axiom the cardinality
@@ -1779,57 +2049,8 @@ impl Solver {
                 pinned.insert(choose, Some(manager.mk_int(num_bigint::BigInt::from(n))));
             }
         }
-        // Make `v` a member of `set`'s value: in place of a minted member
         // where the class has one, else appended; every class peer takes the
         // same value.  Returns whether anything changed.
-        fn grow_set(
-            set: TermId,
-            v: TermId,
-            class: &[TermId],
-            classes: &mut Classes,
-            values: &mut FxHashMap<TermId, Option<Vec<TermId>>>,
-            fresh: &mut FxHashMap<TermId, Vec<TermId>>,
-            used: &mut FxHashSet<TermId>,
-            keep: &FxHashSet<TermId>,
-        ) -> bool {
-            let Some(members) = values.get(&set).cloned().flatten() else {
-                return false;
-            };
-            if members.contains(&v) {
-                return false;
-            }
-            let rep = classes.find(set);
-            // In place of a minted member no choose took.
-            let minted_pool = fresh.get(&rep).cloned().unwrap_or_default();
-            let replaced = members
-                .iter()
-                .copied()
-                .find(|m| minted_pool.contains(m) && !keep.contains(m));
-            for peer in class {
-                if let Some(Some(list)) = values.get_mut(peer) {
-                    match replaced {
-                        Some(old) => list.iter_mut().for_each(|x| {
-                            if *x == old {
-                                *x = v;
-                            }
-                        }),
-                        None => list.push(v),
-                    }
-                    list.sort_unstable();
-                    list.dedup();
-                }
-            }
-            if let Some(old) = replaced {
-                used.remove(&old);
-                if let Some(pool) = fresh.get_mut(&rep) {
-                    pool.retain(|x| *x != old);
-                    pool.push(v);
-                    pool.sort_unstable();
-                    pool.dedup();
-                }
-            }
-            true
-        }
         // The value of every choose of this sort, and the sets that have to
         // gain it: a fixpoint, because a set that gains a member may change
         // which member is its chooses' value.
@@ -1936,6 +2157,46 @@ impl Solver {
             };
             fixed.insert(t, side);
         }
+        ChooseContext {
+            committed_members,
+            excluded,
+            pinned,
+            int_sort,
+            chooses_here,
+            proxy_of,
+            choose_constraints,
+            fixed,
+        }
+    }
+
+    fn synth_search_choose_values(
+        &mut self,
+        elem_sort: SortId,
+        sets: &[TermId],
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &mut SortSynth,
+        ctx: ChooseContext,
+    ) -> bool {
+        let ChooseContext {
+            committed_members,
+            mut excluded,
+            pinned,
+            int_sort,
+            chooses_here,
+            proxy_of,
+            choose_constraints,
+            fixed,
+        } = ctx;
+        let used = &mut st.used;
+        let elem_values = &mut st.elem_values;
+        let classes = &mut st.classes;
+        let peers = &st.peers;
+        let values = &mut st.values;
+        let fresh = &mut st.fresh;
+        let ite_branch = &st.ite_branch;
+        let order = &st.order;
+        let peers_of = synth_peers_of;
         let mut choose_values: FxHashMap<TermId, Option<TermId>> = FxHashMap::default();
         let mut picks: FxHashMap<TermId, i64> = FxHashMap::default();
         // The values the chooses took: never evicted by a later growth.
@@ -1988,7 +2249,7 @@ impl Solver {
                         committed_members.get(&(choose, set)).copied().flatten() == Some(false)
                     })
                 {
-                    return;
+                    return false;
                 }
                 plan.empty_but_member = members.as_ref().is_some_and(Vec::is_empty)
                     && plan.group.iter().any(|&(choose, set)| {
@@ -2002,12 +2263,12 @@ impl Solver {
                 if members.as_ref().is_none_or(Vec::is_empty) {
                     // A set with no value of its own (or an empty one a
                     // choose is committed into) takes a fresh member.
-                    match self.mint_element_value(elem_sort, &mut used, manager) {
+                    match self.mint_element_value(elem_sort, used, manager) {
                         Some(v) => {
                             used.insert(v);
                             fresh_pool.push(v);
                         }
-                        None => return,
+                        None => return false,
                     }
                 }
             }
@@ -2028,7 +2289,7 @@ impl Solver {
                 sets,
                 committed_members: &committed_members,
                 excluded: &excluded,
-                values: &values,
+                values,
                 proxy_of: &proxy_of,
                 fixed: &fixed,
                 constraints: &choose_constraints,
@@ -2108,28 +2369,19 @@ impl Solver {
             let mut chosen: Vec<TermId> = Vec::new();
             let found = search(&plans, &fresh_pool, &mut picks, &mut chosen, &ctx);
             if !found {
-                return;
+                return false;
             }
             keep.extend(chosen.iter().copied());
             for (plan, &v) in plans.iter().zip(&chosen) {
                 let &(_, first_set) = &plan.group[0];
-                let class = peers_of(first_set, &peers);
+                let class = peers_of(first_set, peers);
                 // The set gains the value when a member is committed into it
                 // (an empty value under a committed-true membership), or
                 // when the value is a pin or hint the nonempty value lacks.
                 if (plan.empty_but_member || plan.members.as_ref().is_some_and(|m| !m.is_empty()))
                     && !plan.members.as_ref().is_some_and(|m| m.contains(&v))
                 {
-                    grew |= grow_set(
-                        first_set,
-                        v,
-                        &class,
-                        &mut classes,
-                        &mut values,
-                        &mut fresh,
-                        &mut used,
-                        &keep,
-                    );
+                    grew |= grow_set(first_set, v, &class, classes, values, fresh, used, &keep);
                 }
                 for &(choose, _) in &plan.group {
                     choose_values.insert(choose, Some(v));
@@ -2151,19 +2403,11 @@ impl Solver {
                     match committed_members.get(&(choose, other)).copied().flatten() {
                         Some(true) => {
                             if excluded.get(&other).is_some_and(|xs| xs.contains(v)) {
-                                return;
+                                return false;
                             }
-                            let class = peers_of(other, &peers);
-                            grew |= grow_set(
-                                other,
-                                *v,
-                                &class,
-                                &mut classes,
-                                &mut values,
-                                &mut fresh,
-                                &mut used,
-                                &keep,
-                            );
+                            let class = peers_of(other, peers);
+                            grew |=
+                                grow_set(other, *v, &class, classes, values, fresh, used, &keep);
                         }
                         Some(false) => {
                             if values
@@ -2172,7 +2416,7 @@ impl Solver {
                                 .flatten()
                                 .is_some_and(|m| m.contains(v))
                             {
-                                return;
+                                return false;
                             }
                             excluded.entry(other).or_default().insert(*v);
                         }
@@ -2184,18 +2428,18 @@ impl Solver {
                 break;
             }
             // Every compound over a grown class reads its operands again.
-            for &t in &order {
+            for &t in order {
                 if !is_opaque_set(t, manager) {
                     values.remove(&t);
                 }
             }
-            for &t in &order {
-                structural_value(t, &mut values, &peers, &elem_values, &ite_branch, manager);
+            for &t in order {
+                structural_value(t, values, peers, elem_values, ite_branch, manager);
             }
         }
 
         if choose_values.values().any(Option::is_none) {
-            return;
+            return false;
         }
         for (choose, value) in choose_values {
             if let Some(v) = value {
@@ -2205,6 +2449,21 @@ impl Solver {
             }
         }
 
+        true
+    }
+
+    fn synth_publish_opaque_sets(
+        &mut self,
+        elem_sort: SortId,
+        sets: &[TermId],
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &SortSynth,
+    ) -> Vec<TermId> {
+        let eq_true = &st.eq_true;
+        let peers = &st.peers;
+        let values = &st.values;
+        let peers_of = synth_peers_of;
         // ======== publish: opaque terms only (compounds fold structurally) ========
         let mut installed: Vec<TermId> = Vec::new();
         let debug = tracing::enabled!(target: "nixie_solver::model", tracing::Level::DEBUG);
@@ -2221,7 +2480,7 @@ impl Solver {
                         .cloned()
                         .flatten()
                         .map(|v| v.iter().map(|e| printer.print_term(*e)).collect::<Vec<_>>()),
-                    peers_of(t, &peers)
+                    peers_of(t, peers)
                         .iter()
                         .map(|p| printer.print_term(*p))
                         .collect::<Vec<_>>()
@@ -2310,6 +2569,26 @@ impl Solver {
             }
         }
 
+        installed
+    }
+
+    fn synth_verify_or_rollback(
+        &mut self,
+        survey: &ModelSurvey,
+        elem_sort: SortId,
+        elements: &[TermId],
+        sets: &[TermId],
+        installed: &[TermId],
+        model: &mut Model,
+        manager: &mut TermManager,
+        st: &SortSynth,
+    ) {
+        let debug = tracing::enabled!(target: "nixie_solver::model", tracing::Level::DEBUG);
+        let target = &st.target;
+        let eq_true = &st.eq_true;
+        let eq_false = &st.eq_false;
+        let subset_true = &st.subset_true;
+        let subset_false = &st.subset_false;
         // ======== verify, then roll back on any definite mismatch ========
         // Commitments first (the atoms are cheap to read while `manager`
         // is freely borrowable); the view second.
@@ -2400,7 +2679,7 @@ impl Solver {
             // sets). Declining keeps that out of the model whatever left
             // the atom free.
             if ok {
-                for &(a, b) in &eq_false {
+                for &(a, b) in eq_false {
                     if view.set_eq(a, b) == Some(true) {
                         if debug {
                             tracing::debug!(target: "nixie_solver::model",
@@ -2416,7 +2695,7 @@ impl Solver {
                 }
             }
             if ok {
-                for &(a, b) in &subset_false {
+                for &(a, b) in subset_false {
                     if view.subset(a, b) == Some(true) {
                         if debug {
                             tracing::debug!(target: "nixie_solver::model",
@@ -2471,7 +2750,7 @@ impl Solver {
                     installed.len()
                 );
             }
-            for t in &installed {
+            for t in installed {
                 model.remove(*t);
             }
         } else if debug {

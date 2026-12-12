@@ -5,6 +5,7 @@ mod cache;
 mod checkpoint;
 mod checkpointing;
 mod cicd;
+mod cli_args;
 mod core_min;
 // The dashboards: `perf` under `bench`, `live` under `dashboard` (which
 // needs `server` too); the module's own lines gate the two, and without the
@@ -195,35 +196,35 @@ impl CliConfig {
     /// Merge configuration with command-line arguments
     fn merge_with_args(&self, args: &mut Args) {
         // Only apply config if arg is not explicitly set
-        if args.verbosity == Verbosity::Normal
+        if args.output.verbosity == Verbosity::Normal
             && self.verbosity.is_some()
             && let Some(ref v) = self.verbosity
         {
             match v.as_str() {
-                "quiet" => args.verbosity = Verbosity::Quiet,
-                "verbose" => args.verbosity = Verbosity::Verbose,
-                "debug" => args.verbosity = Verbosity::Debug,
-                "trace" => args.verbosity = Verbosity::Trace,
+                "quiet" => args.output.verbosity = Verbosity::Quiet,
+                "verbose" => args.output.verbosity = Verbosity::Verbose,
+                "debug" => args.output.verbosity = Verbosity::Debug,
+                "trace" => args.output.verbosity = Verbosity::Trace,
                 _ => {}
             }
         }
 
-        if self.timeout.is_some() && args.timeout == 0 {
-            args.timeout = self.timeout.unwrap_or(0);
+        if self.timeout.is_some() && args.solve.timeout == 0 {
+            args.solve.timeout = self.timeout.unwrap_or(0);
         }
 
-        if self.threads.is_some() && args.threads == 4 {
-            args.threads = self.threads.unwrap_or(4);
+        if self.threads.is_some() && args.portfolio.threads == 4 {
+            args.portfolio.threads = self.threads.unwrap_or(4);
         }
 
-        if self.parallel.is_some() && !args.parallel {
-            args.parallel = self.parallel.unwrap_or(false);
+        if self.parallel.is_some() && !args.portfolio.parallel {
+            args.portfolio.parallel = self.parallel.unwrap_or(false);
         }
 
         if let Some(color) = self.color
             && !color
         {
-            args.no_color = true;
+            args.output.no_color = true;
         }
     }
 }
@@ -265,383 +266,56 @@ struct Args {
     #[arg(value_name = "FILE")]
     input: Vec<PathBuf>,
 
-    /// Output file. If not provided, writes to stdout.
-    #[arg(short, long, value_name = "FILE")]
-    output: Option<PathBuf>,
-
-    /// Set the logic (e.g., QF_LIA, QF_BV, ALL)
-    #[arg(short, long)]
-    logic: Option<String>,
-
-    /// Verbosity level
-    #[arg(short, long, value_enum, default_value = "normal")]
-    verbosity: Verbosity,
-
-    /// Enable quiet mode (equivalent to --verbosity quiet)
-    #[arg(short, long)]
-    quiet: bool,
-
     /// Run in interactive mode (REPL)
     #[arg(short, long)]
     interactive: bool,
-
-    /// Timeout in seconds (0 = no timeout)
-    #[arg(short, long, default_value = "0")]
-    timeout: u64,
-
-    /// Enable parallel solving
-    #[arg(long)]
-    parallel: bool,
-
-    /// Number of threads for parallel solving
-    #[arg(long, default_value = "4")]
-    threads: usize,
-
-    /// Output format
-    #[arg(short = 'f', long, value_enum, default_value = "smtlib")]
-    format: OutputFormat,
-
-    /// Disable colored output
-    #[arg(long)]
-    no_color: bool,
 
     /// Recursive directory processing
     #[arg(short = 'R', long)]
     recursive: bool,
 
-    /// Show timing information
-    #[arg(long)]
-    time: bool,
-
-    /// Show statistics
-    #[arg(long)]
-    stats: bool,
-
-    /// Show memory usage
-    #[arg(long)]
-    memory: bool,
-
     /// Watch mode - rerun on file changes
     #[arg(short, long)]
     watch: bool,
-
-    /// Show progress bar for long operations
-    #[arg(long)]
-    progress: bool,
-
-    /// SMT-COMP compatible output mode
-    #[arg(long)]
-    smtcomp: bool,
-
-    /// Enable profiling mode with detailed performance metrics
-    #[arg(long)]
-    profile: bool,
-
-    /// Run as LSP (Language Server Protocol) server for IDE integration
-    #[arg(long)]
-    lsp: bool,
-
-    /// Run as REST API HTTP server
-    #[arg(long)]
-    server: bool,
-
-    /// Port for the REST API server (default: 8080)
-    #[arg(long, default_value = "8080")]
-    port: u16,
-
-    /// Serve a live dashboard of the solve: the search's own counters, and
-    /// pause and cancel buttons that reach the solver
-    #[arg(long)]
-    dashboard: bool,
-
-    /// Port for the web dashboard (default: 8080)
-    #[arg(long, default_value = "8080")]
-    dashboard_port: u16,
 
     /// Generate shell completion script for the specified shell
     #[arg(long, value_name = "SHELL")]
     completions: Option<Shell>,
 
-    /// Input format (auto-detect by default)
-    #[arg(long, value_enum)]
-    input_format: Option<InputFormat>,
-
-    /// Read DIMACS format input (CNF SAT problems)
-    #[arg(long)]
-    dimacs: bool,
-
-    /// Read WCNF (weighted CNF) input and solve it as MaxSAT through nixie-opt:
-    /// prints `unsat` (hard clauses unsatisfiable), `optimal <cost>`, `sat
-    /// <cost>` when a model of that cost was found without the proof, or
-    /// `unknown`. A `.wcnf` file selects this path on its own.
-    #[arg(long)]
-    maxsat: bool,
-
-    /// Write output in DIMACS format
-    #[arg(long)]
-    dimacs_output: bool,
-
-    /// Write output in TPTP SZS status format (Theorem/CounterSatisfiable)
-    #[arg(long)]
-    tptp_output: bool,
-
-    /// Resource limit: maximum memory in MB (0 = no limit)
-    #[arg(long, default_value = "0")]
-    memory_limit: u64,
-
-    /// Resource limit: maximum number of conflicts (0 = no limit)
-    #[arg(long, default_value = "0")]
-    conflict_limit: u64,
-
-    /// Resource limit: maximum number of decisions (0 = no limit)
-    #[arg(long, default_value = "0")]
-    decision_limit: u64,
-
-    /// Resource limit: total MBQI rounds for a solve (0 = solver default)
-    #[arg(long, default_value = "0")]
-    mbqi_max_rounds: u64,
-
-    /// Minimize the satisfying model (find minimal solution)
-    #[arg(long)]
-    minimize_model: bool,
-
-    /// Validate proof after solving (for UNSAT results)
-    #[arg(long)]
-    validate_proof: bool,
-
-    /// Enable preprocessing and simplification
-    #[arg(long)]
-    simplify: bool,
-
-    /// Solver strategy: cdcl, dpll, portfolio, or local-search
-    #[arg(long)]
-    strategy: Option<String>,
-
-    /// Enumerate all models (find all satisfying assignments)
-    #[arg(long)]
-    enumerate_models: bool,
-
-    /// Maximum number of models to find (0 = unlimited, only with --enumerate-models)
-    #[arg(long, default_value = "0")]
-    max_models: usize,
-
-    /// Count satisfying models (use --count-method to choose exact or approximate)
-    #[arg(long)]
-    count_models: bool,
-
-    /// Model counting method: exact or approximate (default: approximate)
-    #[arg(long, default_value = "approximate")]
-    count_method: String,
-
-    /// Number of samples for approximate counting (default: 1000)
-    #[arg(long, default_value = "1000")]
-    count_samples: usize,
-
-    /// Export model count to JSON file
-    #[arg(long, value_name = "FILE")]
-    count_export: Option<PathBuf>,
-
-    /// Optimization mode. With DIMACS or WCNF input it selects the MaxSAT
-    /// path, as `--maxsat` does. It has no effect on SMT-LIB2 input:
-    /// optimization over SMT formulas is the library's `Optimizer`, the
-    /// REST server's `/optimize` and the wasm `optimize` API, not an
-    /// SMT-LIB command.
-    #[arg(long)]
-    optimize: bool,
-
-    /// Enable result caching (cache solutions for repeated problems)
-    #[arg(long)]
-    cache: bool,
-
-    /// Cache directory path (default: ~/.nixie/cache)
-    #[arg(long)]
-    cache_dir: Option<PathBuf>,
-
-    /// Benchmark tracking file (track and compare performance over time)
-    #[arg(long)]
-    benchmark_file: Option<PathBuf>,
-
-    /// Theory-specific optimizations (e.g., "lia:fastpath", "bv:bitblast")
-    #[arg(long)]
-    theory_opt: Vec<String>,
-
-    /// Enhanced error reporting with suggestions and hints
-    #[arg(long)]
-    enhanced_errors: bool,
-
-    /// Validate syntax only without solving
-    #[arg(long)]
-    validate_only: bool,
-
-    /// Export statistics to file (CSV or JSON based on extension)
-    #[arg(long, value_name = "FILE")]
-    export_stats: Option<PathBuf>,
-
-    /// Format and pretty-print SMT-LIB2 files without solving
-    #[arg(long)]
-    format_smtlib: bool,
-
-    /// Indentation width for formatted output (default: 2)
-    #[arg(long, default_value = "2")]
-    indent_width: usize,
-
-    /// Use a solver configuration preset.  Two domains: SMT-layer presets
-    /// for SMT-LIB2 input (fast, balanced, thorough, minimal) and SAT-core
-    /// presets for DIMACS/CNF input (default, industrial, random,
-    /// cryptographic, hardware, aggressive, conservative, glucose, minisat,
-    /// cadical).  Unknown names are rejected.
-    #[arg(long)]
-    preset: Option<String>,
-
-    /// Analyze query complexity without solving (shows problem statistics and characteristics)
-    #[arg(long)]
-    analyze: bool,
-
-    /// Show problem classification and recommended solver settings
-    #[arg(long)]
-    classify: bool,
-
-    /// Automatically tune solver based on problem characteristics
-    #[arg(long)]
-    auto_tune: bool,
-
     /// Show practical usage examples for various features
     #[arg(long)]
     examples: bool,
-
-    /// Extract UNSAT core (minimal unsatisfiable subset of assertions)
-    #[arg(long)]
-    unsat_core: bool,
-
-    /// Minimize UNSAT core (find smallest unsatisfiable subset)
-    #[arg(long)]
-    minimize_core: bool,
-
-    /// Generate proof tree in DOT format for visualization
-    #[arg(long, value_name = "FILE")]
-    proof_dot: Option<PathBuf>,
-
-    /// Validate model against original assertions
-    #[arg(long)]
-    validate_model: bool,
-
-    /// Return sat/unsat only after independent model/LRAT certification
-    #[arg(long, default_value_t = false)]
-    certified_mode: bool,
-
-    /// Enable incremental solving mode (supports push/pop)
-    #[arg(long)]
-    incremental: bool,
-
-    /// Use the ML-guided tactic selector (nixie-ml) to pick a solver posture
-    /// per formula and learn from outcomes (off by default)
-    #[arg(long)]
-    ml_tactic_selection: bool,
-
-    /// Enable parallel portfolio solving (run multiple strategies concurrently)
-    #[arg(long)]
-    portfolio_mode: bool,
-
-    /// Portfolio timeout in seconds (0 = use default timeout)
-    #[arg(long, default_value = "0")]
-    portfolio_timeout: u64,
-
-    /// Verify proof correctness (for UNSAT results with proofs)
-    #[arg(long)]
-    verify_proof: bool,
-
-    /// Proof file to verify (optional, reads from solver output if not specified)
-    #[arg(long, value_name = "FILE")]
-    proof_file: Option<PathBuf>,
-
-    /// Enable binary proof logging; writes a proof log to FILE after each solve
-    #[arg(long, value_name = "FILE")]
-    proof_log: Option<PathBuf>,
-
-    /// Load a binary proof log and verify it offline.
-    /// Exits printing "PROOF VALID" or "PROOF INVALID: `<reason>`"
-    #[arg(long, value_name = "FILE")]
-    verify_proof_log: Option<PathBuf>,
-
-    /// Enable checkpointing for long-running tasks
-    #[arg(long)]
-    checkpoint: bool,
-
-    /// Checkpoint directory (default: ~/.nixie/checkpoints)
-    #[arg(long)]
-    checkpoint_dir: Option<PathBuf>,
-
-    /// Checkpoint interval in seconds (default: 300 = 5 minutes)
-    #[arg(long, default_value = "300")]
-    checkpoint_interval: u64,
-
-    /// Resume from the latest checkpoint
-    #[arg(long)]
-    resume: bool,
-
-    /// Resume from a specific checkpoint file
-    #[arg(long, value_name = "FILE")]
-    resume_from: Option<PathBuf>,
-
-    /// Analyze dependencies between assertions (shows symbol usage and relationships)
-    #[arg(long)]
-    dependencies: bool,
-
-    /// Show detailed dependency information (per-assertion breakdown)
-    #[arg(long)]
-    dependencies_detailed: bool,
-
-    /// Export dependency graph to JSON file
-    #[arg(long, value_name = "FILE")]
-    dependencies_export: Option<PathBuf>,
-
-    /// Run diagnostic checks to identify potential issues in the problem
-    #[arg(long)]
-    diagnostic: bool,
-
-    /// Export diagnostic report to JSON file
-    #[arg(long, value_name = "FILE")]
-    diagnostic_export: Option<PathBuf>,
 
     /// Start interactive tutorial mode (optionally specify section: intro, basic, theories, advanced, cli)
     #[arg(long)]
     tutorial: Option<Option<String>>,
 
-    /// Enable CI/CD mode with machine-readable output
-    #[arg(long)]
-    cicd: bool,
+    #[command(flatten)]
+    output: cli_args::OutputArgs,
 
-    /// Export CI/CD report to JSON file
-    #[arg(long, value_name = "FILE")]
-    cicd_report: Option<PathBuf>,
+    #[command(flatten)]
+    solve: cli_args::SolveArgs,
 
-    /// Exit with non-zero code on any errors
-    #[arg(long)]
-    cicd_strict: bool,
+    #[command(flatten)]
+    models: cli_args::ModelEnumArgs,
 
-    /// Enable interpolation mode for Craig interpolant generation
-    #[arg(long)]
-    interpolate: bool,
+    #[command(flatten)]
+    server: cli_args::ServerArgs,
 
-    /// Output format for interpolation (smtlib, text, json)
-    #[arg(long, value_name = "FORMAT", default_value = "smtlib")]
-    interpolate_format: String,
+    #[command(flatten)]
+    portfolio: cli_args::PortfolioArgs,
 
-    /// Interpolation algorithm (mcmillan, pudlak, huang)
-    #[arg(long, value_name = "ALGORITHM")]
-    interpolate_algorithm: Option<String>,
+    #[command(flatten)]
+    proof: cli_args::ProofArgs,
 
-    /// Run as distributed coordinator at HOST:PORT
-    #[arg(long, value_name = "HOST:PORT")]
-    coordinator: Option<String>,
+    #[command(flatten)]
+    checkpoint: cli_args::CheckpointArgs,
 
-    /// Run as distributed worker connecting to coordinator at HOST:PORT
-    #[arg(long, value_name = "HOST:PORT")]
-    worker: Option<String>,
+    #[command(flatten)]
+    analysis: cli_args::AnalysisArgs,
 
-    /// Number of cubes to generate for distributed solving (default: 64)
-    #[arg(long, default_value = "64")]
-    num_cubes: usize,
+    #[command(flatten)]
+    distributed: cli_args::DistributedArgs,
 }
 
 /// Input format for problems
@@ -720,7 +394,7 @@ async fn cli_main() {
     // Validate `--preset` before any work starts: a typo must abort the run,
     // never silently solve with an unintended default configuration (the
     // pre-fix behaviour ignored unknown names entirely).
-    if let Some(ref preset) = args.preset
+    if let Some(ref preset) = args.solve.preset
         && let Err(e) = parse_preset(preset)
     {
         eprintln!("error: {e}");
@@ -771,7 +445,7 @@ async fn cli_main() {
     }
 
     // Handle LSP mode (feature `lsp`).
-    if args.lsp {
+    if args.server.lsp {
         #[cfg(feature = "lsp")]
         if let Err(e) = lsp::run_lsp_server().await {
             eprintln!("LSP server error: {}", e);
@@ -784,9 +458,9 @@ async fn cli_main() {
     }
 
     // Handle REST API server mode (feature `server`).
-    if args.server {
+    if args.server.server {
         #[cfg(feature = "server")]
-        if let Err(e) = server::run_server(args.port).await {
+        if let Err(e) = server::run_server(args.server.port).await {
             eprintln!("REST API server error: {}", e);
             std::process::exit(1);
         }
@@ -797,12 +471,12 @@ async fn cli_main() {
     }
 
     // Handle distributed worker mode (feature `distributed`).
-    if let Some(ref coordinator_addr) = args.worker {
+    if let Some(ref coordinator_addr) = args.distributed.worker {
         #[cfg(feature = "distributed")]
         {
             let config = distributed::DistributedConfig {
                 address: coordinator_addr.clone(),
-                num_cubes: args.num_cubes,
+                num_cubes: args.distributed.num_cubes,
                 ..Default::default()
             };
             if let Err(e) = distributed::run_worker(&config) {
@@ -819,7 +493,7 @@ async fn cli_main() {
     }
 
     // Handle distributed coordinator mode (feature `distributed`).
-    if let Some(ref bind_addr) = args.coordinator {
+    if let Some(ref bind_addr) = args.distributed.coordinator {
         #[cfg(feature = "distributed")]
         {
             // Read input script first
@@ -846,7 +520,7 @@ async fn cli_main() {
 
             let config = distributed::DistributedConfig {
                 address: bind_addr.clone(),
-                num_cubes: args.num_cubes,
+                num_cubes: args.distributed.num_cubes,
                 ..Default::default()
             };
 
@@ -871,7 +545,7 @@ async fn cli_main() {
     // `--tptp-output` is the TPTP front end's SZS rendering; without the
     // front end it has nothing to render (feature `tptp`).
     #[cfg(not(feature = "tptp"))]
-    if args.tptp_output {
+    if args.output.tptp_output {
         feature_missing("--tptp-output", "tptp");
     }
 
@@ -884,13 +558,15 @@ async fn cli_main() {
     // and a cancel that reach the solver – and goes away with the process.
     // It comes after the configuration file is merged, so a `parallel` or a
     // `threads` set there is refused like one on the command line.
-    if args.dashboard {
+    if args.server.dashboard {
         #[cfg(feature = "dashboard")]
         {
             // The page shows one search. With several solving at once there is
             // no "the" search whose counters it could show, so the two ways of
             // asking for that are refused rather than shown a mix.
-            if args.parallel || (args.threads != DEFAULT_THREADS && args.threads >= 1) {
+            if args.portfolio.parallel
+                || (args.portfolio.threads != DEFAULT_THREADS && args.portfolio.threads >= 1)
+            {
                 eprintln!(
                     "error: --dashboard follows one search: it goes with neither --parallel nor a \
                      --threads other than {DEFAULT_THREADS}"
@@ -903,7 +579,8 @@ async fn cli_main() {
             if !is_timeout_supervisor(&args) {
                 let state = dashboard::DashboardState::new();
                 if let Err(e) =
-                    dashboard::serve(std::sync::Arc::clone(&state), args.dashboard_port).await
+                    dashboard::serve(std::sync::Arc::clone(&state), args.server.dashboard_port)
+                        .await
                 {
                     eprintln!("Dashboard server error: {e}");
                     std::process::exit(1);
@@ -922,7 +599,7 @@ async fn cli_main() {
     // be starved by the abandoned, CPU-bound solver under load.
     if std::env::var_os(TIMEOUT_SUPERVISOR_GUARD).is_some() {
         // We are the supervised child. The parent process owns the real
-        // deadline (`args.timeout`) and kills us promptly when it fires, so we
+        // deadline (`args.solve.timeout`) and kills us promptly when it fires, so we
         // solve directly on the main thread with no in-process timer of our own
         // -- that keeps the ordinary (fast) solve off the thread-handoff path,
         // which itself can starve under heavy load.
@@ -934,9 +611,9 @@ async fn cli_main() {
         // and keep a core pegged on the abandoned solve. The backstop thread
         // merely sleeps -- it does not compete for CPU with the solve -- and
         // guarantees an orphan eventually terminates instead of leaking a core.
-        let backstop = args.timeout.saturating_mul(4).saturating_add(30);
-        SUPERVISED_TIMEOUT_SECS.store(args.timeout, std::sync::atomic::Ordering::Relaxed);
-        args.timeout = 0;
+        let backstop = args.solve.timeout.saturating_mul(4).saturating_add(30);
+        SUPERVISED_TIMEOUT_SECS.store(args.solve.timeout, std::sync::atomic::Ordering::Relaxed);
+        args.solve.timeout = 0;
         let _ = std::thread::Builder::new()
             .name("nixie-orphan-guard".to_string())
             .spawn(move || {
@@ -951,10 +628,10 @@ async fn cli_main() {
     }
 
     // Determine verbosity level
-    let verbosity = if args.quiet {
+    let verbosity = if args.output.quiet {
         Verbosity::Quiet
     } else {
-        args.verbosity
+        args.output.verbosity
     };
 
     // `--threads N`, when explicitly set (i.e. != the clap default), sizes the
@@ -962,9 +639,9 @@ async fn cli_main() {
     // `execute_and_format` – routes a single-problem solve through the
     // N-worker portfolio. Configure the pool here, once, before any parallel
     // work starts. (`build_global` fails harmlessly if a pool already exists.)
-    if args.threads != DEFAULT_THREADS && args.threads >= 1 {
+    if args.portfolio.threads != DEFAULT_THREADS && args.portfolio.threads >= 1 {
         let _ = rayon::ThreadPoolBuilder::new()
-            .num_threads(args.threads)
+            .num_threads(args.portfolio.threads)
             .build_global();
     }
 
@@ -998,7 +675,7 @@ async fn cli_main() {
     }
 
     // Handle --verify-proof-log before creating a solving context.
-    if let Some(ref log_path) = args.verify_proof_log {
+    if let Some(ref log_path) = args.proof.verify_proof_log {
         match Context::verify_proof_log(log_path) {
             Ok(result) => {
                 if result.is_valid() {
@@ -1021,7 +698,7 @@ async fn cli_main() {
 
     // Set logic if provided (`HORN` is routed to Spacer in `execute_and_format`
     // rather than configured on the CDCL(T) context).
-    if let Some(logic) = &args.logic
+    if let Some(logic) = &args.solve.logic
         && logic != "HORN"
         && let Err(e) = ctx.set_logic(logic)
     {
@@ -1042,7 +719,7 @@ async fn cli_main() {
     // performs the same check per file in `processor`, so mixed-format
     // batches still solve every file the preset does apply to.)
     let sat_preset_on_stream = matches!(
-        args.preset.as_deref().map(parse_preset),
+        args.solve.preset.as_deref().map(parse_preset),
         Some(Ok(CliPreset::Sat(_)))
     );
 
@@ -1052,12 +729,12 @@ async fn cli_main() {
             eprintln!(
                 "error: preset `{}` configures the SAT core and only applies to \
                  DIMACS/CNF input (`--dimacs`); it has no effect on SMT-LIB2 input",
-                args.preset.as_deref().unwrap_or_default()
+                args.solve.preset.as_deref().unwrap_or_default()
             );
             std::process::exit(2);
         }
         run_interactive(&mut ctx, &args, verbosity);
-    } else if args.incremental {
+    } else if args.solve.incremental {
         // Incremental mode streams top-level commands against a single
         // persistent context (carried across files), honoring push/pop and
         // cross-file declarations – see `incremental::run_incremental`.
@@ -1065,7 +742,7 @@ async fn cli_main() {
             eprintln!(
                 "error: preset `{}` configures the SAT core and only applies to \
                  DIMACS/CNF input (`--dimacs`); it has no effect on SMT-LIB2 input",
-                args.preset.as_deref().unwrap_or_default()
+                args.solve.preset.as_deref().unwrap_or_default()
             );
             std::process::exit(2);
         }
@@ -1075,7 +752,7 @@ async fn cli_main() {
             eprintln!(
                 "error: preset `{}` configures the SAT core and only applies to \
                  DIMACS/CNF input (`--dimacs`); it has no effect on SMT-LIB2 input",
-                args.preset.as_deref().unwrap_or_default()
+                args.solve.preset.as_deref().unwrap_or_default()
             );
             std::process::exit(2);
         }
@@ -1085,7 +762,7 @@ async fn cli_main() {
             eprintln!(
                 "error: preset `{}` configures the SAT core and only applies to \
                  DIMACS/CNF input (`--dimacs`); it has no effect on SMT-LIB2 input",
-                args.preset.as_deref().unwrap_or_default()
+                args.solve.preset.as_deref().unwrap_or_default()
             );
             std::process::exit(2);
         }
@@ -1204,7 +881,7 @@ fn apply_preset(ctx: &mut Context, preset: SmtPreset) {
 /// modes) or per-file (mixed-format batches).
 pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(), String> {
     // Wire binary proof logging path if requested.
-    if let Some(ref log_path) = args.proof_log {
+    if let Some(ref log_path) = args.proof.proof_log {
         ctx.set_proof_log_path(Some(log_path.clone()));
     }
     // Apply preset first if specified.  SAT-core presets deliberately do
@@ -1213,7 +890,7 @@ pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(),
     // which only the per-file dispatch in `processor` knows.  The format
     // paths reject domain mismatches; `main` rejects them for stream modes.
     let mut preset_err = None;
-    if let Some(ref preset) = args.preset {
+    if let Some(ref preset) = args.solve.preset {
         match parse_preset(preset) {
             Ok(CliPreset::Smt(p)) => apply_preset(ctx, p),
             Ok(CliPreset::Sat(_)) => {}
@@ -1223,7 +900,7 @@ pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(),
             Err(e) => preset_err = Some(e),
         }
     }
-    if args.certified_mode {
+    if args.solve.certified_mode {
         // This is an embedding-level policy, not merely an initial SMT-LIB
         // option: input scripts must not be able to turn off a guarantee the
         // caller requested on the command line.
@@ -1237,14 +914,17 @@ pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(),
     // they used to be written under the *unrecognised* keys
     // `conflict-limit`/`decision-limit`, which `set_option` silently records
     // but never consults, so the limits were never actually enforced.
-    if args.conflict_limit > 0 {
-        ctx.set_option("max-conflicts", &format!("{}", args.conflict_limit));
+    if args.solve.conflict_limit > 0 {
+        ctx.set_option("max-conflicts", &format!("{}", args.solve.conflict_limit));
     }
-    if args.decision_limit > 0 {
-        ctx.set_option("max-decisions", &format!("{}", args.decision_limit));
+    if args.solve.decision_limit > 0 {
+        ctx.set_option("max-decisions", &format!("{}", args.solve.decision_limit));
     }
-    if args.mbqi_max_rounds > 0 {
-        ctx.set_option("mbqi-max-rounds", &format!("{}", args.mbqi_max_rounds));
+    if args.solve.mbqi_max_rounds > 0 {
+        ctx.set_option(
+            "mbqi-max-rounds",
+            &format!("{}", args.solve.mbqi_max_rounds),
+        );
     }
     // `--memory-limit` has no corresponding lever in `nixie-solver` today: a
     // real wall-clock/heap bound would require either an unsafe global
@@ -1253,19 +933,19 @@ pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(),
     // non-pure-Rust FFI dependency). Rather than silently accepting the flag
     // and doing nothing, tell the user honestly that it is not enforced so
     // they do not mistake "not enforced" for "impossible to exceed".
-    if args.memory_limit > 0 && !args.quiet {
+    if args.solve.memory_limit > 0 && !args.output.quiet {
         eprintln!(
             "warning: --memory-limit {} is accepted but not enforced by this build \
              (no memory-tracking backend); solving will proceed without a memory bound",
-            args.memory_limit
+            args.solve.memory_limit
         );
     }
 
     // Apply solver options
-    if args.simplify {
+    if args.solve.simplify {
         ctx.set_option("simplify", "true");
     }
-    if args.validate_proof {
+    if args.proof.validate_proof {
         ctx.set_option("produce-proofs", "true");
         ctx.set_option("validate-proofs", "true");
     }
@@ -1273,21 +953,21 @@ pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(),
     // (see `execute_and_format`), but core *tracking* has to be switched on
     // before `check-sat` runs or there is nothing to extract; without this
     // the CLI always reported an error instead of a core.
-    if args.unsat_core || args.minimize_core {
+    if args.solve.unsat_core || args.solve.minimize_core {
         ctx.set_option("produce-unsat-cores", "true");
     }
-    if let Some(ref strategy) = args.strategy {
+    if let Some(ref strategy) = args.solve.strategy {
         ctx.set_option("strategy", strategy);
         match strategy.as_str() {
             // "cdcl" is the (only) search engine `nixie-solver` implements
             // for non-portfolio runs, so requesting it is always honored.
             "cdcl" => {}
             // Routed to the real parallel-portfolio path in
-            // `execute_and_format` (see the `args.portfolio_mode ||
+            // `execute_and_format` (see the `args.portfolio.portfolio_mode ||
             // strategy == "portfolio"` check there).
             "portfolio" => {}
             other => {
-                if !args.quiet {
+                if !args.output.quiet {
                     eprintln!(
                         "warning: --strategy {other} is not implemented by this build; \
                          falling back to the default CDCL search"
@@ -1303,7 +983,7 @@ pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(),
     // accepting them and doing nothing (see `format::print_examples` /
     // `--help`, which is intentionally worded to describe intent rather than
     // guaranteed behaviour for these).
-    if args.minimize_model && !args.quiet {
+    if args.solve.minimize_model && !args.output.quiet {
         eprintln!(
             "warning: --minimize-model is accepted but model minimization is not yet \
              implemented; the first model found is reported as-is"
@@ -1315,17 +995,17 @@ pub(crate) fn apply_solver_options(ctx: &mut Context, args: &Args) -> Result<(),
     // only means anything together with `--enumerate-models`; flag the
     // combination that leaves it completely inert, mirroring the other
     // dead-flag warnings in this function.
-    if args.max_models > 0 && !args.enumerate_models && !args.quiet {
+    if args.models.max_models > 0 && !args.models.enumerate_models && !args.output.quiet {
         eprintln!(
             "warning: --max-models {} has no effect without --enumerate-models",
-            args.max_models
+            args.models.max_models
         );
     }
-    if !args.theory_opt.is_empty() && !args.quiet {
+    if !args.solve.theory_opt.is_empty() && !args.output.quiet {
         eprintln!(
             "warning: --theory-opt is accepted but theory-specific tuning knobs are not yet \
              implemented; the requested settings ({}) have no effect",
-            args.theory_opt.join(", ")
+            args.solve.theory_opt.join(", ")
         );
     }
 
@@ -1353,11 +1033,11 @@ const TIMEOUT_SUPERVISOR_GUARD: &str = "NIXIE_TIMEOUT_SUPERVISED";
 /// command line: the ordinary solving modes, where the deadline is worth a
 /// process of their own.
 fn timeout_supervises(args: &Args) -> bool {
-    args.timeout > 0
+    args.solve.timeout > 0
         && !args.interactive
         && !args.watch
-        && !args.portfolio_mode
-        && args.strategy.as_deref() != Some("portfolio")
+        && !args.portfolio.portfolio_mode
+        && args.solve.strategy.as_deref() != Some("portfolio")
 }
 
 /// Whether this process is that supervisor – the one that re-executes the
@@ -1372,7 +1052,7 @@ fn is_timeout_supervisor(args: &Args) -> bool {
 }
 
 /// In a supervised child, the `--timeout` the parent enforces (the child's
-/// own `args.timeout` is zeroed). A solver that can answer usefully before
+/// own `args.solve.timeout` is zeroed). A solver that can answer usefully before
 /// the kill – MaxSAT's best model as `sat <cost>` – reads its deadline here.
 pub(crate) static SUPERVISED_TIMEOUT_SECS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -1418,7 +1098,7 @@ fn supervise_timeout(args: &Args) {
         Err(_) => return, // could not spawn; fall back in-process
     };
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(args.timeout);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(args.solve.timeout);
 
     loop {
         match child.try_wait() {
@@ -1440,12 +1120,12 @@ fn supervise_timeout(args: &Args) {
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            if args.smtcomp {
+            if args.output.smtcomp {
                 println!("unknown");
             } else {
                 println!(
                     "; timeout: solver exceeded {}s limit, reporting unknown",
-                    args.timeout
+                    args.solve.timeout
                 );
                 println!("unknown");
             }
@@ -1847,7 +1527,7 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
         }
         dashboard.begin(&ctx.stats());
         let output = execute_and_format_inner(ctx, script, args);
-        if dashboard.finish(&ctx.stats()) && !args.smtcomp {
+        if dashboard.finish(&ctx.stats()) && !args.output.smtcomp {
             eprintln_colored(
                 args,
                 "; cancelled from the dashboard: the search was cut short, reporting unknown",
@@ -1860,12 +1540,12 @@ pub(crate) fn execute_and_format(ctx: &mut Context, script: &str, args: &Args) -
 
 fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> String {
     // If format-smtlib mode, just format and return
-    if args.format_smtlib {
-        return format_smtlib_script(script, args.indent_width);
+    if args.output.format_smtlib {
+        return format_smtlib_script(script, args.output.indent_width);
     }
 
     // If validate-only mode, just validate syntax
-    if args.validate_only {
+    if args.solve.validate_only {
         return match validate_script(script) {
             Ok(msg) => msg,
             Err(e) => format!(
@@ -1876,142 +1556,146 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
     }
 
     // If analyze mode, analyze query complexity
-    if args.analyze {
+    if args.analysis.analyze {
         let analysis = analyze_query_complexity(script);
         return format_analysis(&analysis, args);
     }
 
     // If classify mode, classify problem and provide recommendations
-    if args.classify {
+    if args.analysis.classify {
         let analysis = analyze_query_complexity(script);
         let classification = classify_problem(script, &analysis);
         return format_classification(&classification, &analysis, args);
     }
 
     // If dependency analysis mode, analyze dependencies between assertions
-    if args.dependencies || args.dependencies_detailed || args.dependencies_export.is_some() {
+    if args.analysis.dependencies
+        || args.analysis.dependencies_detailed
+        || args.analysis.dependencies_export.is_some()
+    {
         let graph = dependency::analyze_dependencies(script);
 
         // Export to JSON if requested
-        if let Some(export_path) = &args.dependencies_export {
+        if let Some(export_path) = &args.analysis.dependencies_export {
             if let Err(e) = std::fs::write(
                 export_path,
                 serde_json::to_string_pretty(&graph).unwrap_or_default(),
             ) {
                 eprintln!("Failed to export dependencies: {}", e);
-            } else if args.verbosity >= Verbosity::Normal {
+            } else if args.output.verbosity >= Verbosity::Normal {
                 println!("Dependency graph exported to {}", export_path.display());
             }
         }
 
         // Display dependency information
-        if args.dependencies || args.dependencies_detailed {
-            let detailed = args.dependencies_detailed;
+        if args.analysis.dependencies || args.analysis.dependencies_detailed {
+            let detailed = args.analysis.dependencies_detailed;
             let formatted = dependency::format_dependency_graph(&graph, detailed);
             return formatted;
         }
 
         // If only exporting, return success message
-        if args.dependencies_export.is_some() {
+        if args.analysis.dependencies_export.is_some() {
             return "Dependency analysis complete".to_string();
         }
     }
 
     // If diagnostic mode, run comprehensive problem diagnostics
-    if args.diagnostic || args.diagnostic_export.is_some() {
+    if args.analysis.diagnostic || args.analysis.diagnostic_export.is_some() {
         let result = diagnostic::diagnose_problem(script);
 
         // Export to JSON if requested
-        if let Some(export_path) = &args.diagnostic_export {
+        if let Some(export_path) = &args.analysis.diagnostic_export {
             if let Err(e) = std::fs::write(
                 export_path,
                 serde_json::to_string_pretty(&result).unwrap_or_default(),
             ) {
                 eprintln!("Failed to export diagnostic report: {}", e);
-            } else if args.verbosity >= Verbosity::Normal {
+            } else if args.output.verbosity >= Verbosity::Normal {
                 println!("Diagnostic report exported to {}", export_path.display());
             }
         }
 
         // Display diagnostic information
-        if args.diagnostic {
+        if args.analysis.diagnostic {
             let formatted = diagnostic::format_diagnostic_result(&result);
             return formatted;
         }
 
         // If only exporting, return success message
-        if args.diagnostic_export.is_some() {
+        if args.analysis.diagnostic_export.is_some() {
             return "Diagnostic check complete".to_string();
         }
     }
 
     // If interpolation mode, compute Craig interpolant
-    if args.interpolate {
-        let format = interpolate::InterpolateFormat::from_str(&args.interpolate_format)
+    if args.distributed.interpolate {
+        let format = interpolate::InterpolateFormat::from_str(&args.distributed.interpolate_format)
             .unwrap_or(interpolate::InterpolateFormat::Smtlib);
 
-        let algorithm =
-            args.interpolate_algorithm
-                .as_ref()
-                .and_then(|a| match a.to_lowercase().as_str() {
-                    "mcmillan" => Some(nixie_proof::InterpolationAlgorithm::McMillan),
-                    "pudlak" => Some(nixie_proof::InterpolationAlgorithm::Pudlak),
-                    "huang" => Some(nixie_proof::InterpolationAlgorithm::Huang),
-                    _ => None,
-                });
+        let algorithm = args
+            .distributed
+            .interpolate_algorithm
+            .as_ref()
+            .and_then(|a| match a.to_lowercase().as_str() {
+                "mcmillan" => Some(nixie_proof::InterpolationAlgorithm::McMillan),
+                "pudlak" => Some(nixie_proof::InterpolationAlgorithm::Pudlak),
+                "huang" => Some(nixie_proof::InterpolationAlgorithm::Huang),
+                _ => None,
+            });
 
         return interpolate::execute_interpolation(script, format, algorithm);
     }
 
     // If model counting mode, count satisfying models (feature `count`).
     #[cfg(not(feature = "count"))]
-    if args.count_models || args.count_export.is_some() {
+    if args.models.count_models || args.models.count_export.is_some() {
         feature_missing("--count-models", "count");
     }
     #[cfg(feature = "count")]
-    if args.count_models || args.count_export.is_some() {
-        let method = match args.count_method.as_str() {
+    if args.models.count_models || args.models.count_export.is_some() {
+        let method = match args.models.count_method.as_str() {
             "exact" => model_counter::CountingMethod::Exact,
             "approximate" => model_counter::CountingMethod::ApproximateSampling,
             _ => {
                 eprintln!(
                     "Warning: Invalid count method '{}', using approximate",
-                    args.count_method
+                    args.models.count_method
                 );
                 model_counter::CountingMethod::ApproximateSampling
             }
         };
 
-        let counter = model_counter::ModelCounter::new().with_samples(args.count_samples);
+        let counter = model_counter::ModelCounter::new().with_samples(args.models.count_samples);
 
         let result = counter.count(ctx, script, method);
 
         // Export to JSON if requested
-        if let Some(export_path) = &args.count_export {
+        if let Some(export_path) = &args.models.count_export {
             if let Err(e) = std::fs::write(
                 export_path,
                 serde_json::to_string_pretty(&result).unwrap_or_default(),
             ) {
                 eprintln!("Failed to export model count: {}", e);
-            } else if args.verbosity >= Verbosity::Normal {
+            } else if args.output.verbosity >= Verbosity::Normal {
                 println!("Model count exported to {}", export_path.display());
             }
         }
 
         // Display count information
-        if args.count_models {
+        if args.models.count_models {
             let formatted = model_counter::format_model_count(&result);
             return formatted;
         }
 
         // If only exporting, return success message
-        if args.count_export.is_some() {
+        if args.models.count_export.is_some() {
             return "Model counting complete".to_string();
         }
     }
 
     // If auto-tune mode, analyze and apply recommended settings
-    if args.auto_tune {
+    if args.solve.auto_tune {
         let analysis = analyze_query_complexity(script);
         let classification = classify_problem(script, &analysis);
         apply_auto_tune(ctx, &analysis, &classification);
@@ -2021,9 +1705,9 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
     // `(set-logic HORN)` or `--logic HORN`: constrained Horn clauses go to
     // Spacer, as z3 routes them (issue #207). The CDCL(T) stack has no logic
     // of that name.
-    if horn::is_horn_with_logic(script, args.logic.as_deref()) {
-        let timeout_secs = if args.timeout > 0 {
-            args.timeout
+    if horn::is_horn_with_logic(script, args.solve.logic.as_deref()) {
+        let timeout_secs = if args.solve.timeout > 0 {
+            args.solve.timeout
         } else {
             SUPERVISED_TIMEOUT_SECS.load(std::sync::atomic::Ordering::Relaxed)
         };
@@ -2033,10 +1717,10 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
 
     // --resume/--resume-from: replay a previously-checkpointed result for this
     // exact problem instead of re-solving, when a matching checkpoint exists.
-    if (args.resume || args.resume_from.is_some())
+    if (args.checkpoint.resume || args.checkpoint.resume_from.is_some())
         && let Some(lines) = checkpointing::try_resume(script, args)
     {
-        if args.verbosity >= Verbosity::Verbose {
+        if args.output.verbosity >= Verbosity::Verbose {
             eprintln!("; resumed result from checkpoint");
         }
         return lines.join("\n");
@@ -2050,24 +1734,26 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
     // into the parallel-solving entry point). `--strategy portfolio` requested
     // by name thus dispatches to the real parallel-portfolio solver instead of
     // silently falling through to a single-strategy solve.
-    let strategy_requests_portfolio = args.strategy.as_deref() == Some("portfolio")
+    let strategy_requests_portfolio = args.solve.strategy.as_deref() == Some("portfolio")
         || ctx.get_option("strategy") == Some("portfolio");
-    let threads_request_parallel =
-        args.threads != DEFAULT_THREADS && args.threads >= 1 && !args.parallel;
-    if args.portfolio_mode || strategy_requests_portfolio || threads_request_parallel {
-        let timeout = if args.portfolio_timeout > 0 {
-            args.portfolio_timeout
-        } else if args.timeout > 0 {
-            args.timeout
+    let threads_request_parallel = args.portfolio.threads != DEFAULT_THREADS
+        && args.portfolio.threads >= 1
+        && !args.portfolio.parallel;
+    if args.portfolio.portfolio_mode || strategy_requests_portfolio || threads_request_parallel {
+        let timeout = if args.portfolio.portfolio_timeout > 0 {
+            args.portfolio.portfolio_timeout
+        } else if args.solve.timeout > 0 {
+            args.solve.timeout
         } else {
             300 // Default 5 minutes
         };
 
-        let logic = args.logic.as_deref();
+        let logic = args.solve.logic.as_deref();
         // An explicit `--threads N` bounds the number of concurrent worker
         // strategies to N; otherwise the full default strategy set runs.
-        let strategies = if args.threads != DEFAULT_THREADS && args.threads >= 1 {
-            portfolio::strategies_for_thread_count(args.threads)
+        let strategies = if args.portfolio.threads != DEFAULT_THREADS && args.portfolio.threads >= 1
+        {
+            portfolio::strategies_for_thread_count(args.portfolio.threads)
         } else {
             portfolio::get_default_strategies()
         };
@@ -2076,7 +1762,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
             Ok(result) => {
                 // Format the output with strategy information
                 let mut output = result.output;
-                if args.verbosity >= Verbosity::Verbose {
+                if args.output.verbosity >= Verbosity::Verbose {
                     output.insert(
                         0,
                         format!(
@@ -2105,12 +1791,13 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
     // the outcome can be fed back after the solve. Off by default → no effect.
     #[cfg(feature = "ml")]
     let mut ml_session = args
+        .solve
         .ml_tactic_selection
         .then(|| ml_tactic::begin(ctx, script, args));
     #[cfg(feature = "ml")]
     let ml_start = std::time::Instant::now();
     #[cfg(not(feature = "ml"))]
-    if args.ml_tactic_selection {
+    if args.solve.ml_tactic_selection {
         feature_missing("--ml-tactic-selection", "ml");
     }
 
@@ -2118,7 +1805,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
     // `0` means "no timeout" (the documented default), matching the existing
     // portfolio-mode convention, so the common unbounded case pays no thread
     // overhead at all.
-    let script_result = if args.timeout > 0 {
+    let script_result = if args.solve.timeout > 0 {
         // On timeout the dedicated watchdog thread inside
         // `execute_script_with_timeout` prints "unknown" and terminates the
         // process with `TIMEOUT_EXIT_CODE`, so this call only ever returns
@@ -2129,9 +1816,9 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
         match execute_script_with_timeout(
             ctx,
             script,
-            std::time::Duration::from_secs(args.timeout),
-            args.timeout,
-            args.smtcomp,
+            std::time::Duration::from_secs(args.solve.timeout),
+            args.solve.timeout,
+            args.output.smtcomp,
         ) {
             ScriptOutcome::Finished(result) => result,
         }
@@ -2142,7 +1829,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
     match script_result {
         Ok(mut output) => {
             // Handle UNSAT core extraction if requested
-            if args.unsat_core && output.iter().any(|line| line.contains("unsat")) {
+            if args.solve.unsat_core && output.iter().any(|line| line.contains("unsat")) {
                 // Add get-unsat-core command if not already present
                 let has_core_cmd = script.contains("get-unsat-core");
                 if !has_core_cmd {
@@ -2154,7 +1841,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
             }
 
             // Handle model validation if requested
-            if args.validate_model
+            if args.solve.validate_model
                 && output
                     .iter()
                     .any(|line| line.contains("sat") && !line.contains("unsat"))
@@ -2197,17 +1884,17 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
             // sense to run when the script's own `check-sat` reported
             // `sat` -- an `unsat`/`unknown` result has no model to
             // enumerate additional solutions from.
-            if args.enumerate_models
+            if args.models.enumerate_models
                 && output
                     .iter()
                     .any(|line| line.contains("sat") && !line.contains("unsat"))
             {
-                let extra = enumerate_additional_models(ctx, args.max_models);
+                let extra = enumerate_additional_models(ctx, args.models.max_models);
                 output.extend(extra);
             }
 
             // Handle proof DOT generation if requested
-            if let Some(ref dot_path) = args.proof_dot
+            if let Some(ref dot_path) = args.proof.proof_dot
                 && let Some(proof_line) = output.iter().find(|line| {
                     line.contains("proof") || line.contains("step") || line.contains("assume")
                 })
@@ -2216,7 +1903,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
                     unsat_core::generate_proof_dot(proof_line, file).map_err(std::io::Error::other)
                 }) {
                     eprintln_colored(args, &format!("Failed to generate proof DOT: {}", e));
-                } else if args.verbosity >= Verbosity::Verbose {
+                } else if args.output.verbosity >= Verbosity::Verbose {
                     eprintln_colored(
                         args,
                         &format!("Proof tree written to {}", dot_path.display()),
@@ -2225,8 +1912,8 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
             }
 
             // Handle proof verification if requested
-            if args.verify_proof && output.iter().any(|line| line.contains("unsat")) {
-                let proof_text = if let Some(ref proof_file) = args.proof_file {
+            if args.proof.verify_proof && output.iter().any(|line| line.contains("unsat")) {
+                let proof_text = if let Some(ref proof_file) = args.proof.proof_file {
                     // Read proof from file
                     match fs::read_to_string(proof_file) {
                         Ok(text) => text,
@@ -2255,7 +1942,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
                     match proof_checker::parse_simple_proof(&proof_text) {
                         Ok(proof) => match proof.verify() {
                             Ok(()) => {
-                                if args.verbosity >= Verbosity::Verbose {
+                                if args.output.verbosity >= Verbosity::Verbose {
                                     eprintln_colored(args, "; Proof verification: VALID");
                                     let core = proof.extract_unsat_core();
                                     eprintln_colored(
@@ -2274,7 +1961,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
                             }
                         },
                         Err(e) => {
-                            if args.verbosity >= Verbosity::Verbose {
+                            if args.output.verbosity >= Verbosity::Verbose {
                                 eprintln_colored(args, &format!("; Failed to parse proof: {}", e));
                             }
                         }
@@ -2285,7 +1972,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
             // Real minimal-unsat-core search (deletion-based) when requested.
             // Runs after every ctx-reading post-step above, since it resets and
             // re-asserts subsets of the problem to prove minimality.
-            if args.minimize_core && output.iter().any(|line| line.trim() == "unsat") {
+            if args.solve.minimize_core && output.iter().any(|line| line.trim() == "unsat") {
                 let extra = core_min::minimize_core(ctx);
                 output.extend(extra);
             }
@@ -2304,7 +1991,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
             }
 
             // Persist a resumable checkpoint of this completed solve if asked.
-            if args.checkpoint {
+            if args.checkpoint.checkpoint {
                 checkpointing::write(script, args, ctx, &output);
             }
 
@@ -2313,7 +2000,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
             // counters on stderr, so stdout stays valid SMT-LIB output.
             // The flag existed but was never wired – it silently did
             // nothing.
-            if args.stats || std::env::var_os("STATS").is_some() {
+            if args.output.stats || std::env::var_os("STATS").is_some() {
                 let stats = ctx.stats();
                 eprintln!(
                     "; stats: conflicts={} decisions={} propagations={} mbqi_rounds={} theory_props={}",
@@ -2398,7 +2085,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
                 }
             }
 
-            if args.smtcomp {
+            if args.output.smtcomp {
                 // SMT-COMP compatible output
                 output.join("\n")
             } else {
@@ -2430,7 +2117,7 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
             if let Some(session) = ml_session.take() {
                 session.finish(false, ml_start.elapsed());
             }
-            if args.enhanced_errors {
+            if args.output.enhanced_errors {
                 // `NixieError::enhance` (nixie-core) attaches a source-context
                 // snippet, a "did you mean?" suggestion (against currently
                 // declared symbols), and an actionable hint. It already
