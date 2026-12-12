@@ -909,13 +909,56 @@ mod tests;
 // `TermKind` functions, so a theory module in nixie-theories walks terms
 // the same way the solver does.
 
-/// Push every immediate sub-term of `kind` onto `out`.
+/// Push every immediate sub-term of `kind` onto `out` for structural theory
+/// discovery walks (`dt_axioms`, `static_features`, FP/string/NLSAT atom
+/// detectors).
 ///
-/// Delegates to [`TermKind::for_each_child`] so every compound kind
-/// (Boolean, arithmetic, bit-vector, array, set, bag, finite-field, sequence,
-/// datatype, quantifier, FP, and string) is traversed uniformly.
+/// Delegates to [`TermKind::for_each_child`] while keeping the deliberate
+/// exclusion of set, bag, finite-field, and sequence constructors: those
+/// theories own their own term/element axioms (descending through `set.member`
+/// into tuple constructors causes `dt_axioms` to emit datatype equality axioms
+/// over set-owned tuples and disrupts relation-join model synthesis).
 pub fn structural_children(kind: &TermKind, out: &mut Vec<TermId>) {
-    kind.for_each_child(|child| out.push(child));
+    match kind {
+        TermKind::Sequence(_, _)
+        | TermKind::SetEmpty(_)
+        | TermKind::SetUniv(_)
+        | TermKind::SetSingleton(_)
+        | TermKind::SetUnion(_, _)
+        | TermKind::SetInter(_, _)
+        | TermKind::SetMinus(_, _)
+        | TermKind::SetMember(_, _)
+        | TermKind::SetSubset(_, _)
+        | TermKind::SetCard(_)
+        | TermKind::SetComplement(_)
+        | TermKind::SetChoose(_)
+        | TermKind::SetRelJoin(_, _)
+        | TermKind::SetRelProduct(_, _)
+        | TermKind::SetRelTranspose(_)
+        | TermKind::SetRelIden(_)
+        | TermKind::BagEmpty(_)
+        | TermKind::BagMake(_, _)
+        | TermKind::BagUnionMax(_, _)
+        | TermKind::BagUnionDisjoint(_, _)
+        | TermKind::BagInterMin(_, _)
+        | TermKind::BagDifferenceSubtract(_, _)
+        | TermKind::BagDifferenceRemove(_, _)
+        | TermKind::BagMember(_, _)
+        | TermKind::BagSubbag(_, _)
+        | TermKind::BagCount(_, _)
+        | TermKind::BagCard(_)
+        | TermKind::BagSetof(_)
+        | TermKind::BagChoose(_)
+        | TermKind::BagMap { .. }
+        | TermKind::BagFilter { .. }
+        | TermKind::BagFold { .. }
+        | TermKind::FfConst { .. }
+        | TermKind::FfAdd(_)
+        | TermKind::FfMul(_)
+        | TermKind::FfNeg(_)
+        | TermKind::FfBitsum(_) => {}
+        other => other.for_each_child(|child| out.push(child)),
+    }
 }
 
 /// The sub-terms of `kind` that are **unconditionally asserted**, given that
