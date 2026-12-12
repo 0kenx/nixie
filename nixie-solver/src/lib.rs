@@ -125,7 +125,7 @@ pub mod skolemization;
 mod solver;
 
 pub use context::Context;
-pub use knobs::{BoundPropMode, SolverKnobs};
+pub use knobs::SolverKnobs;
 #[cfg(feature = "std")]
 pub use nixie_proof::replay::VerificationResult;
 pub use optimization::{Objective, ObjectiveKind, OptimizationResult, Optimizer, ParetoPoint};
@@ -135,8 +135,8 @@ pub use solver::{CpLemma, CpProof};
 pub use solver::{equality_chordalization_counts, reset_equality_chordalization_counts};
 
 pub use solver::{
-    CertificationMode, IncrementalStats, Model, Proof, ProofStep, RebaseReason, Solver,
-    SolverConfig, SolverResult, TheoryMode, set_encode_depth_limit,
+    CertificationMode, IncrementalStats, Model, Proof, ProofStep, Solver, SolverConfig,
+    SolverResult, TheoryMode, set_encode_depth_limit,
 };
 
 // Re-export types from nixie-sat
@@ -154,9 +154,6 @@ pub use nixie_theories::graph::{TRACE as GRAPH_TRACE, TraceKind as GraphTraceKin
 /// [`S6ScanKind`]), re-exported for the same reason as [`GRAPH_TRACE`].
 pub use nixie_theories::arithmetic::{S6_SCAN_TRACE, S6ScanKind};
 
-// Phase 2 enhancements
-pub mod conflict;
-
 // MBQI module (Model-Based Quantifier Instantiation)
 pub mod mbqi;
 
@@ -165,8 +162,6 @@ pub mod mbqi;
 pub mod z3_compat;
 
 // Debugging support: state snapshots / DOT graphs, event tracing, conflict and
-// UNSAT explanation, and model minimization.
-pub mod debug;
 
 // Read-only structural invariant checks over the solver's own bookkeeping.
 pub mod invariants;

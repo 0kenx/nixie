@@ -15,16 +15,23 @@
     reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
 )]
 use crate::prelude::*;
+#[cfg(test)]
 use nixie_core::ast::{TermId, TermKind, TermManager};
+#[cfg(test)]
 use nixie_core::interner::Spur;
+#[cfg(test)]
 use nixie_core::sort::SortId;
 
+use super::QuantifierId;
+#[cfg(test)]
 use super::model_completion::CompletedModel;
-use super::{Instantiation, InstantiationReason, QuantifiedFormula, QuantifierId};
+#[cfg(test)]
+use super::{Instantiation, InstantiationReason, QuantifiedFormula};
 
 /// Configuration for conflict-driven instantiation
 #[derive(Debug, Clone)]
-pub struct CDQIConfig {
+#[cfg(test)]
+pub(crate) struct CDQIConfig {
     /// Maximum instances to generate per conflict
     pub max_instances_per_conflict: usize,
     /// Relevance decay factor (0..1, higher = slower decay)
@@ -33,12 +40,10 @@ pub struct CDQIConfig {
     pub min_relevance_threshold: f64,
     /// Maximum tracked instances (memory limit)
     pub max_tracked_instances: usize,
-    /// Enable conflict generalization
-    pub generalize_conflicts: bool,
     /// Bonus score for instances matching conflict variables
     pub conflict_variable_bonus: f64,
 }
-
+#[cfg(test)]
 impl Default for CDQIConfig {
     fn default() -> Self {
         Self {
@@ -46,7 +51,6 @@ impl Default for CDQIConfig {
             relevance_decay: 0.95,
             min_relevance_threshold: 0.01,
             max_tracked_instances: 10000,
-            generalize_conflicts: true,
             conflict_variable_bonus: 2.0,
         }
     }
@@ -54,7 +58,8 @@ impl Default for CDQIConfig {
 
 /// A tracked instance with relevance scoring
 #[derive(Debug, Clone)]
-pub struct TrackedInstance {
+#[cfg(test)]
+pub(crate) struct TrackedInstance {
     /// The quantifier this instance belongs to
     pub quantifier: TermId,
     /// The substitution
@@ -71,8 +76,10 @@ pub struct TrackedInstance {
     pub last_conflict_generation: u32,
 }
 
+#[cfg(test)]
 impl TrackedInstance {
     /// Create a new tracked instance
+    #[cfg(test)]
     pub fn new(
         quantifier: TermId,
         substitution: FxHashMap<Spur, TermId>,
@@ -91,19 +98,22 @@ impl TrackedInstance {
     }
 
     /// Bump the relevance score when participating in a conflict
-    pub fn bump_relevance(&mut self, bonus: f64, generation: u32) {
+    #[cfg(test)]
+    pub(crate) fn bump_relevance(&mut self, bonus: f64, generation: u32) {
         self.relevance_score += bonus;
         self.conflict_count += 1;
         self.last_conflict_generation = generation;
     }
 
     /// Apply decay to the relevance score
+    #[cfg(test)]
     pub fn decay(&mut self, factor: f64) {
         self.relevance_score *= factor;
     }
 
     /// Convert to an Instantiation
-    pub fn to_instantiation(&self) -> Instantiation {
+    #[cfg(test)]
+    pub(crate) fn to_instantiation(&self) -> Instantiation {
         Instantiation::with_reason(
             self.quantifier,
             self.substitution.clone(),
@@ -116,7 +126,8 @@ impl TrackedInstance {
 
 /// Conflict analysis result
 #[derive(Debug, Clone)]
-pub struct ConflictAnalysis {
+#[cfg(test)]
+pub(crate) struct ConflictAnalysis {
     /// Terms involved in the conflict
     pub conflict_terms: Vec<TermId>,
     /// Variables (bound variable names) that appear in the conflict
@@ -179,7 +190,8 @@ impl ConflictScores {
 
 /// Conflict-driven quantifier instantiation engine
 #[derive(Debug)]
-pub struct ConflictDrivenInstantiator {
+#[cfg(test)]
+pub(crate) struct ConflictDrivenInstantiator {
     /// Configuration
     config: CDQIConfig,
     /// Tracked instances with relevance scores
@@ -198,7 +210,8 @@ pub struct ConflictDrivenInstantiator {
 
 /// Statistics for conflict-driven instantiation
 #[derive(Debug, Clone, Default)]
-pub struct CDQIStats {
+#[cfg(test)]
+pub(crate) struct CDQIStats {
     /// Total conflicts analyzed
     pub conflicts_analyzed: u64,
     /// Total instances generated from conflicts
@@ -213,8 +226,10 @@ pub struct CDQIStats {
     pub peak_tracked: usize,
 }
 
+#[cfg(test)]
 impl ConflictDrivenInstantiator {
     /// Create a new conflict-driven instantiator
+    #[cfg(test)]
     pub fn new(config: CDQIConfig) -> Self {
         let relevance_decay = config.relevance_decay;
         Self {
@@ -229,6 +244,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Create with default config
+    #[cfg(test)]
     pub fn default_config() -> Self {
         Self::new(CDQIConfig::default())
     }
@@ -240,6 +256,7 @@ impl ConflictDrivenInstantiator {
     /// 2. Identifies which quantifiers are relevant
     /// 3. Builds instantiations using conflict terms as witnesses
     /// 4. Bumps relevance of existing instances that match conflict terms
+    #[cfg(test)]
     pub fn analyze_conflict(
         &mut self,
         conflict_clause: &[TermId],
@@ -272,17 +289,8 @@ impl ConflictDrivenInstantiator {
         new_instances
     }
 
-    /// Apply restart-style decay to quantifier conflict activity.
-    pub fn decay_on_restart(&mut self) {
-        self.conflict_scores.decay_on_restart();
-    }
-
-    /// Access the quantifier conflict scores.
-    pub fn conflict_scores(&self) -> &ConflictScores {
-        &self.conflict_scores
-    }
-
     /// Extract information from a conflict clause
+    #[cfg(test)]
     fn extract_conflict_info(
         &self,
         conflict_clause: &[TermId],
@@ -320,6 +328,7 @@ impl ConflictDrivenInstantiator {
     /// order exactly); no input depth can overflow the call stack. The
     /// descent set is unchanged: kinds outside it are recorded as conflict
     /// terms but deliberately not descended by this heuristic.
+    #[cfg(test)]
     fn collect_conflict_terms(
         &self,
         term: TermId,
@@ -402,6 +411,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Check if a quantifier's body overlaps with conflict terms
+    #[cfg(test)]
     fn quantifier_overlaps_conflict(
         &self,
         qf: &QuantifiedFormula,
@@ -424,6 +434,7 @@ impl ConflictDrivenInstantiator {
     /// traversal order is irrelevant); no input depth can overflow the call
     /// stack. The descent set (`Apply` args, `Not`/`Neg`, `And`/`Or`,
     /// `Eq`/`Lt`/`Le`/`Implies` sides) is the retired recursion's, unchanged.
+    #[cfg(test)]
     fn collect_function_symbols(&self, term: TermId, manager: &TermManager) -> FxHashSet<Spur> {
         let mut symbols = FxHashSet::default();
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
@@ -465,6 +476,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Bump relevance of tracked instances that match the conflict
+    #[cfg(test)]
     fn bump_matching_instances(&mut self, analysis: &ConflictAnalysis) {
         let conflict_set: FxHashSet<TermId> = analysis.conflict_terms.iter().copied().collect();
         let bonus = self.config.conflict_variable_bonus;
@@ -488,6 +500,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Generate new instances from conflict analysis
+    #[cfg(test)]
     fn generate_instances_from_conflict(
         &mut self,
         analysis: &ConflictAnalysis,
@@ -561,6 +574,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Build assignments from conflict ground values
+    #[cfg(test)]
     fn build_conflict_assignments(
         &self,
         qf: &QuantifiedFormula,
@@ -651,6 +665,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Make a sorted binding key for deduplication
+    #[cfg(test)]
     fn make_binding_key(
         assignment: &FxHashMap<Spur, TermId>,
         _qf: &QuantifiedFormula,
@@ -686,6 +701,7 @@ impl ConflictDrivenInstantiator {
     /// explicit heap stack rather than native recursion.
     ///
     /// [`TermManager::substitute`]: nixie_core::ast::TermManager::substitute
+    #[cfg(test)]
     fn apply_substitution(
         &self,
         term: TermId,
@@ -696,6 +712,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Apply decay to all tracked instances
+    #[cfg(test)]
     fn apply_decay(&mut self) {
         let factor = self.config.relevance_decay;
         for inst in &mut self.tracked_instances {
@@ -705,6 +722,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Prune instances with relevance below threshold
+    #[cfg(test)]
     fn prune_low_relevance(&mut self) {
         let threshold = self.config.min_relevance_threshold;
         let max = self.config.max_tracked_instances;
@@ -724,6 +742,7 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Rebuild internal indices after pruning
+    #[cfg(test)]
     fn rebuild_indices(&mut self) {
         self.quantifier_index.clear();
         self.dedup.clear();
@@ -741,7 +760,12 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Get the top-N most relevant instances for a quantifier
-    pub fn top_relevant_instances(&self, quantifier: TermId, n: usize) -> Vec<&TrackedInstance> {
+    #[cfg(test)]
+    pub(crate) fn top_relevant_instances(
+        &self,
+        quantifier: TermId,
+        n: usize,
+    ) -> Vec<&TrackedInstance> {
         let Some(indices) = self.quantifier_index.get(&quantifier) else {
             return Vec::new();
         };
@@ -762,21 +786,25 @@ impl ConflictDrivenInstantiator {
     }
 
     /// Get statistics
+    #[cfg(test)]
     pub fn stats(&self) -> &CDQIStats {
         &self.stats
     }
 
     /// Get current generation
+    #[cfg(test)]
     pub fn generation(&self) -> u32 {
         self.generation
     }
 
     /// Number of tracked instances
-    pub fn num_tracked(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_tracked(&self) -> usize {
         self.tracked_instances.len()
     }
 
     /// Clear all state
+    #[cfg(test)]
     pub fn clear(&mut self) {
         self.tracked_instances.clear();
         self.quantifier_index.clear();
@@ -785,6 +813,7 @@ impl ConflictDrivenInstantiator {
     }
 }
 
+#[cfg(test)]
 impl Default for ConflictDrivenInstantiator {
     fn default() -> Self {
         Self::default_config()

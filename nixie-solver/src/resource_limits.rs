@@ -94,7 +94,8 @@ impl ResourceLimits {
 
     /// Set the maximum memory in megabytes.
     #[must_use]
-    pub fn with_max_memory_mb(mut self, max: u64) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_max_memory_mb(mut self, max: u64) -> Self {
         self.max_memory_mb = Some(max);
         self
     }
@@ -108,21 +109,24 @@ impl ResourceLimits {
 
     /// Set the maximum number of restarts.
     #[must_use]
-    pub fn with_max_restarts(mut self, max: u64) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_max_restarts(mut self, max: u64) -> Self {
         self.max_restarts = Some(max);
         self
     }
 
     /// Set the maximum number of theory checks.
     #[must_use]
-    pub fn with_max_theory_checks(mut self, max: u64) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_max_theory_checks(mut self, max: u64) -> Self {
         self.max_theory_checks = Some(max);
         self
     }
 
     /// Check if any limits are set.
     #[must_use]
-    pub fn has_any_limit(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_any_limit(&self) -> bool {
         self.timeout.is_some()
             || self.max_conflicts.is_some()
             || self.max_memory_mb.is_some()
@@ -174,6 +178,7 @@ impl ResourceMonitor {
     }
 
     /// Reset counters and restart the timer.
+    #[cfg(test)]
     pub fn reset(&mut self) {
         self.conflicts = 0;
         self.decisions = 0;
@@ -190,22 +195,26 @@ impl ResourceMonitor {
     }
 
     /// Record one conflict.
+    #[cfg(test)]
     pub fn record_conflict(&mut self) {
         self.conflicts += 1;
     }
 
     /// Record one decision.
-    pub fn record_decision(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn record_decision(&mut self) {
         self.decisions += 1;
     }
 
     /// Record one restart.
-    pub fn record_restart(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn record_restart(&mut self) {
         self.restarts += 1;
     }
 
     /// Record one theory check.
-    pub fn record_theory_check(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn record_theory_check(&mut self) {
         self.theory_checks += 1;
     }
 
@@ -270,6 +279,7 @@ impl ResourceMonitor {
     ///
     /// Convenience wrapper: returns `Ok(())` when no limit is hit, or
     /// `Err(ResourceExhausted)` when one is.
+    #[cfg(test)]
     pub fn check_result(&self) -> core::result::Result<(), ResourceExhausted> {
         match self.check() {
             Some(reason) => Err(reason),
@@ -277,15 +287,10 @@ impl ResourceMonitor {
         }
     }
 
-    /// Get the configured limits.
-    #[must_use]
-    pub fn limits(&self) -> &ResourceLimits {
-        &self.limits
-    }
-
     /// Get elapsed time (std only).
     #[cfg(feature = "std")]
     #[must_use]
+    #[cfg(test)]
     pub fn elapsed(&self) -> Option<core::time::Duration> {
         self.start_time.map(|s| s.elapsed())
     }

@@ -58,9 +58,10 @@ pub use certification::cp_proof::{CpLemma, CpProof};
 #[cfg(feature = "std")]
 pub use equality_graph::{equality_chordalization_counts, reset_equality_chordalization_counts};
 
+pub(crate) use types::RebaseReason;
 pub use types::{
     CertificationMode, FpConstraintData, IncrementalStats, Model, NamedAssertion, Proof, ProofStep,
-    RebaseReason, SolverConfig, SolverResult, Statistics, TheoryMode, UnsatCore,
+    SolverConfig, SolverResult, Statistics, TheoryMode, UnsatCore,
 };
 
 use crate::mbqi::{InstantiationReason, MBQIIntegration, MBQIResult};

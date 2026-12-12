@@ -24,7 +24,7 @@ use num_rational::Rational64;
 impl TheoryManager<'_> {
     /// Scan every assigned theory atom against the final theory model and
     /// print the first violation. `NIXIE_SCAN_VIOL=1` (debug builds) to enable.
-    pub fn debug_scan_theory_model_violations(&self, tag: &str) {
+    pub(crate) fn debug_scan_theory_model_violations(&self, tag: &str) {
         let Some(report) = self.debug_first_model_violation() else {
             return;
         };
@@ -128,7 +128,7 @@ impl TheoryManager<'_> {
     ///   combination gap behind the pete false-SATs).
     ///
     /// Prints at most `cap` findings; `NIXIE_SCAN_VIOL=1` gates the caller.
-    pub fn debug_scan_congruence_gaps(&self, cap: usize) {
+    pub(crate) fn debug_scan_congruence_gaps(&self, cap: usize) {
         let apps = self.theories.euf_ref().debug_app_nodes();
         let mut found = 0usize;
         for i in 0..apps.len() {

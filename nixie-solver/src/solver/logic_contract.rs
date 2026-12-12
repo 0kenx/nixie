@@ -26,7 +26,7 @@ use nixie_core::sort::{SortId, SortKind};
 /// One logic specification: which theories, quantifiers and arithmetic
 /// fragments the contract permits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct LogicSpec {
+pub(crate) struct LogicSpec {
     /// Uninterpreted functions and free sorts beyond the built-ins.
     pub uf: bool,
     /// Arithmetic is present at all (else the entry forbids arith atoms).
@@ -1480,7 +1480,7 @@ fn sort_family(s: SortId, manager: &TermManager) -> Option<SortFamily> {
 
 impl Capabilities {
     /// Union in place (accumulation across several assertions).
-    pub fn union_with(&mut self, other: &Self) {
+    pub(crate) fn union_with(&mut self, other: &Self) {
         self.quantifiers |= other.quantifiers;
         self.uf |= other.uf;
         self.arith |= other.arith;

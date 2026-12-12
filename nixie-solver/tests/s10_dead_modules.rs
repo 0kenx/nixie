@@ -1,18 +1,15 @@
-//! Integration coverage for the two modules that were physically present in
-//! `nixie-solver/src` but never declared in `lib.rs`, and therefore never
-//! compiled: `debug/` (state visualization, event tracing, conflict
-//! explanation) and `invariants` (structural self-checks); the model
-//! minimizer it also covered was deleted as unreached (issue #129).
+//! Integration coverage for `invariants` (structural self-checks), a module
+//! that was physically present in `nixie-solver/src` but never declared in
+//! `lib.rs`, and therefore never compiled, until these tests exercised it
+//! through the crate's *public* surface.
 //!
-//! These tests exercise them through the crate's *public* surface, which is
-//! the point: before this file existed there was no build configuration in
-//! which a single line of either module was type-checked.
+//! The file once covered two more modules the same way: a model minimizer,
+//! deleted as unreached by the first #129 sweep, and `debug/` (state
+//! visualization, event tracing, conflict explanation), which the items
+//! half deleted for the same reason: nothing in the solving path invoked
+//! it, and tests that exist only to keep dead code compiled are not a use.
 
 use nixie_core::ast::TermManager;
-use nixie_solver::debug::{
-    ActiveConflict, ConflictExplainer, SolverStateSnapshot, SolverTracer, StatsSnapshot,
-    TheoryConflictInfo, TraceEvent, TrailDecision, VarAssignment,
-};
 use nixie_solver::invariants::check_all_invariants;
 use nixie_solver::{Solver, SolverResult};
 use num_bigint::BigInt;
@@ -73,102 +70,4 @@ fn invariants_hold_after_an_unsat_result_with_cores() {
 
     assert_eq!(solver.check(&mut tm), SolverResult::Unsat);
     assert_eq!(check_all_invariants(&solver), Ok(()));
-}
-
-#[test]
-fn debug_snapshot_renders_text_and_dot() {
-    let mut snap = SolverStateSnapshot::new("integration");
-    snap.set_statistics(StatsSnapshot {
-        decisions: 4,
-        conflicts: 1,
-        propagations: 9,
-        restarts: 0,
-        learned_clauses: 1,
-        theory_propagations: 2,
-        theory_conflicts: 1,
-    });
-    snap.add_assignment(VarAssignment {
-        var_id: 1,
-        name: "x".to_string(),
-        bool_value: None,
-        theory_value: Some("7".to_string()),
-        decision_level: 1,
-    });
-    snap.add_trail_entry(TrailDecision {
-        var_id: 1,
-        value: true,
-        level: 0,
-        is_propagation: false,
-        reason_clause: None,
-    });
-    snap.add_trail_entry(TrailDecision {
-        var_id: 2,
-        value: false,
-        level: 1,
-        is_propagation: true,
-        reason_clause: Some(3),
-    });
-    snap.add_conflict(ActiveConflict {
-        clause_id: 3,
-        literals: vec![1, -2],
-        description: "LRA bound conflict".to_string(),
-    });
-
-    let text = snap.format_state_text();
-    assert!(text.contains("Solver State: integration"));
-    assert!(text.contains("theory=7"));
-    assert!(text.contains("LRA bound conflict"));
-
-    let dot = snap.format_state_dot();
-    assert!(dot.starts_with("digraph solver_state {"));
-    assert!(dot.trim_end().ends_with('}'));
-    assert!(dot.contains("shape=octagon"));
-}
-
-#[test]
-fn debug_tracer_emits_balanced_json() {
-    let mut tracer = SolverTracer::with_defaults();
-    tracer.record(TraceEvent::AssertionAdded {
-        index: 0,
-        description: "(> x \"0\")".to_string(),
-    });
-    tracer.record(TraceEvent::Decision {
-        var: 1,
-        value: true,
-        level: 0,
-    });
-    tracer.record(TraceEvent::Conflict {
-        conflicting_clause: 2,
-        learned_clause: Some(4),
-        learned_size: Some(2),
-    });
-
-    let json = tracer.write_trace_json();
-    assert_eq!(json.matches('{').count(), json.matches('}').count());
-    // The quote inside the description must be escaped, not emitted raw.
-    assert!(json.contains(r#"(> x \"0\")"#), "{json}");
-    assert_eq!(tracer.count_events_of_type("conflict"), 1);
-}
-
-#[test]
-fn debug_explainer_builds_an_unsat_story() {
-    let mut explainer = ConflictExplainer::new();
-    explainer.register_assertion(0, "x = 1");
-    explainer.register_assertion(1, "x = 2");
-    explainer.record_conflict(
-        7,
-        vec![0, 1],
-        Some(TheoryConflictInfo {
-            theory: "LIA".to_string(),
-            reason: "x cannot be both 1 and 2".to_string(),
-            involved_terms: vec!["x".to_string()],
-        }),
-    );
-
-    assert_eq!(explainer.assertion_description(1), Some("x = 2"));
-    let unsat = explainer.explain_unsat();
-    assert_eq!(unsat.all_assertions, vec![0, 1]);
-    let text = unsat.format();
-    assert!(text.contains("LIA"));
-    assert!(text.contains("x cannot be both 1 and 2"));
 }

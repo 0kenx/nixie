@@ -611,11 +611,11 @@ impl<'a> TheoryManager<'a> {
     /// [`Self::model_based_combination`] round (see `arrangement_splits`).
     #[must_use]
     /// Drain the co-located split proposals (see `colocated_split_pairs`).
-    pub fn take_colocated_split_pairs(&mut self) -> Vec<(TermId, TermId)> {
+    pub(crate) fn take_colocated_split_pairs(&mut self) -> Vec<(TermId, TermId)> {
         core::mem::take(&mut self.colocated_split_pairs)
     }
 
-    pub fn take_arrangement_splits(&mut self) -> Vec<(TermId, TermId)> {
+    pub(crate) fn take_arrangement_splits(&mut self) -> Vec<(TermId, TermId)> {
         core::mem::take(&mut self.arrangement_splits)
     }
 

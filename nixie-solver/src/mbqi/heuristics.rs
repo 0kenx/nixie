@@ -11,8 +11,7 @@ use core::cmp::Ordering;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
 
-use super::model_completion::CompletedModel;
-use super::{ConflictScores, QuantifiedFormula, QuantifierId};
+use super::{ConflictScores, QuantifierId};
 
 /// Overall MBQI heuristics configuration
 #[derive(Debug, Clone)]
@@ -141,7 +140,7 @@ pub enum ResourceAllocation {
 
 /// Budget for MBQI instantiations.
 #[derive(Debug, Clone)]
-pub struct MBQIBudget {
+pub(crate) struct MBQIBudget {
     /// Total budget available for a round.
     pub global_budget: u32,
     /// Per-quantifier slices of the total budget.
@@ -161,7 +160,7 @@ impl MBQIBudget {
     }
 
     /// Distribute the remaining budget across quantifiers, weighted by conflict scores.
-    pub fn carve_per_quantifier(
+    pub(crate) fn carve_per_quantifier(
         &mut self,
         quantifiers: &[QuantifierId],
         conflict_scores: Option<&ConflictScores>,
@@ -219,9 +218,9 @@ impl MBQIBudget {
 /// Instantiation heuristic scorer
 #[derive(Debug)]
 pub struct InstantiationHeuristic {
-    /// Heuristics configuration
-    config: MBQIHeuristics,
     /// Quantifier scores
+    #[cfg(test)]
+    #[cfg(test)]
     quantifier_scores: FxHashMap<TermId, f64>,
     /// Historical success rates
     success_history: FxHashMap<TermId, SuccessRate>,
@@ -229,82 +228,13 @@ pub struct InstantiationHeuristic {
 
 impl InstantiationHeuristic {
     /// Create a new heuristic
-    pub fn new(config: MBQIHeuristics) -> Self {
+    pub fn new(_config: MBQIHeuristics) -> Self {
         Self {
-            config,
+            #[cfg(test)]
             quantifier_scores: FxHashMap::default(),
 
             success_history: FxHashMap::default(),
         }
-    }
-
-    /// Calculate priority score for a quantifier
-    pub fn calculate_priority(
-        &mut self,
-        quantifier: &QuantifiedFormula,
-        model: &CompletedModel,
-        manager: &TermManager,
-    ) -> f64 {
-        // Check cache
-        if let Some(&cached) = self.quantifier_scores.get(&quantifier.term) {
-            return cached;
-        }
-
-        let score = match self.config.quantifier_selection {
-            SelectionStrategy::Sequential => 1.0,
-            SelectionStrategy::PriorityBased => self.priority_based_score(quantifier, manager),
-            SelectionStrategy::BreadthFirst => 1.0 / (1.0 + quantifier.instantiation_count as f64),
-            SelectionStrategy::DepthFirst => quantifier.instantiation_count as f64,
-            SelectionStrategy::MostConstrained => self.constraint_score(quantifier, model, manager),
-            SelectionStrategy::LeastConstrained => {
-                -self.constraint_score(quantifier, model, manager)
-            }
-            SelectionStrategy::Random => {
-                // Use deterministic pseudo-random based on term ID
-                let hash = quantifier.term.raw() as u64;
-                ((hash.wrapping_mul(2654435761) >> 32) as f64) / (u32::MAX as f64)
-            }
-        };
-
-        self.quantifier_scores.insert(quantifier.term, score);
-        score
-    }
-
-    /// Calculate priority-based score
-    fn priority_based_score(&self, quantifier: &QuantifiedFormula, manager: &TermManager) -> f64 {
-        // Combine multiple factors
-        let weight_factor = quantifier.weight;
-        let inst_factor = 1.0 / (1.0 + quantifier.instantiation_count as f64);
-        let depth_factor = 1.0 / (1.0 + quantifier.nesting_depth as f64);
-        let complexity_factor = 1.0 / (1.0 + self.body_complexity(quantifier.body, manager) as f64);
-
-        weight_factor * inst_factor * depth_factor * complexity_factor
-    }
-
-    /// Calculate constraint score (higher = more constrained)
-    fn constraint_score(
-        &self,
-        quantifier: &QuantifiedFormula,
-        model: &CompletedModel,
-        manager: &TermManager,
-    ) -> f64 {
-        let mut score = 0.0;
-
-        // Count available candidates for each variable
-        for &(_name, sort) in &quantifier.bound_vars {
-            let num_candidates = model.universe(sort).map_or(0, |u| u.len());
-            if num_candidates > 0 {
-                score += 1.0 / num_candidates as f64;
-            } else {
-                score += 1.0;
-            }
-        }
-
-        // Add complexity penalty
-        let complexity = self.body_complexity(quantifier.body, manager);
-        score += complexity as f64 * 0.1;
-
-        score
     }
 
     /// Calculate body complexity: the number of distinct nodes reachable
@@ -315,6 +245,7 @@ impl InstantiationHeuristic {
     /// order is irrelevant); no input depth can overflow the call stack. The
     /// deliberately bounded descent set is part of this heuristic's
     /// semantics and is unchanged.
+    #[cfg(test)]
     fn body_complexity(&self, term: TermId, manager: &TermManager) -> usize {
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
         let mut complexity = 0usize;
@@ -345,112 +276,13 @@ impl InstantiationHeuristic {
         complexity
     }
 
-    /// Select patterns for a quantifier
-    pub fn select_patterns(
-        &self,
-        quantifier: &QuantifiedFormula,
-        manager: &TermManager,
-    ) -> Vec<Vec<TermId>> {
-        match self.config.trigger_selection {
-            TriggerSelection::All => quantifier.patterns.clone(),
-            TriggerSelection::MinVars => self.select_min_vars_patterns(quantifier, manager),
-            TriggerSelection::MinPatterns => self.select_min_patterns(quantifier),
-            TriggerSelection::MaxCoverage => self.select_max_coverage_patterns(quantifier, manager),
-            TriggerSelection::MatchingLoopAvoidance => {
-                self.select_loop_avoiding_patterns(quantifier, manager)
-            }
-            TriggerSelection::UserOnly => quantifier.patterns.clone(),
-        }
-    }
-
-    fn select_min_vars_patterns(
-        &self,
-        quantifier: &QuantifiedFormula,
-        manager: &TermManager,
-    ) -> Vec<Vec<TermId>> {
-        if quantifier.patterns.is_empty() {
-            return vec![];
-        }
-
-        let mut patterns_with_vars: Vec<_> = quantifier
-            .patterns
-            .iter()
-            .map(|pattern| {
-                let num_vars = self.count_vars_in_pattern(pattern, manager);
-                (pattern.clone(), num_vars)
-            })
-            .collect();
-
-        patterns_with_vars.sort_by_key(|(_, num_vars)| *num_vars);
-
-        vec![patterns_with_vars[0].0.clone()]
-    }
-
-    fn select_min_patterns(&self, quantifier: &QuantifiedFormula) -> Vec<Vec<TermId>> {
-        if quantifier.patterns.is_empty() {
-            return vec![];
-        }
-
-        // Select the pattern with fewest terms
-        let min_pattern = quantifier
-            .patterns
-            .iter()
-            .min_by_key(|pattern| pattern.len())
-            .cloned();
-
-        min_pattern.map_or_else(Vec::new, |p| vec![p])
-    }
-
-    fn select_max_coverage_patterns(
-        &self,
-        quantifier: &QuantifiedFormula,
-        manager: &TermManager,
-    ) -> Vec<Vec<TermId>> {
-        // Select patterns that together cover all variables
-        let mut selected = Vec::new();
-        let mut covered_vars: FxHashSet<Spur> = FxHashSet::default();
-
-        for pattern in &quantifier.patterns {
-            let pattern_vars = self.collect_vars_in_pattern(pattern, manager);
-            let new_vars: FxHashSet<_> = pattern_vars.difference(&covered_vars).copied().collect();
-
-            if !new_vars.is_empty() {
-                selected.push(pattern.clone());
-                covered_vars.extend(new_vars);
-            }
-
-            if covered_vars.len() >= quantifier.num_vars() {
-                break;
-            }
-        }
-
-        selected
-    }
-
-    fn select_loop_avoiding_patterns(
-        &self,
-        quantifier: &QuantifiedFormula,
-        manager: &TermManager,
-    ) -> Vec<Vec<TermId>> {
-        // Avoid patterns that contain the quantified function symbol
-        quantifier
-            .patterns
-            .iter()
-            .filter(|pattern| !self.contains_quantified_symbol(pattern, quantifier, manager))
-            .cloned()
-            .collect()
-    }
-
-    fn count_vars_in_pattern(&self, pattern: &[TermId], manager: &TermManager) -> usize {
-        self.collect_vars_in_pattern(pattern, manager).len()
-    }
-
     /// Collect variable names over the trigger-selection descent set
     /// (`Apply` args, `Not`/`Neg` -- the shapes triggers are made of).
     ///
     /// Explicit-stack walk with a visited set shared across the pattern's
     /// terms (a set-valued result, so traversal order is irrelevant); no
     /// input depth can overflow the call stack.
+    #[cfg(test)]
     fn collect_vars_in_pattern(
         &self,
         pattern: &[TermId],
@@ -484,36 +316,6 @@ impl InstantiationHeuristic {
         vars
     }
 
-    fn contains_quantified_symbol(
-        &self,
-        pattern: &[TermId],
-        _quantifier: &QuantifiedFormula,
-        manager: &TermManager,
-    ) -> bool {
-        for &term in pattern {
-            if self.is_function_application(term, manager) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn is_function_application(&self, term: TermId, manager: &TermManager) -> bool {
-        let Some(t) = manager.get(term) else {
-            return false;
-        };
-        matches!(t.kind, TermKind::Apply { .. })
-    }
-
-    /// Record success or failure of an instantiation
-    pub fn record_result(&mut self, quantifier: TermId, success: bool) {
-        let entry = self
-            .success_history
-            .entry(quantifier)
-            .or_insert_with(SuccessRate::new);
-        entry.record(success);
-    }
-
     /// Get success rate for a quantifier
     pub fn success_rate(&self, quantifier: TermId) -> f64 {
         self.success_history
@@ -530,6 +332,7 @@ struct SuccessRate {
 }
 
 impl SuccessRate {
+    #[cfg(test)]
     fn new() -> Self {
         Self {
             successes: 0,
@@ -537,6 +340,7 @@ impl SuccessRate {
         }
     }
 
+    #[cfg(test)]
     fn record(&mut self, success: bool) {
         if success {
             self.successes += 1;
@@ -557,72 +361,54 @@ impl SuccessRate {
 
 /// Priority queue for quantifiers
 #[derive(Debug)]
-pub struct QuantifierQueue {
+#[cfg(test)]
+pub(crate) struct QuantifierQueue {
     /// Heap of scored quantifiers
     heap: BinaryHeap<ScoredQuantifier>,
-    /// Heuristic for scoring
-    heuristic: InstantiationHeuristic,
 }
 
+#[cfg(test)]
 impl QuantifierQueue {
     /// Create a new queue
-    pub fn new(heuristic: InstantiationHeuristic) -> Self {
+    #[cfg(test)]
+    pub fn new(_heuristic: InstantiationHeuristic) -> Self {
         Self {
             heap: BinaryHeap::new(),
-            heuristic,
         }
     }
 
-    /// Add a quantifier to the queue
-    pub fn push(
-        &mut self,
-        quantifier: QuantifiedFormula,
-        model: &CompletedModel,
-        manager: &TermManager,
-    ) {
-        let score = self
-            .heuristic
-            .calculate_priority(&quantifier, model, manager);
-        self.heap.push(ScoredQuantifier { quantifier, score });
-    }
-
-    /// Pop the highest priority quantifier
-    pub fn pop(&mut self) -> Option<QuantifiedFormula> {
-        self.heap.pop().map(|sq| sq.quantifier)
-    }
-
     /// Check if empty
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.heap.is_empty()
-    }
-
-    /// Get length
-    pub fn len(&self) -> usize {
-        self.heap.len()
     }
 }
 
 /// Scored quantifier for priority queue
 #[derive(Debug, Clone)]
+#[cfg(test)]
 struct ScoredQuantifier {
-    quantifier: QuantifiedFormula,
     score: f64,
 }
 
+#[cfg(test)]
 impl PartialEq for ScoredQuantifier {
     fn eq(&self, other: &Self) -> bool {
         self.score == other.score
     }
 }
 
+#[cfg(test)]
 impl Eq for ScoredQuantifier {}
 
+#[cfg(test)]
 impl PartialOrd for ScoredQuantifier {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
+#[cfg(test)]
 impl Ord for ScoredQuantifier {
     fn cmp(&self, other: &Self) -> Ordering {
         // Higher score = higher priority (max-heap)
@@ -659,15 +445,6 @@ impl TriggerSet {
             terms,
             max_depth: 0,
             shared_var_count: 0,
-        }
-    }
-
-    /// Create with precomputed metrics
-    pub fn with_metrics(terms: Vec<TermId>, max_depth: usize, shared_var_count: usize) -> Self {
-        Self {
-            terms,
-            max_depth,
-            shared_var_count,
         }
     }
 }

@@ -17,11 +17,6 @@ impl Solver {
         &self.statistics
     }
 
-    /// Reset the solver statistics
-    pub fn reset_statistics(&mut self) {
-        self.statistics.reset();
-    }
-
     /// Check satisfiability of the asserted formulas.
     ///
     /// Wraps the private `Solver::check_core` with the arithmetic-definition

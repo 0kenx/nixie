@@ -52,7 +52,7 @@ use crate::solver::SolverConfig;
 pub mod ext;
 pub use ext::{
     Array, FuncDecl, Z3Optimize, distinct_bv, distinct_int, distinct_real, exists_bool,
-    forall_bool, int_numeral, ite_bool, ite_bv, ite_int, ite_real, real_numeral,
+    forall_bool, ite_bool, ite_bv, ite_int, ite_real,
 };
 
 // Extended Z3 API surfaces #2: Statistics, Params, Probe, Goal/Tactic,
@@ -88,18 +88,6 @@ impl Z3Config {
         Self {
             inner: SolverConfig::default(),
         }
-    }
-
-    /// Enable or disable proof generation.
-    pub fn set_proof(&mut self, enabled: bool) -> &mut Self {
-        self.inner.proof = enabled;
-        self
-    }
-
-    /// Return a reference to the underlying [`SolverConfig`].
-    #[must_use]
-    pub fn as_solver_config(&self) -> &SolverConfig {
-        &self.inner
     }
 }
 
@@ -222,17 +210,6 @@ impl Z3Model {
         }
     }
 
-    /// Evaluate a constant (identified by name) in the model.
-    ///
-    /// Returns `Some(value_string)` if the constant was found, `None` otherwise.
-    #[must_use]
-    pub fn eval_const(&self, name: &str) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|(n, _, _)| n == name)
-            .map(|(_, _, v)| v.as_str())
-    }
-
     /// Return all model entries as `(name, sort, value)` slices.
     #[must_use]
     pub fn entries(&self) -> &[(String, String, String)] {
@@ -245,7 +222,7 @@ impl Z3Model {
     /// This is a low-level accessor; prefer [`Z3Model::get_func_interp`]
     /// (defined in `ext2`) for the typed wrapper.
     #[must_use]
-    pub fn func_interp_raw(&self, func_name: &str) -> Option<&FuncInterpRaw> {
+    pub(crate) fn func_interp_raw(&self, func_name: &str) -> Option<&FuncInterpRaw> {
         self.func_interps.get(func_name)
     }
 }
@@ -434,7 +411,7 @@ pub struct Bool {
 
 impl Bool {
     /// Wrap a solver-local raw `TermId` as a `Bool`.
-    /// For a context-built term use [`Self::from_context_id`].
+    /// For a context-built term use `Self::from_context_id`.
     #[must_use]
     pub fn from_id(id: TermId) -> Self {
         Self { id, source: None }
@@ -442,7 +419,7 @@ impl Bool {
 
     /// Wrap a term from the supplied context, retaining its arena identity.
     #[must_use]
-    pub fn from_context_id(ctx: &Z3Context, id: TermId) -> Self {
+    pub(crate) fn from_context_id(ctx: &Z3Context, id: TermId) -> Self {
         Self {
             id,
             source: Some(ctx.tm.clone()),

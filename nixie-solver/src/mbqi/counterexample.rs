@@ -96,7 +96,7 @@ impl CounterExample {
     }
 
     /// Convert to an instantiation
-    pub fn to_instantiation(&self, result: TermId) -> Instantiation {
+    pub(crate) fn to_instantiation(&self, result: TermId) -> Instantiation {
         Instantiation::with_reason(
             self.quantifier,
             self.assignment.clone(),
@@ -107,7 +107,7 @@ impl CounterExample {
     }
 
     /// Calculate quality score based on term complexity
-    pub fn calculate_quality(&mut self, manager: &TermManager) {
+    pub(crate) fn calculate_quality(&mut self, manager: &TermManager) {
         let mut total_size = 0;
         let mut num_constants = 0;
 
@@ -288,8 +288,6 @@ pub struct CounterExampleGenerator {
     /// Maximum total search time
     #[cfg(feature = "std")]
     max_search_time: Duration,
-    /// Current generation bound for term selection
-    generation_bound: u32,
     /// Statistics
     stats: CexStats,
     /// Candidate cache
@@ -321,7 +319,6 @@ impl CounterExampleGenerator {
             max_candidates_per_var: 10,
             #[cfg(feature = "std")]
             max_search_time: Duration::from_secs(1),
-            generation_bound: 0,
             stats: CexStats::default(),
             candidate_cache: FxHashMap::default(),
             injected_candidates: FxHashMap::default(),
@@ -331,7 +328,8 @@ impl CounterExampleGenerator {
 
     /// Create with custom limits
     #[cfg(feature = "std")]
-    pub fn with_limits(max_cex: usize, max_candidates: usize, max_time: Duration) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_limits(max_cex: usize, max_candidates: usize, max_time: Duration) -> Self {
         let mut generator = Self::new();
         generator.max_cex_per_quantifier = max_cex;
         generator.max_candidates_per_var = max_candidates;
@@ -1911,16 +1909,11 @@ impl CounterExampleGenerator {
         matches!(eval_t.kind, TermKind::True | TermKind::False)
     }
 
-    /// Set generation bound for candidate selection
-    pub fn set_generation_bound(&mut self, bound: u32) {
-        self.generation_bound = bound;
-    }
-
     /// Inject extra candidates from outside (e.g. Skolem function applications).
     ///
     /// These are merged into the per-sort candidate cache so they appear in
     /// every subsequent `build_candidate_lists` call.
-    pub fn inject_extra_candidates(&mut self, extras: &FxHashMap<SortId, Vec<TermId>>) {
+    pub(crate) fn inject_extra_candidates(&mut self, extras: &FxHashMap<SortId, Vec<TermId>>) {
         for (&sort, terms) in extras {
             let entry = self.injected_candidates.entry(sort).or_default();
             for &t in terms {
@@ -1943,7 +1936,7 @@ impl CounterExampleGenerator {
     /// for the sort (see `build_candidate_lists`).  `None` means the
     /// enumeration was a sample – sound for *finding* counterexamples, sound
     /// for nothing else.
-    pub fn exhaustive_candidate_len(&self, sort: SortId) -> Option<usize> {
+    pub(crate) fn exhaustive_candidate_len(&self, sort: SortId) -> Option<usize> {
         self.exhaustive_candidates.get(&sort).copied().flatten()
     }
 
@@ -1961,15 +1954,12 @@ impl Default for CounterExampleGenerator {
 
 /// Refinement strategy for narrowing the search space
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefinementStrategy {
+#[cfg(test)]
+pub(crate) enum RefinementStrategy {
     /// No refinement
     None,
     /// Block found counterexamples
     BlockCounterexamples,
-    /// Learn from conflicts
-    ConflictLearning,
-    /// Generalize from counterexamples
-    Generalization,
 }
 
 /// Enumerate combinations of candidates

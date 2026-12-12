@@ -9,7 +9,7 @@
 //!   `name()`, plus helpers on [`Z3Context`] to recover the sort of a term
 //!   ([`Z3Context::sort_of_bool`], [`Z3Context::sort_of_int`],
 //!   [`Z3Context::sort_of_real`], [`Z3Context::sort_of_bv`],
-//!   [`Z3Context::sort_of_term`]).
+//!   `Z3Context::sort_of_term`).
 //! - **Term substitution** – [`Z3Context::substitute`], which replaces
 //!   subterms throughout an expression.  A thin adapter over
 //!   [`TermManager::substitute`]: it converts Z3's `&[(from, to)]` pair slice
@@ -215,7 +215,7 @@ impl Z3Context {
     /// present in this context's manager, the boolean sort is returned as a
     /// conservative default.
     #[must_use]
-    pub fn sort_of_term(&self, term: TermId) -> Z3Sort {
+    pub(crate) fn sort_of_term(&self, term: TermId) -> Z3Sort {
         let sort_id = {
             let tm = self.tm.borrow();
             tm.get(term).map_or(tm.sorts.bool_sort, |t| t.sort)

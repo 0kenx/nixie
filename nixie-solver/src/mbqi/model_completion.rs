@@ -41,7 +41,7 @@ const MAX_UNIVERSE_SIZE: usize = 1000;
 
 /// A macro definition carried by a completed model: the defining body
 /// together with its bound variables (name and sort, declaration order).
-pub type MacroDef = (SmallVec<[(Spur, SortId); 4]>, TermId);
+pub(crate) type MacroDef = (SmallVec<[(Spur, SortId); 4]>, TermId);
 
 /// A completed model that assigns values to all relevant terms
 #[derive(Debug, Clone)]
@@ -63,7 +63,7 @@ pub struct CompletedModel {
     /// needs a per-element reflexive pin and the seeding chases compound
     /// terms forever.
     pub macros: FxHashMap<Spur, MacroDef>,
-    /// Frozen ground-universe views (see [`Self::ground_universe`]):
+    /// Frozen ground-universe views (see `Self::ground_universe`):
     /// computed once at completion, after the universes are final.
     pub ground_universes: FxHashMap<SortId, Vec<TermId>>,
     /// Every tracked quantifier's bound-variable name, frozen with the
@@ -211,7 +211,11 @@ impl CompletedModel {
     /// instantiating with an artifact emits a lemma about a stray global
     /// constant (`?s1 := ?s2` junk bindings), and evaluating at one
     /// fabricates facts about a point no model contains.
-    pub fn ground_universe(&self, sort: SortId, manager: &TermManager) -> Option<Vec<TermId>> {
+    pub(crate) fn ground_universe(
+        &self,
+        sort: SortId,
+        manager: &TermManager,
+    ) -> Option<Vec<TermId>> {
         // The frozen view, when this model went through `complete()`
         // (every model the engines see does).
         if let Some(frozen) = self.ground_universes.get(&sort) {
@@ -241,7 +245,7 @@ impl CompletedModel {
     /// The completed structure's domain for a tabled sort: the frozen
     /// table domain when one exists (see `ModelCompleter::frozen_table_domains`),
     /// else the plain ground universe.
-    pub fn table_domain(&self, sort: SortId, manager: &TermManager) -> Option<Vec<TermId>> {
+    pub(crate) fn table_domain(&self, sort: SortId, manager: &TermManager) -> Option<Vec<TermId>> {
         let mut domain = if let Some(frozen) = self.table_domains.get(&sort) {
             frozen.clone()
         } else {
@@ -272,7 +276,7 @@ impl CompletedModel {
     /// native call stack.  Entry results are *not* re-entered – the
     /// nesting lives in the arguments, which the stack walks – so the
     /// machine terminates on any DAG.
-    pub fn semantic_value_of(&self, term: TermId, manager: &mut TermManager) -> TermId {
+    pub(crate) fn semantic_value_of(&self, term: TermId, manager: &mut TermManager) -> TermId {
         if self.computed_entries.is_empty() {
             return term;
         }
@@ -383,18 +387,13 @@ impl CompletedModel {
         last
     }
 
-    /// Add a value to a sort's universe
-    pub fn add_to_universe(&mut self, sort: SortId, value: TermId) {
-        self.universes.entry(sort).or_default().push(value);
-    }
-
     /// Precompute every sort's ground universe (see [`Self::ground_universe`]):
     /// the ground filter walks every element's free variables, and the
     /// consumers (`choose_else`, the mining sets, the Skolem restriction,
     /// the defining pins) reach it per function, per quantifier, per round –
     /// far too hot to recompute per call.  Call once, after the last
     /// mutation of `universes` (the completion's step 9 does).
-    pub fn freeze_ground_universes(
+    pub(crate) fn freeze_ground_universes(
         &mut self,
         quantifiers: &[QuantifiedFormula],
         manager: &TermManager,
@@ -426,7 +425,7 @@ impl CompletedModel {
     /// `ModelCompleter::extract_function_interpretations` began leaving the
     /// trigger terms out; this stays as the filter on whatever else does.
     /// Call after `freeze_ground_universes` sets the names.
-    pub fn drop_artifact_entries(&mut self, manager: &TermManager) {
+    pub(crate) fn drop_artifact_entries(&mut self, manager: &TermManager) {
         let names = self.bound_var_names.clone();
         for interp in self.function_interps.values_mut() {
             interp.entries.retain(|e| {
@@ -447,16 +446,11 @@ impl CompletedModel {
         self.defaults.insert(sort, value);
     }
 
-    /// Check if a sort has an uninterpreted universe
-    pub fn has_uninterpreted_sort(&self, sort: SortId) -> bool {
-        self.universes.contains_key(&sort)
-    }
-
     /// Evaluate a function application f(v1, ..., vn) under this model.
     ///
     /// First evaluates each argument to its model value, then looks up the
     /// function interpretation table. Falls back to else_value or sort default.
-    pub fn eval_apply(&self, func: Spur, evaluated_args: &[TermId]) -> Option<TermId> {
+    pub(crate) fn eval_apply(&self, func: Spur, evaluated_args: &[TermId]) -> Option<TermId> {
         if let Some(interp) = self.function_interps.get(&func) {
             // Try direct lookup with evaluated args
             if let Some(result) = interp.lookup(evaluated_args) {
@@ -599,7 +593,7 @@ impl CompletedModel {
     /// evaluation and add an empty SAT clause.
     ///
     /// Only set else_value for completely uninterpreted functions (no entries).
-    pub fn complete_function_interpretations(&mut self) {
+    pub(crate) fn complete_function_interpretations(&mut self) {
         // Collect updates to avoid borrow issues
         let updates: Vec<(Spur, TermId)> = self
             .function_interps
@@ -692,13 +686,9 @@ impl FunctionInterpretation {
         self.arity == 0
     }
 
-    /// Check if the interpretation is partial (missing else value or entries)
-    pub fn is_partial(&self) -> bool {
-        self.else_value.is_none() && !self.entries.is_empty()
-    }
-
     /// Get the most common result value
-    pub fn max_occurrence_result(&self) -> Option<TermId> {
+    #[cfg(test)]
+    pub(crate) fn max_occurrence_result(&self) -> Option<TermId> {
         if self.entries.is_empty() {
             return None;
         }
@@ -752,7 +742,8 @@ impl ProjectionFunctionDef {
     }
 
     /// Add a value to the projection
-    pub fn add_value(&mut self, value: TermId, term: TermId) {
+    #[cfg(test)]
+    pub(crate) fn add_value(&mut self, value: TermId, term: TermId) {
         if !self.values.contains(&value) {
             self.values.push(value);
         }
@@ -922,7 +913,7 @@ impl ModelCompleter {
     /// stable.  The full thaw (`thaw_table_domains`) re-freezes the range
     /// sorts over their stale pins too and re-stalls at a higher
     /// cardinality (measured: set16 0 s -> 35 s, no verdict).
-    pub fn thaw_axes_only(&mut self) -> bool {
+    pub(crate) fn thaw_axes_only(&mut self) -> bool {
         if self.thaws_used >= MAX_TABLE_THAWS {
             return false;
         }
@@ -931,18 +922,6 @@ impl ModelCompleter {
         self.frozen_table_domains
             .retain(|sort, _| self.frozen_range_sorts.contains(sort));
         before != self.frozen_table_domains.len()
-    }
-
-    pub fn thaw_table_domains(&mut self) -> bool {
-        if self.thaws_used >= MAX_TABLE_THAWS {
-            return false;
-        }
-        self.thaws_used += 1;
-        if self.frozen_table_domains.is_empty() {
-            return false;
-        }
-        self.frozen_table_domains.clear();
-        true
     }
 
     /// Complete a partial model using the Ge & de Moura (2009) approach.
@@ -1530,7 +1509,7 @@ impl ModelCompleter {
     /// fresh lemma (the lemma is about to force the ground solver's value
     /// at exactly those atoms) or of a duplicate fully-pinned falsifier
     /// (whose blocking clause excludes the stale arrangement).
-    pub fn invalidate_atoms(&mut self, atoms: impl IntoIterator<Item = TermId>) {
+    pub(crate) fn invalidate_atoms(&mut self, atoms: impl IntoIterator<Item = TermId>) {
         self.invalidated_atoms.extend(atoms);
     }
 
@@ -1543,7 +1522,7 @@ impl ModelCompleter {
     /// re-keys it onto the structure's own points through the computed
     /// tables, exactly as a harvest entry would be.  A repair step: the
     /// structure's version moves.
-    pub fn adopt_asserted_equality_pins(
+    pub(crate) fn adopt_asserted_equality_pins(
         &mut self,
         pairs: &[(TermId, TermId)],
         manager: &mut TermManager,
@@ -1590,7 +1569,7 @@ impl ModelCompleter {
     /// key already invalidated once is skipped – the re-read already ran,
     /// and repeating it every round only re-reads the ground's free flips
     /// (the structure churns forever).
-    pub fn invalidate_arrangement_once(&mut self, atoms: &[TermId]) {
+    pub(crate) fn invalidate_arrangement_once(&mut self, atoms: &[TermId]) {
         use core::hash::Hash;
         let mut hasher = rustc_hash::FxHasher::default();
         let mut sorted: Vec<TermId> = atoms.to_vec();
@@ -1609,7 +1588,7 @@ impl ModelCompleter {
     /// models and must not leak into the next (scope consistency).  The
     /// frozen domains and the mint memory belong to the same search - a
     /// fresh search re-freezes at its own first universe.
-    pub fn reset_structure(&mut self) {
+    pub(crate) fn reset_structure(&mut self) {
         self.structure = None;
         self.minted_points.clear();
         self.invalidated_atoms.clear();
@@ -2021,7 +2000,7 @@ impl Default for ModelCompleter {
 /// ∀x. f(x) = body(x)
 /// where f is an uninterpreted function and body doesn't contain f
 #[derive(Debug)]
-pub struct MacroSolver {
+pub(crate) struct MacroSolver {
     /// Detected macros
     macros: FxHashMap<Spur, MacroDefinition>,
     /// Statistics
@@ -2241,11 +2220,6 @@ impl MacroSolver {
         Ok(interp)
     }
 
-    /// Get statistics
-    pub fn stats(&self) -> &MacroStats {
-        &self.stats
-    }
-
     /// The macros detected by the last [`Self::solve_macros`] run.
     pub(crate) fn definitions(&self) -> &FxHashMap<Spur, MacroDefinition> {
         &self.macros
@@ -2260,7 +2234,7 @@ impl Default for MacroSolver {
 
 /// A macro definition extracted from a quantifier
 #[derive(Debug, Clone)]
-pub struct MacroDefinition {
+pub(crate) struct MacroDefinition {
     /// Original quantifier
     pub quantifier: TermId,
     /// Function being defined
@@ -2273,7 +2247,7 @@ pub struct MacroDefinition {
 
 /// Model fixer that completes function interpretations
 #[derive(Debug)]
-pub struct ModelFixer {
+pub(crate) struct ModelFixer {
     /// Statistics
     stats: FixerStats,
 }
@@ -2287,7 +2261,7 @@ impl ModelFixer {
     }
 
     /// Fix a model by completing function interpretations
-    pub fn fix_model(
+    pub(crate) fn fix_model(
         &mut self,
         model: &mut CompletedModel,
         quantifiers: &[QuantifiedFormula],
@@ -2407,11 +2381,6 @@ impl ModelFixer {
         // Arithmetic sorts benefit from projection
         sort == manager.sorts.int_sort || sort == manager.sorts.real_sort
     }
-
-    /// Get statistics
-    pub fn stats(&self) -> &FixerStats {
-        &self.stats
-    }
 }
 
 impl Default for ModelFixer {
@@ -2420,50 +2389,22 @@ impl Default for ModelFixer {
     }
 }
 
-/// Trait for projection functions (maps infinite domain to finite representatives)
-pub trait ProjectionFunction: fmt::Debug + Send + Sync {
-    /// Compare two values (for sorting)
-    fn compare(&self, a: TermId, b: TermId, manager: &TermManager) -> bool;
-
-    /// Create a less-than term
-    fn mk_lt(&self, x: TermId, y: TermId, manager: &mut TermManager) -> TermId;
-}
-
 /// Arithmetic projection function
 #[derive(Debug)]
-pub struct ArithmeticProjection {}
+#[cfg(test)]
+pub(crate) struct ArithmeticProjection {}
 
+#[cfg(test)]
 impl ArithmeticProjection {
+    #[cfg(test)]
     pub fn new(_is_int: bool) -> Self {
         Self {}
     }
 }
 
-impl ProjectionFunction for ArithmeticProjection {
-    fn compare(&self, a: TermId, b: TermId, manager: &TermManager) -> bool {
-        let a_term = manager.get(a);
-        let b_term = manager.get(b);
-
-        if let (Some(at), Some(bt)) = (a_term, b_term) {
-            if let (TermKind::IntConst(av), TermKind::IntConst(bv)) = (&at.kind, &bt.kind) {
-                return av < bv;
-            }
-            if let (TermKind::RealConst(av), TermKind::RealConst(bv)) = (&at.kind, &bt.kind) {
-                return av < bv;
-            }
-        }
-
-        a.0 < b.0
-    }
-
-    fn mk_lt(&self, x: TermId, y: TermId, manager: &mut TermManager) -> TermId {
-        manager.mk_lt(x, y)
-    }
-}
-
 /// Handler for uninterpreted sorts
 #[derive(Debug)]
-pub struct UninterpretedSortHandler {
+pub(crate) struct UninterpretedSortHandler {
     /// Maximum universe size for each sort
     max_universe_size: usize,
     /// Statistics
@@ -2480,14 +2421,15 @@ impl UninterpretedSortHandler {
     }
 
     /// Create with custom universe size limit
-    pub fn with_max_size(max_size: usize) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_max_size(max_size: usize) -> Self {
         let mut handler = Self::new();
         handler.max_universe_size = max_size;
         handler
     }
 
     /// Complete universes for uninterpreted sorts
-    pub fn complete_universes(
+    pub(crate) fn complete_universes(
         &mut self,
         model: &mut CompletedModel,
         quantifiers: &[super::QuantifiedFormula],
@@ -2617,11 +2559,6 @@ impl UninterpretedSortHandler {
 
         Ok(universe)
     }
-
-    /// Get statistics
-    pub fn stats(&self) -> &UninterpStats {
-        &self.stats
-    }
 }
 
 impl Default for UninterpretedSortHandler {
@@ -2722,23 +2659,20 @@ pub struct CompletionStats {
 
 /// Statistics for macro solving
 #[derive(Debug, Clone, Default)]
-pub struct MacroStats {
+pub(crate) struct MacroStats {
     pub num_macros_found: usize,
-    pub num_macros_applied: usize,
 }
 
 /// Statistics for model fixing
 #[derive(Debug, Clone, Default)]
-pub struct FixerStats {
+pub(crate) struct FixerStats {
     pub num_fixes: usize,
-    pub num_projections_created: usize,
 }
 
 /// Statistics for uninterpreted sort handling
 #[derive(Debug, Clone, Default)]
-pub struct UninterpStats {
+pub(crate) struct UninterpStats {
     pub num_universes_created: usize,
-    pub total_universe_size: usize,
 }
 
 #[cfg(test)]

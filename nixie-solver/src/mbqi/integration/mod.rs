@@ -33,8 +33,6 @@ use super::{
 mod goal;
 mod search_state;
 
-pub use search_state::MbqiSearchCheckpoint;
-
 /// Upper bound on the number of candidate *tuples* (cartesian-product
 /// combinations across all bound variables) the counterexample generator
 /// enumerates for a single quantifier.
@@ -229,7 +227,7 @@ impl MBQIIntegration {
     }
 
     /// Add a quantified formula
-    pub fn add_quantifier(&mut self, term: TermId, manager: &TermManager) {
+    pub(crate) fn add_quantifier(&mut self, term: TermId, manager: &TermManager) {
         self.tables_goal_cache = None;
         let Some(t) = manager.get(term) else {
             return;
@@ -257,7 +255,7 @@ impl MBQIIntegration {
     /// disjunction, an `ite` arm, ...), so its instances are only valid as
     /// guarded clauses `(!q | body[t])` – which is still valid in every
     /// model, because `q`'s meaning *is* the quantified formula.
-    pub fn add_guarded_quantifier(
+    pub(crate) fn add_guarded_quantifier(
         &mut self,
         term: TermId,
         guard: nixie_sat::Lit,
@@ -287,7 +285,7 @@ impl MBQIIntegration {
     /// quantifier's counterexample search entirely: its guarded instances
     /// are inert under `!q`, and searching them would only starve the loop
     /// toward `unknown`.
-    pub fn sync_guard_commitments(&mut self, inactive: &FxHashSet<TermId>) {
+    pub(crate) fn sync_guard_commitments(&mut self, inactive: &FxHashSet<TermId>) {
         for q in &mut self.quantifiers {
             q.guard_inactive = q.guard.is_some() && inactive.contains(&q.term);
         }
@@ -295,7 +293,7 @@ impl MBQIIntegration {
 
     /// Remember the logic name so the nested model-checker solver routes its
     /// theories the same way the outer solver does.
-    pub fn set_logic_hint(&mut self, logic: &str) {
+    pub(crate) fn set_logic_hint(&mut self, logic: &str) {
         self.logic_hint = Some(logic.to_string());
     }
 
@@ -303,7 +301,7 @@ impl MBQIIntegration {
     /// gate's input – see `Self::ground_assertions_hold`).  Called once
     /// per search by the solver; cleared with the rest of the per-search
     /// state.
-    pub fn set_ground_assertions(&mut self, assertions: Vec<TermId>) {
+    pub(crate) fn set_ground_assertions(&mut self, assertions: Vec<TermId>) {
         self.ground_assertions = assertions;
     }
 
@@ -317,7 +315,7 @@ impl MBQIIntegration {
     /// derail the row search); non-table goals export them as readback
     /// values (the pigeonhole universe fix).  Cached on first call; the
     /// cache is dropped whenever the quantifier set changes.
-    pub fn goal_uses_constructor_tables(&mut self, manager: &TermManager) -> bool {
+    pub(crate) fn goal_uses_constructor_tables(&mut self, manager: &TermManager) -> bool {
         if let Some(cached) = self.tables_goal_cache {
             return cached;
         }
@@ -335,7 +333,7 @@ impl MBQIIntegration {
     /// denotes, so the mining can emit the instance at the literal tuple
     /// – the refutation side's ticket through asserted equalities the
     /// semantic collapse would otherwise erase.
-    pub fn note_compound_representations(&mut self, pairs: Vec<(TermId, TermId)>) {
+    pub(crate) fn note_compound_representations(&mut self, pairs: Vec<(TermId, TermId)>) {
         self.compound_representations = pairs;
     }
 
@@ -674,12 +672,12 @@ impl MBQIIntegration {
     /// is one falsifier's supporting commitment set: `(atom, value)` pairs
     /// with `atom` a Bool-sorted ground term and `value` its completed
     /// truth value.  The caller emits `or_i (atom_i != value_i)`.
-    pub fn take_model_repair_clauses(&mut self) -> Vec<Vec<(TermId, TermId)>> {
+    pub(crate) fn take_model_repair_clauses(&mut self) -> Vec<Vec<(TermId, TermId)>> {
         core::mem::take(&mut self.model_repair_clauses)
     }
 
     /// The nested model checker's last decline reason (debug channel).
-    pub fn model_checker_last_decline(&self) -> Option<&'static str> {
+    pub(crate) fn model_checker_last_decline(&self) -> Option<&'static str> {
         self.model_checker.last_decline
     }
 
@@ -895,17 +893,17 @@ impl MBQIIntegration {
 
     /// Quantifiers whose defining role a constructor/hint table owned in
     /// the last completed round (see [`Self::active_table_quantifiers`]).
-    pub fn active_table_quantifiers(&self) -> &FxHashSet<TermId> {
+    pub(crate) fn active_table_quantifiers(&self) -> &FxHashSet<TermId> {
         &self.active_table_quantifiers
     }
 
     /// The tracked quantifier at `idx`, if in range.
-    pub fn quantifier_at(&self, idx: usize) -> Option<&QuantifiedFormula> {
+    pub(crate) fn quantifier_at(&self, idx: usize) -> Option<&QuantifiedFormula> {
         self.quantifiers.get(idx)
     }
 
     /// The propositional guard of a tracked quantifier, if any.
-    pub fn guard_of(&self, term: TermId) -> Option<nixie_sat::Lit> {
+    pub(crate) fn guard_of(&self, term: TermId) -> Option<nixie_sat::Lit> {
         self.quantifiers
             .iter()
             .find(|q| q.term == term)
@@ -1600,7 +1598,7 @@ impl MBQIIntegration {
     /// Clear the deduplication cache so that fresh instantiations (e.g.
     /// blind or finite domain) with corrected substitution results are
     /// not filtered out as duplicates of earlier results.
-    pub fn clear_dedup_cache(&mut self) {
+    pub(crate) fn clear_dedup_cache(&mut self) {
         self.generated_instantiations.clear();
     }
 
@@ -1698,7 +1696,7 @@ impl MBQIIntegration {
     /// built purely from such literals, e.g. `g(0)`). Such terms evaluate to
     /// the same value under every model and are always safe instantiation
     /// candidates. Declared free constants are seeded separately via
-    /// [`Self::register_declared_const`].
+    /// `Self::register_declared_const`.
     pub fn collect_ground_terms(&mut self, term: TermId, manager: &TermManager) {
         // `collect_subterms` returns every subterm (including `term` itself)
         // in post-order, so children are visited before their parents and a
@@ -1727,7 +1725,7 @@ impl MBQIIntegration {
     }
 
     /// Check quantifiers with a given model
-    pub fn check_with_model(
+    pub(crate) fn check_with_model(
         &mut self,
         model: &FxHashMap<TermId, TermId>,
         manager: &mut TermManager,
@@ -1757,7 +1755,7 @@ impl MBQIIntegration {
     /// Rounds consumed so far, lifetime (survives `restore_search_state`'s
     /// per-check rewind of `current_round`; reset only by `clear()`).
     #[must_use]
-    pub fn rounds_consumed(&self) -> usize {
+    pub(crate) fn rounds_consumed(&self) -> usize {
         self.rounds_consumed_total
     }
 
@@ -1767,19 +1765,19 @@ impl MBQIIntegration {
     /// instead of the default behavior where an exhausted MBQI merely
     /// becomes inert and the search continues without it).
     #[must_use]
-    pub fn hard_stop_when_exhausted(&self) -> bool {
+    pub(crate) fn hard_stop_when_exhausted(&self) -> bool {
         self.hard_round_limit
     }
 
     /// Round limit consumed (regardless of who set it).
     #[must_use]
-    pub fn round_limit_reached(&self) -> bool {
+    pub(crate) fn round_limit_reached(&self) -> bool {
         self.current_round >= self.max_rounds
     }
 
     /// Set the round limit AND arm the hard stop (the explicit option's
     /// semantics; see `hard_stop_when_exhausted`).
-    pub fn set_max_rounds_hard(&mut self, max: usize) {
+    pub(crate) fn set_max_rounds_hard(&mut self, max: usize) {
         self.max_rounds = max;
         self.hard_round_limit = true;
     }
@@ -1790,7 +1788,8 @@ impl MBQIIntegration {
 
     /// Set time limit
     #[cfg(feature = "std")]
-    pub fn set_time_limit(&mut self, limit: Duration) {
+    #[cfg(test)]
+    pub(crate) fn set_time_limit(&mut self, limit: Duration) {
         self.time_limit = Some(limit);
     }
 
@@ -1798,13 +1797,13 @@ impl MBQIIntegration {
     ///
     /// The term is stored per-sort and will be injected into candidate lists
     /// when the counterexample generator builds domain enumerations.
-    pub fn add_candidate(&mut self, term: TermId, sort: SortId) {
+    pub(crate) fn add_candidate(&mut self, term: TermId, sort: SortId) {
         self.extra_candidates.entry(sort).or_default().push(term);
     }
 
     /// Whether at least one ground instantiation candidate is registered for a sort.
     #[must_use]
-    pub fn has_candidate_of_sort(&self, sort: SortId) -> bool {
+    pub(crate) fn has_candidate_of_sort(&self, sort: SortId) -> bool {
         self.extra_candidates
             .get(&sort)
             .is_some_and(|terms| !terms.is_empty())
@@ -1829,12 +1828,12 @@ impl MBQIIntegration {
     }
 
     /// Whether blind instantiation has been attempted
-    pub fn blind_tried(&self) -> bool {
+    pub(crate) fn blind_tried(&self) -> bool {
         self.blind_attempted
     }
 
     /// Mark blind instantiation as attempted
-    pub fn mark_blind_tried(&mut self) {
+    pub(crate) fn mark_blind_tried(&mut self) {
         self.blind_attempted = true;
     }
 
@@ -1849,20 +1848,8 @@ impl MBQIIntegration {
     /// Called from the context layer whenever a `declare-const` is processed.
     /// The constant is forwarded to `add_candidate` so that trigger-free
     /// quantifiers can be instantiated with it.
-    pub fn register_declared_const(&mut self, term: TermId, sort: SortId) {
+    pub(crate) fn register_declared_const(&mut self, term: TermId, sort: SortId) {
         self.add_candidate(term, sort);
-    }
-
-    /// Attempt to produce trivial instantiations for trigger-free quantifiers.
-    ///
-    /// Returns the list of resulting [`Instantiation`]s.  Returns an empty vec
-    /// when no quantifiers are registered, no candidates exist, or all
-    /// quantifiers have trigger patterns that are handled by E-matching.
-    ///
-    /// The full ground-term enumeration strategy is implemented in the main
-    /// MBQI engine; this method is an escape valve for the `Unknown` case.
-    pub fn try_trivial_instantiation(&mut self, _manager: &mut TermManager) -> Vec<Instantiation> {
-        Vec::new()
     }
 
     /// Generate "blind" instantiations for all universal quantifiers.
@@ -1874,7 +1861,7 @@ impl MBQIIntegration {
     /// `(>= i 0) && (<= i 3)`, this generates instances for i=0,1,2,3.
     /// Unlike `generate_blind_instantiations` which uses a fixed range,
     /// this extracts the exact bounds from the formula.
-    pub fn generate_finite_domain_instantiations(
+    pub(crate) fn generate_finite_domain_instantiations(
         &mut self,
         manager: &mut TermManager,
     ) -> Vec<Instantiation> {
@@ -2031,7 +2018,7 @@ impl MBQIIntegration {
     /// combination of candidate values and returns the ground lemmas.  The
     /// caller adds them directly to the SAT solver so that theory solvers can
     /// detect contradictions (e.g. pigeonhole, Skolem contradictions).
-    pub fn generate_blind_instantiations(
+    pub(crate) fn generate_blind_instantiations(
         &mut self,
         manager: &mut TermManager,
     ) -> Vec<Instantiation> {
@@ -2141,7 +2128,7 @@ impl MBQIIntegration {
 
     /// Deep-simplify a ground term: reduce constant comparisons, propagate
     /// boolean values through And/Or/Implies/Not, etc.
-    pub fn deep_simplify(&self, term: TermId, manager: &mut TermManager) -> TermId {
+    pub(crate) fn deep_simplify(&self, term: TermId, manager: &mut TermManager) -> TermId {
         let mut cache = FxHashMap::default();
         self.deep_simplify_cached(term, manager, &mut cache)
     }
@@ -2699,28 +2686,34 @@ impl From<&Instantiation> for InstantiationKey {
 
 /// Default callback implementation (no-op)
 #[derive(Debug)]
-pub struct DefaultCallback {
+#[cfg(test)]
+pub(crate) struct DefaultCallback {
     stop_requested: bool,
 }
 
+#[cfg(test)]
 impl DefaultCallback {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             stop_requested: false,
         }
     }
 
-    pub fn request_stop(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn request_stop(&mut self) {
         self.stop_requested = true;
     }
 }
 
+#[cfg(test)]
 impl Default for DefaultCallback {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl SolverCallback for DefaultCallback {
     fn on_instantiation(&mut self, _inst: &Instantiation) {}
     fn on_conflict(&mut self, _quantifier: TermId, _reason: &[TermId]) {}

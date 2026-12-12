@@ -450,7 +450,7 @@ impl Solver {
     /// Whether the last answered `Sat` was a δ-satisfiability witness (for
     /// the context layer's `delta-sat` reporting).
     #[must_use]
-    pub fn last_answer_was_delta_sat(&self) -> bool {
+    pub(crate) fn last_answer_was_delta_sat(&self) -> bool {
         self.outcome.trans_delta_sat
     }
 }

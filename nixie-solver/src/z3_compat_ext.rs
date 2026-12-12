@@ -470,24 +470,6 @@ impl Z3Context {
 
 // ======== Additional Real helpers with mk_int coercion ========
 
-/// Convenience: build a `Real` literal from a numerator and denominator in the
-/// solver's term manager.
-///
-/// This is equivalent to [`Real::from_frac`] but operates on raw `i64` values.
-#[must_use]
-pub fn real_numeral(ctx: &Z3Context, num: i64, den: i64) -> Real {
-    Real::from_frac(ctx, num, den)
-}
-
-/// Convenience: build an `Int` literal inside `ctx`.
-///
-/// Equivalent to `Int::from_i64` – provided as a free function for ergonomics
-/// when building mixed expressions.
-#[must_use]
-pub fn int_numeral(ctx: &Z3Context, value: i64) -> Int {
-    Int::from_i64(ctx, value)
-}
-
 // ======== Tests ========
 
 #[cfg(test)]

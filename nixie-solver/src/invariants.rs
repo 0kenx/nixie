@@ -79,7 +79,7 @@ pub fn check_all_invariants(solver: &Solver) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns a description of the first inconsistent or duplicated mapping.
-pub fn check_var_term_mapping(solver: &Solver) -> Result<(), String> {
+pub(crate) fn check_var_term_mapping(solver: &Solver) -> Result<(), String> {
     let mut seen: FxHashSet<usize> = FxHashSet::default();
     for (&term, &var) in &solver.atoms.term_to_var {
         let idx = var.index();
@@ -116,7 +116,7 @@ pub fn check_var_term_mapping(solver: &Solver) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns a description of the first out-of-range side-table key.
-pub fn check_side_table_vars(solver: &Solver) -> Result<(), String> {
+pub(crate) fn check_side_table_vars(solver: &Solver) -> Result<(), String> {
     let num_vars = solver.atoms.var_to_term.len();
     for var in solver.atoms.var_to_constraint.keys() {
         if var.index() >= num_vars {
@@ -160,7 +160,7 @@ pub fn check_side_table_vars(solver: &Solver) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns a description of the first memo entry naming an unknown variable.
-pub fn check_encoded_terms(solver: &Solver) -> Result<(), String> {
+pub(crate) fn check_encoded_terms(solver: &Solver) -> Result<(), String> {
     let num_vars = solver.atoms.var_to_term.len();
     for (&term, &(lit, _polarity)) in &solver.atoms.encoded_terms {
         if lit.var().index() >= num_vars {
@@ -185,7 +185,7 @@ pub fn check_encoded_terms(solver: &Solver) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns a description of the first non-monotone or out-of-range snapshot.
-pub fn check_context_stack(solver: &Solver) -> Result<(), String> {
+pub(crate) fn check_context_stack(solver: &Solver) -> Result<(), String> {
     let mut prev_assertions = 0usize;
     let mut prev_vars = 0usize;
     let mut prev_trail = 0usize;
@@ -245,7 +245,7 @@ pub fn check_context_stack(solver: &Solver) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns a description of the first dangling or duplicated entry.
-pub fn check_assertion_registry(solver: &Solver) -> Result<(), String> {
+pub(crate) fn check_assertion_registry(solver: &Solver) -> Result<(), String> {
     let num_assertions = solver.asserted.assertions.len();
     let mut seen: FxHashSet<u32> = FxHashSet::default();
     for (position, named) in solver.asserted.named_assertions.iter().enumerate() {
@@ -275,7 +275,7 @@ pub fn check_assertion_registry(solver: &Solver) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns a description of the first malformed core entry.
-pub fn check_unsat_core(solver: &Solver) -> Result<(), String> {
+pub(crate) fn check_unsat_core(solver: &Solver) -> Result<(), String> {
     let Some(core) = solver.outcome.unsat_core.as_ref() else {
         return Ok(());
     };

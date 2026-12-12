@@ -24,14 +24,14 @@ use nixie_core::sort::SortId;
 
 /// Result of purifying one assertion.
 #[derive(Debug)]
-pub struct PurifyResult {
+pub(crate) struct PurifyResult {
     /// Assertion rewritten so every arith context is pure.
     pub term: TermId,
 }
 
 /// Fresh-name counter shared across assertions in one solver.
 #[derive(Debug, Default)]
-pub struct PurifyState {
+pub(crate) struct PurifyState {
     next_id: u64,
     /// Memo: original foreign term → fresh constant (stable across asserts).
     foreign_to_fresh: FxHashMap<TermId, TermId>,
@@ -111,7 +111,7 @@ fn is_arith_constructor(kind: &TermKind) -> bool {
 }
 
 /// Purify `term` for use as a top-level assertion.
-pub fn purify_assertion(
+pub(crate) fn purify_assertion(
     term: TermId,
     manager: &mut TermManager,
     state: &mut PurifyState,

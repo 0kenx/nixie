@@ -69,7 +69,7 @@ impl Solver {
     /// invocation (A/B work units for MBQI-phase measurement; the default
     /// 100 is unchanged when never called).  Reaching the bound makes MBQI
     /// report `Unknown` – an honest resource limit, never a verdict.
-    pub fn set_mbqi_max_rounds(&mut self, max: usize) {
+    pub(crate) fn set_mbqi_max_rounds(&mut self, max: usize) {
         self.mbqi.set_max_rounds_hard(max);
     }
 
@@ -109,12 +109,6 @@ impl Solver {
     /// Set the maximum number of SAT conflicts.
     pub fn set_conflict_limit(&mut self, max_conflicts: u64) {
         self.config.max_conflicts = max_conflicts;
-        self.settings_changed();
-    }
-
-    /// Set the maximum number of SAT decisions.
-    pub fn set_decision_limit(&mut self, max_decisions: u64) {
-        self.config.max_decisions = max_decisions;
         self.settings_changed();
     }
 
@@ -158,12 +152,6 @@ impl Solver {
     /// goal.
     pub fn set_search_poll(&mut self, poll: Option<SearchPoll>) {
         self.budget.poll = poll;
-        self.settings_changed();
-    }
-
-    /// Enable or disable theory-aware branching
-    pub fn set_theory_aware_branching(&mut self, enabled: bool) {
-        self.atoms.theory_aware_branching = enabled;
         self.settings_changed();
     }
 
