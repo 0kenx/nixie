@@ -76,7 +76,7 @@ impl GF2Row {
     }
 
     /// XOR this row with another row
-    pub fn xor_with(&mut self, other: &GF2Row) {
+    pub(crate) fn xor_with(&mut self, other: &GF2Row) {
         for (a, b) in self.bits.iter_mut().zip(other.bits.iter()) {
             *a ^= *b;
         }
@@ -102,7 +102,7 @@ impl GF2Row {
     }
 
     /// Count number of variables (popcount)
-    pub fn popcount(&self) -> usize {
+    pub(crate) fn popcount(&self) -> usize {
         self.bits.iter().map(|w| w.count_ones() as usize).sum()
     }
 
@@ -150,7 +150,7 @@ struct PropagateUndo {
 
 /// GF(2) matrix for efficient Gaussian elimination
 #[derive(Debug, Clone)]
-pub struct GF2Matrix {
+pub(crate) struct GF2Matrix {
     /// Rows of the matrix
     rows: Vec<GF2Row>,
     /// Number of variables
@@ -242,7 +242,11 @@ impl GF2Matrix {
                 None => {
                     // Row became zero
                     if row.rhs {
-                        return XorAddResult::Conflict(row.sources.clone(), Vec::new());
+                        return XorAddResult::Conflict {
+                            #[cfg(test)]
+                            sources: row.sources.clone(),
+                            folded: Vec::new(),
+                        };
                     }
                     return XorAddResult::Redundant;
                 }
@@ -260,7 +264,13 @@ impl GF2Matrix {
         if row.popcount() == 1 {
             let var = self.col_to_var[pivot_col];
             let value = row.rhs;
-            return XorAddResult::Unit(var, value, row.sources.clone(), Vec::new());
+            return XorAddResult::Unit {
+                var,
+                value,
+                #[cfg(test)]
+                sources: row.sources.clone(),
+                folded: Vec::new(),
+            };
         }
 
         // Add as new row with pivot
@@ -326,7 +336,11 @@ impl GF2Matrix {
                             .iter()
                             .map(|&(c, v)| (self.col_to_var[c], v))
                             .collect();
-                        results.push(XorAddResult::Conflict(row.sources.clone(), folded));
+                        results.push(XorAddResult::Conflict {
+                            #[cfg(test)]
+                            sources: row.sources.clone(),
+                            folded,
+                        });
                     }
                     Some(var_idx) if row.popcount() == 1 => {
                         let implied_var = self.col_to_var[var_idx];
@@ -336,12 +350,13 @@ impl GF2Matrix {
                             .iter()
                             .map(|&(c, v)| (self.col_to_var[c], v))
                             .collect();
-                        results.push(XorAddResult::Unit(
-                            implied_var,
-                            implied_value,
-                            row.sources.clone(),
+                        results.push(XorAddResult::Unit {
+                            var: implied_var,
+                            value: implied_value,
+                            #[cfg(test)]
+                            sources: row.sources.clone(),
                             folded,
-                        ));
+                        });
                     }
                     None | Some(_) => {}
                 }
@@ -371,7 +386,7 @@ impl GF2Matrix {
     ///
     /// Returns the `(Var, bool)` that was undone, or `None` if the undo
     /// trail is empty.
-    pub fn undo_propagate(&mut self) -> Option<(Var, bool)> {
+    pub(crate) fn undo_propagate(&mut self) -> Option<(Var, bool)> {
         let entry = self.undo_stack.pop()?;
 
         if let Some(&col) = self.var_to_col.get(&entry.var) {
@@ -391,16 +406,19 @@ impl GF2Matrix {
 
     /// Number of `propagate` calls that can currently be undone.
     #[must_use]
-    pub fn undo_depth(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn undo_depth(&self) -> usize {
         self.undo_stack.len()
     }
 
     /// Get the number of rows
+    #[cfg(test)]
     pub fn num_rows(&self) -> usize {
         self.rows.len()
     }
 
     /// Get the number of variables
+    #[cfg(test)]
     pub fn num_vars(&self) -> usize {
         self.num_vars
     }
@@ -414,24 +432,43 @@ impl Default for GF2Matrix {
 
 /// Result of adding an XOR constraint
 #[derive(Debug, Clone)]
-pub enum XorAddResult {
+pub(crate) enum XorAddResult {
     /// Constraint was added successfully
     Added,
     /// Constraint was redundant
     Redundant,
     /// Found a unit implication (variable, value, reason sources, and
     /// the row's folded literals as (variable, assigned-value) – the
-    /// material for the entailed reason clause).
-    Unit(Var, bool, Vec<usize>, Vec<(Var, bool)>),
+    /// material for the entailed reason clause).  The reason sources are
+    /// read by the crate's tests alone (`XorPropagator`, behind
+    /// `cfg(test)`): the solver's own XOR driver builds its reasons
+    /// elsewhere, so they are kept for the tests only.
+    Unit {
+        /// The implied variable.
+        var: Var,
+        /// Its implied value.
+        value: bool,
+        /// The row's reason sources.
+        #[cfg(test)]
+        sources: Vec<usize>,
+        /// The row's folded literals as (variable, assigned-value).
+        folded: Vec<(Var, bool)>,
+    },
     /// Found a conflict (reason sources, and the row's folded literals –
     /// a falsified row is fully folded, so these are exactly the trail
     /// literals whose negation forms the entailed conflict clause).
-    Conflict(Vec<usize>, Vec<(Var, bool)>),
+    Conflict {
+        /// The row's reason sources (read by the tests alone).
+        #[cfg(test)]
+        sources: Vec<usize>,
+        /// The trail literals whose negation forms the conflict clause.
+        folded: Vec<(Var, bool)>,
+    },
 }
 
 /// Represents an XOR constraint: x1 ⊕ x2 ⊕ ... ⊕ xn = rhs
 #[derive(Debug, Clone)]
-pub struct XorConstraint {
+pub(crate) struct XorConstraint {
     /// Variables in the XOR constraint
     pub vars: Vec<Var>,
     /// Right-hand side (true or false)
@@ -451,16 +488,19 @@ impl XorConstraint {
     }
 
     /// Get the number of variables
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.vars.len()
     }
 
     /// Check if empty
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.vars.is_empty()
     }
 
     /// Substitute a variable with a value
+    #[cfg(test)]
     pub fn substitute(&mut self, var: Var, value: bool) {
         if let Some(pos) = self.vars.iter().position(|&v| v == var) {
             self.vars.remove(pos);
@@ -471,7 +511,8 @@ impl XorConstraint {
     }
 
     /// Add (XOR) another constraint to this one
-    pub fn xor_with(&mut self, other: &XorConstraint) {
+    #[cfg(test)]
+    pub(crate) fn xor_with(&mut self, other: &XorConstraint) {
         // XOR the RHS
         self.rhs ^= other.rhs;
 
@@ -493,6 +534,7 @@ impl XorConstraint {
     }
 
     /// Normalize the constraint (ensure first variable has positive polarity)
+    #[cfg(test)]
     pub fn normalize(&mut self) {
         if !self.vars.is_empty() {
             // Sort variables for canonical form
@@ -502,7 +544,8 @@ impl XorConstraint {
 }
 
 /// XOR constraint manager with Gaussian elimination
-pub struct XorManager {
+#[cfg(test)]
+pub(crate) struct XorManager {
     /// XOR constraints
     constraints: Vec<XorConstraint>,
     /// Variable to constraint mapping
@@ -513,8 +556,10 @@ pub struct XorManager {
     has_conflict: bool,
 }
 
+#[cfg(test)]
 impl XorManager {
     /// Create a new XOR manager
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             constraints: Vec::new(),
@@ -525,6 +570,7 @@ impl XorManager {
     }
 
     /// Add an XOR constraint
+    #[cfg(test)]
     pub fn add_constraint(&mut self, mut constraint: XorConstraint) {
         constraint.normalize();
 
@@ -556,6 +602,7 @@ impl XorManager {
     }
 
     /// Perform Gaussian elimination
+    #[cfg(test)]
     pub fn eliminate(&mut self) {
         let mut row = 0;
         let mut col = 0;
@@ -611,57 +658,25 @@ impl XorManager {
     }
 
     /// Find a pivot row for the given variable
+    #[cfg(test)]
     fn find_pivot(&self, start_row: usize, var: Var) -> Option<usize> {
         (start_row..self.constraints.len()).find(|&i| self.constraints[i].vars.contains(&var))
     }
 
     /// Get unit constraints
-    pub fn get_units(&self) -> &[(Var, bool)] {
+    #[cfg(test)]
+    pub(crate) fn get_units(&self) -> &[(Var, bool)] {
         &self.units
     }
 
     /// Check if there's a conflict
+    #[cfg(test)]
     pub fn has_conflict(&self) -> bool {
         self.has_conflict
     }
-
-    /// Get all constraints
-    pub fn get_constraints(&self) -> &[XorConstraint] {
-        &self.constraints
-    }
-
-    /// Back-substitute to find all unit implications
-    pub fn back_substitute(&mut self, assignment: &HashMap<Var, bool>) {
-        for constraint in &mut self.constraints {
-            // Apply known assignments
-            let mut to_remove = Vec::new();
-            for (i, &var) in constraint.vars.iter().enumerate() {
-                if let Some(&value) = assignment.get(&var) {
-                    to_remove.push(i);
-                    if value {
-                        constraint.rhs = !constraint.rhs;
-                    }
-                }
-            }
-
-            // Remove assigned variables
-            for &i in to_remove.iter().rev() {
-                constraint.vars.remove(i);
-            }
-
-            // Check for units or conflicts
-            if constraint.is_empty() {
-                if constraint.rhs {
-                    self.has_conflict = true;
-                    return;
-                }
-            } else if constraint.len() == 1 {
-                self.units.push((constraint.vars[0], constraint.rhs));
-            }
-        }
-    }
 }
 
+#[cfg(test)]
 impl Default for XorManager {
     fn default() -> Self {
         Self::new()
@@ -673,7 +688,7 @@ impl Default for XorManager {
 /// The CNF encoding of an XOR over `n` variables consists of `2^(n-1)`
 /// clauses. `n == 0` makes that exponent underflow, and `n == 1` describes a
 /// unit clause rather than an XOR, so 2 is the smallest meaningful arity.
-pub const MIN_XOR_SIZE: usize = 2;
+pub(crate) const MIN_XOR_SIZE: usize = 2;
 
 /// Largest XOR arity a [`XorDetector`] can recognize.
 ///
@@ -681,10 +696,10 @@ pub const MIN_XOR_SIZE: usize = 2;
 /// below the width of `usize`; 32 keeps `1usize << (n - 1)` well-defined on
 /// 32-bit targets as well. An XOR over 32 variables already implies 2^31
 /// clauses, far beyond anything a detector will encounter.
-pub const MAX_XOR_SIZE: usize = 32;
+pub(crate) const MAX_XOR_SIZE: usize = 32;
 
 /// XOR clause detector
-pub struct XorDetector {
+pub(crate) struct XorDetector {
     /// Minimum XOR size to detect, always within
     /// `MIN_XOR_SIZE..=MAX_XOR_SIZE`
     min_xor_size: usize,
@@ -713,6 +728,7 @@ impl XorDetector {
     /// Returns `None` when either bound falls outside
     /// `MIN_XOR_SIZE..=MAX_XOR_SIZE`, or when `min_size > max_size` (which
     /// would silently detect nothing at all).
+    #[cfg(test)]
     pub fn try_new(min_size: usize, max_size: usize) -> Option<Self> {
         let supported = MIN_XOR_SIZE..=MAX_XOR_SIZE;
         if !supported.contains(&min_size) || !supported.contains(&max_size) || min_size > max_size {
@@ -725,11 +741,13 @@ impl XorDetector {
     }
 
     /// The smallest XOR arity this detector looks for
+    #[cfg(test)]
     pub fn min_size(&self) -> usize {
         self.min_xor_size
     }
 
     /// The largest XOR arity this detector looks for
+    #[cfg(test)]
     pub fn max_size(&self) -> usize {
         self.max_xor_size
     }
@@ -753,7 +771,7 @@ impl XorDetector {
     ///   (x1 ∨ x2) ∧ (¬x1 ∨ ¬x2)
     /// (each clause has an even number of negatives ⇒ parity 0 ⇒ rhs = 1), while
     /// x1 ⊕ x2 = 0 is represented as (¬x1 ∨ x2) ∧ (x1 ∨ ¬x2) (odd parity ⇒ rhs = 0).
-    pub fn detect_xor(&self, clauses: &[(Vec<Lit>, ClauseId)]) -> Vec<XorConstraint> {
+    pub(crate) fn detect_xor(&self, clauses: &[(Vec<Lit>, ClauseId)]) -> Vec<XorConstraint> {
         let mut xor_constraints = Vec::new();
         let mut used_clauses: HashSet<ClauseId> = HashSet::new();
 
@@ -904,11 +922,13 @@ impl Default for XorDetector {
 
 /// ID for an XOR clause within the propagator
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct XorClauseId(pub usize);
+#[cfg(test)]
+pub(crate) struct XorClauseId(pub usize);
 
 /// XOR clause for propagation with watched literals
 #[derive(Debug, Clone)]
-pub struct XorClause {
+#[cfg(test)]
+pub(crate) struct XorClause {
     /// All variables in the XOR constraint
     vars: Vec<Var>,
     /// Right-hand side (parity)
@@ -919,8 +939,10 @@ pub struct XorClause {
     sources: Vec<ClauseId>,
 }
 
+#[cfg(test)]
 impl XorClause {
     /// Create a new XOR clause
+    #[cfg(test)]
     pub fn new(vars: Vec<Var>, rhs: bool, sources: Vec<ClauseId>) -> Self {
         let watched = if vars.len() >= 2 {
             [0, 1]
@@ -935,17 +957,8 @@ impl XorClause {
         }
     }
 
-    /// Get the variables
-    pub fn vars(&self) -> &[Var] {
-        &self.vars
-    }
-
-    /// Get the RHS
-    pub fn rhs(&self) -> bool {
-        self.rhs
-    }
-
     /// Get watched variables
+    #[cfg(test)]
     pub fn get_watched(&self) -> (Var, Option<Var>) {
         if self.vars.is_empty() {
             return (Var(0), None);
@@ -961,7 +974,8 @@ impl XorClause {
 }
 
 /// XOR propagator with watched literal scheme
-pub struct XorPropagator {
+#[cfg(test)]
+pub(crate) struct XorPropagator {
     /// XOR clauses
     clauses: Vec<XorClause>,
     /// Mapping from variable to XOR clause indices watching it
@@ -984,7 +998,8 @@ pub struct XorPropagator {
 
 /// Statistics for XOR propagator
 #[derive(Debug, Clone, Default)]
-pub struct XorPropagatorStats {
+#[cfg(test)]
+pub(crate) struct XorPropagatorStats {
     /// Number of propagations
     pub propagations: usize,
     /// Number of conflicts
@@ -994,9 +1009,10 @@ pub struct XorPropagatorStats {
     /// Number of Gaussian elimination steps
     pub gaussian_steps: usize,
 }
-
+#[cfg(test)]
 impl XorPropagator {
     /// Create a new XOR propagator
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             clauses: Vec::new(),
@@ -1012,6 +1028,7 @@ impl XorPropagator {
     }
 
     /// Add an XOR clause
+    #[cfg(test)]
     pub fn add_clause(
         &mut self,
         vars: Vec<Var>,
@@ -1043,7 +1060,7 @@ impl XorPropagator {
 
         // Also add to GF(2) matrix for Gaussian reasoning
         match self.matrix.add_constraint(&vars, rhs, clause_id.0) {
-            XorAddResult::Conflict(srcs, _) => {
+            XorAddResult::Conflict { sources: srcs, .. } => {
                 let conflict_sources: Vec<ClauseId> = srcs
                     .iter()
                     .filter_map(|&idx| self.clauses.get(idx).map(|c| c.sources.clone()))
@@ -1051,7 +1068,12 @@ impl XorPropagator {
                     .collect();
                 self.conflict = Some(conflict_sources);
             }
-            XorAddResult::Unit(var, value, srcs, _folds) => {
+            XorAddResult::Unit {
+                var,
+                value,
+                sources: srcs,
+                ..
+            } => {
                 let reason_sources: Vec<ClauseId> = srcs
                     .iter()
                     .filter_map(|&idx| self.clauses.get(idx).map(|c| c.sources.clone()))
@@ -1067,9 +1089,10 @@ impl XorPropagator {
     }
 
     /// Propagate an assignment
+    #[cfg(test)]
     pub fn propagate(&mut self, var: Var, value: bool, level: usize) -> PropagateResult {
         if self.conflict.is_some() {
-            return PropagateResult::Conflict(self.conflict.clone().unwrap_or_default());
+            return PropagateResult::Conflict;
         }
 
         // Record assignment
@@ -1081,17 +1104,22 @@ impl XorPropagator {
         let matrix_results = self.matrix.propagate(var, value);
         for result in matrix_results {
             match result {
-                XorAddResult::Conflict(srcs, _) => {
+                XorAddResult::Conflict { sources: srcs, .. } => {
                     let conflict_sources: Vec<ClauseId> = srcs
                         .iter()
                         .filter_map(|&idx| self.clauses.get(idx).map(|c| c.sources.clone()))
                         .flatten()
                         .collect();
-                    self.conflict = Some(conflict_sources.clone());
+                    self.conflict = Some(conflict_sources);
                     self.stats.conflicts += 1;
-                    return PropagateResult::Conflict(conflict_sources);
+                    return PropagateResult::Conflict;
                 }
-                XorAddResult::Unit(implied_var, implied_value, srcs, _folds) => {
+                XorAddResult::Unit {
+                    var: implied_var,
+                    value: implied_value,
+                    sources: srcs,
+                    ..
+                } => {
                     if let Some(&existing) = self.assignment.get(&implied_var) {
                         if existing != implied_value {
                             // Conflict!
@@ -1102,7 +1130,7 @@ impl XorPropagator {
                                 .collect();
                             self.conflict = Some(conflict_sources.clone());
                             self.stats.conflicts += 1;
-                            return PropagateResult::Conflict(conflict_sources);
+                            return PropagateResult::Conflict;
                         }
                         // Already assigned with same value, skip
                     } else {
@@ -1124,12 +1152,11 @@ impl XorPropagator {
             for clause_id in watch_list {
                 if let Some(result) = self.propagate_clause(clause_id) {
                     match result {
-                        PropagateResult::Conflict(sources) => {
-                            self.conflict = Some(sources.clone());
+                        PropagateResult::Conflict => {
                             self.stats.conflicts += 1;
-                            return PropagateResult::Conflict(sources);
+                            return PropagateResult::Conflict;
                         }
-                        PropagateResult::Propagated(_, _, _) => {
+                        PropagateResult::Propagated => {
                             // Continue processing
                         }
                         PropagateResult::None => {}
@@ -1143,6 +1170,7 @@ impl XorPropagator {
     }
 
     /// Propagate a specific XOR clause
+    #[cfg(test)]
     fn propagate_clause(&mut self, clause_id: XorClauseId) -> Option<PropagateResult> {
         let clause = self.clauses.get(clause_id.0)?;
         let vars = clause.vars.clone();
@@ -1168,7 +1196,8 @@ impl XorPropagator {
         if assigned_count == vars.len() {
             // All assigned - check for conflict
             if parity {
-                return Some(PropagateResult::Conflict(sources));
+                self.conflict = Some(sources);
+                return Some(PropagateResult::Conflict);
             }
             return Some(PropagateResult::None);
         }
@@ -1179,7 +1208,7 @@ impl XorPropagator {
                 // The unassigned variable must take the parity value
                 let value = parity;
                 self.pending.push_back((var, value, sources.clone()));
-                return Some(PropagateResult::Propagated(var, value, sources));
+                return Some(PropagateResult::Propagated);
             }
         }
 
@@ -1187,21 +1216,19 @@ impl XorPropagator {
     }
 
     /// Get and clear pending propagations
-    pub fn get_pending(&mut self) -> Vec<(Var, bool, Vec<ClauseId>)> {
+    #[cfg(test)]
+    pub(crate) fn get_pending(&mut self) -> Vec<(Var, bool, Vec<ClauseId>)> {
         self.pending.drain(..).collect()
     }
 
     /// Check if there's a conflict
+    #[cfg(test)]
     pub fn has_conflict(&self) -> bool {
         self.conflict.is_some()
     }
 
-    /// Get conflict clause IDs
-    pub fn get_conflict(&self) -> Option<&Vec<ClauseId>> {
-        self.conflict.as_ref()
-    }
-
     /// Backtrack to a given level
+    #[cfg(test)]
     pub fn backtrack(&mut self, level: usize) {
         // Remove assignments above the given level
         while let Some(&(var, var_level)) = self.trail.last() {
@@ -1233,16 +1260,12 @@ impl XorPropagator {
     }
 
     /// Get statistics
+    #[cfg(test)]
     pub fn stats(&self) -> &XorPropagatorStats {
         &self.stats
     }
-
-    /// Get number of clauses
-    pub fn num_clauses(&self) -> usize {
-        self.clauses.len()
-    }
 }
-
+#[cfg(test)]
 impl Default for XorPropagator {
     fn default() -> Self {
         Self::new()
@@ -1251,17 +1274,19 @@ impl Default for XorPropagator {
 
 /// Result of propagation
 #[derive(Debug, Clone)]
-pub enum PropagateResult {
+#[cfg(test)]
+pub(crate) enum PropagateResult {
     /// No propagation
     None,
-    /// Propagated a unit (variable, value, reason)
-    Propagated(Var, bool, Vec<ClauseId>),
-    /// Conflict detected (reason clause IDs)
-    Conflict(Vec<ClauseId>),
+    /// Propagated a unit (kept in the propagator's pending queue, with its reason)
+    Propagated,
+    /// Conflict detected (kept as the propagator's conflict)
+    Conflict,
 }
 
 /// XOR subsumption checker
-pub struct XorSubsumption {
+#[cfg(test)]
+pub(crate) struct XorSubsumption {
     /// Signature map used purely as a fast *pre-filter* for candidate
     /// lookup: two constraints with different signatures can never be a
     /// subset/superset match (the signature is a linear function of the
@@ -1279,8 +1304,10 @@ pub struct XorSubsumption {
     var_sets: HashMap<usize, HashSet<Var>>,
 }
 
+#[cfg(test)]
 impl XorSubsumption {
     /// Create a new subsumption checker
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             signatures: HashMap::new(),
@@ -1289,6 +1316,7 @@ impl XorSubsumption {
     }
 
     /// Compute signature of an XOR constraint
+    #[cfg(test)]
     fn compute_signature(vars: &[Var]) -> u64 {
         let mut sig = 0u64;
         for var in vars {
@@ -1298,6 +1326,7 @@ impl XorSubsumption {
     }
 
     /// Add constraint for subsumption checking
+    #[cfg(test)]
     pub fn add(&mut self, idx: usize, vars: &[Var]) {
         let sig = Self::compute_signature(vars);
         self.signatures.entry(sig).or_default().push(idx);
@@ -1321,7 +1350,8 @@ impl XorSubsumption {
     /// variable sets (always same signature) plus the rare deliberate
     /// signature collision, but is not a full O(n) subset scan against
     /// every registered constraint.
-    pub fn find_subsumed(&self, vars: &[Var]) -> Vec<usize> {
+    #[cfg(test)]
+    pub(crate) fn find_subsumed(&self, vars: &[Var]) -> Vec<usize> {
         let sig = Self::compute_signature(vars);
         let query: HashSet<Var> = vars.iter().copied().collect();
         let mut subsumed = Vec::new();
@@ -1344,6 +1374,7 @@ impl XorSubsumption {
     }
 }
 
+#[cfg(test)]
 impl Default for XorSubsumption {
     fn default() -> Self {
         Self::new()
@@ -1351,11 +1382,14 @@ impl Default for XorSubsumption {
 }
 
 /// XOR strengthening: eliminate variables that appear in exactly two XOR constraints
-pub struct XorStrengthening;
+#[cfg(test)]
+pub(crate) struct XorStrengthening;
 
+#[cfg(test)]
 impl XorStrengthening {
     /// Apply XOR strengthening
     /// Returns new XOR constraints after eliminating variables
+    #[cfg(test)]
     pub fn strengthen(constraints: &[XorConstraint]) -> Vec<XorConstraint> {
         // Count variable occurrences
         let mut var_count: HashMap<Var, Vec<usize>> = HashMap::new();

@@ -75,7 +75,7 @@ impl VSIDS {
     /// when multiple variables need to be bumped at once (e.g., during conflict analysis).
     /// Instead of performing a sift-up after each individual bump, this method bumps all
     /// activities first and then rebuilds the heap once.
-    pub fn bump_batch(&mut self, vars: &[Var]) {
+    pub(crate) fn bump_batch(&mut self, vars: &[Var]) {
         if vars.is_empty() {
             return;
         }
@@ -113,7 +113,7 @@ impl VSIDS {
 
     /// Peek at the highest-activity variable without removing it (for reuse-trail).
     #[must_use]
-    pub fn peek_max(&self) -> Option<Var> {
+    pub(crate) fn peek_max(&self) -> Option<Var> {
         self.heap.first().copied()
     }
 

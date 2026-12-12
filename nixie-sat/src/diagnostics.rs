@@ -11,7 +11,7 @@ use nixie_base::knobs::{self, Value};
 knob_table! {
     /// The SAT core's diagnostics: a dump's path, a counter's arm, a
     /// content trace's key.
-    pub struct SatDiagnostics {
+    pub(crate) struct SatDiagnostics {
         /// `NIXIE_DUMP_CNF=<path>`: the CNF as the search first sees it.
         pub dump_cnf: Value<'static> = "NIXIE_DUMP_CNF", None, knobs::text;
         /// `NIXIE_DUMP_CNF_AT_SAT=<path>`: the CNF when a model is found.

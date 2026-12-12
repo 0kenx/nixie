@@ -128,7 +128,7 @@ impl LRB {
     }
 
     /// Record that a variable was assigned
-    pub fn on_assign(&mut self, var: Var) {
+    pub(crate) fn on_assign(&mut self, var: Var) {
         let idx = var.0 as usize;
         if idx < self.num_vars {
             self.assigned[idx] += 1;
@@ -136,7 +136,7 @@ impl LRB {
     }
 
     /// Record a batch of variables that appeared in conflict analysis
-    pub fn on_reason_batch(&mut self, vars: &[Var]) {
+    pub(crate) fn on_reason_batch(&mut self, vars: &[Var]) {
         for &var in vars {
             let idx = var.0 as usize;
             if idx < self.num_vars {

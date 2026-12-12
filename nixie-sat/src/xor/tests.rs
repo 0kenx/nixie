@@ -241,7 +241,7 @@ fn test_gf2_matrix_conflict() {
     // x0 + x2 = 1 (conflict with the above two)
     let result = matrix.add_constraint(&[Var(0), Var(2)], true, 2);
 
-    assert!(matches!(result, XorAddResult::Conflict(..)));
+    assert!(matches!(result, XorAddResult::Conflict { .. }));
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn test_gf2_matrix_unit() {
     // Row 1: x0 = 1
     // After eliminating x0 from row 0: x1 = 1 (unit)
     match result {
-        XorAddResult::Unit(var, value, _, _) => {
+        XorAddResult::Unit { var, value, .. } => {
             // The unit could be either x0 or x1 depending on pivot order
             assert!(var == Var(0) || var == Var(1));
             assert!(value);
@@ -421,7 +421,9 @@ fn assert_single_unit(results: &[XorAddResult], expected_var: Var, expected_valu
         "expected exactly one result, got {results:?}"
     );
     match &results[0] {
-        XorAddResult::Unit(v, val, _, _) => {
+        XorAddResult::Unit {
+            var: v, value: val, ..
+        } => {
             assert_eq!(*v, expected_var);
             assert_eq!(*val, expected_value);
         }

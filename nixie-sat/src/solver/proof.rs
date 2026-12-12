@@ -69,15 +69,6 @@ impl Solver {
         Ok(())
     }
 
-    /// Enable **binary** DRAT proof logging to `path`.
-    #[cfg(feature = "std")]
-    pub fn enable_drat_proof_binary(
-        &mut self,
-        path: impl AsRef<std::path::Path>,
-    ) -> std::io::Result<()> {
-        self.connect_drat(path, true)
-    }
-
     #[cfg(feature = "std")]
     pub(crate) fn connect_lrat(
         &mut self,

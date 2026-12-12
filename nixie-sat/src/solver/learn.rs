@@ -686,7 +686,7 @@ impl Solver {
     /// what resolution iterates, so they are stored pre-negated.  Must not be
     /// called while a proof is connected (see
     /// `theory_lazy_reasons_enabled`).
-    pub fn assign_theory_propagation(&mut self, lit: Lit, reason_lits: SmallVec<[Lit; 8]>) {
+    pub(crate) fn assign_theory_propagation(&mut self, lit: Lit, reason_lits: SmallVec<[Lit; 8]>) {
         debug_assert!(
             self.theory_lazy_reasons_enabled(),
             "theory reasons must be materialized while a proof is connected"

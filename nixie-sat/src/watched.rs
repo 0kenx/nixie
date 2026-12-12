@@ -111,6 +111,7 @@ pub(crate) struct CsrMode {
 
 impl CsrMode {
     /// The arms off: the `Vec` watch lists alone.
+    #[cfg(test)]
     pub const OFF: Self = Self {
         b: false,
         scan: false,
@@ -288,7 +289,7 @@ impl From<&PackedCsrSnapshot> for CsrWatchLists {
 /// (`agent/memory/studies/2026-09-13-csr-watches-kickoff.md`).
 /// Validation infrastructure only: nothing reads it on any default path.
 #[derive(Debug, Default)]
-pub struct CsrWatchBuild {
+pub(crate) struct CsrWatchBuild {
     /// Concatenated entries; literal `code`'s filled span is
     /// `entries[prim_end-position]` – see `prim_end`.
     entries: Vec<Watcher>,
@@ -424,7 +425,7 @@ struct CsrScanFrame {
 /// is no layout: `span_start`/`prim_end` are empty and every push goes
 /// to `fallback`.
 #[derive(Debug, Default, Clone)]
-pub struct CsrWatchLists {
+pub(crate) struct CsrWatchLists {
     /// Per-literal allocations with embedded slack; literal `c`'s live
     /// span is `entries[span_start[c]..prim_end[c]]`.
     entries: Vec<Watcher>,
@@ -509,7 +510,7 @@ impl CsrWatchLists {
     /// the literal has room and has not spilled; the spill tail once it
     /// has (sticky – appends never interleave across the two segments,
     /// which would reorder the visit sequence).
-    pub fn push_overflow(&mut self, lit: Lit, w: Watcher) {
+    pub(crate) fn push_overflow(&mut self, lit: Lit, w: Watcher) {
         let code = lit.index();
         if let Some(tail) = self.spill.get_mut(code).and_then(|s| s.as_mut()) {
             tail.push(w);
@@ -533,7 +534,7 @@ impl CsrWatchLists {
 
     /// Remove every entry with arena ref `r` from `lit`'s list,
     /// order-preserving on both segments.
-    pub fn remove_clause(&mut self, lit: Lit, r: ClauseRef) {
+    pub(crate) fn remove_clause(&mut self, lit: Lit, r: ClauseRef) {
         let i = lit.index();
         let start = self.span_start.get(i).copied().unwrap_or(0) as usize;
         let end = self.prim_end.get(i).copied().unwrap_or(0) as usize;
@@ -566,7 +567,7 @@ impl CsrWatchLists {
     /// modal literal (2-3 watchers) gets one free append (the common
     /// inter-rebuild arrival), dense literals get proportionally more.
     /// A push beyond slack spills.
-    pub fn adopt_layout(&mut self, build: CsrWatchBuild) {
+    pub(crate) fn adopt_layout(&mut self, build: CsrWatchBuild) {
         let CsrWatchBuild {
             entries, span_end, ..
         } = build;
@@ -1208,6 +1209,7 @@ impl WatchLists {
     /// CSR arm off (the configuration's arms come through
     /// [`Self::with_csr_mode`]).
     #[must_use]
+    #[cfg(test)]
     pub fn new(num_vars: usize) -> Self {
         Self::with_csr_mode(num_vars, CsrMode::OFF)
     }
@@ -1368,7 +1370,7 @@ impl WatchLists {
     /// see the struct-level note). Idempotent across resets only via
     /// [`Self::phantom_reset`] – every attach of a binary calls this once per
     /// direction, exactly where the old scheme pushed one watch entry.
-    pub fn phantom_bump(&mut self, lit: Lit) {
+    pub(crate) fn phantom_bump(&mut self, lit: Lit) {
         let idx = lit.index();
         if idx >= self.bin_phantom.len() {
             self.bin_phantom.resize(idx + 1, 0);
@@ -1396,7 +1398,7 @@ impl WatchLists {
     /// the old scheme's rebuild re-created entries for exactly the live
     /// binaries, so the refill that follows this must add one bump per live
     /// binary direction).
-    pub fn phantom_reset(&mut self, num_lits: usize) {
+    pub(crate) fn phantom_reset(&mut self, num_lits: usize) {
         self.bin_phantom.clear();
         self.bin_phantom.resize(num_lits, 0);
         self.ghost_debt.clear();
@@ -1406,7 +1408,7 @@ impl WatchLists {
     /// Phantom binary count under `lit` (tick parity read; 0 when the
     /// table has not grown that far).
     #[must_use]
-    pub fn phantom_len(&self, lit: Lit) -> usize {
+    pub(crate) fn phantom_len(&self, lit: Lit) -> usize {
         self.bin_phantom.get(lit.index()).map_or(0, |&c| c as usize)
     }
 
@@ -1481,7 +1483,7 @@ impl WatchLists {
     /// overflow – the reader-side API for the flip.  Empty pair when no
     /// shadow exists (readers fall back to identical content).
     #[must_use]
-    pub fn get_combined(&self, lit: Lit) -> (&[Watcher], &[Watcher]) {
+    pub(crate) fn get_combined(&self, lit: Lit) -> (&[Watcher], &[Watcher]) {
         self.csr.as_ref().map_or((&[], &[]), |c| c.spans(lit))
     }
 
@@ -1621,7 +1623,7 @@ impl WatchLists {
     /// Whether CSR reads are live (the flag AND an adopted shadow –
     /// before the first rebuild there is no CSR to read).
     #[must_use]
-    pub fn csr_read_active(&self) -> bool {
+    pub(crate) fn csr_read_active(&self) -> bool {
         self.csr.is_some()
     }
 
@@ -1639,7 +1641,7 @@ impl WatchLists {
     /// Flag-aware combined iteration for reader sites: the CSR view under
     /// `NIXIE_CSR_READ=1`, the `Vec` list otherwise (identical content by
     /// the drift invariant).
-    pub fn iter_combined(&self, lit: Lit) -> Box<dyn Iterator<Item = &Watcher> + '_> {
+    pub(crate) fn iter_combined(&self, lit: Lit) -> Box<dyn Iterator<Item = &Watcher> + '_> {
         if (self.csr_mode.read || self.csr_mode.b)
             && let Some(c) = self.csr.as_ref()
         {
@@ -1665,7 +1667,7 @@ impl WatchLists {
     /// Returns `(literals_compared, entries_compared, mismatched_literals)`.
     /// Zero-cost when the lists are empty of differences – callers gate on
     /// the env flag.
-    pub fn csr_shadow_compare(
+    pub(crate) fn csr_shadow_compare(
         &self,
         num_vars: usize,
         csr: &CsrWatchBuild,
@@ -1705,7 +1707,7 @@ impl WatchLists {
 
     /// Remove all watchers for a clause from a literal's watch list
     #[inline]
-    pub fn remove_clause(&mut self, lit: Lit, r: ClauseRef) {
+    pub(crate) fn remove_clause(&mut self, lit: Lit, r: ClauseRef) {
         let idx = lit.index();
         if idx < self.watches.len() {
             self.watches[idx].retain(|w| w.r != r);
@@ -1754,7 +1756,7 @@ impl WatchLists {
     /// per-literal `Vec`. [`Self::restore`] rebuilds lists with identical
     /// contents; capacity/pointer identity is not observable.
     #[must_use]
-    pub fn packed_snapshot(&self) -> WatchSnapshot {
+    pub(crate) fn packed_snapshot(&self) -> WatchSnapshot {
         let total: usize = self.watches.iter().map(Vec::len).sum();
         let mut snap = WatchSnapshot {
             packed: Vec::with_capacity(total),
@@ -1815,12 +1817,6 @@ impl WatchLists {
         if let Some(csr) = &mut self.csr {
             csr.clear_all();
         }
-    }
-
-    /// Get the number of watchers for a literal
-    #[must_use]
-    pub fn count(&self, lit: Lit) -> usize {
-        self.watches.get(lit.index()).map_or(0, |w| w.len())
     }
 
     /// Tick debt for deleted long-watchers stripped at the last compact of

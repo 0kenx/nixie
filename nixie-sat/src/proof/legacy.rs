@@ -21,18 +21,20 @@ use std::path::Path;
 /// `Debug` is derived so its output for `DratWriter<BufWriter<File>>`
 /// – the upstream form – is byte-identical to pre-fork.
 #[derive(Debug)]
-pub struct DratWriter<W: Write + Send = BufWriter<File>> {
+#[cfg(test)]
+pub(crate) struct DratWriter<W: Write + Send = BufWriter<File>> {
     writer: Option<W>,
     /// Whether proof logging is enabled
     enabled: bool,
 }
-
+#[cfg(test)]
 impl DratWriter<BufWriter<File>> {
     /// Create a new DRAT proof logger (disabled). Defaults to the
     /// `BufWriter<File>` writer type so existing call sites
     /// `DratWriter::new()` (no annotation) compile and infer
     /// identically to upstream. To capture the proof in memory,
     /// build a typed instance via [`DratWriter::<W>::with_writer`].
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             writer: None,
@@ -44,6 +46,7 @@ impl DratWriter<BufWriter<File>> {
     ///
     /// Internally wraps the file in a `BufWriter` exactly as before;
     /// no observable change in output bytes.
+    #[cfg(test)]
     pub fn enable(&mut self, path: impl AsRef<Path>) -> std::io::Result<()> {
         let file = File::create(path)?;
         self.writer = Some(BufWriter::new(file));
@@ -51,12 +54,13 @@ impl DratWriter<BufWriter<File>> {
         Ok(())
     }
 }
-
+#[cfg(test)]
 impl<W: Write + Send> DratWriter<W> {
     /// Construct a proof logger pre-configured with `w` as the
     /// writer sink. Equivalent to `let mut p = DratWriter::new();
     /// p.enable_writer(w);` but works for arbitrary `W` without
     /// requiring the default `BufWriter<File>` first.
+    #[cfg(test)]
     pub fn with_writer(w: W) -> Self {
         Self {
             writer: Some(w),
@@ -73,13 +77,15 @@ impl<W: Write + Send> DratWriter<W> {
     ///
     /// The caller controls buffering – wrap in `BufWriter` to match
     /// `enable(&path)`'s buffering exactly.
-    pub fn enable_writer(&mut self, w: W) -> std::io::Result<()> {
+    #[cfg(test)]
+    pub(crate) fn enable_writer(&mut self, w: W) -> std::io::Result<()> {
         self.writer = Some(w);
         self.enabled = true;
         Ok(())
     }
 
     /// Disable proof logging
+    #[cfg(test)]
     pub fn disable(&mut self) {
         self.enabled = false;
         if let Some(mut writer) = self.writer.take() {
@@ -88,11 +94,13 @@ impl<W: Write + Send> DratWriter<W> {
     }
 
     /// Check if proof logging is enabled
+    #[cfg(test)]
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
     /// Log clause addition
+    #[cfg(test)]
     pub fn add_clause(&mut self, lits: &[Lit]) -> std::io::Result<()> {
         if !self.enabled {
             return Ok(());
@@ -110,6 +118,7 @@ impl<W: Write + Send> DratWriter<W> {
     }
 
     /// Log clause deletion
+    #[cfg(test)]
     pub fn delete_clause(&mut self, lits: &[Lit]) -> std::io::Result<()> {
         if !self.enabled {
             return Ok(());
@@ -128,6 +137,7 @@ impl<W: Write + Send> DratWriter<W> {
     }
 
     /// Flush the proof to disk
+    #[cfg(test)]
     pub fn flush(&mut self) -> std::io::Result<()> {
         if let Some(writer) = &mut self.writer {
             writer.flush()?;
@@ -135,7 +145,7 @@ impl<W: Write + Send> DratWriter<W> {
         Ok(())
     }
 }
-
+#[cfg(test)]
 /// Default specialized on the file-backed form so source-compat is
 /// preserved for callers that rely on `DratWriter::default()`. Other
 /// `W` use [`DratWriter::with_writer`] instead.
@@ -144,7 +154,7 @@ impl Default for DratWriter<BufWriter<File>> {
         Self::new()
     }
 }
-
+#[cfg(test)]
 impl<W: Write + Send> Drop for DratWriter<W> {
     fn drop(&mut self) {
         let _ = self.flush();
@@ -153,8 +163,9 @@ impl<W: Write + Send> Drop for DratWriter<W> {
 
 /// LRAT proof emitter, parameterized over the underlying writer `W`.
 ///
-/// Mirrors [`DratWriter`] – defaults to `BufWriter<File>` so existing
-/// callers see no change; pass a different `W` to capture in memory.
+/// Mirrors the DRAT writer beside it (`DratWriter`, which the tests alone
+/// still use) – defaults to `BufWriter<File>` so existing callers see no
+/// change; pass a different `W` to capture in memory.
 ///
 /// `Debug` is derived so its output for `LratWriter<BufWriter<File>>`
 /// – the upstream form – is byte-identical to pre-fork.
@@ -169,7 +180,7 @@ pub struct LratWriter<W: Write + Send = BufWriter<File>> {
 
 impl LratWriter<BufWriter<File>> {
     /// Create a new LRAT proof logger (disabled). Default-typed for
-    /// source compatibility – see [`DratWriter::new`].
+    /// source compatibility, as the DRAT writer's `new` is.
     pub fn new() -> Self {
         Self {
             writer: None,
@@ -203,7 +214,8 @@ impl<W: Write + Send> LratWriter<W> {
     /// Enable proof logging to an arbitrary writer sink. See
     /// [`DratWriter::enable_writer`] for the in-memory capture
     /// pattern.
-    pub fn enable_writer(&mut self, w: W) -> std::io::Result<()> {
+    #[cfg(test)]
+    pub(crate) fn enable_writer(&mut self, w: W) -> std::io::Result<()> {
         self.writer = Some(w);
         self.enabled = true;
         Ok(())
@@ -273,7 +285,8 @@ impl<W: Write + Send> LratWriter<W> {
     /// Log original clause (from input formula)
     ///
     /// Original clauses are added with their sequential IDs
-    pub fn add_original_clause(&mut self, lits: &[Lit]) -> std::io::Result<u64> {
+    #[cfg(test)]
+    pub(crate) fn add_original_clause(&mut self, lits: &[Lit]) -> std::io::Result<u64> {
         self.add_clause(lits, &[])
     }
 
@@ -305,7 +318,8 @@ impl<W: Write + Send> LratWriter<W> {
     }
 
     /// Log the empty clause (proof of UNSAT)
-    pub fn add_empty_clause(&mut self, hints: &[u64]) -> std::io::Result<u64> {
+    #[cfg(test)]
+    pub(crate) fn add_empty_clause(&mut self, hints: &[u64]) -> std::io::Result<u64> {
         self.add_clause(&[], hints)
     }
 
@@ -323,7 +337,7 @@ impl<W: Write + Send> LratWriter<W> {
     }
 }
 
-/// Default specialized on the file-backed form (see [`DratWriter::default`]).
+/// Default specialized on the file-backed form.
 impl Default for LratWriter<BufWriter<File>> {
     fn default() -> Self {
         Self::new()
@@ -333,103 +347,6 @@ impl Default for LratWriter<BufWriter<File>> {
 impl<W: Write + Send> Drop for LratWriter<W> {
     fn drop(&mut self) {
         let _ = self.flush();
-    }
-}
-
-/// Proof trimmer for removing unnecessary clauses
-///
-/// This analyzes a proof and removes clauses that are not needed for the final derivation
-#[derive(Debug)]
-pub struct ProofTrimmer {
-    /// Clauses that are actually used in the proof
-    used_clauses: crate::prelude::HashSet<u64>,
-}
-
-impl ProofTrimmer {
-    /// Create a new proof trimmer
-    pub fn new(final_clause_id: u64) -> Self {
-        let mut used = crate::prelude::HashSet::new();
-        used.insert(final_clause_id);
-
-        Self { used_clauses: used }
-    }
-
-    /// Mark a clause and its dependencies as used
-    pub fn mark_used(&mut self, clause_id: u64, dependencies: &[u64]) {
-        if self.used_clauses.insert(clause_id) {
-            // Also mark dependencies as used
-            for &dep_id in dependencies {
-                self.used_clauses.insert(dep_id);
-            }
-        }
-    }
-
-    /// Check if a clause is used in the trimmed proof
-    pub fn is_used(&self, clause_id: u64) -> bool {
-        self.used_clauses.contains(&clause_id)
-    }
-
-    /// Trim a proof by removing unused clauses
-    ///
-    /// This reads a proof file and writes a trimmed version
-    pub fn trim_proof(
-        &self,
-        input_path: impl AsRef<Path>,
-        output_path: impl AsRef<Path>,
-    ) -> std::io::Result<usize> {
-        use std::io::{BufRead, BufReader};
-
-        let input = File::open(input_path)?;
-        let reader = BufReader::new(input);
-
-        let output = File::create(output_path)?;
-        let mut writer = BufWriter::new(output);
-
-        let mut trimmed_count = 0;
-
-        for line in reader.lines() {
-            let line = line?;
-            let line = line.trim();
-
-            if line.is_empty() {
-                continue;
-            }
-
-            // Parse the clause ID from the line
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.is_empty() {
-                continue;
-            }
-
-            // First part should be the clause ID
-            if let Ok(clause_id) = parts[0].parse::<u64>() {
-                if self.is_used(clause_id) {
-                    // Keep this clause
-                    writeln!(writer, "{}", line)?;
-                } else {
-                    // Trim this clause
-                    trimmed_count += 1;
-                }
-            } else {
-                // Not a valid clause line, keep it (might be a comment)
-                writeln!(writer, "{}", line)?;
-            }
-        }
-
-        writer.flush()?;
-
-        Ok(trimmed_count)
-    }
-
-    /// Get the number of used clauses
-    pub fn num_used_clauses(&self) -> usize {
-        self.used_clauses.len()
-    }
-}
-
-impl Default for ProofTrimmer {
-    fn default() -> Self {
-        Self::new(0)
     }
 }
 

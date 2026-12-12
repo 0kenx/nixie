@@ -137,48 +137,6 @@ impl Clause {
         self.lits.swap(i, j);
     }
 
-    /// Increment usage count and potentially promote tier
-    pub fn record_usage(&mut self) {
-        self.usage_count += 1;
-
-        // Promote to Mid tier after 3 uses
-        if self.usage_count >= 3 && self.tier == ClauseTier::Local {
-            self.tier = ClauseTier::Mid;
-        }
-        // Promote to Core tier after 10 uses or if LBD ≤ 2
-        else if (self.usage_count >= 10 || self.lbd <= 2) && self.tier == ClauseTier::Mid {
-            self.tier = ClauseTier::Core;
-        }
-    }
-
-    /// Promote clause to Core tier (for GLUE clauses)
-    pub fn promote_to_core(&mut self) {
-        self.tier = ClauseTier::Core;
-    }
-
-    /// Eagerly assign a tier from the clause's current LBD.
-    ///
-    /// Mirrors CaDiCaL: low-glue clauses are protected *immediately* at
-    /// learning time rather than waiting for `record_usage` to promote them.
-    /// Without this, a freshly-learned glue-2 clause lands in `Local` and is
-    /// eligible for the aggressive 75%-per-cycle Local sweep before it ever gets
-    /// reused – which is catastrophic on multiplier circuits (e.g. `longmult`),
-    /// where the short glue-1/glue-2 clauses *are* the propagating cascade that
-    /// collapses the formula. Promotion is one-way upward (never demotes a
-    /// clause that `record_usage`/`promote_to_core` already lifted higher).
-    pub fn assign_tier_from_lbd(&mut self) {
-        let target = if self.lbd <= 2 {
-            ClauseTier::Core
-        } else if self.lbd <= 6 {
-            ClauseTier::Mid
-        } else {
-            ClauseTier::Local
-        };
-        if target as u8 <= self.tier as u8 {
-            self.tier = target;
-        }
-    }
-
     /// Normalize clause: remove duplicates, sort literals, check for tautology
     /// Returns true if clause is a tautology (contains both l and ~l)
     pub fn normalize(&mut self) -> bool {
@@ -244,7 +202,8 @@ impl Clause {
     /// Check if this clause is a self-subsuming resolvent of another clause
     /// Returns the literal to remove from other if self-subsumption is possible
     #[must_use]
-    pub fn self_subsuming_resolvent(&self, other: &Clause) -> Option<Lit> {
+    #[cfg(test)]
+    pub(crate) fn self_subsuming_resolvent(&self, other: &Clause) -> Option<Lit> {
         // `>`, not `>=`: the old `>=` rejected
         // *equal-length* pairs – the single most common shape
         // (`(a∨b∨c)` against `(a∨b∨¬c)` → `(a∨b)`) – so the rule fired on
@@ -452,13 +411,6 @@ impl ClauseDatabase {
         self.view(id)
     }
 
-    /// Mutable literal slice of a **live** clause (single header
-    /// read validates the slot and the deleted flag). This is the
-    /// propagation hot path's entry point into the arena.
-    pub fn live_lits_mut(&mut self, id: ClauseId) -> Option<&mut [Lit]> {
-        self.ref_of(id).and_then(|r| self.arena.live_lits_mut(r))
-    }
-
     /// Rewrite a clause with a (shorter or equal-length) literal array,
     /// in place, keeping its id stable. Returns `false` (clause untouched)
     /// for invalid/deleted ids or growth attempts – an arena slot cannot
@@ -466,7 +418,7 @@ impl ClauseDatabase {
     /// reasons. Every in-solver rewrite site only shrinks.
     /// Diagnostic: the saved watch-position cache of the clause at `id`.
     #[must_use]
-    pub fn searched_of(&self, id: ClauseId) -> u8 {
+    pub(crate) fn searched_of(&self, id: ClauseId) -> u8 {
         self.ref_of(id)
             .and_then(|r| self.arena.searched_of(r))
             .unwrap_or(0)
@@ -480,7 +432,7 @@ impl ClauseDatabase {
 
     /// Swap literals `i` and `j` of the clause (no-op for invalid ids or
     /// out-of-range indices).
-    pub fn swap_lits(&mut self, id: ClauseId, i: usize, j: usize) {
+    pub(crate) fn swap_lits(&mut self, id: ClauseId, i: usize, j: usize) {
         if let Some(r) = self.ref_of(id) {
             self.arena.swap_lits(r, i, j);
         }
@@ -494,7 +446,7 @@ impl ClauseDatabase {
     }
 
     /// Set the tier of a live clause.
-    pub fn set_tier(&mut self, id: ClauseId, tier: ClauseTier) {
+    pub(crate) fn set_tier(&mut self, id: ClauseId, tier: ClauseTier) {
         if let Some(r) = self.ref_of(id) {
             self.arena.set_tier(r, tier);
         }
@@ -513,7 +465,7 @@ impl ClauseDatabase {
 
     /// Mark deleted **without** any counter/stat updates (the raw
     /// `c.deleted = true` sites; the arena flag is all they changed).
-    pub fn mark_deleted_raw(&mut self, id: ClauseId) {
+    pub(crate) fn mark_deleted_raw(&mut self, id: ClauseId) {
         if let Some(r) = self.ref_of(id) {
             self.arena.delete(r);
         }
@@ -523,7 +475,7 @@ impl ClauseDatabase {
     /// `Clause::record_usage` did: Local → Mid at 3 uses, Mid → Core at 10
     /// uses or `lbd <= 2`. (The arena's usage byte saturates at 255; both
     /// thresholds are far below, so every decision is identical.)
-    pub fn record_usage(&mut self, id: ClauseId) {
+    pub(crate) fn record_usage(&mut self, id: ClauseId) {
         let Some(r) = self.ref_of(id) else { return };
         let usage = self.arena.bump_usage(r);
         let Some(v) = self.arena.get(r) else { return };
@@ -535,7 +487,7 @@ impl ClauseDatabase {
     }
 
     /// Current usage counter (0 for unknown/deleted clauses).
-    pub fn usage_of(&self, id: ClauseId) -> u32 {
+    pub(crate) fn usage_of(&self, id: ClauseId) -> u32 {
         self.ref_of(id)
             .and_then(|r| self.arena.get(r).map(|v| v.usage_count))
             .unwrap_or(0)
@@ -543,31 +495,15 @@ impl ClauseDatabase {
 
     /// Halve the usage counter (the reduce round's decay under the
     /// used-shield; keeps ordering, reaches 0 in O(log rounds)).
-    pub fn decay_usage(&mut self, id: ClauseId) {
+    pub(crate) fn decay_usage(&mut self, id: ClauseId) {
         if let Some(r) = self.ref_of(id) {
             let u = self.arena.get(r).map_or(0, |v| v.usage_count);
             self.arena.set_usage(r, u / 2);
         }
     }
 
-    /// Increment the usage counter **without** tier promotion (raw counter
-    /// access; `record_usage` is the promoting variant the conflict path
-    /// uses).
-    pub fn bump_usage(&mut self, id: ClauseId) -> u32 {
-        self.ref_of(id).map_or(0, |r| self.arena.bump_usage(r))
-    }
-
-    /// Reset the usage counter to zero (tier-change bookkeeping in
-    /// `clause_maintenance`; the old `Clause::optimize_tier` zeroed the field
-    /// inline).
-    pub fn reset_usage(&mut self, id: ClauseId) {
-        if let Some(r) = self.ref_of(id) {
-            self.arena.reset_usage(r);
-        }
-    }
-
     /// Promote to Core tier unconditionally (`Clause::promote_to_core`).
-    pub fn promote_to_core(&mut self, id: ClauseId) {
+    pub(crate) fn promote_to_core(&mut self, id: ClauseId) {
         self.set_tier(id, ClauseTier::Core);
     }
 
@@ -575,7 +511,7 @@ impl ClauseDatabase {
     /// (never demotes a clause that `record_usage`/`promote_to_core` already
     /// lifted higher) – `Clause::assign_tier_from_lbd` verbatim: Core for
     /// LBD ≤ 2, Mid for LBD ≤ 6, else Local.
-    pub fn assign_tier_from_lbd(&mut self, id: ClauseId) {
+    pub(crate) fn assign_tier_from_lbd(&mut self, id: ClauseId) {
         let Some(v) = self.view(id) else { return };
         let target = if v.lbd <= 2 {
             ClauseTier::Core
@@ -715,13 +651,13 @@ impl ClauseDatabase {
     }
 
     /// Add a learned clause.
-    pub fn add_learned(&mut self, lits: impl IntoIterator<Item = Lit>) -> ClauseId {
+    pub(crate) fn add_learned(&mut self, lits: impl IntoIterator<Item = Lit>) -> ClauseId {
         self.add_lits(lits, true)
     }
 
     /// How many clauses were ever allocated here.
     #[must_use]
-    pub fn added_ever(&self) -> u64 {
+    pub(crate) fn added_ever(&self) -> u64 {
         self.added_ever
     }
 
@@ -744,7 +680,7 @@ impl ClauseDatabase {
 
     /// Arena memory statistics (see [`crate::memory::MemoryStats`]).
     #[must_use]
-    pub fn arena_stats(&self) -> crate::memory::MemoryStats {
+    pub(crate) fn arena_stats(&self) -> crate::memory::MemoryStats {
         self.arena.stats()
     }
 
@@ -762,7 +698,7 @@ impl ClauseDatabase {
     /// is the soundness hinge: arena compaction is impossible to request
     /// without handing over the one other structure that holds `ClauseRef`s
     /// to be rewritten in the same breath.
-    pub fn compact_arena(&mut self, watches: &mut WatchLists) -> bool {
+    pub(crate) fn compact_arena(&mut self, watches: &mut WatchLists) -> bool {
         if !self.arena.should_compact() {
             // No garbage to collect – but the doubling overshoot may still
             // dominate RSS (mass deletion under the compaction gate, or a
@@ -776,7 +712,7 @@ impl ClauseDatabase {
 
     /// [`Self::compact_arena`] without the amortization gate (tests and
     /// forced reclamation; production code goes through the gated entry).
-    pub fn compact_arena_forced(&mut self, watches: &mut WatchLists) -> bool {
+    pub(crate) fn compact_arena_forced(&mut self, watches: &mut WatchLists) -> bool {
         let plan = self.arena.prepare_compaction(&self.refs);
         watches.relocate_refs(&self.arena, &self.refs, &plan);
         self.arena.apply_compaction(&mut self.refs, plan);
@@ -794,7 +730,7 @@ impl ClauseDatabase {
     /// walk round – so the transient does not stack on top of the overshoot
     /// (the same shape as cadical running `garbage_collection()` before
     /// its walk). Ids, clause bytes and visit orders are untouched.
-    pub fn trim_arena_slack(&mut self) {
+    pub(crate) fn trim_arena_slack(&mut self) {
         self.arena.trim_slack();
     }
 
@@ -836,13 +772,13 @@ impl ClauseDatabase {
     /// M-clause instance transiently holds ~66 MB). The caller-side bound
     /// (`min(header_count, 2^27)`) keeps an attacker-inflated header from
     /// requesting absurd address space; untouched pages cost no RSS.
-    pub fn reserve_slots(&mut self, n: usize) {
+    pub(crate) fn reserve_slots(&mut self, n: usize) {
         self.refs.reserve(n);
     }
 
     /// Pre-reserve arena backing bytes for a bulk load (header-driven;
     /// allocation shape only).
-    pub fn reserve_arena_bytes(&mut self, bytes: usize) {
+    pub(crate) fn reserve_arena_bytes(&mut self, bytes: usize) {
         self.arena.reserve_bytes(bytes);
     }
 
@@ -858,7 +794,7 @@ impl ClauseDatabase {
     /// cache lines; whole-DB scan passes like inprocessing pay double the
     /// memory traffic for the same result).  Deleted clauses are skipped
     /// here; id order matches `iter_ids`.
-    pub fn iter_views(&self) -> impl Iterator<Item = (ClauseId, ClauseView<'_>)> + '_ {
+    pub(crate) fn iter_views(&self) -> impl Iterator<Item = (ClauseId, ClauseView<'_>)> + '_ {
         (0..self.refs.len()).filter_map(|i| {
             let id = ClauseId::new(i as u32);
             let v = self.view(id)?;
@@ -879,7 +815,7 @@ impl ClauseDatabase {
     /// Iterates the **refs table** (the authoritative slot list, exact under
     /// `shrink`) rather than walking arena memory by recomputed strides –
     /// see `ClauseArena::scale_activity` for why walking is unsound.
-    pub fn scale_live_activities(&mut self, factor: f32) {
+    pub(crate) fn scale_live_activities(&mut self, factor: f32) {
         // `refs` (read) and `arena` (written) are disjoint fields, so the
         // previous full `refs.clone()` per rescale – one allocation plus
         // copy of the whole id table every ~46k conflicts (the increment
@@ -895,7 +831,7 @@ impl ClauseDatabase {
 
     /// Alias kept for the existing call site (`Solver::decay_clause_activity`
     /// overflow rescale).
-    pub fn rescale_activity(&mut self, factor: f32) {
+    pub(crate) fn rescale_activity(&mut self, factor: f32) {
         self.scale_live_activities(factor);
     }
 

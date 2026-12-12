@@ -128,19 +128,6 @@ impl Solver {
         out
     }
 
-    /// Study tooling: the raw extension stack (witness, lits..., SENTINEL
-    /// per entry), for external reconstruction audits.
-    #[doc(hidden)]
-    pub fn debug_ext_stack(&self) -> &[u32] {
-        &self.recon.ext_stack
-    }
-
-    /// Study tooling: `bve_def[v]` (the reconstruction snapshots).
-    #[doc(hidden)]
-    pub fn debug_bve_def(&self, v: Var) -> Option<&[SmallVec<[Lit; 4]>]> {
-        self.recon.bve_def.get(v.index()).map(|v| v.as_slice())
-    }
-
     /// Debug method: print all learned clauses
     pub fn debug_print_learned_clauses(&self) {
         tracing::info!(

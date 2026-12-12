@@ -60,7 +60,7 @@ impl Ema {
 /// Per-mode glue averages (fast/slow EMAs), swapped between current/saved on
 /// each stable/focused transition (`swap_averages`).
 #[derive(Clone, Copy, Debug)]
-pub struct GlueAverages {
+pub(crate) struct GlueAverages {
     pub fast: Ema,
     pub slow: Ema,
 }
@@ -87,7 +87,7 @@ impl Default for GlueAverages {
 /// fires (`activated`) after `v * period` conflicts, where `v` follows the
 /// Luby sequence. `limit` caps the maximum doubling period.
 #[derive(Clone, Copy, Default, Debug)]
-pub struct Reluctant {
+pub(crate) struct Reluctant {
     u: u64,
     v: u64,
     limit: u64,
@@ -141,7 +141,7 @@ impl Reluctant {
     }
 
     /// Consume the trigger (returns true once per Luby period).
-    pub fn activated(&mut self) -> bool {
+    pub(crate) fn activated(&mut self) -> bool {
         if !self.trigger {
             return false;
         }

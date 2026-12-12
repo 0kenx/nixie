@@ -723,7 +723,7 @@ impl ClauseArena {
     /// compaction also reclaims is unaccounted (shrink is rare next to
     /// deletion), so the true reclaim can only exceed the gate's estimate.
     #[must_use]
-    pub fn should_compact(&self) -> bool {
+    pub(crate) fn should_compact(&self) -> bool {
         self.wasted_bytes >= COMPACT_MIN_WASTED
             && self.wasted_bytes >= (self.pos - self.wasted_bytes) / COMPACT_WASTE_DIV
     }
@@ -741,7 +741,7 @@ impl ClauseArena {
     /// RSS holds the capacity, not the live bytes, so that overshoot is the
     /// single largest recoverable block on the walk-round peak.
     #[must_use]
-    pub fn should_trim_slack(&self) -> bool {
+    pub(crate) fn should_trim_slack(&self) -> bool {
         let cap = self.buffer.capacity() * ALIGN;
         let slack = cap.saturating_sub(self.pos);
         slack >= TRIM_MIN_SLACK && slack * TRIM_SLACK_DIV >= cap - slack
@@ -756,7 +756,7 @@ impl ClauseArena {
     /// `used/8` fresh bytes, so the copy-per-growth-byte ratio is bounded
     /// (see `TRIM_MARGIN_DIV`); the gate in [`Self::should_trim_slack`]
     /// keeps it from firing on every reduce round.
-    pub fn trim_slack(&mut self) {
+    pub(crate) fn trim_slack(&mut self) {
         if !self.should_trim_slack() {
             return;
         }
@@ -777,7 +777,7 @@ impl ClauseArena {
     ///   tombstone offset. Walking the buffer by recomputed strides
     ///   instead would be unsound: a slot's physical size is fixed at
     ///   allocation while `shrink` lowers `len` (the stride-desync bug
-    ///   documented on [`Self::scale_activity`]).
+    ///   documented on `Self::scale_activity`).
     /// * On return `slots[i]` holds the clause's **new** ref if it was
     ///   live, or the tombstone ref if it was deleted. Invalid refs and
     ///   unsorted/overlapping live slots panic during preflight, before
@@ -978,7 +978,7 @@ impl ClauseArena {
     /// Rewrite a live clause with a shorter or equal literal array in place.
     /// References remain valid. Growth, invalid or deleted slots are refused.
     /// Diagnostic: the saved watch-position cache at `r`.
-    pub fn searched_of(&self, r: ClauseRef) -> Option<u8> {
+    pub(crate) fn searched_of(&self, r: ClauseRef) -> Option<u8> {
         self.read_header(r).map(|h| h.searched)
     }
 
@@ -1042,7 +1042,7 @@ impl ClauseArena {
     }
 
     /// Swap literals `i` and `j` of the clause at `r`.
-    pub fn swap_lits(&mut self, r: ClauseRef, i: usize, j: usize) {
+    pub(crate) fn swap_lits(&mut self, r: ClauseRef, i: usize, j: usize) {
         #[cfg(feature = "std")]
         if let Some(want) = crate::diagnostics::diag().cwrite
             && self.live_identity(r).index() == want
@@ -1073,7 +1073,8 @@ impl ClauseArena {
     /// through this slice is impossible (it is a view, not ownership);
     /// use [`ClauseArena::shrink`].
     #[must_use]
-    pub fn lits_mut(&mut self, r: ClauseRef) -> Option<&mut [Lit]> {
+    #[cfg(test)]
+    pub(crate) fn lits_mut(&mut self, r: ClauseRef) -> Option<&mut [Lit]> {
         let h = self.read_header(r)?;
         // SAFETY: `r` validated by `read_header`; `len` was written by
         // `alloc`/`shrink` and the literal array has that many initialised
@@ -1098,7 +1099,7 @@ impl ClauseArena {
     }
 
     /// Set the usage counter (reduce-round decay under the used-shield).
-    pub fn set_usage(&mut self, r: ClauseRef, usage: u32) {
+    pub(crate) fn set_usage(&mut self, r: ClauseRef, usage: u32) {
         if self.read_header(r).is_none() {
             return;
         }
@@ -1110,7 +1111,7 @@ impl ClauseArena {
     }
 
     /// Set the tier of the clause at `r`.
-    pub fn set_tier(&mut self, r: ClauseRef, tier: ClauseTier) {
+    pub(crate) fn set_tier(&mut self, r: ClauseRef, tier: ClauseTier) {
         if self.read_header(r).is_some() {
             // SAFETY: `r` validated by `get`.
             unsafe {
@@ -1182,7 +1183,7 @@ impl ClauseArena {
     /// Increment the usage count (saturating at `u8::MAX`) and return the
     /// new value. The tier-promotion consumers fire at 3 and 10 uses;
     /// saturation cannot change any decision they make.
-    pub fn bump_usage(&mut self, r: ClauseRef) -> u32 {
+    pub(crate) fn bump_usage(&mut self, r: ClauseRef) -> u32 {
         if self.read_header(r).is_none() {
             return 0;
         }
@@ -1191,16 +1192,6 @@ impl ClauseArena {
         unsafe {
             (*hp).usage = (*hp).usage.saturating_add(1);
             u32::from((*hp).usage)
-        }
-    }
-
-    /// Reset the usage counter to zero.
-    pub fn reset_usage(&mut self, r: ClauseRef) {
-        if self.read_header(r).is_some() {
-            // SAFETY: `r` validated by `read_header`.
-            unsafe {
-                (*self.header_ptr_mut(r)).usage = 0;
-            }
         }
     }
 
@@ -1264,41 +1255,16 @@ impl ClauseArena {
         })
     }
 
-    /// Literal slice of a live clause, addressing the slot directly.
-    #[inline]
-    pub fn live_lits_hot(&mut self, r: ClauseRef) -> Option<&mut [Lit]> {
-        self.live_clause_hot(r).map(|live| live.lits)
-    }
-
-    /// Mutable literal slice for a **live** (non-deleted) clause, or `None`.
-    /// Single header read validates both the slot and the deleted flag –
-    /// this is the propagation hot path's entry point.
-    #[must_use]
-    pub fn live_lits_mut(&mut self, r: ClauseRef) -> Option<&mut [Lit]> {
-        let h = self.read_header(r)?;
-        if h.deleted() {
-            return None;
-        }
-        // SAFETY: `r` validated by `read_header`; the literal array holds
-        // `h.len` initialised elements (a shrunk slot's tail is unreachable).
-        Some(unsafe {
-            core::slice::from_raw_parts_mut(
-                Self::lits_ptr_mut(self.header_ptr_mut(r)),
-                h.len as usize,
-            )
-        })
-    }
-
     /// Whether the clause at `r` exists and is deleted. Invalid refs read as
     /// not-deleted (callers pair this with `get`/`live_lits_mut`, which
     /// already refuse invalid refs).
     #[must_use]
-    pub fn is_deleted(&self, r: ClauseRef) -> bool {
+    pub(crate) fn is_deleted(&self, r: ClauseRef) -> bool {
         self.read_header(r).is_some_and(|h| h.deleted())
     }
 
     /// Bump the clause's cold activity score, preserving f32 rounding.
-    pub fn add_activity(&mut self, r: ClauseRef, inc: f32) {
+    pub(crate) fn add_activity(&mut self, r: ClauseRef, inc: f32) {
         if let Some(value) = self.activity_mut(r) {
             *value += inc;
         }
@@ -1320,7 +1286,7 @@ impl ClauseArena {
     /// list is the database's `refs` table, which never desynchronizes;
     /// memory-walking by recomputed strides is unsound by construction and
     /// this API is the replacement.
-    pub fn scale_activity(&mut self, r: ClauseRef, factor: f32) {
+    pub(crate) fn scale_activity(&mut self, r: ClauseRef, factor: f32) {
         let Some(h) = self.read_header(r) else { return };
         if h.deleted() {
             return;
@@ -1406,15 +1372,6 @@ impl MemoryStats {
             return 1.0;
         }
         (self.used_bytes - self.wasted_bytes) as f64 / self.total_bytes as f64
-    }
-
-    /// Fraction of used bytes that is unreachable (deleted slots).
-    #[must_use]
-    pub fn waste_ratio(&self) -> f64 {
-        if self.used_bytes == 0 {
-            return 0.0;
-        }
-        self.wasted_bytes as f64 / self.used_bytes as f64
     }
 }
 

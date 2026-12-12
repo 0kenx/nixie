@@ -11,7 +11,7 @@ use crate::prelude::*;
 
 /// Memory statistics
 #[derive(Debug, Default, Clone)]
-pub struct MemoryOptStats {
+pub(crate) struct MemoryOptStats {
     /// Total bytes allocated
     pub total_allocated: usize,
     /// Total bytes freed
@@ -46,7 +46,8 @@ impl MemoryOptStats {
 
     /// Get average allocation size
     #[must_use]
-    pub fn avg_allocation_size(&self) -> f64 {
+    #[cfg(test)]
+    pub(crate) fn avg_allocation_size(&self) -> f64 {
         if self.allocations == 0 {
             0.0
         } else {
@@ -57,7 +58,7 @@ impl MemoryOptStats {
 
 /// Size class for memory pooling
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SizeClass {
+pub(crate) enum SizeClass {
     /// Binary clauses (2 literals)
     Binary,
     /// Ternary clauses (3 literals)
@@ -75,7 +76,7 @@ pub enum SizeClass {
 impl SizeClass {
     /// Get size class for a given number of literals
     #[must_use]
-    pub fn from_size(size: usize) -> Self {
+    pub(crate) fn from_size(size: usize) -> Self {
         match size {
             0..=2 => Self::Binary,
             3 => Self::Ternary,
@@ -106,6 +107,7 @@ struct MemoryPool {
     /// Free blocks available
     free_blocks: Vec<Vec<u8>>,
     /// Allocated blocks
+    #[cfg(test)]
     allocated_blocks: usize,
     /// Maximum pool size
     max_blocks: usize,
@@ -115,6 +117,7 @@ impl MemoryPool {
     fn new(max_blocks: usize) -> Self {
         Self {
             free_blocks: Vec::new(),
+            #[cfg(test)]
             allocated_blocks: 0,
             max_blocks,
         }
@@ -124,6 +127,7 @@ impl MemoryPool {
 
     // pool reuse is stat-only now (see MemoryOptimizer::free)
 
+    #[cfg(test)]
     fn clear(&mut self) {
         self.free_blocks.clear();
         self.allocated_blocks = 0;
@@ -132,11 +136,12 @@ impl MemoryPool {
 
 /// Memory optimizer with size-class pools
 #[derive(Debug)]
-pub struct MemoryOptimizer {
+pub(crate) struct MemoryOptimizer {
     /// Memory pools by size class
     pools: HashMap<SizeClass, MemoryPool>,
     /// Statistics
     stats: MemoryOptStats,
+    #[cfg(test)]
     /// Enable prefetching
     enable_prefetch: bool,
 }
@@ -158,22 +163,26 @@ impl MemoryOptimizer {
         Self {
             pools,
             stats: MemoryOptStats::default(),
+            #[cfg(test)]
             enable_prefetch: true,
         }
     }
 
     /// Enable or disable prefetching
-    pub fn set_prefetch(&mut self, enable: bool) {
+    #[cfg(test)]
+    pub(crate) fn set_prefetch(&mut self, enable: bool) {
         self.enable_prefetch = enable;
     }
 
     /// Get statistics
     #[must_use]
+    #[cfg(test)]
     pub fn stats(&self) -> &MemoryOptStats {
         &self.stats
     }
 
     /// Reset statistics
+    #[cfg(test)]
     pub fn reset_stats(&mut self) {
         self.stats = MemoryOptStats::default();
     }
@@ -224,7 +233,8 @@ impl MemoryOptimizer {
 
     /// Prefetch memory location (hint to CPU)
     #[inline]
-    pub fn prefetch<T>(&self, _ptr: *const T) {
+    #[cfg(test)]
+    pub(crate) fn prefetch<T>(&self, _ptr: *const T) {
         #[cfg(target_arch = "x86_64")]
         {
             if self.enable_prefetch {
@@ -248,7 +258,8 @@ impl MemoryOptimizer {
     }
 
     /// Clear all pools
-    pub fn clear_pools(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn clear_pools(&mut self) {
         for pool in self.pools.values_mut() {
             pool.clear();
         }
@@ -257,7 +268,8 @@ impl MemoryOptimizer {
 
     /// Get memory usage by size class
     #[must_use]
-    pub fn usage_by_size_class(&self) -> HashMap<SizeClass, usize> {
+    #[cfg(test)]
+    pub(crate) fn usage_by_size_class(&self) -> HashMap<SizeClass, usize> {
         let mut usage = HashMap::new();
         for (&size_class, pool) in &self.pools {
             let class_usage = pool.allocated_blocks * size_class.buffer_size();
@@ -268,7 +280,7 @@ impl MemoryOptimizer {
 
     /// Check if memory pressure is high
     #[must_use]
-    pub fn is_memory_pressure_high(&self) -> bool {
+    pub(crate) fn is_memory_pressure_high(&self) -> bool {
         // Consider memory pressure high if we're using > 90% of peak usage
         // or if fragmentation is high
         let usage_ratio = self.stats.current_usage as f64 / self.stats.peak_usage.max(1) as f64;
@@ -277,7 +289,7 @@ impl MemoryOptimizer {
 
     /// Get recommended action based on memory pressure
     #[must_use]
-    pub fn recommend_action(&self) -> MemoryAction {
+    pub(crate) fn recommend_action(&self) -> MemoryAction {
         if self.is_memory_pressure_high() {
             if self.stats.fragmentation > 0.5 {
                 MemoryAction::Compact
@@ -320,7 +332,7 @@ impl Default for MemoryOptimizer {
 
 /// Recommended memory action
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemoryAction {
+pub(crate) enum MemoryAction {
     /// No action needed
     None,
     /// Compact memory pools

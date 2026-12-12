@@ -28,7 +28,7 @@ use crate::trail::Trail;
 
 /// Chronological backtracking helper
 #[derive(Debug)]
-pub struct ChronoBacktrack {
+pub(crate) struct ChronoBacktrack {
     /// Enable chronological backtracking
     enabled: bool,
     /// Force chronological on every conflict (cadical `chronoalways`).
@@ -52,7 +52,7 @@ impl ChronoBacktrack {
     }
 
     /// Set the always-chronological flag (cadical `chronoalways`).
-    pub fn set_always(&mut self, always: bool) {
+    pub(crate) fn set_always(&mut self, always: bool) {
         self.always = always;
     }
 
@@ -77,7 +77,7 @@ impl ChronoBacktrack {
     ///
     /// The level to backtrack to.
     #[must_use]
-    pub fn compute_backtrack_level(
+    pub(crate) fn compute_backtrack_level(
         &self,
         trail: &Trail,
         learnt: &[Lit],

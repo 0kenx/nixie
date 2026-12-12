@@ -101,7 +101,7 @@ impl Trail {
     /// Get the decision variable chosen at decision `level` (1-indexed), or
     /// `None` for level 0 or an out-of-range level. Used by reuse-trail restarts.
     #[must_use]
-    pub fn decision_var_at_level(&self, level: u32) -> Option<Var> {
+    pub(crate) fn decision_var_at_level(&self, level: u32) -> Option<Var> {
         if level == 0 {
             return None;
         }
@@ -132,7 +132,7 @@ impl Trail {
     /// `no_conflict_until` when a conflict fires on the current decision
     /// level is exactly `level_start(decision_level())`.
     #[must_use]
-    pub fn level_start(&self, level: u32) -> usize {
+    pub(crate) fn level_start(&self, level: u32) -> usize {
         self.level_starts
             .get(level as usize)
             .copied()
@@ -170,7 +170,7 @@ impl Trail {
         reason = "the SAFETY comment on the block states the invariant it upholds"
     )]
     #[inline]
-    pub fn lit_val_hot(&self, lit: Lit) -> i8 {
+    pub(crate) fn lit_val_hot(&self, lit: Lit) -> i8 {
         debug_assert!((lit.code() as usize) < self.values.len());
         // SAFETY: see the doc comment – `resize` guarantees the capacity.
         unsafe { *self.values.get_unchecked(lit.code() as usize) }
@@ -253,7 +253,7 @@ impl Trail {
     }
 
     /// Assign a literal due to theory propagation
-    pub fn assign_theory(&mut self, lit: Lit) {
+    pub(crate) fn assign_theory(&mut self, lit: Lit) {
         self.assign(lit, Reason::Theory);
     }
 
@@ -323,7 +323,7 @@ impl Trail {
     }
 
     /// Get the next literal to propagate (if any)
-    pub fn next_to_propagate(&mut self) -> Option<Lit> {
+    pub(crate) fn next_to_propagate(&mut self) -> Option<Lit> {
         if self.prop_head < self.assignments.len() {
             let lit = self.assignments[self.prop_head];
             self.prop_head += 1;
@@ -335,7 +335,7 @@ impl Trail {
 
     /// Check if there are literals to propagate
     #[must_use]
-    pub fn has_pending_propagation(&self) -> bool {
+    pub(crate) fn has_pending_propagation(&self) -> bool {
         self.prop_head < self.assignments.len()
     }
 
@@ -348,7 +348,7 @@ impl Trail {
     /// Backtrack to a specific trail size (number of assignments)
     /// This is useful for incremental solving where we want to restore
     /// the exact state at a push point
-    pub fn backtrack_to_size(&mut self, target_size: usize) {
+    pub(crate) fn backtrack_to_size(&mut self, target_size: usize) {
         if self.assignments.len() > target_size {
             self.backtracks = self.backtracks.wrapping_add(1);
         }
@@ -383,7 +383,7 @@ impl Trail {
     /// `level_starts[level+1]`") is unsound once the trail can hold
     /// out-of-order literals – assignments recorded at a level *below* the
     /// level they were appended at.  Such literals are created by
-    /// [`Trail::assign_propagation_at`] (chronological backtracking's
+    /// `Trail::assign_propagation_at` (chronological backtracking's
     /// asserting literal, recorded at its true implication level while the
     /// search sits above it).  A later suffix-pop backtracks *past* them
     /// positionally even though their recorded level says they survive,
@@ -479,7 +479,7 @@ impl Trail {
 
     /// Get the number of assigned variables
     #[must_use]
-    pub fn num_assigned(&self) -> usize {
+    pub(crate) fn num_assigned(&self) -> usize {
         self.assignments.len()
     }
 
@@ -491,7 +491,7 @@ impl Trail {
 
     /// Get assignments at current level
     #[must_use]
-    pub fn level_assignments(&self) -> &[Lit] {
+    pub(crate) fn level_assignments(&self) -> &[Lit] {
         let start = *self.level_starts.last().unwrap_or(&0);
         &self.assignments[start..]
     }
@@ -566,25 +566,25 @@ impl Trail {
     }
 
     /// Assign `lit` as a propagation with reason `clause` at decision `level`.
-    pub fn assign_propagation_at(&mut self, lit: Lit, clause: ClauseId, level: u32) {
+    pub(crate) fn assign_propagation_at(&mut self, lit: Lit, clause: ClauseId, level: u32) {
         self.assign_at(lit, Reason::Propagation(clause), level);
     }
 
     /// Assign `lit` as a permanent level-0 fact (decision reason, level 0).
-    pub fn assign_unit_fact(&mut self, lit: Lit) {
+    pub(crate) fn assign_unit_fact(&mut self, lit: Lit) {
         self.assign_at(lit, Reason::Decision, 0);
     }
 
     /// Index of the propagation head: every literal strictly before it has had
     /// all of its consequences computed.
-    pub fn propagation_head(&self) -> usize {
+    pub(crate) fn propagation_head(&self) -> usize {
         self.prop_head
     }
 
     /// Decrement the propagation head by one, re-queuing the most recently
     /// dequeued literal (used when bailing out of a watch-list scan before the
     /// literal is fully propagated).
-    pub fn requeue_last_propagated(&mut self) {
+    pub(crate) fn requeue_last_propagated(&mut self) {
         debug_assert!(
             self.prop_head > 0,
             "requeue_last_propagated requires a literal to have been dequeued"
@@ -606,7 +606,7 @@ impl Trail {
     /// the consequences).  Re-propagating a literal that is still assigned is
     /// a no-op, so rewinding is always safe; it only costs one extra pass
     /// over the retained watch lists.
-    pub fn reset_propagation_head(&mut self) {
+    pub(crate) fn reset_propagation_head(&mut self) {
         self.prop_head = 0;
     }
 }

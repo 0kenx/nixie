@@ -8,13 +8,13 @@ pub struct Var(pub u32);
 
 impl Var {
     /// Largest index that fits the packed literal and both signed DIMACS forms.
-    pub const MAX_INDEX: u32 = (1 << 31) - 2;
+    pub(crate) const MAX_INDEX: u32 = (1 << 31) - 2;
 
     /// Create a new variable from a raw index
     ///
     /// # Panics
     ///
-    /// Panics in every build profile when `idx` exceeds [`Var::MAX_INDEX`].
+    /// Panics in every build profile when `idx` exceeds `Var::MAX_INDEX`.
     #[must_use]
     pub const fn new(idx: u32) -> Self {
         assert!(
@@ -45,7 +45,7 @@ impl Lit {
     ///
     /// # Panics
     ///
-    /// Panics in every build profile when the index exceeds [`Var::MAX_INDEX`].
+    /// Panics in every build profile when the index exceeds `Var::MAX_INDEX`.
     #[must_use]
     pub const fn pos(var: Var) -> Self {
         assert!(
@@ -59,7 +59,7 @@ impl Lit {
     ///
     /// # Panics
     ///
-    /// Panics in every build profile when the index exceeds [`Var::MAX_INDEX`].
+    /// Panics in every build profile when the index exceeds `Var::MAX_INDEX`.
     #[must_use]
     pub const fn neg(var: Var) -> Self {
         assert!(
@@ -90,7 +90,7 @@ impl Lit {
     ///
     /// # Panics
     ///
-    /// Panics in every build profile when the raw encoding exceeds [`Var::MAX_INDEX`]. Use [`Lit::try_to_dimacs`] to handle this as `None`.
+    /// Panics in every build profile when the raw encoding exceeds `Var::MAX_INDEX`. Use [`Lit::try_to_dimacs`] to handle this as `None`.
     #[must_use]
     pub fn to_dimacs(self) -> i32 {
         match self.try_to_dimacs() {
@@ -101,7 +101,7 @@ impl Lit {
 
     /// Convert to DIMACS without panicking, rejecting an unrepresentable magnitude.
     ///
-    /// Raw encodings created by [`Lit::from_code`] can exceed [`Var::MAX_INDEX`].
+    /// Raw encodings created by [`Lit::from_code`] can exceed `Var::MAX_INDEX`.
     #[must_use]
     pub fn try_to_dimacs(self) -> Option<i32> {
         let magnitude = i32::try_from(self.var().0.checked_add(1)?).ok()?;

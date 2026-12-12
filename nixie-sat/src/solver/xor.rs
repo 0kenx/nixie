@@ -277,10 +277,12 @@ impl Solver {
                 .map(|v| crate::literal::Var::new(*v))
                 .collect();
             match matrix.add_constraint(&vars, c.rhs, 0) {
-                crate::xor::XorAddResult::Unit(v, val, _, _) => {
+                crate::xor::XorAddResult::Unit {
+                    var: v, value: val, ..
+                } => {
                     pending.push(if val { Lit::pos(v) } else { Lit::neg(v) });
                 }
-                crate::xor::XorAddResult::Conflict(_, _) => {
+                crate::xor::XorAddResult::Conflict { .. } => {
                     inconsistent = true;
                     break;
                 }
@@ -300,7 +302,10 @@ impl Solver {
                 let lit = self.trail.assignments()[folded_level0];
                 folded_level0 += 1;
                 for res in matrix.propagate(lit.var(), lit.is_pos()) {
-                    if let crate::xor::XorAddResult::Unit(v, val, _, _) = res {
+                    if let crate::xor::XorAddResult::Unit {
+                        var: v, value: val, ..
+                    } = res
+                    {
                         pending.push(if val { Lit::pos(v) } else { Lit::neg(v) });
                     }
                 }
@@ -353,7 +358,11 @@ impl Solver {
                         folded += 1;
                         for res in matrix.propagate(lit.var(), lit.is_pos()) {
                             match res {
-                                crate::xor::XorAddResult::Unit(uv, uval, _, _) => {
+                                crate::xor::XorAddResult::Unit {
+                                    var: uv,
+                                    value: uval,
+                                    ..
+                                } => {
                                     let lit2 = if uval { Lit::pos(uv) } else { Lit::neg(uv) };
                                     match self.trail.lit_value(lit2) {
                                         crate::literal::LBool::Undef => {
@@ -365,7 +374,7 @@ impl Solver {
                                         crate::literal::LBool::True => {}
                                     }
                                 }
-                                crate::xor::XorAddResult::Conflict(_, _) => {
+                                crate::xor::XorAddResult::Conflict { .. } => {
                                     conflict = true;
                                 }
                                 _ => {}
@@ -401,7 +410,12 @@ impl Solver {
                         let lit = self.trail.assignments()[folded_level0];
                         folded_level0 += 1;
                         for res in matrix.propagate(lit.var(), lit.is_pos()) {
-                            if let crate::xor::XorAddResult::Unit(uv, uval, _, _) = res {
+                            if let crate::xor::XorAddResult::Unit {
+                                var: uv,
+                                value: uval,
+                                ..
+                            } = res
+                            {
                                 pending.push(if uval { Lit::pos(uv) } else { Lit::neg(uv) });
                             }
                         }
@@ -414,7 +428,12 @@ impl Solver {
                         let lit = self.trail.assignments()[folded_level0];
                         folded_level0 += 1;
                         for res in matrix.propagate(lit.var(), lit.is_pos()) {
-                            if let crate::xor::XorAddResult::Unit(uv, uval, _, _) = res {
+                            if let crate::xor::XorAddResult::Unit {
+                                var: uv,
+                                value: uval,
+                                ..
+                            } = res
+                            {
                                 pending.push(if uval { Lit::pos(uv) } else { Lit::neg(uv) });
                             }
                         }
@@ -432,7 +451,12 @@ impl Solver {
                     let lit = self.trail.assignments()[folded_level0];
                     folded_level0 += 1;
                     for res in matrix.propagate(lit.var(), lit.is_pos()) {
-                        if let crate::xor::XorAddResult::Unit(uv, uval, _, _) = res {
+                        if let crate::xor::XorAddResult::Unit {
+                            var: uv,
+                            value: uval,
+                            ..
+                        } = res
+                        {
                             pending.push(if uval { Lit::pos(uv) } else { Lit::neg(uv) });
                         }
                     }
@@ -505,10 +529,12 @@ impl Solver {
                 .map(|v| crate::literal::Var::new(*v))
                 .collect();
             match matrix.add_constraint(&vars, c.rhs, 0) {
-                XorAddResult::Unit(v, val, _, _) => {
+                XorAddResult::Unit {
+                    var: v, value: val, ..
+                } => {
                     pending.push(if val { Lit::pos(v) } else { Lit::neg(v) });
                 }
-                XorAddResult::Conflict(..) => {
+                XorAddResult::Conflict { .. } => {
                     // Inconsistent system: the formula is UNSAT, but this
                     // pass produces no proof – refuse to answer, install
                     // nothing.
@@ -577,8 +603,13 @@ impl Solver {
                 }
                 for res in results {
                     match res {
-                        XorAddResult::Unit(v, val, _, folded) => new_units.push((v, val, folded)),
-                        XorAddResult::Conflict(_, folded) => {
+                        XorAddResult::Unit {
+                            var: v,
+                            value: val,
+                            folded,
+                            ..
+                        } => new_units.push((v, val, folded)),
+                        XorAddResult::Conflict { folded, .. } => {
                             let lits: SmallVec<[Lit; 8]> = folded
                                 .iter()
                                 .map(|&(v, val)| if val { Lit::neg(v) } else { Lit::pos(v) })
