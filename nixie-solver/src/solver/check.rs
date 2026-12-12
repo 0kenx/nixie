@@ -5,67 +5,32 @@
 use super::theory_manager::{Accounting, AtomTables, Limits, Round, TheoryHandles};
 use super::*;
 
-/// The theory manager of one search round: the solver's theory solvers
-/// and atom tables under the round's routing (`pure_dl`, `sparse_dl`).
-/// Every round of `check_core_solving` – the first and each re-drive after
-/// a refinement – takes its manager from here, so a handle
-/// `TheoryManager` grows is threaded once (issue #128).
-///
-/// A macro, not a method: the rounds keep using `self.mbqi`, `self.sat`
-/// and the rest beside a live manager, which a `&mut self` constructor
-/// would borrow whole for its lifetime; expanded in place, the borrows
-/// stay disjoint.
-macro_rules! theory_manager {
-    ($solver:expr, $manager:expr, $pure_dl:expr, $sparse_dl:expr) => {{
-        let zero_term: TermId = $manager.mk_int(0);
-        TheoryManager::new(
-            $manager,
-            TheoryHandles {
-                euf: &mut $solver.euf,
-                arith: &mut $solver.arith,
-                bv: &mut $solver.bv,
-                diff: &mut $solver.diff,
-                registered_theories: &mut $solver.registered_theories,
-                array_theory: &mut $solver.arrays.array_theory,
-            },
-            AtomTables {
-                bv_terms: &$solver.bv_route.bv_terms,
-                var_to_constraint: &$solver.atoms.var_to_constraint,
-                var_to_parsed_arith: &$solver.atoms.var_to_parsed_arith,
-                aprop_reason_to_var: &$solver.atoms.aprop_reason_to_var,
-                term_to_var: &$solver.atoms.term_to_var,
-                var_to_term: &$solver.atoms.var_to_term,
-                numarg_proxies: &$solver.quant.numarg_proxies,
-                interface_const_pins: &$solver.arith_enc.interface_const_pins,
-                zero_term,
-                ite_result_terms: &$solver.ite.ite_result_terms,
-                boolean_encodings: Some(&$solver.atoms.encoded_terms),
-                has_injective_distinct: $solver.distinct.has_injective_distinct,
-                injective_specs: &$solver.distinct.injective_distinct_specs,
-            },
-            Round {
-                theory_mode: $solver.config.theory_mode,
-                knobs: $solver.config.knobs,
-                max_conflicts: $solver.budget.check_theory_conflict_ceiling,
-                max_bv_embedded_checks: $solver.config.max_bv_embedded_checks,
-                has_array_ops: $solver.arrays.has_array_ops,
-                limits: ($solver.budget.check_deadline.is_some()
-                    || $solver.budget.interrupt.is_some())
-                .then(|| Limits {
-                    deadline: $solver.budget.check_deadline,
-                    interrupt: $solver.budget.interrupt.clone(),
-                }),
-                logic: $solver.asserted.logic.as_deref(),
-                pure_dl: $pure_dl,
-                sparse_dl: $sparse_dl,
-                has_set_or_bag_terms: $solver.sets.has_set_or_bag_terms,
-            },
-            Accounting {
-                statistics: &mut $solver.statistics,
-                derived_reasons: &mut $solver.derived_reasons,
-            },
-        )
-    }};
+/// Per-check mutable loop counters carried across CDCL(T) / refinement / MBQI
+/// rounds of [`Solver::check_core_solving`].
+struct CoreSolvingState {
+    mbqi_iteration: usize,
+    unproductive_mbqi_streak: usize,
+    insts_before: usize,
+    theory_refinement_rounds: usize,
+    bv_pending_rounds: u32,
+}
+
+/// Control-flow decision returned by a phase helper of
+/// [`Solver::check_core_solving`].
+enum RoundAction {
+    /// Re-run the CDCL(T) search loop with the newly added clauses/lemmas.
+    Continue,
+    /// Terminate `check_core_solving` with this final verdict.
+    Done(SolverResult),
+}
+
+/// Outcome drained from one [`TheoryManager`]-backed CDCL(T) search round.
+struct CdclRoundOutcome {
+    sat_result: SatResult,
+    resource_exhausted: bool,
+    may_branch_round: bool,
+    arrangement_pairs: Vec<(TermId, TermId)>,
+    colocated_split_pairs: Vec<(TermId, TermId)>,
 }
 
 impl Solver {
@@ -1963,12 +1928,6 @@ impl Solver {
             self.intern_compound_uf_args_into_arith(manager);
         }
 
-        // Run SAT solver with theory integration
-        let mut theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-
-        // MBQI loop for quantified formulas
-        let max_mbqi_iterations = 100;
-        let mut mbqi_iteration = 0;
         // The quantifier-free assertions, registered once per search for
         // the completed-structure assertion gate (see
         // `MBQIIntegration::ground_assertions_hold`): the persistent
@@ -1986,26 +1945,14 @@ impl Solver {
                 .filter(|&a| !nixie_core::tactic::contains_quantifier(a, manager))
                 .collect(),
         );
-        // Consecutive MBQI rounds that produced nothing (no instantiation,
-        // no certification).  The bail below fires on a *streak* rather
-        // than a total: productive rounds – ones whose nested-check
-        // counterexamples became forcing instances – are what close
-        // definitional-axiom models (the set-family diagonal pins land
-        // around rounds 8-12), while a re-checked goal's unproductive
-        // rounds are pure cost.  A streak bound lets convergence run and
-        // caps waste.
-        let mut unproductive_mbqi_streak = 0;
-        let mut insts_before = self.mbqi.stats().total_instantiations;
 
-        // Lazy array-axiom and late membership-congruence refinement rounds.
-        // Bounded independently of MBQI; exhausting this cap yields Unknown.
-        let max_theory_refinement_rounds = 256;
-        let mut theory_refinement_rounds = 0;
-        // Unified-BV pending-link rounds (see the `Sat` exit): each round
-        // links every late-minted BV atom found by the previous search, so
-        // one round is the common case; the cap guards against a
-        // pathological minting source.
-        let mut bv_pending_rounds: u32 = 0;
+        let mut state = CoreSolvingState {
+            mbqi_iteration: 0,
+            unproductive_mbqi_streak: 0,
+            insts_before: self.mbqi.stats().total_instantiations,
+            theory_refinement_rounds: 0,
+            bv_pending_rounds: 0,
+        };
 
         // NOTE: there is deliberately NO wall-clock gate on the non-convex
         // integer case-split refinement below.  The refinement is the only
@@ -2013,21 +1960,16 @@ impl Solver {
         // non-convex Nelson-Oppen hole (an integer UF argument pinned to a
         // small finite domain needs its `(or (= t lo) .. (= t hi))` lemma
         // before CDCL can branch on the arrangement); gating it on
-        // `Instant::elapsed()` made the *verdict* a function of machine load
-        // – measured on QF_UFLIA/wisas/xs_8_13.smt2: identical invocations of
-        // the same binary flipped 7×`sat` / 1×`unsat`, and forcing the two
-        // arms gave 5×`sat` (budget 0) vs 5×`unsat` (budget ∞).  A skipped
-        // closing round is a potentially-wrong `sat`, which
+        // `Instant::elapsed()` made the *verdict* a function of machine load.
+        // A skipped closing round is a potentially-wrong `sat`, which
         // `spec/system/verification.md` §2.1 makes a bug at n = 1, never a
-        // trade for speed.  The
-        // refinement's own cost is bounded deterministically
-        // (`MAX_CASE_SPLIT_ROUNDS`, `PER_ROUND_CAP`); an overall unaffordable
-        // search is the user's resource limit's business (`timeout_ms` →
-        // honest `unknown`), never a silent verdict flip.
-
+        // trade for speed.  The refinement's own cost is bounded
+        // deterministically (`MAX_CASE_SPLIT_ROUNDS`, `PER_ROUND_CAP`); an
+        // overall unaffordable search is the user's resource limit's business
+        // (`timeout_ms` → honest `unknown`), never a silent verdict flip.
         loop {
-            // Enforce the wall-clock timeout between MBQI rounds.  Mid-`solve`
-            // enforcement lives in the theory callbacks (see TheoryManager).
+            // Enforce the wall-clock timeout between refinement/MBQI rounds.
+            // Mid-`solve` enforcement lives in the theory callbacks.
             #[cfg(feature = "std")]
             if let Some(d) = deadline {
                 if nixie_time::Instant::now() >= d {
@@ -2035,1169 +1977,808 @@ impl Solver {
                 }
             }
 
-            // Freeze-set collapse: freeze every theory-mapped variable
-            // before the (possibly first) solve – its pre-search passes and
-            // the inprocessing schedule then skip these, transforming only
-            // Boolean-structure vars.  Idempotent set insertion covers atoms
-            // asserted since the previous check.
-            if self.config.knobs.freeze_collapse {
-                let vars: Vec<_> = self.atoms.var_to_constraint.keys().copied().collect();
-                self.sat.freeze_theory_vars(vars);
-            }
-            let sat_result = if self.user_state.active() {
-                let mut callback = user_propagation::UserCallback::new(
-                    &mut theory_manager,
-                    &mut self.user_state,
-                    manager,
-                );
-                let result = self.sat.solve_with_theory(&mut callback);
-                if callback.invalid {
-                    SatResult::Unknown
-                } else {
-                    result
-                }
-            } else {
-                self.sat.solve_with_theory(&mut theory_manager)
-            };
-            // If a genuine theory conflict was suppressed because the conflict
-            // limit was hit, the theory manager reported `Sat` to the SAT solver
-            // to force it to stop searching.  That `Sat` is a resource-exhaustion
-            // signal, NOT a proof of satisfiability: the model on the table may
-            // violate a theory constraint whose conflict we refused to report.
-            // We must answer `Unknown` rather than trust such a `Sat`.
-            //
-            // `unjustified_conflict` is the same shape for a different cause:
-            // a theory refuted the assignment but the manager could not build a
-            // clause for it (no reason literal could be blamed), so the conflict
-            // was aborted instead of being emitted as the empty clause.  A
-            // dropped conflict never justifies `Sat` either.
-            let resource_exhausted =
-                theory_manager.resource_exhausted() || theory_manager.unjustified_conflict();
-            // Drain the arrangement-split requests here (before any `&mut
-            // self`/`&mut manager` use below) so the manager's borrows end at
-            // this point, exactly as they do on the paths that rebuild it.
-            let arrangement_pairs = theory_manager.take_arrangement_splits();
-            let colocated_split_pairs = theory_manager.take_colocated_split_pairs();
-            match sat_result {
+            let round = self.run_cdcl_t_round(manager, pure_dl, sparse_dl);
+            match round.sat_result {
                 SatResult::Unsat => {
-                    // Soundness gate: a model-blocking clause (see
-                    // `model_blocking`) is a restriction of the search space,
-                    // not a consequence of the assertions – the gate that
-                    // triggered it fires on the *evaluator's* width limit as
-                    // well as on a genuine violation.  "No model outside the
-                    // excluded region" is therefore not `unsat`, and there is
-                    // no core to hand over: the resolution proof rests on
-                    // clauses no assertion entails, so `unsat_core` is cleared
-                    // rather than built.  (Upstream #40.)
-                    //
-                    // Accepted cost: a *genuine* refutation found after
-                    // blocking started also surfaces as `Unknown`.  That is
-                    // precision, not soundness, and the verdict lattice stays
-                    // `Unknown -> {Sat, Unknown}`.
-                    if self.blocking_clauses_present() {
-                        self.outcome.model = None;
-                        self.outcome.unsat_core = None;
-                        {
-                            return SolverResult::Unknown;
-                        }
-                    }
-                    self.build_unsat_core();
-                    // After a theory/Boolean conflict has been turned into an
-                    // unsat core: the core must name assertions that still
-                    // exist in this context (see `check_unsat_core`).
-                    self.debug_check_invariants("check_core: after unsat-core construction");
-                    return SolverResult::Unsat;
+                    return self.finalize_unsat_outcome();
                 }
                 SatResult::Unknown => {
                     return SolverResult::Unknown;
                 }
                 SatResult::Sat => {
-                    #[cfg(debug_assertions)]
-                    if tracing::enabled!(target: "nixie_solver::scan", tracing::Level::DEBUG) {
-                        theory_manager.debug_scan_theory_model_violations("check_core Sat");
-                        theory_manager.debug_scan_congruence_gaps(8);
-                    }
-                    if resource_exhausted {
-                        // Item 96's CDCL-visible branch channel: when the
-                        // exhaustion is a PURE arith abstention (the theory's
-                        // internal search gave up – the branch-walk ray –
-                        // nothing was suppressed), the theory may have
-                        // requested branch atoms.  Minting them and
-                        // re-solving teaches CDCL the branching dimension
-                        // the internal B&B lacks (Z3's architecture);
-                        // every OTHER exhaustion cause (dropped conflicts,
-                        // errors, the deadline) must keep poisoning `Sat`
-                        // for the instance's life – the rebase below would
-                        // clear the sticky flags, so those causes skip the
-                        // channel and concede `Unknown` as before.
-                        let may_branch_round = theory_manager.abstention_exhausted()
-                            && !theory_manager.unjustified_conflict()
-                            && self.config.max_conflicts == 0;
-                        if may_branch_round && self.refine_lia_branch_requests(manager) {
-                            self.rebase_theory_state(RebaseReason::Round);
-                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-                            continue;
-                        }
-                        // A real theory conflict was dropped at the conflict
-                        // limit; never fabricate Sat over a suppressed conflict.
-                        self.outcome.unsat_core = None;
-                        {
-                            return SolverResult::Unknown;
+                    if let Some(action) = self.handle_lia_branch_refinement(
+                        manager,
+                        round.resource_exhausted,
+                        round.may_branch_round,
+                    ) {
+                        match action {
+                            RoundAction::Continue => continue,
+                            RoundAction::Done(res) => return res,
                         }
                     }
-                    // FP fold fall-through (see the FP honesty gate in
-                    // `check_core`): the search ran with fp atoms as free
-                    // Booleans, so its `Sat` is only a candidate.  Accept it
-                    // exclusively through a verified concrete model – the
-                    // same bit-exact witness the early path uses – and keep
-                    // the honest `Unknown` otherwise.  Runs before the
-                    // refinement loops so every round's `Sat` is gated.
-                    if self.fp.fp_fold_verify
-                        && (!self.goal().try_fp_model_sat(manager)
-                            || self.downgrade_if_injective_model_dishonest(manager))
+
+                    if let Some(action) =
+                        self.handle_theory_refinements(manager, &mut state, round.arrangement_pairs)
                     {
-                        self.outcome.model = None;
-                        self.outcome.unsat_core = None;
-                        {
-                            return SolverResult::Unknown;
+                        match action {
+                            RoundAction::Continue => continue,
+                            RoundAction::Done(res) => return res,
                         }
                     }
-                    // Complete late set-membership congruence, then perform
-                    // lazy array-axiom instantiation: the syntactic array
-                    // pre-checks and EUF congruence do not implement a
-                    // complete array decision procedure, so a candidate `Sat`
-                    // may violate read-over-write / extensionality.  Watch the
-                    // array terms in this candidate model and assert every
-                    // axiom instance it does not already satisfy as a lemma,
-                    // then re-solve.  Only genuine array models survive.
-                    let dt_refined = match self.refine_datatype_classes(manager) {
-                        Ok(refined) => refined,
-                        Err(()) => {
-                            self.outcome.model = None;
-                            self.outcome.unsat_core = None;
-                            return SolverResult::Unknown;
-                        }
-                    };
-                    // A set equality the candidate denies gets its differing
-                    // element first; a mint re-solves before the congruence
-                    // pass has anything to add.
-                    let set_refined = match if dt_refined {
-                        Ok(false)
+
+                    let action = if !self.quant.has_quantifiers {
+                        self.finalize_qf_sat(manager, &mut state, round.colocated_split_pairs)
                     } else {
-                        match self.refine_set_disequalities(manager) {
-                            Ok(true) => Ok(true),
-                            Ok(false) => self.refine_set_membership(manager),
-                            Err(()) => Err(()),
-                        }
-                    } {
-                        Ok(refined) => refined,
-                        Err(()) => {
-                            self.outcome.model = None;
-                            self.outcome.unsat_core = None;
-                            return SolverResult::Unknown;
-                        }
+                        self.handle_mbqi_round(manager, &mut state)
                     };
-                    // A set lemma may backtrack the candidate. Read array
-                    // model facts only on a round where that did not happen.
-                    let array_refined = !dt_refined
-                        && !set_refined
-                        && self.arrays.has_array_ops
-                        && self.instantiate_array_axioms(manager);
-                    if array_refined {
-                        self.statistics.array_refinement_rounds =
-                            self.statistics.array_refinement_rounds.saturating_add(1);
+                    match action {
+                        RoundAction::Continue => continue,
+                        RoundAction::Done(res) => return res,
                     }
-                    // Distinct-semantics guard clauses: for a live
-                    // injective-`distinct` spec, every encoded
-                    // `(= t_i t_j)` atom between two of its arguments is
-                    // falsified by `¬result ∨ ¬(t_i = t_j)` – a VALID
-                    // clause (distinct true ⟹ pairwise distinct).  With
-                    // the asserted top-level distinct, `result` is a
-                    // level-0 unit, so ordinary unit propagation falsifies
-                    // every existing guard atom at the START of the next
-                    // descent – exactly the atoms the conflict census
-                    // found CDCL learning one conflict at a time (the RoW
-                    // guard equalities `eq(v,v)`: 23 k of 58 k classified
-                    // theory lemmas on memory-alias-s0-large; see
-                    // agent/memory/studies/2026-09-07-memory-alias-arrangement-gap.md).
-                    // Bounded by the atoms that already exist (created by
-                    // the refinement's asserted instances), never C(n,2);
-                    // both operand orders probed (hash-consing interns
-                    // them distinctly).
-                    if self.distinct.has_injective_distinct {
-                        for &(result, ref args) in &self.distinct.injective_distinct_specs {
-                            let Some(&rv) = self.atoms.term_to_var.get(&result) else {
-                                continue;
-                            };
-                            let not_result = Lit::neg(rv);
-                            for wi in 0..args.len() {
-                                for wj in (wi + 1)..args.len() {
-                                    for (a, b) in [(args[wi], args[wj]), (args[wj], args[wi])] {
-                                        let Some(eq) = manager.find_interned(
-                                            &TermKind::Eq(a, b),
-                                            manager.sorts.bool_sort,
-                                        ) else {
-                                            continue;
-                                        };
-                                        let Some(&ev) = self.atoms.term_to_var.get(&eq) else {
-                                            continue;
-                                        };
-                                        if self.distinct.distinct_guard_clauses.insert(eq) {
-                                            self.scopes.trail.push(
-                                                TrailOp::DistinctGuardClauseAdded { term: eq },
-                                            );
-                                            let _ = self.sat.add_clause([not_result, Lit::neg(ev)]);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // The refinement loop reported "no instance the
-                    // candidate model violates" (or there are no array
-                    // operations at all): the element-wise agreement the
-                    // Context-level array honesty gate asks for has been
-                    // checked axiom by axiom.  Only the budget-exhausted
-                    // exit keeps this `false` (see the field's doc).
-                    self.arrays.array_axioms_saturated = !dt_refined
-                        && !array_refined
-                        && !set_refined
-                        && !self.arrays.array_witness_budget_exhausted;
-                    if !array_refined && self.arrays.array_witness_budget_exhausted {
-                        self.outcome.model = None;
-                        self.outcome.unsat_core = None;
-                        return SolverResult::Unknown;
-                    }
-                    if dt_refined || array_refined || set_refined {
-                        theory_refinement_rounds += 1;
-                        if theory_refinement_rounds >= max_theory_refinement_rounds {
-                            // Could not saturate set/array axioms within the
-                            // round budget: do not fabricate a verdict.
-                            //
-                            // The model goes with it (upstream #40): since
-                            // the refutation gate moved *below* this path,
-                            // the candidate on the table here may be one
-                            // the gate would have rejected, and a rejected
-                            // model must not stay readable behind an
-                            // `Unknown`.
-                            self.outcome.model = None;
-                            self.outcome.unsat_core = None;
-                            {
-                                return SolverResult::Unknown;
-                            }
-                        }
-                        // A read-over-write lemma is an `ite` over the two
-                        // array values; at Int/Real sort that `ite` is a new
-                        // opaque arithmetic atom, so define it before the
-                        // re-solve or the lemma carries no numeric meaning.
-                        self.instantiate_arith_axioms(manager);
-                        // Array witnesses can return datatypes. Install their
-                        // constructor constraints before accepting another model.
-                        self.instantiate_dt_axioms(manager);
-                        // Re-solve with the freshly asserted theory lemmas from
-                        // a clean state.  `add_clause` backtracked the SAT core
-                        // to root for the unit lemmas, but the incremental
-                        // theory solvers still hold the facts committed by the
-                        // just-refuted candidate model (e.g. a stale
-                        // `select = 6`) – including any left in scopes this
-                        // round's search never unwound.
-                        self.rebase_theory_state(RebaseReason::Round);
-                        // After backtracking to root and resetting the
-                        // theory solvers: the SAT-variable <-> term tables
-                        // and the Tseitin memo are *not* reset here, so
-                        // they must still describe the same variables the
-                        // replayed search will re-derive.
-                        self.debug_check_invariants("check_core: after array-lemma backtrack");
-                        // Re-solve with the freshly asserted array lemmas.
-                        theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-                        continue;
-                    }
-                    // Non-convex arrangement refinement: the tentative
-                    // arrangement round in the last `model_based_combination`
-                    // refuted pair(s) the search never got to decide (no
-                    // `(= x y)` atom existed).  Internalize those atoms and
-                    // re-solve so CDCL decides the arrangement; a true
-                    // polarity merges into EUF (congruence fires or the
-                    // context refutes it), a false polarity prunes it.
-                    // Ground arrangements are required even when the goal
-                    // also contains quantifiers. Exhaustion is Unknown.
-                    if !arrangement_pairs.is_empty() {
-                        if !self.refine_arrangement_splits(manager, arrangement_pairs) {
-                            self.outcome.model = None;
-                            self.outcome.unsat_core = None;
-                            return SolverResult::Unknown;
-                        }
-                        self.rebase_theory_state(RebaseReason::Round);
-                        theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-                        continue;
-                    }
-
-                    // If no quantifiers, we're done
-                    if !self.quant.has_quantifiers {
-                        // Unified BV generation (Option A stage 1, `bv_unified`):
-                        // adopt the main core's model for BV value reads, then
-                        // refuse a `Sat` while late-minted BV atoms still lack
-                        // their circuits – their semantics are enforced by
-                        // *nothing* in this round.  Building the missing links
-                        // adds base-scope clauses, so the next search round
-                        // enforces them; a bounded round budget keeps a
-                        // pathological minting source from looping forever
-                        // (budget out ⇒ honest `Unknown`).
-                        if self.bv_route.bv_unified {
-                            self.bv.adopt_model_snapshot(self.sat.model());
-                            if self.bv.has_pending_unlinked() {
-                                if bv_pending_rounds >= 8 {
-                                    self.outcome.model = None;
-                                    self.outcome.unsat_core = None;
-                                    {
-                                        return SolverResult::Unknown;
-                                    }
-                                }
-                                bv_pending_rounds += 1;
-                                let linked = self.link_pending_bv_atoms(manager);
-                                if linked > 0 {
-                                    self.reset_theories_for_round();
-                                    theory_manager =
-                                        theory_manager!(self, manager, pure_dl, sparse_dl);
-                                    continue;
-                                }
-                                // Nothing was linkable: every pending atom is a
-                                // shape `encode_bool_node` cannot define – the
-                                // same shapes the lazy path's bit-blasters
-                                // refuse, so today's architecture enforced
-                                // them no more than we do.  Fall through.
-                            }
-                            #[cfg(debug_assertions)]
-                            self.debug_verify_unified_circuits(manager);
-                        }
-                        self.build_model(manager);
-                        if !self.bv_route.deferred_eliminations.is_empty()
-                            && let Some(model) = self.outcome.model.as_mut()
-                        {
-                            // Rewritten-only search: eliminated variables
-                            // hold defaults until replayed from their
-                            // definitions (without this, the refutes gate
-                            // below compares an unreconstructed model
-                            // against the original assertions and blocks
-                            // into `Unknown` – the first deferred `sat`).
-                            let elims = core::mem::take(&mut self.bv_route.deferred_eliminations);
-                            // `build_model` completed the eliminated
-                            // variables with sort defaults (they carry no
-                            // circuits in the rewritten-only core); clear
-                            // those before the replay, whose
-                            // skip-if-assigned would otherwise keep them.
-                            for (var, _) in &elims {
-                                model.remove(*var);
-                            }
-                            Self::bv_reconstruct_eliminations(
-                                model,
-                                &elims,
-                                manager,
-                                self.config.knobs,
-                            );
-                            self.bv_route.deferred_eliminations = elims;
-                        }
-                        #[cfg(test)]
-                        self.outcome
-                            .repair_paths_saw_model
-                            .push(self.outcome.model.is_some());
-                        // ORDER (upstream #40): the repair paths below run
-                        // *before* the `model_refutes_assertions` gate, which
-                        // used to sit right here and bail out.
-                        //
-                        // Both repairs exist precisely to fix a candidate
-                        // model that does not hold up – the case-split lemmas
-                        // force the search to branch on a value the LP was
-                        // free to collide, the array lemmas retract a
-                        // `select` the candidate got wrong – so bailing out
-                        // first made them unreachable for the very models
-                        // they were written for.  Every gate they sit behind
-                        // is unchanged; only the order is.
-                        //
-                        // `self.outcome.model` therefore stays *set* through both:
-                        // `instantiate_array_axioms` reads it to decide which
-                        // axiom instances the candidate already satisfies, and
-                        // a `None` there is read as "nothing is satisfied",
-                        // degenerating the round into eager instantiation of
-                        // every candidate instance.  Clearing moved to the
-                        // final `Unknown` exit below.
-                        // Non-convex LIA refinement: an integer UF argument
-                        // pinned to a small finite domain by arithmetic bounds is
-                        // invisible to Nelson–Oppen equality sharing (the
-                        // disjunction is never entailed case-by-case), so the
-                        // CDCL core has no atom to branch on its value and a
-                        // genuine `unsat` is wrongly reported `sat`.  Emit an
-                        // explicit `(or (= t lo) … (= t hi))` lemma for each
-                        // such term and re-solve.  See
-                        // [`Solver::refine_int_case_split`].  Gated on the
-                        // first solve being fast: the refinement re-solves the
-                        // whole problem from scratch, so on a slow (hard)
-                        // instance we skip it rather than blow the time budget.
-                        // Co-located split refinement – the separation
-                        // mechanism for the injective-map `distinct`
-                        // encoding.  The last search round's final checks
-                        // found interface pairs the e-graph holds apart that
-                        // the arithmetic tableau co-locates: the candidate
-                        // model is not yet honest, so before anything is
-                        // declared `Sat`, give CDCL the arrangement lemmas it
-                        // lacks.  One *valid trichotomy clause* per pair
-                        // (`(= x y) ∨ x < y ∨ x > y`) is emitted – crucially
-                        // including the strict disjuncts, which is what the
-                        // bare `(= x y)` internalization of the DL-family
-                        // channel below never added for these pairs: without
-                        // it, a decided-false equality left arithmetic
-                        // unaware of the disequality, the tableau re-co-located
-                        // the pair in every later candidate, and the loop
-                        // stalled into a sound `Unknown` (measured at n = 40
-                        // free variables; the root cause is recorded in
-                        // agent/memory/studies/2026-09-distinct-theory-owned-sorts.md).
-                        // With the clause, CDCL commits each arrangement
-                        // monotonically: `=` true merges into EUF (congruence
-                        // refutes or accepts), `=` false forces a strict
-                        // disjunct and the tableau separates – permanently,
-                        // because the clause persists across rounds.
-                        if !colocated_split_pairs.is_empty()
-                            && self.refine_colocated_splits(manager, colocated_split_pairs)
-                        {
-                            self.reset_theories_for_round();
-                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-                            continue;
-                        }
-
-                        if self.refine_int_case_split(manager) {
-                            // Re-solve with the freshly asserted case-split
-                            // lemmas from a clean state.  `add_clause` left the
-                            // SAT core at the candidate model's trail; the
-                            // incremental theory solvers still hold that
-                            // model's facts, which cannot be surgically undone
-                            // (only level-scoped pops), so we drop the trail to
-                            // root and reset the three theory solvers.  The fresh
-                            // `TheoryManager` then re-drives them from scratch.
-                            self.reset_theories_for_round();
-                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-                            continue;
-                        }
-                        // Care-graph equality atoms are now pre-encoded up front
-                        // (see `pre_encode_care_graph_atoms`) so CDCL branches on
-                        // the shared-term arrangement during the single search;
-                        // no post-Sat restart is needed here.
-                        // Final congruence honesty gate – the
-                        // trajectory-independent closure of the non-convex
-                        // Nelson-Oppen gap.  The arrangement round's coverage
-                        // (caps, pair enumeration, model grouping) is a
-                        // property of the trajectory that reached this
-                        // candidate: a clause-DB perturbation can steer the
-                        // search onto a candidate the round's coverage misses
-                        // and reopen a false-SAT the round had closed (pete
-                        // cxs-bp under trie-vivify).  This check fires on the
-                        // gap itself: a model where one function's arguments
-                        // map to equal values but results differ cannot be
-                        // extended to a real interpretation, so the honest
-                        // verdict is `Unknown` – placed AFTER the refinement
-                        // chain (int case split, arrangement splits, array
-                        // axioms) so the productive lemma paths get every
-                        // candidate first; a pre-placement starved them and
-                        // exploded wisas (256 blocking rounds without
-                        // learning).
-                        // Soundness gate: never return `Sat` for a model
-                        // that provably violates an assertion (see
-                        // `model_refutes_assertions`).  This backstops the SAT
-                        // core: if it commits an inconsistent trail and
-                        // reports a full assignment that falsifies a Boolean
-                        // clause the theory layer cannot observe, we answer
-                        // `Unknown` instead of a wrong `Sat`.
-                        //
-                        // Recomputed here, at the point of use, rather than
-                        // hoisted above the repairs: neither repair mutates
-                        // `self.outcome.model`, but computing it where it is consumed
-                        // is what makes "recompute after every re-solve" fall
-                        // out of the loop structure instead of being a rule
-                        // to remember.
-                        let refutation = self.model_refutation_kind(manager);
-                        if refutation == model_eval::ModelRefutation::Genuine
-                            && self.config.knobs.sat_relevancy != 0
-                            && self.keep_collided_disequalities_strict_atoms(manager) > 0
-                        {
-                            // The candidate collided two terms the core
-                            // keeps apart, and their trichotomies were
-                            // parked (relevancy; the function's note).
-                            // Deciding them restricts nothing, so the
-                            // re-solve needs no block.
-                            self.reset_theories_for_round();
-                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-                            continue;
-                        }
-                        if refutation != model_eval::ModelRefutation::No {
-                            // Bounded blocking (upstream #40): this one
-                            // assignment did not hold up, which says nothing
-                            // about the *next* one.  Exclude it and re-solve
-                            // rather than concede on the first unlucky
-                            // candidate.  See `model_blocking` for why the
-                            // resulting clause is a search restriction rather
-                            // than a lemma, and for the `Unsat` downgrade that
-                            // pays for it.  (This fork removed the wall-clock
-                            // refinement ceiling on principle, so the round
-                            // budget is the only bound.)
-                            if refutation == model_eval::ModelRefutation::Unrepresentable {
-                                self.outcome.model_blocks_nongenuine =
-                                    self.outcome.model_blocks_nongenuine.saturating_add(1);
-                            }
-                            if self.block_refuted_model_and_rebase() {
-                                theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-                                continue;
-                            }
-                            // Nothing left to try: the budget is spent, the
-                            // feature is off, or the assignment projects onto
-                            // no mapped variable.  This is the exit that owns
-                            // clearing the model (see the ORDER note above).
-                            self.outcome.model = None;
-                            self.outcome.unsat_core = None;
-                            {
-                                return SolverResult::Unknown;
-                            }
-                        }
-                        // Lazy congruence-gap repair – runs ONLY on a
-                        // candidate the refutation gate already ACCEPTED
-                        // (model_refutes passed): on goals the blocking path
-                        // decides productively (`wisas/xs_8_13`), firing
-                        // earlier hijacked that trajectory into a timeout;
-                        // on goals where nothing committed is violated but
-                        // two same-function applications carry equal-valued
-                        // arguments and divergent results
-                        // (`wisas/xs_22_42`), the gap is the only witness
-                        // and the argument-pair care-split plus its
-                        // trichotomy force the decision.
-                        if self.repair_congruence_gap(manager) {
-                            self.rebase_theory_state(RebaseReason::Round);
-                            theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
-                            continue;
-                        }
-
-                        // Injective-distinct honesty driver (QF exit): the
-                        // candidate model's own collisions are proposal
-                        // material too – the final-check path can miss pairs
-                        // whose final checks never re-ran after the last
-                        // clauses landed.  With budget left, split them and
-                        // re-solve; without it, answer `Unknown` – never
-                        // print a colliding model as `Sat`.
-                        // model's own collisions are proposal material too –
-                        // the final-check path can miss pairs whose final checks
-                        // never re-ran after the last clauses landed.  With
-                        // budget left, split them and re-solve; without it, the
-                        // honesty gate below answers `Unknown`.
-                        {
-                            let collisions = self.injective_distinct_collisions(manager);
-                            if !collisions.is_empty() {
-                                self.outcome.model = None;
-                                if self.refine_colocated_splits(manager, collisions) {
-                                    self.reset_theories_for_round();
-                                    theory_manager =
-                                        theory_manager!(self, manager, pure_dl, sparse_dl);
-                                    continue;
-                                }
-                                self.outcome.certification_failure = Some(
-                                "injective-distinct model collision: separation rounds exhausted"
-                                    .into(),
-                            );
-                                {
-                                    return SolverResult::Unknown;
-                                }
-                            }
-                        }
-                        self.outcome.unsat_core = None;
-                        self.debug_check_invariants("check_core: before returning sat");
-                        return SolverResult::Sat;
-                    }
-
-                    // Build partial model for MBQI
-                    self.build_model(manager);
-                    // Lazy ite-congruence repair: the final model may
-                    // collide two ite abstractions' triples while keeping
-                    // their result values apart (the UCLID-pred wrong-model
-                    // shape).  The repair asserts the tautological
-                    // congruence lemma for exactly those pairs; when it
-                    // fires the candidate is not final - re-solve.
-
-                    // Certified `sat`: for the fragments `mbqi::model_certify`
-                    // covers, a *total* interpretation of every symbol can be
-                    // constructed from this candidate model and checked
-                    // against every assertion – quantified ones included, over
-                    // their whole infinite domain.  When that check passes we
-                    // hold a model in the ordinary semantic sense, so `sat`
-                    // follows outright and MBQI has nothing left to add.  When
-                    // it does not, nothing changes: the certifier declines and
-                    // the instantiation loop below runs exactly as before.
-                    if self.certify_quantified_sat(manager)
-                        && !self.downgrade_if_injective_model_dishonest(manager)
-                    {
-                        self.outcome.unsat_core = None;
-                        self.debug_check_invariants(
-                            "check_core: before returning sat (certified model)",
-                        );
-                        return SolverResult::Sat;
-                    }
-
-                    // Run MBQI to check quantified formulas
-                    let model_assignments = self
-                        .outcome
-                        .model
-                        .as_ref()
-                        .map(|m| m.assignments().clone())
-                        .unwrap_or_default();
-
-                    // Refresh boundary-quantifier activity: a guard the SAT
-                    // core committed FALSE makes the quantifier vacuously
-                    // satisfied in this candidate model, so the round skips
-                    // its counterexample search (its guarded instances are
-                    // inert under `!q` anyway).
-                    {
-                        let mut inactive: FxHashSet<TermId> = FxHashSet::default();
-                        for idx in 0..self.mbqi.num_quantifiers() {
-                            if let Some(q) = self.mbqi.quantifier_at(idx)
-                                && let Some(g) = q.guard
-                            {
-                                // The guard literal is committed FALSE when
-                                // the variable's value contradicts the
-                                // literal's sign.
-                                let var_value = self.sat.model_value(g.var());
-                                let lit_true = if g.is_pos() {
-                                    var_value == nixie_sat::LBool::True
-                                } else {
-                                    var_value == nixie_sat::LBool::False
-                                };
-                                if !lit_true {
-                                    inactive.insert(q.term);
-                                }
-                            }
-                        }
-                        self.mbqi.sync_guard_commitments(&inactive);
-                    }
-
-                    let mbqi_result = self.mbqi.check_with_model(&model_assignments, manager);
-                    // A/B work unit (the rbt-class MBQI phase is otherwise
-                    // unreachable at fixed conflict/decision budgets –
-                    // scan #2's measurement dead-end): an explicitly armed
-                    // round limit ends the solve with an honest Unknown the
-                    // moment MBQI reports it exhausted.  The default
-                    // `max_rounds` cap (unset flag) keeps the historical
-                    // soft semantics – MBQI goes inert, search continues.
-                    if matches!(mbqi_result, MBQIResult::Unknown)
-                        && self.mbqi.hard_stop_when_exhausted()
-                        && self.mbqi.round_limit_reached()
-                    {
-                        if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
-                            tracing::debug!(target: "nixie_solver::mbqi",
-                                "[mbqi-limit] stop: rounds={} max_hard={}",
-                                self.mbqi.rounds_consumed(),
-                                self.mbqi.hard_stop_when_exhausted()
-                            );
-                        }
-                        return SolverResult::Unknown;
-                    }
-                    // Constructor/hint tables own these quantifiers'
-                    // defining role this round: suspend their E-matching
-                    // (a trigger match at a compound term mints the next
-                    // compound level – the chase the tables exist to
-                    // kill – while the table plus its semantic-domain
-                    // pins already cover every relevant tuple).
-                    for &q in self.mbqi.active_table_quantifiers() {
-                        self.ematch_engine.suspend_quantifier(q);
-                    }
-                    // Model-repair blocking clauses (Z3's
-                    // `add_blocking_clause` analogue): each clause excludes
-                    // one value arrangement that demonstrably fails a
-                    // quantifier – the duplicate falsifier's supporting
-                    // commitments, which the evaluation consumed through
-                    // ground-model pins only (see
-                    // `MinedFalsifier::fully_pinned`).  Emitting the clause
-                    // here forces the next candidate model to differ in at
-                    // least one commitment: either produce the witness a
-                    // committed-false dodge claims, or flip the commitment.
-                    //
-                    // Soundness: the falsification is a function of the
-                    // recorded commitments alone, so any model agreeing
-                    // with all of them also fails the (asserted) quantifier
-                    // – the clause excludes only non-solutions.  A
-                    // commitment whose atom the ground solver never
-                    // internalized drops the *whole* clause (skipping it
-                    // instead would strengthen the clause into a claim the
-                    // commitments never made).
-                    for commitments in self.mbqi.take_model_repair_clauses() {
-                        let mut lits: Vec<Lit> = Vec::with_capacity(commitments.len());
-                        let mut complete = true;
-                        for (atom, value) in commitments {
-                            let Some(&var) = self.atoms.term_to_var.get(&atom) else {
-                                complete = false;
-                                break;
-                            };
-                            // Block `atom = value`: contribute the literal
-                            // that disagrees with the committed value.
-                            let value_true = manager
-                                .get(value)
-                                .is_some_and(|t| matches!(t.kind, TermKind::True));
-                            let lit = if value_true {
-                                Lit::neg(var)
-                            } else {
-                                Lit::pos(var)
-                            };
-                            lits.push(lit);
-                        }
-                        if complete && !lits.is_empty() {
-                            self.sat.add_clause(lits);
-                        }
-                    }
-                    if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
-                        let tag = self.debug_tag.unwrap_or("");
-                        let desc = match &mbqi_result {
-                            MBQIResult::NoQuantifiers => "NoQuantifiers".to_string(),
-                            MBQIResult::Satisfied => "Satisfied".to_string(),
-                            MBQIResult::NewInstantiations(v) => {
-                                let mut reasons = String::new();
-                                if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG)
-                                {
-                                    let mut counts: FxHashMap<&str, usize> = FxHashMap::default();
-                                    for inst in v {
-                                        *counts
-                                            .entry(match inst.reason {
-                                                InstantiationReason::ModelBased => "model",
-                                                InstantiationReason::EMatching => "ematch",
-                                                InstantiationReason::Conflict => "conflict",
-                                                InstantiationReason::Enumerative => "enum",
-                                                InstantiationReason::User => "user",
-                                                InstantiationReason::Theory => "theory",
-                                            })
-                                            .or_default() += 1;
-                                    }
-                                    for (k, c) in &counts {
-                                        reasons.push_str(&format!(" {k}x{c}"));
-                                    }
-                                }
-                                format!("NewInstantiations({}){reasons}", v.len())
-                            }
-                            MBQIResult::Conflict { .. } => "Conflict".to_string(),
-                            MBQIResult::InstantiationLimit => "InstantiationLimit".to_string(),
-                            MBQIResult::Unknown => "Unknown".to_string(),
-                        };
-                        tracing::debug!(target: "nixie_solver::mbqi",
-                            "[qround{tag}] iter={mbqi_iteration} result={desc} mc_declined={:?}",
-                            self.mbqi.model_checker_last_decline()
-                        );
-                    }
-                    match mbqi_result {
-                        MBQIResult::NoQuantifiers => {
-                            if self.downgrade_if_injective_model_dishonest(manager) {
-                                {
-                                    return SolverResult::Unknown;
-                                }
-                            }
-                            self.outcome.unsat_core = None;
-                            self.debug_check_invariants(
-                                "check_core: before returning sat (no quantifiers)",
-                            );
-                            // Honesty gate (soundness): "no quantifiers
-                            // registered" is only "no quantifiers in the
-                            // goal" when nothing was left unowned.  A
-                            // quantifier behind a polarity boundary is a free
-                            // Boolean to the ground layer (the `not exists`
-                            // false-`sat` shape), so an unowned quantifier
-                            // with an empty registry must be independently
-                            // certified before `sat` may be printed.
-                            if self.quant.unowned_quantifier_seen
-                                && !self.certify_quantified_sat(manager)
-                            {
-                                {
-                                    return SolverResult::Unknown;
-                                }
-                            }
-                            return SolverResult::Sat;
-                        }
-                        MBQIResult::Satisfied => {
-                            // All quantifiers satisfied by the current model.
-                            if self.downgrade_if_injective_model_dishonest(manager) {
-                                if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG)
-                                {
-                                    tracing::debug!(target: "nixie_solver::mbqi",
-                                        "[qround] Satisfied downgraded: injective-dishonest"
-                                    );
-                                }
-                                {
-                                    return SolverResult::Unknown;
-                                }
-                            }
-                            self.outcome.unsat_core = None;
-                            self.debug_check_invariants(
-                                "check_core: before returning sat (mbqi fixpoint)",
-                            );
-                            // Honesty gate (soundness): `Satisfied` certifies
-                            // the *registered* quantifiers only.  A quantifier
-                            // behind a polarity boundary is a free Boolean and
-                            // was never checked, so the whole assertion set
-                            // must be certified against the candidate model
-                            // before `sat` may be printed (funcprobs/U48
-                            // false-`sat`: `f(x)=0` satisfied, `not (forall
-                            // ...)` forgotten).
-                            if self.quant.unowned_quantifier_seen
-                                && !self.certify_quantified_sat(manager)
-                            {
-                                if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG)
-                                {
-                                    tracing::debug!(target: "nixie_solver::mbqi",
-                                        "[qround] Satisfied downgraded: unowned quantifier uncertified"
-                                    );
-                                }
-                                {
-                                    return SolverResult::Unknown;
-                                }
-                            }
-                            return SolverResult::Sat;
-                        }
-                        MBQIResult::InstantiationLimit => {
-                            // Too many instantiations - return unknown
-                            {
-                                return SolverResult::Unknown;
-                            }
-                        }
-                        MBQIResult::Conflict {
-                            quantifier: _,
-                            reason,
-                        } => {
-                            // Turn the reason into a blocking clause – but only
-                            // if *every* reason term names a literal.  Skipping
-                            // the ones that do not would not weaken the clause,
-                            // it would strengthen it into a claim the reason
-                            // never made: that the surviving literals alone are
-                            // contradictory.  When the reason cannot be
-                            // expressed we add nothing and let the bounded MBQI
-                            // loop run out, which costs a round rather than
-                            // correctness.
-                            let lits: Option<Vec<Lit>> = reason
-                                .iter()
-                                .map(|&t| self.atoms.term_to_var.get(&t).map(|&v| Lit::neg(v)))
-                                .collect();
-                            if let Some(lits) = lits
-                                && !lits.is_empty()
-                            {
-                                self.sat.add_clause(lits);
-                            }
-                            // Continue loop
-                        }
-                        MBQIResult::NewInstantiations(instantiations) => {
-                            // Collect ground sub-terms (especially Skolem
-                            // applications) from instantiation results so they
-                            // become MBQI candidates in subsequent rounds.
-                            for inst in &instantiations {
-                                self.collect_ground_candidates_from_term(inst.result, manager);
-                            }
-
-                            // Collect domain/disequality info for pigeonhole
-                            let mut ph_domains: FxHashMap<TermId, (i64, i64)> =
-                                FxHashMap::default();
-                            let mut ph_diseqs: Vec<(TermId, TermId)> = Vec::new();
-
-                            // Add instantiation lemmas
-                            for mut inst in instantiations {
-                                inst.result = self.prepare_ground_instance(
-                                    inst.result,
-                                    self.mbqi.guard_of(inst.quantifier).is_some(),
-                                    manager,
-                                );
-                                // Scan for pigeonhole patterns (recurses into Implies)
-                                if self.mbqi.guard_of(inst.quantifier).is_none() {
-                                    self.scan_for_pigeonhole(
-                                        inst.result,
-                                        manager,
-                                        &mut ph_domains,
-                                        &mut ph_diseqs,
-                                    );
-                                }
-                                self.register_ground_instance_root(inst.result, manager);
-                                let lit = self.encode(inst.result, manager);
-                                // A *boundary* quantifier's instance is only
-                                // valid under its own meaning: `q -> body[t]`
-                                // for `q = forall x. body`.  Emit the guarded
-                                // clause; spine-registered quantifiers have
-                                // no guard and keep the unit clause.
-                                let clause: Vec<Lit> = match self.mbqi.guard_of(inst.quantifier) {
-                                    Some(g) => vec![g.negate(), lit],
-                                    None => vec![lit],
-                                };
-                                let ok = self.sat.add_clause(clause);
-                                let _ = ok;
-                                self.add_arith_diseq_split(inst.result, manager);
-                                self.add_arith_eq_trichotomy(inst.result, manager);
-                                if self.mbqi.guard_of(inst.quantifier).is_none() {
-                                    self.add_int_domain_clauses(inst.result, manager);
-                                }
-                            }
-                            // Instantiation results can introduce fresh
-                            // div/mod terms (the symbolic linear-witness
-                            // lemmas build `(R - L) div a`).  Encoding them
-                            // interns the terms, but the defining axioms
-                            // only land when the outer refinement loop
-                            // re-runs `instantiate_arith_axioms` -- which
-                            // may be after the rounds that needed them.
-                            // Axiomatize now: the pass is idempotent
-                            // (already-defined terms are skipped), and the
-                            // div identity rows are what let the equality
-                            // machinery discharge the witness lemma instead
-                            // of churning branch-and-bound on it.
-                            self.instantiate_arith_axioms(manager);
-                            // Add pigeonhole exclusion clauses
-                            if !ph_diseqs.is_empty() && !ph_domains.is_empty() {
-                                self.add_pigeonhole_exclusions_from(
-                                    &ph_domains,
-                                    &ph_diseqs,
-                                    manager,
-                                );
-                            }
-
-                            // E-matching phase: find additional instantiations via trigger patterns
-                            let ematch_lemmas =
-                                self.ematch_engine.match_round(manager).unwrap_or_default();
-                            let mut new_clauses_added = 0usize;
-                            let mut ematch_unsat = false;
-                            for lemma in ematch_lemmas {
-                                let lemma = self.prepare_ground_instance(lemma, false, manager);
-                                let lit = self.encode(lemma, manager);
-                                if self.sat.add_clause([lit]) {
-                                    new_clauses_added += 1;
-                                } else {
-                                    ematch_unsat = true;
-                                    break;
-                                }
-                            }
-                            if ematch_unsat || new_clauses_added > 0 {
-                                // SAT solver will process newly added clauses on next iteration
-                            }
-                            // Continue loop
-                        }
-                        MBQIResult::Unknown => {
-                            // Some evaluations produced symbolic residuals.
-                            // Generate blind instantiations (simplified) once
-                            // to seed the solver with ground lemmas for array
-                            // theory reasoning (pigeonhole, bounds, etc.).
-                            if !self.mbqi.blind_tried() {
-                                self.mbqi.mark_blind_tried();
-                                // Clear dedup cache so that blind instantiations with
-                                // corrected substitution results are not filtered out
-                                // as duplicates of earlier (broken) engine results.
-                                self.mbqi.clear_dedup_cache();
-                                let blind = self.mbqi.generate_blind_instantiations(manager);
-                                let mut ph_domains: FxHashMap<TermId, (i64, i64)> =
-                                    FxHashMap::default();
-                                let mut ph_diseqs: Vec<(TermId, TermId)> = Vec::new();
-                                for mut inst in blind {
-                                    inst.result = self.prepare_ground_instance(
-                                        inst.result,
-                                        self.mbqi.guard_of(inst.quantifier).is_some(),
-                                        manager,
-                                    );
-                                    // Track domains and disequalities for pigeonhole
-                                    let _ = manager.get(inst.result);
-                                    if self.mbqi.guard_of(inst.quantifier).is_none() {
-                                        self.scan_for_pigeonhole(
-                                            inst.result,
-                                            manager,
-                                            &mut ph_domains,
-                                            &mut ph_diseqs,
-                                        );
-                                    }
-                                    self.register_ground_instance_root(inst.result, manager);
-                                    let lit = self.encode(inst.result, manager);
-                                    let clause: Vec<Lit> = match self.mbqi.guard_of(inst.quantifier)
-                                    {
-                                        Some(g) => vec![g.negate(), lit],
-                                        None => vec![lit],
-                                    };
-                                    let _ = self.sat.add_clause(clause);
-                                    self.add_arith_diseq_split(inst.result, manager);
-                                    self.add_arith_eq_trichotomy(inst.result, manager);
-                                    if self.mbqi.guard_of(inst.quantifier).is_none() {
-                                        self.add_int_domain_clauses(inst.result, manager);
-                                    }
-                                }
-                                // Add pigeonhole exclusion clauses directly
-                                // from the collected domains and disequalities.
-                                self.add_pigeonhole_exclusions_from(
-                                    &ph_domains,
-                                    &ph_diseqs,
-                                    manager,
-                                );
-                            }
-                            // After 2 Unknown rounds, try finite instantiation:
-                            // for quantifiers with bounded integer guards like
-                            // (i >= 0 && i <= 3), enumerate all values and add
-                            // ground instances directly.
-                            if mbqi_iteration == 2 {
-                                let finite_insts =
-                                    self.mbqi.generate_finite_domain_instantiations(manager);
-                                if !finite_insts.is_empty() {
-                                    let mut ph_d: FxHashMap<TermId, (i64, i64)> =
-                                        FxHashMap::default();
-                                    let mut ph_q: Vec<(TermId, TermId)> = Vec::new();
-                                    for inst in &finite_insts {
-                                        let simplified =
-                                            self.mbqi.deep_simplify(inst.result, manager);
-                                        let simplified = self.prepare_ground_instance(
-                                            simplified,
-                                            self.mbqi.guard_of(inst.quantifier).is_some(),
-                                            manager,
-                                        );
-                                        // Skip tautologies
-                                        if manager
-                                            .get(simplified)
-                                            .is_some_and(|t| matches!(t.kind, TermKind::True))
-                                        {
-                                            continue;
-                                        }
-                                        if self.mbqi.guard_of(inst.quantifier).is_none() {
-                                            self.scan_for_pigeonhole(
-                                                simplified, manager, &mut ph_d, &mut ph_q,
-                                            );
-                                        }
-                                        self.register_ground_instance_root(simplified, manager);
-                                        let lit = self.encode(simplified, manager);
-                                        let clause = match self.mbqi.guard_of(inst.quantifier) {
-                                            Some(g) => vec![g.negate(), lit],
-                                            None => vec![lit],
-                                        };
-                                        let _ = self.sat.add_clause(clause);
-                                        self.add_arith_diseq_split(simplified, manager);
-                                        if self.mbqi.guard_of(inst.quantifier).is_none() {
-                                            self.add_int_domain_clauses(simplified, manager);
-                                        }
-                                    }
-                                    if !ph_q.is_empty() && !ph_d.is_empty() {
-                                        self.add_pigeonhole_exclusions_from(&ph_d, &ph_q, manager);
-                                    }
-                                }
-                            }
-                            if unproductive_mbqi_streak >= 10 {
-                                // After exhausting blind and finite domain
-                                // instantiation attempts, MBQI still could not
-                                // *verify* that the candidate model satisfies
-                                // every quantifier (each round returned
-                                // `Unknown`, i.e. symbolic residuals remained).
-                                //
-                                // Blindly returning Sat here would be unsound:
-                                // any UNSAT quantified formula whose refutation
-                                // needs an instantiation outside the enumerated
-                                // candidates would be wrongly declared
-                                // satisfiable.  Z3 returns `unknown` in exactly
-                                // this situation.
-                                //
-                                // (A streak of 10 unproductive rounds, not a
-                                // total: a flat total either abandoned
-                                // converging goals mid-run or taxed every
-                                // re-check with the full budget.)
-                                //
-                                // We may still soundly answer Sat in one case:
-                                // when every quantifier is *trivially valid* –
-                                // its body simplifies to `True` in every model
-                                // (e.g. `forall x. f(x) = f(x)`).  Such
-                                // quantifiers add no constraint, so the model the
-                                // SAT/theory layer already found satisfies the
-                                // whole formula.  Otherwise the honest answer is
-                                // Unknown – never fabricate Sat for an unverified
-                                // quantifier.
-                                self.outcome.unsat_core = None;
-                                if self.quantifiers_trivially_valid(manager) {
-                                    self.build_model(manager);
-                                    self.debug_check_invariants(
-                                        "check_core: before returning sat (trivially valid)",
-                                    );
-                                    return SolverResult::Sat;
-                                }
-                                {
-                                    return SolverResult::Unknown;
-                                }
-                            }
-                            // Continue MBQI loop
-                        }
-                    }
-
-                    // A productive round resets the bail streak.
-                    // (`total_instantiations` is the monotone counter the
-                    // MBQI engine maintains – using it instead of matching
-                    // the moved `mbqi_result` avoids the partial-move.)
-                    let produced_any = self.mbqi.stats().total_instantiations > insts_before;
-                    if produced_any {
-                        unproductive_mbqi_streak = 0;
-                    } else {
-                        unproductive_mbqi_streak += 1;
-                    }
-                    insts_before = self.mbqi.stats().total_instantiations;
-                    mbqi_iteration += 1;
-                    #[cfg(test)]
-                    {
-                        self.outcome.mbqi_round_clauses.push(self.sat.num_clauses());
-                    }
-                    if mbqi_iteration >= max_mbqi_iterations {
-                        {
-                            return SolverResult::Unknown;
-                        }
-                    }
-
-                    // MBQI round boundary: this round encoded fresh
-                    // instantiation / e-matching lemmas through `encode`, each
-                    // of which may allocate SAT variables and extend the
-                    // Tseitin memo.  Check before the next round consumes them.
-                    // Fresh ground instances need datatype semantics before
-                    // the next candidate can be accepted.
-                    self.instantiate_dt_axioms(manager);
-                    self.debug_check_invariants("check_core: mbqi round boundary");
-
-                    // Seam 2 of 2: rebuild the theory solvers before the next
-                    // round searches.
-                    //
-                    // The round that just finished ended `Sat`, so it never
-                    // backtracked and left one theory scope open per decision it
-                    // took, holding that branch's facts.  The lemmas encoded
-                    // just above exist to *retract* that very branch, and the
-                    // fresh manager below would assert their consequences on top
-                    // of the facts they contradict – in scopes it cannot reach,
-                    // because it numbers its own `level_stack` from zero.  That
-                    // is the task-#26 false `unsat`.
-                    //
-                    // What the next round is entitled to survives untouched: the
-                    // ground assertions and every kept instantiation / e-matching
-                    // lemma live in the SAT clause database with their unit
-                    // consequences committed at the root, and the replay below
-                    // re-derives the theory state from exactly those.  Nothing is
-                    // re-encoded, so no clause is duplicated.
-                    self.rebase_theory_state(RebaseReason::Round);
-                    // Interface repair for instantiation lemmas: a compound
-                    // *linear* arithmetic term that appears only as a UF
-                    // argument (the `(f3 f4 (+ f6 (- f5 f6)))` shape the
-                    // e-matching/MBQI lemmas mint freely) is invisible to the
-                    // arithmetic solver unless something purifies it – and
-                    // `purify_numeric_uf_args` deliberately skips functions
-                    // under quantifiers.  Without an arith variable, the
-                    // Nelson-Oppen model-equal probe can never pair it with
-                    // the equal-valued argument it collapses onto, congruence
-                    // `f(.. x ..) = f(.. y ..)` never fires, and a refutable
-                    // ground combination is accepted round after round (the
-                    // UFLRA FFT false-loop class).  Internalize each such
-                    // argument with its *definitional* row – a tautology that
-                    // only names the fresh variable, constraining nothing.
-                    // (Same no-UF skip as the base-scope site: with no
-                    // uninterpreted functions the repair walk is provably
-                    // empty.  Quantified goals mint UF-shaped lemmas only
-                    // when the goal itself carries uninterpreted functions.)
-                    let round_goal_has_uf = self
-                        .asserted
-                        .last_features
-                        .get_or_insert_with(|| {
-                            StaticFeatures::collect(manager, &self.asserted.assertions)
-                        })
-                        .has_uf();
-                    if round_goal_has_uf {
-                        self.intern_compound_uf_args_into_arith(manager);
-                    }
-                    theory_manager = theory_manager!(self, manager, pure_dl, sparse_dl);
                 }
             }
         }
+    }
+
+    /// Execute one CDCL(T) search round with a freshly constructed
+    /// [`TheoryManager`] (the single `TheoryManager::new` call site in
+    /// `Solver`), draining its post-search exhaustion/split signals before
+    /// releasing its borrows on `self`.
+    fn run_cdcl_t_round(
+        &mut self,
+        manager: &mut TermManager,
+        pure_dl: bool,
+        sparse_dl: bool,
+    ) -> CdclRoundOutcome {
+        // Freeze-set collapse: freeze every theory-mapped variable before the
+        // (possibly first) solve – its pre-search passes and the inprocessing
+        // schedule then skip these, transforming only Boolean-structure vars.
+        // Idempotent set insertion covers atoms asserted since the previous check.
+        if self.config.knobs.freeze_collapse {
+            let vars: Vec<_> = self.atoms.var_to_constraint.keys().copied().collect();
+            self.sat.freeze_theory_vars(vars);
+        }
+
+        let zero_term: TermId = manager.mk_int(0);
+        let mut theory_manager = TheoryManager::new(
+            manager,
+            TheoryHandles {
+                euf: &mut self.euf,
+                arith: &mut self.arith,
+                bv: &mut self.bv,
+                diff: &mut self.diff,
+                registered_theories: &mut self.registered_theories,
+                array_theory: &mut self.arrays.array_theory,
+            },
+            AtomTables {
+                bv_terms: &self.bv_route.bv_terms,
+                var_to_constraint: &self.atoms.var_to_constraint,
+                var_to_parsed_arith: &self.atoms.var_to_parsed_arith,
+                aprop_reason_to_var: &self.atoms.aprop_reason_to_var,
+                term_to_var: &self.atoms.term_to_var,
+                var_to_term: &self.atoms.var_to_term,
+                numarg_proxies: &self.quant.numarg_proxies,
+                interface_const_pins: &self.arith_enc.interface_const_pins,
+                zero_term,
+                ite_result_terms: &self.ite.ite_result_terms,
+                boolean_encodings: Some(&self.atoms.encoded_terms),
+                has_injective_distinct: self.distinct.has_injective_distinct,
+                injective_specs: &self.distinct.injective_distinct_specs,
+            },
+            Round {
+                theory_mode: self.config.theory_mode,
+                knobs: self.config.knobs,
+                max_conflicts: self.budget.check_theory_conflict_ceiling,
+                max_bv_embedded_checks: self.config.max_bv_embedded_checks,
+                has_array_ops: self.arrays.has_array_ops,
+                limits: (self.budget.check_deadline.is_some() || self.budget.interrupt.is_some())
+                    .then(|| Limits {
+                        deadline: self.budget.check_deadline,
+                        interrupt: self.budget.interrupt.clone(),
+                    }),
+                logic: self.asserted.logic.as_deref(),
+                pure_dl,
+                sparse_dl,
+                has_set_or_bag_terms: self.sets.has_set_or_bag_terms,
+            },
+            Accounting {
+                statistics: &mut self.statistics,
+                derived_reasons: &mut self.derived_reasons,
+            },
+        );
+
+        let sat_result = if self.user_state.active() {
+            let mut callback = user_propagation::UserCallback::new(
+                &mut theory_manager,
+                &mut self.user_state,
+                manager,
+            );
+            let result = self.sat.solve_with_theory(&mut callback);
+            if callback.invalid {
+                SatResult::Unknown
+            } else {
+                result
+            }
+        } else {
+            self.sat.solve_with_theory(&mut theory_manager)
+        };
+
+        #[cfg(debug_assertions)]
+        if sat_result == SatResult::Sat
+            && tracing::enabled!(target: "nixie_solver::scan", tracing::Level::DEBUG)
+        {
+            theory_manager.debug_scan_theory_model_violations("check_core Sat");
+            theory_manager.debug_scan_congruence_gaps(8);
+        }
+
+        // If a genuine theory conflict was suppressed because the conflict
+        // limit was hit, the theory manager reported `Sat` to the SAT solver
+        // to force it to stop searching. That `Sat` is a resource-exhaustion
+        // signal, NOT a proof of satisfiability. `unjustified_conflict` is the
+        // same shape for a dropped conflict with no blameable reason literal.
+        let resource_exhausted =
+            theory_manager.resource_exhausted() || theory_manager.unjustified_conflict();
+        let may_branch_round = theory_manager.abstention_exhausted()
+            && !theory_manager.unjustified_conflict()
+            && self.config.max_conflicts == 0;
+        let arrangement_pairs = theory_manager.take_arrangement_splits();
+        let colocated_split_pairs = theory_manager.take_colocated_split_pairs();
+
+        CdclRoundOutcome {
+            sat_result,
+            resource_exhausted,
+            may_branch_round,
+            arrangement_pairs,
+            colocated_split_pairs,
+        }
+    }
+
+    /// Finalize an `Unsat` outcome from CDCL(T), downgrading to `Unknown` when
+    /// search-restricting model-blocking clauses were added.
+    fn finalize_unsat_outcome(&mut self) -> SolverResult {
+        // Soundness gate: a model-blocking clause (see `model_blocking`) is a
+        // restriction of the search space, not a consequence of the assertions
+        // – "No model outside the excluded region" is therefore not `unsat`,
+        // and no unsat core may be built from it (Upstream #40).
+        if self.blocking_clauses_present() {
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
+            return SolverResult::Unknown;
+        }
+        self.build_unsat_core();
+        self.debug_check_invariants("check_core: after unsat-core construction");
+        SolverResult::Unsat
+    }
+
+    /// Handle a theory-exhausted `Sat` signal: either promote a pure LIA
+    /// branch-walk abstention into CDCL-visible branch atoms and re-solve, or
+    /// concede `Unknown` so a suppressed/unjustified conflict never yields `Sat`.
+    fn handle_lia_branch_refinement(
+        &mut self,
+        manager: &mut TermManager,
+        resource_exhausted: bool,
+        may_branch_round: bool,
+    ) -> Option<RoundAction> {
+        if !resource_exhausted {
+            return None;
+        }
+        if may_branch_round && self.refine_lia_branch_requests(manager) {
+            self.rebase_theory_state(RebaseReason::Round);
+            return Some(RoundAction::Continue);
+        }
+        // A real theory conflict was dropped at the conflict limit; never
+        // fabricate Sat over a suppressed conflict.
+        self.outcome.unsat_core = None;
+        Some(RoundAction::Done(SolverResult::Unknown))
+    }
+
+    /// Run post-`Sat` ground theory refinements: FP fold verification,
+    /// datatype class / set membership / lazy array axiom instantiation,
+    /// injective-`distinct` guard clauses, and non-convex arrangement splits.
+    ///
+    /// Returns `None` when all ground refinements are saturated and the
+    /// candidate may proceed to QF finalization or MBQI.
+    fn handle_theory_refinements(
+        &mut self,
+        manager: &mut TermManager,
+        state: &mut CoreSolvingState,
+        arrangement_pairs: Vec<(TermId, TermId)>,
+    ) -> Option<RoundAction> {
+        const MAX_THEORY_REFINEMENT_ROUNDS: usize = 256;
+
+        // FP fold fall-through (see the FP honesty gate in `check_core`):
+        // accept a candidate `Sat` exclusively through a verified concrete
+        // model, and keep the honest `Unknown` otherwise.
+        if self.fp.fp_fold_verify
+            && (!self.goal().try_fp_model_sat(manager)
+                || self.downgrade_if_injective_model_dishonest(manager))
+        {
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
+            return Some(RoundAction::Done(SolverResult::Unknown));
+        }
+
+        // Complete datatype classes, late set-membership congruence, then lazy
+        // array-axiom instantiation.
+        let dt_refined = match self.refine_datatype_classes(manager) {
+            Ok(refined) => refined,
+            Err(()) => {
+                self.outcome.model = None;
+                self.outcome.unsat_core = None;
+                return Some(RoundAction::Done(SolverResult::Unknown));
+            }
+        };
+        let set_refined = match if dt_refined {
+            Ok(false)
+        } else {
+            match self.refine_set_disequalities(manager) {
+                Ok(true) => Ok(true),
+                Ok(false) => self.refine_set_membership(manager),
+                Err(()) => Err(()),
+            }
+        } {
+            Ok(refined) => refined,
+            Err(()) => {
+                self.outcome.model = None;
+                self.outcome.unsat_core = None;
+                return Some(RoundAction::Done(SolverResult::Unknown));
+            }
+        };
+        let array_refined = !dt_refined
+            && !set_refined
+            && self.arrays.has_array_ops
+            && self.instantiate_array_axioms(manager);
+        if array_refined {
+            self.statistics.array_refinement_rounds =
+                self.statistics.array_refinement_rounds.saturating_add(1);
+        }
+
+        // Distinct-semantics guard clauses: for each live injective-`distinct`
+        // spec, every encoded `(= t_i t_j)` atom between two of its arguments
+        // is falsified by `¬result ∨ ¬(t_i = t_j)`.
+        if self.distinct.has_injective_distinct {
+            for &(result, ref args) in &self.distinct.injective_distinct_specs {
+                let Some(&rv) = self.atoms.term_to_var.get(&result) else {
+                    continue;
+                };
+                let not_result = Lit::neg(rv);
+                for wi in 0..args.len() {
+                    for wj in (wi + 1)..args.len() {
+                        for (a, b) in [(args[wi], args[wj]), (args[wj], args[wi])] {
+                            let Some(eq) =
+                                manager.find_interned(&TermKind::Eq(a, b), manager.sorts.bool_sort)
+                            else {
+                                continue;
+                            };
+                            let Some(&ev) = self.atoms.term_to_var.get(&eq) else {
+                                continue;
+                            };
+                            if self.distinct.distinct_guard_clauses.insert(eq) {
+                                self.scopes
+                                    .trail
+                                    .push(TrailOp::DistinctGuardClauseAdded { term: eq });
+                                let _ = self.sat.add_clause([not_result, Lit::neg(ev)]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        self.arrays.array_axioms_saturated = !dt_refined
+            && !array_refined
+            && !set_refined
+            && !self.arrays.array_witness_budget_exhausted;
+        if !array_refined && self.arrays.array_witness_budget_exhausted {
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
+            return Some(RoundAction::Done(SolverResult::Unknown));
+        }
+        if dt_refined || array_refined || set_refined {
+            state.theory_refinement_rounds += 1;
+            if state.theory_refinement_rounds >= MAX_THEORY_REFINEMENT_ROUNDS {
+                self.outcome.model = None;
+                self.outcome.unsat_core = None;
+                return Some(RoundAction::Done(SolverResult::Unknown));
+            }
+            self.instantiate_arith_axioms(manager);
+            self.instantiate_dt_axioms(manager);
+            self.rebase_theory_state(RebaseReason::Round);
+            self.debug_check_invariants("check_core: after array-lemma backtrack");
+            return Some(RoundAction::Continue);
+        }
+
+        // Non-convex arrangement refinement: internalize pair atoms that the
+        // last `model_based_combination` refuted so CDCL decides the
+        // arrangement. Ground arrangements are required even with quantifiers.
+        if !arrangement_pairs.is_empty() {
+            if !self.refine_arrangement_splits(manager, arrangement_pairs) {
+                self.outcome.model = None;
+                self.outcome.unsat_core = None;
+                return Some(RoundAction::Done(SolverResult::Unknown));
+            }
+            self.rebase_theory_state(RebaseReason::Round);
+            return Some(RoundAction::Continue);
+        }
+
+        None
+    }
+
+    /// Finalize a quantifier-free `Sat` candidate: link late-minted unified-BV
+    /// atoms, build and reconstruct the model, run co-located / LIA case-split
+    /// / refutation-gate / congruence-gap / injective-distinct checks, and
+    /// either request another CDCL(T) round or publish `Sat` / `Unknown`.
+    fn finalize_qf_sat(
+        &mut self,
+        manager: &mut TermManager,
+        state: &mut CoreSolvingState,
+        colocated_split_pairs: Vec<(TermId, TermId)>,
+    ) -> RoundAction {
+        if self.bv_route.bv_unified {
+            self.bv.adopt_model_snapshot(self.sat.model());
+            if self.bv.has_pending_unlinked() {
+                if state.bv_pending_rounds >= 8 {
+                    self.outcome.model = None;
+                    self.outcome.unsat_core = None;
+                    return RoundAction::Done(SolverResult::Unknown);
+                }
+                state.bv_pending_rounds += 1;
+                let linked = self.link_pending_bv_atoms(manager);
+                if linked > 0 {
+                    self.reset_theories_for_round();
+                    return RoundAction::Continue;
+                }
+            }
+            #[cfg(debug_assertions)]
+            self.debug_verify_unified_circuits(manager);
+        }
+
+        self.build_model(manager);
+        if !self.bv_route.deferred_eliminations.is_empty()
+            && let Some(model) = self.outcome.model.as_mut()
+        {
+            let elims = core::mem::take(&mut self.bv_route.deferred_eliminations);
+            for (var, _) in &elims {
+                model.remove(*var);
+            }
+            Self::bv_reconstruct_eliminations(model, &elims, manager, self.config.knobs);
+            self.bv_route.deferred_eliminations = elims;
+        }
+        #[cfg(test)]
+        self.outcome
+            .repair_paths_saw_model
+            .push(self.outcome.model.is_some());
+
+        // ORDER (upstream #40): repair paths run before the
+        // `model_refutes_assertions` gate, keeping `self.outcome.model` set
+        // through both; clearing happens on the final `Unknown` exit below.
+        if !colocated_split_pairs.is_empty()
+            && self.refine_colocated_splits(manager, colocated_split_pairs)
+        {
+            self.reset_theories_for_round();
+            return RoundAction::Continue;
+        }
+
+        if self.refine_int_case_split(manager) {
+            self.reset_theories_for_round();
+            return RoundAction::Continue;
+        }
+
+        let refutation = self.model_refutation_kind(manager);
+        if refutation == model_eval::ModelRefutation::Genuine
+            && self.config.knobs.sat_relevancy != 0
+            && self.keep_collided_disequalities_strict_atoms(manager) > 0
+        {
+            self.reset_theories_for_round();
+            return RoundAction::Continue;
+        }
+        if refutation != model_eval::ModelRefutation::No {
+            if refutation == model_eval::ModelRefutation::Unrepresentable {
+                self.outcome.model_blocks_nongenuine =
+                    self.outcome.model_blocks_nongenuine.saturating_add(1);
+            }
+            if self.block_refuted_model_and_rebase() {
+                return RoundAction::Continue;
+            }
+            self.outcome.model = None;
+            self.outcome.unsat_core = None;
+            return RoundAction::Done(SolverResult::Unknown);
+        }
+
+        if self.repair_congruence_gap(manager) {
+            self.rebase_theory_state(RebaseReason::Round);
+            return RoundAction::Continue;
+        }
+
+        let collisions = self.injective_distinct_collisions(manager);
+        if !collisions.is_empty() {
+            self.outcome.model = None;
+            if self.refine_colocated_splits(manager, collisions) {
+                self.reset_theories_for_round();
+                return RoundAction::Continue;
+            }
+            self.outcome.certification_failure =
+                Some("injective-distinct model collision: separation rounds exhausted".into());
+            return RoundAction::Done(SolverResult::Unknown);
+        }
+
+        self.outcome.unsat_core = None;
+        self.debug_check_invariants("check_core: before returning sat");
+        RoundAction::Done(SolverResult::Sat)
+    }
+
+    /// Encode one ground quantifier instance into the SAT core, updating
+    /// pigeonhole domain/disequality accumulators and arithmetic splits.
+    fn emit_mbqi_instance(
+        &mut self,
+        raw_result: TermId,
+        quantifier: TermId,
+        add_trichotomy: bool,
+        ph_domains: &mut FxHashMap<TermId, (i64, i64)>,
+        ph_diseqs: &mut Vec<(TermId, TermId)>,
+        manager: &mut TermManager,
+    ) {
+        let guarded = self.mbqi.guard_of(quantifier).is_some();
+        let result = self.prepare_ground_instance(raw_result, guarded, manager);
+        if !guarded {
+            self.scan_for_pigeonhole(result, manager, ph_domains, ph_diseqs);
+        }
+        self.register_ground_instance_root(result, manager);
+        let lit = self.encode(result, manager);
+        let clause: Vec<Lit> = match self.mbqi.guard_of(quantifier) {
+            Some(g) => vec![g.negate(), lit],
+            None => vec![lit],
+        };
+        let _ = self.sat.add_clause(clause);
+        self.add_arith_diseq_split(result, manager);
+        if add_trichotomy {
+            self.add_arith_eq_trichotomy(result, manager);
+        }
+        if !guarded {
+            self.add_int_domain_clauses(result, manager);
+        }
+    }
+
+    /// Handle one MBQI round on a quantified candidate `Sat`: try total
+    /// model certification, query MBQI, emit repair clauses / instantiations /
+    /// E-matching lemmas or blind/finite-domain fallbacks, and rebase for the
+    /// next CDCL(T) round.
+    fn handle_mbqi_round(
+        &mut self,
+        manager: &mut TermManager,
+        state: &mut CoreSolvingState,
+    ) -> RoundAction {
+        const MAX_MBQI_ITERATIONS: usize = 100;
+
+        self.build_model(manager);
+
+        if self.certify_quantified_sat(manager)
+            && !self.downgrade_if_injective_model_dishonest(manager)
+        {
+            self.outcome.unsat_core = None;
+            self.debug_check_invariants("check_core: before returning sat (certified model)");
+            return RoundAction::Done(SolverResult::Sat);
+        }
+
+        let model_assignments = self
+            .outcome
+            .model
+            .as_ref()
+            .map(|m| m.assignments().clone())
+            .unwrap_or_default();
+
+        // Refresh boundary-quantifier activity: a guard committed FALSE makes
+        // the quantifier vacuously satisfied in this candidate model.
+        {
+            let mut inactive: FxHashSet<TermId> = FxHashSet::default();
+            for idx in 0..self.mbqi.num_quantifiers() {
+                if let Some(q) = self.mbqi.quantifier_at(idx)
+                    && let Some(g) = q.guard
+                {
+                    let var_value = self.sat.model_value(g.var());
+                    let lit_true = if g.is_pos() {
+                        var_value == nixie_sat::LBool::True
+                    } else {
+                        var_value == nixie_sat::LBool::False
+                    };
+                    if !lit_true {
+                        inactive.insert(q.term);
+                    }
+                }
+            }
+            self.mbqi.sync_guard_commitments(&inactive);
+        }
+
+        let mbqi_result = self.mbqi.check_with_model(&model_assignments, manager);
+        if matches!(mbqi_result, MBQIResult::Unknown)
+            && self.mbqi.hard_stop_when_exhausted()
+            && self.mbqi.round_limit_reached()
+        {
+            if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
+                tracing::debug!(
+                    target: "nixie_solver::mbqi",
+                    "[mbqi-limit] stop: rounds={} max_hard={}",
+                    self.mbqi.rounds_consumed(),
+                    self.mbqi.hard_stop_when_exhausted()
+                );
+            }
+            return RoundAction::Done(SolverResult::Unknown);
+        }
+
+        for &q in self.mbqi.active_table_quantifiers() {
+            self.ematch_engine.suspend_quantifier(q);
+        }
+
+        // Model-repair blocking clauses excluding value arrangements that
+        // demonstrably fail a quantifier through ground-model pins alone.
+        for commitments in self.mbqi.take_model_repair_clauses() {
+            let mut lits: Vec<Lit> = Vec::with_capacity(commitments.len());
+            let mut complete = true;
+            for (atom, value) in commitments {
+                let Some(&var) = self.atoms.term_to_var.get(&atom) else {
+                    complete = false;
+                    break;
+                };
+                let value_true = manager
+                    .get(value)
+                    .is_some_and(|t| matches!(t.kind, TermKind::True));
+                let lit = if value_true {
+                    Lit::neg(var)
+                } else {
+                    Lit::pos(var)
+                };
+                lits.push(lit);
+            }
+            if complete && !lits.is_empty() {
+                self.sat.add_clause(lits);
+            }
+        }
+
+        if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
+            let tag = self.debug_tag.unwrap_or("");
+            let desc = match &mbqi_result {
+                MBQIResult::NoQuantifiers => "NoQuantifiers".to_string(),
+                MBQIResult::Satisfied => "Satisfied".to_string(),
+                MBQIResult::NewInstantiations(v) => {
+                    let mut reasons = String::new();
+                    let mut counts: FxHashMap<&str, usize> = FxHashMap::default();
+                    for inst in v {
+                        *counts
+                            .entry(match inst.reason {
+                                InstantiationReason::ModelBased => "model",
+                                InstantiationReason::EMatching => "ematch",
+                                InstantiationReason::Conflict => "conflict",
+                                InstantiationReason::Enumerative => "enum",
+                                InstantiationReason::User => "user",
+                                InstantiationReason::Theory => "theory",
+                            })
+                            .or_default() += 1;
+                    }
+                    for (k, c) in &counts {
+                        reasons.push_str(&format!(" {k}x{c}"));
+                    }
+                    format!("NewInstantiations({}){reasons}", v.len())
+                }
+                MBQIResult::Conflict { .. } => "Conflict".to_string(),
+                MBQIResult::InstantiationLimit => "InstantiationLimit".to_string(),
+                MBQIResult::Unknown => "Unknown".to_string(),
+            };
+            tracing::debug!(
+                target: "nixie_solver::mbqi",
+                "[qround{tag}] iter={} result={desc} mc_declined={:?}",
+                state.mbqi_iteration,
+                self.mbqi.model_checker_last_decline()
+            );
+        }
+
+        match mbqi_result {
+            MBQIResult::NoQuantifiers => {
+                if self.downgrade_if_injective_model_dishonest(manager) {
+                    return RoundAction::Done(SolverResult::Unknown);
+                }
+                self.outcome.unsat_core = None;
+                self.debug_check_invariants("check_core: before returning sat (no quantifiers)");
+                if self.quant.unowned_quantifier_seen && !self.certify_quantified_sat(manager) {
+                    return RoundAction::Done(SolverResult::Unknown);
+                }
+                return RoundAction::Done(SolverResult::Sat);
+            }
+            MBQIResult::Satisfied => {
+                if self.downgrade_if_injective_model_dishonest(manager) {
+                    if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
+                        tracing::debug!(
+                            target: "nixie_solver::mbqi",
+                            "[qround] Satisfied downgraded: injective-dishonest"
+                        );
+                    }
+                    return RoundAction::Done(SolverResult::Unknown);
+                }
+                self.outcome.unsat_core = None;
+                self.debug_check_invariants("check_core: before returning sat (mbqi fixpoint)");
+                if self.quant.unowned_quantifier_seen && !self.certify_quantified_sat(manager) {
+                    if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
+                        tracing::debug!(
+                            target: "nixie_solver::mbqi",
+                            "[qround] Satisfied downgraded: unowned quantifier uncertified"
+                        );
+                    }
+                    return RoundAction::Done(SolverResult::Unknown);
+                }
+                return RoundAction::Done(SolverResult::Sat);
+            }
+            MBQIResult::InstantiationLimit => {
+                return RoundAction::Done(SolverResult::Unknown);
+            }
+            MBQIResult::Conflict {
+                quantifier: _,
+                reason,
+            } => {
+                let lits: Option<Vec<Lit>> = reason
+                    .iter()
+                    .map(|&t| self.atoms.term_to_var.get(&t).map(|&v| Lit::neg(v)))
+                    .collect();
+                if let Some(lits) = lits
+                    && !lits.is_empty()
+                {
+                    self.sat.add_clause(lits);
+                }
+            }
+            MBQIResult::NewInstantiations(instantiations) => {
+                self.apply_mbqi_instantiations(instantiations, manager);
+            }
+            MBQIResult::Unknown => {
+                if let Some(done) = self.handle_mbqi_unknown(manager, state) {
+                    return done;
+                }
+            }
+        }
+
+        // A productive round resets the bail streak.
+        let produced_any = self.mbqi.stats().total_instantiations > state.insts_before;
+        if produced_any {
+            state.unproductive_mbqi_streak = 0;
+        } else {
+            state.unproductive_mbqi_streak += 1;
+        }
+        state.insts_before = self.mbqi.stats().total_instantiations;
+        state.mbqi_iteration += 1;
+        #[cfg(test)]
+        {
+            self.outcome.mbqi_round_clauses.push(self.sat.num_clauses());
+        }
+        if state.mbqi_iteration >= MAX_MBQI_ITERATIONS {
+            return RoundAction::Done(SolverResult::Unknown);
+        }
+
+        self.instantiate_dt_axioms(manager);
+        self.debug_check_invariants("check_core: mbqi round boundary");
+        self.rebase_theory_state(RebaseReason::Round);
+
+        let round_goal_has_uf = self
+            .asserted
+            .last_features
+            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
+            .has_uf();
+        if round_goal_has_uf {
+            self.intern_compound_uf_args_into_arith(manager);
+        }
+
+        RoundAction::Continue
+    }
+
+    /// Encode new MBQI instantiations, their arithmetic/pigeonhole axioms, and
+    /// one round of trigger-based E-matching lemmas into the SAT core.
+    fn apply_mbqi_instantiations(
+        &mut self,
+        instantiations: Vec<crate::mbqi::Instantiation>,
+        manager: &mut TermManager,
+    ) {
+        for inst in &instantiations {
+            self.collect_ground_candidates_from_term(inst.result, manager);
+        }
+
+        let mut ph_domains: FxHashMap<TermId, (i64, i64)> = FxHashMap::default();
+        let mut ph_diseqs: Vec<(TermId, TermId)> = Vec::new();
+        for inst in instantiations {
+            self.emit_mbqi_instance(
+                inst.result,
+                inst.quantifier,
+                true,
+                &mut ph_domains,
+                &mut ph_diseqs,
+                manager,
+            );
+        }
+
+        self.instantiate_arith_axioms(manager);
+        if !ph_diseqs.is_empty() && !ph_domains.is_empty() {
+            self.add_pigeonhole_exclusions_from(&ph_domains, &ph_diseqs, manager);
+        }
+
+        let ematch_lemmas = self.ematch_engine.match_round(manager).unwrap_or_default();
+        for lemma in ematch_lemmas {
+            let lemma = self.prepare_ground_instance(lemma, false, manager);
+            let lit = self.encode(lemma, manager);
+            if !self.sat.add_clause([lit]) {
+                break;
+            }
+        }
+    }
+
+    /// Handle an `MBQIResult::Unknown` round: try blind and finite-domain
+    /// fallback instantiations, and terminate once the unproductive-round
+    /// streak reaches its cap.
+    fn handle_mbqi_unknown(
+        &mut self,
+        manager: &mut TermManager,
+        state: &CoreSolvingState,
+    ) -> Option<RoundAction> {
+        if !self.mbqi.blind_tried() {
+            self.mbqi.mark_blind_tried();
+            self.mbqi.clear_dedup_cache();
+            let blind = self.mbqi.generate_blind_instantiations(manager);
+            let mut ph_domains: FxHashMap<TermId, (i64, i64)> = FxHashMap::default();
+            let mut ph_diseqs: Vec<(TermId, TermId)> = Vec::new();
+            for inst in blind {
+                self.emit_mbqi_instance(
+                    inst.result,
+                    inst.quantifier,
+                    true,
+                    &mut ph_domains,
+                    &mut ph_diseqs,
+                    manager,
+                );
+            }
+            self.add_pigeonhole_exclusions_from(&ph_domains, &ph_diseqs, manager);
+        }
+
+        if state.mbqi_iteration == 2 {
+            let finite_insts = self.mbqi.generate_finite_domain_instantiations(manager);
+            if !finite_insts.is_empty() {
+                let mut ph_d: FxHashMap<TermId, (i64, i64)> = FxHashMap::default();
+                let mut ph_q: Vec<(TermId, TermId)> = Vec::new();
+                for inst in &finite_insts {
+                    let simplified = self.mbqi.deep_simplify(inst.result, manager);
+                    let guarded = self.mbqi.guard_of(inst.quantifier).is_some();
+                    let prepared = self.prepare_ground_instance(simplified, guarded, manager);
+                    if manager
+                        .get(prepared)
+                        .is_some_and(|t| matches!(t.kind, TermKind::True))
+                    {
+                        continue;
+                    }
+                    if !guarded {
+                        self.scan_for_pigeonhole(prepared, manager, &mut ph_d, &mut ph_q);
+                    }
+                    self.register_ground_instance_root(prepared, manager);
+                    let lit = self.encode(prepared, manager);
+                    let clause = match self.mbqi.guard_of(inst.quantifier) {
+                        Some(g) => vec![g.negate(), lit],
+                        None => vec![lit],
+                    };
+                    let _ = self.sat.add_clause(clause);
+                    self.add_arith_diseq_split(prepared, manager);
+                    if !guarded {
+                        self.add_int_domain_clauses(prepared, manager);
+                    }
+                }
+                if !ph_q.is_empty() && !ph_d.is_empty() {
+                    self.add_pigeonhole_exclusions_from(&ph_d, &ph_q, manager);
+                }
+            }
+        }
+
+        if state.unproductive_mbqi_streak >= 10 {
+            self.outcome.unsat_core = None;
+            if self.quantifiers_trivially_valid(manager) {
+                self.build_model(manager);
+                self.debug_check_invariants("check_core: before returning sat (trivially valid)");
+                return Some(RoundAction::Done(SolverResult::Sat));
+            }
+            return Some(RoundAction::Done(SolverResult::Unknown));
+        }
+
+        None
     }
 
     /// Check satisfiability under assumptions
