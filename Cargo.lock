@@ -1783,6 +1783,7 @@ dependencies = [
  "nixie-sat",
  "nixie-smtcomp",
  "nixie-solver",
+ "nixie-spacer",
  "nixie-testcorpus",
  "notify",
  "num-rational",

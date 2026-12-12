@@ -69,6 +69,9 @@ tower-http = { workspace = true, optional = true }
 # The shipped MaxSAT path (`--maxsat`, issue #66): WCNF in, the `nixie-opt`
 # algorithms decide.
 nixie-opt = { workspace = true }
+# `(set-logic HORN)` is solved by Spacer (issue #207): a solving mode of the
+# binary like `--maxsat`, not a front end, so not a feature (ADR 0013).
+nixie-spacer = { workspace = true }
 
 [dev-dependencies]
 # The one way a test obtains its input (agent/memory/guides/corpora.md): the nixie-sat
