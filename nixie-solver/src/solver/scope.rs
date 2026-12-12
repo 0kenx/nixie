@@ -133,7 +133,7 @@ impl Solver {
             has_bv_arith_ops: self.bv_route.has_bv_arith_ops,
             has_array_ops: self.arrays.has_array_ops,
             encode_depth_exceeded: self.asserted.encode_depth_exceeded,
-            dt_axioms_incomplete: self.dt.dt_axioms_incomplete,
+            dt_axioms_incomplete: self.dt.axioms.dt_axioms_incomplete,
             array_theory_scope: self.arrays.array_theory.snapshot(),
             model_blocking_active: self.outcome.model_blocking_active,
             model_blocks_nongenuine: self.outcome.model_blocks_nongenuine,
@@ -300,7 +300,7 @@ impl Solver {
                             // clause is retracted with the popped SAT scope;
                             // forget the dedup entry so a later scope can
                             // re-emit the (still valid) lemma.
-                            self.fp.fp_fold_lemmas.remove(&term);
+                            self.fp.fold.fp_fold_lemmas.remove(&term);
                         }
                         TrailOp::ArithConstAxiomAdded { term, const_val } => {
                             // The triangle clauses for this `(term, const)` pair
@@ -360,7 +360,7 @@ impl Solver {
                             // clause is retracted with the scope's clauses, so
                             // its dedup entry must go too or a later scope would
                             // never re-assert a datatype axiom it still needs.
-                            self.dt.dt_axiom_instances.remove(&term);
+                            self.dt.axioms.dt_axiom_instances.remove(&term);
                         }
                     }
                 }
@@ -415,7 +415,7 @@ impl Solver {
             self.bv_route.has_bv_arith_ops = state.has_bv_arith_ops;
             self.arrays.has_array_ops = state.has_array_ops;
             self.asserted.encode_depth_exceeded = state.encode_depth_exceeded;
-            self.dt.dt_axioms_incomplete = state.dt_axioms_incomplete;
+            self.dt.axioms.dt_axioms_incomplete = state.dt_axioms_incomplete;
             // The set gate is raised by an assertion whose set constraints
             // this reduction does not cover. Retract the assertion and the
             // gap goes with it, so the flag has to come back down – it was

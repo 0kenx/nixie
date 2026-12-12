@@ -478,7 +478,7 @@ fn utvpi_both_engines_match_exhaustive_integer_oracle_and_validate_every_model()
 
 #[test]
 fn f3_shared_conversion_engine_matches_ieee_native_casts() {
-    use nixie_theories::fp::ieee754_full::{Ieee754Engine, convert_format};
+    use nixie_theories::fp::{Ieee754Engine, convert_format};
     let mut seed = 67u64;
     let mut engine = Ieee754Engine::new();
     for _ in 0..512 {

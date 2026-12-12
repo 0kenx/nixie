@@ -6,7 +6,7 @@
 //! - Interval arithmetic
 //! - Special value handling
 
-use nixie_theories::fp::ieee754_full::{FpClass, Ieee754Engine};
+use nixie_theories::fp::{FpClass, Ieee754Engine};
 use nixie_theories::fp::{FpFormat, FpRoundingMode, FpValue};
 
 #[test]

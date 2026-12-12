@@ -847,10 +847,10 @@ impl ParityState {
 /// Floating point: the fold lemmas and the ground scan's cache.
 #[derive(Debug)]
 pub(crate) struct FpState {
-    /// Ground FP fold lemmas already emitted (hash-consed term ids), scoped
-    /// by the trail (`TrailOp::FpFoldLemmaAdded`) in lockstep with the SAT
-    /// clauses `pop` retracts (see `solver/fp_fold.rs`).
-    pub(super) fp_fold_lemmas: FxHashSet<TermId>,
+    /// Ground FP fold ledger owned by `nixie_theories::fp::fold`, scoped by
+    /// the trail (`TrailOp::FpFoldLemmaAdded`) in lockstep with the SAT
+    /// clauses `pop` retracts.
+    pub(super) fold: nixie_theories::fp::fold::FpFoldState,
     /// Per-`check` flags for the FP fold fall-through (see the FP honesty
     /// gate in `check_core`): fold clauses were asserted this check, so the
     /// gate defers to the search (`fp_fold_pending`) and any `Sat` the
@@ -960,16 +960,9 @@ pub(crate) struct DatatypeState {
     /// Datatype constructor constraints: variable -> constructor name
     /// Used to detect mutual exclusivity conflicts (var = C1 AND var = C2 where C1 != C2)
     pub(super) dt_var_constructors: FxHashMap<TermId, nixie_core::interner::Spur>,
-    /// Ground datatype-axiom instances (exhaustiveness, exclusivity,
-    /// reconstruction, selector-over-constructor, congruence, acyclicity)
-    /// already added to the SAT core as lemmas, keyed by the interned lemma
-    /// term id.  See [`Solver::instantiate_dt_axioms`].
-    pub(super) dt_axiom_instances: FxHashSet<TermId>,
-    /// Set to `true` when the datatype axiom budget ran out before every
-    /// instance had been asserted.  The remaining axiomatisation is then a
-    /// strict subset of the theory, so `Unsat` is still trustworthy but a `Sat`
-    /// must be reported as `Unknown`.
-    pub(super) dt_axioms_incomplete: bool,
+    /// Ground datatype-axiom ledger and budget flag owned by
+    /// `nixie_theories::datatype::axioms`.
+    pub(super) axioms: nixie_theories::datatype::axioms::DatatypeAxiomState,
     /// `dt.size!` variables whose model entries the CURRENT build actually
     /// re-derived from a reconstructed value (`rederive_size_measures`).
     /// The collision gate consults this: a size side is only in scope when
@@ -982,8 +975,7 @@ impl DatatypeState {
     /// What `Solver::reset` returns to its initial value.
     pub(super) fn reset(&mut self) {
         self.dt_var_constructors.clear();
-        self.dt_axiom_instances.clear();
-        self.dt_axioms_incomplete = false;
+        self.axioms.reset();
     }
 }
 

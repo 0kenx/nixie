@@ -21,8 +21,9 @@
 /// `fp_fold` pass (values, operator shapes, rational conversions).
 pub mod fold;
 pub mod ground_check;
-pub mod ieee754_full;
+pub(crate) mod ieee754_full;
 pub(crate) mod model_finder;
 mod solver;
 
+pub use ieee754_full::{FpClass, Ieee754Engine, UnpackedFloat, convert_format};
 pub use solver::{FpExactValue, FpFormat, FpRoundingMode, FpSolver, FpValue};

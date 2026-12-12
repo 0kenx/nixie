@@ -509,15 +509,14 @@ impl super::Solver {
                 },
             dt:
                 super::state::DatatypeState {
-                    dt_var_constructors: _,  // TRAIL: DtVarConstructorAdded
-                    dt_axiom_instances: _,   // TRAIL: DtAxiomInstanceAdded
-                    dt_axioms_incomplete: _, // SNAPSHOT
+                    dt_var_constructors: _, // TRAIL: DtVarConstructorAdded
+                    axioms: _,              // TRAIL: DtAxiomInstanceAdded; incomplete SNAPSHOT
                     dt_derived_size_vars: _, // RESULT: cleared and repopulated per build
                 },
             fp:
                 super::state::FpState {
                     fp_constraint_cache: _, // INVARIANT: keyed by assertion term
-                    fp_fold_lemmas: _,      // TRAIL: FpFoldLemmaAdded
+                    fold: _,                // TRAIL: FpFoldLemmaAdded
                     fp_fold_pending: _,     // PER-CHECK: reset in `check_core`
                     fp_fold_verify: _,      // PER-CHECK: set in the FP honesty gate
                 },
@@ -613,7 +612,10 @@ impl super::Solver {
             state.set_terms_unconstrained
         );
         debug_assert_eq!(self.ff.ff_terms_unconstrained, state.ff_terms_unconstrained);
-        debug_assert_eq!(self.dt.dt_axioms_incomplete, state.dt_axioms_incomplete);
+        debug_assert_eq!(
+            self.dt.axioms.dt_axioms_incomplete,
+            state.dt_axioms_incomplete
+        );
     }
 }
 

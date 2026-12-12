@@ -1,17 +1,17 @@
-//! The asserted goal as a theory's ground passes read it.
+//! The asserted goal and write channels between the orchestrator and a
+//! theory's passes (ADR 0030).
 //!
 //! A theory has two kinds of code: the solver the search drives through
-//! [`Theory`](crate::Theory), and the passes that read the whole asserted
-//! goal – the definite-conflict scans that run before the search, the
-//! concrete-model finders that run instead of it. The second kind needs the
-//! assertion roots and the term manager and nothing else of the
-//! orchestrator, so it lives here, beside its theory, as methods on a view
-//! the orchestrator hands out (ADR 0030). A pass that needs more than the
-//! assertions takes it as a field of its own view ([`FpGoal`]'s cache), so
-//! what a pass may read is what its view names.
+//! [`Theory`](crate::Theory), and the passes that operate on the whole
+//! asserted goal – the definite-conflict scans, the ground axiom passes, the
+//! model-synthesis passes and the whole-goal dispatches. The orchestrator
+//! hands out read views ([`Goal`], [`FpGoal`]) and write channels
+//! ([`LemmaSink`], [`ModelSink`]) from one file (`solver::goal_view`), so
+//! what a theory pass may read or write of the orchestrator is what that
+//! file names.
 
 use crate::prelude::*;
-use nixie_core::ast::{RoundingMode, TermId};
+use nixie_core::ast::{RoundingMode, TermId, TermManager};
 
 /// The assertion roots of the goal, read-only.
 ///
@@ -135,4 +135,74 @@ impl Default for FpConstraintData {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Scope-tracked undo entries recorded by a theory's axiom pass through
+/// [`LemmaSink::record_trail`] so the orchestrator's `pop` retracts each
+/// ledger entry in lockstep with the clauses it stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LemmaTrailEntry {
+    /// A ground datatype-axiom instance was recorded in the ledger.
+    DtAxiomInstance(TermId),
+    /// A ground floating-point fold lemma was recorded in the ledger.
+    FpFoldLemma(TermId),
+    /// An arithmetic term received its defining axioms.
+    ArithDefinedTerm(TermId),
+    /// Integer-equality parity rows were harvested up to `watermark`.
+    ParityScan {
+        /// Number of rows stored before the new batch was appended.
+        rows_len: usize,
+        /// Assertion watermark before the scan advanced.
+        watermark: usize,
+    },
+    /// A ground mod-2 parity lemma was recorded in the ledger.
+    ParityLemma(TermId),
+    /// A ground array-axiom instance was recorded in the ledger.
+    ArrayAxiomInstance(TermId),
+}
+
+/// The orchestrator's write channel for a theory's axiom and lemma passes
+/// (cvc5's `OutputChannel`, ADR 0030).
+///
+/// A pass emits ground lemmas and mints Boolean atoms through this trait,
+/// and records each ledger mutation on the orchestrator's undo trail so
+/// `push`/`pop` retracts clauses and dedup marks together.
+pub trait LemmaSink {
+    /// Encode `lemma` and assert it as a unit clause at the current
+    /// assertion level.
+    fn assert_ground_lemma(&mut self, lemma: TermId, manager: &mut TermManager);
+
+    /// Encode `term` so it carries a SAT variable without asserting it
+    /// true or false.
+    fn ensure_atom(&mut self, term: TermId, manager: &mut TermManager);
+
+    /// Record a scope-tracked undo entry in the orchestrator's trail.
+    fn record_trail(&mut self, entry: LemmaTrailEntry);
+}
+
+/// The orchestrator's write channel for a theory's model passes and
+/// whole-goal dispatches (ADR 0027, ADR 0030).
+///
+/// A theory proposes term-level values through this trait; the
+/// orchestrator's certification layer decides whether the assembled
+/// candidate satisfies every active assertion before publishing `sat`.
+pub trait ModelSink {
+    /// The value currently assigned to `term`, if any.
+    fn get(&self, term: TermId) -> Option<TermId>;
+
+    /// Record a solved assignment `term := value`.
+    fn set(&mut self, term: TermId, value: TermId);
+
+    /// Record an unconstrained completion `term := value`, distinct from
+    /// a solved assignment.
+    fn set_default(&mut self, term: TermId, value: TermId);
+
+    /// Drop `term`'s assignment, if any.
+    fn remove(&mut self, term: TermId);
+
+    /// Whether `term`'s current value was chosen as an unconstrained default.
+    fn is_defaulted(&self, term: TermId) -> bool;
+
+    /// The full assignment map currently recorded.
+    fn assignments(&self) -> &FxHashMap<TermId, TermId>;
 }

@@ -536,7 +536,13 @@ fn instance_pinning_term_by_term() {
             "the purifier's naming: {name}"
         );
     }
-    let definitions: Vec<TermId> = solver.dt.dt_axiom_instances.iter().copied().collect();
+    let definitions: Vec<TermId> = solver
+        .dt
+        .axioms
+        .dt_axiom_instances
+        .iter()
+        .copied()
+        .collect();
     assert_eq!(
         definitions.len(),
         2,
@@ -544,7 +550,7 @@ fn instance_pinning_term_by_term() {
     );
     for definition in [m.mk_eq(w1, x_minus_1), m.mk_eq(w2, three_x)] {
         assert!(
-            solver.dt.dt_axiom_instances.contains(&definition),
+            solver.dt.axioms.dt_axiom_instances.contains(&definition),
             "asserted as a unit: {definition:?}"
         );
         assert!(

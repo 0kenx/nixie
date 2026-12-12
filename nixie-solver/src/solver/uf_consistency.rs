@@ -436,7 +436,7 @@ impl Solver {
             let premise = manager.mk_and(premises);
             let conclusion = manager.mk_eq(*first, term);
             let lemma = manager.mk_implies(premise, conclusion);
-            if !self.dt.dt_axiom_instances.contains(&lemma) {
+            if !self.dt.axioms.dt_axiom_instances.contains(&lemma) {
                 lemmas.push(lemma);
             }
             functions.insert(func);
@@ -506,7 +506,7 @@ impl Solver {
                 let premise = manager.mk_and(premises);
                 let conclusion = manager.mk_eq(*term_i, *term_j);
                 let lemma = manager.mk_implies(premise, conclusion);
-                if !self.dt.dt_axiom_instances.contains(&lemma) {
+                if !self.dt.axioms.dt_axiom_instances.contains(&lemma) {
                     lemmas.push(lemma);
                 }
                 if lemmas.len() >= MAX_LEMMAS {

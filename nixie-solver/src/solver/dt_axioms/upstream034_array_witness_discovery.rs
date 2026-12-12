@@ -2,6 +2,7 @@
 //! production module holds no test code (issue #64).
 
 use super::*;
+use nixie_core::ast::TermKind;
 
 #[test]
 fn datatype_scan_includes_only_the_current_array_lemma_journal() {

@@ -30,7 +30,7 @@ fn exact_real_arguments_share_a_function_point() {
     solver.outcome.model = Some(model);
     assert!(!solver.assert_functional_consistency(&mut tm, true));
     solver.pop();
-    assert!(solver.dt.dt_axiom_instances.is_empty());
+    assert!(solver.dt.axioms.dt_axiom_instances.is_empty());
 }
 
 #[test]

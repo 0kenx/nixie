@@ -748,15 +748,14 @@ impl Solver {
                 parity_lemmas: FxHashSet::default(),
             },
             fp: state::FpState {
-                fp_fold_lemmas: FxHashSet::default(),
+                fold: nixie_theories::fp::fold::FpFoldState::new(),
                 fp_fold_pending: false,
                 fp_fold_verify: false,
                 fp_constraint_cache: FxHashMap::default(),
             },
             dt: state::DatatypeState {
                 dt_var_constructors: FxHashMap::default(),
-                dt_axiom_instances: FxHashSet::default(),
-                dt_axioms_incomplete: false,
+                axioms: nixie_theories::datatype::axioms::DatatypeAxiomState::new(),
                 dt_derived_size_vars: FxHashSet::default(),
             },
             arrays: state::ArrayState {

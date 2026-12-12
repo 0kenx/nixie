@@ -13,19 +13,19 @@ fn datatype_axioms_and_roots_reset_with_the_clause_database() {
     context
         .execute_script(&format!("{DECLS}(assert ((_ is cons) l))(check-sat)"))
         .expect("script");
-    assert!(!context.solver().dt.dt_axiom_instances.is_empty());
+    assert!(!context.solver().dt.axioms.dt_axiom_instances.is_empty());
     assert!(!context.solver().quant.ground_instance_roots.is_empty());
     // The budget flag must reset even if it is not reached on this tiny goal.
-    context.solver_mut().dt.dt_axioms_incomplete = true;
+    context.solver_mut().dt.axioms.dt_axioms_incomplete = true;
     context.reset();
-    assert!(context.solver().dt.dt_axiom_instances.is_empty());
+    assert!(context.solver().dt.axioms.dt_axiom_instances.is_empty());
     assert!(context.solver().quant.ground_instance_roots.is_empty());
-    assert!(!context.solver().dt.dt_axioms_incomplete);
+    assert!(!context.solver().dt.axioms.dt_axioms_incomplete);
     let output = context
         .execute_script(&format!("{DECLS}(assert ((_ is cons) l))(check-sat)"))
         .expect("script");
     assert_eq!(output.last().map(String::as_str), Some("sat"));
-    assert!(!context.solver().dt.dt_axiom_instances.is_empty());
+    assert!(!context.solver().dt.axioms.dt_axiom_instances.is_empty());
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn datatype_root_and_axiom_journals_rollback_together() {
         .execute_script(&format!("{DECLS}(assert ((_ is cons) l))(check-sat)"))
         .expect("script");
     let roots = context.solver().quant.ground_instance_roots.clone();
-    let axioms = context.solver().dt.dt_axiom_instances.clone();
+    let axioms = context.solver().dt.axioms.dt_axiom_instances.clone();
     let sort = context.terms.sorts.mk_datatype_sort("L");
     let l = context.terms.mk_var("l", sort);
     let tail = context.terms.mk_dt_selector("tl", l, sort);
@@ -47,7 +47,7 @@ fn datatype_root_and_axiom_journals_rollback_together() {
         assert!(context.solver().quant.ground_instance_roots.len() > roots.len());
         context.pop();
         assert_eq!(context.solver().quant.ground_instance_roots, roots);
-        assert_eq!(context.solver().dt.dt_axiom_instances, axioms);
+        assert_eq!(context.solver().dt.axioms.dt_axiom_instances, axioms);
     }
 }
 

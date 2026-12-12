@@ -831,6 +831,12 @@ impl Solver {
         // also what makes `bag.count` queries answer with numbers.
         self.extract_bag_model(&mut model, manager);
 
+        // Registered theories contribute their own values through `ModelSink`
+        // (ADR 0027, ADR 0030).
+        for theory in self.registered_theories.iter() {
+            theory.contribute_model(&mut model, manager);
+        }
+
         self.publish_array_reads(&mut model, manager);
         dereference_array_aliases(&mut model, manager);
         self.outcome.model = Some(model);
@@ -947,7 +953,7 @@ impl Solver {
     ) {
         // O(1) guard: datatype lemmas exist iff the assertion set mentions a
         // datatype term, so a datatype-free problem never pays for the walk.
-        if self.dt.dt_axiom_instances.is_empty() {
+        if self.dt.axioms.dt_axiom_instances.is_empty() {
             return;
         }
         let Some(scan) = self.datatype_scan(manager) else {

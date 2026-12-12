@@ -435,7 +435,7 @@ impl Solver {
         // formula was solved against a strict subset of the datatype theory.
         // `Unsat` from a subset of the axioms is still `Unsat`; a `Sat` is a
         // guess and is reported as `Unknown`.
-        if result == SolverResult::Sat && self.dt.dt_axioms_incomplete {
+        if result == SolverResult::Sat && self.dt.axioms.dt_axioms_incomplete {
             if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
                 tracing::debug!(target: "nixie_solver::mbqi", "[qround] Sat downgraded: dt axioms incomplete");
             }

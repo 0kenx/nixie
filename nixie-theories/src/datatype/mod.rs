@@ -23,6 +23,7 @@
 //!   (par (T) ((nil) (cons (head T) (tail (List T)))))))
 //! ```
 
+pub mod axioms;
 pub(crate) mod constructor_theory;
 pub mod ground_check;
 mod solver;

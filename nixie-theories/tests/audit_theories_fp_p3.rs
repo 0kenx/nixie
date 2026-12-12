@@ -10,7 +10,7 @@
 //!     input because the (dead) odd-exponent doubling step still
 //!     decremented the exponent.
 
-use nixie_theories::fp::ieee754_full::{FpClass, Ieee754Engine, UnpackedFloat};
+use nixie_theories::fp::{FpClass, Ieee754Engine, UnpackedFloat};
 use nixie_theories::fp::{FpFormat, FpRoundingMode, FpValue};
 
 // ========  ========

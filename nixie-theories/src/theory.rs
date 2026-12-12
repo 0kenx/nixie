@@ -80,6 +80,24 @@ pub trait Theory: Send + Sync {
     fn get_model(&self) -> Vec<(TermId, TermId)> {
         Vec::new()
     }
+
+    /// Contribute values to a candidate model through
+    /// [`ModelSink`](crate::goal::ModelSink) (ADR 0027, ADR 0030).
+    ///
+    /// The default implementation forwards [`Theory::get_model`], setting any
+    /// unassigned term in `sink`. A theory that constructs richer term-level
+    /// values overrides this directly without touching `nixie-solver`.
+    fn contribute_model(
+        &self,
+        sink: &mut dyn crate::goal::ModelSink,
+        _manager: &mut nixie_core::ast::TermManager,
+    ) {
+        for (term, value) in self.get_model() {
+            if sink.get(term).is_none() {
+                sink.set(term, value);
+            }
+        }
+    }
 }
 
 /// Equality notification for Nelson-Oppen theory combination

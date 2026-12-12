@@ -256,7 +256,7 @@ impl Solver {
                 sort,
             );
             let eq = manager.mk_eq(v, arg);
-            if !self.dt.dt_axiom_instances.contains(&eq) {
+            if !self.dt.axioms.dt_axiom_instances.contains(&eq) {
                 self.assert_dt_lemma(eq, manager);
             }
         }
@@ -316,6 +316,76 @@ impl Solver {
             self.quant.next_skolem_id = next;
             let witness = manager.mk_var(&name, sort);
             self.mbqi.add_candidate(witness, sort);
+        }
+    }
+
+    /// Record only ground portions of source/instance terms. Axiom-generated
+    /// recursive selectors are deliberately excluded to keep expansion finite.
+    pub(in crate::solver) fn register_ground_instance_root(
+        &mut self,
+        term: TermId,
+        manager: &TermManager,
+    ) {
+        if self.quant.ground_instance_roots.contains(&term) {
+            return;
+        }
+        let has_arrays = manager.contains_array_sort(term);
+        if has_arrays
+            || (manager.sorts.has_datatypes()
+                && super::super::dt_axioms::scan_datatype_terms(&[term], manager).is_some())
+        {
+            self.quant.ground_instance_roots.insert(term);
+            self.scopes
+                .trail
+                .push(TrailOp::GroundInstanceRootAdded { term });
+        }
+    }
+
+    /// Pin every closed numeric constant that a function application takes as
+    /// an argument in a term that reached the encoder after the assert-time
+    /// purification walk (a quantifier instance, e-matching lemma, or
+    /// finite-range expansion).
+    pub(in crate::solver) fn pin_instance_constants(
+        &mut self,
+        term: TermId,
+        manager: &TermManager,
+    ) {
+        self.pin_constants_except(term, &FxHashSet::default(), manager);
+    }
+
+    /// [`Self::pin_instance_constants`] over the applications of `term` that
+    /// are not in `except`.
+    pub(in crate::solver) fn pin_constants_except(
+        &mut self,
+        term: TermId,
+        except: &FxHashSet<TermId>,
+        manager: &TermManager,
+    ) {
+        let int_sort = manager.sorts.int_sort;
+        let real_sort = manager.sorts.real_sort;
+        let mut stack = vec![term];
+        let mut visited = FxHashSet::default();
+        while let Some(t) = stack.pop() {
+            if !visited.insert(t) {
+                continue;
+            }
+            let Some(node) = manager.get(t) else { continue };
+            match &node.kind {
+                TermKind::Forall { .. } | TermKind::Exists { .. } => continue,
+                TermKind::Apply { args, .. } if !except.contains(&t) => {
+                    for &arg in args {
+                        let Some(a) = manager.get(arg) else { continue };
+                        if (a.sort == int_sort || a.sort == real_sort)
+                            && !matches!(a.kind, TermKind::Var(_))
+                            && !self.arith_enc.interface_const_pins.contains_key(&arg)
+                        {
+                            self.pin_interface_const(arg, manager);
+                        }
+                        stack.push(arg);
+                    }
+                }
+                _ => stack.extend(nixie_core::ast::get_children(&node.kind)),
+            }
         }
     }
 }

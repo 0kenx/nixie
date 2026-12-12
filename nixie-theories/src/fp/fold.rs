@@ -1,15 +1,17 @@
-//! Floating-point constant folding at the term level: the pure half of
-//! the solver's `fp_fold` pass (issue #61). Everything here is a function
-//! of a term and the term manager – the value of an `fp` literal, the
-//! shape of an `fp.*` operator, the evaluation of an operator on constant
-//! operands, the rational↔floating-point conversions with every rounding
-//! mode and overflow rule. The lemma driver that walks the assertions and
-//! asserts the folded identities into the SAT core is orchestration and
-//! stays in `nixie-solver/src/solver/fp_fold.rs`, which calls into here.
+//! Floating-point constant folding through EUF class pins.
+//!
+//! Holds both the pure term-level folding (values, operator shapes, rational
+//! conversions) and the lemma driver ([`FpFoldState::instantiate_fp_folds`])
+//! that walks the assertions, resolves each operand to a pin through the
+//! e-graph and definitional equalities, and asserts each folded identity as a
+//! guarded ground lemma through [`FpFoldHost`] (ADR 0030).
 
+use crate::euf::EufSolver;
 use crate::fp::ieee754_full::{Ieee754Engine, convert_format};
+use crate::goal::{LemmaSink, LemmaTrailEntry};
 use crate::prelude::*;
 use crate::{FpFormat, FpRoundingMode, FpValue};
+use nixie_core::ast::traversal::structural_children as collect_structural_children;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -105,7 +107,7 @@ pub fn fp_const_key(value: &FpValue) -> FpConstKey {
 /// Mint (intern) the canonical `FpLit` term of an exact value.  The caller
 /// marks it (the solver's `mark_fp_const`) before its first intern so it is
 /// born carrying the bit pattern's shared distinctness id.
-pub fn mint_fp_lit(value: &FpValue, manager: &mut TermManager) -> TermId {
+pub(crate) fn mint_fp_lit(value: &FpValue, manager: &mut TermManager) -> TermId {
     manager.mk_fp_lit(
         value.sign,
         BigInt::from(value.exponent),
@@ -120,7 +122,7 @@ pub fn mint_fp_lit(value: &FpValue, manager: &mut TermManager) -> TermId {
 /// `&mut TermManager` to mint guard atoms).
 #[derive(Clone, Copy)]
 /// The operand shape of an `fp.*` operator as the fold sees it: the rounding mode, the operand terms and the arithmetic.
-pub enum FpOpShape {
+pub(crate) enum FpOpShape {
     /// A two-operand arithmetic operation under a rounding mode.
     Binary(RoundingMode, TermId, TermId, BinOp),
     /// `fp.fma`.
@@ -150,7 +152,7 @@ pub enum FpOpShape {
 
 #[derive(Clone, Copy)]
 /// The arithmetic of an `fp.*` operator with two operand slots.
-pub enum BinOp {
+pub(crate) enum BinOp {
     /// `fp.add`.
     Add,
     /// `fp.sub`.
@@ -172,7 +174,7 @@ pub enum BinOp {
 
 #[derive(Clone, Copy)]
 /// The arithmetic of a unary `fp.*` operator.
-pub enum UnOp {
+pub(crate) enum UnOp {
     /// `fp.abs`.
     Abs,
     /// `fp.neg`.
@@ -181,7 +183,7 @@ pub enum UnOp {
 
 #[derive(Clone, Copy)]
 /// The comparison of an `fp.*` predicate.
-pub enum PredOp {
+pub(crate) enum PredOp {
     /// `fp.eq`.
     Eq,
     /// `fp.lt`.
@@ -196,7 +198,7 @@ pub enum PredOp {
 
 #[derive(Clone, Copy)]
 /// The IEEE-754 class an `fp.is*` predicate tests.
-pub enum ClassOp {
+pub(crate) enum ClassOp {
     /// `fp.isNormal`.
     IsNormal,
     /// `fp.isSubnormal`.
@@ -312,7 +314,7 @@ impl FpOpShape {
 }
 
 /// What evaluating an operator shape yields: a value, or a Boolean for a predicate.
-pub enum FpValueOrBool {
+pub(crate) enum FpValueOrBool {
     /// A computed value.
     Value(FpValue),
     /// A predicate's truth value.
@@ -322,7 +324,7 @@ pub enum FpValueOrBool {
 /// Classify a collected term into its foldable shape, or `None` for the
 /// deliberately unfolded kinds (`FpRoundToIntegral` – no exact engine
 /// implementation) and non-operations.
-pub fn fp_op_shape(kind: &TermKind) -> Option<FpOpShape> {
+pub(crate) fn fp_op_shape(kind: &TermKind) -> Option<FpOpShape> {
     match kind {
         TermKind::FpAdd(rm, a, b) => Some(FpOpShape::Binary(*rm, *a, *b, BinOp::Add)),
         TermKind::FpSub(rm, a, b) => Some(FpOpShape::Binary(*rm, *a, *b, BinOp::Sub)),
@@ -364,7 +366,7 @@ pub fn fp_op_shape(kind: &TermKind) -> Option<FpOpShape> {
 
 /// Assemble `¬g1 ∨ … ∨ ¬gk ∨ conclusion` (just `conclusion` when no guard
 /// survives – the operation's operands were all class-pinned constants).
-pub fn build_fold_lemma(
+pub(crate) fn build_fold_lemma(
     guards: &[TermId],
     conclusion: TermId,
     manager: &mut TermManager,
@@ -516,7 +518,7 @@ pub fn eval_rational(root: TermId, manager: &TermManager) -> Option<BigRational>
 /// The `Rational64` view of an exact rational, when both parts fit – used
 /// only to MINT guard atoms (`mk_real` takes a `Rational64`); the rounding
 /// itself always stays on `BigRational`.
-pub fn rat64(r: &BigRational) -> Option<num_rational::Rational64> {
+pub(crate) fn rat64(r: &BigRational) -> Option<num_rational::Rational64> {
     let n = r.numer().to_i64()?;
     let d = r.denom().to_i64()?;
     Some(num_rational::Rational64::new(n, d))
@@ -689,7 +691,7 @@ pub(crate) fn saturate_overflow(neg: bool, rm: RoundingMode, format: FpFormat) -
 /// Whether a Real/Int-sorted ground term contains no `div` / `mod` /
 /// numeric-`ite` sub-term – the kinds whose defining axioms exist only in
 /// integer mode.  Iterative structural scan.
-pub fn real_term_arith_clean(root: TermId, manager: &TermManager) -> bool {
+pub(crate) fn real_term_arith_clean(root: TermId, manager: &TermManager) -> bool {
     let mut stack = vec![root];
     let mut visited: FxHashSet<TermId> = FxHashSet::default();
     while let Some(term) = stack.pop() {
@@ -718,7 +720,7 @@ pub fn real_term_arith_clean(root: TermId, manager: &TermManager) -> bool {
 /// The exact rational value of a `BitVecConst` term under `signed`
 /// (two's-complement) or unsigned interpretation.  `None` for any other
 /// kind.
-pub fn bv_term_rational(term: TermId, signed: bool, manager: &TermManager) -> Option<BigRational> {
+pub(crate) fn bv_term_rational(term: TermId, signed: bool, manager: &TermManager) -> Option<BigRational> {
     let td = manager.get(term)?;
     let (value, width) = match &td.kind {
         TermKind::BitVecConst { value, width } => (value.clone(), *width),
@@ -767,7 +769,7 @@ mod rational_value_tests;
 
 /// Round a finite fp value's exact rational to the INTEGER grid under
 /// `rm` – the single rounding step of `fp.to_sbv`/`fp.to_ubv`.
-pub fn fp_value_rounded_to_integer(v: &FpValue, rm: RoundingMode) -> Option<BigInt> {
+pub(crate) fn fp_value_rounded_to_integer(v: &FpValue, rm: RoundingMode) -> Option<BigInt> {
     let r = fp_value_rational(v)?;
     let neg = r.is_negative();
     let n = r.numer().abs();
@@ -794,3 +796,393 @@ pub fn fp_value_rounded_to_integer(v: &FpValue, rm: RoundingMode) -> Option<BigI
 
 #[cfg(test)]
 mod conv_tests;
+
+/// Cap on distinct operations folded per pass. A cap trip defers the
+/// remaining folds to the next `check`; it never half-folds an operation.
+const MAX_FP_FOLD_OPS: usize = 512;
+
+/// Orchestrator view for the floating-point fold pass (ADR 0030): read the
+/// asserted goal and the e-graph's constant pins, declare newly minted
+/// literal bit-patterns in EUF, and emit guarded ground lemmas through
+/// [`LemmaSink`].
+pub trait FpFoldHost: LemmaSink {
+    /// The asserted formulas, in assertion order.
+    fn assertions(&self) -> &[TermId];
+
+    /// Read-only access to the e-graph for class constant witnesses.
+    fn euf(&self) -> &EufSolver;
+
+    /// Register a minted FP literal's bit-pattern key in the e-graph.
+    fn declare_fp_const(&mut self, lit: TermId, key: FpConstKey);
+}
+
+/// Scoped ledger for ground floating-point fold lemmas.
+#[derive(Debug, Default)]
+pub struct FpFoldState {
+    /// Ground FP fold lemmas already emitted (hash-consed term ids), scoped
+    /// by the trail (`LemmaTrailEntry::FpFoldLemma`) in lockstep with the SAT
+    /// clauses `pop` retracts.
+    pub fp_fold_lemmas: FxHashSet<TermId>,
+}
+
+/// One resolved pin: an exact value, the literal term that carries it (the
+/// guard atoms' right-hand side), and the guard atoms that force the pinned
+/// term to that value in the theory.
+#[derive(Clone)]
+struct FpPin {
+    value: FpValue,
+    witness: TermId,
+    guards: Vec<TermId>,
+}
+
+impl FpFoldState {
+    /// An empty fold-lemma ledger.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One round of FP constant folding. Runs in the early `check_core` phase
+    /// alongside the other theory-lemma instantiation passes; the clauses it
+    /// asserts join the problem the upcoming search solves.
+    pub fn instantiate_fp_folds(
+        &mut self,
+        host: &mut dyn FpFoldHost,
+        manager: &mut TermManager,
+    ) -> bool {
+        let mut ops: Vec<TermId> = Vec::new();
+        {
+            let mut visited: FxHashSet<TermId> = FxHashSet::default();
+            let mut stack: Vec<TermId> = host.assertions().to_vec();
+            while let Some(term) = stack.pop() {
+                if !visited.insert(term) {
+                    continue;
+                }
+                let Some(td) = manager.get(term) else {
+                    continue;
+                };
+                if matches!(td.kind, TermKind::Forall { .. } | TermKind::Exists { .. }) {
+                    continue;
+                }
+                if fp_op_shape(&td.kind).is_some() {
+                    ops.push(term);
+                }
+                collect_structural_children(&td.kind, &mut stack);
+            }
+        }
+        if ops.is_empty() {
+            return false;
+        }
+
+        let mut added_any = false;
+        let mut engine = Ieee754Engine::new();
+        let mut pinned: FxHashMap<TermId, FpPin> = FxHashMap::default();
+        let mut folded: FxHashSet<TermId> = FxHashSet::default();
+        let mut folded_ops = 0usize;
+        loop {
+            let mut progress = fp_define_pass(host, &mut pinned, manager);
+            for &op in &ops {
+                if folded.contains(&op) || folded_ops >= MAX_FP_FOLD_OPS {
+                    continue;
+                }
+                let Some((pin, added)) = self.fold_one(op, &mut engine, &pinned, host, manager)
+                else {
+                    continue;
+                };
+                progress = true;
+                folded_ops += 1;
+                folded.insert(op);
+                added_any = true;
+                let _ = added;
+                if let Some(pin) = pin {
+                    pinned.insert(op, pin);
+                }
+            }
+            if !progress || folded_ops >= MAX_FP_FOLD_OPS {
+                break;
+            }
+        }
+        added_any
+    }
+
+    /// Fold `op` under the current pins, emitting its guarded lemma when the
+    /// operation and all its operands are foldable.
+    fn fold_one(
+        &mut self,
+        op: TermId,
+        engine: &mut Ieee754Engine,
+        pinned: &FxHashMap<TermId, FpPin>,
+        host: &mut dyn FpFoldHost,
+        manager: &mut TermManager,
+    ) -> Option<(Option<FpPin>, bool)> {
+        let mut added_any = false;
+        let shape = {
+            let td = manager.get(op)?;
+            fp_op_shape(&td.kind)?
+        };
+        if let FpOpShape::ToBv(rm, width, arg, signed) = shape {
+            let pin = resolve_fp_operand(host, arg, pinned, manager)?;
+            let cell = fp_value_rounded_to_integer(&pin.value, rm)?;
+            let fits = if signed {
+                let lo = -(BigInt::from(1) << (width - 1));
+                let hi = BigInt::from(1) << (width - 1);
+                cell >= lo && cell < hi
+            } else {
+                cell >= BigInt::from(0) && cell < (BigInt::from(1) << width)
+            };
+            if !fits {
+                return None;
+            }
+            let encoded = if cell.sign() == num_bigint::Sign::Minus {
+                cell.clone() + (BigInt::from(1) << width)
+            } else {
+                cell.clone()
+            };
+            let lit = manager.mk_bitvec(encoded, width);
+            let guards = pin.guards.clone();
+            let conclusion = manager.mk_eq(op, lit);
+            let lemma = build_fold_lemma(&guards, conclusion, manager);
+            let added = self.fp_fold_lemmas.insert(lemma);
+            if added {
+                host.record_trail(LemmaTrailEntry::FpFoldLemma(lemma));
+                host.assert_ground_lemma(lemma, manager);
+            }
+            return Some((None, added));
+        }
+        if let FpOpShape::FromBv(rm, eb, sb, arg, signed) = shape {
+            let (rational, witness) = if let Some(r) = bv_term_rational(arg, signed, manager) {
+                (r, arg)
+            } else if let Some(w) = bv_pin_witness(host, arg, manager)
+                && let Some(r) = bv_term_rational(w, signed, manager)
+            {
+                (r, w)
+            } else {
+                return None;
+            };
+            let value = rational_to_fp(&rational, eb, sb, rm)?;
+            let guards = if witness == arg {
+                Vec::new()
+            } else {
+                vec![manager.mk_eq(arg, witness)]
+            };
+            let lit = mint_fp_lit(&value, manager);
+            host.declare_fp_const(lit, fp_const_key(&value));
+            let conclusion = manager.mk_eq(op, lit);
+            let lemma = build_fold_lemma(&guards, conclusion, manager);
+            let added = self.fp_fold_lemmas.insert(lemma);
+            if added {
+                host.record_trail(LemmaTrailEntry::FpFoldLemma(lemma));
+                host.assert_ground_lemma(lemma, manager);
+            }
+            return Some((
+                Some(FpPin {
+                    value,
+                    witness: lit,
+                    guards,
+                }),
+                added,
+            ));
+        }
+        if let FpOpShape::FromReal(rm, eb, sb, arg) = shape {
+            let rational = eval_rational(arg, manager)?;
+            let value = rational_to_fp(&rational, eb, sb, rm)?;
+            let mut guards: Vec<TermId> = Vec::new();
+            let is_literal = manager.get(arg).is_some_and(|td| {
+                matches!(td.kind, TermKind::IntConst(_) | TermKind::RealConst(_))
+            });
+            if !is_literal {
+                let r64 = rat64(&rational)?;
+                if !real_term_arith_clean(arg, manager) {
+                    return None;
+                }
+                let lit_real = manager.mk_real(r64);
+                guards.push(manager.mk_eq(arg, lit_real));
+            }
+            let lit = mint_fp_lit(&value, manager);
+            host.declare_fp_const(lit, fp_const_key(&value));
+            let conclusion = manager.mk_eq(op, lit);
+            let lemma = build_fold_lemma(&guards, conclusion, manager);
+            let added = self.fp_fold_lemmas.insert(lemma);
+            if added {
+                host.record_trail(LemmaTrailEntry::FpFoldLemma(lemma));
+                host.assert_ground_lemma(lemma, manager);
+            }
+            return Some((
+                Some(FpPin {
+                    value,
+                    witness: lit,
+                    guards,
+                }),
+                added,
+            ));
+        }
+        let mut values: SmallVec<[FpValue; 3]> = SmallVec::new();
+        let mut guard_atoms: Vec<TermId> = Vec::new();
+        for operand in shape.operands() {
+            let pin = resolve_fp_operand(host, operand, pinned, manager)?;
+            values.push(pin.value);
+            for g in pin.guards {
+                if !guard_atoms.contains(&g) {
+                    guard_atoms.push(g);
+                }
+            }
+        }
+        let result = shape.evaluate(engine, &values);
+        let fold_pin = match result {
+            FpValueOrBool::Value(value) => {
+                let lit = mint_fp_lit(&value, manager);
+                host.declare_fp_const(lit, fp_const_key(&value));
+                Some(FpPin {
+                    value,
+                    witness: lit,
+                    guards: guard_atoms.clone(),
+                })
+            }
+            FpValueOrBool::Bool(_) => None,
+        };
+        let lemma = match result {
+            FpValueOrBool::Value(_) => {
+                let conclusion = manager.mk_eq(op, fold_pin.as_ref().map_or(op, |p| p.witness));
+                build_fold_lemma(&guard_atoms, conclusion, manager)
+            }
+            FpValueOrBool::Bool(b) => {
+                let conclusion = if b { op } else { manager.mk_not(op) };
+                build_fold_lemma(&guard_atoms, conclusion, manager)
+            }
+        };
+        if self.fp_fold_lemmas.insert(lemma) {
+            added_any = true;
+            host.record_trail(LemmaTrailEntry::FpFoldLemma(lemma));
+            host.assert_ground_lemma(lemma, manager);
+        }
+        let _ = shape;
+        Some((fold_pin, added_any))
+    }
+}
+
+/// Pin `(= term literal)` conjuncts of the assertion set: an equality reached
+/// at positive polarity whose one side decodes to an FP literal (or is already
+/// pinned) pins the other side.
+fn fp_define_pass(
+    host: &dyn FpFoldHost,
+    pinned: &mut FxHashMap<TermId, FpPin>,
+    manager: &mut TermManager,
+) -> bool {
+    let mut progress = false;
+    let mut stack: Vec<TermId> = host.assertions().to_vec();
+    let mut visited: FxHashSet<TermId> = FxHashSet::default();
+    while let Some(term) = stack.pop() {
+        if !visited.insert(term) {
+            continue;
+        }
+        let step: Option<(TermId, TermId)> = {
+            let Some(td) = manager.get(term) else {
+                continue;
+            };
+            match &td.kind {
+                TermKind::And(args) => {
+                    stack.extend(args.iter().copied());
+                    None
+                }
+                TermKind::Eq(l, r) => Some((*l, *r)),
+                _ => None,
+            }
+        };
+        if let Some((l, r)) = step {
+            if !pinned.contains_key(&l)
+                && let Some(pin) = resolve_fp_operand(host, r, pinned, manager)
+            {
+                let mut guards = pin.guards;
+                guards.push(term);
+                pinned.insert(l, FpPin { guards, ..pin });
+                progress = true;
+            }
+            if !pinned.contains_key(&r)
+                && let Some(pin) = resolve_fp_operand(host, l, pinned, manager)
+            {
+                let mut guards = pin.guards;
+                guards.push(term);
+                pinned.insert(r, FpPin { guards, ..pin });
+                progress = true;
+            }
+        }
+    }
+    progress
+}
+
+/// Resolve `term` to a concrete pin.
+fn resolve_fp_operand(
+    host: &dyn FpFoldHost,
+    term: TermId,
+    pinned: &FxHashMap<TermId, FpPin>,
+    manager: &mut TermManager,
+) -> Option<FpPin> {
+    if let Some(value) = fp_const_value(term, manager) {
+        return Some(FpPin {
+            value,
+            witness: term,
+            guards: Vec::new(),
+        });
+    }
+    if let Some(pin) = pinned.get(&term) {
+        return Some(pin.clone());
+    }
+    let euf = host.euf();
+    if !pinned.is_empty()
+        && let Some(node) = euf.term_to_node(term)
+    {
+        for (other, pin) in pinned {
+            if let Some(other_node) = euf.term_to_node(*other)
+                && euf.are_equal_immutable(other_node, node)
+            {
+                return Some(pin.clone());
+            }
+        }
+    }
+    let witness = euf.class_const_witness(term)?;
+    let value = fp_const_value(witness, manager)?;
+    Some(FpPin {
+        value,
+        witness,
+        guards: vec![manager.mk_eq(term, witness)],
+    })
+}
+
+/// The `BitVecConst` term a bit-vector operand is pinned to.
+fn bv_pin_witness(
+    host: &dyn FpFoldHost,
+    term: TermId,
+    manager: &TermManager,
+) -> Option<TermId> {
+    if let Some(w) = host.euf().class_const_witness(term) {
+        return Some(w);
+    }
+    let is_bv_const = |t: TermId| {
+        manager
+            .get(t)
+            .is_some_and(|d| matches!(d.kind, TermKind::BitVecConst { .. }))
+    };
+    let mut stack: Vec<TermId> = host.assertions().to_vec();
+    let mut visited: FxHashSet<TermId> = FxHashSet::default();
+    while let Some(t) = stack.pop() {
+        if !visited.insert(t) {
+            continue;
+        }
+        let Some(td) = manager.get(t) else {
+            continue;
+        };
+        match &td.kind {
+            TermKind::And(args) => stack.extend(args.iter().copied()),
+            TermKind::Eq(l, r) => {
+                if *l == term && is_bv_const(*r) {
+                    return Some(*r);
+                }
+                if *r == term && is_bv_const(*l) {
+                    return Some(*l);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
