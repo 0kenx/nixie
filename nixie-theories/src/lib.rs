@@ -90,7 +90,7 @@ pub mod cp;
 pub mod datatype;
 pub mod diff_logic;
 pub mod euf;
-pub mod ff_euf;
+pub(crate) mod ff_euf;
 pub mod ff_theory;
 pub mod fp;
 pub mod fsm;

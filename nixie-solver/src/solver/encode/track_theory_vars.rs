@@ -83,7 +83,7 @@ impl Solver {
         // Internal encodings can bypass assert(). Inspect the whole typed DAG,
         // including arguments of applications this tracking walk treats atomically.
         if !self.ff.ff_terms_unconstrained
-            && super::super::ff_presence::contains(&[term_id], manager)
+            && nixie_theories::ff_theory::presence::contains(&[term_id], manager)
         {
             self.ff.ff_terms_unconstrained = true;
         }

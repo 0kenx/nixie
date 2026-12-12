@@ -206,3 +206,18 @@ pub trait ModelSink {
     /// The full assignment map currently recorded.
     fn assignments(&self) -> &FxHashMap<TermId, TermId>;
 }
+
+/// Verdict of a theory's whole-goal dispatcher (`trans::dispatch`,
+/// `ff_theory::dispatch`, `nlsat::dispatch`), writing any concrete model
+/// witness into [`ModelSink`] (ADR 0030).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DispatchVerdict {
+    /// The goal is satisfiable (or δ-satisfiable for transcendentals); the
+    /// witness has been written into the supplied [`ModelSink`].
+    Sat,
+    /// The goal is unsatisfiable.
+    Unsat,
+    /// The dispatcher owned the fragment but stopped at a budget or
+    /// undecided point; the orchestrator reports `unknown`.
+    Unknown,
+}

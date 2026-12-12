@@ -118,12 +118,6 @@ impl CongruenceClosure {
         id
     }
 
-    /// The node of a term, if registered.
-    #[must_use]
-    pub fn node(&self, term: TermId) -> Option<NodeId> {
-        self.node_of.get(&term).copied()
-    }
-
     /// Whether a term's sort is a finite field (any modulus).
     fn term_is_ff(manager: &TermManager, t: TermId) -> bool {
         manager
@@ -136,7 +130,7 @@ impl CongruenceClosure {
     /// (applications additionally record their signature). Non-FF
     /// structure is walked through (Bool connectives) but never
     /// registered. One frame stack; user DAGs can be arbitrarily deep.
-    pub fn register_dag(&mut self, manager: &TermManager, root: TermId) {
+    pub(crate) fn register_dag(&mut self, manager: &TermManager, root: TermId) {
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
         let mut stack: Vec<TermId> = vec![root];
         while let Some(t) = stack.pop() {
@@ -326,7 +320,7 @@ impl CongruenceClosure {
     /// Singleton classes are omitted – the caller consumes the implied
     /// equalities, and a lone term implies nothing.
     #[must_use]
-    pub fn nonsingleton_classes(&self) -> Vec<Vec<TermId>> {
+    pub(crate) fn nonsingleton_classes(&self) -> Vec<Vec<TermId>> {
         let mut by_root: FxHashMap<u32, Vec<TermId>> = FxHashMap::default();
         for (idx, &term) in self.nodes.iter().enumerate() {
             by_root.entry(self.find(idx as u32)).or_default().push(term);
@@ -346,7 +340,7 @@ impl CongruenceClosure {
     /// Every registered application node's term, ascending (used by the
     /// combination layer's function-hood scan over candidate models).
     #[must_use]
-    pub fn application_terms(&self) -> Vec<TermId> {
+    pub(crate) fn application_terms(&self) -> Vec<TermId> {
         let mut apps: Vec<TermId> = self
             .app_info
             .iter()
@@ -359,7 +353,10 @@ impl CongruenceClosure {
 
     /// The (function, argument terms) of a registered application.
     #[must_use]
-    pub fn application_signature(&self, term: TermId) -> Option<(Spur, SmallVec<[TermId; 4]>)> {
+    pub(crate) fn application_signature(
+        &self,
+        term: TermId,
+    ) -> Option<(Spur, SmallVec<[TermId; 4]>)> {
         let id = self.node_of.get(&term)?.0 as usize;
         self.app_info[id].clone()
     }

@@ -1,5 +1,4 @@
 //! Main CDCL(T) SMT Solver module
-mod ff_presence;
 mod sequence;
 
 pub(super) mod arith_axioms;

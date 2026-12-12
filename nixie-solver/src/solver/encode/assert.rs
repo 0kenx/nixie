@@ -120,7 +120,8 @@ impl Solver {
     pub fn assert(&mut self, term: TermId, manager: &mut TermManager) {
         // Detect field-valued applications and fields inside container sorts
         // before any early dispatch or preprocessing can hide their presence.
-        if !self.ff.ff_terms_unconstrained && super::super::ff_presence::contains(&[term], manager)
+        if !self.ff.ff_terms_unconstrained
+            && nixie_theories::ff_theory::presence::contains(&[term], manager)
         {
             self.ff.ff_terms_unconstrained = true;
         }

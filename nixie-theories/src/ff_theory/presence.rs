@@ -10,7 +10,7 @@ use nixie_core::{SortId, SortKind, TermId, TermKind, TermManager};
 
 /// Includes fields in nested sorts. Malformed reachable nodes fail closed.
 /// No-field workloads take the constant-time field-table fast path.
-pub(super) fn contains(roots: &[TermId], manager: &TermManager) -> bool {
+pub fn contains(roots: &[TermId], manager: &TermManager) -> bool {
     if manager.sorts.field_table().is_empty() {
         return false;
     }

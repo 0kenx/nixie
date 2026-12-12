@@ -54,6 +54,8 @@
 //! over-approximation) and *blocks* verification of any constraint whose
 //! value flows through it.
 
+pub mod dispatch;
+
 #[cfg(not(feature = "std"))]
 use crate::prelude::F64Ext;
 use crate::prelude::FxHashMap;
@@ -97,7 +99,7 @@ impl Default for TransOptions {
 
 /// The verdict of one ICP run over a conjunction.
 #[derive(Clone, Debug)]
-pub enum TransOutcome {
+pub(crate) enum TransOutcome {
     /// A δ-witness: the published rational values (one per variable, in
     /// problem-variable order) satisfy every constraint within its
     /// δ-tolerance.  Verified **after** rounding to `Rational64`, so
@@ -177,7 +179,7 @@ impl Node {
 
 /// The normalized comparison of a constraint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cmp {
+pub(crate) enum Cmp {
     /// `root ≤ rhs`
     Le,
     /// `root ≥ rhs`
@@ -214,7 +216,7 @@ pub(crate) struct Constraint {
 
 /// A conjunctive ICP problem over the shared node DAG.
 #[derive(Clone, Debug, Default)]
-pub struct TransProblem {
+pub(crate) struct TransProblem {
     pub(crate) nodes: Vec<Node>,
     /// Reverse edges: nodes listing this node as a child.
     pub(crate) users: Vec<Vec<u32>>,
@@ -643,7 +645,7 @@ fn widen(q: &Rational64) -> BigRational {
 /// Counters for `NIXIE_TRANS_STATS` diagnostics (cheap increments; the
 /// print is the only gated part, in `solve_conjunction`).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct IcpStats {
+pub(crate) struct IcpStats {
     /// `propagate_node` invocations.
     pub node_props: u64,
     /// `apply_constraint` invocations.
@@ -1558,7 +1560,7 @@ impl IcpStats {
 /// `NIXIE_TRANS_STATS`).
 #[cfg(feature = "std")]
 #[must_use]
-pub fn last_stats() -> IcpStats {
+pub(crate) fn last_stats() -> IcpStats {
     LAST_STATS.with(|s| *s.borrow())
 }
 
@@ -1575,7 +1577,7 @@ fn publish_stats(stats: &IcpStats) {
 /// * otherwise bisect the widest constrained variable;
 /// * all branches emptied → `Unsat` (δ-unsat ⟹ unsat);
 /// * budget or stuck → `Unknown`.
-pub fn solve_conjunction(prob: &mut TransProblem, opts: &TransOptions) -> TransOutcome {
+pub(crate) fn solve_conjunction(prob: &mut TransProblem, opts: &TransOptions) -> TransOutcome {
     let out = solve_conjunction_inner(prob, opts);
     #[cfg(feature = "std")]
     publish_stats(&out.1);

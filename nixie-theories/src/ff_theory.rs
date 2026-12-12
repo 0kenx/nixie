@@ -47,6 +47,9 @@
 mod binary;
 
 use crate::prelude::*;
+pub mod dispatch;
+pub mod presence;
+
 use crate::prelude::{FxHashMap, FxHashSet};
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::sort::SortKind;

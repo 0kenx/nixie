@@ -18,6 +18,8 @@
 //! - NLSAT solver: nixie-nlsat::solver::NlsatSolver
 //! - Integer solver: nixie-nlsat::nia::NiaSolver
 
+pub mod dispatch;
+
 use crate::prelude::*;
 use crate::theory::{Theory, TheoryId, TheoryResult};
 use nixie_core::ast::{TermId, TermKind, TermManager};
