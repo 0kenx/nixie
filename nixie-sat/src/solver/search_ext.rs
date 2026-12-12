@@ -66,17 +66,99 @@ impl Solver {
         if self.incr.real_theory_attached {
             self.simp.theory_ever_attached = true;
         }
-        let result = self.solve_with_theory_inner(theory);
+        let (result, _) = self.solve_with_theory_inner(theory, None);
         self.incr.real_theory_attached = saved_theory_attached;
         result
     }
 
-    /// The body of [`Self::solve_with_theory`], split out so the
-    /// `real_theory_attached` save/restore above cannot be bypassed by an
-    /// early return.
-    fn solve_with_theory_inner<T: TheoryCallback>(&mut self, theory: &mut T) -> SolverResult {
+    /// Solve with theory integration under temporary assumption literals,
+    /// returning `(result, Some(core))` when `result == SolverResult::Unsat`.
+    ///
+    /// Assumptions are decided at levels `1..=assumptions.len()` without
+    /// permanently mutating the clause database; learned SAT/theory clauses
+    /// stay at level 0 for reuse across subsequent incremental calls. On
+    /// `Unsat` or `Unknown` the trail and theory callback are unwound back to
+    /// level 0; on `Sat` they remain at the satisfying assignment so the caller
+    /// can read the theory model before the next check rebases to level 0.
+    pub fn solve_with_theory_assumptions<T: TheoryCallback>(
+        &mut self,
+        theory: &mut T,
+        assumptions: &[Lit],
+    ) -> (SolverResult, Option<Vec<Lit>>) {
+        #[cfg(feature = "clause-traffic")]
+        let _traffic_session = self.begin_clause_traffic_session();
+        #[cfg(feature = "bcp-groups")]
+        self.clear_watch_group_history();
+        self.finish_deferred_big();
+        self.finish_deferred_watches();
+        self.flush_pending_parse_units();
+        if self.fatal_error.is_some() {
+            return (SolverResult::Unknown, None);
+        }
+
+        let original_assumptions = assumptions;
+        let mut resolved: Vec<Lit> = assumptions.to_vec();
+        for l in resolved.iter_mut() {
+            *l = self.resolve_reintroduced_literal(*l);
+        }
+        self.void_elimination_promises(&resolved);
+
+        let saved_theory_attached = self.incr.real_theory_attached;
+        let saved_assumptions_active = self.incr.assumptions_active;
+        self.incr.real_theory_attached = theory.is_real_theory();
+        if self.incr.real_theory_attached {
+            self.simp.theory_ever_attached = true;
+        }
+        self.incr.assumptions_active = true;
+
+        let (res, core) = self.solve_with_theory_inner(theory, Some(resolved.as_slice()));
+
+        self.incr.assumptions_active = saved_assumptions_active;
+        self.incr.real_theory_attached = saved_theory_attached;
+
+        let core = match core {
+            Some(core) => {
+                let translated: Option<Vec<Lit>> = core
+                    .into_iter()
+                    .map(|lit| {
+                        resolved
+                            .iter()
+                            .position(|&r| r == lit)
+                            .map(|idx| original_assumptions[idx])
+                    })
+                    .collect();
+                let Some(translated) = translated else {
+                    return (SolverResult::Unknown, None);
+                };
+                Some(translated)
+            }
+            None => None,
+        };
+        (res, core)
+    }
+
+    /// The body of [`Self::solve_with_theory`] and
+    /// [`Self::solve_with_theory_assumptions`], split out so the
+    /// `real_theory_attached` / `assumptions_active` save/restore cannot be
+    /// bypassed by an early return.
+    fn solve_with_theory_inner<T: TheoryCallback>(
+        &mut self,
+        theory: &mut T,
+        assumptions: Option<&[Lit]>,
+    ) -> (SolverResult, Option<Vec<Lit>>) {
+        if let Some(assumps) = assumptions {
+            if self.trail.decision_level() > 0 {
+                theory.on_backtrack(0);
+                self.backtrack_with_phase_saving(0);
+            }
+            for &lit in assumps {
+                self.ensure_vars(lit.var().index() + 1);
+            }
+            self.analysis.seen.fill(false);
+        }
+
         if self.trivially_unsat {
-            return SolverResult::Unsat;
+            return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
         }
 
         // Initial propagation.  A conflict here completes an UNSAT proof, so
@@ -84,7 +166,7 @@ impl Solver {
         // passes do the same); a no-op unless proof logging is attached.
         if let Some(conflict) = self.propagate() {
             self.drat_emit_empty(Some(conflict));
-            return SolverResult::Unsat;
+            return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
         }
 
         // Track how many assignments have been sent to the theory.
@@ -103,7 +185,11 @@ impl Solver {
             // Resource budget / interrupt check: honor a configured conflict
             // limit or an external interrupt by returning Unknown.
             if self.should_stop_search() {
-                return SolverResult::Unknown;
+                if assumptions.is_some() && self.trail.decision_level() > 0 {
+                    theory.on_backtrack(0);
+                    self.backtrack_with_phase_saving(0);
+                }
+                return (SolverResult::Unknown, None);
             }
 
             // A mid-search inprocessing pass (elimination) can derive the
@@ -113,7 +199,11 @@ impl Solver {
                 if !self.lrat {
                     self.drat_emit_empty(None);
                 }
-                return SolverResult::Unsat;
+                if assumptions.is_some() && self.trail.decision_level() > 0 {
+                    theory.on_backtrack(0);
+                    self.backtrack_with_phase_saving(0);
+                }
+                return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
             }
 
             // Mid-search BIG fold: when the post-build overflow (learned
@@ -234,7 +324,7 @@ impl Solver {
                     // Conflict under only level-0 facts: UNSAT, and the proof
                     // stream needs the empty clause (see `Solver::solve`).
                     self.drat_emit_empty(Some(conflict));
-                    return SolverResult::Unsat;
+                    return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                 }
 
                 let (backtrack_level, learnt_clause) = self.analyze(conflict);
@@ -247,7 +337,11 @@ impl Solver {
                 if learnt_clause.is_empty() {
                     self.trivially_unsat = true;
                     self.drat_emit_empty(Some(conflict));
-                    return SolverResult::Unsat;
+                    if assumptions.is_some() && self.trail.decision_level() > 0 {
+                        theory.on_backtrack(0);
+                        self.backtrack_with_phase_saving(0);
+                    }
+                    return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                 }
 
                 self.trace_conflict(
@@ -324,7 +418,7 @@ impl Solver {
 
                     if self.trail.decision_level() == 0 {
                         self.drat_emit_empty(None);
-                        return SolverResult::Unsat;
+                        return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                     }
 
                     let (backtrack_level, learnt_clause) =
@@ -334,7 +428,11 @@ impl Solver {
                     if learnt_clause.is_empty() {
                         self.trivially_unsat = true;
                         self.drat_emit_empty(None);
-                        return SolverResult::Unsat;
+                        if assumptions.is_some() && self.trail.decision_level() > 0 {
+                            theory.on_backtrack(0);
+                            self.backtrack_with_phase_saving(0);
+                        }
+                        return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                     }
 
                     self.trace_conflict(
@@ -387,7 +485,7 @@ impl Solver {
                         .map(|(l, _)| *l)
                         .collect();
                     if self.install_theory_units(theory, &mut theory_processed, &units) {
-                        return SolverResult::Unsat;
+                        return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                     }
                     // Restart the theory loop so the newly forced level-0
                     // literals are re-sent to the theory via on_assignment.
@@ -446,7 +544,7 @@ impl Solver {
 
                         if self.trail.decision_level() == 0 {
                             self.drat_emit_empty(Some(conflict));
-                            return SolverResult::Unsat;
+                            return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                         }
 
                         let (backtrack_level, learnt_clause) = self.analyze(conflict);
@@ -456,7 +554,11 @@ impl Solver {
                         if learnt_clause.is_empty() {
                             self.trivially_unsat = true;
                             self.drat_emit_empty(Some(conflict));
-                            return SolverResult::Unsat;
+                            if assumptions.is_some() && self.trail.decision_level() > 0 {
+                                theory.on_backtrack(0);
+                                self.backtrack_with_phase_saving(0);
+                            }
+                            return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                         }
 
                         self.trace_conflict(
@@ -518,6 +620,41 @@ impl Solver {
                     self.stats.decisions
                 );
             }
+            // Under assumptions, enforce `assumptions[0..]` at decision levels
+            // `1..=assumptions.len()` before any free or theory-proposed branch.
+            if let Some(assumps) = assumptions {
+                let mut next_assumption = None;
+                while (self.trail.decision_level() as usize) < assumps.len() {
+                    let index = self.trail.decision_level() as usize;
+                    let lit = assumps[index];
+                    match self.trail.lit_value(lit) {
+                        LBool::True => {
+                            self.trail.new_decision_level();
+                            theory.on_new_level(self.trail.decision_level());
+                        }
+                        LBool::False => {
+                            let core = self.extract_assumption_core(assumps, index);
+                            theory.on_backtrack(0);
+                            self.backtrack_with_phase_saving(0);
+                            return (SolverResult::Unsat, Some(core));
+                        }
+                        LBool::Undef => {
+                            next_assumption = Some(lit);
+                            break;
+                        }
+                    }
+                }
+                if let Some(lit) = next_assumption {
+                    self.stats.decisions += 1;
+                    self.trail.new_decision_level();
+                    let new_level = self.trail.decision_level();
+                    theory.on_new_level(new_level);
+                    self.trail.assign_decision(lit);
+                    self.trace_decision(lit.var(), new_level, lit.is_pos());
+                    continue 'search;
+                }
+            }
+
             // Theory-proposed decision (MonoSAT's `-decide-theories`
             // channel): consulted once per branch before the heuristic
             // picks freely. An assigned or absent proposal falls through
@@ -579,7 +716,11 @@ impl Solver {
                         // Never hand back a "model" that violates a clause we
                         // ourselves asserted (see `trail_falsifies_live_clause`).
                         if self.trail_falsifies_live_clause() {
-                            return SolverResult::Unknown;
+                            if assumptions.is_some() && self.trail.decision_level() > 0 {
+                                theory.on_backtrack(0);
+                                self.backtrack_with_phase_saving(0);
+                            }
+                            return (SolverResult::Unknown, None);
                         }
                         self.save_model();
                         self.debug_verify_model_input();
@@ -591,7 +732,7 @@ impl Solver {
                             // a search-side false sat.
                             self.debug_dump_cnf(path);
                         }
-                        return SolverResult::Sat;
+                        return (SolverResult::Sat, None);
                     }
                     TheoryCheckResult::Conflict(conflict_lits) => {
                         self.stats.conflicts += 1;
@@ -601,7 +742,7 @@ impl Solver {
 
                         if self.trail.decision_level() == 0 {
                             self.drat_emit_empty(None);
-                            return SolverResult::Unsat;
+                            return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                         }
 
                         let (backtrack_level, learnt_clause) =
@@ -612,7 +753,11 @@ impl Solver {
                         if learnt_clause.is_empty() {
                             self.trivially_unsat = true;
                             self.drat_emit_empty(None);
-                            return SolverResult::Unsat;
+                            if assumptions.is_some() && self.trail.decision_level() > 0 {
+                                theory.on_backtrack(0);
+                                self.backtrack_with_phase_saving(0);
+                            }
+                            return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                         }
 
                         self.trace_conflict(
@@ -651,7 +796,7 @@ impl Solver {
                                 .map(|(l, _)| *l)
                                 .collect();
                             if self.install_theory_units(theory, &mut theory_processed, &units) {
-                                return SolverResult::Unsat;
+                                return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                             }
                             // Loop back: the outer loop re-decides from the new
                             // level-0 state (final_check fired at a full
@@ -763,7 +908,11 @@ impl Solver {
         theory_processed: &mut usize,
     ) {
         let level_before = self.trail.decision_level();
-        self.handle_clause_deletion_and_restart();
+        if self.incr.assumptions_active {
+            self.handle_clause_deletion_and_restart_limited(0);
+        } else {
+            self.handle_clause_deletion_and_restart();
+        }
         let level_after = self.trail.decision_level();
         if level_after < level_before {
             theory.on_backtrack(level_after);

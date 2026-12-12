@@ -611,3 +611,137 @@ fn nonlinear_tree_chc_safe_and_unsafe() {
         SpacerResult::Unsafe
     );
 }
+
+#[test]
+fn s_split_15_soundness_never_reports_safe() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun |inv| ( Int Int Int ) Bool)
+(assert (forall ( (A Int) (B Int) (C Int) ) (=> (and (and (= B 0) (= A 0) (= C 0))) (inv C B A))))
+(assert (forall ( (A Int) (B Int) (C Int) (D Int) (E Int) (F Int) ) (=> (and (inv E F D) (and (= B (+ 1 F)) (= A (ite (<= 500 E) D (+ 2 D))) (= C (mod (+ 1 E) 1000)))) (inv C B A))))
+(assert (forall ( (A Int) (B Int) (C Int) ) (=> (and (inv C B A) (and (= B A) (not (<= B 0)) (= C 0))) false)))
+(check-sat)";
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse");
+    let mut sp = Spacer::new(&mut terms, &sys);
+    sp.set_deadline(Some(
+        nixie_time::Instant::now() + std::time::Duration::from_secs(4),
+    ));
+    let res = sp.solve().expect("solve");
+    assert_ne!(
+        res,
+        SpacerResult::Safe,
+        "s_split_15 is UNSAFE (reachable at step 1000) and must never be reported Safe"
+    );
+}
+
+/// Non-recursive helper predicates (`Step`, `Fail`) inline into the recursive
+/// predicate `Inv`, eliminating extra predicates and fresh wiring variables.
+#[test]
+fn non_recursive_helper_predicates_inline_cleanly() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun Step (Int Int) Bool)
+(declare-fun Fail () Bool)
+(declare-fun Inv (Int) Bool)
+(assert (forall ((a Int) (b Int)) (=> (= b (+ a 1)) (Step a b))))
+(assert (forall ((x Int)) (=> (= x 0) (Inv x))))
+(assert (forall ((x Int) (y Int)) (=> (and (Inv x) (Step x y)) (Inv y))))
+(assert (forall ((x Int)) (=> (and (Inv x) (< x 0)) Fail)))
+(assert (=> Fail false))
+(check-sat)";
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse");
+    let mut sp = Spacer::new(&mut terms, &sys);
+    assert_eq!(sp.solve().expect("solve"), SpacerResult::Safe);
+    assert_eq!(
+        sp.active_preds.len(),
+        1,
+        "Step and Fail must be inlined away leaving only Inv"
+    );
+}
+
+/// Equality-to-inequality strengthening turns `y = 0` exclusions into `y >= 1`
+/// half-space invariants on additive tree CHCs (the `synthesis` family pattern).
+#[test]
+fn equality_to_inequality_strengthening_proves_additive_tree_safe() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun Start (Int Int) Bool)
+(assert (forall ((x Int) (y Int)) (=> (and (= x 3) (= y 3)) (Start x y))))
+(assert (forall ((x Int) (y Int)) (=> (and (= x 0) (= y 1)) (Start x y))))
+(assert (forall ((x Int) (y Int)) (=> (and (= x 0) (= y 2)) (Start x y))))
+(assert (forall ((a Int) (b Int) (c Int) (d Int) (e Int) (f Int))
+  (=> (and (Start e f) (Start c d) (= b (+ c e)) (= a (+ d f))) (Start b a))))
+(assert (forall ((a Int) (b Int)) (=> (and (Start a b) (= a 3) (= b 0)) false)))
+(check-sat)";
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse");
+    let mut sp = Spacer::new(&mut terms, &sys);
+    assert_eq!(sp.solve().expect("solve"), SpacerResult::Safe);
+}
+
+/// Global-guidance ray convex-hull extrapolation synthesizes relational
+/// invariants (`b >= d`, `a - c <= 1`) on coupled counting loops instead of
+/// diverging linearly on `b = 0, 1, 2, …`.
+#[test]
+fn global_guidance_ray_convex_hull_proves_upcount_safe() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun Inv (Int Int Int Int) Bool)
+(assert (forall ((a Int) (b Int) (c Int) (d Int))
+  (=> (and (= b d) (= a 0) (>= d 0) (>= b 0) (= c 0)) (Inv a b c d))))
+(assert (forall ((a Int) (b Int) (c Int) (d Int) (e Int) (f Int) (g Int) (h Int))
+  (=> (and (Inv e f g h) (= g (- c 1)) (= f (+ b 1)) (= e (- a 1)) (>= h 1) (>= f 0) (= h (+ d 1)))
+      (Inv a b c d))))
+(assert (forall ((a Int) (b Int) (c Int) (d Int) (e Int) (f Int))
+  (=> (and (Inv e f c d) (= e (- a 1)) (>= f 0) (not (>= d 1)) (= f (+ b 1)))
+      (Inv a b c d))))
+(assert (forall ((a Int) (b Int) (c Int) (d Int) (e Int) (f Int))
+  (=> (and (Inv a b e f) (= e (- c 1)) (not (>= b 0)) (>= f 1) (= f (+ d 1)))
+      (Inv a b c d))))
+(assert (forall ((a Int) (b Int) (c Int) (d Int))
+  (=> (and (Inv a d b c) (not (>= d 0)) (not (>= c 1)) (not (= a (+ 1 b)))) false)))
+(check-sat)";
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse");
+    let mut sp = Spacer::new(&mut terms, &sys);
+    sp.set_deadline(Some(
+        nixie_time::Instant::now() + std::time::Duration::from_secs(5),
+    ));
+    assert_eq!(sp.solve().expect("solve"), SpacerResult::Safe);
+}
+
+/// Houdini init-conjunct seeding with non-strict weakening discovers jointly
+/// inductive arithmetic invariants (e.g. `a <= b`, `b - c <= d`, `2a - b - c + d >= 0`).
+#[test]
+fn houdini_init_seeding_proves_jointly_inductive_system_safe() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun inv (Int Int Int Int) Bool)
+(assert (forall ((a Int) (b Int) (c Int) (d Int))
+  (=> (and (>= d (- b c)) (>= d (- b a)) (not (<= b a)) (>= d (+ c (* (- 2) a) b)))
+      (inv a b c d))))
+(assert (forall ((a Int) (b Int) (c Int) (d Int) (e Int) (f Int) (g Int))
+  (=> (and (inv b c f a)
+           (= g (- a 1))
+           (or (and (= d b) (= e (- c 1)) (not (= b c)))
+               (and (= d (ite (<= b f) (+ 1 b) (- b 1))) (= e d) (= b c)))
+           (not (= c f)))
+      (inv d e f g))))
+(assert (forall ((a Int) (b Int) (c Int) (d Int))
+  (=> (and (inv a b c d) (<= d 0) (not (= b c))) false)))
+(check-sat)";
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse");
+    let mut sp = Spacer::new(&mut terms, &sys);
+    sp.set_deadline(Some(
+        nixie_time::Instant::now() + std::time::Duration::from_secs(5),
+    ));
+    assert_eq!(sp.solve().expect("solve"), SpacerResult::Safe);
+}

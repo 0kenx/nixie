@@ -29,7 +29,9 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 /// Guard against pathological row blow-up during a single projection call.
 const MAX_ROWS: usize = 4096;
 /// Guard against runaway LCM / coefficient bit-width explosion.
-const MAX_COEFF_BITS: u64 = 256;
+/// Kept at 30 bits so pairwise products of materialized coefficients/moduli
+/// stay below `i64::MAX` in downstream `Rational64` simplex solvers.
+const MAX_COEFF_BITS: u64 = 30;
 /// Guard against deep recursive `divides`/`mod`/`div` chains.
 const MAX_PROJECT_DEPTH: usize = 16;
 
@@ -1581,10 +1583,16 @@ fn linearize_literal(
         node = next;
     }
 
-    // Direct divisibility recognition: `(= (mod expr k) 0)` or `(= 0 (mod expr k))`.
+    // Direct divisibility recognition: `(= (mod expr k) 0)`, `(= 0 (mod expr k))`,
+    // `(<= (mod expr k) 0)`, or `(>= 0 (mod expr k))` for `k > 0` (Euclidean mod
+    // is always non-negative).
     if !negated
-        && let TermKind::Eq(a, b) = node.kind
-        && let Some((mod_arg, k)) = match_mod_zero(a, b, tm).or_else(|| match_mod_zero(b, a, tm))
+        && let Some((mod_arg, k)) = match node.kind {
+            TermKind::Eq(a, b) => match_mod_zero(a, b, tm).or_else(|| match_mod_zero(b, a, tm)),
+            TermKind::Le(a, b) => match_mod_zero(a, b, tm),
+            TermKind::Ge(a, b) => match_mod_zero(b, a, tm),
+            _ => None,
+        }
     {
         let mut acc: FxHashMap<usize, BigRational> = FxHashMap::default();
         let mut c = BigRational::zero();
@@ -2057,27 +2065,74 @@ fn materialize_one_row(
         if m.is_zero() || m.is_one() {
             return Some(tm.mk_true());
         }
-        // Reduce every coefficient and constant modulo `m`.
-        let mut reduced_vars: Vec<VarCoeff> = Vec::new();
+        // Flatten any nested `Mod` definition variable whose modulus is a
+        // multiple of `m`: since `m | m_inner`, `(expr mod m_inner) ≡ expr (mod m)`.
+        let mut flat_acc: FxHashMap<usize, BigInt> = FxHashMap::default();
+        let mut flat_c = if row.coeff.is_integer() {
+            row.coeff.numer().clone()
+        } else {
+            return None;
+        };
+        let mut stack: Vec<(usize, BigInt)> = Vec::with_capacity(row.vars.len());
         for vc in &row.vars {
             if !vc.coeff.is_integer() {
                 return None;
             }
-            let r = mod_euclid(vc.coeff.numer(), &m);
-            if !r.is_zero() {
-                reduced_vars.push(VarCoeff {
-                    id: vc.id,
-                    coeff: BigRational::from_integer(r),
-                });
+            stack.push((vc.id, vc.coeff.numer().clone()));
+        }
+        let mut expand_steps = 0usize;
+        while let Some((vid, mult)) = stack.pop() {
+            let mult_mod = mod_euclid(&mult, &m);
+            if mult_mod.is_zero() {
+                continue;
+            }
+            if expand_steps < 64
+                && let Some(&rid) = def_rows.get(&vid)
+                && mbo.rows[rid].kind == RowKind::Mod
+                && !mbo.rows[rid].modulus.is_zero()
+                && mod_euclid(&mbo.rows[rid].modulus, &m).is_zero()
+                && mbo.rows[rid].coeff.is_integer()
+                && mbo.rows[rid].vars.iter().all(|v| v.coeff.is_integer())
+            {
+                expand_steps += 1;
+                flat_c += &mult_mod * mbo.rows[rid].coeff.numer();
+                for inner in &mbo.rows[rid].vars {
+                    stack.push((inner.id, &mult_mod * inner.coeff.numer()));
+                }
+            } else {
+                *flat_acc.entry(vid).or_insert_with(BigInt::zero) += mult_mod;
             }
         }
-        if !row.coeff.is_integer() {
-            return None;
-        }
-        let c_rem = mod_euclid(row.coeff.numer(), &m);
-        if reduced_vars.is_empty() {
+
+        // Reduce every coefficient and constant modulo `m`.
+        let mut reduced_pairs: Vec<(usize, BigInt)> = flat_acc
+            .into_iter()
+            .map(|(id, c)| (id, mod_euclid(&c, &m)))
+            .filter(|(_, c)| !c.is_zero())
+            .collect();
+        reduced_pairs.sort_by_key(|(id, _)| *id);
+        let mut c_rem = mod_euclid(&flat_c, &m);
+        if reduced_pairs.is_empty() {
             return Some(tm.mk_bool(c_rem.is_zero()));
         }
+        // If negating the congruence mod `m` makes the leading coefficient
+        // smaller (e.g. `999*x + 998 ≡ 0 (mod 1000)` -> `x + 2 ≡ 0 (mod 1000)`),
+        // negate every term mod `m` (`m | e` iff `m | -e`).
+        let neg_lead = mod_euclid(&(-&reduced_pairs[0].1), &m);
+        if neg_lead < reduced_pairs[0].1 {
+            for (_, c) in &mut reduced_pairs {
+                *c = mod_euclid(&(-c.clone()), &m);
+            }
+            c_rem = mod_euclid(&(-c_rem), &m);
+        }
+
+        let reduced_vars: Vec<VarCoeff> = reduced_pairs
+            .into_iter()
+            .map(|(id, c)| VarCoeff {
+                id,
+                coeff: BigRational::from_integer(c),
+            })
+            .collect();
         let expr = build_sum_int(
             &reduced_vars,
             &BigRational::from_integer(c_rem),

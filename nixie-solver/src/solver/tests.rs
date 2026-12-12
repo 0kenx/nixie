@@ -573,3 +573,116 @@ fn instance_pinning_term_by_term() {
     assert_eq!(solver.pin_instance_compound_args(nested, &mut m), nested);
     assert_eq!(solver.atoms.term_to_var.len(), encoded);
 }
+
+#[test]
+fn check_assuming_with_core_extracts_lia_and_lra_cores_incrementally() {
+    let mut m = TermManager::new();
+    let int = m.sorts.int_sort;
+    let bool_s = m.sorts.bool_sort;
+    let x = m.mk_var("x", int);
+    let y = m.mk_var("y", int);
+    let z = m.mk_var("z", int);
+    let act0 = m.mk_var("act0", bool_s);
+    let act1 = m.mk_var("act1", bool_s);
+    let zero = m.mk_int(0);
+    let one = m.mk_int(1);
+    let five = m.mk_int(5);
+    let ten = m.mk_int(10);
+
+    let mut solver = Solver::new();
+    solver.set_logic("QF_LIA");
+    solver.set_polarity_aware(false);
+
+    // Background transition: y = x + 1
+    let x_plus_1 = m.mk_add([x, one]);
+    let trans = m.mk_eq(y, x_plus_1);
+    solver.assert(trans, &mut m);
+
+    // Gated frame 0: act0 => (x >= 0)
+    let x_ge_0 = m.mk_ge(x, zero);
+    let g0 = m.mk_implies(act0, x_ge_0);
+    solver.assert(g0, &mut m);
+
+    // Query 1: act0 ∧ (y <= 0) ∧ (z = 10) -> UNSAT, core must exclude z=10 (idx 2)
+    let y_le_0 = m.mk_le(y, zero);
+    let z_eq_10 = m.mk_eq(z, ten);
+    let (res1, core1) = solver.check_assuming_with_core(&[act0, y_le_0, z_eq_10], &mut m);
+    assert_eq!(res1, SolverResult::Unsat);
+    assert!(core1.contains(&0) && core1.contains(&1), "core1={core1:?}");
+    assert!(
+        !core1.contains(&2),
+        "irrelevant assumption in core1={core1:?}"
+    );
+
+    // Query 2 (same solver, without act0): (y <= 0) ∧ (z = 10) -> SAT (x = -1, y = 0, z = 10)
+    let (res2, core2) = solver.check_assuming_with_core(&[y_le_0, z_eq_10], &mut m);
+    assert_eq!(res2, SolverResult::Sat);
+    assert!(core2.is_empty());
+    let model2 = solver.model().expect("model on SAT");
+    assert_eq!(model2.eval(z_eq_10, &mut m), m.mk_true());
+    assert_eq!(model2.eval(y_le_0, &mut m), m.mk_true());
+
+    // Add gated frame 1: act1 => (x >= 5)
+    let x_ge_5 = m.mk_ge(x, five);
+    let g1 = m.mk_implies(act1, x_ge_5);
+    solver.assert(g1, &mut m);
+
+    // Query 3: act1 ∧ (y <= 5) ∧ (z = 10) -> UNSAT, core excludes z=10
+    let y_le_5 = m.mk_le(y, five);
+    let (res3, core3) = solver.check_assuming_with_core(&[act1, y_le_5, z_eq_10], &mut m);
+    assert_eq!(res3, SolverResult::Unsat);
+    assert!(core3.contains(&0) && core3.contains(&1), "core3={core3:?}");
+    assert!(
+        !core3.contains(&2),
+        "irrelevant assumption in core3={core3:?}"
+    );
+
+    // Query 4: act0 ∧ (y <= 5) -> SAT (e.g. x = 0, y = 1)
+    let (res4, _) = solver.check_assuming_with_core(&[act0, y_le_5], &mut m);
+    assert_eq!(res4, SolverResult::Sat);
+
+    // Query 5: LIA integrality under assumptions: 2*x = 1 ∧ z = 10 -> UNSAT, core = {0}
+    let two = m.mk_int(2);
+    let two_x = m.mk_mul([two, x]);
+    let odd = m.mk_eq(two_x, one);
+    let (res5, core5) = solver.check_assuming_with_core(&[odd, z_eq_10], &mut m);
+    assert_eq!(res5, SolverResult::Unsat);
+    assert_eq!(
+        core5,
+        vec![0],
+        "expected only parity contradiction in core5"
+    );
+}
+
+#[test]
+fn check_assuming_with_core_lra_strict_bounds() {
+    let mut m = TermManager::new();
+    let real = m.sorts.real_sort;
+    let a = m.mk_var("a", real);
+    let b = m.mk_var("b", real);
+    let c = m.mk_var("c", real);
+    let zero = m.mk_real(num_rational::Rational64::new(0, 1));
+    let one = m.mk_real(num_rational::Rational64::new(1, 1));
+
+    let mut solver = Solver::new();
+    solver.set_logic("QF_LRA");
+    solver.set_polarity_aware(false);
+
+    // Permanent: b = a + 1
+    let a_plus_1 = m.mk_add([a, one]);
+    let eq = m.mk_eq(b, a_plus_1);
+    solver.assert(eq, &mut m);
+
+    let a_ge_0 = m.mk_ge(a, zero);
+    let b_lt_1 = m.mk_lt(b, one);
+    let c_gt_0 = m.mk_gt(c, zero);
+
+    let (res, core) = solver.check_assuming_with_core(&[a_ge_0, b_lt_1, c_gt_0], &mut m);
+    assert_eq!(res, SolverResult::Unsat);
+    assert_eq!(core, vec![0, 1]);
+
+    // Relaxed query: a >= 0 ∧ b <= 1 ∧ c > 0 -> SAT (a = 0, b = 1, c > 0)
+    let b_le_1 = m.mk_le(b, one);
+    let (res2, _) = solver.check_assuming_with_core(&[a_ge_0, b_le_1, c_gt_0], &mut m);
+    assert_eq!(res2, SolverResult::Sat);
+}

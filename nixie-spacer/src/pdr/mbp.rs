@@ -29,26 +29,103 @@ pub(super) fn project(
     formula: TermId,
     keep_vars: &[TermId],
 ) -> Option<TermId> {
-    let keep_set: FxHashSet<TermId> = keep_vars.iter().copied().collect();
     let all_vars = collect_free_vars(formula, smt.terms());
+    let mut evals: Vec<(TermId, Option<TermId>)> = Vec::with_capacity(all_vars.len());
+    for &v in &all_vars {
+        evals.push((v, smt.eval_in_model(v)));
+    }
+    let mut keep_evals: Vec<(TermId, Option<TermId>)> = Vec::with_capacity(keep_vars.len());
+    for &v in keep_vars {
+        keep_evals.push((v, smt.eval_in_model(v)));
+    }
+    project_from_evals(smt.terms(), formula, keep_vars, &evals, &keep_evals)
+}
+
+/// Project every free variable of `formula` outside `keep_vars` using the
+/// current SAT model of a raw [`nixie_solver::Solver`].
+pub(super) fn project_with_solver(
+    solver: &nixie_solver::Solver,
+    terms: &mut TermManager,
+    formula: TermId,
+    keep_vars: &[TermId],
+) -> Option<TermId> {
+    let all_vars = collect_free_vars(formula, terms);
+    let model = solver.model()?.clone();
+    let mut evals: Vec<(TermId, Option<TermId>)> = Vec::with_capacity(all_vars.len());
+    for &v in &all_vars {
+        evals.push((v, Some(model.eval(v, terms))));
+    }
+    let mut keep_evals: Vec<(TermId, Option<TermId>)> = Vec::with_capacity(keep_vars.len());
+    for &v in keep_vars {
+        keep_evals.push((v, Some(model.eval(v, terms))));
+    }
+    project_from_evals(terms, formula, keep_vars, &evals, &keep_evals)
+}
+
+/// Extract a concrete [`MbpModel`] for `vars` from a raw
+/// [`nixie_solver::Solver`]'s current SAT model.
+pub(super) fn extract_concrete_model_from_solver(
+    solver: &nixie_solver::Solver,
+    terms: &mut TermManager,
+    vars: &[TermId],
+) -> MbpModel {
+    let mut out = MbpModel::new();
+    let Some(raw_model) = solver.model().cloned() else {
+        return out;
+    };
+    let real_sort = terms.sorts.real_sort;
+    for &v in vars {
+        let val_id = raw_model.eval(v, terms);
+        let Some(sort) = terms.get(v).map(|t| t.sort) else {
+            continue;
+        };
+        let Some(val_node) = terms.get(val_id) else {
+            continue;
+        };
+        match &val_node.kind {
+            TermKind::True => out.set_bool(v, true),
+            TermKind::False => out.set_bool(v, false),
+            TermKind::IntConst(n) => {
+                if sort == real_sort {
+                    out.set_real(v, BigRational::from_integer(n.clone()));
+                } else {
+                    out.set_int(v, n.clone());
+                }
+            }
+            TermKind::RealConst(r) => {
+                out.set_real(
+                    v,
+                    BigRational::new(BigInt::from(*r.numer()), BigInt::from(*r.denom())),
+                );
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn project_from_evals(
+    terms: &mut TermManager,
+    formula: TermId,
+    keep_vars: &[TermId],
+    all_evals: &[(TermId, Option<TermId>)],
+    keep_evals: &[(TermId, Option<TermId>)],
+) -> Option<TermId> {
+    let keep_set: FxHashSet<TermId> = keep_vars.iter().copied().collect();
 
     let mut proj_vars: Vec<TermId> = Vec::new();
     let mut proj_spurs: Vec<Spur> = Vec::new();
     let mut mbp_model = MbpModel::new();
 
-    for &v in &all_vars {
-        let node = smt.terms().get(v).cloned()?;
+    for &(v, evaled) in all_evals {
+        let node = terms.get(v).cloned()?;
         if !keep_set.contains(&v) {
             proj_vars.push(v);
             if let TermKind::Var(spur) = node.kind {
                 proj_spurs.push(spur);
             }
         }
-        // Populate `mbp_model` from `smt.eval_in_model(v)`. Unconstrained
-        // variables are completed with a sort default; `MbpEngine` verifies
-        // `M ⊨ formula` before trusting any model-guided choice.
-        let evaled = smt.eval_in_model(v);
-        populate_model_entry(smt.terms(), &mut mbp_model, v, node.sort, evaled);
+        populate_model_entry(terms, &mut mbp_model, v, node.sort, evaled);
     }
 
     let proj_set: FxHashSet<TermId> = proj_vars.iter().copied().collect();
@@ -56,18 +133,17 @@ pub(super) fn project(
     // Run model-based projection (LRA Loos–Weispfenning, LIA Cooper/Omega,
     // Boolean implicant & ITE splitting).
     let projected = {
-        let terms = smt.terms();
         let mut engine = MbpEngine::new(terms);
         engine.project(formula, &proj_spurs, &mbp_model).ok()
     };
 
-    if let Some(res) = projected
+    if let Some(ref res) = projected
         && res.is_complete()
     {
-        let cube = res.to_formula(smt.terms());
-        let false_term = smt.terms().mk_false();
+        let cube = res.to_formula(terms);
+        let false_term = terms.mk_false();
         if cube != false_term {
-            let cube_vars = collect_free_vars(cube, smt.terms());
+            let cube_vars = collect_free_vars(cube, terms);
             if cube_vars.iter().all(|v| !proj_set.contains(v)) {
                 return Some(cube);
             }
@@ -80,38 +156,76 @@ pub(super) fn project(
         keep_vars.len()
     );
 
-    // Fallback: pin every variable in `keep_vars` to its concrete value from
-    // `smt`'s model. Every variable must genuinely evaluate to a concrete
-    // constant (not a guessed default) so the cube stays a sound
-    // under-approximation of the pre-image.
-    let cube = concrete_cube(smt, keep_vars);
+    let cube = concrete_cube_from_evals(terms, keep_evals);
     if cube.is_none() {
         tracing::debug!("Spacer concrete-cube fallback underdetermined – returning None");
     }
     cube
 }
 
-/// Build a concrete point cube `∧_{v ∈ keep_vars} (v = M(v))` from `smt`'s
-/// current SAT model. Returns `None` if any kept variable lacks a concrete
-/// constant value in the model.
-fn concrete_cube(smt: &mut SmtSolver<'_>, keep_vars: &[TermId]) -> Option<TermId> {
-    if keep_vars.is_empty() {
-        return Some(smt.terms().mk_true());
+fn concrete_cube_from_evals(
+    terms: &mut TermManager,
+    keep_evals: &[(TermId, Option<TermId>)],
+) -> Option<TermId> {
+    if keep_evals.is_empty() {
+        return Some(terms.mk_true());
     }
-    let mut lits = Vec::with_capacity(keep_vars.len());
-    for &v in keep_vars {
-        let val = smt.eval_in_model(v)?;
-        if !is_concrete_value(smt.terms(), val) {
+    let mut lits = Vec::with_capacity(keep_evals.len());
+    for &(v, evaled) in keep_evals {
+        let val = evaled?;
+        if !is_concrete_value(terms, val) {
             return None;
         }
-        let eq = smt.terms().mk_eq(v, val);
+        let eq = terms.mk_eq(v, val);
         lits.push(eq);
     }
     Some(match lits.len() {
-        0 => smt.terms().mk_true(),
+        0 => terms.mk_true(),
         1 => lits[0],
-        _ => smt.terms().mk_and(lits),
+        _ => terms.mk_and(lits),
     })
+}
+
+/// Extract a concrete [`MbpModel`] for `vars` from `smt`'s current SAT model.
+///
+/// Only records variables that genuinely evaluate to concrete constants (never
+/// guesses defaults), so any formula that evaluates to `true` under the
+/// returned model is guaranteed satisfied by the underlying SMT model.
+pub(super) fn extract_concrete_model(smt: &mut SmtSolver<'_>, vars: &[TermId]) -> MbpModel {
+    let mut model = MbpModel::new();
+    for &v in vars {
+        let Some(val_id) = smt.eval_in_model(v) else {
+            continue;
+        };
+        let terms = smt.terms();
+        let real_sort = terms.sorts.real_sort;
+        let Some(node) = terms.get(v) else {
+            continue;
+        };
+        let sort = node.sort;
+        let Some(val_node) = terms.get(val_id) else {
+            continue;
+        };
+        match &val_node.kind {
+            TermKind::True => model.set_bool(v, true),
+            TermKind::False => model.set_bool(v, false),
+            TermKind::IntConst(n) => {
+                if sort == real_sort {
+                    model.set_real(v, BigRational::from_integer(n.clone()));
+                } else {
+                    model.set_int(v, n.clone());
+                }
+            }
+            TermKind::RealConst(r) => {
+                model.set_real(
+                    v,
+                    BigRational::new(BigInt::from(*r.numer()), BigInt::from(*r.denom())),
+                );
+            }
+            _ => {}
+        }
+    }
+    model
 }
 
 fn populate_model_entry(

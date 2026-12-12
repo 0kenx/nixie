@@ -141,7 +141,7 @@ impl SearchLimits {
                 .is_some_and(|d| nixie_time::Instant::now() >= d)
     }
 
-    fn apply(&self, solver: &mut Solver) -> Result<(), SmtError> {
+    pub(crate) fn apply(&self, solver: &mut Solver) -> Result<(), SmtError> {
         if self.stopped() {
             return Err(SmtError::Unknown);
         }
@@ -181,6 +181,8 @@ pub struct SmtSolver<'a> {
     /// Statistics
     stats: SmtStats,
     limits: SearchLimits,
+    /// SMT logic string selected for the CHC system (e.g. `"QF_LIA"`, `"QF_LRA"`).
+    logic: &'static str,
 }
 
 /// Statistics for SMT queries
@@ -226,18 +228,31 @@ impl<'a> SmtSolver<'a> {
             interpolator: Interpolator::new(),
             stats: SmtStats::default(),
             limits: SearchLimits::default(),
+            logic: "HORN",
         }
     }
 
-    /// Bind all queries to the caller's search limits.
-    pub(crate) fn with_limits(
+    /// Create a new SMT solver bound by the caller's search limits and an
+    /// explicit SMT logic (e.g. `"QF_LIA"`, `"QF_LRA"`).
+    pub(crate) fn with_limits_and_logic(
         terms: &'a mut TermManager,
         system: &'a ChcSystem,
         limits: &SearchLimits,
+        logic: &'static str,
     ) -> Self {
-        let mut s = Self::new(terms, system);
-        s.limits = limits.clone();
-        s
+        let mut solver = Solver::new();
+        solver.set_logic(logic);
+        Self {
+            solver,
+            terms,
+            system,
+            level: 0,
+            frame_cache: FxHashMap::default(),
+            interpolator: Interpolator::new(),
+            stats: SmtStats::default(),
+            limits: limits.clone(),
+            logic,
+        }
     }
 
     /// Borrow the canonical term manager.
@@ -334,9 +349,10 @@ impl<'a> SmtSolver<'a> {
     /// solver instance instead of reusing this one across `pop`.
     ///
     /// Top-level `And` conjuncts are asserted separately (see [`Self::assert`]).
+    /// Check satisfiability of `assertions` on a fresh solver.
     pub fn check_sat_fresh(&mut self, assertions: &[TermId]) -> Result<bool, SmtError> {
         let mut solver = Solver::new();
-        solver.set_logic("HORN");
+        solver.set_logic(self.logic);
         if let Err(e) = self.limits.apply(&mut solver) {
             self.stats.num_unknown += 1;
             return Err(e);

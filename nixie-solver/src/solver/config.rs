@@ -173,6 +173,16 @@ impl Solver {
         self.settings_changed();
     }
 
+    /// Enable or disable polarity-aware one-sided Tseitin encoding.
+    ///
+    /// Incremental callers using [`Self::check_assuming_with_core`] disable this
+    /// so every encoded subterm gets full biconditional Tseitin clauses and can
+    /// safely be assumed in either polarity across queries.
+    pub fn set_polarity_aware(&mut self, enabled: bool) {
+        self.atoms.polarity_aware = enabled;
+        self.settings_changed();
+    }
+
     /// Seed the embedded SAT engine's phase-randomization PRNG.
     ///
     /// This realises the SMT-LIB `:random-seed` option: the SAT solver samples a

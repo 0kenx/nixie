@@ -78,6 +78,15 @@ impl Model {
     pub fn set_real(&mut self, term: TermId, value: BigRational) {
         self.reals.insert(term, value);
     }
+
+    /// Evaluate a Boolean formula under this model using exact arithmetic.
+    ///
+    /// Returns `None` if any subterm needed to decide the formula is unassigned
+    /// or unsupported.
+    pub fn eval_bool(&self, term: TermId, manager: &TermManager) -> Option<bool> {
+        let mut memo = FxHashMap::default();
+        eval::eval_term(term, manager, self, &mut memo)?.as_bool()
+    }
 }
 
 /// Result of model-based projection

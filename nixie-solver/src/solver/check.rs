@@ -27,6 +27,7 @@ enum RoundAction {
 /// Outcome drained from one [`TheoryManager`]-backed CDCL(T) search round.
 struct CdclRoundOutcome {
     sat_result: SatResult,
+    core_lits: Option<Vec<Lit>>,
     resource_exhausted: bool,
     may_branch_round: bool,
     arrangement_pairs: Vec<(TermId, TermId)>,
@@ -1977,7 +1978,7 @@ impl Solver {
                 }
             }
 
-            let round = self.run_cdcl_t_round(manager, pure_dl, sparse_dl);
+            let round = self.run_cdcl_t_round(manager, pure_dl, sparse_dl, None);
             match round.sat_result {
                 SatResult::Unsat => {
                     return self.finalize_unsat_outcome();
@@ -2029,6 +2030,7 @@ impl Solver {
         manager: &mut TermManager,
         pure_dl: bool,
         sparse_dl: bool,
+        assumptions: Option<&[Lit]>,
     ) -> CdclRoundOutcome {
         // Freeze-set collapse: freeze every theory-mapped variable before the
         // (possibly first) solve – its pre-search passes and the inprocessing
@@ -2087,20 +2089,24 @@ impl Solver {
             },
         );
 
-        let sat_result = if self.user_state.active() {
+        let (sat_result, core_lits) = if let Some(assumps) = assumptions {
+            self.sat
+                .solve_with_theory_assumptions(&mut theory_manager, assumps)
+        } else if self.user_state.active() {
             let mut callback = user_propagation::UserCallback::new(
                 &mut theory_manager,
                 &mut self.user_state,
                 manager,
             );
             let result = self.sat.solve_with_theory(&mut callback);
-            if callback.invalid {
+            let result = if callback.invalid {
                 SatResult::Unknown
             } else {
                 result
-            }
+            };
+            (result, None)
         } else {
-            self.sat.solve_with_theory(&mut theory_manager)
+            (self.sat.solve_with_theory(&mut theory_manager), None)
         };
 
         #[cfg(debug_assertions)]
@@ -2126,6 +2132,7 @@ impl Solver {
 
         CdclRoundOutcome {
             sat_result,
+            core_lits,
             resource_exhausted,
             may_branch_round,
             arrangement_pairs,
@@ -2850,7 +2857,242 @@ impl Solver {
         result
     }
 
-    /// Whether a complete interpretation satisfying *every* assertion can be
+    /// Check satisfiability of the permanently asserted quantifier-free formula
+    /// conjoined with temporary `assumptions`, without `push`/`pop`, returning
+    /// `(result, unsat_core_indices)`.
+    ///
+    /// Uses SAT-level assumption solving with theory integration so learned
+    /// clauses and Tseitin encodings persist across calls and an `Unsat`
+    /// verdict returns the subset of indices in `0..assumptions.len()` that
+    /// participated in the refutation.
+    ///
+    /// Callers reusing a solver across queries with varying assumption
+    /// polarities should call [`Self::set_polarity_aware`]`(false)` before the
+    /// first assertion so every subterm receives biconditional Tseitin clauses.
+    pub fn check_assuming_with_core(
+        &mut self,
+        assumptions: &[TermId],
+        manager: &mut TermManager,
+    ) -> (SolverResult, Vec<usize>) {
+        let saved_model_blocking = self.config.enable_model_blocking;
+        self.config.enable_model_blocking = false;
+        self.solving = true;
+        let out = self.check_assuming_with_core_inner(assumptions, manager);
+        self.solving = false;
+        self.config.enable_model_blocking = saved_model_blocking;
+        debug_assert!(self.distinct.pending_numeric_eq_splits.is_empty());
+        out
+    }
+
+    fn check_assuming_with_core_inner(
+        &mut self,
+        assumptions: &[TermId],
+        manager: &mut TermManager,
+    ) -> (SolverResult, Vec<usize>) {
+        self.model_euf_snapshot = None;
+        self.mbqi.publication_candidate = None;
+        self.arrays.completion_work = Arc::default();
+        self.arrays.certified_array_model = None;
+        self.arrays.replaced_candidate = None;
+        self.arrays.candidate_certified_as_printed = false;
+        self.begin_check_budget();
+        self.outcome.certification_failure = None;
+        self.outcome.model = None;
+        self.outcome.unsat_core = None;
+        self.sat.set_relevancy(0);
+        self.arith_enc.nl_dispatch_answered = false;
+        self.ff.ff_dispatch_answered = false;
+        self.arrays.array_axioms_saturated = false;
+        self.arrays.array_witness_mints = 0;
+        self.arrays.array_witness_budget_exhausted = false;
+        self.fp.fp_fold_pending = false;
+        self.fp.fp_fold_verify = false;
+        self.derived_reasons.clear_theory_lemmas();
+        self.arith_enc.case_split_terms.clear();
+        self.arith_enc.case_split_rounds = 0;
+        self.rebase_theory_state(RebaseReason::Entry);
+
+        if self.asserted.has_false_assertion {
+            return (SolverResult::Unsat, Vec::new());
+        }
+        if self.asserted.encode_depth_exceeded || self.quant.has_quantifiers {
+            return (SolverResult::Unknown, Vec::new());
+        }
+
+        // Emit trichotomy `(a = b) ∨ (a < b) ∨ (a > b)` for every newly
+        // encoded numeric equality in `var_to_constraint` so negated numeric
+        // equalities inside gated lemmas (`act => ¬cube`) and disjunctions
+        // are enforced by `ArithSolver` instead of triggering model refutation.
+        {
+            let int_sort = manager.sorts.int_sort;
+            let real_sort = manager.sorts.real_sort;
+            let literal_ite = |t: TermId| {
+                self.ite.ite_defs.get(&t).is_some_and(|&(_c, x, y)| {
+                    [x, y].iter().all(|&b| {
+                        matches!(manager.get(b).map(|d| &d.kind), Some(TermKind::IntConst(_)))
+                    })
+                })
+            };
+            let mut pending_eqs: Vec<(TermId, TermId)> = self
+                .atoms
+                .var_to_constraint
+                .values()
+                .filter_map(|c| match *c {
+                    Constraint::Eq(a, b) => {
+                        let is_num = manager
+                            .get(a)
+                            .is_some_and(|t| t.sort == int_sort || t.sort == real_sort)
+                            && manager
+                                .get(b)
+                                .is_some_and(|t| t.sort == int_sort || t.sort == real_sort);
+                        if !is_num || literal_ite(a) || literal_ite(b) {
+                            return None;
+                        }
+                        let pair = if a < b { (a, b) } else { (b, a) };
+                        (!self.distinct.numeric_eq_split_pairs.contains(&pair)).then_some(pair)
+                    }
+                    _ => None,
+                })
+                .collect();
+            pending_eqs.sort_unstable();
+            pending_eqs.dedup();
+            for pair @ (a, b) in pending_eqs {
+                if self.distinct.numeric_eq_split_pairs.insert(pair) {
+                    self.scopes
+                        .trail
+                        .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
+                    self.add_arith_trichotomy_clause(a, b, manager, false);
+                }
+            }
+        }
+
+        let mut encoded_assumps: Vec<(usize, Lit)> = Vec::with_capacity(assumptions.len());
+        let mut sat_lits: Vec<Lit> = Vec::with_capacity(assumptions.len());
+        let mut freeze_vars: Vec<Var> = Vec::with_capacity(assumptions.len());
+        for (idx, &a) in assumptions.iter().enumerate() {
+            let expanded = self.expand_lets(a, manager);
+            if self.term_exceeds_encode_depth(expanded, manager) {
+                return (SolverResult::Unknown, Vec::new());
+            }
+            match manager.get(expanded).map(|t| &t.kind) {
+                Some(TermKind::True) => continue,
+                Some(TermKind::False) => return (SolverResult::Unsat, vec![idx]),
+                _ => {}
+            }
+            let lit = self.encode(expanded, manager);
+            self.add_arith_diseq_split(expanded, manager);
+            encoded_assumps.push((idx, lit));
+            sat_lits.push(lit);
+            freeze_vars.push(lit.var());
+        }
+        if !freeze_vars.is_empty() {
+            self.sat.freeze_theory_vars(freeze_vars);
+        }
+
+        if self.arith_defs_incomplete(manager) {
+            self.instantiate_arith_axioms(manager);
+        }
+        if self.arith_atoms_need_theory(manager) {
+            return (SolverResult::Unknown, Vec::new());
+        }
+
+        #[cfg(feature = "std")]
+        let deadline = self.budget.check_deadline;
+        let mut state = CoreSolvingState {
+            mbqi_iteration: 0,
+            unproductive_mbqi_streak: 0,
+            insts_before: self.mbqi.stats().total_instantiations,
+            theory_refinement_rounds: 0,
+            bv_pending_rounds: 0,
+        };
+        let mut arith_def_rounds = 0usize;
+
+        loop {
+            #[cfg(feature = "std")]
+            if let Some(d) = deadline
+                && nixie_time::Instant::now() >= d
+            {
+                return (SolverResult::Unknown, Vec::new());
+            }
+
+            let round = self.run_cdcl_t_round(manager, false, false, Some(&sat_lits));
+            match round.sat_result {
+                SatResult::Unsat => {
+                    let verdict = self.finalize_unsat_outcome();
+                    if verdict != SolverResult::Unsat {
+                        return (verdict, Vec::new());
+                    }
+                    let core_indices: Vec<usize> = match round.core_lits {
+                        Some(core_lits) => {
+                            let mut indices: Vec<usize> = Vec::with_capacity(core_lits.len());
+                            for cl in core_lits {
+                                if let Some(&(idx, _)) =
+                                    encoded_assumps.iter().find(|&&(_, l)| l == cl)
+                                {
+                                    indices.push(idx);
+                                }
+                            }
+                            indices.sort_unstable();
+                            indices.dedup();
+                            indices
+                        }
+                        None => (0..assumptions.len()).collect(),
+                    };
+                    return (SolverResult::Unsat, core_indices);
+                }
+                SatResult::Unknown => {
+                    return (SolverResult::Unknown, Vec::new());
+                }
+                SatResult::Sat => {
+                    if let Some(action) = self.handle_lia_branch_refinement(
+                        manager,
+                        round.resource_exhausted,
+                        round.may_branch_round,
+                    ) {
+                        match action {
+                            RoundAction::Continue => continue,
+                            RoundAction::Done(res) => return (res, Vec::new()),
+                        }
+                    }
+
+                    if let Some(action) =
+                        self.handle_theory_refinements(manager, &mut state, round.arrangement_pairs)
+                    {
+                        match action {
+                            RoundAction::Continue => continue,
+                            RoundAction::Done(res) => return (res, Vec::new()),
+                        }
+                    }
+
+                    match self.finalize_qf_sat(manager, &mut state, round.colocated_split_pairs) {
+                        RoundAction::Continue => continue,
+                        RoundAction::Done(SolverResult::Sat) => {
+                            if self.arith_defs_incomplete(manager) && arith_def_rounds < 4 {
+                                let before = self.arith_enc.arith_defined_terms.len();
+                                self.instantiate_arith_axioms(manager);
+                                if self.arith_enc.arith_defined_terms.len() > before {
+                                    arith_def_rounds += 1;
+                                    self.rebase_theory_state(RebaseReason::Round);
+                                    continue;
+                                }
+                            }
+                            self.recover_ground_model_definitions(manager);
+                            let refutes = self.model_refutes_terms(assumptions, manager);
+                            if self.asserted.encode_depth_exceeded
+                                || self.arith_defs_incomplete(manager)
+                                || refutes != model_eval::ModelRefutation::No
+                            {
+                                self.outcome.model = None;
+                                return (SolverResult::Unknown, Vec::new());
+                            }
+                            return (SolverResult::Sat, Vec::new());
+                        }
+                        RoundAction::Done(res) => return (res, Vec::new()),
+                    }
+                }
+            }
+        }
+    }
     /// built from the current candidate model and verified.
     ///
     /// This is the honest route from "the ground search is satisfied" to `sat`

@@ -10,7 +10,8 @@ on three arithmetic tracks of the CHC-COMP 2026 benchmarks:
 Specification: [`spec/system/model-checking.md`](../../spec/system/model-checking.md) §4,
 [`spec/system/cli.md`](../../spec/system/cli.md) §4.
 Corpus guide: [`agent/memory/guides/corpora.md`](../../agent/memory/guides/corpora.md).
-Recorded measurements: [`agent/memory/studies/2026-12-11-spacer-mbp.md`](../../agent/memory/studies/2026-12-11-spacer-mbp.md).
+Recorded measurements: [`agent/memory/studies/2026-12-11-spacer-mbp.md`](../../agent/memory/studies/2026-12-11-spacer-mbp.md),
+[`agent/memory/studies/2026-12-12-spacer-incremental-gg.md`](../../agent/memory/studies/2026-12-12-spacer-incremental-gg.md).
 
 ## Files
 

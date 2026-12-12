@@ -2918,10 +2918,31 @@ impl Solver {
                 continue;
             }
             match self.trail.reason(var) {
-                Reason::Decision | Reason::Theory => {
+                Reason::Decision => {
                     // A decision root above level 0: if it is one of our
                     // assumptions, it belongs in the core.
                     if let Some(&alit) = assumption_of.get(&vi)
+                        && in_core.insert(alit)
+                    {
+                        core.push(alit);
+                    }
+                }
+                Reason::Theory => {
+                    // A lazily explained theory propagation: resolve through
+                    // its stored antecedent tail so every assumption that drove
+                    // the theory deduction is attributed into the core.
+                    if let Some(tail) = self.theory_reason_tail(var).cloned() {
+                        for lit in tail {
+                            let av = lit.var();
+                            if self.trail.level(av) > 0 {
+                                let avi = av.index();
+                                if avi < self.analysis.seen.len() && !self.analysis.seen[avi] {
+                                    self.analysis.seen[avi] = true;
+                                    touched.push(avi);
+                                }
+                            }
+                        }
+                    } else if let Some(&alit) = assumption_of.get(&vi)
                         && in_core.insert(alit)
                     {
                         core.push(alit);

@@ -1186,6 +1186,32 @@ impl Solver {
         ModelRefutation::No
     }
 
+    /// Check whether the current candidate model refutes any term in `terms`
+    /// (used by [`Self::check_assuming_with_core`] to verify temporary
+    /// assumption terms that are not in `self.asserted.assertions`).
+    pub(super) fn model_refutes_terms(
+        &self,
+        terms: &[TermId],
+        manager: &TermManager,
+    ) -> ModelRefutation {
+        let Some(model) = self.outcome.model.as_ref() else {
+            return ModelRefutation::No;
+        };
+        let mut pass_memo: FxHashMap<(TermId, u32), EvalOutcome> = FxHashMap::default();
+        for &term in terms {
+            match self.eval_assertion_settled(term, model, manager, &mut pass_memo) {
+                EvalOutcome::Value(EvalVal::Bool(false)) => {
+                    return ModelRefutation::Genuine;
+                }
+                EvalOutcome::Unrepresentable => {
+                    return ModelRefutation::Unrepresentable;
+                }
+                _ => {}
+            }
+        }
+        ModelRefutation::No
+    }
+
     /// **Certificate** gate: every assertion evaluates to `true` under the
     /// current model, concretely.
     ///

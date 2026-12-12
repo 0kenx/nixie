@@ -4,9 +4,13 @@
 //! conjunction of quantifier-free literals `L` such that:
 //! - `M ⊨ L`,
 //! - `L ⇒ φ`,
-//! - arithmetic `ite` nodes are split according to `M`, and
-//! - every `Bool`-sorted target variable with a value in `M` is projected by
-//!   substituting `b ↦ M(b)`.
+//! - arithmetic `ite` nodes are split according to `M`,
+//! - Boolean definitions `(= b expr)` for projected Bool variables `b` are
+//!   eliminated by exact Destructive Equality Resolution (`∃b. (b = expr) ∧ ψ(b)
+//!   ≡ ψ[b := expr]`) so unchanged Boolean state variables (`(= b' b)`) are
+//!   never spuriously pinned to concrete values, and
+//! - any remaining `Bool`-sorted target variable with a value in `M` is
+//!   projected by substituting `b ↦ M(b)`.
 
 use super::Model;
 use super::eval::{EvalVal, eval_term};
@@ -18,7 +22,7 @@ use crate::prelude::*;
 pub(super) struct Imp {
     /// Conjunctive literals `L` with `M ⊨ L` and `L ⇒ φ`.
     pub(super) literals: Vec<TermId>,
-    /// `Bool`-sorted target variables eliminated by `b ↦ M(b)`.
+    /// `Bool`-sorted target variables eliminated by DER or `b ↦ M(b)`.
     pub(super) eliminated_bools: Vec<Spur>,
 }
 
@@ -39,7 +43,8 @@ pub(super) fn extract(
         return None;
     }
 
-    // Substitute every Bool-sorted projected variable that has a value in `model`.
+    // Collect every Bool-sorted projected variable with a model assignment.
+    let mut bool_proj_terms: FxHashSet<TermId> = FxHashSet::default();
     let mut bool_subst: FxHashMap<TermId, TermId> = FxHashMap::default();
     let mut eliminated_bools: Vec<Spur> = Vec::new();
     for (&term_id, &bval) in &model.bools {
@@ -48,6 +53,7 @@ pub(super) fn extract(
             && let TermKind::Var(spur) = node.kind
             && vars.contains(&spur)
         {
+            bool_proj_terms.insert(term_id);
             bool_subst.insert(term_id, tm.mk_bool(bval));
             eliminated_bools.push(spur);
         }
@@ -57,249 +63,406 @@ pub(super) fn extract(
     let mut visited: FxHashSet<(TermId, bool)> = FxHashSet::default();
     let mut literals: Vec<TermId> = Vec::new();
     let mut lit_seen: FxHashSet<TermId> = FxHashSet::default();
+    // Persistent DER map `v ↦ rhs` for projected Bool variables eliminated by
+    // exact equality resolution, so any later worklist item referencing `v` is
+    // forwarded to `rhs` instead of being silently dropped.
+    let mut der_map: FxHashMap<TermId, TermId> = FxHashMap::default();
+    let mut forced_bools: FxHashMap<TermId, bool> = FxHashMap::default();
+    let mut deferred_bool_eqs: Vec<(TermId, TermId)> = Vec::new();
 
-    let mut push_lit = |lit: TermId| {
-        if lit_seen.insert(lit) {
-            literals.push(lit);
-        }
-    };
+    loop {
+        while let Some((term, pol)) = worklist.pop() {
+            if !visited.insert((term, pol)) {
+                continue;
+            }
+            let node = tm.get(term).cloned()?;
 
-    while let Some((term, pol)) = worklist.pop() {
-        if !visited.insert((term, pol)) {
-            continue;
-        }
-        let node = tm.get(term).cloned()?;
-
-        match &node.kind {
-            TermKind::True => {
-                if !pol {
-                    return None;
-                }
-            }
-            TermKind::False => {
-                if pol {
-                    return None;
-                }
-            }
-            TermKind::Not(a) => {
-                worklist.push((*a, !pol));
-            }
-            TermKind::And(args) => {
-                if pol {
-                    for &a in args.iter().rev() {
-                        worklist.push((a, true));
-                    }
-                } else {
-                    // Pick one conjunct that evaluates to false in `model`.
-                    let chosen = choose_matching(args, false, tm, model, &mut eval_memo, vars)?;
-                    worklist.push((chosen, false));
-                }
-            }
-            TermKind::Or(args) => {
-                if pol {
-                    // Pick one disjunct that evaluates to true in `model`.
-                    let chosen = choose_matching(args, true, tm, model, &mut eval_memo, vars)?;
-                    worklist.push((chosen, true));
-                } else {
-                    for &a in args.iter().rev() {
-                        worklist.push((a, false));
-                    }
-                }
-            }
-            TermKind::Implies(a, b) => {
-                if pol {
-                    let b_true =
-                        eval_term(*b, tm, model, &mut eval_memo) == Some(EvalVal::Bool(true));
-                    let a_false =
-                        eval_term(*a, tm, model, &mut eval_memo) == Some(EvalVal::Bool(false));
-                    if b_true && (!a_false || !mentions_any(*b, tm, vars)) {
-                        worklist.push((*b, true));
-                    } else if a_false {
-                        worklist.push((*a, false));
-                    } else if b_true {
-                        worklist.push((*b, true));
-                    } else {
+            match &node.kind {
+                TermKind::True => {
+                    if !pol {
                         return None;
                     }
-                } else {
-                    worklist.push((*a, true));
-                    worklist.push((*b, false));
                 }
-            }
-            TermKind::Xor(a, b) => {
-                let va = eval_term(*a, tm, model, &mut eval_memo)?.as_bool()?;
-                let vb = eval_term(*b, tm, model, &mut eval_memo)?.as_bool()?;
-                if (va ^ vb) != pol {
-                    return None;
-                }
-                worklist.push((*a, va));
-                worklist.push((*b, vb));
-            }
-            TermKind::Ite(c, t, e) => {
-                let vc = eval_term(*c, tm, model, &mut eval_memo)?.as_bool()?;
-                worklist.push((*c, vc));
-                if vc {
-                    worklist.push((*t, pol));
-                } else {
-                    worklist.push((*e, pol));
-                }
-            }
-            TermKind::Let { bindings, body } => {
-                let mut subst_map: FxHashMap<TermId, TermId> = FxHashMap::default();
-                for &(name, val) in bindings {
-                    if let Some(val_sort) = tm.get(val).map(|t| t.sort) {
-                        let var_name = tm.resolve_str(name).to_string();
-                        let v = tm.mk_var(&var_name, val_sort);
-                        subst_map.insert(v, val);
+                TermKind::False => {
+                    if pol {
+                        return None;
                     }
                 }
-                let expanded = tm.substitute(*body, &subst_map);
-                worklist.push((expanded, pol));
-            }
-            TermKind::Eq(a, b) => {
-                let lhs_sort = tm.get(*a).map(|t| t.sort);
-                if lhs_sort == Some(tm.sorts.bool_sort) {
+                TermKind::Not(a) => {
+                    worklist.push((*a, !pol));
+                }
+                TermKind::And(args) => {
+                    if pol {
+                        for &a in args.iter().rev() {
+                            worklist.push((a, true));
+                        }
+                    } else {
+                        let chosen = choose_matching(args, false, tm, model, &mut eval_memo, vars)?;
+                        worklist.push((chosen, false));
+                    }
+                }
+                TermKind::Or(args) => {
+                    if pol {
+                        let chosen = choose_matching(args, true, tm, model, &mut eval_memo, vars)?;
+                        worklist.push((chosen, true));
+                    } else {
+                        for &a in args.iter().rev() {
+                            worklist.push((a, false));
+                        }
+                    }
+                }
+                TermKind::Implies(a, b) => {
+                    if pol {
+                        let b_true =
+                            eval_term(*b, tm, model, &mut eval_memo) == Some(EvalVal::Bool(true));
+                        let a_false =
+                            eval_term(*a, tm, model, &mut eval_memo) == Some(EvalVal::Bool(false));
+                        if b_true && (!a_false || !mentions_any(*b, tm, vars)) {
+                            worklist.push((*b, true));
+                        } else if a_false {
+                            worklist.push((*a, false));
+                        } else if b_true {
+                            worklist.push((*b, true));
+                        } else {
+                            return None;
+                        }
+                    } else {
+                        worklist.push((*a, true));
+                        worklist.push((*b, false));
+                    }
+                }
+                TermKind::Xor(a, b) => {
                     let va = eval_term(*a, tm, model, &mut eval_memo)?.as_bool()?;
                     let vb = eval_term(*b, tm, model, &mut eval_memo)?.as_bool()?;
-                    if (va == vb) != pol {
+                    if (va ^ vb) != pol {
                         return None;
                     }
                     worklist.push((*a, va));
                     worklist.push((*b, vb));
-                } else if lhs_sort == Some(tm.sorts.int_sort)
-                    || lhs_sort == Some(tm.sorts.real_sort)
-                {
-                    let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
-                    let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
-                    if pol {
-                        let eq = tm.mk_eq(a2, b2);
-                        push_lit(eq);
+                }
+                TermKind::Ite(c, t, e) => {
+                    let vc = eval_term(*c, tm, model, &mut eval_memo)?.as_bool()?;
+                    worklist.push((*c, vc));
+                    if vc {
+                        worklist.push((*t, pol));
                     } else {
-                        let va = eval_term(a2, tm, model, &mut eval_memo)?.arith()?.clone();
-                        let vb = eval_term(b2, tm, model, &mut eval_memo)?.arith()?.clone();
-                        if va < vb {
-                            let lt = tm.mk_lt(a2, b2);
-                            push_lit(lt);
-                        } else if va > vb {
-                            let lt = tm.mk_lt(b2, a2);
-                            push_lit(lt);
-                        } else {
+                        worklist.push((*e, pol));
+                    }
+                }
+                TermKind::Let { bindings, body } => {
+                    let mut subst_map: FxHashMap<TermId, TermId> = FxHashMap::default();
+                    for &(name, val) in bindings {
+                        if let Some(val_sort) = tm.get(val).map(|t| t.sort) {
+                            let var_name = tm.resolve_str(name).to_string();
+                            let v = tm.mk_var(&var_name, val_sort);
+                            subst_map.insert(v, val);
+                        }
+                    }
+                    let expanded = tm.substitute(*body, &subst_map);
+                    worklist.push((expanded, pol));
+                }
+                TermKind::Eq(a, b) => {
+                    let lhs_sort = tm.get(*a).map(|t| t.sort);
+                    if lhs_sort == Some(tm.sorts.bool_sort) {
+                        if pol {
+                            // Defer `(= v rhs)` when either side is a projected
+                            // Bool variable not yet DER-eliminated and not
+                            // occurring in the other side.
+                            if bool_proj_terms.contains(a)
+                                && !der_map.contains_key(a)
+                                && !mentions_term(*b, *a, tm)
+                            {
+                                deferred_bool_eqs.push((*a, *b));
+                                continue;
+                            }
+                            if bool_proj_terms.contains(b)
+                                && !der_map.contains_key(b)
+                                && !mentions_term(*a, *b, tm)
+                            {
+                                deferred_bool_eqs.push((*b, *a));
+                                continue;
+                            }
+                        }
+                        let va = eval_term(*a, tm, model, &mut eval_memo)?.as_bool()?;
+                        let vb = eval_term(*b, tm, model, &mut eval_memo)?.as_bool()?;
+                        if (va == vb) != pol {
                             return None;
                         }
-                    }
-                } else {
-                    let lit = if pol { term } else { tm.mk_not(term) };
-                    push_lit(lit);
-                }
-            }
-            TermKind::Distinct(args) => {
-                let elem_sort = args.first().and_then(|&a| tm.get(a).map(|t| t.sort));
-                if elem_sort == Some(tm.sorts.int_sort) || elem_sort == Some(tm.sorts.real_sort) {
-                    let mut pairs: Vec<(TermId, num_rational::BigRational)> =
-                        Vec::with_capacity(args.len());
-                    for &a in args {
-                        let a2 = elim_arith_ite(a, tm, model, &mut eval_memo, &mut worklist);
-                        let v = eval_term(a2, tm, model, &mut eval_memo)?.arith()?.clone();
-                        pairs.push((a2, v));
-                    }
-                    if pol {
-                        pairs.sort_by(|(_, v1), (_, v2)| v1.cmp(v2));
-                        for w in pairs.windows(2) {
-                            if w[0].1 >= w[1].1 {
+                        worklist.push((*a, va));
+                        worklist.push((*b, vb));
+                    } else if lhs_sort == Some(tm.sorts.int_sort)
+                        || lhs_sort == Some(tm.sorts.real_sort)
+                    {
+                        let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
+                        let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
+                        if pol {
+                            let eq = tm.mk_eq(a2, b2);
+                            if lit_seen.insert(eq) {
+                                literals.push(eq);
+                            }
+                        } else {
+                            let va = eval_term(a2, tm, model, &mut eval_memo)?.arith()?.clone();
+                            let vb = eval_term(b2, tm, model, &mut eval_memo)?.arith()?.clone();
+                            if va < vb {
+                                let lt = tm.mk_lt(a2, b2);
+                                if lit_seen.insert(lt) {
+                                    literals.push(lt);
+                                }
+                            } else if va > vb {
+                                let lt = tm.mk_lt(b2, a2);
+                                if lit_seen.insert(lt) {
+                                    literals.push(lt);
+                                }
+                            } else {
                                 return None;
                             }
-                            let lt = tm.mk_lt(w[0].0, w[1].0);
-                            push_lit(lt);
                         }
                     } else {
-                        let mut found = None;
-                        'outer: for i in 0..pairs.len() {
-                            for j in (i + 1)..pairs.len() {
-                                if pairs[i].1 == pairs[j].1 {
-                                    found = Some((pairs[i].0, pairs[j].0));
-                                    break 'outer;
+                        let lit = if pol { term } else { tm.mk_not(term) };
+                        if lit_seen.insert(lit) {
+                            literals.push(lit);
+                        }
+                    }
+                }
+                TermKind::Distinct(args) => {
+                    let elem_sort = args.first().and_then(|&a| tm.get(a).map(|t| t.sort));
+                    if elem_sort == Some(tm.sorts.int_sort) || elem_sort == Some(tm.sorts.real_sort)
+                    {
+                        let mut pairs: Vec<(TermId, num_rational::BigRational)> =
+                            Vec::with_capacity(args.len());
+                        for &a in args {
+                            let a2 = elim_arith_ite(a, tm, model, &mut eval_memo, &mut worklist);
+                            let v = eval_term(a2, tm, model, &mut eval_memo)?.arith()?.clone();
+                            pairs.push((a2, v));
+                        }
+                        if pol {
+                            pairs.sort_by(|(_, v1), (_, v2)| v1.cmp(v2));
+                            for w in pairs.windows(2) {
+                                if w[0].1 >= w[1].1 {
+                                    return None;
+                                }
+                                let lt = tm.mk_lt(w[0].0, w[1].0);
+                                if lit_seen.insert(lt) {
+                                    literals.push(lt);
                                 }
                             }
+                        } else {
+                            let mut found = None;
+                            'outer: for i in 0..pairs.len() {
+                                for j in (i + 1)..pairs.len() {
+                                    if pairs[i].1 == pairs[j].1 {
+                                        found = Some((pairs[i].0, pairs[j].0));
+                                        break 'outer;
+                                    }
+                                }
+                            }
+                            let (x, y) = found?;
+                            let eq = tm.mk_eq(x, y);
+                            if lit_seen.insert(eq) {
+                                literals.push(eq);
+                            }
                         }
-                        let (x, y) = found?;
-                        let eq = tm.mk_eq(x, y);
-                        push_lit(eq);
+                    } else if elem_sort == Some(tm.sorts.bool_sort) && args.len() == 2 {
+                        let va = eval_term(args[0], tm, model, &mut eval_memo)?.as_bool()?;
+                        let vb = eval_term(args[1], tm, model, &mut eval_memo)?.as_bool()?;
+                        if (va != vb) != pol {
+                            return None;
+                        }
+                        worklist.push((args[0], va));
+                        worklist.push((args[1], vb));
+                    } else {
+                        let lit = if pol { term } else { tm.mk_not(term) };
+                        if lit_seen.insert(lit) {
+                            literals.push(lit);
+                        }
                     }
-                } else if elem_sort == Some(tm.sorts.bool_sort) && args.len() == 2 {
-                    let va = eval_term(args[0], tm, model, &mut eval_memo)?.as_bool()?;
-                    let vb = eval_term(args[1], tm, model, &mut eval_memo)?.as_bool()?;
-                    if (va != vb) != pol {
-                        return None;
+                }
+                TermKind::Lt(a, b) => {
+                    let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
+                    let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
+                    let lit = if pol {
+                        tm.mk_lt(a2, b2)
+                    } else {
+                        tm.mk_le(b2, a2)
+                    };
+                    if lit_seen.insert(lit) {
+                        literals.push(lit);
                     }
-                    worklist.push((args[0], va));
-                    worklist.push((args[1], vb));
-                } else {
+                }
+                TermKind::Le(a, b) => {
+                    let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
+                    let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
+                    let lit = if pol {
+                        tm.mk_le(a2, b2)
+                    } else {
+                        tm.mk_lt(b2, a2)
+                    };
+                    if lit_seen.insert(lit) {
+                        literals.push(lit);
+                    }
+                }
+                TermKind::Gt(a, b) => {
+                    let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
+                    let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
+                    let lit = if pol {
+                        tm.mk_lt(b2, a2)
+                    } else {
+                        tm.mk_le(a2, b2)
+                    };
+                    if lit_seen.insert(lit) {
+                        literals.push(lit);
+                    }
+                }
+                TermKind::Ge(a, b) => {
+                    let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
+                    let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
+                    let lit = if pol {
+                        tm.mk_le(b2, a2)
+                    } else {
+                        tm.mk_lt(a2, b2)
+                    };
+                    if lit_seen.insert(lit) {
+                        literals.push(lit);
+                    }
+                }
+                TermKind::Var(_) if node.sort == tm.sorts.bool_sort => {
+                    if let Some(&rhs) = der_map.get(&term) {
+                        worklist.push((rhs, pol));
+                    } else if bool_proj_terms.contains(&term) {
+                        if model.get_bool(term) != Some(pol) {
+                            return None;
+                        }
+                        if let Some(&prev) = forced_bools.get(&term)
+                            && prev != pol
+                        {
+                            return None;
+                        }
+                        forced_bools.insert(term, pol);
+                    } else {
+                        let lit = if pol { term } else { tm.mk_not(term) };
+                        if lit_seen.insert(lit) {
+                            literals.push(lit);
+                        }
+                    }
+                }
+                _ => {
                     let lit = if pol { term } else { tm.mk_not(term) };
-                    push_lit(lit);
+                    if lit_seen.insert(lit) {
+                        literals.push(lit);
+                    }
                 }
             }
-            TermKind::Lt(a, b) => {
-                let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
-                let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
-                let lit = if pol {
-                    tm.mk_lt(a2, b2)
-                } else {
-                    tm.mk_le(b2, a2)
-                };
-                push_lit(lit);
+        }
+
+        // Resolve deferred Bool equalities `(= v rhs)` by exact DER:
+        // - If `v` has a forced polarity `pol` from `forced_bools`, `(= v rhs) ∧ (v = pol)`
+        //   reduces to `(rhs, pol)` pushed back onto `worklist`.
+        // - If `v` is mentioned in another deferred equality's RHS (or appears twice
+        //   as LHS), substitute `v ↦ rhs` across remaining deferred equalities
+        //   (converting a duplicate LHS `(= v rhs2)` into `(= rhs rhs2)` on `worklist`)
+        //   and eliminate `v` cleanly!
+        // - If `v` does not appear anywhere else (unchanged Bool state variable
+        //   like `(= b' b)`), `∃v. (= v rhs)` is `true` – drop it without pinning `rhs`!
+        if deferred_bool_eqs.is_empty() {
+            break;
+        }
+
+        let mut remaining_eqs = Vec::new();
+        let mut made_progress = false;
+        let eqs = core::mem::take(&mut deferred_bool_eqs);
+        let mut idx = 0;
+        let mut eqs = eqs;
+
+        while idx < eqs.len() {
+            let (v, mut rhs) = eqs[idx];
+            idx += 1;
+            if !der_map.is_empty() {
+                rhs = tm.substitute(rhs, &der_map);
             }
-            TermKind::Le(a, b) => {
-                let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
-                let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
-                let lit = if pol {
-                    tm.mk_le(a2, b2)
-                } else {
-                    tm.mk_lt(b2, a2)
-                };
-                push_lit(lit);
+            if let Some(&existing_rhs) = der_map.get(&v) {
+                if existing_rhs != rhs {
+                    let eq = tm.mk_eq(existing_rhs, rhs);
+                    worklist.push((eq, true));
+                }
+                made_progress = true;
+                continue;
             }
-            TermKind::Gt(a, b) => {
-                let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
-                let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
-                let lit = if pol {
-                    tm.mk_lt(b2, a2)
-                } else {
-                    tm.mk_le(a2, b2)
-                };
-                push_lit(lit);
+            if v == rhs {
+                made_progress = true;
+                continue;
             }
-            TermKind::Ge(a, b) => {
-                let a2 = elim_arith_ite(*a, tm, model, &mut eval_memo, &mut worklist);
-                let b2 = elim_arith_ite(*b, tm, model, &mut eval_memo, &mut worklist);
-                let lit = if pol {
-                    tm.mk_le(b2, a2)
-                } else {
-                    tm.mk_lt(a2, b2)
-                };
-                push_lit(lit);
+            if mentions_term(rhs, v, tm) {
+                remaining_eqs.push((v, rhs));
+                continue;
             }
-            TermKind::Var(spur) if node.sort == tm.sorts.bool_sort => {
-                // If this Boolean variable is projected, substituting `b ↦ M(b)`
-                // turns the satisfied literal into `true`.
-                if bool_subst.contains_key(&term) {
-                    if model.get_bool(term) != Some(pol) {
-                        return None;
-                    }
-                } else {
-                    let lit = if pol { term } else { tm.mk_not(term) };
-                    push_lit(lit);
+            // Check whether `v` appears inside any emitted opaque literal.
+            let in_lits = literals.iter().any(|&lit| mentions_term(lit, v, tm));
+            if in_lits {
+                remaining_eqs.push((v, rhs));
+                continue;
+            }
+
+            // Record `v ↦ rhs` in `der_map`, keeping `der_map` idempotent.
+            let mut single_subst = FxHashMap::default();
+            single_subst.insert(v, rhs);
+            for existing in der_map.values_mut() {
+                if mentions_term(*existing, v, tm) {
+                    *existing = tm.substitute(*existing, &single_subst);
                 }
             }
-            _ => {
-                let lit = if pol { term } else { tm.mk_not(term) };
-                push_lit(lit);
+            der_map.insert(v, rhs);
+
+            if let Some(pol) = forced_bools.remove(&v) {
+                worklist.push((rhs, pol));
             }
+            for rem in &mut eqs[idx..] {
+                if rem.0 == v {
+                    let eq = tm.mk_eq(rhs, rem.1);
+                    worklist.push((eq, true));
+                    rem.0 = rem.1;
+                } else if mentions_term(rem.1, v, tm) {
+                    rem.1 = tm.substitute(rem.1, &single_subst);
+                }
+            }
+            for rem in &mut remaining_eqs {
+                if rem.0 == v {
+                    let eq = tm.mk_eq(rhs, rem.1);
+                    worklist.push((eq, true));
+                    rem.0 = rem.1;
+                } else if mentions_term(rem.1, v, tm) {
+                    rem.1 = tm.substitute(rem.1, &single_subst);
+                }
+            }
+            made_progress = true;
+        }
+
+        if !remaining_eqs.is_empty() {
+            if !made_progress {
+                // Fall back to model-value splitting for any unresolvable cycle/opaque eq.
+                for (a, b) in remaining_eqs {
+                    if a == b {
+                        continue;
+                    }
+                    let va = eval_term(a, tm, model, &mut eval_memo)?.as_bool()?;
+                    let vb = eval_term(b, tm, model, &mut eval_memo)?.as_bool()?;
+                    if va != vb {
+                        return None;
+                    }
+                    worklist.push((a, va));
+                    worklist.push((b, vb));
+                }
+            } else {
+                deferred_bool_eqs = remaining_eqs;
+            }
+        }
+
+        if worklist.is_empty() && deferred_bool_eqs.is_empty() {
+            break;
         }
     }
 
-    // Apply `bool_subst` to all emitted literals so a projected Bool variable
-    // occurring inside an opaque subterm (e.g. a UF argument or unexpanded ite)
-    // is also eliminated soundly.
+    // Apply `bool_subst` (`b ↦ M(b)`) to any projected Bool variable still
+    // occurring inside an emitted opaque literal.
     if !bool_subst.is_empty() {
         let mut final_lits = Vec::with_capacity(literals.len());
         let mut seen = FxHashSet::default();
@@ -348,6 +511,28 @@ fn choose_matching(
         }
     }
     fallback
+}
+
+/// Iterative check whether `root` mentions a specific term `target`.
+fn mentions_term(root: TermId, target: TermId, tm: &TermManager) -> bool {
+    if root == target {
+        return true;
+    }
+    let mut stack = vec![root];
+    let mut visited = FxHashSet::default();
+    while let Some(id) = stack.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        if id == target {
+            return true;
+        }
+        let Some(node) = tm.get(id) else {
+            continue;
+        };
+        stack.extend(crate::ast::traversal::get_children(&node.kind));
+    }
+    false
 }
 
 /// Iterative check whether `root` mentions any variable in `vars`.
