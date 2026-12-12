@@ -14,7 +14,599 @@ set -eu
 out="${1:-/tmp/nixie-129}"
 mkdir -p "$out"
 
-cat > "$out/narrow.py" <<'TOOL_0_END'
+# The tools of the #129 items half as they stand at the end of the second half
+# (all ten library crates).  `sh` this file into an existing directory:
+#   mkdir -p /tmp/nixie-129 && sh 2026-12-11-issue-129-items-half.tools.sh /tmp/nixie-129
+# then read the handoff's "how to continue" and "what the tools got wrong"
+# before running anything: the scratch directory is hard-coded
+# (/tmp/nixie-129), the worktree is NIXIE_SWEEP_WORKTREE (default
+# /media/data/proj/nixie-wt-129), and every tool is session-local.
+#
+#   census.py mkroots.py rootreach.py   classify: what production reaches
+#   run.sh chk.sh narrow.py usefix.py dead.py fix.py   the loop (one compile, two verdicts)
+#   post.py librebuild.py restore.py prune.py fieldgate.py docfix.py   the by-hand passes
+#   verify.sh test_tools.py produse.py
+
+cat > "$out/census.py" <<'TOOL_0_END'
+#!/usr/bin/env python3
+"""Exploratory census for issue #129's items half.
+
+For every `pub` item the ratchet reports (name of 8+ characters that no
+other crate's sources name), record its position and who names it:
+  - `src`:   occurrences of the identifier elsewhere in the crate's `src/`
+  - `own`:   occurrences in the crate's `tests/`, `benches/`, `examples/`
+  - `md`:    occurrences in any `*.md` under the repository (guides, spec,
+             READMEs), i.e. the documented surface
+  - `doc`:   occurrences in doc comments of any crate's `.rs` (rustdoc
+             examples and links)
+Writes `/tmp/nixie-129/census.json`.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+LIBRARY = [
+    "nixie-base", "nixie-core", "nixie-math", "nixie-sat", "nixie-nlsat",
+    "nixie-theories", "nixie-solver", "nixie-proof", "nixie-spacer", "nixie-opt",
+]
+# Exactly what scripts/unreachable_pub.py scans (as of its #129 fix): every
+# workspace member's directory and the fuzz targets.
+import json, subprocess
+_meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+CONSUMERS = sorted({(ROOT / pathlib.Path(p["manifest_path"]).resolve().parent).resolve() for p in _meta["packages"]}) + [ROOT / "fuzz"]
+ITEM = re.compile(
+    r"^(\s*)pub\s+(?:async\s+|unsafe\s+|const\s+)*(fn|struct|enum|trait|type|const|static)\s+([A-Za-z_][A-Za-z0-9_]*)",
+    re.MULTILINE,
+)
+MODULE = re.compile(r"^\s*pub\s+mod\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
+IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MIN_LEN = 8
+COMMON = {"iter_mut", "into_iter", "from_str", "to_string", "from_str_radix", "as_str", "default"}
+
+
+def sources(root: pathlib.Path) -> list[pathlib.Path]:
+    if not root.exists():
+        return []
+    return [p for p in root.rglob("*.rs") if "target" not in p.parts and "/.git/" not in str(p)]
+
+
+def idents_of(files) -> set[str]:
+    out: set[str] = set()
+    for p in files:
+        out.update(IDENT.findall(p.read_text(encoding="utf-8", errors="replace")))
+    return out
+
+
+def main() -> None:
+    crate_files = {c.name: sources(c) for c in CONSUMERS if c.exists()}
+    consumer_idents = {name: idents_of(files) for name, files in crate_files.items()}
+
+    md_idents: set[str] = set()
+    for p in ROOT.rglob("*.md"):
+        parts = p.parts
+        if "target" in parts or "/.git/" in str(p) or "node_modules" in parts or parts[len(ROOT.parts)] in {
+            "outputs", "precompile", "tmp", "target-bench", "bench", "satcomp2024", "satcomp2025", "satlib",
+        }:
+            continue
+        try:
+            md_idents.update(IDENT.findall(p.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            pass
+
+    # Doc comments of every .rs file under the repository (rustdoc examples).
+    doc_idents: set[str] = set()
+    doc_line = re.compile(r"^\s*///|^\s*//!|^\s*/\*|^\s*\*")
+    for p in ROOT.rglob("*.rs"):
+        parts = p.parts
+        if "target" in parts or "/.git/" in str(p) or parts[len(ROOT.parts)] in {
+            "outputs", "precompile", "tmp", "target-bench",
+        }:
+            continue
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if doc_line.match(line):
+                doc_idents.update(IDENT.findall(line))
+
+    rows = []
+    for crate in LIBRARY:
+        croot = ROOT / crate
+        if not croot.exists():
+            continue
+        src = sources(croot / "src")
+        own = sources(croot / "tests") + sources(croot / "benches") + sources(croot / "examples")
+        outside = set().union(*(v for k, v in consumer_idents.items() if k != crate))
+        src_text = {p: p.read_text(encoding="utf-8", errors="replace") for p in src}
+        own_text = {p: p.read_text(encoding="utf-8", errors="replace") for p in own}
+        # Name -> number of files of the crate's own src naming it.
+        src_naming: dict[str, int] = {}
+        for p, text in src_text.items():
+            for n in set(IDENT.findall(text)):
+                src_naming[n] = src_naming.get(n, 0) + 1
+        own_naming: dict[str, int] = {}
+        for p, text in own_text.items():
+            for n in set(IDENT.findall(text)):
+                own_naming[n] = own_naming.get(n, 0) + 1
+        for p, text in src_text.items():
+            rel = str(p.relative_to(ROOT))
+            for m in ITEM.finditer(text):
+                kind, name = m.group(2), m.group(3)
+                if len(name) < MIN_LEN or name in COMMON or name in outside:
+                    continue
+                occurrences = len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text))
+                # the position of the keyword, not of the match: `^\s*` starts
+                # at a blank line above an undocumented item, one line too high
+                kw = text.rfind("pub", 0, m.start(2))
+                line_start = text.rfind("\n", 0, kw) + 1
+                line = text.count("\n", 0, kw) + 1
+                rows.append({
+                    "crate": crate, "path": rel, "line": line, "col": kw - line_start + 1,
+                    "kind": kind, "name": name,
+                    "src_files": src_naming.get(name, 0),       # files of own src naming it (incl. its own)
+                    "own_files": own_naming.get(name, 0),       # own tests/benches/examples naming it
+                    "md": name in md_idents, "doc": name in doc_idents,
+                    "occ": occurrences,                         # occurrences in the defining file
+                })
+            for m in MODULE.finditer(text):
+                name = m.group(1)
+                if len(name) < MIN_LEN or name in COMMON or name in outside:
+                    continue
+                line = text.count("\n", 0, m.start()) + 1
+                rows.append({
+                    "crate": crate, "path": rel, "line": line, "col": 1, "kind": "mod", "name": name,
+                    "src_files": src_naming.get(name, 0), "own_files": own_naming.get(name, 0),
+                    "md": name in md_idents, "doc": name in doc_idents, "occ": 0,
+                })
+    out = pathlib.Path("/tmp/nixie-129/census.json")
+    out.write_text(json.dumps(rows))
+    print(f"{len(rows)} rows -> {out}")
+
+
+if __name__ == "__main__":
+    main()
+TOOL_0_END
+chmod +x "$out/census.py"
+
+cat > "$out/mkroots.py" <<'TOOL_1_END'
+#!/usr/bin/env python3
+"""mkroots.py CRATE MODNAME – a ROOTS.json for rootreach.py from the paths other
+crates' production code names (`nixie_theories::a::b::Name`).  A segment that is a
+type of the crate is a root with all its inherent methods, a free function a
+function root; a name defined in more than one file is tied to the file under
+the module the path names, and is dropped when that module does not define it."""
+import json, pathlib, re, sys
+crate, modname = sys.argv[1], sys.argv[2]
+skip = {'target', crate, 'outputs', 'precompile', 'tmp', 'node_modules', '.git', 'agent', 'spec', 'scripts', 'docs'}
+files = []
+for d in pathlib.Path('.').iterdir():
+    if d.is_dir() and d.name not in skip:
+        files += [p for p in d.rglob('*.rs') if not p.name.endswith('tests.rs') and 'tests' not in p.parts and 'benches' not in p.parts and 'examples' not in p.parts]
+uses = set()
+IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def parse_use(text, pos, prefix, out):
+    """The item paths of the use-tree that starts at `pos` (after `modname::`),
+    with `prefix` before them: a path, `path::{..}`, `{..}` and nesting."""
+    n = len(text)
+    while pos < n and text[pos] in " \t\n":
+        pos += 1
+    if pos >= n:
+        return
+    if text[pos] == "{":
+        depth, k, item = 0, pos, ""
+        while k < n:
+            ch = text[k]
+            if ch == "{":
+                depth += 1
+                if depth > 1:
+                    item += ch
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+                item += ch
+            elif ch == "," and depth == 1:
+                if item.strip():
+                    parse_use(item, 0, prefix, out)
+                item = ""
+            elif depth >= 1:
+                item += ch
+            k += 1
+        if item.strip():
+            parse_use(item, 0, prefix, out)
+        return
+    m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[pos:])
+    if not m:
+        return
+    seg = m.group(0)
+    pos += len(seg)
+    while pos < n and text[pos] in " \t\n":
+        pos += 1
+    if text.startswith("::", pos):
+        pos2 = pos + 2
+        while pos2 < n and text[pos2] in " \t\n":
+            pos2 += 1
+        if pos2 < n and text[pos2] == "{":
+            parse_use(text, pos2, prefix + seg + "::", out)
+        else:
+            parse_use(text, pos + 2, prefix + seg + "::", out)
+        return
+    if text[pos:pos + 1] == "*":
+        out.add(prefix + "*")
+        return
+    out.add(prefix + seg)
+
+
+for p_ in files:
+    t = p_.read_text(errors="replace")
+    for m in re.finditer(r"\b" + modname + r"::", t):
+        parse_use(t, m.end(), "", uses)
+defs = {}
+for p in (pathlib.Path(crate) / 'src').rglob('*.rs'):
+    if p.name.endswith('tests.rs'): continue
+    rel = str(p.relative_to(pathlib.Path(crate) / 'src'))
+    t = p.read_text(errors='replace')
+    for m in re.finditer(r'(?m)^(\s*)(?:pub(?:\([^)]*\))?\s+)?(struct|enum|trait|fn)\s+([A-Za-z_][A-Za-z0-9_]*)', t):
+        defs.setdefault(m.group(3), []).append((m.group(2), rel, m.group(1) == ''))
+types, fns = {}, {}
+for path in sorted(uses):
+    segs = path.split('::')
+    mod_segs = []
+    for s in segs:
+        # a module segment: a directory or file of the crate
+        if (pathlib.Path(crate) / 'src' / s).is_dir() or (pathlib.Path(crate) / 'src' / (s + '.rs')).exists():
+            mod_segs.append(s)
+            continue
+        if s in defs:
+            cands = defs[s]
+            if len(cands) > 1 and mod_segs:
+                pref = '/'.join(mod_segs)
+                cands = [c for c in cands if c[1].startswith(pref + '/') or c[1] == pref + '.rs' or c[1].split('/')[0] == mod_segs[0]]
+            if len(cands) != 1:
+                print('  dropped (ambiguous):', path, [c[1] for c in defs[s]][:4]); continue
+            kind, rel, top = cands[0]
+            if kind == 'fn':
+                if top: fns[s] = rel
+                else: print('  not a free function:', path)
+            else:
+                types[s] = rel
+# a module another crate names as a whole (a glob re-export hides its items
+# from the scan): every public type and function of it is a root
+mods = set()
+# a wholesale import: `use nixie_theories::a::b;` or `use nixie_theories::a::b::*;`
+for p_ in files:
+    for m in re.finditer(r'\b(?:pub(?:\([^)]*\))?\s+)?use\s+' + modname + r'::((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)(?:::\s*\*)?\s*;', p_.read_text(errors='replace')):
+        mods.add(m[1])
+for mod in sorted(mods):
+    d = pathlib.Path(crate) / 'src' / mod
+    members = ([d] if d.is_file() else [d / 'mod.rs'] + [q for q in d.glob('*.rs')]) 
+    for q in members:
+        if not q.exists() or q.name.endswith('tests.rs'): continue
+        t = q.read_text(errors='replace')
+        for m in re.finditer(r'(?m)^\s*pub(?:\([^)]*\))?\s+(struct|enum|trait|fn)\s+([A-Za-z_][A-Za-z0-9_]*)', t):
+            n = m.group(2)
+            cands = [c for c in defs.get(n, []) if c[1] == str(q.relative_to(pathlib.Path(crate) / 'src'))]
+            if len(cands) == 1:
+                (types if m.group(1) != 'fn' else fns)[n] = cands[0][1]
+    print('  module', mod, 'expanded')
+T = [[n, str(pathlib.Path(crate) / 'src' / f)] if len(defs[n]) > 1 else n for n, f in sorted(types.items())]
+F = [[n, str(pathlib.Path(crate) / 'src' / f)] if len(defs[n]) > 1 else n for n, f in sorted(fns.items())]
+json.dump({"all": T, "fn": F}, open(f'/tmp/nixie-129/roots-{crate}.json', 'w'), indent=1)
+print(len(T), 'types,', len(F), 'functions;', sum(1 for x in T + F if isinstance(x, list)), 'tied to a file')
+TOOL_1_END
+chmod +x "$out/mkroots.py"
+
+cat > "$out/rootreach.py" <<'TOOL_2_END'
+#!/usr/bin/env python3
+"""rootreach.py CRATE ROOTS.json – what production reaches in a crate, by the compiler.
+
+A one-off analysis compile (not the loop's).  In a scratch worktree the crate is
+copied as it stands in the sweep worktree, its root is made private (`pub mod` ->
+`mod`, `pub use` -> `pub(crate) use`), so that nothing is exported and rustc's
+`dead_code` no longer counts exports as live; and the items other crates'
+production code names are seeded as live with `#[allow(dead_code)]` (rustc seeds
+such items into its liveness worklist).  The compile's `dead_code` diagnostics
+then name every item production cannot reach, exactly.
+
+ROOTS.json:
+  {"Type":   [name, ...]                      the type (and nothing of it) is live
+   "fn":     [name, ...]                      a free function is live
+   "method": {Type: [method, ...]}            only these methods of the type's
+                                             inherent impls are live
+   "all":    [Type, ...]}                     the type and every method of its
+                                             inherent impls are live
+
+Writes /tmp/nixie-129/rootreach-<crate>.json and prints a table.
+"""
+import collections, json, os, pathlib, re, shutil, subprocess, sys
+
+sys.path.insert(0, "/tmp/nixie-129")
+import produse, fix  # noqa: E402
+
+crate = sys.argv[1]
+roots = json.load(open(sys.argv[2]))
+W = pathlib.Path("/media/data/proj/nixie-wt-129")
+S = pathlib.Path("/tmp/nixie-129/scratch")
+T = pathlib.Path("/tmp/nixie-129")
+if S.exists():
+    subprocess.run(["git", "worktree", "remove", "--force", str(S)], cwd=W, check=True, capture_output=True)
+subprocess.run(["git", "worktree", "add", "--detach", str(S), "HEAD"], cwd=W, check=True, capture_output=True)
+try:
+    dst = S / crate
+    shutil.rmtree(dst)
+    shutil.copytree(W / crate, dst, ignore=shutil.ignore_patterns("target"))
+
+    src = dst / "src"
+    lib = src / "lib.rs"
+    text = lib.read_text()
+    # the root's own declarations only: a `pub mod` nested in one of them is
+    # crate-visible already, and must stay so for the crate's own code
+    text = re.sub(r"^pub mod ", "mod ", text, flags=re.M)
+    text = re.sub(r"^pub use ", "pub(crate) use ", text, flags=re.M)
+    lib.write_text(text)
+
+    seeded = []
+
+    def seed_item(src_text, rel, line_no, what):
+        lines = src_text.split("\n")
+        j = line_no - 1
+        while j > 0 and re.match(r"\s*(#\[|///|//)", lines[j - 1]):
+            j -= 1
+        indent = re.match(r"\s*", lines[j]).group(0)
+        lines.insert(j, f"{indent}#[allow(dead_code)]  // rootreach seed: {what}")
+        seeded.append(f"{rel}:{j + 1} {what}")
+        return "\n".join(lines)
+
+    def impl_methods(t, name, p, only):
+        for im in list(re.finditer(r"^\s*impl\s*(?:<[^>]*>\s+)?" + re.escape(name) + r"\b[^{;]*\{", t, re.M))[::-1]:
+            depth, k = 0, im.end() - 1
+            while k < len(t):
+                if t[k] == "{":
+                    depth += 1
+                elif t[k] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                k += 1
+            body = t[im.end():k]
+            base = t.count("\n", 0, im.end())
+            fns = [fm for fm in re.finditer(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)", body, re.M)]
+            for fm in reversed(fns):
+                if only is not None and fm.group(1) not in only:
+                    continue
+                ln2 = base + body.count("\n", 0, fm.start()) + 1
+                t = seed_item(t, str(p.relative_to(dst)), ln2, f"method {name}::{fm.group(1)}")
+        return t
+
+    files = sorted(src.rglob("*.rs"))
+    texts = {p: p.read_text() for p in files}
+    pairs = []
+    for kind, names in roots.items():
+        if kind == "method":
+            pairs += [("method", n, set(ms)) for n, ms in names.items()]
+        elif kind == "all":
+            pairs += [("method", n, None) for n in names]
+        else:
+            pairs += [(kind, n, None) for n in names]
+    for kind, name, methods in pairs:
+        where = None
+        if isinstance(name, list):
+            name, where = name[0], name[1]
+        for p in list(texts):
+            if where and str(p) != where:
+                continue
+            t = texts[p]
+            for m in list(re.finditer(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|fn|trait)\s+" + re.escape(name) + r"\b", t, re.M))[::-1]:
+                if (m.group(1) == "fn") != (kind == "fn"):
+                    continue
+                t = seed_item(t, str(p.relative_to(dst)), t.count("\n", 0, m.start()) + 1, f"{kind} {name}")
+            texts[p] = t
+        if kind == "method":
+            # the type's inherent impls live in many files of the crate
+            # (`impl Solver` fills a dozen): every one of them is walked
+            for p in list(texts):
+                texts[p] = impl_methods(texts[p], name, p, methods)
+    for p, t in texts.items():
+        if p.read_text() != t:
+            p.write_text(t)
+    (T / f"rootreach-seeded-{crate}.txt").write_text("\n".join(seeded) + "\n")
+
+    env = dict(os.environ, CARGO_INCREMENTAL="0", CARGO_TARGET_DIR=str(W / "target"))
+    r = subprocess.run(["cargo", "check", "-p", crate, "--all-features", "--lib", "--message-format=json"], cwd=S, capture_output=True, text=True, env=env)
+    (T / f"rootreach-{crate}.jsonl").write_text(r.stdout)
+    (T / f"rootreach-{crate}.err").write_text(r.stderr)
+    dead, errs, dead_names = collections.defaultdict(set), [], collections.defaultdict(set)
+
+    def key(file_name):
+        return re.sub(r"^.*?" + re.escape(crate) + r"/src/", "", file_name)
+
+    for raw in r.stdout.splitlines():
+        try:
+            m = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if m.get("reason") != "compiler-message":
+            continue
+        d = m["message"]
+        code = (d.get("code") or {}).get("code")
+        if r.returncode != 0 and d["level"] == "error":
+            errs.append((d["message"][:120], d["spans"][0]["file_name"] if d["spans"] else "", d["spans"][0]["line_start"] if d["spans"] else 0))
+            continue
+        if code == "dead_code":
+            for s_ in d["spans"]:
+                if s_["is_primary"]:
+                    dead[key(s_["file_name"])].add(s_["line_start"])
+                    for n_ in re.findall(r"`([^`]+)`", d["message"]):
+                        dead_names[key(s_["file_name"])].add(n_.split("::")[-1])
+    print(f"exit {r.returncode}; errors {len(errs)}; dead diagnostics {sum(len(v) for v in dead.values())} in {len(dead)} files; seeds {len(seeded)}")
+    for e in errs[:8]:
+        print("  ERROR", e)
+    ITEM = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:default\s+|const\s+|async\s+|unsafe\s+)*(fn|struct|enum|trait|type|const|static|mod|union)\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+    mods = collections.defaultdict(lambda: {"live": [], "dead": [], "pre_allowed": 0})
+    for p in files:
+        rel = str(p.relative_to(src))
+        if p.name == "tests.rs" or "tests" in p.parts[len(src.parts):-1] or rel == "lib.rs":
+            continue
+        t = texts[p]
+        top = rel.split("/")[0] if "/" in rel else rel[:-3]
+        blk = produse.blank(t)
+        spans = produse.test_regions(blk, fix.blocks(blk))
+        mask = bytearray(len(blk))
+        for a_, b_ in spans:
+            mask[a_:b_] = b"\1" * (b_ - a_)
+        mods[top]["pre_allowed"] += len(re.findall(r"#\[allow\(dead_code\)\](?!  // rootreach)", t))
+        dl, dn = dead.get(rel, set()), dead_names.get(rel, set())
+        for m in ITEM.finditer(t):
+            ln = t.count("\n", 0, m.start()) + 1
+            if mask[m.start()] or m.group(1) == "mod":
+                continue
+            (mods[top]["dead"] if (ln in dl or m.group(2) in dn) else mods[top]["live"]).append(m.group(2))
+    print(f"{'module':16}{'live':>5}{'dead':>5}{'preAllow':>9}  verdict | what is live")
+    out = {}
+    for top, v in sorted(mods.items()):
+        v_ = "UNREACHED" if not v["live"] else ("mostly dead" if len(v["dead"]) > 2 * len(v["live"]) else "reached")
+        print(f"{top:16}{len(v['live']):>5}{len(v['dead']):>5}{v['pre_allowed']:>9}  {v_:11} | {', '.join(sorted(set(v['live'])))[:120]}")
+        out[top] = {"live": sorted(set(v["live"])), "dead": sorted(set(v["dead"])), "pre_allowed": v["pre_allowed"]}
+    json.dump(out, open(T / f"rootreach-{crate}.json", "w"), indent=1)
+finally:
+    subprocess.run(["git", "worktree", "remove", "--force", str(S)], cwd=W, check=True, capture_output=True)
+TOOL_2_END
+chmod +x "$out/rootreach.py"
+
+cat > "$out/run.sh" <<'TOOL_3_END'
+#!/usr/bin/env bash
+# run.sh CRATE PLAN.json – the narrowing loop for one crate: one real edit per compile.
+set -uo pipefail
+c="$1"; plan="$2"
+T=/tmp/nixie-129
+W="${NIXIE_SWEEP_WORKTREE:-/media/data/proj/nixie-wt-129}"
+cd "$W" || exit 1
+step() { "$@" > $T/step.out 2>&1; local rc=$?; tail -n 2 $T/step.out; [ $rc = 0 ] || { echo "TOOL FAILURE ($rc): $*"; cat $T/step.out | tail -5; exit 1; }; return 0; }
+if [ "${3:-}" != "resume" ]; then
+  step python3 $T/narrow.py rewrite . "$plan"
+  : > $T/$c.kept
+  # every registry is this crate's: a hand-deleted name of another crate must not
+  # make the repair pass delete a test here that happens to name it
+  rm -f $T/kept-$c.json $T/gated-names.txt $T/dead-names.txt; : > $T/gone-names.txt; python3 $T/usefix.py journal-clear
+fi
+for i in $(seq 1 60); do
+  $T/chk.sh "$c" > $T/run.state || { echo "check tool failure"; exit 1; }
+  sig=$(git diff HEAD -- "$c" | sha1sum | cut -c1-12)
+  echo "[$i] $(head -1 $T/run.state) $(tail -n +2 $T/run.state | tr '\n' ' ' | cut -c1-150)"
+  j=$T/$c.jsonl
+  errs=$(grep -c '"level":"error"' $j)
+  cp -f $j $T/iter-$c-$i.jsonl
+  if [ -n "${NIXIE_SWEEP_TRACE:-}" ]; then echo "    trace: $(grep -n "$NIXIE_SWEEP_TRACE" $W/$NIXIE_SWEEP_TRACE_FILE 2>/dev/null | cut -c1-110 | tr '\n' ' ')"; fi
+  dsig=$(grep '"level":"error"\|"level":"warning"' $j | python3 -c "
+import sys, json
+out = []
+for raw in sys.stdin:
+    try: m = json.loads(raw)
+    except Exception: continue
+    d = m['message']
+    for s in d['spans']:
+        if s['is_primary']: out.append((s['file_name'], d['message'][:60], (d.get('code') or {}).get('code') or ''))
+print('\n'.join(map(str, sorted(set(out)))))" | sha1sum | cut -c1-12)
+  if [ -n "${lastd:-}" ] && [ "$dsig" = "$lastd" ] && [ $i -gt 1 ]; then echo "NO PROGRESS: the diagnostics are those of the previous compile"; break; fi
+  if [ -n "${last:-}" ] && [ "$sig" = "$last" ] && [ $i -gt 1 ]; then echo "NO PROGRESS: the last step changed nothing"; break; fi
+  lastd=$dsig
+  if [ -s $T/pruned.jsonl ]; then
+     pr=$(step python3 $T/usefix.py promote . "$plan" $T/kept-$c.json)
+     case "$pr" in "promoted 0 "*) ;; *) continue ;; esac
+  fi
+  if grep -q '"E0603"\|"E0624"\|private_interfaces\|private_bounds' $j; then
+     step python3 $T/narrow.py keep-public . "$plan" $j "$c"; continue
+  fi
+  if grep -q '"E0364"\|"E0365"' $j; then step python3 $T/usefix.py apply . $j; continue; fi
+  if [ "$errs" != "0" ]; then
+     step python3 $T/fix.py enclosing . $j "$c/src"
+     step python3 $T/fix.py empties . $(git diff --name-only -- "$c")
+     continue
+  fi
+  if grep -q 'unexpected_cfgs' $j; then echo "unexpected_cfgs in the build: a gate names a cfg the crate does not have"; python3 $T/narrow.py diag $j --crate "$c" | grep -A3 unexpected_cfgs | head -6; break; fi
+  if grep -q 'unused_imports\|"dead_code"' $j; then
+     # one compile, two verdicts read back from cargo's cache: see chk.sh.
+     # a leaf unused in both units is pruned; unused in the plain unit alone,
+     # the tests reach it, and it is gated behind cfg(test)
+     if grep -q 'unused_imports' $j; then
+        u=$(python3 $T/usefix.py unused . $j $T/$c.test.jsonl 2>&1 | tail -1) || true
+        case "$u" in "use statements touched: 0") ;; *) echo "    $u"; continue ;; esac
+        n=$(python3 $T/usefix.py gate-unused . $j $T/$c.test.jsonl 2>&1 | tail -1) || true
+        case "$n" in "gated 0 "*) ;; *) echo "    $n"; continue ;; esac
+     fi
+     if grep -q '"dead_code"' $j; then
+       step python3 $T/dead.py list $j "$c/src" $T/$c.test.jsonl > /dev/null
+       read -r nd nc nm nu < <(python3 -c "import json;print(len(json.load(open('$T/dead-list.json'))), len(json.load(open('$T/cfg-list.json'))), len(json.load(open('$T/manual-list.json'))), len({k[3] for k in json.load(open('$T/unreached-list.json'))}))")
+       echo "    dead: $nd even with the tests, $nc live only for the tests, $nm fields/variants by hand; $nu raised by the harness unit alone (left: public items nothing reaches)"
+       if [ -n "${NIXIE_SWEEP_STOP_AT:-}" ]; then cp -f $j $T/stop-$c.jsonl; echo "STOPPED ON REQUEST at $NIXIE_SWEEP_STOP_AT (log: $T/stop-$c.jsonl)"; break; fi
+       # dead even with the tests goes first: an item still standing must not
+       # be left naming one that is already behind cfg(test)
+       if [ "$nd" != "0" ]; then
+         step python3 $T/dead.py apply . $T/dead-list.json --only item
+         step python3 $T/fix.py empties . $(git diff --name-only -- "$c")
+         continue
+       fi
+       if [ "$nc" != "0" ]; then step python3 $T/dead.py cfgtest . $T/cfg-list.json; continue; fi
+       if [ "$nm" != "0" ]; then
+         python3 -c "import json;[print('   ',t,m,f'{f}:{l}') for t,m,f,l,c in json.load(open('$T/manual-list.json'))]" | head -40
+         echo "STOP: only fields/variants remain (by hand)"; break
+       fi
+       echo "CLEAN after $i compiles ($nu public items nothing in the crate reaches are left as they are: $T/unreached-list.json)"; break
+     fi
+     continue
+  fi
+  echo "CLEAN after $i compiles"; break
+done
+[ $i -lt 60 ] || echo "GAVE UP after 60 compiles"
+python3 $T/narrow.py diag $j --crate "$c" | grep '^=='
+
+exit 0
+TOOL_3_END
+chmod +x "$out/run.sh"
+
+cat > "$out/chk.sh" <<'TOOL_4_END'
+#!/usr/bin/env bash
+# chk.sh CRATE [extra cargo args] – ONE compile per iteration, then two cache reads.
+#
+#   1. `cargo check --all-targets` compiles the crate as its plain unit and
+#      again as the unit-test harness:        -> /tmp/nixie-129/<CRATE>.jsonl
+#   2. when that compile is green, asking for the lib as the harness alone
+#      (`--lib --profile test`) is the same unit that compile just built, so
+#      cargo replays its recorded diagnostics from the cache in a fraction of
+#      a second and runs no compiler:  -> <CRATE>.test.jsonl
+#      (The plain unit is a different unit under `--lib` alone, so it is not
+#      asked for: its verdict is read from the compile itself.)
+# The two verdicts decide (dead.py): a diagnostic that appears twice in the
+# compile was raised by both units -> dead even with the tests -> delete. One
+# that appears once and is in the harness log was raised by the harness alone
+# -> a public item nothing in the crate reaches -> left, listed. One that
+# appears once and is not -> the plain unit alone -> reached by the tests
+# only -> cfg(test).
+set -uo pipefail
+c="$1"; shift
+cd "${NIXIE_SWEEP_WORKTREE:-/media/data/proj/nixie-wt-129}"
+T=/tmp/nixie-129
+CARGO_INCREMENTAL=0 cargo check -p "$c" --all-features --all-targets --message-format=json "$@" 2>$T/$c.err > $T/$c.jsonl
+rc=$?
+echo "exit=$rc $(tail -1 $T/$c.err | cut -c1-100)"
+python3 $T/narrow.py diag $T/$c.jsonl --crate "$c" | grep '^=='
+if [ "$rc" = 0 ] && [ -z "${NIXIE_SWEEP_NO_REPLAY:-}" ]; then
+  # one cache read: the harness unit is fresh, its warnings are replayed, no
+  # rustc runs. `--no-default-features` is not given: same features as the build.
+  s0=$SECONDS
+  CARGO_INCREMENTAL=0 cargo check -p "$c" --all-features --lib --profile test --message-format=json 2>/dev/null > $T/$c.test.jsonl
+  if grep -q '"fresh":false' $T/$c.test.jsonl || [ $((SECONDS - s0)) -gt 2 ]; then
+    echo "NOTE: the cache read was not a replay ($((SECONDS - s0)) s): $T/$c.err"
+  fi
+fi
+exit 0
+TOOL_4_END
+chmod +x "$out/chk.sh"
+
+cat > "$out/narrow.py" <<'TOOL_5_END'
 #!/usr/bin/env python3
 """Compiler-driven narrowing tools for issue #129's items half (session-local).
 
@@ -324,10 +916,13 @@ def keep_public(root: pathlib.Path, plan: list[dict], log: pathlib.Path, crate: 
             msg = d["message"]
             if not any(s["file_name"].startswith(crate) for s in d["spans"]):
                 continue
-            if code in ("E0603", "E0624"):
+            # a public function whose return type is private is a hard error rustc
+            # reports without a code: "type `nixie_sat::memory::ClauseView<'_>` is private"
+            if code in ("E0603", "E0624", "-", ""):
                 m2 = re.match(r"[a-z ]+ `([^`]+)` is private", msg)
                 if m2:
-                    names.add(m2.group(1).split("::")[-1])
+                    # `nixie_sat::memory::ClauseView<'_>` is private: the name, without the path or the generic
+                    names.add(re.sub(r"<.*$", "", m2.group(1).split("::")[-1]))
             if code in ("private_interfaces", "private_bounds"):
                 for m2 in re.finditer(r"(?:type|trait) `(?:[\w:]+::)?([A-Za-z_][A-Za-z0-9_]*)`", msg):
                     names.add(m2.group(1))
@@ -411,10 +1006,10 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-TOOL_0_END
+TOOL_5_END
 chmod +x "$out/narrow.py"
 
-cat > "$out/usefix.py" <<'TOOL_1_END'
+cat > "$out/usefix.py" <<'TOOL_6_END'
 #!/usr/bin/env python3
 """`use` statement surgery (session-local, issue #129).
 
@@ -648,7 +1243,11 @@ def process(root_dir: pathlib.Path, rel: str, actions, mode="prune") -> None:
     mode "narrow": every statement with a `narrowed` leaf becomes `pub(crate) use`
     with all its leaves kept, and is journaled for `promote`.
     mode "prune": the leaves marked `drop-unused` are removed; an emptied
-    statement goes with its attributes and doc comments."""
+    statement goes with its attributes and doc comments.
+    mode "split": the leaves marked `gate-leaf` move to a statement of their
+    own behind `#[cfg(test)]`; the others stay where they were, visible to
+    a build without the tests.  A statement whose every leaf is marked is
+    gated whole."""
     p = root_dir / rel
     text = p.read_text(encoding="utf-8")
     by_stmt = collections.defaultdict(list)
@@ -674,6 +1273,36 @@ def process(root_dir: pathlib.Path, rel: str, actions, mode="prune") -> None:
                 fh.write(json.dumps({"path": rel, "tree": render(tree)}) + "\n")
             p.write_text(text, encoding="utf-8")
             print(f"  narrowed use statement {rel}")
+            continue
+        if mode == "split":
+            leaves = list(tree.leaves())
+            gate = set()
+            for offset, what in items:
+                leaf = next((l for l in leaves if l.start <= offset <= l.end), None)
+                if leaf is not None:
+                    gate.add(leaf.start)
+            if not gate:
+                continue
+            if len(gate) >= len(leaves):
+                at = item_start(text, kw)
+                indent = re.match(r"[ \t]*", text[text.rfind("\n", 0, at) + 1:at]).group()
+                above = text[text.rfind("\n", 0, at - 1) + 1:at].strip() if at else ""
+                if above != "#[cfg(test)]":
+                    text = text[:at] + indent + "#[cfg(test)]\n" + text[at:]
+                    p.write_text(text, encoding="utf-8")
+                    print(f"  gated use statement {rel}")
+                continue
+            keep = partition(tree, lambda l: l.start not in gate)
+            move = partition(tree, lambda l: l.start in gate)
+            vis = re.match(r"(?:pub(?:\([^)]*\))?\s+)?", text[kw:]).group(0)
+            at = item_start(text, kw)
+            indent = re.match(r"[ \t]*", text[text.rfind("\n", 0, at) + 1:at]).group()
+            text = text[:kw] + text[kw:m.end()] + render(keep) + ";" + text[end + 1:]
+            eol = text.find("\n", kw)
+            eol = len(text) if eol < 0 else eol + 1
+            text = text[:eol] + indent + "#[cfg(test)]\n" + indent + vis + "use " + render(move) + ";\n" + text[eol:]
+            p.write_text(text, encoding="utf-8")
+            print(f"  split use statement {rel}: {render(move)} behind cfg(test)")
             continue
         # prune
         leaves = list(tree.leaves())
@@ -1079,10 +1708,10 @@ def gate_std(root: pathlib.Path, log: pathlib.Path) -> int:
 
 if __name__ == "__main__":
     main()
-TOOL_1_END
+TOOL_6_END
 chmod +x "$out/usefix.py"
 
-cat > "$out/dead.py" <<'TOOL_2_END'
+cat > "$out/dead.py" <<'TOOL_7_END'
 #!/usr/bin/env python3
 """Dead-code deletion driven by rustc's `dead_code` spans (session-local).
 
@@ -1353,6 +1982,7 @@ def cfgtest(root: pathlib.Path, entries, dry: bool = False) -> None:
     reads: an item that references a gated one is gated in its turn, never
     deleted."""
     by_file = collections.defaultdict(list)
+    all_types = set()  # the types gated: their impl blocks go with them
     for e in entries:
         by_file[e[0]].append((e[1], e[2]))
     if not dry:
@@ -1365,10 +1995,14 @@ def cfgtest(root: pathlib.Path, entries, dry: bool = False) -> None:
         text = p.read_text(encoding="utf-8")
         offs = line_offsets(text)
         inserts = []
+        gated_types = set()
         for line, col in sorted(set(items), reverse=True):
             name = offs[line - 1] + col - 1
             line_start = text.rfind("\n", 0, name) + 1
             head = text[line_start:name]
+            mt = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|union)\s+([A-Za-z_][A-Za-z0-9_]*)", text[line_start:])
+            if mt:
+                gated_types.add(mt.group(2))
             if not (DECL_PREFIX.match(head) or re.match(r"^\s*(pub(\([^)]*\))?\s+)?impl\b", head)):
                 print(f"  SKIP {path}:{line}:{col}: not an item start")
                 continue
@@ -1397,8 +2031,68 @@ def cfgtest(root: pathlib.Path, entries, dry: bool = False) -> None:
             text = text[:at] + indent + "#[cfg(test)]\n" + text[at:]
             n += 1
         p.write_text(text, encoding="utf-8")
+        # a type behind cfg(test) takes its impl blocks with it: left in
+        # place they name a type a build without the tests cannot see, and
+        # the repair pass would take them for orphans and delete them, the
+        # methods the tests call included
+        all_types.update(gated_types)
+    if not dry:
+        n += gate_impls(root, by_file)
     print(("would gate" if dry else "gated"), n, "items behind cfg(test)")
 
+
+def gate_impls(root, by_file):
+    """`#[cfg(test)]` above every impl block, in the file of a type that went
+    behind cfg(test) in this step, whose self type is that type.  Only that
+    file: two modules of one crate can each define a type of the same name
+    (`nixie-sat` has two `BinaryImplicationGraph`), and the other one's impls
+    are production code.  Elsewhere an `impl` of the gated type fails to
+    compile, and the repair pass gates that block where it stands."""
+    hdr = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:auto\s+)?impl\b\s*(?:(.*?)\s+for\s+)?(.*)$", re.S)
+
+    def self_type(header):
+        out, depth = [], 0
+        for ch in fix.code_only(header).strip():
+            if ch == "<":
+                depth += 1
+            elif ch == ">":
+                depth -= 1
+            elif depth == 0:
+                out.append(ch)
+        m = hdr.match("".join(out).strip())
+        if not m:
+            return None
+        t = re.sub(r"\s+", " ", (m.group(2) or "")).strip()
+        return re.split(r"[<\s&,()]+", t)[0].split("::")[-1] if t else None
+
+    n = 0
+    for path in by_file:
+        text = (root / path).read_text(encoding="utf-8")
+        # the types gated in this file: a definition line that now carries cfg(test)
+        gated = set()
+        for line, col in set(by_file[path]):
+            ls = text.rfind("\n", 0, sum(len(l) + 1 for l in text.split("\n")[:line - 1]) + col - 1) + 1
+            m = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|union)\s+([A-Za-z_][A-Za-z0-9_]*)", text[ls:])
+            if m:
+                gated.add(m.group(2))
+        if not gated:
+            continue
+        inserts = []
+        for op, cl, hs, kind in fix.blocks(text):
+            if kind != "impl" or self_type(text[hs:op]) not in gated:
+                continue
+            s = fix.item_start(text, hs)
+            if "#[cfg(test)]" in text[s:op] or "#[cfg(any(test" in text[s:op]:
+                continue
+            inserts.append(s)
+        for at in sorted(set(inserts), reverse=True):
+            indent = re.match(r"[ \t]*", text[text.rfind("\n", 0, at) + 1:at]).group()
+            text = text[:at] + indent + "#[cfg(test)]\n" + text[at:]
+            n += 1
+        if inserts:
+            (root / path).write_text(text, encoding="utf-8")
+            print(f"  {len(set(inserts))} impl block(s) of gated types behind cfg(test) in {path}")
+    return n
 
 def main() -> None:
     if sys.argv[1] == "list":
@@ -1473,10 +2167,10 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-TOOL_2_END
+TOOL_7_END
 chmod +x "$out/dead.py"
 
-cat > "$out/fix.py" <<'TOOL_3_END'
+cat > "$out/fix.py" <<'TOOL_8_END'
 #!/usr/bin/env python3
 """Error-driven repair (session-local, issue #129).
 
@@ -1599,10 +2293,13 @@ def process(root: pathlib.Path, rel: str, errors, dry: bool):
         loop_deleted = set(LOOP_DELETED.read_text().split())
     gated -= loop_deleted
     gate_offsets = []  # items that reference a gated one: gated in their turn
+    note_split = []    # use statements split into a plain and a test-only half
+    new_gated = set()  # the names gated in this pass
     cut_ranges = []  # (start, end) of initialisers and arms naming what is gone
     for off, code, msg in errors:
-        if code == "E0560":
-            # a struct literal still initialises a field that is gone: the
+        if code in ("E0560", "E0559"):
+            # a struct literal (E0560) or a struct variant (E0559) still
+            # initialises a field that is gone: the
             # `field: value,` entry goes, to the comma that closes it
             a = text.rfind("\n", 0, off) + 1
             if text[a:off].strip() != "":
@@ -1627,11 +2324,14 @@ def process(root: pathlib.Path, rel: str, errors, dry: bool):
                     i += 1
             continue
         if code == "E0599" and "no variant" in msg:
-            # a match arm names a variant that is gone: the arm goes
+            # a match arm names a variant that is gone: the arm goes.  The
+            # error sits on the variant's name, mid-line; an arm is known by
+            # its arrow on that line, and a construction (no arrow) falls
+            # through to the orphan handling below
             a = text.rfind("\n", 0, off) + 1
-            if text[a:off].strip() == "":
-                arrow = text.find("=>", off)
-                if arrow >= 0:
+            arrow = text.find("=>", off)
+            if 0 <= arrow < text.find("\n", off) + 2:
+                if True:
                     j = arrow + 2
                     while j < len(text) and text[j] in " \t\n":
                         j += 1
@@ -1699,13 +2399,35 @@ def process(root: pathlib.Path, rel: str, errors, dry: bool):
             continue
         ranges.append((s, e, head))
     for off in sorted(set(gate_offsets), reverse=True):
-        if usefix.find_statement(text, off):
-            at = text.rfind("\n", 0, off) + 1
-            indent = re.match(r"[ \t]*", text[at:off]).group()
-            if not text[at:].startswith("#[cfg(test)]"):
-                if not dry:
-                    text = text[:at] + "#[cfg(test)]\n" + indent + text[at:]
-                notes.append(f"  gated use statement {rel}:{text.count(chr(10), 0, off) + 1} (names `{name}`)")
+        found = usefix.find_statement(text, off)
+        if found:
+            # a leaf the tests alone reach moves to a statement of its own
+            # behind cfg(test); the statement's other leaves stay where they
+            # are, or a build without the tests loses them too.  A statement
+            # whose every leaf is test-only is gated whole.
+            kw, _root_, _end_ = found
+            try:
+                tree, m, end = usefix.parse(text, kw)
+            except (SystemExit, IndexError):
+                continue
+            leaves = list(tree.leaves())
+            leaf = next((l for l in leaves if l.start <= off <= l.end), None)
+            at = item_start(text, kw)
+            indent = re.match(r"[ \t]*", text[text.rfind("\n", 0, at) + 1:at]).group()
+            above = text[text.rfind("\n", 0, at - 1) + 1:at].strip() if at else ""
+            if leaf is None or len(leaves) <= 1:
+                if above != "#[cfg(test)]" and "#[cfg(test)]" not in text[at:kw]:
+                    text = text[:at] + indent + "#[cfg(test)]\n" + text[at:]
+                    notes.append(f"  gated use statement {rel}:{text.count(chr(10), 0, at) + 1} (names `{name}`)")
+                continue
+            keep = usefix.partition(tree, lambda l: l.start != leaf.start)
+            move = usefix.partition(tree, lambda l: l.start == leaf.start)
+            vis = re.match(r"(?:pub(?:\([^)]*\))?\s+)?", text[kw:]).group(0)
+            text = text[:kw] + text[kw:m.end()] + usefix.render(keep) + ";" + text[end + 1:]
+            eol = text.find("\n", kw)
+            eol = len(text) if eol < 0 else eol + 1
+            text = text[:eol] + indent + "#[cfg(test)]\n" + indent + vis + "use " + usefix.render(move) + ";\n" + text[eol:]
+            notes.append(f"  split use statement {rel}:{text.count(chr(10), 0, at) + 1}: {usefix.render(move)} behind cfg(test)")
             continue
         bl = blocks(text)
         inner = [b for b in bl if b[0] < off < b[1]]
@@ -1728,6 +2450,12 @@ def process(root: pathlib.Path, rel: str, errors, dry: bool):
         if not dry:
             text = text[:line_start] + "#[cfg(test)]\n" + indent + text[line_start:]
             notes.append(f"  gated item {rel}:{text.count(chr(10), 0, line_start) + 1} | {text[line_start:text.find(chr(10), line_start)].strip()[:70]}")
+        # what names a gated item is gated, and is itself gated now: its name
+        # goes to the registry, or the next item up the chain is taken for
+        # the orphan of a deletion and deleted (the tests' caller included)
+        mn = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:default\s+|const\s+|async\s+|unsafe\s+)*(fn|struct|enum|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)", text[tgt[2]:tgt[0]])
+        if mn:
+            new_gated.add(mn.group(2))
     if cut_ranges:
         for a, b in sorted(set(cut_ranges), reverse=True):
             if b > a:
@@ -1738,6 +2466,11 @@ def process(root: pathlib.Path, rel: str, errors, dry: bool):
     if gate_offsets:
         # gating shifts what follows: the deletions of this compile wait for
         # the next one
+        for r_ in sorted(set(note_split)):
+            print(f"  split use statement {r_} (a leaf is test-only)")
+        if new_gated and not dry:
+            known = set(GATED.read_text().split()) if GATED.exists() else set()
+            GATED.write_text("\n".join(sorted(known | new_gated)) + "\n")
         if not dry:
             p.write_text(text, encoding="utf-8")
         for n in notes:
@@ -1867,10 +2600,10 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-TOOL_3_END
+TOOL_8_END
 chmod +x "$out/fix.py"
 
-cat > "$out/post.py" <<'TOOL_4_END'
+cat > "$out/post.py" <<'TOOL_9_END'
 #!/usr/bin/env python3
 """Post-loop passes for one crate (session-local, issue #129).
 
@@ -2136,10 +2869,346 @@ if __name__ == "__main__":
         remainder(sys.argv[2:])
     else:
         {"ghosts": ghosts, "hollow": hollow, "test-only": test_only}[sys.argv[1]](sys.argv[2])
-TOOL_4_END
+TOOL_9_END
 chmod +x "$out/post.py"
 
-cat > "$out/docfix.py" <<'TOOL_5_END'
+cat > "$out/librebuild.py" <<'TOOL_10_END'
+#!/usr/bin/env python3
+"""librebuild.py – nixie-proof's lib.rs for the #129 sweep: `main`'s file, minus the
+lines of the modules the sweep deleted, with the re-exports of the modules the
+sweep narrowed as the loop left them, and the spec-named modules' as on `main`."""
+import pathlib, re, subprocess, sys
+
+crate = sys.argv[1]
+base = sys.argv[2]
+swept_path = pathlib.Path(sys.argv[3])
+drop_mods = set(sys.argv[4].split(','))
+keep_swept = set(sys.argv[5].split(',')) if len(sys.argv) > 5 else set()
+fix = {}
+for x in sys.argv[6].split(';') if len(sys.argv) > 6 and sys.argv[6] else []:
+    m_, rest = x.split(':', 1)
+    a_, b_ = rest.split('=')
+    fix.setdefault(m_, []).append((a_, b_))
+
+main = subprocess.run(['git', 'show', f'{base}:{crate}/src/lib.rs'], capture_output=True, text=True, check=True).stdout
+swept = swept_path.read_text()
+used = {}
+lines = main.split('\n')
+swept_stmts = {}
+for m in re.finditer(r'(?m)^((?:#\[[^\n]*\]\n)?)(?:pub(?:\([^)]*\))? use (\w+)::.*?;)', swept, re.S):
+    swept_stmts.setdefault(m.group(2), []).append(m.group(1) + m.group(0)[len(m.group(1)):])
+out, i = [], 0
+
+
+def pop_attr_above():
+    # an attribute (not a doc comment) belonged to the statement just dropped
+    if out and re.match(r'\s*#\[(?!doc|cfg\(any\(test|cfg\(test)', out[-1]):
+        out.pop()
+
+
+while i < len(lines):
+    l = lines[i]
+    m = re.match(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);', l)
+    if m and m.group(1) in drop_mods:
+        pop_attr_above()
+        if out and out[-1].startswith('//') and not out[-1].startswith('///'):
+            out.pop()
+        i += 1
+        continue
+    m = re.match(r'\s*(?:pub(?:\([^)]*\))?\s+)?use (\w+)::', l)
+    if m:
+        mod = m.group(1)
+        j = i
+        while not lines[j].rstrip().endswith(';'):
+            j += 1
+        stmt = '\n'.join(lines[i:j + 1])
+        if mod in drop_mods:
+            pop_attr_above()
+            i = j + 1
+            continue
+        if mod in keep_swept:
+            have = swept_stmts.get(mod, [])
+            if not have:
+                print('no re-export left for', mod)
+                pop_attr_above()
+                i = j + 1
+                continue
+            k = used.get(mod, 0)
+            stmt = have[min(k, len(have) - 1)]
+            used[mod] = k + 1
+        for a_, b_ in fix.get(mod, []):
+            assert a_ in stmt, (a_, stmt)
+            stmt = stmt.replace(a_, b_)
+        out.append(stmt)
+        i = j + 1
+        continue
+    out.append(l)
+    i += 1
+pathlib.Path(crate, 'src', 'lib.rs').write_text('\n'.join(out))
+print('lib.rs rebuilt:', len(lines), '->', len(out), 'lines')
+TOOL_10_END
+chmod +x "$out/librebuild.py"
+
+cat > "$out/restore.py" <<'TOOL_11_END'
+#!/usr/bin/env python3
+"""restore.py FILE KIND NAME [BEFORE] – put one item back as it is on HEAD: a
+variant of an enum (`variant`, found by the enum's name in KIND's place:
+`restore.py f enum Enum Variant Before`), or a method of an impl/trait block
+(`restore.py f fn check_lemma TraitName`).  The item's text is taken from
+HEAD and inserted before the item that followed it there (`Before`), or at
+the end of the block."""
+import pathlib, re, subprocess, sys
+
+f, what = sys.argv[1], sys.argv[2]
+head = subprocess.run(['git', 'show', f'HEAD:{f}'], capture_output=True, text=True, check=True).stdout
+cur_p = pathlib.Path(f); cur = cur_p.read_text()
+
+
+def block(text, header_re):
+    m = re.search(header_re, text)
+    assert m, header_re
+    op = text.index('{', m.end() - 1) if text[m.end() - 1] == '{' else text.index('{', m.start())
+    depth, k = 0, op
+    while k < len(text):
+        if text[k] == '{': depth += 1
+        elif text[k] == '}':
+            depth -= 1
+            if depth == 0: break
+        k += 1
+    return m.start(), op, k
+
+
+def item_span(block_text, name, kind):
+    """Span of the item `name` inside a block's body: from its attributes/doc
+    comments to the comma (variant) or the closing brace (fn)."""
+    body = block_text
+    pat = re.compile(r'(?m)^(\s*)' + (r'(?:#\[[^\n]*\]\s*\n\s*)*' ) + r'(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+' + re.escape(name) + r'\b' if kind == 'fn' else r'(?m)^(\s*)' + re.escape(name) + r'\s*(?:[(\{]|,)')
+    ms = list(pat.finditer(body))
+    assert len(ms) == 1, (name, len(ms))
+    m = ms[0]
+    a = m.start()
+    # back over doc comments and attributes
+    lines_before = body[:a].split('\n')
+    while len(lines_before) > 1 and re.match(r'\s*(///|#\[|//)', lines_before[-2]):
+        a -= len(lines_before[-2]) + 1
+        lines_before.pop()
+    if kind == 'fn':
+        op = body.index('{', m.end())
+        depth, k = 0, op
+        while k < len(body):
+            if body[k] == '{': depth += 1
+            elif body[k] == '}':
+                depth -= 1
+                if depth == 0: break
+            k += 1
+        return a, k + 1
+    # a variant: to its comma at depth 0, or the end of a `{..}` body
+    k = m.end() - 1
+    depth = 0
+    while k < len(body):
+        ch = body[k]
+        if ch in '({': depth += 1
+        elif ch in ')}': depth -= 1
+        elif ch == ',' and depth == 0:
+            break
+        k += 1
+    return a, k + 1
+
+
+if what == 'enum':
+    enum, variant, before = sys.argv[3], sys.argv[4], (sys.argv[5] if len(sys.argv) > 5 else None)
+    hs, _, he = block(head, r'(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?enum\s+' + re.escape(enum) + r'\b[^{]*\{')
+    a, b = item_span(head[hs:he], variant, 'variant')
+    text = head[hs + a:hs + b]
+    if not text.rstrip().endswith(','):
+        text = text.rstrip() + ','
+    cs, cop, ce = block(cur, r'(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?enum\s+' + re.escape(enum) + r'\b[^{]*\{')
+    if before:
+        m = re.search(r'(?m)^(\s*)' + re.escape(before) + r'\s*(?:[(\{]|,)', cur[cop:ce])
+        assert m, before
+        indent = m.group(1)
+        at = cop + m.start()
+        cur = cur[:at] + text.rstrip() + '\n' + indent.rstrip() + '\n' + cur[at:] if False else cur[:at] + text.rstrip('\n') + '\n' + cur[at:]
+    else:
+        cur = cur[:ce] + text.rstrip() + '\n' + cur[ce:]
+else:
+    name, owner, before = sys.argv[3], sys.argv[4], (sys.argv[5] if len(sys.argv) > 5 else None)
+    hs, _, he = block(head, r'(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:auto\s+)?(?:impl|trait)\b[^{;]*\b' + re.escape(owner) + r'\b[^{;]*\{')
+    a, b = item_span(head[hs:he], name, 'fn')
+    text = head[hs + a:hs + b]
+    cs, cop, ce = block(cur, r'(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:auto\s+)?(?:impl|trait)\b[^{;]*\b' + re.escape(owner) + r'\b[^{;]*\{')
+    if before:
+        m = re.search(r'(?m)^(\s*)' + r'(?:#\[[^\n]*\]\s*\n\s*)*' + r'(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?fn\s+' + re.escape(before) + r'\b', cur[cop:ce])
+        assert m, before
+        at = cop + m.start()
+        cur = cur[:at] + text.rstrip('\n') + '\n\n' + cur[at:]
+    else:
+        at = cur.rfind('\n', cop, ce)
+        cur = cur[:at] + '\n\n' + text.rstrip('\n') + '\n' + cur[at:]
+cur_p.write_text(cur)
+print('restored', what, sys.argv[3], 'in', f, '|', len(text.splitlines()), 'lines')
+TOOL_11_END
+chmod +x "$out/restore.py"
+
+cat > "$out/prune.py" <<'TOOL_12_END'
+#!/usr/bin/env python3
+"""prune.py CRATE KEEP.json – delete the public items the harness unit alone
+condemns (nothing in the crate reaches them, no unit test either), compile by
+compile: positions from the current diagnostics, what the next compile reports
+next.  A name in KEEP.json (spec-named as code, used by the crate's own
+integration tests, benches or examples, or by another crate) is left alone.
+
+Each round: dead.py list -> apply -> fix.py empties -> one compile."""
+import json, pathlib, re, subprocess, sys
+
+T = pathlib.Path("/tmp/nixie-129")
+sys.path.insert(0, "/tmp/nixie-129")
+import dead  # noqa: E402
+crate = sys.argv[1]
+keep = set(json.load(open(sys.argv[2])))
+W = pathlib.Path("/media/data/proj/nixie-wt-129")
+
+
+def run(*a, **k):
+    return subprocess.run(a, capture_output=True, text=True, cwd=W, **k)
+
+
+last = None
+for rnd in range(1, 40):
+    r = run("bash", str(T / "chk.sh"), crate)
+    lst = run("python3", str(T / "dead.py"), "list", str(T / f"{crate}.jsonl"), f"{crate}/src", str(T / f"{crate}.test.jsonl"))
+    u = json.load(open(T / "unreached-list.json"))
+    entries, kept = [], []
+    for f, l, c, msg in sorted(u):
+        names = [re.sub(r"<.*$", "", n.split("::")[-1]) for n in re.findall(r"`([^`]+)`", msg)]
+        # a keep entry is a name, or `file.rs::name` for a name that is in
+        # use somewhere else and dead here
+        base = f.split('/')[-1]
+        if any(n in keep or (base + '::' + n) in keep for n in names):
+            kept.append((f.split("/")[-1], l, msg[:60]))
+            continue
+        kind = dead.classify(msg)
+        entries.append([f, l, c, kind if kind in ("item", "field", "variant") else "item"])
+    left = lst.stderr.strip().splitlines()[-1][:110] if lst.stderr else ""
+    dl = json.load(open(T / "dead-list.json"))
+    if dl:
+        json.dump(dl, open(T / "prune-dead.json", "w"))
+        d = run("python3", str(T / "dead.py"), "apply", ".", str(T / "prune-dead.json"))
+        print("   dead even with the tests:", d.stdout.strip()[-60:])
+        run("python3", str(T / "fix.py"), "empties", ".", *sorted({e[0] for e in dl if (W / e[0]).exists()}))
+        continue
+    print(f"[{rnd}] {r.stdout.splitlines()[0][:50]} | to prune: {len(entries)} | kept: {len(kept)} | {left}")
+    if not entries:
+        break
+    sig = json.dumps(sorted(map(tuple, entries)))
+    if sig == last:
+        print("NO PROGRESS: the same entries again; stopping")
+        break
+    last = sig
+    json.dump(entries, open(T / "prune-entries.json", "w"))
+    a = run("python3", str(T / "dead.py"), "apply", ".", str(T / "prune-entries.json"))
+    print("   apply:", a.stdout.strip()[-80:], a.stderr.strip()[-120:])
+    changed = sorted({e[0] for e in entries if (W / e[0]).exists()})
+    if changed:
+        run("python3", str(T / "fix.py"), "empties", ".", *changed)
+print("kept (spec-named or in use by tests/other crates):", sorted({k[0] + ':' + str(k[1]) for k in kept})[:40])
+TOOL_12_END
+chmod +x "$out/prune.py"
+
+cat > "$out/fieldgate.py" <<'TOOL_13_END'
+#!/usr/bin/env python3
+"""fieldgate.py CRATE FIELD... – a field read by the tests alone goes behind cfg(test):
+the definition, and every initialiser entry or assignment a build without the
+tests compiles.  The compiler names the sites (E0560, E0609); each is patched
+and the crate compiled again, until none is left.  ADR 0008: deleted or gated,
+never allowed."""
+import json, pathlib, re, subprocess, sys
+
+sys.path.insert(0, "/tmp/nixie-129")
+import dead  # noqa: E402
+
+crate = sys.argv[1]
+fields = set(sys.argv[2:])
+W = pathlib.Path("/media/data/proj/nixie-wt-129")
+T = pathlib.Path("/tmp/nixie-129")
+manual = json.load(open(T / "manual-list.json"))
+# bottom-up per file: each insertion shifts what follows it
+seen = set()
+sites = []
+for tag, msg, f, l, c in manual:
+    names = re.findall(r"`([^`]+)`", msg)
+    for n in names:
+        if n in fields and (f, n) not in seen and f.startswith(crate):
+            seen.add((f, n))
+            text = (W / f).read_text()
+            offs = dead.line_offsets(text)
+            at = text.rfind("\n", 0, offs[l - 1] + c - 1) + 1
+            above = text[text.rfind("\n", 0, at - 1) + 1:at].strip() if at else ""
+            sites.append((f, l, c, n, above))
+by_file = {}
+for f, l, c, n, above in sites:
+    by_file.setdefault(f, []).append((l, c, n, above))
+for f, items in by_file.items():
+    text = (W / f).read_text()
+    for l, c, n, above in sorted(set(items), reverse=True):
+        offs = dead.line_offsets(text)
+        at = text.rfind("\n", 0, offs[l - 1] + c - 1) + 1
+        above_now = text[text.rfind("\n", 0, at - 1) + 1:at].strip() if at else ""
+        if above_now == "#[cfg(test)]":
+            continue
+        indent = re.match(r"[ \t]*", text[at:offs[l - 1] + c - 1]).group(0)
+        text = text[:at] + indent + "#[cfg(test)]\n" + text[at:]
+        print(f"gated the definition of `{n}` at {f}:{l}")
+    (W / f).write_text(text)
+print("fields gated at the definition:", len(seen), "of", sorted(fields))
+if {n for _, n in seen} != fields:
+    print("NOT in the manual list:", sorted(fields - {n for _, n in seen}))
+    sys.exit(3)
+
+for i in range(20):
+    r = subprocess.run(["bash", str(T / "chk.sh"), crate], capture_output=True, text=True)
+    patched = []
+    for raw in (T / f"{crate}.jsonl").open():
+        try:
+            m = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if m.get("reason") != "compiler-message":
+            continue
+        d = m["message"]
+        if d["level"] != "error":
+            continue
+        code = (d.get("code") or {}).get("code")
+        mm = re.search(r"no field named `([A-Za-z_][A-Za-z0-9_]*)`|no field `([A-Za-z_][A-Za-z0-9_]*)`", d["message"])
+        if not mm or (mm.group(1) or mm.group(2)) not in fields:
+            continue
+        name = mm.group(1) or mm.group(2)
+        for s in d["spans"]:
+            if not s["is_primary"] or not s["file_name"].startswith(crate):
+                continue
+            p = W / s["file_name"]
+            text = p.read_text()
+            offs = dead.line_offsets(text)
+            ls = text.rfind("\n", 0, offs[s["line_start"] - 1] + s["column_start"] - 1) + 1
+            le = text.find("\n", ls)
+            line = text[ls:le]
+            stripped = line.strip()
+            if "#[cfg(test)]" in line:
+                continue
+            if re.match(name + r"\s*:[^=]", stripped) or stripped == name + "," or (code == "E0609" and "=" in stripped and "==" not in stripped):
+                indent = re.match(r"[ \t]*", line).group(0)
+                text = text[:ls] + indent + "#[cfg(test)] " + stripped + text[le:]
+                p.write_text(text)
+                patched.append(f"{s['file_name']}:{s['line_start']}")
+    if not patched:
+        print(f"compile {i + 1}: no site left; {r.stdout.splitlines()[0][:60] if r.stdout else ''}")
+        break
+    print(f"compile {i + 1}: gated {len(patched)} site(s): {', '.join(p.replace(crate + '/src/', '') for p in patched)}")
+print(json.dumps(json.load(open(T / "manual-list.json")))[:300])
+TOOL_13_END
+chmod +x "$out/fieldgate.py"
+
+cat > "$out/docfix.py" <<'TOOL_14_END'
 #!/usr/bin/env python3
 """docfix.py delink ROOT LOG.jsonl – a public doc that links (``[`X`]``) to an
 item that is now crate-private loses the link, not the words."""
@@ -2164,276 +3233,10 @@ for rel, poss in by.items():
         lines[line - 1] = t[:a] + t[a + 1:b + 1] + t[b + 2:]; n += 1
     p.write_text("\n".join(lines))
 print("de-linked", n, "doc links")
-TOOL_5_END
+TOOL_14_END
 chmod +x "$out/docfix.py"
 
-cat > "$out/census.py" <<'TOOL_6_END'
-#!/usr/bin/env python3
-"""Exploratory census for issue #129's items half.
-
-For every `pub` item the ratchet reports (name of 8+ characters that no
-other crate's sources name), record its position and who names it:
-  - `src`:   occurrences of the identifier elsewhere in the crate's `src/`
-  - `own`:   occurrences in the crate's `tests/`, `benches/`, `examples/`
-  - `md`:    occurrences in any `*.md` under the repository (guides, spec,
-             READMEs), i.e. the documented surface
-  - `doc`:   occurrences in doc comments of any crate's `.rs` (rustdoc
-             examples and links)
-Writes `/tmp/nixie-129/census.json`.
-"""
-from __future__ import annotations
-
-import json
-import pathlib
-import re
-import sys
-
-ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-LIBRARY = [
-    "nixie-base", "nixie-core", "nixie-math", "nixie-sat", "nixie-nlsat",
-    "nixie-theories", "nixie-solver", "nixie-proof", "nixie-spacer", "nixie-opt",
-]
-# Exactly what scripts/unreachable_pub.py scans (as of its #129 fix): every
-# workspace member's directory and the fuzz targets.
-import json, subprocess
-_meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
-CONSUMERS = sorted({(ROOT / pathlib.Path(p["manifest_path"]).resolve().parent).resolve() for p in _meta["packages"]}) + [ROOT / "fuzz"]
-ITEM = re.compile(
-    r"^(\s*)pub\s+(?:async\s+|unsafe\s+|const\s+)*(fn|struct|enum|trait|type|const|static)\s+([A-Za-z_][A-Za-z0-9_]*)",
-    re.MULTILINE,
-)
-MODULE = re.compile(r"^\s*pub\s+mod\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
-IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-MIN_LEN = 8
-COMMON = {"iter_mut", "into_iter", "from_str", "to_string", "from_str_radix", "as_str", "default"}
-
-
-def sources(root: pathlib.Path) -> list[pathlib.Path]:
-    if not root.exists():
-        return []
-    return [p for p in root.rglob("*.rs") if "target" not in p.parts and "/.git/" not in str(p)]
-
-
-def idents_of(files) -> set[str]:
-    out: set[str] = set()
-    for p in files:
-        out.update(IDENT.findall(p.read_text(encoding="utf-8", errors="replace")))
-    return out
-
-
-def main() -> None:
-    crate_files = {c.name: sources(c) for c in CONSUMERS if c.exists()}
-    consumer_idents = {name: idents_of(files) for name, files in crate_files.items()}
-
-    md_idents: set[str] = set()
-    for p in ROOT.rglob("*.md"):
-        parts = p.parts
-        if "target" in parts or "/.git/" in str(p) or "node_modules" in parts or parts[len(ROOT.parts)] in {
-            "outputs", "precompile", "tmp", "target-bench", "bench", "satcomp2024", "satcomp2025", "satlib",
-        }:
-            continue
-        try:
-            md_idents.update(IDENT.findall(p.read_text(encoding="utf-8", errors="replace")))
-        except OSError:
-            pass
-
-    # Doc comments of every .rs file under the repository (rustdoc examples).
-    doc_idents: set[str] = set()
-    doc_line = re.compile(r"^\s*///|^\s*//!|^\s*/\*|^\s*\*")
-    for p in ROOT.rglob("*.rs"):
-        parts = p.parts
-        if "target" in parts or "/.git/" in str(p) or parts[len(ROOT.parts)] in {
-            "outputs", "precompile", "tmp", "target-bench",
-        }:
-            continue
-        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-            if doc_line.match(line):
-                doc_idents.update(IDENT.findall(line))
-
-    rows = []
-    for crate in LIBRARY:
-        croot = ROOT / crate
-        if not croot.exists():
-            continue
-        src = sources(croot / "src")
-        own = sources(croot / "tests") + sources(croot / "benches") + sources(croot / "examples")
-        outside = set().union(*(v for k, v in consumer_idents.items() if k != crate))
-        src_text = {p: p.read_text(encoding="utf-8", errors="replace") for p in src}
-        own_text = {p: p.read_text(encoding="utf-8", errors="replace") for p in own}
-        # Name -> number of files of the crate's own src naming it.
-        src_naming: dict[str, int] = {}
-        for p, text in src_text.items():
-            for n in set(IDENT.findall(text)):
-                src_naming[n] = src_naming.get(n, 0) + 1
-        own_naming: dict[str, int] = {}
-        for p, text in own_text.items():
-            for n in set(IDENT.findall(text)):
-                own_naming[n] = own_naming.get(n, 0) + 1
-        for p, text in src_text.items():
-            rel = str(p.relative_to(ROOT))
-            for m in ITEM.finditer(text):
-                kind, name = m.group(2), m.group(3)
-                if len(name) < MIN_LEN or name in COMMON or name in outside:
-                    continue
-                occurrences = len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text))
-                line = text.count("\n", 0, m.start()) + 1
-                rows.append({
-                    "crate": crate, "path": rel, "line": line, "col": len(m.group(1)) + 1,
-                    "kind": kind, "name": name,
-                    "src_files": src_naming.get(name, 0),       # files of own src naming it (incl. its own)
-                    "own_files": own_naming.get(name, 0),       # own tests/benches/examples naming it
-                    "md": name in md_idents, "doc": name in doc_idents,
-                    "occ": occurrences,                         # occurrences in the defining file
-                })
-            for m in MODULE.finditer(text):
-                name = m.group(1)
-                if len(name) < MIN_LEN or name in COMMON or name in outside:
-                    continue
-                line = text.count("\n", 0, m.start()) + 1
-                rows.append({
-                    "crate": crate, "path": rel, "line": line, "col": 1, "kind": "mod", "name": name,
-                    "src_files": src_naming.get(name, 0), "own_files": own_naming.get(name, 0),
-                    "md": name in md_idents, "doc": name in doc_idents, "occ": 0,
-                })
-    out = pathlib.Path("/tmp/nixie-129/census.json")
-    out.write_text(json.dumps(rows))
-    print(f"{len(rows)} rows -> {out}")
-
-
-if __name__ == "__main__":
-    main()
-TOOL_6_END
-chmod +x "$out/census.py"
-
-cat > "$out/run.sh" <<'TOOL_7_END'
-#!/usr/bin/env bash
-# run.sh CRATE PLAN.json – the narrowing loop for one crate: one real edit per compile.
-set -uo pipefail
-c="$1"; plan="$2"
-T=/tmp/nixie-129
-W="${NIXIE_SWEEP_WORKTREE:-/media/data/proj/nixie-wt-129}"
-cd "$W" || exit 1
-step() { "$@" > $T/step.out 2>&1; local rc=$?; tail -n 2 $T/step.out; [ $rc = 0 ] || { echo "TOOL FAILURE ($rc): $*"; cat $T/step.out | tail -5; exit 1; }; return 0; }
-if [ "${3:-}" != "resume" ]; then
-  step python3 $T/narrow.py rewrite . "$plan"
-  : > $T/$c.kept
-  rm -f $T/kept-$c.json $T/gated-names.txt $T/dead-names.txt; python3 $T/usefix.py journal-clear
-fi
-for i in $(seq 1 60); do
-  $T/chk.sh "$c" > $T/run.state || { echo "check tool failure"; exit 1; }
-  sig=$(git diff HEAD -- "$c" | sha1sum | cut -c1-12)
-  echo "[$i] $(head -1 $T/run.state) $(tail -n +2 $T/run.state | tr '\n' ' ' | cut -c1-150)"
-  j=$T/$c.jsonl
-  errs=$(grep -c '"level":"error"' $j)
-  cp -f $j $T/iter-$c-$i.jsonl
-  if [ -n "${NIXIE_SWEEP_TRACE:-}" ]; then echo "    trace: $(grep -n "$NIXIE_SWEEP_TRACE" $W/$NIXIE_SWEEP_TRACE_FILE 2>/dev/null | cut -c1-110 | tr '\n' ' ')"; fi
-  dsig=$(grep '"level":"error"\|"level":"warning"' $j | python3 -c "
-import sys, json
-out = []
-for raw in sys.stdin:
-    try: m = json.loads(raw)
-    except Exception: continue
-    d = m['message']
-    for s in d['spans']:
-        if s['is_primary']: out.append((s['file_name'], d['message'][:60], (d.get('code') or {}).get('code') or ''))
-print('\n'.join(map(str, sorted(set(out)))))" | sha1sum | cut -c1-12)
-  if [ -n "${lastd:-}" ] && [ "$dsig" = "$lastd" ] && [ $i -gt 1 ]; then echo "NO PROGRESS: the diagnostics are those of the previous compile"; break; fi
-  if [ -n "${last:-}" ] && [ "$sig" = "$last" ] && [ $i -gt 1 ]; then echo "NO PROGRESS: the last step changed nothing"; break; fi
-  lastd=$dsig
-  if [ -s $T/pruned.jsonl ]; then
-     pr=$(step python3 $T/usefix.py promote . "$plan" $T/kept-$c.json)
-     case "$pr" in "promoted 0 "*) ;; *) continue ;; esac
-  fi
-  if grep -q '"E0603"\|"E0624"\|private_interfaces\|private_bounds' $j; then
-     step python3 $T/narrow.py keep-public . "$plan" $j "$c"; continue
-  fi
-  if grep -q '"E0364"\|"E0365"' $j; then step python3 $T/usefix.py apply . $j; continue; fi
-  if [ "$errs" != "0" ]; then
-     step python3 $T/fix.py enclosing . $j "$c/src"
-     step python3 $T/fix.py empties . $(git diff --name-only -- "$c")
-     continue
-  fi
-  if grep -q 'unexpected_cfgs' $j; then echo "unexpected_cfgs in the build: a gate names a cfg the crate does not have"; python3 $T/narrow.py diag $j --crate "$c" | grep -A3 unexpected_cfgs | head -6; break; fi
-  if grep -q 'unused_imports\|"dead_code"' $j; then
-     # one compile, two verdicts read back from cargo's cache: see chk.sh.
-     # a leaf unused in both units is pruned; unused in the plain unit alone,
-     # the tests reach it, and it is gated behind cfg(test)
-     if grep -q 'unused_imports' $j; then
-        u=$(python3 $T/usefix.py unused . $j $T/$c.test.jsonl 2>&1 | tail -1) || true
-        case "$u" in "use statements touched: 0") ;; *) echo "    $u"; continue ;; esac
-        n=$(python3 $T/usefix.py gate-unused . $j $T/$c.test.jsonl 2>&1 | tail -1) || true
-        case "$n" in "gated 0 "*) ;; *) echo "    $n"; continue ;; esac
-     fi
-     if grep -q '"dead_code"' $j; then
-       step python3 $T/dead.py list $j "$c/src" $T/$c.test.jsonl > /dev/null
-       read -r nd nc nm nu < <(python3 -c "import json;print(len(json.load(open('$T/dead-list.json'))), len(json.load(open('$T/cfg-list.json'))), len(json.load(open('$T/manual-list.json'))), len({k[3] for k in json.load(open('$T/unreached-list.json'))}))")
-       echo "    dead: $nd even with the tests, $nc live only for the tests, $nm fields/variants by hand; $nu raised by the harness unit alone (left: public items nothing reaches)"
-       if [ -n "${NIXIE_SWEEP_STOP_AT:-}" ]; then cp -f $j $T/stop-$c.jsonl; echo "STOPPED ON REQUEST at $NIXIE_SWEEP_STOP_AT (log: $T/stop-$c.jsonl)"; break; fi
-       # dead even with the tests goes first: an item still standing must not
-       # be left naming one that is already behind cfg(test)
-       if [ "$nd" != "0" ]; then
-         step python3 $T/dead.py apply . $T/dead-list.json --only item
-         step python3 $T/fix.py empties . $(git diff --name-only -- "$c")
-         continue
-       fi
-       if [ "$nc" != "0" ]; then step python3 $T/dead.py cfgtest . $T/cfg-list.json; continue; fi
-       if [ "$nm" != "0" ]; then
-         python3 -c "import json;[print('   ',t,m,f'{f}:{l}') for t,m,f,l,c in json.load(open('$T/manual-list.json'))]" | head -40
-         echo "STOP: only fields/variants remain (by hand)"; break
-       fi
-       echo "CLEAN after $i compiles ($nu public items nothing in the crate reaches are left as they are: $T/unreached-list.json)"; break
-     fi
-     continue
-  fi
-  echo "CLEAN after $i compiles"; break
-done
-[ $i -lt 60 ] || echo "GAVE UP after 60 compiles"
-python3 $T/narrow.py diag $j --crate "$c" | grep '^=='
-
-exit 0
-TOOL_7_END
-chmod +x "$out/run.sh"
-
-cat > "$out/chk.sh" <<'TOOL_8_END'
-#!/usr/bin/env bash
-# chk.sh CRATE [extra cargo args] – ONE compile per iteration, then two cache reads.
-#
-#   1. `cargo check --all-targets` compiles the crate as its plain unit and
-#      again as the unit-test harness:        -> /tmp/nixie-129/<CRATE>.jsonl
-#   2. when that compile is green, asking for the lib as the harness alone
-#      (`--lib --profile test`) is the same unit that compile just built, so
-#      cargo replays its recorded diagnostics from the cache in a fraction of
-#      a second and runs no compiler:  -> <CRATE>.test.jsonl
-#      (The plain unit is a different unit under `--lib` alone, so it is not
-#      asked for: its verdict is read from the compile itself.)
-# The two verdicts decide (dead.py): a diagnostic that appears twice in the
-# compile was raised by both units -> dead even with the tests -> delete. One
-# that appears once and is in the harness log was raised by the harness alone
-# -> a public item nothing in the crate reaches -> left, listed. One that
-# appears once and is not -> the plain unit alone -> reached by the tests
-# only -> cfg(test).
-set -uo pipefail
-c="$1"; shift
-cd "${NIXIE_SWEEP_WORKTREE:-/media/data/proj/nixie-wt-129}"
-T=/tmp/nixie-129
-CARGO_INCREMENTAL=0 cargo check -p "$c" --all-features --all-targets --message-format=json "$@" 2>$T/$c.err > $T/$c.jsonl
-rc=$?
-echo "exit=$rc $(tail -1 $T/$c.err | cut -c1-100)"
-python3 $T/narrow.py diag $T/$c.jsonl --crate "$c" | grep '^=='
-if [ "$rc" = 0 ] && [ -z "${NIXIE_SWEEP_NO_REPLAY:-}" ]; then
-  # one cache read: the harness unit is fresh, its warnings are replayed, no
-  # rustc runs. `--no-default-features` is not given: same features as the build.
-  s0=$SECONDS
-  CARGO_INCREMENTAL=0 cargo check -p "$c" --all-features --lib --profile test --message-format=json 2>/dev/null > $T/$c.test.jsonl
-  if grep -q '"fresh":false' $T/$c.test.jsonl || [ $((SECONDS - s0)) -gt 2 ]; then
-    echo "NOTE: the cache read was not a replay ($((SECONDS - s0)) s): $T/$c.err"
-  fi
-fi
-exit 0
-TOOL_8_END
-chmod +x "$out/chk.sh"
-
-cat > "$out/verify.sh" <<'TOOL_9_END'
+cat > "$out/verify.sh" <<'TOOL_15_END'
 #!/usr/bin/env bash
 # verify.sh CRATE – the per-crate bar: fmt, check (no diagnostic), clippy -D warnings,
 # rustdoc -D warnings, doctests; then the hollow / test-only scans.
@@ -2451,10 +3254,10 @@ echo "rustdoc:      exit=$rc | $(python3 $T/narrow.py diag $T/$c-doc.jsonl --cra
 echo "doctests:     $(CARGO_INCREMENTAL=0 cargo test --doc -p "$c" --all-features 2>&1 | grep 'test result' | tail -1)"
 echo "hollow:";    python3 $T/post.py hollow "$c" | cut -c1-130
 exit 0
-TOOL_9_END
+TOOL_15_END
 chmod +x "$out/verify.sh"
 
-cat > "$out/test_tools.py" <<'TOOL_10_END'
+cat > "$out/test_tools.py" <<'TOOL_16_END'
 import sys; sys.path.insert(0, '/tmp/nixie-129')
 import narrow, fix, dead, usefix
 
@@ -2544,7 +3347,172 @@ for kw in ('x: u8', 'y: Vec<u8>', 'B { q: u8 }', 'C = 3', 'A(u8)'):
         off = S.index('A(u8)'); line = S.count('\n', 0, off) + 1; col = off - (S.rfind('\n', 0, off) + 1) + 1
     offs = dead.line_offsets(S)
     print(kw, '->', dead.element_range(S, offs, line, col, 'field' if kw in ('x: u8', 'y: Vec<u8>') else 'variant'))
-TOOL_10_END
+TOOL_16_END
 chmod +x "$out/test_tools.py"
 
-echo "wrote 11 tools to $out"
+cat > "$out/produse.py" <<'TOOL_17_END'
+#!/usr/bin/env python3
+"""produse.py CRATE – which items of each module the crate's production text names.
+
+For every file of CRATE/src: split the text into test regions (an item carrying
+`#[cfg(test)]`, a `#[cfg(test)] mod x { .. }` block, an item whose cfg mentions
+`test` as a whole word) and the rest (production text).  An item is
+"named elsewhere" when another file's production text names it: that is the
+only way into a module, whose siblings import through the root re-exports.
+A module none of whose items is named elsewhere is reached by nothing in
+production, whatever the ratchet says.
+
+Writes /tmp/nixie-129/produse-<crate>.json and prints a line per file.
+"""
+import json, pathlib, re, sys
+
+ROOT = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else ".").resolve()
+crate = sys.argv[1]
+sys.path.insert(0, "/tmp/nixie-129")
+import fix  # noqa: E402
+
+IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+TEST_CFG = re.compile(r"#\[\s*cfg\(([^)]*)\)\s*\]")
+ITEM = re.compile(
+    r"^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:default\s+|const\s+|async\s+|unsafe\s+)*"
+    r"(fn|struct|enum|trait|type|const|static|mod|union)\s+([A-Za-z_][A-Za-z0-9_]*)", re.M
+)
+STR = re.compile(r'"(?:\\.|[^"\\])*"')
+
+
+def blank(text):
+    """Comments and string/char literals replaced by spaces, offsets kept (one pass)."""
+    out = list(text)
+    i, n = 0, len(text)
+
+    def w(a, b):
+        for k in range(a, min(b, n)):
+            if out[k] != "\n":
+                out[k] = " "
+
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            w(i, j); i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j == -1 else j + 2
+            w(i, j); i = j
+        elif c == '"':
+            m = re.match(r'b?"(?:\\.|[^"\\])*"', text[i:])
+            if not m:  # a quote that opens nothing: step over it
+                i += 1
+                continue
+            j = i + m.end()
+            w(i + 1, j - 1); i = j
+        elif c == "r" and re.match(r'r#*"', text[i:]) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            m = re.match(r'r(#*)"', text[i:])
+            close = '"' + m.group(1)
+            j = text.find(close, i + m.end())
+            j = n if j == -1 else j + len(close)
+            w(i + m.end(), j - len(close) if j != n else j); i = j
+        elif c == "'" and re.match(r"'(?:\\.|[^'\\\n])'", text[i:]):
+            m = re.match(r"'(?:\\.|[^'\\\n])'", text[i:])
+            w(i + 1, i + m.end() - 1); i += m.end()
+        else:
+            i += 1
+    return "".join(out)
+
+
+def distinctive(name):
+    """A name another file cannot own by coincidence: long, or compound."""
+    return len(name) >= 9 or "_" in name or re.search(r"[a-z][A-Z]", name) is not None or name[0].isupper() and len(name) >= 6
+
+
+def word(name):
+    return re.compile(r"(?<![A-Za-z_0-9])" + re.escape(name) + r"(?![A-Za-z_0-9])")
+
+
+def test_regions(text, blocks):
+    """Spans [s, e) of the text that a build without the tests does not compile."""
+    spans = []
+    for m in TEST_CFG.finditer(text):
+        if not re.search(r"\btest\b", m.group(1)):
+            continue
+        k = m.end()
+        blocks_after = [b for b in blocks if b[0] >= k and b[0] - k < 200 and text[k:b[0]].lstrip().startswith(("mod ", "{"))]
+        if blocks_after:
+            spans.append((m.start(), blocks_after[0][1] + 1))
+            continue
+        semi = text.find(";", k)
+        brace = text.find("{", k)
+        if brace != -1 and (semi == -1 or brace < semi) and brace - k < 400:
+            inner = [b for b in blocks if b[0] == brace]
+            if inner:
+                spans.append((m.start(), inner[0][1] + 1))
+                continue
+        if semi != -1 and semi - k < 2000:
+            spans.append((m.start(), semi + 1))
+    return spans
+
+
+def main():
+    files = sorted(p for p in (ROOT / crate / "src").rglob("*.rs"))
+    # a file declared by a `#[cfg(test)] mod x;` is test-only as a whole
+    test_only = set()
+    for p in files:
+        text0 = blank(p.read_text(encoding="utf-8", errors="replace"))
+        for m in re.finditer(r"((?:#\[\s*cfg\(([^)]*)\)\s*\]\s*)*)\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", text0):
+            if not re.search(r"\btest\b", m.group(1) or ""):
+                continue
+            d = p.parent if p.name == "mod.rs" else p.parent / p.stem
+            for q in (d / (m.group(3) + ".rs"), d / m.group(3) / "mod.rs"):
+                if q.exists():
+                    test_only.add(str(q.relative_to(ROOT / crate / "src")))
+            dd = d / m.group(3)
+            if dd.is_dir():
+                test_only.update(str(q.relative_to(ROOT / crate / "src")) for q in dd.rglob("*.rs"))
+    prod_ids, prod_text, defs, test_lines = {}, {}, {}, {}
+    for p in files:
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        text = blank(raw)
+        rel = str(p.relative_to(ROOT / crate / "src"))
+        blocks = fix.blocks(text)
+        spans = test_regions(text, blocks)
+        if rel in test_only:
+            spans = [(0, len(text))]
+        mask = bytearray(len(text))
+        for s, e in spans:
+            mask[s:e] = b"\1" * (e - s)
+        prod = "".join(ch if not mask[i] else " " for i, ch in enumerate(text))
+        prod_text[rel] = prod
+        # a `use` statement names an item without reaching it from here: the
+        # root's re-exports are not uses, and an import is judged at its use site
+        nouse = re.sub(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s[^;]*;", " ", prod, flags=re.M)
+        prod_ids[rel] = set(IDENT.findall(nouse))
+        defs[rel] = [(m.group(1), m.group(2), text.count("\n", 0, m.start()) + 1, any(s <= m.start() < e for s, e in spans))
+                     for m in ITEM.finditer(text)]
+    global STATE
+    STATE = (prod_ids, prod_text, defs, test_only)
+    out = {}
+    for rel in sorted(defs):
+        if rel == "lib.rs":
+            continue
+        elsewhere, internal, gated = [], [], []
+        for kind, name, line, in_test in defs[rel]:
+            if name in ("tests", "new", "default", "fmt", "from", "into") or not distinctive(name):
+                continue
+            if any(name in ids for r, ids in prod_ids.items() if r != rel):
+                elsewhere.append((kind, name, line))
+            elif len(word(name).findall(prod_text[rel])) >= 2:
+                internal.append((kind, name, line))
+            else:
+                gated.append((kind, name, line, in_test))
+        out[rel] = {"elsewhere": elsewhere, "internal": internal, "rest": gated}
+        print(f"{rel:40} named elsewhere {len(elsewhere):3}  internal {len(internal):3}  rest {len(gated):3} | " + ", ".join(n for _, n, _ in elsewhere)[:160])
+    json.dump(out, open(f"/tmp/nixie-129/produse-{crate}.json", "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main()
+TOOL_17_END
+chmod +x "$out/produse.py"
+
+echo "wrote 18 tools to $out"

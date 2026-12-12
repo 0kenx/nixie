@@ -1,253 +1,232 @@
-# Handoff – issue #129: the items half, five crates in; the rule (one compile, two verdicts), the tools, and where each crate stands
+# Handoff – issue #129: the items half, all ten library crates in; the rule (classify first, then one compile and two verdicts); what is left is the owner's to decide
 
-**Handoff** – 2026-12-12, on `refactor/129-pub-items` at the commit that follows `c0db304d`, rebased
-onto `efaff658`. Issue #129 is the dead-`pub` sweep: bucket A (uncalled
-modules) and bucket B (intra-crate-only modules) landed on `main` in early
-December; what it left open is "the items half" – the `pub` items no other
-crate names. This page says what five crates did under one rule, what the
-rule cannot decide, what the first commits did beyond it, and what the next
-session needs for the other five.
+**Handoff** – 2026-12-12, on `refactor/129-items-rest` at its last commit, on top
+of `main` at `e6507004`. Issue #129 is the dead-`pub`
+sweep. Its buckets A and B (the modules) and its first five crates
+(`nixie-math`, `nixie-base`, `nixie-opt`, `nixie-nlsat`, `nixie-core`)
+landed in #213. This page is the other five: `nixie-proof`, `nixie-sat`,
+`nixie-theories`, `nixie-spacer`, `nixie-solver`. Every library crate of
+the workspace has now been through the rule; what remains is a list of
+decisions, not work.
 
 ## What landed
 
 | commit | what |
 |---|---|
-| `d3428203` | the ratchet's three defects: `pub(crate)` items were counted as public (1 288 of 4 944), the four `bench/*` members were never read as consumers (8 items), and `just audit-pub` could not fail (no `-e`; the count had gone 5 012 → 5 054 over its ceiling). Ceiling re-recorded at 3 548 / 13 |
-| `2fb0953b` | `nixie-math`: 212 narrowed, 117 dead deleted, 7 modules deleted with 89 tests, 66 behind `cfg(test)`; 3 548 → 3 362 |
-| `41c239ec` | `nixie-base`, `nixie-nlsat`, `nixie-opt`: 187 narrowed, 51 dead deleted, 76 behind `cfg(test)`; 3 362 → 3 215 |
-| `3c21e72f` | `nixie-core`: 447 narrowed, 18 modules deleted with 151 tests, 361 behind `cfg(test)`; 3 215 → 2 811 |
-| `652dcf2a` | three gates could not fail (`dead-state-gate`, `doc-gate`, `member-check` ran a check, then an `echo`) |
-| `ead6a6f6` | `just audit-pub` joins `just verify` and `just lint`; the spec's "the three gates" says the gates |
-| `c0db304d` | the tactic combinators the specification names are back (`OrElseTactic`, `RepeatTactic`, `ThenTactic`) |
-| the commit that follows `c0db304d` | this page and the tools as they stand |
+| `16016043` | `nixie-proof`: 15 modules nothing reaches and nothing names deleted with 188 tests; 31 narrowed, 54 behind `cfg(test)`; 24 modules the specification names left as on `main`. Report 330 → 181 |
+| `f6df6721` | `nixie-sat`: 22 modules deleted with 202 tests; 156 narrowed, 106 behind `cfg(test)`; 22 modules the specification names left. Report 558 → 210 |
+| `efda164f` | `nixie-theories`: 14 modules deleted with 246 tests; 404 narrowed, 667 behind `cfg(test)`, about 200 public items nothing reaches pruned; 8 modules the specification names left. Report 1 047 → 277 |
+| `d0606d59` | `nixie-spacer`: 4 modules deleted with 31 tests; 56 narrowed, 87 behind `cfg(test)`; 9 modules the specification names left. Report 235 → 97 |
+| `821d7aaf` | two fields only a `clear()` still wrote: the dead-state gate named them once it could fail |
+| `4e4b04b7` | `nixie-solver`: 2 modules deleted with 65 tests; 158 narrowed, 152 behind `cfg(test)`, about 45 public items nothing reaches pruned; the environment guide's generator reads a crate-private knob table |
+| `the commit that follows` | this page and the tools as they stand |
 
-In total: 846 items narrowed, 25 modules deleted with their 240 tests, about
-19 500 lines gone; the report 3 548 → 2 811 items.
+Across the ten crates: the report went **4 944 → 1 200** items (the
+honest count; the script had under-counted `pub(crate)` items as public
+before #213) and 14 modules; 59 modules nothing reaches and nothing
+names were deleted with 1 014 tests; about 57 000 lines are gone.
 
-Gate at the tip: `just verify` green – build, clippy `-D warnings`,
-check, rustfmt, rustdoc, every gate (`audit-pub` among them now), `no_std`
-with warnings denied, both wasm32 builds, the 26 members alone. `just
-test`: 11 157 run, 11 155 pass (6 slow), 22 skipped, and two time out at
-180 s – `nixie-solver::integration::bv_odd_width_blast_differential::odd_width_identity_pairs_hold`
-and `nixie-theories::bv::solver::order::tests::order_network_random_differential`
-– each alone as well, under a load of 40–50, in two crates whose sources
-are `main`'s; the timeouts the #135 and #138 records name on the pristine
-tree. `just test-doc` fails on one doctest of `nixie-tla` (`slice.rs:19`,
-"y is outside the cone of x"): it fails on `main` too, and no crate of this
-sweep's touches it.
+Gate at the tip, rebased onto `main` at `e6507004`: `just
+verify` green on the whole tree (build, clippy `-D warnings`, check,
+rustfmt, rustdoc, every gate with `audit-pub` at 1 200 items and 14
+modules, `dead-state`, `env`, `no_std` with warnings denied, both wasm32
+builds, every member alone); the five crates with default features and
+warnings denied and the minimal wasm build with warnings denied; `just
+test` under nextest with `--no-fail-fast`: 10 461 of 10 469 pass; the
+six failures are `main`'s own at that commit – five `nixie-wasm`
+`js_api` tests and `get_value_scalar_rows`, all from its last commit, in
+code this branch never touches – and the two timeouts are the recorded
+ones. `just test-doc` fails on `main`'s doctest of `nixie-tla`.
 
-## The rule: one compile, two verdicts
+## The rule, as it ended up
 
-1. **Narrow** every unrestricted `pub` item the corrected script reports for
-   the crate, except what a guide's Rust snippet names and what the crate's
-   own `tests/`, `benches/` and `examples/` name by text (those are other
-   crates: they cannot see `pub(crate)`).
-2. **The compiler keeps what must stay public**: a type in the signature of
-   a public method (`BranchCutSolver::new(BranchCutConfig)`), a type the
-   crate's own tests name only by inference (`FieldCtxError`, returned
-   through `FieldCtx` – the name scan cannot see that), a `bench/*` member's
-   use. Their root re-exports stay with them, attributes and all.
-3. **`dead_code` gives two verdicts in one compile.** `cargo check
-   --all-targets` builds the crate as its plain unit and again as the
-   unit-test harness, and each reports for itself. Nothing is compiled a
-   second time: the harness unit is the same unit under
-   `--lib --profile test`, so that invocation, right after a green
-   all-targets compile, is a cache read (a fraction of a second, no rustc);
-   the plain unit is *not* the same unit under `--lib` alone (it would be
-   rebuilt after every edit), so it is never asked for – its verdict is in
-   the compile's own count.
-   * dead in **both** units (the diagnostic comes twice) → deleted, with the
-     `impl` blocks it empties and the orphans it leaves (a trait member the
-     trait no longer declares);
-   * dead in the **plain unit alone** (once, and not in the harness log) →
-     reached by the tests only → `#[cfg(test)]`, as `8d1e25a3`'s helpers;
-     so are the imports only it uses. Its tests stay.
-   * dead in the **harness alone** (in the harness log, once) → live in the
-     plain unit: a public item that nothing in the crate reaches, or
-     non-test code's. *Never the loop's to delete*: it is left and listed in
-     `unreached-list.json`. These are the issue's pruning candidates – public
-     API nothing reaches – and a decision per crate, not a verdict.
+1. **Classify before touching.** One analysis compile of the pristine
+   crate (`rootreach.py`): the crate's root is made private in a scratch
+   copy, so no export counts as live, and the items other crates name in
+   their `use nixie_x::…` trees are seeded (`#[allow(dead_code)]` makes
+   rustc treat an item as a liveness root) – each type with every method
+   of its impl blocks in every file of the crate. What rustc then reports
+   is what production cannot reach, exactly. Two earlier mistakes made
+   this step necessary: a name scan (a `Clause` in ten modules is not one
+   structure) and a seed set that missed `impl Solver` blocks outside the
+   defining file both called live modules dead.
+2. **Read the specification for every unreached module.** A module the
+   spec names (`sat-core.md` §3's techniques, `model-checking.md` §3's
+   BMC and interpolation, `theories.md`'s `pb` and `utvpi`) and nothing
+   reaches is **left as on `main`** – wire up or delete is the question
+   #138 asked of the QE trio, and the owner's to answer. A module named
+   nowhere – not by the spec, the guides, a README or another module's
+   production code – is **deleted with its tests** (ADR 0023 #1). A test
+   that exists only to keep dead code compiled is not a use
+   (`nixie-solver`'s `s10_dead_modules.rs` says so of itself).
+3. **Then the loop, on the reached modules only** (`run.sh CRATE plan`):
+   narrow every reported `pub` to `pub(crate)`; the compiler keeps what
+   must stay public; and `dead_code` gives two verdicts in **one
+   compile**, because `cargo check --all-targets` builds the crate as its
+   plain unit and again as the unit-test harness. Dead in both: deleted.
+   Dead in the plain unit alone: the tests reach it, `#[cfg(test)]`, tests
+   kept. Dead in the harness alone: a public item nothing reaches – left
+   for the prune (4). The harness unit's verdict is read from cargo's
+   cache (`--lib --profile test` right after a green compile: 0.1–0.4 s,
+   no rustc); the plain unit's is in the compile's own count. A real
+   compile of the harness unit alone gives the same 89 diagnostics as the
+   replay: the cache read is sound.
+4. **The prune** (`prune.py`): the public items nothing reaches, compile
+   by compile, with a keep set of what other crates name by path, what
+   the crate's own `tests/`, `benches/` and `examples/` name, and what
+   the docs write as code. The workspace compile and the doctests are the
+   check: `nixie-solver`'s doctests gave back two documented items the
+   keep set had missed.
+5. **Fields are by hand** (`fieldgate.py` finds the sites, the compiler
+   names them): read by the tests alone → the field and every write
+   behind `cfg(test)`; never read → deleted with its writes. Grouped
+   diagnostics (`fields \`a\` and \`b\` are never read`) give one line for
+   several fields: gate each field by its own line, bottom-up.
+6. **Then the bar**: `verify.sh CRATE` (fmt, check, clippy, rustdoc,
+   doctests); the workspace check; **every configuration with warnings
+   denied** – default features, `no_std`, both wasm32 builds of
+   `nixie-wasm` (the `minimal` one included: it is clean on `main` only
+   because exported items cannot be called dead); the crate's tests;
+   `just verify`; `just test`.
 
-   Why two verdicts: the first attempt used the plain unit's alone and
-   deleted, in `nixie-math`, 194 of 673 unit tests – among them twelve tests
-   of the live finite-field Gröbner engine, whose helper
-   `reduces_to_nonzero_constant` only they call. A helper of live code and a
-   dead function look the same to `dead_code` without the tests compiled.
-4. **Fields and variants are by hand**: never read or never constructed in
-   both units, they go with their initialisers and match arms
-   (`PropagationResult::TheoryConflict` in `nixie-nlsat` had three sites).
-5. **A module whose every production item is dead in both units, or behind
-   `cfg(test)`, is reached by nothing in production** (short-named exported
-   orphans are invisible to both the name scan and `dead_code`): deleted
-   with its tests under ADR 0023 #1, unless the specification names it
-   (below).
-6. **Documentation follows the tree**: rustdoc's `-D warnings` names a public
-   doc that links to a now-private item; crate docs and the spec's module
-   tables lose what the tree lost (`foundations.md` §2.1: `bdd`,
-   `simplex_solver`, the one checked form `rational` still exports).
-7. **Then the configurations**, in this order: `no_std` (`-Dwarnings`) names
-   the imports used under `std` only – they take `cfg(any(test, feature =
-   "std"))`; the wasm32 builds and the default-feature build follow.
+## What the rule found that the first five crates' commits had wrong
 
-## What the first three crates' commits did beyond the rule
+The first five crates were swept on the harness unit's verdict alone, and
+that deleted public items nothing reaches under the label "dead even with
+the tests" (about 150: the tactic probes and e-matching heuristics,
+`CondTactic`, the model converters). #213's record says so. The audit
+found nothing reachable lost, with one exception the sweep restored
+(`OrElseTactic`, `RepeatTactic`, `ThenTactic`: named by
+`extension-points.md` §4). The five crates here prune the same class of
+item, but knowingly, after the specification was read, and the prunes are
+listed in each commit.
 
-The sweep that produced `2fb0953b`, `41c239ec` and `3c21e72f` deleted on
-the harness unit's verdict alone. In that build rustc does not count a
-crate's exports as live, so "dead" there also condemns every public item
-that nothing in the crate reaches. About 150 public items went that way
-across the five crates – the tactic framework's probes and e-matching
-heuristics, `CondTactic`/`WhenTactic`/`FailIfTactic`,
-`IdentityConverter`/`ChainConverter`, `extended_ops`' bounds and sums, nlsat's
-`cad` pieces – items the narrowing step had left public on purpose. They
-are unreachable public items, which is what #129 exists to prune, and they
-stay deleted; but they were never "dead even with the tests", and those
-commit messages say so.
+## The decisions that are the owner's
 
-**The audit** (on `nixie-core`, the crate with the most of them): the 91
-definitions its commit removed from files that survive have, as their only
-non-test users, their own `impl` blocks (removed with them) and two fields
-removed by hand. A deletion of that kind can only cascade through items that
-are themselves unreachable; the workspace compiles; no integration test,
-bench or example changed; every test passes. Nothing reachable went. The
-root paths of every public item that survives are intact (one leaf per
-crate was checked against `main`).
+Each line is a module (or group) the specification names and no product
+reaches. Each is as on `main`, counted by the ratchet, with its tests.
 
-**The exception**: `spec/system/extension-points.md` §4 and
-`term-language.md` §6 name `ThenTactic`, `OrElseTactic` and `RepeatTactic`
-as the tactic extension API; two were deleted and the third narrowed behind
-`cfg(test)`. `c0db304d` puts them back as on `main`, `combinators.rs` whole,
-so `cancellation_requested` is public again as `TimeoutTactic`'s
-documentation describes it.
+| crate | spec-named and unreached | what the spec says |
+|---|---|---|
+| `nixie-opt` | the six solvers `rc2`, `maxhs`, `pmres`, `ihs`, `sortmax`, `cardinality_network` | `optimization.md` §1.2: "`nixie --maxsat` reaches none of them" |
+| `nixie-math` | the F4 algorithm, `hilbert_basis`, `SparseMatrix` | `foundations.md` §2.1 |
+| `nixie-proof` | 24 modules, 165 reported items, 304 tests: the Coq/Lean/Isabelle exports, DRAT/Alethe/LFSC/Carcara with their converters, the builders and the checker, the proof operations, `interpolant` | `proof-and-certification.md` §2 |
+| `nixie-sat` | 22 modules, 140 items: the §3 techniques (`subsumption`, `cce`, `els`, `gate`, `vivification`, `distillation`, …), `tactics`, `cube`, `cube_solver`, and §6's `allsat`, `backbone`, `unsat_core`, `maxsat` | `sat-core.md` §3, §6 – the solver's in-processing lives in `solver/*` and calls none of them |
+| `nixie-theories` | 8 modules: `pb`, `utvpi`, `special_relations`, and the submodules `arithmetic/lia/pb`, `bv/word_level`, `set/membership`, `set/subset`, `string/string_length_reasoning` | `theories.md` §14, §3.4, §4.2, §6.2, §9 |
+| `nixie-spacer` | 9 modules: `bmc` with its tactic, `abduction`, `recursive`, `nonlinear`, `Interpolator`, `invariant`, `ChcParser`, `SafetyProof` | `model-checking.md` §3 – the engine decides by PDR alone |
 
-## What the rule cannot decide: two places left as they are
-
-* **`nixie-opt`'s six shipped solvers** (`rc2`, `maxhs`, `pmres`, `ihs`,
-  `sortmax`, `cardinality_network`): reached by the tests only, and
-  `optimization.md` §1.2 says "`nixie --maxsat` reaches none of them".
-  Restored with their root re-exports. The product's RC2 is
-  `maxsat/algorithms.rs` over `maxsat/oll.rs`.
-* **`nixie-math`'s three spec-named clusters**: the F4 algorithm
-  (`F4Algorithm`, `grobner_basis_f4`), `hilbert_basis` and `SparseMatrix`,
-  named in `foundations.md` §2.1, reached by the unit tests only.
-
-Each is the question #138 asked of the QE trio: wire up, or delete.
-
-**`nixie-spacer` is neither**: when the first version of this page was
-written, `model-checking.md` §4 said "No product binary exposes it
-directly", and the rule would have gated the PDR engine itself (176 items in
-a dry run; 150 more dead even with the tests). That reading is out of date:
-#209 (`feat/207-horn-route`, open at the time of writing) wires the CLI's
-`(set-logic HORN)` to Spacer. Once it lands the crate is reached from a
-product and is a crate to sweep – 213 items. Re-read its page first: it
-should say so by then.
-
-## Where each crate stands
-
-The counts are the script's per crate, items and the 13 modules together.
-
-| crate | reported at `efaff658` | narrowed | stays public, by the compiler | deleted | `cfg(test)` | reported at the tip |
-|---|---|---|---|---|---|---|
-| `nixie-math` | 280 | 212 | 15 | 117 dead + 7 modules, 89 tests | 66 | 87 |
-| `nixie-base` | 10 | 10 | 0 | 1 dead | 8 | 0 |
-| `nixie-opt` | 75 | 62 | 7 (its bench) | 22 dead | 36 | 44 |
-| `nixie-nlsat` | 125 | 115 | 10 (its bench) | 28 dead | 32 | 23 |
-| `nixie-core` | 514 | 447 | 35 | ~390 definitions, 18 modules, 151 tests | 361 (+ 11 imports) | 111 |
-| `nixie-spacer` | 236 | – | – | – | – | 238 (above) |
-| `nixie-proof` | 329 | | | | | 330 |
-| `nixie-sat` | 555 | | | | | 557 |
-| `nixie-solver` | 392 | | | | | 392 |
-| `nixie-theories` | 1 045 | | | | | 1 047 |
-
-1 979 items are waiting in the four crates not started (277 in
-`nixie-proof`, 491 in `nixie-sat`, 260 in `nixie-solver`, 951 in
-`nixie-theories`), 213 in `nixie-spacer`. Counts move by one or two between
-bases: an item can be "named" only by a file another commit changed – the
-name scan's nature, and why the total, not a crate, is the ratchet.
-
-Expect in each crate: a loop of 10–60 compiles (a big crate is 10–60 s a
-compile under this machine's load), a field-and-variant pass, module
-decisions against the spec's pages, a documentation pass, and – now that the
-loop leaves them – a decision on the public items nothing reaches
-(`unreached-list.json`). Expect too what `nixie-opt` and `nixie-spacer`
-showed: the engine the product runs narrows cleanly; the capability a spec
-page describes and no binary reaches does not.
+The question for each is #138's: a route waiting to be wired, or a second
+copy of something already in the tree. On #138 the answer was "delete,
+all four, and widen the sweep".
 
 ## Findings about `main` on the way
 
-* `just audit-pub` could not fail, and was in neither `just verify` nor
-  `just lint`. Both fixed (`652dcf2a`, `ead6a6f6`); the ceiling is now a
-  gate every later commit must keep.
-* `just dead-state-gate`, `doc-gate` and `member-check` had the same shape
-  (`set -uo pipefail`, a check, a closing `echo`): fixed in `652dcf2a`.
-* At `c6499fe2` the `no_std` configuration was broken twice – `nixie-sat`
-  calling three `#[cfg(feature = "std")]` methods of the relevancy arm
-  (`decide.rs`, `search_ext.rs`) and `nixie-solver`'s `set_model.rs`
-  passing `&&TermId` to `HashMap::get` – and `env-gate` failed on a stale
-  registry. #208 fixed the first two; `efaff658` the registry, the
-  `nixie-tla-check` rustdoc links and the fmt failures.
-* The report's "own tests name it" class is large in `nixie-solver` (119
-  items) and `nixie-theories` (90): integration tests are other crates, so
-  those stay `pub` and counted, as the thirteen modules of bucket B do.
-* A name can be "used" by a field: `nixie-proof`'s fingerprint test has a
-  `structural_hash` field, and that kept `ast/utils/hash` out of the report
-  until narrowing showed every item in it dead.
-* In the harness unit a crate's exports are not live. That is the fact
-  behind the previous section; any future "dead even with the tests" must
-  read both units.
+* **Two tests race in `mid_bva_soundness.rs`** (`nixie-sat`): a parallel
+  test sets `NIXIE_ANDGATE` in the same process; under a full `cargo
+  test` run `mid_andgate_differential_soundness` fails on `main` 4 times
+  in 10, as its own comment predicts (nextest is safe).
+* **`qfidl_qlock_11_base_is_unsat`** (`nixie-solver`) asserts `unsat`
+  where its message says "unknown/timeout is acceptable but weak"; under
+  a full parallel run at a load of 20+ it fails at 20 s, and passes alone
+  three times in 8–18 s. It fails on `main` too, at the
+  same 20 s. A complete run (`--no-fail-fast`: nextest halts at the first
+  failure otherwise) of `main` at `ad3be378` (one rebase earlier) is 11 186 of 11 199 passed
+  with 8 failures – five in `nixie-wasm`'s `js_api`, this one,
+  `get_value_scalar_rows` and `uflra…set9` – and 5 timeouts; of this
+  branch 10 436 of 10 441 with this one failure and 4 timeouts.
+* **`just test-doc` fails on `main`**: a doctest of `nixie-tla`
+  (`slice.rs:19`, "y is outside the cone of x").
+* **The minimal wasm build was never denied warnings**: `verify` runs it
+  by exit code alone; with `-Dwarnings` it is clean on `main` only
+  because exported items cannot be dead. `nixie-theories`' `ania_ground`,
+  `nia_cdcl` and `nl_dispatch` sat outside the `nlsat` feature that
+  exists to keep them out of that module; they are behind it now.
+* **The environment guide's generator** knew only `pub struct` as a knob
+  table; narrowed, `SolverDiagnostics` and `SatDiagnostics` would have
+  relabelled 33 diagnostics knobs as experiment switches.
+* **Two worktrees of one repository must not share a `target/`**: cargo
+  hashes package ids relative to the workspace root, so each worktree
+  reuses the other's binaries. A suite run after a `main` worktree shared
+  mine ran `main`'s test binary (it looked for fixtures under a path
+  that no longer existed). Separate target directories, or `touch` the
+  sources after.
+* The session outlived the volume twice: `/media/data` is shared with
+  other projects and fell to 12 M. `target/debug/build` and
+  `target/debug/incremental` were most of this worktree's share.
 
-## How to continue
+## How to continue (if a decision above is "delete")
 
 The tools are beside this page, `2026-12-11-issue-129-items-half.tools.sh`:
-`sh` it into a scratch directory. They are session-local and hard-code the
-scratch directory (`/tmp/nixie-129`); the worktree is an environment
-variable, `NIXIE_SWEEP_WORKTREE` (default `/media/data/proj/nixie-wt-129`).
+`sh` it into a scratch directory (they hard-code `/tmp/nixie-129` and the
+worktree `/media/data/proj/nixie-wt-129`; `NIXIE_SWEEP_WORKTREE`
+overrides the latter).
 
-1. `python3 census.py <worktree>` writes `/tmp/nixie-129/census.json`; a
-   plan is its rows of one crate whose `vis` is `pub` and whose class is
-   `nobody` or `src-only` (not named by the crate's own `tests/`, `benches/`,
-   `examples/`, not in a guide's Rust fence).
-2. `NIXIE_SWEEP_WORKTREE=<w> run.sh <crate> <plan>` is the loop: one real
-   edit per compile and one compile per iteration – re-exports narrowed,
-   kept public, promoted, pruned; errors gated or deleted; dead deleted
-   before anything is gated; `cfg(test)` last. It stops with `NO PROGRESS`
-   when a compile's diagnostics repeat (every tool failure in the pilot was
-   a stale offset: one edit, one compile), and at the fields-and-variants
-   pass, which is by hand. `NIXIE_SWEEP_STOP_AT=dead` stops it at its first
-   dead-code verdict, for a look; `NIXIE_SWEEP_TRACE=<regex>` (with
-   `NIXIE_SWEEP_TRACE_FILE=<file>`) prints a file's matching lines each
-   iteration.
-3. `post.py test-only <crate>`, `post.py remainder <files>`: which modules
-   the loop left with nothing in production, and what each still holds.
-   Check each against the spec's pages before deleting (`drop-module`) or
-   restoring (`git checkout <base> -- <file>`, and the root re-exports).
-4. `verify.sh <crate>`: fmt, check, clippy, rustdoc, doctests, hollow scan;
-   `docfix.py delink` for the public docs that link to a private item – and
-   read each sentence afterwards: a de-linked name that was *deleted* leaves
-   a sentence about something that no longer exists.
-5. Then the configurations, in order: workspace all-features all-targets;
-   `no_std` with warnings denied, and for every import it calls unused
-   `python3 usefix.py gate-std <worktree> <log>` (they are used under `std`
-   only); both wasm32 builds of `nixie-wasm`; the crate's default-feature
-   build; workspace rustdoc.
-6. Then the crates' tests, the fast gates (`clock`, `env`, `dead-state`,
-   `cite`, `fields` … all `just`), and the ratchet re-recorded per commit.
+1. `python3 mkroots.py CRATE nixie_crate` writes `roots-CRATE.json` from
+   what the other crates name; `python3 rootreach.py CRATE roots.json`
+   compiles the analysis and prints the per-module table (`live`, `dead`).
+   A module with only `default`, `fmt`, `clone` live is unreached.
+2. Read the spec for each unreached module (`spec/system/*.md`, the
+   guides, the crate's README, and `grep -rn crate::mod::` for users
+   inside the crate). Unnamed: `python3 post.py drop-module CRATE files…`
+   (then `librebuild.py CRATE BASE swept-lib.rs DROP,… KEEP,…` rebuilds
+   `lib.rs` from `BASE`'s). Named: leave it.
+3. `python3 census.py WORKTREE`; a plan is its rows of one crate whose
+   `vis` is `pub` and class `nobody`/`src-only`, minus the modules left
+   as on `main`, minus rows whose file is gone.
+4. `run.sh CRATE plan` (or `resume`): the loop. It stops at the
+   fields-and-variants pass and on `NO PROGRESS`.
+5. `dead.py apply` for the dead-even fields; `fieldgate.py CRATE
+   names…` for the test-only ones (read the constructors afterwards);
+   `prune.py CRATE keep.json` for the public items nothing reaches.
+6. `verify.sh CRATE`, then the configurations with warnings denied, the
+   crate's tests under nextest, `just verify`, `just test`; re-record the
+   ratchet (`--fail-over N` and the sentence in the `justfile`).
 
 Three registries under the scratch directory decide what the repair may
-delete: `gated-names.txt` (behind `cfg(test)`: an item naming one is gated
-in its turn), `gone-names.txt` (deleted by hand: a test naming one goes) and
-`dead-names.txt` (deleted by the loop: a test naming one stops the loop for
-review, because a count can only ever delete). A module dropped by hand must
-land in the second before the next compile – `post.py drop-module` does it.
+delete: `gated-names.txt` (behind `cfg(test)`), `gone-names.txt` (deleted
+by hand) and `dead-names.txt` (deleted by the loop). `run.sh` resets all
+three per crate. A module dropped by hand must land in the second before
+the next compile – `post.py drop-module` does it.
 
-After the hand passes, read `unreached-list.json`: the public items the
-harness unit alone condemned, left in place. To prune them is the issue's
-ask, but it is a decision per crate (and the specification is consulted
-first: the tactic combinators were such items).
+## What the tools got wrong, and what was done about it
+
+Each of these deleted or mis-gated something in this session; each is
+fixed in the bundle, and each is the reason a step above says "by hand".
+
+* **`census.py` placed a row one line high** for an undocumented item
+  with a blank line above it (`^\s*` started the match at the blank
+  line). Every plan before `nixie-solver` happened to have a doc comment
+  above each item.
+* **`fix.py` deleted the tests' caller of a gated item**: when it gated
+  an item for naming a gated one it did not register the item's name, so
+  the next item up the chain was taken for a deleted item's orphan. This
+  is what deleted 194 unit tests in the first `nixie-math` attempt and
+  `calculate_quality` here; a gated reference now registers its item.
+* **`fix.py` cut a construction as a match arm** ("no variant … named
+  `X` found" at a `Path::X {..}` literal) and ate the arm above it; an
+  arm is known by its arrow on the error's line.
+* **`dead.py cfgtest` gated a type and left its impl blocks** dangling;
+  they are gated with it now, in the type's own file only (`nixie-sat`
+  has two `BinaryImplicationGraph`s).
+* **`fix.py` gated a `use` statement whole** when one leaf was tests-only;
+  the leaf moves to a statement of its own.
+* **`gone-names.txt` was not reset per crate**: a `nixie-proof` name
+  (`Clause`, `Symbol`) made the repair delete a `nixie-sat` test.
+* **`fieldgate.py` wrote its gates top-down**, each shifting the next
+  position: four gates landed on one field. Bottom-up now, and useless on
+  grouped diagnostics.
+* **`librebuild.py` and line-based import removal** left attributes
+  dangling above the next item (a `#[cfg(feature = "std")]` that gated a
+  struct out of `no_std`). After any of them: `grep -n -A1 '#\[cfg'` for
+  an attribute followed by a blank line or a comment.
 
 ## What it left
 
 The worktree `/media/data/proj/nixie-wt-129` (branch
-`refactor/129-pub-items`) with its `target/` (check, clippy, rustdoc and
-test artifacts: about 6 G). Remove it with `git worktree remove
-/media/data/proj/nixie-wt-129` when the branch lands or the disk is wanted;
-nothing in it is not on `origin`.
+`refactor/129-items-rest`), its `target/` (under 2 G now),
+`/tmp/nixie-129` (scratch, logs, the registries) and, until it is
+removed, `/tmp/nixie-129/mainwt` with its own `target`
+(`/tmp/nixie-129/main-target`), created for one run of `main`'s suite:
+`git worktree remove --force /tmp/nixie-129/mainwt` and `rm -rf
+/tmp/nixie-129/main-target` when done. Nothing in the worktree is not on
+`origin`.
