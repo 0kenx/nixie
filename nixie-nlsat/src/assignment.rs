@@ -103,7 +103,7 @@ impl Assignment {
     }
 
     /// Ensure we have enough arithmetic variables.
-    pub fn ensure_arith_var(&mut self, var: Var) {
+    pub(crate) fn ensure_arith_var(&mut self, var: Var) {
         let idx = var as usize;
         if idx >= self.arith_values.len() {
             self.arith_values.resize(idx + 1, None);
@@ -112,7 +112,7 @@ impl Assignment {
     }
 
     /// Ensure we have enough boolean variables.
-    pub fn ensure_bool_var(&mut self, var: BoolVar) {
+    pub(crate) fn ensure_bool_var(&mut self, var: BoolVar) {
         let idx = var as usize;
         if idx >= self.bool_values.len() {
             self.bool_values.resize(idx + 1, Lbool::Undef);
@@ -128,7 +128,8 @@ impl Assignment {
 
     /// Get the number of arithmetic variables.
     #[inline]
-    pub fn num_arith_vars(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_arith_vars(&self) -> usize {
         self.arith_values.len()
     }
 
@@ -159,7 +160,7 @@ impl Assignment {
     /// unassigned makes the search hand the same variable back to
     /// `pick_arith_value` forever – a hang, not a wrong answer, but a hang in
     /// the one case this whole feature exists to solve.
-    pub fn is_arith_assigned(&self, var: Var) -> bool {
+    pub(crate) fn is_arith_assigned(&self, var: Var) -> bool {
         let assigned = self
             .arith_values
             .get(var as usize)
@@ -175,7 +176,7 @@ impl Assignment {
     /// Get the value of an arithmetic variable, **only if it is rational**.
     ///
     /// A variable holding an algebraic value answers `None` here even though
-    /// [`Self::is_arith_assigned`] is `true` for it – see the type-level docs.
+    /// `Self::is_arith_assigned` is `true` for it – see the type-level docs.
     /// Use [`Self::arith_point`] when an algebraic value must be seen.
     pub fn arith_value(&self, var: Var) -> Option<&BigRational> {
         self.arith_values
@@ -191,14 +192,14 @@ impl Assignment {
     }
 
     /// Set the value of an arithmetic variable.
-    pub fn set_arith(&mut self, var: Var, value: BigRational) {
+    pub(crate) fn set_arith(&mut self, var: Var, value: BigRational) {
         self.ensure_arith_var(var);
         self.arith_values[var as usize] = Some(CadPoint::rational(value));
     }
 
     /// Set the value of an arithmetic variable to an exact point, which may be
     /// an algebraic number.
-    pub fn set_arith_point(&mut self, var: Var, point: CadPoint) {
+    pub(crate) fn set_arith_point(&mut self, var: Var, point: CadPoint) {
         self.ensure_arith_var(var);
         self.arith_values[var as usize] = Some(point);
     }
@@ -210,14 +211,14 @@ impl Assignment {
     /// polynomial over *two* algebraic points needs multivariate
     /// real-algebraic arithmetic, which this crate does not have, so
     /// `crate::solver::witness_algebraic` refuses to install a second one.
-    pub fn has_algebraic_value(&self) -> bool {
+    pub(crate) fn has_algebraic_value(&self) -> bool {
         self.arith_values
             .iter()
             .any(|v| v.as_ref().is_some_and(|p| !p.is_rational()))
     }
 
     /// Unset the value of an arithmetic variable.
-    pub fn unset_arith(&mut self, var: Var) {
+    pub(crate) fn unset_arith(&mut self, var: Var) {
         if (var as usize) < self.arith_values.len() {
             self.arith_values[var as usize] = None;
         }
@@ -228,50 +229,25 @@ impl Assignment {
         self.feasible.get(var as usize)
     }
 
-    /// Get the feasible region for an arithmetic variable (mutable).
-    pub fn feasible_mut(&mut self, var: Var) -> Option<&mut IntervalSet> {
-        self.feasible.get_mut(var as usize)
-    }
-
-    /// Set the feasible region for an arithmetic variable.
-    pub fn set_feasible(&mut self, var: Var, region: IntervalSet) {
-        self.ensure_arith_var(var);
-        self.feasible[var as usize] = region;
-    }
-
     /// Restrict the feasible region of a variable.
-    pub fn restrict_feasible(&mut self, var: Var, constraint: &IntervalSet) {
+    #[cfg(test)]
+    pub(crate) fn restrict_feasible(&mut self, var: Var, constraint: &IntervalSet) {
         self.ensure_arith_var(var);
         let current = &self.feasible[var as usize];
         self.feasible[var as usize] = current.intersect(constraint);
     }
 
     /// Reset the feasible region of a variable to the entire real line.
-    pub fn reset_feasible(&mut self, var: Var) {
+    pub(crate) fn reset_feasible(&mut self, var: Var) {
         if (var as usize) < self.feasible.len() {
             self.feasible[var as usize] = IntervalSet::reals();
         }
     }
 
-    /// Find the highest unassigned arithmetic variable.
-    pub fn max_unassigned_arith(&self) -> Option<Var> {
-        for i in (0..self.arith_values.len()).rev() {
-            if self.arith_values[i].is_none() {
-                return Some(i as Var);
-            }
-        }
-        None
-    }
-
-    /// Get the number of assigned arithmetic variables.
-    pub fn num_arith_assigned(&self) -> usize {
-        self.arith_values.iter().filter(|v| v.is_some()).count()
-    }
-
     // ======== Boolean Variable Operations ========
 
     /// Check if a boolean variable is assigned.
-    pub fn is_bool_assigned(&self, var: BoolVar) -> bool {
+    pub(crate) fn is_bool_assigned(&self, var: BoolVar) -> bool {
         if var == NULL_BOOL_VAR {
             return false;
         }
@@ -297,7 +273,7 @@ impl Assignment {
     }
 
     /// Get the decision level at which a boolean variable was assigned.
-    pub fn bool_level(&self, var: BoolVar) -> u32 {
+    pub(crate) fn bool_level(&self, var: BoolVar) -> u32 {
         self.bool_levels.get(var as usize).copied().unwrap_or(0)
     }
 
@@ -333,7 +309,7 @@ impl Assignment {
     // ======== Decision Level Operations ========
 
     /// Push a new decision level.
-    pub fn push_level(&mut self) {
+    pub(crate) fn push_level(&mut self) {
         self.level += 1;
         self.trail_lim.push(self.trail.len());
     }
@@ -371,25 +347,6 @@ impl Assignment {
         self.level = 0;
     }
 
-    /// Get the trail entries at a specific level.
-    pub fn trail_at_level(&self, level: u32) -> &[TrailEntry] {
-        if level == 0 {
-            if self.trail_lim.is_empty() {
-                &self.trail
-            } else {
-                &self.trail[..self.trail_lim[0]]
-            }
-        } else {
-            let lvl = level as usize;
-            if lvl > self.trail_lim.len() {
-                return &[];
-            }
-            let start = if lvl > 0 { self.trail_lim[lvl - 1] } else { 0 };
-            let end = self.trail_lim.get(lvl).copied().unwrap_or(self.trail.len());
-            &self.trail[start..end]
-        }
-    }
-
     /// Find the first unassigned literal among the given literals.
     pub fn first_unassigned(&self, literals: &[Literal]) -> Option<Literal> {
         literals
@@ -407,7 +364,8 @@ impl Assignment {
     /// which is precisely the unsoundness `CadPoint` exists to prevent. Use
     /// [`Self::eval_poly_sign`] when only the sign is needed – that one *can*
     /// answer exactly at an algebraic point.
-    pub fn eval_poly(&self, poly: &Polynomial) -> Option<BigRational> {
+    #[cfg(test)]
+    pub(crate) fn eval_poly(&self, poly: &Polynomial) -> Option<BigRational> {
         // Build assignment map from current values
         let mut assignment = FxHashMap::default();
 
@@ -445,7 +403,7 @@ impl Assignment {
     ///
     /// `None` never means "zero" and never means "some sign we could not pin
     /// down": callers must treat it as undecided.
-    pub fn eval_poly_sign(&self, poly: &Polynomial) -> Option<i8> {
+    pub(crate) fn eval_poly_sign(&self, poly: &Polynomial) -> Option<i8> {
         // One pass over the polynomial's variables: collect the rational
         // values as an evaluation map and note the single algebraic one, if
         // any. This runs for every factor of every atom on each theory

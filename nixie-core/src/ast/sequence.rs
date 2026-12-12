@@ -68,7 +68,11 @@ impl TermManager {
 ///
 /// # Errors
 /// Rejects incorrect arities, missing sorts/operands, and mismatched operand sorts.
-pub fn infer_sequence_sort(manager: &TermManager, op: SeqOp, args: &[TermId]) -> Result<SortId> {
+pub(crate) fn infer_sequence_sort(
+    manager: &TermManager,
+    op: SeqOp,
+    args: &[TermId],
+) -> Result<SortId> {
     let err = || NixieError::ParseError {
         position: 0,
         message: format!("ill-sorted or wrong arity for {}", op.name()),
@@ -140,7 +144,7 @@ pub fn infer_sequence_sort(manager: &TermManager, op: SeqOp, args: &[TermId]) ->
 }
 
 /// Print sequence spines on a heap stack, including nested sequence elements.
-pub fn print_sequence(root: TermId, manager: &TermManager) -> String {
+pub(crate) fn print_sequence(root: TermId, manager: &TermManager) -> String {
     use core::fmt::Write;
     enum Step {
         Term(TermId),

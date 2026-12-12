@@ -25,7 +25,7 @@ use crate::sort::SortId;
 impl TermManager {
     /// `(selector arg)` of sort `result_sort`, folded to the field when `arg`
     /// is an application of the constructor `selector` belongs to.
-    pub fn mk_dt_selector_spur(
+    pub(crate) fn mk_dt_selector_spur(
         &mut self,
         selector: Spur,
         arg: TermId,
@@ -48,7 +48,7 @@ impl TermManager {
 
     /// `((_ is constructor) arg)`, folded to `true` / `false` when `arg` is an
     /// application of a constructor of the same datatype.
-    pub fn mk_dt_tester_spur(&mut self, constructor: Spur, arg: TermId) -> TermId {
+    pub(crate) fn mk_dt_tester_spur(&mut self, constructor: Spur, arg: TermId) -> TermId {
         if let Some(lifted) = self.lift_over_dt_ite(arg, &mut |manager, branch| {
             manager.mk_dt_tester_leaf(constructor, branch)
         }) {

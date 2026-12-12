@@ -12,18 +12,16 @@ use std::cmp::Ordering as CmpOrdering;
 
 /// The state of a propagation result.
 #[derive(Debug, Clone)]
-pub enum PropagationResult {
+pub(crate) enum PropagationResult {
     /// Propagation succeeded with no conflict.
     Ok,
     /// A conflict was detected.
     Conflict(ClauseId),
-    /// Theory conflict (polynomial constraint violation).
-    TheoryConflict(Vec<Literal>),
 }
 
 /// Outcome of theory propagation.
 #[derive(Debug, Clone)]
-pub enum TheoryPropagation {
+pub(crate) enum TheoryPropagation {
     /// No conflict; any implied literals were propagated.
     Ok,
     /// A theory conflict with a valid explanatory lemma to learn.

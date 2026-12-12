@@ -593,7 +593,7 @@ impl<'a> CtxSolverSimplifyTactic<'a> {
 
 /// Stateless version for the Tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessCtxSolverSimplifyTactic;
+pub(crate) struct StatelessCtxSolverSimplifyTactic;
 
 impl Tactic for StatelessCtxSolverSimplifyTactic {
     fn name(&self) -> &str {

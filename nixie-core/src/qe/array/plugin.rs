@@ -15,6 +15,7 @@
 //! - Bradley et al.: "What's Decidable About Arrays?" (VMCAI 2006)
 //! - Z3's `qe/qe_array_plugin.cpp`
 
+#[cfg(any(test, not(feature = "std")))]
 /// Array term identifier.
 use crate::prelude::*;
 /// Array term identifier.
@@ -88,20 +89,24 @@ pub enum ArrayConstraint {
 }
 
 /// Array QE plugin.
-pub struct ArrayQePlugin {
+#[cfg(test)]
+pub(crate) struct ArrayQePlugin {
     config: ArrayQeConfig,
     stats: ArrayQeStats,
     /// Relevant index set.
     index_set: FxHashSet<IndexId>,
 }
 
+#[cfg(test)]
 impl ArrayQePlugin {
     /// Create new plugin.
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::with_config(ArrayQeConfig::default())
     }
 
     /// Create with configuration.
+    #[cfg(test)]
     pub fn with_config(config: ArrayQeConfig) -> Self {
         Self {
             config,
@@ -111,11 +116,13 @@ impl ArrayQePlugin {
     }
 
     /// Get statistics.
+    #[cfg(test)]
     pub fn stats(&self) -> &ArrayQeStats {
         &self.stats
     }
 
     /// Eliminate quantified array variable.
+    #[cfg(test)]
     pub fn eliminate(
         &mut self,
         _var: ArrayId,
@@ -139,6 +146,7 @@ impl ArrayQePlugin {
     }
 
     /// Extract relevant indices from constraints.
+    #[cfg(test)]
     fn extract_index_set(&mut self, constraints: &[ArrayConstraint]) {
         for constraint in constraints {
             match constraint {
@@ -154,6 +162,7 @@ impl ArrayQePlugin {
     }
 
     /// Add extensionality lemmas for array equalities.
+    #[cfg(test)]
     fn add_extensionality_lemmas(&mut self, constraints: &[ArrayConstraint]) {
         for constraint in constraints {
             if let ArrayConstraint::Equal { .. } = constraint {
@@ -165,16 +174,19 @@ impl ArrayQePlugin {
     }
 
     /// Get relevant index set.
-    pub fn get_index_set(&self) -> &FxHashSet<IndexId> {
+    #[cfg(test)]
+    pub(crate) fn get_index_set(&self) -> &FxHashSet<IndexId> {
         &self.index_set
     }
 
     /// Clear state.
+    #[cfg(test)]
     pub fn clear(&mut self) {
         self.index_set.clear();
     }
 }
 
+#[cfg(test)]
 impl Default for ArrayQePlugin {
     fn default() -> Self {
         Self::new()

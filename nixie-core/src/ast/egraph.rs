@@ -552,7 +552,8 @@ impl EGraph {
     /// # Returns
     ///
     /// The lowest-cost e-node in the e-class, or None if the e-class doesn't exist
-    pub fn extract_best<F>(&self, eclass_id: EClassId, cost_fn: F) -> Option<ENode>
+    #[cfg(test)]
+    pub(crate) fn extract_best<F>(&self, eclass_id: EClassId, cost_fn: F) -> Option<ENode>
     where
         F: Fn(&ENodeKind, &[EClassId]) -> u64,
     {
@@ -578,7 +579,8 @@ impl EGraph {
     /// # Returns
     ///
     /// A map from e-class IDs to their lowest-cost e-nodes
-    pub fn extract_all<F>(&self, node_cost: F) -> FxHashMap<EClassId, (ENode, u64)>
+    #[cfg(test)]
+    pub(crate) fn extract_all<F>(&self, node_cost: F) -> FxHashMap<EClassId, (ENode, u64)>
     where
         F: Fn(&ENodeKind) -> u64,
     {

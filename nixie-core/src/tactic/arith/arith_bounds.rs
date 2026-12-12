@@ -88,7 +88,7 @@ impl Bound {
 
 /// Configuration for bounds analysis.
 #[derive(Debug, Clone)]
-pub struct ArithBoundsConfig {
+pub(crate) struct ArithBoundsConfig {
     /// Enable bound propagation.
     pub enable_propagation: bool,
     /// Enable bound tightening.
@@ -109,7 +109,7 @@ impl Default for ArithBoundsConfig {
 
 /// Statistics for bounds analysis.
 #[derive(Debug, Clone, Default)]
-pub struct ArithBoundsStats {
+pub(crate) struct ArithBoundsStats {
     /// Goals processed.
     pub goals_processed: u64,
     /// Bounds discovered.
@@ -121,7 +121,7 @@ pub struct ArithBoundsStats {
 }
 
 /// Arithmetic bounds analysis tactic.
-pub struct ArithBoundsTactic {
+pub(crate) struct ArithBoundsTactic {
     /// Configuration.
     config: ArithBoundsConfig,
     /// Known bounds on variables.

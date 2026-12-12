@@ -34,7 +34,7 @@ use crate::sort::SortId;
 use num_bigint::BigInt;
 
 /// Bit-blasting tactic - converts BV operations to propositional logic
-pub struct BitBlastTactic<'a> {
+pub(crate) struct BitBlastTactic<'a> {
     manager: &'a TermManager,
 }
 
@@ -320,7 +320,8 @@ impl<'a> BitBlastTactic<'a> {
     /// variables and circuit terms a real bit-blast requires. Callers that
     /// want an actual Boolean-circuit encoding must use `BitBlaster`
     /// with a `&mut TermManager` instead.
-    pub fn apply_check(&self, goal: &Goal) -> Result<TacticResult> {
+    #[cfg(test)]
+    pub(crate) fn apply_check(&self, goal: &Goal) -> Result<TacticResult> {
         // Check if any assertion contains BitVector terms
         let has_bv = goal.assertions.iter().any(|&a| self.contains_bv_term(a));
 
@@ -342,6 +343,7 @@ impl<'a> BitBlastTactic<'a> {
     /// for backwards compatibility), which would conflict with also
     /// taking the `&mut TermManager` a real transformation requires. See
     /// `BitBlaster` for the encoding itself.
+    #[cfg(test)]
     pub fn blast(goal: &Goal, manager: &mut TermManager) -> Result<TacticResult> {
         BitBlaster::new().blast_goal(goal, manager)
     }
@@ -349,7 +351,7 @@ impl<'a> BitBlastTactic<'a> {
 
 /// Stateless version for the Tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessBitBlastTactic;
+pub(crate) struct StatelessBitBlastTactic;
 
 impl Tactic for StatelessBitBlastTactic {
     fn name(&self) -> &str {
@@ -385,7 +387,7 @@ type BitVec = Vec<TermId>;
 
 /// Statistics for [`BitBlaster`].
 #[derive(Debug, Clone, Default)]
-pub struct BitBlastStats {
+pub(crate) struct BitBlastStats {
     /// Number of distinct bit-vectors blasted (constants + variables +
     /// operator results).
     pub bitvectors_blasted: u64,
@@ -415,7 +417,7 @@ enum Blasted {
 /// transformation is abandoned and [`TacticResult::NotApplicable`] is
 /// returned, so no partially-blasted (and therefore potentially unsound)
 /// goal is ever produced.
-pub struct BitBlaster {
+pub(crate) struct BitBlaster {
     stats: BitBlastStats,
     bool_cache: FxHashMap<TermId, TermId>,
     bits_cache: FxHashMap<TermId, BitVec>,
@@ -437,7 +439,11 @@ impl BitBlaster {
     /// any assertion containing BitVector content cannot be fully blasted
     /// (in which case the goal is returned untouched rather than partially
     /// transformed).
-    pub fn blast_goal(&mut self, goal: &Goal, manager: &mut TermManager) -> Result<TacticResult> {
+    pub(crate) fn blast_goal(
+        &mut self,
+        goal: &Goal,
+        manager: &mut TermManager,
+    ) -> Result<TacticResult> {
         let mut new_assertions = Vec::with_capacity(goal.assertions.len());
         let mut any_bv = false;
 

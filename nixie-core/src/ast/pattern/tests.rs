@@ -109,30 +109,6 @@ fn test_pattern_instantiation() {
 }
 
 #[test]
-fn test_pattern_rewrite_rule() {
-    use super::super::rewriting::RewriteRule;
-
-    let mut manager = TermManager::new();
-
-    // Rule: (not (not ?x)) → ?x
-    let lhs = Pattern::Not(Box::new(Pattern::Not(Box::new(Pattern::Wildcard(
-        "x".to_string(),
-    )))));
-    let rhs = Pattern::Wildcard("x".to_string());
-    let rule = PatternRewriteRule::new("double_neg", lhs, rhs);
-
-    // Create (not (not p))
-    let p = manager.mk_var("p", manager.sorts.bool_sort);
-    let not_p_kind = TermKind::Not(p);
-    let not_p = manager.intern(not_p_kind, manager.sorts.bool_sort);
-    let not_not_p_kind = TermKind::Not(not_p);
-    let not_not_p = manager.intern(not_not_p_kind, manager.sorts.bool_sort);
-
-    let result = rule.apply(not_not_p, &mut manager);
-    assert_eq!(result, Some(p));
-}
-
-#[test]
 fn test_multiple_wildcards() {
     let mut manager = TermManager::new();
 

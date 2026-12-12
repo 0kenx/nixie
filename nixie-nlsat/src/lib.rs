@@ -83,14 +83,10 @@ pub mod types;
 pub mod var_order;
 pub(crate) mod vivification;
 
-// Re-exports (public API). Only modules that are wired into the solver or are
-// standalone user-facing entry points are re-exported here; see the module
-// list above for why the rest are `pub(crate)`.
 pub use cad::{
-    CadCell, CadConfig, CadDecomposer, CadError, CadLifter, CadPoint, CadProjection, ProjectionSet,
-    SampleStrategy, SturmSequence,
+    CadCell, CadConfig, CadDecomposer, CadError, CadPoint, SampleStrategy, SturmSequence,
 };
-pub use maxsat::{MaxSatConfig, MaxSatResult, MaxSatSolver, MaxSatStats, SoftConstraint};
+pub use maxsat::{MaxSatConfig, MaxSatResult, MaxSatSolver, MaxSatStats};
 pub use nia::{BranchingStrategy, NiaConfig, NiaSolver, NiaStats, VarType};
 // `cutting_planes` types are re-exported because they are part of the public
 // `nia` configuration/statistics surface (see `nia::NiaConfig`).
@@ -99,4 +95,4 @@ pub use nixie_math::lp::cutting_planes::{
 };
 pub use restart::{RestartManager, RestartStrategy};
 pub use solver::NlsatSolver;
-pub use var_order::{OrderingAnalyzer, OrderingStats, OrderingStrategy, VariableOrdering};
+pub use var_order::{OrderingStats, OrderingStrategy, VariableOrdering};

@@ -37,7 +37,8 @@ pub type BvWidth = u32;
 
 /// Configuration for card2bv tactic.
 #[derive(Debug, Clone)]
-pub struct Card2BvConfig {
+#[cfg(test)]
+pub(crate) struct Card2BvConfig {
     /// Use unary encoding for small k.
     pub use_unary: bool,
     /// Use binary encoding for large k.
@@ -48,6 +49,7 @@ pub struct Card2BvConfig {
     pub max_cardinality: u32,
 }
 
+#[cfg(test)]
 impl Default for Card2BvConfig {
     fn default() -> Self {
         Self {
@@ -61,7 +63,8 @@ impl Default for Card2BvConfig {
 
 /// Statistics for card2bv tactic.
 #[derive(Debug, Clone, Default)]
-pub struct Card2BvStats {
+#[cfg(test)]
+pub(crate) struct Card2BvStats {
     /// Constraints encoded.
     pub constraints_encoded: u64,
     /// Unary encodings used.
@@ -76,7 +79,8 @@ pub struct Card2BvStats {
 
 /// Cardinality constraint type.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CardinalityConstraint {
+#[cfg(test)]
+pub(crate) enum CardinalityConstraint {
     /// At most k literals are true.
     AtMost { lits: Vec<BoolLit>, k: u32 },
     /// At least k literals are true.
@@ -115,7 +119,8 @@ pub enum BvTerm {
 
 /// Encoding result.
 #[derive(Debug, Clone)]
-pub struct EncodingResult {
+#[cfg(test)]
+pub(crate) struct EncodingResult {
     /// Bitvector term representing the constraint.
     pub term: BvTerm,
     /// Auxiliary variables created.
@@ -126,7 +131,8 @@ pub struct EncodingResult {
 
 /// Metadata about encoding.
 #[derive(Debug, Clone)]
-pub struct EncodingMetadata {
+#[cfg(test)]
+pub(crate) struct EncodingMetadata {
     /// Encoding strategy used.
     pub strategy: EncodingStrategy,
     /// Number of bits used.
@@ -135,7 +141,8 @@ pub struct EncodingMetadata {
 
 /// Encoding strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EncodingStrategy {
+#[cfg(test)]
+pub(crate) enum EncodingStrategy {
     /// Unary encoding.
     Unary,
     /// Binary encoding.
@@ -145,20 +152,24 @@ pub enum EncodingStrategy {
 }
 
 /// Card2BV tactic.
-pub struct Card2BvTactic {
+#[cfg(test)]
+pub(crate) struct Card2BvTactic {
     config: Card2BvConfig,
     stats: Card2BvStats,
     /// Next fresh variable ID.
     next_var: u32,
 }
 
+#[cfg(test)]
 impl Card2BvTactic {
     /// Create new tactic.
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::with_config(Card2BvConfig::default())
     }
 
     /// Create with configuration.
+    #[cfg(test)]
     pub fn with_config(config: Card2BvConfig) -> Self {
         Self {
             config,
@@ -168,11 +179,13 @@ impl Card2BvTactic {
     }
 
     /// Get statistics.
+    #[cfg(test)]
     pub fn stats(&self) -> &Card2BvStats {
         &self.stats
     }
 
     /// Encode cardinality constraint to bitvector.
+    #[cfg(test)]
     pub fn encode(&mut self, constraint: &CardinalityConstraint) -> EncodingResult {
         let start = nixie_time::Instant::now();
 
@@ -189,6 +202,7 @@ impl Card2BvTactic {
     }
 
     /// Encode at-most-k constraint.
+    #[cfg(test)]
     fn encode_at_most(&mut self, lits: &[BoolLit], k: u32) -> EncodingResult {
         if k > self.config.max_cardinality {
             // Too large - use trivial encoding
@@ -208,6 +222,7 @@ impl Card2BvTactic {
     }
 
     /// Encode at-least-k constraint.
+    #[cfg(test)]
     fn encode_at_least(&mut self, lits: &[BoolLit], k: u32) -> EncodingResult {
         let n = lits.len() as u32;
 
@@ -218,6 +233,7 @@ impl Card2BvTactic {
     }
 
     /// Encode exactly-k constraint.
+    #[cfg(test)]
     fn encode_exactly(&mut self, lits: &[BoolLit], k: u32) -> EncodingResult {
         // exactly-k = at-most-k ∧ at-least-k
 
@@ -240,6 +256,7 @@ impl Card2BvTactic {
     }
 
     /// Unary encoding for at-most-k.
+    #[cfg(test)]
     fn encode_unary_at_most(&mut self, lits: &[BoolLit], k: u32) -> EncodingResult {
         self.stats.unary_encodings += 1;
 
@@ -271,6 +288,7 @@ impl Card2BvTactic {
     }
 
     /// Binary encoding for at-most-k.
+    #[cfg(test)]
     fn encode_binary_at_most(&mut self, lits: &[BoolLit], k: u32) -> EncodingResult {
         self.stats.binary_encodings += 1;
 
@@ -302,6 +320,7 @@ impl Card2BvTactic {
     }
 
     /// Trivial encoding (always true).
+    #[cfg(test)]
     fn encode_trivial(&mut self, _lits: &[BoolLit], _k: u32) -> EncodingResult {
         // Return constant true (all comparisons succeed)
         EncodingResult {
@@ -315,6 +334,7 @@ impl Card2BvTactic {
     }
 
     /// Build sum term from literals.
+    #[cfg(test)]
     fn build_sum_term(&self, lits: &[BoolLit]) -> BvTerm {
         if lits.is_empty() {
             return BvTerm::Const { value: 0, width: 1 };
@@ -329,6 +349,7 @@ impl Card2BvTactic {
     }
 
     /// Build binary sum with logarithmic width.
+    #[cfg(test)]
     fn build_binary_sum(&self, lits: &[BoolLit], width: BvWidth) -> BvTerm {
         if lits.is_empty() {
             return BvTerm::Const { value: 0, width };
@@ -340,6 +361,7 @@ impl Card2BvTactic {
     }
 
     /// Allocate fresh bitvector variable.
+    #[cfg(test)]
     fn fresh_bv_var(&mut self, width: BvWidth) -> BvVar {
         let var = BvVar {
             id: self.next_var,
@@ -351,6 +373,7 @@ impl Card2BvTactic {
     }
 }
 
+#[cfg(test)]
 impl Default for Card2BvTactic {
     fn default() -> Self {
         Self::new()

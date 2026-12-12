@@ -243,16 +243,6 @@ impl BvQePlugin {
         Some(tm.mk_or(disjuncts))
     }
 
-    /// Extract bit-vector constraints on `var` from `formula`.
-    ///
-    /// Constraint extraction over the legacy [`VarId`]-based [`BvConstraint`]
-    /// model is not implemented; this returns an empty vector (honestly, "no
-    /// constraints extracted"), never fabricated ones. The elimination
-    /// strategies above do not depend on it.
-    pub fn extract_constraints(&self, _formula: TermId, _var: TermId) -> Vec<BvConstraint> {
-        Vec::new()
-    }
-
     /// Get statistics.
     pub fn stats(&self) -> &BvQeStats {
         &self.stats

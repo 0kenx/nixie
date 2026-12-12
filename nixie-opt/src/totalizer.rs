@@ -165,7 +165,7 @@ impl Totalizer {
     /// [`Self::ensure_bound`]: the counter is the totalizer's own, so an
     /// extension otherwise allocates from where *this* totalizer last
     /// stopped – variables another encoding has since taken.
-    pub fn advance_next_var(&mut self, next_var: u32) {
+    pub(crate) fn advance_next_var(&mut self, next_var: u32) {
         self.next_var = self.next_var.max(next_var);
     }
 
@@ -312,11 +312,6 @@ impl Totalizer {
         std::mem::take(&mut self.clauses)
     }
 
-    /// Take the variable definitions
-    pub fn take_definitions(&mut self) -> Vec<(Lit, Vec<Lit>)> {
-        std::mem::take(&mut self.definitions)
-    }
-
     /// Get the number of clauses generated
     pub fn num_clauses(&self) -> usize {
         self.clauses.len()
@@ -328,7 +323,7 @@ impl Totalizer {
 /// This is useful for RC2-style algorithms that need to weaken
 /// cardinality bounds during solving.
 #[derive(Debug)]
-pub struct IncrementalTotalizer {
+pub(crate) struct IncrementalTotalizer {
     /// The underlying totalizer
     totalizer: Totalizer,
     /// Current upper bound (at most k)
@@ -348,11 +343,6 @@ impl IncrementalTotalizer {
         }
     }
 
-    /// Get the size (number of input literals)
-    pub fn size(&self) -> usize {
-        self.totalizer.size()
-    }
-
     /// Get the next available variable ID
     pub fn next_var(&self) -> u32 {
         self.totalizer.next_var()
@@ -361,7 +351,7 @@ impl IncrementalTotalizer {
     /// Set the current bound to "at most k"
     ///
     /// Returns the assumption literal to use, and any new clauses generated.
-    pub fn set_bound(&mut self, k: usize) -> (Option<Lit>, Vec<TotalizerClause>) {
+    pub(crate) fn set_bound(&mut self, k: usize) -> (Option<Lit>, Vec<TotalizerClause>) {
         self.current_bound = k;
 
         // Ensure encoding exists for bound k+1 (for at_most(k) = ~at_least(k+1))
@@ -377,30 +367,27 @@ impl IncrementalTotalizer {
     }
 
     /// Weaken the bound by 1 (increase k by 1)
+    #[cfg(test)]
     pub fn weaken(&mut self) -> (Option<Lit>, Vec<TotalizerClause>) {
         self.set_bound(self.current_bound + 1)
     }
 
     /// Get the current bound
+    #[cfg(test)]
     pub fn current_bound(&self) -> usize {
         self.current_bound
     }
 
     /// Get the current bound assumption literal
-    pub fn bound_assumption(&self) -> Option<Lit> {
+    pub(crate) fn bound_assumption(&self) -> Option<Lit> {
         self.bound_assumption
-    }
-
-    /// Take variable definitions
-    pub fn take_definitions(&mut self) -> Vec<(Lit, Vec<Lit>)> {
-        self.totalizer.take_definitions()
     }
 }
 
 /// Build a simple pairwise at-most-one encoding.
 ///
 /// For small numbers of literals, this is more efficient than the totalizer.
-pub fn encode_at_most_one_pairwise(lits: &[Lit]) -> Vec<TotalizerClause> {
+pub(crate) fn encode_at_most_one_pairwise(lits: &[Lit]) -> Vec<TotalizerClause> {
     let mut clauses = Vec::new();
     for i in 0..lits.len() {
         for j in (i + 1)..lits.len() {
@@ -557,7 +544,7 @@ fn encode_sequential_counter(
 ///
 /// Reference: Batcher's odd-even merge sort
 #[derive(Debug)]
-pub struct CardinalityNetwork {
+pub(crate) struct CardinalityNetwork {
     /// Output literals (outputs\[i\] = "at least i+1 inputs are true")
     outputs: Vec<Lit>,
     /// Generated clauses
@@ -714,6 +701,7 @@ impl CardinalityNetwork {
     }
 
     /// Get the output literal for "at least k inputs are true"
+    #[cfg(test)]
     pub fn at_least(&self, k: usize) -> Option<Lit> {
         if k == 0 || k > self.outputs.len() {
             None
@@ -732,6 +720,7 @@ impl CardinalityNetwork {
     }
 
     /// Get all generated clauses
+    #[cfg(test)]
     pub fn clauses(&self) -> &[TotalizerClause] {
         &self.clauses
     }
@@ -751,7 +740,7 @@ impl CardinalityNetwork {
 ///
 /// This is a simplified sorting network that uses a merge operation
 /// to combine sorted sequences, similar to merge sort.
-pub fn encode_sorted(
+pub(crate) fn encode_sorted(
     inputs: &[Lit],
     k: usize,
     mut next_var: u32,

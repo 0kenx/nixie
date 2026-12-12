@@ -508,7 +508,11 @@ fn make_skolem_term(
 /// This is useful for converting formulas to quantifier-free form when
 /// combined with Skolemization. The formula should have existential
 /// quantifiers eliminated first (via Skolemization).
-pub fn eliminate_universal_quantifiers(term_id: TermId, manager: &mut TermManager) -> TermId {
+#[cfg(test)]
+pub(crate) fn eliminate_universal_quantifiers(
+    term_id: TermId,
+    manager: &mut TermManager,
+) -> TermId {
     let mut counter = 0;
     eliminate_universal_impl(term_id, manager, &mut counter)
 }
@@ -523,6 +527,7 @@ pub fn eliminate_universal_quantifiers(term_id: TermId, manager: &mut TermManage
 /// unconditionally regardless of polarity (see this function's own doc
 /// comment: it is only sound to use *after* Skolemization has already
 /// removed every existential).
+#[cfg(test)]
 enum EliminateStep {
     Expand {
         id: TermId,
@@ -546,6 +551,7 @@ enum EliminateStep {
     },
 }
 
+#[cfg(test)]
 fn eliminate_universal_impl(
     term_id: TermId,
     manager: &mut TermManager,
@@ -562,6 +568,7 @@ fn eliminate_universal_impl(
     results.first().copied().flatten().unwrap_or(term_id)
 }
 
+#[cfg(test)]
 fn run_eliminate_step(
     step: EliminateStep,
     manager: &mut TermManager,

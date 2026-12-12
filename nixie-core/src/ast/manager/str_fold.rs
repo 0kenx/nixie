@@ -31,7 +31,7 @@ use num_bigint::BigInt;
 ///
 /// This is the same bound the lexer enforces on `\u{...}` escapes; it is
 /// re-stated here because `ast` must not depend on `smtlib`.
-pub const MAX_CODE_POINT: u32 = 0x2_FFFF;
+pub(crate) const MAX_CODE_POINT: u32 = 0x2_FFFF;
 
 /// Compare two strings in the SMT-LIB lexicographic order.
 ///

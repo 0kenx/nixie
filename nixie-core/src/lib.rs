@@ -165,7 +165,7 @@ pub use sort::{DataTypeConstructor, Sort, SortId, SortKind};
 
 // Rewrite exports
 pub use rewrite::{
-    ArithRewriter, ArrayRewriter, BoolRewriter, BottomUpRewriter, BvRewriter, CompositeRewriter,
+    ArithRewriter, BoolRewriter, BottomUpRewriter, BvRewriter, CompositeRewriter,
     IteratingRewriter, Monomial, Polynomial, RewriteConfig, RewriteContext, RewriteResult,
     RewriteStats, RewriteStrategy, Rewriter, StringRewriter,
 };
@@ -183,14 +183,13 @@ pub use statistics::{Statistics, Timer};
 // Model exports
 #[cfg(feature = "std")]
 pub use model::{
-    EvalCache, EvalResult, FuncEntry, FuncInterp, ImplicantConfig, ImplicantExtractor, Model,
-    ModelCompletion, ModelCompletionConfig, ModelEvaluator, PrimeImplicant, Value, ValueFactory,
-    ValueFactoryConfig,
+    EvalResult, FuncEntry, FuncInterp, Model, ModelCompletion, ModelCompletionConfig,
+    ModelEvaluator, Value, ValueFactory, ValueFactoryConfig,
 };
 
 // QE exports
 #[cfg(feature = "std")]
 pub use qe::{
     MbiConfig, MbiInterpolant, MbiSolver, MbiStats, QeLiteConfig, QeLiteResult, QeLiteSolver,
-    QeLiteStats, TermGraph, TermGraphConfig, TermGraphStats, TermNode, TermNodeKind,
+    QeLiteStats,
 };

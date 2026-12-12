@@ -68,38 +68,23 @@ impl Monomial {
 
 /// Configuration for factorization tactic.
 #[derive(Debug, Clone)]
-pub struct FactorTacticConfig {
+pub(crate) struct FactorTacticConfig {
     /// Enable factorization.
     pub enabled: bool,
-    /// Maximum polynomial degree to factor.
-    pub max_degree: u32,
-    /// Factor only univariate polynomials.
-    pub univariate_only: bool,
 }
 
 impl Default for FactorTacticConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            max_degree: 10,
-            univariate_only: false,
-        }
+        Self { enabled: true }
     }
 }
 
 /// Statistics for factorization tactic.
 #[derive(Debug, Clone, Default)]
-pub struct FactorTacticStats {
-    /// Number of polynomials factored.
-    pub polynomials_factored: u64,
-    /// Number of factors generated.
-    pub factors_generated: u64,
-    /// Number of simplifications.
-    pub simplifications: u64,
-}
+pub(crate) struct FactorTacticStats {}
 
 /// Polynomial factorization tactic.
-pub struct FactorTactic {
+pub(crate) struct FactorTactic {
     /// Configuration.
     config: FactorTacticConfig,
     /// Statistics.
@@ -113,16 +98,6 @@ impl FactorTactic {
             config,
             stats: FactorTacticStats::default(),
         }
-    }
-
-    /// Create with default configuration.
-    pub fn default_config() -> Self {
-        Self::new(FactorTacticConfig::default())
-    }
-
-    /// Get statistics.
-    pub fn stats(&self) -> &FactorTacticStats {
-        &self.stats
     }
 }
 
@@ -186,7 +161,8 @@ impl Polynomial {
     }
 
     /// Compute GCD of all coefficients.
-    pub fn gcd_coefficients(&self) -> i64 {
+    #[cfg(test)]
+    pub(crate) fn gcd_coefficients(&self) -> i64 {
         let coeffs: Vec<i64> = self.terms.values().copied().collect();
         if coeffs.is_empty() {
             return 1;
@@ -198,18 +174,10 @@ impl Polynomial {
         }
         result
     }
-
-    /// Divide all coefficients by constant.
-    pub fn divide_by_constant(&self, divisor: i64) -> Self {
-        let mut new_terms = FxHashMap::default();
-        for (monomial, &coeff) in &self.terms {
-            new_terms.insert(monomial.clone(), coeff / divisor);
-        }
-        Self { terms: new_terms }
-    }
 }
 
 /// Compute GCD of two integers.
+#[cfg(test)]
 fn gcd(mut a: i64, mut b: i64) -> i64 {
     while b != 0 {
         let temp = b;

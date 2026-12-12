@@ -79,7 +79,8 @@ impl Precision {
     pub const DOUBLE: Precision = Precision { bits: 53 };
 
     /// Extended precision (64 bits, x86 extended precision).
-    pub const EXTENDED: Precision = Precision { bits: 64 };
+    #[cfg(test)]
+    pub(crate) const EXTENDED: Precision = Precision { bits: 64 };
 
     /// Quadruple precision (113 bits, IEEE 754 quad).
     pub const QUAD: Precision = Precision { bits: 113 };
@@ -247,12 +248,12 @@ impl ArbitraryFloat {
     }
 
     /// Check if this value is positive infinity.
-    pub fn is_pos_infinity(&self) -> bool {
+    pub(crate) fn is_pos_infinity(&self) -> bool {
         self.special == SpecialValue::PosInfinity
     }
 
     /// Check if this value is negative infinity.
-    pub fn is_neg_infinity(&self) -> bool {
+    pub(crate) fn is_neg_infinity(&self) -> bool {
         self.special == SpecialValue::NegInfinity
     }
 
@@ -753,7 +754,7 @@ impl ArbitraryFloat {
     /// Compare two arbitrary precision floats.
     ///
     /// Returns None if either value is NaN.
-    pub fn partial_compare(&self, other: &Self) -> Option<Ordering> {
+    pub(crate) fn partial_compare(&self, other: &Self) -> Option<Ordering> {
         // NaN comparisons
         if self.is_nan() || other.is_nan() {
             return None;
@@ -995,15 +996,18 @@ impl Precision {
 /// Provides a convenient way to perform multiple operations with the same
 /// precision and rounding mode.
 #[derive(Debug, Clone)]
-pub struct ArbitraryFloatContext {
+#[cfg(test)]
+pub(crate) struct ArbitraryFloatContext {
     /// Default precision for operations.
     pub precision: Precision,
     /// Default rounding mode.
     pub rounding: RoundingMode,
 }
 
+#[cfg(test)]
 impl ArbitraryFloatContext {
     /// Create a new context with the given precision and rounding mode.
+    #[cfg(test)]
     pub fn new(precision: Precision, rounding: RoundingMode) -> Self {
         Self {
             precision,
@@ -1011,47 +1015,26 @@ impl ArbitraryFloatContext {
         }
     }
 
-    /// Create a zero value.
-    pub fn zero(&self) -> ArbitraryFloat {
-        ArbitraryFloat::zero(self.precision)
-    }
-
-    /// Create a one value.
-    pub fn one(&self) -> ArbitraryFloat {
-        ArbitraryFloat::one(self.precision)
-    }
-
     /// Create from f64.
-    pub fn from_f64(&self, value: f64) -> ArbitraryFloat {
+    #[cfg(test)]
+    pub fn float_from_f64(&self, value: f64) -> ArbitraryFloat {
         ArbitraryFloat::from_f64(value, self.precision)
     }
 
     /// Add two values.
+    #[cfg(test)]
     pub fn add(&self, a: &ArbitraryFloat, b: &ArbitraryFloat) -> ArbitraryFloat {
         a.add(b, self.rounding)
     }
 
-    /// Subtract two values.
-    pub fn sub(&self, a: &ArbitraryFloat, b: &ArbitraryFloat) -> ArbitraryFloat {
-        a.sub(b, self.rounding)
-    }
-
-    /// Multiply two values.
-    pub fn mul(&self, a: &ArbitraryFloat, b: &ArbitraryFloat) -> ArbitraryFloat {
-        a.mul(b, self.rounding)
-    }
-
-    /// Divide two values.
-    pub fn div(&self, a: &ArbitraryFloat, b: &ArbitraryFloat) -> ArbitraryFloat {
-        a.div(b, self.rounding)
-    }
-
     /// Compute square root.
+    #[cfg(test)]
     pub fn sqrt(&self, a: &ArbitraryFloat) -> ArbitraryFloat {
         a.sqrt(self.rounding)
     }
 }
 
+#[cfg(test)]
 impl Default for ArbitraryFloatContext {
     fn default() -> Self {
         Self::new(Precision::DOUBLE, RoundingMode::RoundNearest)

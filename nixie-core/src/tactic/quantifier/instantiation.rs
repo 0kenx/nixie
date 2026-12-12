@@ -32,7 +32,8 @@ impl<'a> QuantifierInstantiationTactic<'a> {
     }
 
     /// Set the maximum number of instantiations per round
-    pub fn with_max_instances(mut self, max: usize) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_max_instances(mut self, max: usize) -> Self {
         self.max_instances = max;
         self
     }

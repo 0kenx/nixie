@@ -11,8 +11,11 @@
 //!
 //! Reference: Z3's `nlsat/nlsat_evaluator.cpp`
 
+#[cfg(test)]
 use crate::interval_set::IntervalSet;
-use crate::types::{Atom, AtomKind, IneqAtom, Lbool, RootAtom};
+use crate::types::AtomKind;
+#[cfg(test)]
+use crate::types::{Atom, IneqAtom, RootAtom};
 use nixie_math::polynomial::{Polynomial, Var};
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -55,7 +58,7 @@ pub enum Sign {
 
 impl Sign {
     /// Convert from a numeric value.
-    pub fn from_value(value: &BigRational) -> Self {
+    pub(crate) fn from_value(value: &BigRational) -> Self {
         if value.is_zero() {
             Sign::Zero
         } else if value.is_positive() {
@@ -152,112 +155,8 @@ impl Evaluator {
         }
     }
 
-    /// Evaluate an inequality atom.
-    ///
-    /// Returns the truth value of the atom, or `Lbool::Undef` if it cannot be determined.
-    pub fn evaluate_ineq(
-        &mut self,
-        atom: &IneqAtom,
-        assignment: &FxHashMap<Var, BigRational>,
-    ) -> Lbool {
-        // Compute the product sign
-        let mut product_sign = 1i8;
-
-        for factor in &atom.factors {
-            match self.sign(&factor.poly, assignment) {
-                Sign::Unknown => return Lbool::Undef,
-                Sign::Zero => {
-                    product_sign = 0;
-                    break;
-                }
-                Sign::Positive => {
-                    if !factor.is_even {
-                        // Positive contributes nothing to sign change
-                    }
-                }
-                Sign::Negative => {
-                    if !factor.is_even {
-                        product_sign = -product_sign;
-                    }
-                }
-            }
-        }
-
-        // Check against the atom kind
-        let satisfied = match atom.kind {
-            AtomKind::Eq => product_sign == 0,
-            AtomKind::Lt => product_sign < 0,
-            AtomKind::Gt => product_sign > 0,
-            _ => return Lbool::Undef, // Should not happen for IneqAtom
-        };
-
-        Lbool::from_bool(satisfied)
-    }
-
-    /// Evaluate a root atom.
-    ///
-    /// A root atom is of the form `x op root_i(p)` where:
-    /// - `x` is a variable
-    /// - `op` is a comparison operator
-    /// - `root_i(p)` is the i-th root of polynomial p
-    pub fn evaluate_root(
-        &mut self,
-        atom: &RootAtom,
-        assignment: &FxHashMap<Var, BigRational>,
-    ) -> Lbool {
-        // Get the value of the variable being compared
-        let var_value = match assignment.get(&atom.var) {
-            Some(v) => v.clone(),
-            None => return Lbool::Undef,
-        };
-
-        // Evaluate the polynomial to get a univariate polynomial in the remaining variable
-        // For now, we require all variables except the main one to be assigned
-        let mut partial_assignment = assignment.clone();
-        partial_assignment.remove(&atom.var);
-
-        // Substitute to get univariate polynomial
-        let Some(univariate) = self.substitute_all(&atom.poly, &partial_assignment) else {
-            return Lbool::Undef;
-        };
-
-        // Find the roots
-        let roots = self.find_roots(&univariate, atom.var);
-
-        // Get the i-th root (1-indexed)
-        let root_idx = atom.root_index as usize;
-        if root_idx == 0 || root_idx > roots.len() {
-            // Invalid root index or not enough roots
-            return Lbool::Undef;
-        }
-        let root = &roots[root_idx - 1];
-
-        // Compare the variable value to the root
-        let satisfied = match atom.kind {
-            AtomKind::RootEq => &var_value == root,
-            AtomKind::RootLt => &var_value < root,
-            AtomKind::RootGt => &var_value > root,
-            AtomKind::RootLe => &var_value <= root,
-            AtomKind::RootGe => &var_value >= root,
-            _ => return Lbool::Undef,
-        };
-
-        Lbool::from_bool(satisfied)
-    }
-
-    /// Evaluate an atom (either inequality or root).
-    pub fn evaluate_atom(
-        &mut self,
-        atom: &Atom,
-        assignment: &FxHashMap<Var, BigRational>,
-    ) -> Lbool {
-        match atom {
-            Atom::Ineq(ineq) => self.evaluate_ineq(ineq, assignment),
-            Atom::Root(root) => self.evaluate_root(root, assignment),
-        }
-    }
-
     /// Substitute all variables in a polynomial except one.
+    #[cfg(test)]
     fn substitute_all(
         &self,
         poly: &Polynomial,
@@ -443,7 +342,8 @@ impl Evaluator {
     }
 
     /// Compute the feasible region for a variable given polynomial constraints.
-    pub fn feasible_region(
+    #[cfg(test)]
+    pub(crate) fn feasible_region(
         &mut self,
         var: Var,
         atoms: &[&Atom],
@@ -489,6 +389,7 @@ impl Evaluator {
     /// construction is used *only* when the number of exact rational roots
     /// equals the true number of distinct real roots (from the Sturm sequence);
     /// otherwise the sound over-approximation `IntervalSet::reals()` is returned.
+    #[cfg(test)]
     fn atom_constraint(
         &mut self,
         ineq: &IneqAtom,
@@ -555,6 +456,7 @@ impl Evaluator {
     }
 
     /// Sign (`-1`, `0`, `1`) of a univariate polynomial evaluated at `val`.
+    #[cfg(test)]
     fn sign_at(&self, poly: &Polynomial, var: Var, val: &BigRational) -> i8 {
         let mut eval_map = FxHashMap::default();
         eval_map.insert(var, val.clone());
@@ -570,6 +472,7 @@ impl Evaluator {
 
     /// Signs of `poly` on the cells `(-∞, r_0), (r_0, r_1), …, (r_{n-1}, +∞)`
     /// delimited by the (sorted, distinct) rational `roots`.
+    #[cfg(test)]
     fn signs_between_roots(&self, poly: &Polynomial, var: Var, roots: &[BigRational]) -> Vec<i8> {
         if roots.is_empty() {
             return vec![self.sign_at(poly, var, &BigRational::zero())];
@@ -592,6 +495,7 @@ impl Evaluator {
     }
 
     /// Compute the constraint from a root atom.
+    #[cfg(test)]
     fn root_constraint(
         &mut self,
         root: &RootAtom,
@@ -659,6 +563,7 @@ impl Default for Evaluator {
 /// `signs[i]` is the sign on the `i`-th cell (there are `roots.len() + 1` cells).
 /// The result is the union of cells whose sign satisfies `kind` under polarity
 /// `satisfied`.
+#[cfg(test)]
 fn sign_constraint_set(
     kind: AtomKind,
     satisfied: bool,

@@ -26,17 +26,11 @@ use num_traits::{One, Signed, Zero};
 
 /// Configuration for NLA rewriting
 #[derive(Debug, Clone)]
-pub struct NlaRewriterConfig {
+pub(crate) struct NlaRewriterConfig {
     /// Enable polynomial normalization
     pub enable_normalization: bool,
-    /// Enable factorization
-    pub enable_factorization: bool,
     /// Enable GCD-based coefficient reduction
     pub enable_gcd_reduction: bool,
-    /// Enable power simplification
-    pub enable_power_simplification: bool,
-    /// Maximum polynomial degree to handle
-    pub max_degree: u32,
     /// Enable sign analysis
     pub enable_sign_analysis: bool,
 }
@@ -45,10 +39,7 @@ impl Default for NlaRewriterConfig {
     fn default() -> Self {
         Self {
             enable_normalization: true,
-            enable_factorization: true,
             enable_gcd_reduction: true,
-            enable_power_simplification: true,
-            max_degree: 10,
             enable_sign_analysis: true,
         }
     }
@@ -57,7 +48,7 @@ impl Default for NlaRewriterConfig {
 /// A monomial representation: coefficient * variable^power
 /// For example: 3*x^2 -> coefficient=3, var=x, power=2
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NlaMonomial {
+pub(crate) struct NlaMonomial {
     /// Coefficient
     pub coefficient: BigInt,
     /// Variable powers: variable -> exponent
@@ -84,6 +75,7 @@ impl NlaMonomial {
     }
 
     /// Check if this is a constant (no variables)
+    #[cfg(test)]
     pub fn is_constant(&self) -> bool {
         self.vars.is_empty() || self.vars.values().all(|&p| p == 0)
     }
@@ -115,16 +107,11 @@ impl NlaMonomial {
     pub fn is_zero(&self) -> bool {
         self.coefficient.is_zero()
     }
-
-    /// Check if this is unit (coefficient 1, degree 0)
-    pub fn is_one(&self) -> bool {
-        self.coefficient.is_one() && self.is_constant()
-    }
 }
 
 /// A polynomial representation as a sum of monomials
 #[derive(Debug, Clone)]
-pub struct NlaPolynomial {
+pub(crate) struct NlaPolynomial {
     /// Monomials in the polynomial
     pub monomials: Vec<NlaMonomial>,
 }
@@ -161,11 +148,13 @@ impl NlaPolynomial {
     }
 
     /// Check if polynomial is a constant
+    #[cfg(test)]
     pub fn is_constant(&self) -> bool {
         self.monomials.is_empty() || (self.monomials.len() == 1 && self.monomials[0].is_constant())
     }
 
     /// Get the constant value if polynomial is constant
+    #[cfg(test)]
     pub fn constant_value(&self) -> Option<BigInt> {
         if self.is_zero() {
             Some(BigInt::zero())
@@ -179,11 +168,6 @@ impl NlaPolynomial {
         } else {
             None
         }
-    }
-
-    /// Get total degree
-    pub fn degree(&self) -> u32 {
-        self.monomials.iter().map(|m| m.degree()).max().unwrap_or(0)
     }
 
     /// Add two polynomials
@@ -261,7 +245,7 @@ impl NlaPolynomial {
     }
 
     /// Get GCD of all coefficients
-    pub fn coefficient_gcd(&self) -> BigInt {
+    pub(crate) fn coefficient_gcd(&self) -> BigInt {
         if self.monomials.is_empty() {
             return BigInt::one();
         }
@@ -277,7 +261,7 @@ impl NlaPolynomial {
     }
 
     /// Reduce coefficients by their GCD
-    pub fn reduce_by_gcd(mut self) -> Self {
+    pub(crate) fn reduce_by_gcd(mut self) -> Self {
         let gcd = self.coefficient_gcd();
         if gcd > BigInt::one() {
             for mono in &mut self.monomials {
@@ -355,7 +339,7 @@ impl Sign {
 
 /// Nonlinear arithmetic rewriter
 #[derive(Debug)]
-pub struct NlaRewriter {
+pub(crate) struct NlaRewriter {
     /// Configuration
     config: NlaRewriterConfig,
     /// Variable sign information
@@ -377,18 +361,14 @@ impl NlaRewriter {
     }
 
     /// Register that a variable has a specific sign
-    pub fn register_sign(&mut self, var: TermId, sign: Sign) {
+    #[cfg(test)]
+    pub(crate) fn register_sign(&mut self, var: TermId, sign: Sign) {
         self.var_signs.insert(var, sign);
     }
 
     /// Get the sign of a variable
     pub fn get_sign(&self, var: TermId) -> Sign {
         self.var_signs.get(&var).copied().unwrap_or(Sign::Unknown)
-    }
-
-    /// Clear sign information
-    pub fn clear_signs(&mut self) {
-        self.var_signs.clear();
     }
 
     /// Convert a term to polynomial representation

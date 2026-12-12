@@ -304,7 +304,8 @@ fn match_pattern_rec(
 }
 
 /// Build a term from a pattern using a substitution
-pub fn instantiate_pattern(
+#[cfg(test)]
+pub(crate) fn instantiate_pattern(
     pattern: &Pattern,
     subst: &Substitution,
     manager: &mut TermManager,
@@ -409,38 +410,6 @@ pub fn instantiate_pattern(
                 }
             })
         }
-    }
-}
-
-/// A pattern-based rewrite rule
-pub struct PatternRewriteRule {
-    name: String,
-    lhs: Pattern,
-    rhs: Pattern,
-}
-
-impl PatternRewriteRule {
-    /// Create a new pattern-based rewrite rule
-    pub fn new(name: impl Into<String>, lhs: Pattern, rhs: Pattern) -> Self {
-        Self {
-            name: name.into(),
-            lhs,
-            rhs,
-        }
-    }
-}
-
-impl super::rewriting::RewriteRule for PatternRewriteRule {
-    fn apply(&self, term_id: TermId, manager: &mut TermManager) -> Option<TermId> {
-        // Try to match the LHS pattern
-        let subst = match_pattern(&self.lhs, term_id, manager)?;
-
-        // Instantiate the RHS pattern with the substitution
-        instantiate_pattern(&self.rhs, &subst, manager)
-    }
-
-    fn name(&self) -> &str {
-        &self.name
     }
 }
 

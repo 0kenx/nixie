@@ -199,7 +199,7 @@ impl DeltaRational {
     }
 
     /// Compare two delta-rationals.
-    pub fn cmp_delta(&self, other: &Self) -> Ordering {
+    pub(crate) fn cmp_delta(&self, other: &Self) -> Ordering {
         // First compare rational parts
         match self.rational.cmp(&other.rational) {
             Ordering::Equal => {
@@ -239,16 +239,6 @@ impl DeltaRational {
         } else {
             0
         }
-    }
-
-    /// Convert to a lower bound for an interval (r if δ >= 0, else r - ε).
-    pub fn to_lower_bound(&self) -> BigRational {
-        self.rational.clone()
-    }
-
-    /// Convert to an upper bound for an interval (r if δ <= 0, else r + ε).
-    pub fn to_upper_bound(&self) -> BigRational {
-        self.rational.clone()
     }
 }
 

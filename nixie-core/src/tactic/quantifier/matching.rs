@@ -147,7 +147,7 @@ impl PatternMatcher {
     /// the join (`matching::join`), so the stop reaches the cross product:
     /// two triggers over disjoint variables produce a product, and the
     /// tactic's budget is a prefix of it.
-    pub fn match_against_within(
+    pub(crate) fn match_against_within(
         &mut self,
         ground_terms: &GroundTermCollector,
         manager: &TermManager,
@@ -275,12 +275,6 @@ impl PatternMatcher {
             .collect();
 
         Some(manager.substitute(pattern.body, &subst))
-    }
-
-    /// Get the number of patterns
-    #[must_use]
-    pub fn pattern_count(&self) -> usize {
-        self.patterns.len()
     }
 
     /// Get the quantifier for a pattern index

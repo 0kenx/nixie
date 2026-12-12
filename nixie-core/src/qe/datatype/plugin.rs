@@ -54,19 +54,6 @@ pub struct Datatype {
     pub constructors: Vec<Constructor>,
 }
 
-/// Datatype constraint.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DatatypeConstraint {
-    /// x = constructor(args...)
-    IsConstructor(VarId, ConstructorId, Vec<VarId>),
-    /// x != y
-    Neq(VarId, VarId),
-    /// Conjunction.
-    And(Vec<DatatypeConstraint>),
-    /// Disjunction.
-    Or(Vec<DatatypeConstraint>),
-}
-
 /// Configuration for datatype quantifier elimination.
 #[derive(Debug, Clone)]
 pub struct DatatypeQeConfig {
@@ -254,16 +241,6 @@ impl DatatypeQePlugin {
         self.next_var_id += 1;
         self.stats.fresh_vars += 1;
         crate::reserved::reserved_name("dtqe", &n.to_string())
-    }
-
-    /// Extract datatype constraints on `var` from `formula`.
-    ///
-    /// Constraint extraction over the legacy [`VarId`]-based
-    /// [`DatatypeConstraint`] model is not implemented; this returns an empty
-    /// vector (honestly: "no constraints extracted"), never fabricated ones.
-    /// The case-split path above does not depend on it.
-    pub fn extract_constraints(&self, _formula: TermId, _var: TermId) -> Vec<DatatypeConstraint> {
-        Vec::new()
     }
 
     /// Get statistics.

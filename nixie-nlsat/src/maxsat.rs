@@ -52,7 +52,7 @@ pub struct MaxSatStats {
 
 /// Soft constraint with weight.
 #[derive(Debug, Clone)]
-pub struct SoftConstraint {
+pub(crate) struct SoftConstraint {
     /// The clause (soft constraint).
     pub clause: Vec<Literal>,
     /// Weight of this constraint.
@@ -72,7 +72,7 @@ impl SoftConstraint {
     }
 
     /// Create a relaxation variable for this constraint.
-    pub fn add_relaxation(&mut self, var: BoolVar) {
+    pub(crate) fn add_relaxation(&mut self, var: BoolVar) {
         self.relax_var = Some(var);
     }
 }

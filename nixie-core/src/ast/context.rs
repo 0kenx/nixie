@@ -100,7 +100,8 @@ impl Context {
 
     /// Get assertions added in the current scope
     #[must_use]
-    pub fn current_scope_assertions(&self) -> &[TermId] {
+    #[cfg(test)]
+    pub(crate) fn current_scope_assertions(&self) -> &[TermId] {
         &self.assertions[self.current.assertion_base..]
     }
 }
@@ -145,16 +146,19 @@ impl NamedAssertion {
 
 /// Extended context with named assertions for unsat core support
 #[derive(Debug, Clone)]
-pub struct NamedContext {
+#[cfg(test)]
+pub(crate) struct NamedContext {
     /// Stack of assertion scopes
     scopes: Vec<Scope>,
     /// Named assertions in the current context
     assertions: Vec<NamedAssertion>,
 }
 
+#[cfg(test)]
 impl NamedContext {
     /// Create a new empty named context
     #[must_use]
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             scopes: vec![Scope { assertion_base: 0 }],
@@ -163,16 +167,19 @@ impl NamedContext {
     }
 
     /// Add a named assertion to the current scope
+    #[cfg(test)]
     pub fn assert_named(&mut self, term: TermId, name: Option<String>) {
         self.assertions.push(NamedAssertion::new(term, name));
     }
 
     /// Add an unnamed assertion to the current scope
+    #[cfg(test)]
     pub fn assert(&mut self, term: TermId) {
         self.assertions.push(NamedAssertion::unnamed(term));
     }
 
     /// Push a new assertion scope onto the stack
+    #[cfg(test)]
     pub fn push(&mut self) {
         let assertion_base = self.assertions.len();
         self.scopes.push(Scope { assertion_base });
@@ -181,6 +188,7 @@ impl NamedContext {
     /// Pop the most recent assertion scope from the stack
     ///
     /// Returns `true` if a scope was popped, `false` if already at base level
+    #[cfg(test)]
     pub fn pop(&mut self) -> bool {
         // The base scope is never popped: the slice pattern binds the top
         // scope only when another scope is below it.
@@ -193,46 +201,17 @@ impl NamedContext {
         true
     }
 
-    /// Get the current number of scopes
-    #[must_use]
-    pub fn num_scopes(&self) -> usize {
-        self.scopes.len()
-    }
-
-    /// Get all assertions in the current context
-    #[must_use]
-    pub fn assertions(&self) -> &[NamedAssertion] {
-        &self.assertions
-    }
-
-    /// Get all assertion terms (without names)
-    #[must_use]
-    pub fn assertion_terms(&self) -> Vec<TermId> {
-        self.assertions.iter().map(|a| a.term).collect()
-    }
-
     /// Get the number of assertions in the current context
     #[must_use]
+    #[cfg(test)]
     pub fn num_assertions(&self) -> usize {
         self.assertions.len()
     }
 
-    /// Check if the context is empty (no assertions)
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.assertions.is_empty()
-    }
-
-    /// Reset the context to the initial state
-    pub fn reset(&mut self) {
-        self.scopes.clear();
-        self.scopes.push(Scope { assertion_base: 0 });
-        self.assertions.clear();
-    }
-
     /// Get assertions by name
     #[must_use]
-    pub fn get_by_name(&self, name: &str) -> Vec<TermId> {
+    #[cfg(test)]
+    pub(crate) fn get_by_name(&self, name: &str) -> Vec<TermId> {
         self.assertions
             .iter()
             .filter_map(|a| {
@@ -246,6 +225,7 @@ impl NamedContext {
     }
 }
 
+#[cfg(test)]
 impl Default for NamedContext {
     fn default() -> Self {
         Self::new()

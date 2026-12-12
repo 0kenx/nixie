@@ -20,15 +20,13 @@ use crate::prelude::*;
 use smallvec::SmallVec;
 
 /// Instantiation pattern type alias
-pub type InstPattern = SmallVec<[SmallVec<[TermId; 2]>; 2]>;
+pub(crate) type InstPattern = SmallVec<[SmallVec<[TermId; 2]>; 2]>;
 
 /// Quantifier rewriter
 #[derive(Debug, Clone)]
-pub struct QuantifierRewriter {
+pub(crate) struct QuantifierRewriter {
     /// Enable unused variable elimination
     pub elim_unused_vars: bool,
-    /// Enable trivial quantifier elimination
-    pub elim_trivial: bool,
 }
 
 impl Default for QuantifierRewriter {
@@ -42,15 +40,6 @@ impl QuantifierRewriter {
     pub fn new() -> Self {
         Self {
             elim_unused_vars: true,
-            elim_trivial: true,
-        }
-    }
-
-    /// Create with all optimizations enabled
-    pub fn aggressive() -> Self {
-        Self {
-            elim_unused_vars: true,
-            elim_trivial: true,
         }
     }
 

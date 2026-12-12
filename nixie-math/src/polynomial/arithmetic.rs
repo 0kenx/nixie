@@ -174,7 +174,7 @@ impl super::Polynomial {
     }
 
     /// Multiply by a monomial.
-    pub fn mul_monomial(&self, m: &Monomial) -> super::Polynomial {
+    pub(crate) fn mul_monomial(&self, m: &Monomial) -> super::Polynomial {
         if m.is_unit() {
             return self.clone();
         }

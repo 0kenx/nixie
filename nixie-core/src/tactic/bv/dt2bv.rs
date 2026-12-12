@@ -18,11 +18,15 @@
 //!
 //! - Z3's `tactic/bv/dt2bv_tactic.cpp`
 
+#[cfg(test)]
 use crate::error::Result;
+#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
+#[cfg(test)]
 use crate::tactic::core::{Goal, Tactic, TacticResult};
+#[cfg(test)]
 use core::fmt;
-
 /// Datatype identifier.
 pub type DatatypeId = usize;
 
@@ -31,7 +35,8 @@ pub type ConstructorId = usize;
 
 /// BitVector encoding for a constructor.
 #[derive(Debug, Clone)]
-pub struct ConstructorEncoding {
+#[cfg(test)]
+pub(crate) struct ConstructorEncoding {
     /// Bitvector code for this constructor.
     pub code: u64,
     /// Width of encoding.
@@ -40,20 +45,19 @@ pub struct ConstructorEncoding {
 
 /// Configuration for dt2bv tactic.
 #[derive(Debug, Clone)]
-pub struct Dt2BvConfig {
+#[cfg(test)]
+pub(crate) struct Dt2BvConfig {
     /// Enable encoding.
     pub enabled: bool,
-    /// Only encode finite datatypes.
-    pub finite_only: bool,
     /// Maximum datatype size to encode.
     pub max_datatype_size: usize,
 }
 
+#[cfg(test)]
 impl Default for Dt2BvConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            finite_only: true,
             max_datatype_size: 256,
         }
     }
@@ -61,19 +65,17 @@ impl Default for Dt2BvConfig {
 
 /// Statistics for dt2bv tactic.
 #[derive(Debug, Clone, Default)]
-pub struct Dt2BvStats {
+#[cfg(test)]
+pub(crate) struct Dt2BvStats {
     /// Datatypes encoded.
     pub datatypes_encoded: u64,
     /// Constructors encoded.
     pub constructors_encoded: u64,
-    /// Selectors encoded.
-    pub selectors_encoded: u64,
-    /// Tests encoded.
-    pub tests_encoded: u64,
 }
 
 /// Datatype to bitvector encoding tactic.
-pub struct Dt2BvTactic {
+#[cfg(test)]
+pub(crate) struct Dt2BvTactic {
     /// Configuration.
     config: Dt2BvConfig,
     /// Encoding for each constructor.
@@ -84,8 +86,10 @@ pub struct Dt2BvTactic {
     stats: Dt2BvStats,
 }
 
+#[cfg(test)]
 impl Dt2BvTactic {
     /// Create a new dt2bv tactic.
+    #[cfg(test)]
     pub fn new(config: Dt2BvConfig) -> Self {
         Self {
             config,
@@ -96,12 +100,18 @@ impl Dt2BvTactic {
     }
 
     /// Create with default configuration.
+    #[cfg(test)]
     pub fn default_config() -> Self {
         Self::new(Dt2BvConfig::default())
     }
 
     /// Encode a constructor.
-    pub fn encode_constructor(&mut self, constructor: ConstructorId, num_constructors: usize) {
+    #[cfg(test)]
+    pub(crate) fn encode_constructor(
+        &mut self,
+        constructor: ConstructorId,
+        num_constructors: usize,
+    ) {
         if !self.config.enabled {
             return;
         }
@@ -125,45 +135,19 @@ impl Dt2BvTactic {
     }
 
     /// Get encoding for constructor.
-    pub fn get_encoding(&self, constructor: ConstructorId) -> Option<&ConstructorEncoding> {
+    #[cfg(test)]
+    pub(crate) fn get_encoding(&self, constructor: ConstructorId) -> Option<&ConstructorEncoding> {
         self.encodings.get(&constructor)
     }
 
-    /// Encode constructor test: is_C(x).
-    pub fn encode_test(&mut self, _constructor: ConstructorId, _term: &str) -> Option<String> {
-        if !self.config.enabled {
-            return None;
-        }
-
-        self.stats.tests_encoded += 1;
-
-        // Would generate: (= (extract [width-1:0] term) code)
-        None // Placeholder
-    }
-
-    /// Encode selector: sel_C(x).
-    pub fn encode_selector(
-        &mut self,
-        _constructor: ConstructorId,
-        _selector: usize,
-        _term: &str,
-    ) -> Option<String> {
-        if !self.config.enabled {
-            return None;
-        }
-
-        self.stats.selectors_encoded += 1;
-
-        // Would generate: (extract [high:low] term)
-        None // Placeholder
-    }
-
     /// Get statistics.
+    #[cfg(test)]
     pub fn stats(&self) -> &Dt2BvStats {
         &self.stats
     }
 
     /// Reset tactic state.
+    #[cfg(test)]
     pub fn reset(&mut self) {
         self.encodings.clear();
         self.next_code = 0;
@@ -171,6 +155,7 @@ impl Dt2BvTactic {
     }
 }
 
+#[cfg(test)]
 impl Tactic for Dt2BvTactic {
     fn apply(&self, _goal: &Goal) -> Result<TacticResult> {
         if !self.config.enabled {
@@ -195,6 +180,7 @@ impl Tactic for Dt2BvTactic {
     }
 }
 
+#[cfg(test)]
 impl fmt::Debug for Dt2BvTactic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Dt2BvTactic")

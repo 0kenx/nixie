@@ -25,49 +25,27 @@ use crate::error::Result;
 use crate::tactic::core::{Goal, Tactic, TacticResult};
 use core::fmt;
 
-/// Uninterpreted function identifier.
-pub type FunctionId = usize;
-
 /// Configuration for bvarray2uf tactic.
 #[derive(Debug, Clone)]
-pub struct BvArray2UfConfig {
+pub(crate) struct BvArray2UfConfig {
     /// Enable conversion.
     pub enabled: bool,
-    /// Only convert arrays with bitvector indices.
-    pub bv_indices_only: bool,
-    /// Only convert arrays with bitvector elements.
-    pub bv_elements_only: bool,
 }
 
 impl Default for BvArray2UfConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            bv_indices_only: true,
-            bv_elements_only: true,
-        }
+        Self { enabled: true }
     }
 }
 
 /// Statistics for bvarray2uf tactic.
 #[derive(Debug, Clone, Default)]
-pub struct BvArray2UfStats {
-    /// Number of arrays converted.
-    pub arrays_converted: u64,
-    /// Number of select operations converted.
-    pub selects_converted: u64,
-    /// Number of store operations converted.
-    pub stores_converted: u64,
-    /// Axioms generated.
-    pub axioms_generated: u64,
-}
+pub(crate) struct BvArray2UfStats {}
 
 /// BV array to UF conversion tactic.
-pub struct BvArray2UfTactic {
+pub(crate) struct BvArray2UfTactic {
     /// Configuration.
     config: BvArray2UfConfig,
-    /// Next function ID.
-    next_function_id: FunctionId,
     /// Statistics.
     stats: BvArray2UfStats,
 }
@@ -77,25 +55,8 @@ impl BvArray2UfTactic {
     pub fn new(config: BvArray2UfConfig) -> Self {
         Self {
             config,
-            next_function_id: 0,
             stats: BvArray2UfStats::default(),
         }
-    }
-
-    /// Create with default configuration.
-    pub fn default_config() -> Self {
-        Self::new(BvArray2UfConfig::default())
-    }
-
-    /// Get statistics.
-    pub fn stats(&self) -> &BvArray2UfStats {
-        &self.stats
-    }
-
-    /// Reset tactic state.
-    pub fn reset(&mut self) {
-        self.next_function_id = 0;
-        self.stats = BvArray2UfStats::default();
     }
 }
 

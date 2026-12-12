@@ -11,6 +11,7 @@
 use crate::polynomial::{Polynomial, Var};
 #[cfg(not(feature = "std"))]
 use crate::prelude::*;
+#[cfg(test)]
 use core::cmp::Ordering;
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -178,7 +179,8 @@ impl AlgebraicNumber {
     /// Get an approximation with a specified precision.
     ///
     /// Refines the interval until its width is less than epsilon.
-    pub fn approximate_with_precision(&mut self, epsilon: &BigRational) -> BigRational {
+    #[cfg(test)]
+    pub(crate) fn approximate_with_precision(&mut self, epsilon: &BigRational) -> BigRational {
         while &self.upper - &self.lower > *epsilon {
             self.refine();
         }
@@ -231,7 +233,8 @@ impl AlgebraicNumber {
     }
 
     /// Compare this algebraic number with another.
-    pub fn cmp_algebraic(&mut self, other: &mut AlgebraicNumber) -> Ordering {
+    #[cfg(test)]
+    pub(crate) fn cmp_algebraic(&mut self, other: &mut AlgebraicNumber) -> Ordering {
         // Refine intervals until they don't overlap
         let max_iterations = 1000;
         let mut iterations = 0;
@@ -261,7 +264,8 @@ impl AlgebraicNumber {
     }
 
     /// Compare this algebraic number with a rational.
-    pub fn cmp_rational(&mut self, r: &BigRational) -> Ordering {
+    #[cfg(test)]
+    pub(crate) fn cmp_rational(&mut self, r: &BigRational) -> Ordering {
         // Refine interval until r is outside it
         let max_iterations = 1000;
         let mut iterations = 0;
@@ -342,7 +346,8 @@ impl AlgebraicNumber {
     }
 
     /// Subtract a rational from this algebraic number.
-    pub fn sub_rational(&self, r: &BigRational) -> AlgebraicNumber {
+    #[cfg(test)]
+    pub(crate) fn sub_rational(&self, r: &BigRational) -> AlgebraicNumber {
         // α - r = α + (-r)
         self.add_rational(&(-r))
     }

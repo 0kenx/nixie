@@ -202,7 +202,7 @@ impl DualSimplexSolver {
     }
 
     /// Get current solution.
-    pub fn get_solution(&self) -> FxHashMap<VarId, BigRational> {
+    pub(crate) fn get_solution(&self) -> FxHashMap<VarId, BigRational> {
         let mut solution = FxHashMap::default();
 
         for (i, &var_id) in self.basis.iter().enumerate() {
@@ -215,7 +215,7 @@ impl DualSimplexSolver {
     }
 
     /// Get objective value.
-    pub fn get_objective_value(&self) -> BigRational {
+    pub(crate) fn get_objective_value(&self) -> BigRational {
         self.objective
             .last()
             .cloned()

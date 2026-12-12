@@ -9,45 +9,26 @@
 //!
 //! Reference: Z3's optimization strategies and local search techniques
 
-use crate::maxsat::Weight;
+#[cfg(test)]
 use rand::RngExt;
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
 use thiserror::Error;
-
 /// Errors that can occur during LNS
 #[derive(Error, Debug)]
-pub enum LnsError {
+#[cfg(test)]
+pub(crate) enum LnsError {
     /// No solution found
     #[error("no solution found")]
     NoSolution,
-    /// Iteration limit exceeded
-    #[error("iteration limit exceeded")]
-    IterationLimit,
-    /// Internal error
-    #[error("internal error: {0}")]
-    Internal(String),
-}
-
-/// Result of LNS optimization
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LnsResult {
-    /// Found optimal or near-optimal solution
-    Optimal,
-    /// Found feasible solution but not proven optimal
-    Feasible,
-    /// No solution exists
-    Unsatisfiable,
-    /// Could not determine
-    Unknown,
 }
 
 /// Configuration for LNS
 #[derive(Debug, Clone)]
-pub struct LnsConfig {
+#[cfg(test)]
+pub(crate) struct LnsConfig {
     /// Maximum number of iterations
     pub max_iterations: u32,
-    /// Maximum time in seconds (0 = unlimited)
-    pub max_time_sec: u32,
     /// Neighborhood destruction ratio (0.0 to 1.0)
     pub destroy_ratio: f64,
     /// Enable adaptive destruction ratio
@@ -60,11 +41,11 @@ pub struct LnsConfig {
     pub random_seed: u64,
 }
 
+#[cfg(test)]
 impl Default for LnsConfig {
     fn default() -> Self {
         Self {
             max_iterations: 10000,
-            max_time_sec: 300,  // 5 minutes
             destroy_ratio: 0.3, // Destroy 30% of solution
             adaptive_destroy: true,
             restart_threshold: 100,
@@ -76,7 +57,8 @@ impl Default for LnsConfig {
 
 /// Statistics from LNS
 #[derive(Debug, Clone, Default)]
-pub struct LnsStats {
+#[cfg(test)]
+pub(crate) struct LnsStats {
     /// Number of iterations performed
     pub iterations: u32,
     /// Number of improvements found
@@ -87,8 +69,6 @@ pub struct LnsStats {
     pub destroy_ops: u32,
     /// Number of repair operations
     pub repair_ops: u32,
-    /// Best cost found
-    pub best_cost: Option<Weight>,
 }
 
 /// A partial assignment of variables
@@ -104,11 +84,6 @@ impl Assignment {
         Self {
             values: HashMap::new(),
         }
-    }
-
-    /// Create from a map
-    pub fn from_map(values: HashMap<u32, bool>) -> Self {
-        Self { values }
     }
 
     /// Assign a variable
@@ -155,7 +130,8 @@ impl Default for Assignment {
 
 /// Neighborhood operator type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NeighborhoodOp {
+#[cfg(test)]
+pub(crate) enum NeighborhoodOp {
     /// Random destruction
     Random,
     /// Destroy variables involved in violated constraints, ranked by the
@@ -172,8 +148,6 @@ pub enum NeighborhoodOp {
     ObjectiveBased,
     /// Destroy a contiguous block of variables
     BlockBased,
-    /// Adaptive (choose based on recent performance)
-    Adaptive,
 }
 
 /// Per-variable destruction-priority weight, keyed by variable id.
@@ -187,7 +161,8 @@ pub enum NeighborhoodOp {
 /// responsibility to derive these weights from the actual problem (see
 /// [`NeighborhoodOperator::set_violation_weights`] /
 /// [`NeighborhoodOperator::set_objective_weights`]).
-pub type VariableWeights = HashMap<u32, f64>;
+#[cfg(test)]
+pub(crate) type VariableWeights = HashMap<u32, f64>;
 
 /// Restart strategy
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +178,8 @@ pub enum RestartStrategy {
 }
 
 /// Neighborhood operator
-pub struct NeighborhoodOperator {
+#[cfg(test)]
+pub(crate) struct NeighborhoodOperator {
     /// Operator type
     op_type: NeighborhoodOp,
     /// Random number generator
@@ -216,8 +192,10 @@ pub struct NeighborhoodOperator {
     objective_weights: VariableWeights,
 }
 
+#[cfg(test)]
 impl NeighborhoodOperator {
     /// Create a new neighborhood operator
+    #[cfg(test)]
     pub fn new(op_type: NeighborhoodOp, seed: u64) -> Self {
         use rand::SeedableRng;
         Self {
@@ -234,7 +212,8 @@ impl NeighborhoodOperator {
     /// iteration from the current assignment's actually-violated soft
     /// constraints. Passing an empty map makes violation-based destruction
     /// fall back to uniform random selection.
-    pub fn set_violation_weights(&mut self, weights: VariableWeights) {
+    #[cfg(test)]
+    pub(crate) fn set_violation_weights(&mut self, weights: VariableWeights) {
         self.violation_weights = weights;
     }
 
@@ -242,24 +221,26 @@ impl NeighborhoodOperator {
     /// [`NeighborhoodOp::ObjectiveBased`] destruction (see
     /// [`VariableWeights`]'s doc). Passing an empty map makes
     /// objective-based destruction fall back to uniform random selection.
-    pub fn set_objective_weights(&mut self, weights: VariableWeights) {
+    #[cfg(test)]
+    pub(crate) fn set_objective_weights(&mut self, weights: VariableWeights) {
         self.objective_weights = weights;
     }
 
     /// Destroy part of an assignment
     ///
     /// Returns the set of variables that were unassigned
+    #[cfg(test)]
     pub fn destroy(&mut self, assignment: &mut Assignment, ratio: f64) -> HashSet<u32> {
         match self.op_type {
             NeighborhoodOp::Random => self.destroy_random(assignment, ratio),
             NeighborhoodOp::ViolationBased => self.destroy_violation_based(assignment, ratio),
             NeighborhoodOp::ObjectiveBased => self.destroy_objective_based(assignment, ratio),
             NeighborhoodOp::BlockBased => self.destroy_block_based(assignment, ratio),
-            NeighborhoodOp::Adaptive => self.destroy_random(assignment, ratio), // Default to random
         }
     }
 
     /// Random destruction
+    #[cfg(test)]
     fn destroy_random(&mut self, assignment: &mut Assignment, ratio: f64) -> HashSet<u32> {
         let count = (assignment.len() as f64 * ratio).ceil() as usize;
         let mut destroyed = HashSet::new();
@@ -291,6 +272,7 @@ impl NeighborhoodOperator {
     /// unconditional "always random" stub that made this variant behave
     /// identically to [`NeighborhoodOp::Random`] no matter what data was
     /// available.
+    #[cfg(test)]
     fn destroy_violation_based(&mut self, assignment: &mut Assignment, ratio: f64) -> HashSet<u32> {
         if self.violation_weights.is_empty() {
             return self.destroy_random(assignment, ratio);
@@ -304,6 +286,7 @@ impl NeighborhoodOperator {
     ///
     /// Same explicit random fallback as [`Self::destroy_violation_based`]
     /// when no weights have been supplied.
+    #[cfg(test)]
     fn destroy_objective_based(&mut self, assignment: &mut Assignment, ratio: f64) -> HashSet<u32> {
         if self.objective_weights.is_empty() {
             return self.destroy_random(assignment, ratio);
@@ -318,6 +301,7 @@ impl NeighborhoodOperator {
     /// `weights`, which are all weight `0.0` -- are broken in random
     /// order), then stable-sorts by descending weight, then unassigns the
     /// top `ratio` fraction.
+    #[cfg(test)]
     fn destroy_weighted(
         rng: &mut rand::rngs::StdRng,
         assignment: &mut Assignment,
@@ -345,6 +329,7 @@ impl NeighborhoodOperator {
     }
 
     /// Block-based destruction (destroy contiguous block)
+    #[cfg(test)]
     fn destroy_block_based(&mut self, assignment: &mut Assignment, ratio: f64) -> HashSet<u32> {
         let count = (assignment.len() as f64 * ratio).ceil() as usize;
         let mut destroyed = HashSet::new();
@@ -396,7 +381,8 @@ impl RestartManager {
     }
 
     /// Record an iteration (with or without improvement)
-    pub fn record_iteration(&mut self, improved: bool) {
+    #[cfg(test)]
+    pub(crate) fn record_iteration(&mut self, improved: bool) {
         if improved {
             self.non_improving = 0;
         } else {
@@ -481,7 +467,8 @@ impl RestartManager {
 }
 
 /// LNS solver
-pub struct LnsSolver {
+#[cfg(test)]
+pub(crate) struct LnsSolver {
     /// Configuration
     config: LnsConfig,
     /// Statistics
@@ -494,13 +481,16 @@ pub struct LnsSolver {
     restart_manager: RestartManager,
 }
 
+#[cfg(test)]
 impl LnsSolver {
     /// Create a new LNS solver
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::with_config(LnsConfig::default())
     }
 
     /// Create a new LNS solver with configuration
+    #[cfg(test)]
     pub fn with_config(config: LnsConfig) -> Self {
         let operator = NeighborhoodOperator::new(NeighborhoodOp::Random, config.random_seed);
         let restart_manager =
@@ -515,33 +505,8 @@ impl LnsSolver {
         }
     }
 
-    /// Set neighborhood operator type
-    pub fn set_operator(&mut self, op_type: NeighborhoodOp) {
-        self.operator = NeighborhoodOperator::new(op_type, self.config.random_seed);
-    }
-
-    /// Set restart strategy
-    pub fn set_restart_strategy(&mut self, strategy: RestartStrategy) {
-        self.restart_manager = RestartManager::new(strategy, self.config.restart_threshold);
-    }
-
-    /// Supply per-variable violation weights driving
-    /// [`NeighborhoodOp::ViolationBased`] destruction. Callers should
-    /// recompute these from the actually-violated soft constraints of the
-    /// current [`Self::best_assignment`] before each [`Self::iterate`] call
-    /// that uses that operator; see [`NeighborhoodOperator::set_violation_weights`].
-    pub fn set_violation_weights(&mut self, weights: VariableWeights) {
-        self.operator.set_violation_weights(weights);
-    }
-
-    /// Supply per-variable objective-impact weights driving
-    /// [`NeighborhoodOp::ObjectiveBased`] destruction; see
-    /// [`NeighborhoodOperator::set_objective_weights`].
-    pub fn set_objective_weights(&mut self, weights: VariableWeights) {
-        self.operator.set_objective_weights(weights);
-    }
-
     /// Initialize with an assignment
+    #[cfg(test)]
     pub fn initialize(&mut self, initial: Assignment) {
         self.best_assignment = Some(initial);
         self.stats = LnsStats::default();
@@ -550,6 +515,7 @@ impl LnsSolver {
     /// Perform one LNS iteration
     ///
     /// Returns true if an improvement was found
+    #[cfg(test)]
     pub fn iterate(&mut self) -> Result<bool, LnsError> {
         // Get current assignment
         let Some(mut current) = self.best_assignment.clone() else {
@@ -598,33 +564,25 @@ impl LnsSolver {
     }
 
     /// Get the best assignment found
+    #[cfg(test)]
     pub fn best_assignment(&self) -> Option<&Assignment> {
         self.best_assignment.as_ref()
     }
 
     /// Get statistics
+    #[cfg(test)]
     pub fn stats(&self) -> &LnsStats {
         &self.stats
     }
 
     /// Check if iteration limit reached
-    pub fn at_iteration_limit(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn at_iteration_limit(&self) -> bool {
         self.stats.iterations >= self.config.max_iterations
-    }
-
-    /// Check if restart limit reached
-    pub fn at_restart_limit(&self) -> bool {
-        self.stats.restarts >= self.config.max_restarts
-    }
-
-    /// Reset the solver
-    pub fn reset(&mut self) {
-        self.stats = LnsStats::default();
-        self.best_assignment = None;
-        self.restart_manager.reset();
     }
 }
 
+#[cfg(test)]
 impl Default for LnsSolver {
     fn default() -> Self {
         Self::new()

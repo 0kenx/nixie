@@ -222,20 +222,16 @@ impl EnhancedError {
     }
     /// Attach a hint.
     #[must_use]
-    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
     }
     /// Attach a "did you mean?" suggestion.
     #[must_use]
-    pub fn with_did_you_mean(mut self, suggestion: impl Into<String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_did_you_mean(mut self, suggestion: impl Into<String>) -> Self {
         self.did_you_mean = Some(suggestion.into());
-        self
-    }
-    /// Attach a context snippet.
-    #[must_use]
-    pub fn with_context_snippet(mut self, snippet: impl Into<String>) -> Self {
-        self.context_snippet = Some(snippet.into());
         self
     }
 }
@@ -334,28 +330,32 @@ impl NixieError {
         }
     }
     /// Create a parse error with location
-    pub fn parse_error(location: SourceSpan, message: impl Into<String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn parse_error(location: SourceSpan, message: impl Into<String>) -> Self {
         Self::ParseErrorWithLocation {
             location,
             message: message.into(),
         }
     }
     /// Create an undefined symbol error
-    pub fn undefined_symbol(location: SourceSpan, symbol: impl Into<String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn undefined_symbol(location: SourceSpan, symbol: impl Into<String>) -> Self {
         Self::UndefinedSymbol {
             location,
             symbol: symbol.into(),
         }
     }
     /// Create a type error
-    pub fn type_error(location: SourceSpan, message: impl Into<String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn type_error(location: SourceSpan, message: impl Into<String>) -> Self {
         Self::TypeError {
             location,
             message: message.into(),
         }
     }
     /// Create an arity mismatch error
-    pub fn arity_mismatch(location: SourceSpan, expected: usize, found: usize) -> Self {
+    #[cfg(test)]
+    pub(crate) fn arity_mismatch(location: SourceSpan, expected: usize, found: usize) -> Self {
         Self::ArityMismatch {
             location,
             expected,
@@ -371,7 +371,8 @@ impl NixieError {
     }
     /// Get a user-friendly error message with suggestions
     #[must_use]
-    pub fn detailed_message(&self) -> String {
+    #[cfg(test)]
+    pub(crate) fn detailed_message(&self) -> String {
         match self {
             NixieError::ParseError { position, message } => format!(
                 "Parsing failed at byte offset {position}: {message}\nHint: Check for missing parentheses or invalid syntax near this position."
@@ -405,7 +406,8 @@ impl NixieError {
     }
     /// Check if this is a recoverable error
     #[must_use]
-    pub fn is_recoverable(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_recoverable(&self) -> bool {
         matches!(
             self,
             NixieError::ParseError { .. }

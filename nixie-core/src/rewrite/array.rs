@@ -10,11 +10,9 @@ use crate::ast::{TermId, TermKind, TermManager};
 
 /// Array rewriter
 #[derive(Debug, Clone)]
-pub struct ArrayRewriter {
+pub(crate) struct ArrayRewriter {
     /// Enable store-store merging
     pub merge_stores: bool,
-    /// Enable array map simplification
-    pub simplify_map: bool,
 }
 
 impl Default for ArrayRewriter {
@@ -26,10 +24,7 @@ impl Default for ArrayRewriter {
 impl ArrayRewriter {
     /// Create a new array rewriter
     pub fn new() -> Self {
-        Self {
-            merge_stores: true,
-            simplify_map: true,
-        }
+        Self { merge_stores: true }
     }
 
     /// Check if two terms are syntactically equal

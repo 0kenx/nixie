@@ -1,7 +1,6 @@
 //! Equation solving tactics.
 
 use super::core::*;
-use super::probe::Probe;
 use crate::ast::normal_forms::{to_cnf_tseitin, to_nnf};
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::error::Result;
@@ -280,7 +279,7 @@ impl ModelConverter for SolveEqsConverter {
 
 /// Stateless version for the Tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessSolveEqsTactic;
+pub(crate) struct StatelessSolveEqsTactic;
 
 impl Tactic for StatelessSolveEqsTactic {
     fn name(&self) -> &str {
@@ -588,13 +587,6 @@ impl<'a> FourierMotzkinTactic<'a> {
     /// Set the operation limit
     pub fn with_op_limit(mut self, limit: usize) -> Self {
         self.op_limit = limit;
-        self
-    }
-
-    /// Set the cutoff parameters
-    pub fn with_cutoffs(mut self, cutoff1: usize, cutoff2: usize) -> Self {
-        self.cutoff1 = cutoff1;
-        self.cutoff2 = cutoff2;
         self
     }
 
@@ -1194,7 +1186,7 @@ impl<'a> FourierMotzkinTactic<'a> {
 
 /// Stateless version for the Tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessFourierMotzkinTactic;
+pub(crate) struct StatelessFourierMotzkinTactic;
 
 impl Tactic for StatelessFourierMotzkinTactic {
     fn name(&self) -> &str {
@@ -1238,13 +1230,15 @@ impl Tactic for StatelessFourierMotzkinTactic {
 /// ```
 #[cfg(feature = "scripting")]
 #[derive(Debug)]
-pub struct ScriptableTactic {
+#[cfg(test)]
+pub(crate) struct ScriptableTactic {
     engine: rhai::Engine,
     script: String,
     name: String,
     description: String,
 }
 
+#[cfg(test)]
 #[cfg(feature = "scripting")]
 impl ScriptableTactic {
     /// Create a new scriptable tactic with the given Rhai script
@@ -1258,6 +1252,7 @@ impl ScriptableTactic {
     /// # Errors
     ///
     /// Returns an error if the script fails to compile
+    #[cfg(test)]
     pub fn new(name: String, script: String, description: String) -> Result<Self> {
         let mut engine = rhai::Engine::new();
 
@@ -1278,6 +1273,7 @@ impl ScriptableTactic {
     }
 
     /// Register built-in helper functions for scripts
+    #[cfg(test)]
     fn register_builtins(engine: &mut rhai::Engine) {
         // Register helper to check if an assertion ID represents false
         // In a real implementation, this would need access to the term manager
@@ -1307,16 +1303,9 @@ impl ScriptableTactic {
             }
         });
     }
-
-    /// Apply the script to a goal.  The manager is not consulted – the
-    /// script sees the goal's assertion ids and nothing of their terms –
-    /// so this is [`ScriptableTactic::apply`] under the signature the
-    /// registry's callers use.
-    pub fn apply_with_manager(&self, goal: &Goal, _manager: &TermManager) -> Result<TacticResult> {
-        self.apply(goal)
-    }
 }
 
+#[cfg(test)]
 #[cfg(feature = "scripting")]
 impl Tactic for ScriptableTactic {
     fn name(&self) -> &str {
@@ -1375,206 +1364,12 @@ impl Tactic for ScriptableTactic {
     }
 }
 
-/// Conditional tactic - chooses between tactics based on a probe value
-///
-/// This tactic evaluates a probe on the goal and selects one of two tactics
-/// based on whether the probe value exceeds a threshold.
-pub struct CondTactic {
-    probe: Arc<dyn Probe>,
-    threshold: f64,
-    if_true: Arc<dyn Tactic>,
-    if_false: Arc<dyn Tactic>,
-}
-
-impl core::fmt::Debug for CondTactic {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("CondTactic")
-            .field("probe_name", &self.probe.name())
-            .field("threshold", &self.threshold)
-            .field("if_true", &self.if_true.name())
-            .field("if_false", &self.if_false.name())
-            .finish()
-    }
-}
-
-impl CondTactic {
-    /// Create a new conditional tactic
-    ///
-    /// # Arguments
-    /// * `probe` - The probe to evaluate
-    /// * `threshold` - If probe value > threshold, use if_true, else use if_false
-    /// * `if_true` - Tactic to use when probe > threshold
-    /// * `if_false` - Tactic to use when probe <= threshold
-    pub fn new(
-        probe: Arc<dyn Probe>,
-        threshold: f64,
-        if_true: Arc<dyn Tactic>,
-        if_false: Arc<dyn Tactic>,
-    ) -> Self {
-        Self {
-            probe,
-            threshold,
-            if_true,
-            if_false,
-        }
-    }
-
-    /// Create from boxed values
-    pub fn from_box(
-        probe: Box<dyn Probe>,
-        threshold: f64,
-        if_true: Box<dyn Tactic>,
-        if_false: Box<dyn Tactic>,
-    ) -> Self {
-        Self {
-            probe: probe.into(),
-            threshold,
-            if_true: if_true.into(),
-            if_false: if_false.into(),
-        }
-    }
-}
-
-impl Tactic for CondTactic {
-    fn name(&self) -> &str {
-        "cond"
-    }
-
-    fn apply(&self, goal: &Goal) -> Result<TacticResult> {
-        // Note: We need a TermManager to evaluate probes properly
-        // For now, we'll use a dummy evaluation that creates a temporary manager
-        // In production, the probe should be evaluated with proper context
-        let probe_value = {
-            // Create a minimal manager for probe evaluation
-            // This is a workaround - ideally we'd have access to the real manager
-            let manager = crate::ast::TermManager::new();
-            self.probe.evaluate(goal, &manager)
-        };
-
-        if probe_value > self.threshold {
-            self.if_true.apply(goal)
-        } else {
-            self.if_false.apply(goal)
-        }
-    }
-
-    fn description(&self) -> &str {
-        "Conditional tactic selection based on probe value"
-    }
-}
-
-/// When tactic - applies a tactic only when a probe condition is met
-///
-/// This is a convenience wrapper around CondTactic that returns NotApplicable
-/// when the condition is not met.
-pub struct WhenTactic {
-    probe: Arc<dyn Probe>,
-    threshold: f64,
-    tactic: Arc<dyn Tactic>,
-}
-
-impl core::fmt::Debug for WhenTactic {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("WhenTactic")
-            .field("probe_name", &self.probe.name())
-            .field("threshold", &self.threshold)
-            .field("tactic", &self.tactic.name())
-            .finish()
-    }
-}
-
-impl WhenTactic {
-    /// Create a new when tactic
-    pub fn new(probe: Arc<dyn Probe>, threshold: f64, tactic: Arc<dyn Tactic>) -> Self {
-        Self {
-            probe,
-            threshold,
-            tactic,
-        }
-    }
-}
-
-impl Tactic for WhenTactic {
-    fn name(&self) -> &str {
-        "when"
-    }
-
-    fn apply(&self, goal: &Goal) -> Result<TacticResult> {
-        let probe_value = {
-            let manager = crate::ast::TermManager::new();
-            self.probe.evaluate(goal, &manager)
-        };
-
-        if probe_value > self.threshold {
-            self.tactic.apply(goal)
-        } else {
-            Ok(TacticResult::NotApplicable)
-        }
-    }
-
-    fn description(&self) -> &str {
-        "Apply tactic only when probe condition is met"
-    }
-}
-
-/// FailIf tactic - fails if a probe condition is met
-///
-/// Useful for checking preconditions before applying tactics.
-pub struct FailIfTactic {
-    probe: Arc<dyn Probe>,
-    threshold: f64,
-    message: String,
-}
-
-impl core::fmt::Debug for FailIfTactic {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("FailIfTactic")
-            .field("probe_name", &self.probe.name())
-            .field("threshold", &self.threshold)
-            .finish()
-    }
-}
-
-impl FailIfTactic {
-    /// Create a new fail-if tactic
-    pub fn new(probe: Arc<dyn Probe>, threshold: f64, message: String) -> Self {
-        Self {
-            probe,
-            threshold,
-            message,
-        }
-    }
-}
-
-impl Tactic for FailIfTactic {
-    fn name(&self) -> &str {
-        "fail-if"
-    }
-
-    fn apply(&self, goal: &Goal) -> Result<TacticResult> {
-        let probe_value = {
-            let manager = crate::ast::TermManager::new();
-            self.probe.evaluate(goal, &manager)
-        };
-
-        if probe_value > self.threshold {
-            Ok(TacticResult::Failed(self.message.clone()))
-        } else {
-            Ok(TacticResult::NotApplicable)
-        }
-    }
-
-    fn description(&self) -> &str {
-        "Fail if probe condition is met"
-    }
-}
-
 /// NNF tactic - converts formulas to Negation Normal Form
 ///
 /// In NNF, negations are pushed inward so they only appear directly
 /// before atoms, and only AND, OR, NOT operations remain.
 #[derive(Debug)]
-pub struct NnfTactic<'a> {
+pub(crate) struct NnfTactic<'a> {
     manager: &'a mut TermManager,
 }
 
@@ -1610,7 +1405,7 @@ impl<'a> NnfTactic<'a> {
 
 /// Stateless NNF tactic
 #[derive(Debug, Default)]
-pub struct StatelessNnfTactic;
+pub(crate) struct StatelessNnfTactic;
 
 impl Tactic for StatelessNnfTactic {
     fn name(&self) -> &str {
@@ -1640,7 +1435,7 @@ impl Tactic for StatelessNnfTactic {
 /// extends to one of the output, but the auxiliary variables appear in
 /// models of the transformed goal.  This matches Z3's `tseitin-cnf` tactic.
 #[derive(Debug)]
-pub struct TseitinCnfTactic<'a> {
+pub(crate) struct TseitinCnfTactic<'a> {
     manager: &'a mut TermManager,
 }
 
@@ -1676,7 +1471,7 @@ impl<'a> TseitinCnfTactic<'a> {
 
 /// Stateless CNF tactic
 #[derive(Debug, Default)]
-pub struct StatelessCnfTactic;
+pub(crate) struct StatelessCnfTactic;
 
 impl Tactic for StatelessCnfTactic {
     fn name(&self) -> &str {

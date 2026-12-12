@@ -12,10 +12,7 @@ mod extended_ops;
 mod helpers;
 mod types;
 
-pub mod factorization;
 pub mod gcd;
-pub mod interpolation;
-pub mod resultant;
 pub(crate) mod root_counting;
 
 // Re-export all public types

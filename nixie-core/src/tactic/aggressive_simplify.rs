@@ -7,7 +7,7 @@ use crate::prelude::*;
 use crate::simplification::{AggressiveSimplifier, SimplificationConfig};
 
 /// Simplification tactic with more expensive preprocessing rewrites enabled.
-pub struct AggressiveSimplifyTactic<'a> {
+pub(crate) struct AggressiveSimplifyTactic<'a> {
     manager: &'a mut TermManager,
     config: SimplificationConfig,
 }
@@ -19,11 +19,6 @@ impl<'a> AggressiveSimplifyTactic<'a> {
             manager,
             config: SimplificationConfig { aggressive: true },
         }
-    }
-
-    /// Create a tactic with an explicit simplification configuration.
-    pub fn with_config(manager: &'a mut TermManager, config: SimplificationConfig) -> Self {
-        Self { manager, config }
     }
 
     /// Apply aggressive simplification to a goal.
@@ -63,7 +58,7 @@ impl<'a> AggressiveSimplifyTactic<'a> {
 
 /// Stateless aggressive simplification tactic.
 #[derive(Debug, Default)]
-pub struct StatelessAggressiveSimplifyTactic;
+pub(crate) struct StatelessAggressiveSimplifyTactic;
 
 impl Tactic for StatelessAggressiveSimplifyTactic {
     fn name(&self) -> &str {

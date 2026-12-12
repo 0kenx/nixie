@@ -56,7 +56,8 @@ impl Statistics {
     }
 
     /// Increment propagations by a given amount
-    pub fn add_propagations(&mut self, count: u64) {
+    #[cfg(test)]
+    pub(crate) fn add_propagations(&mut self, count: u64) {
         self.propagations += count;
     }
 
@@ -66,47 +67,56 @@ impl Statistics {
     }
 
     /// Increment the restart counter
-    pub fn inc_restarts(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn inc_restarts(&mut self) {
         self.restarts += 1;
     }
 
     /// Increment the learned clause counter
-    pub fn inc_learned_clauses(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn inc_learned_clauses(&mut self) {
         self.learned_clauses += 1;
     }
 
     /// Add to learned clauses count
-    pub fn add_learned_clauses(&mut self, count: u64) {
+    #[cfg(test)]
+    pub(crate) fn add_learned_clauses(&mut self, count: u64) {
         self.learned_clauses += count;
     }
 
     /// Increment the deleted clause counter
-    pub fn inc_deleted_clauses(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn inc_deleted_clauses(&mut self) {
         self.deleted_clauses += 1;
     }
 
     /// Add to deleted clauses count
-    pub fn add_deleted_clauses(&mut self, count: u64) {
+    #[cfg(test)]
+    pub(crate) fn add_deleted_clauses(&mut self, count: u64) {
         self.deleted_clauses += count;
     }
 
     /// Add time to solve time
-    pub fn add_solve_time(&mut self, duration: Duration) {
+    #[cfg(test)]
+    pub(crate) fn add_solve_time(&mut self, duration: Duration) {
         self.solve_time += duration;
     }
 
     /// Add time to preprocess time
-    pub fn add_preprocess_time(&mut self, duration: Duration) {
+    #[cfg(test)]
+    pub(crate) fn add_preprocess_time(&mut self, duration: Duration) {
         self.preprocess_time += duration;
     }
 
     /// Add time to simplify time
-    pub fn add_simplify_time(&mut self, duration: Duration) {
+    #[cfg(test)]
+    pub(crate) fn add_simplify_time(&mut self, duration: Duration) {
         self.simplify_time += duration;
     }
 
     /// Update memory usage
-    pub fn set_memory_used(&mut self, bytes: u64) {
+    #[cfg(test)]
+    pub(crate) fn set_memory_used(&mut self, bytes: u64) {
         self.memory_used = bytes;
         if bytes > self.peak_memory {
             self.peak_memory = bytes;
@@ -115,7 +125,8 @@ impl Statistics {
 
     /// Get conflicts per second
     #[must_use]
-    pub fn conflicts_per_second(&self) -> f64 {
+    #[cfg(test)]
+    pub(crate) fn conflicts_per_second(&self) -> f64 {
         let secs = self.solve_time.as_secs_f64();
         if secs > 0.0 {
             self.conflicts as f64 / secs
@@ -126,7 +137,8 @@ impl Statistics {
 
     /// Get decisions per second
     #[must_use]
-    pub fn decisions_per_second(&self) -> f64 {
+    #[cfg(test)]
+    pub(crate) fn decisions_per_second(&self) -> f64 {
         let secs = self.solve_time.as_secs_f64();
         if secs > 0.0 {
             self.decisions as f64 / secs
@@ -137,7 +149,8 @@ impl Statistics {
 
     /// Get propagations per second
     #[must_use]
-    pub fn propagations_per_second(&self) -> f64 {
+    #[cfg(test)]
+    pub(crate) fn propagations_per_second(&self) -> f64 {
         let secs = self.solve_time.as_secs_f64();
         if secs > 0.0 {
             self.propagations as f64 / secs
@@ -148,7 +161,7 @@ impl Statistics {
 
     /// Format memory size in human-readable form
     #[must_use]
-    pub fn format_memory(bytes: u64) -> String {
+    pub(crate) fn format_memory(bytes: u64) -> String {
         const KB: u64 = 1024;
         const MB: u64 = KB * 1024;
         const GB: u64 = MB * 1024;

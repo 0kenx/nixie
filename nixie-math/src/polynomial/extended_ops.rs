@@ -12,43 +12,6 @@ type Polynomial = super::Polynomial;
 // Coefficient helpers on dense `i64` slices (ascending order), shared by the
 // `*_fast_i64` methods below.
 
-/// Element-wise coefficient addition of two i64 slices, returning a new `Vec<i64>`.
-///
-/// Pads the shorter slice with zeros.
-fn poly_add_coeffs(a: &[i64], b: &[i64]) -> Vec<i64> {
-    let len = a.len().max(b.len());
-    let mut result = Vec::with_capacity(len);
-    for i in 0..len {
-        let av = *a.get(i).unwrap_or(&0);
-        let bv = *b.get(i).unwrap_or(&0);
-        result.push(av + bv);
-    }
-    result
-}
-
-/// Multiply every coefficient by `scalar`, returning a new `Vec<i64>`.
-fn poly_mul_scalar(coeffs: &[i64], scalar: i64) -> Vec<i64> {
-    coeffs.iter().map(|&c| c * scalar).collect()
-}
-
-/// Dot-product of two equal-length i64 slices.
-///
-/// Returns `Ok(value)` when the result fits in `i64`, or `Err(i128_value)` on
-/// overflow.  Panics if `a.len() != b.len()`.
-fn poly_dot_product(a: &[i64], b: &[i64]) -> Result<i64, i128> {
-    assert_eq!(
-        a.len(),
-        b.len(),
-        "poly_dot_product: slices must have equal length"
-    );
-    let sum: i128 = a
-        .iter()
-        .zip(b.iter())
-        .map(|(&x, &y)| (x as i128) * (y as i128))
-        .sum();
-    i64::try_from(sum).map_err(|_| sum)
-}
-
 impl super::Polynomial {
     /// Compute the derivative with respect to a variable.
     pub fn derivative(&self, var: Var) -> Polynomial {
@@ -85,51 +48,6 @@ impl super::Polynomial {
             })
             .collect();
         Polynomial::from_terms(terms, self.order)
-    }
-
-    /// Compute the nth derivative of the polynomial with respect to a variable.
-    ///
-    /// # Arguments
-    /// * `var` - The variable to differentiate with respect to
-    /// * `n` - The order of the derivative (n = 0 returns the polynomial itself)
-    ///
-    /// # Examples
-    /// ```
-    /// use nixie_math::polynomial::Polynomial;
-    ///
-    /// // f(x) = x^3 = x³
-    /// let f = Polynomial::from_coeffs_int(&[(1, &[(0, 3)])]);
-    ///
-    /// // f'(x) = 3x^2
-    /// let f_prime = f.nth_derivative(0, 1);
-    /// assert_eq!(f_prime.total_degree(), 2);
-    ///
-    /// // f''(x) = 6x
-    /// let f_double_prime = f.nth_derivative(0, 2);
-    /// assert_eq!(f_double_prime.total_degree(), 1);
-    ///
-    /// // f'''(x) = 6 (constant)
-    /// let f_triple_prime = f.nth_derivative(0, 3);
-    /// assert_eq!(f_triple_prime.total_degree(), 0);
-    /// assert!(!f_triple_prime.is_zero());
-    ///
-    /// // f''''(x) = 0
-    /// let f_fourth = f.nth_derivative(0, 4);
-    /// assert!(f_fourth.is_zero());
-    /// ```
-    pub fn nth_derivative(&self, var: Var, n: u32) -> Polynomial {
-        if n == 0 {
-            return self.clone();
-        }
-
-        let mut result = self.clone();
-        for _ in 0..n {
-            result = result.derivative(var);
-            if result.is_zero() {
-                break;
-            }
-        }
-        result
     }
 
     /// Computes the gradient (vector of partial derivatives) with respect to all variables.
@@ -231,53 +149,6 @@ impl super::Polynomial {
         hessian
     }
 
-    /// Computes the Jacobian matrix for a vector of polynomials.
-    ///
-    /// For a vector of polynomials f = (f₁, f₂, ..., fₘ) each depending on variables
-    /// x = (x₁, x₂, ..., xₙ), the Jacobian is the m×n matrix:
-    /// `J[i,j] = ∂fᵢ/∂xⱼ`
-    ///
-    /// # Arguments
-    /// * `polys` - Vector of polynomials representing the function components
-    ///
-    /// # Returns
-    /// A matrix where each row i contains the gradient of polynomial i
-    ///
-    /// # Example
-    /// ```
-    /// use nixie_math::polynomial::Polynomial;
-    /// // f₁(x,y) = x² + y
-    /// // f₂(x,y) = x + y²
-    /// let f1 = Polynomial::from_coeffs_int(&[(1, &[(0, 2)]), (1, &[(1, 1)])]);
-    /// let f2 = Polynomial::from_coeffs_int(&[(1, &[(0, 1)]), (1, &[(1, 2)])]);
-    ///
-    /// let jacobian = Polynomial::jacobian(&[f1, f2]);
-    /// // J = [[2x, 1 ],
-    /// //      [1,  2y]]
-    /// assert_eq!(jacobian.len(), 2); // 2 functions
-    /// ```
-    pub fn jacobian(polys: &[Polynomial]) -> Vec<Vec<Polynomial>> {
-        if polys.is_empty() {
-            return vec![];
-        }
-
-        // Find the maximum variable across all polynomials
-        let max_var = polys.iter().flat_map(|p| p.vars()).max().unwrap_or(0);
-
-        let n_vars = (max_var + 1) as usize;
-        let mut jacobian = Vec::with_capacity(polys.len());
-
-        for poly in polys {
-            let mut row = Vec::with_capacity(n_vars);
-            for var in 0..=max_var {
-                row.push(poly.derivative(var));
-            }
-            jacobian.push(row);
-        }
-
-        jacobian
-    }
-
     /// Compute the indefinite integral (antiderivative) of the polynomial with respect to a variable.
     ///
     /// For a polynomial p(x), returns ∫p(x)dx. The constant of integration is implicitly zero.
@@ -344,223 +215,6 @@ impl super::Polynomial {
             })
             .collect();
         Polynomial::from_terms(terms, self.order)
-    }
-
-    /// Compute the definite integral of a univariate polynomial over an interval (a, b).
-    ///
-    /// For a univariate polynomial p(x), returns ∫ₐᵇ p(x)dx = F(b) - F(a)
-    /// where F is the antiderivative of p.
-    ///
-    /// # Arguments
-    /// * `var` - The variable to integrate with respect to
-    /// * `lower` - Lower bound of integration
-    /// * `upper` - Upper bound of integration
-    ///
-    /// # Returns
-    /// The definite integral value, or None if the polynomial is not univariate in the given variable
-    ///
-    /// # Examples
-    /// ```
-    /// use nixie_math::polynomial::Polynomial;
-    /// use num_bigint::BigInt;
-    /// use num_rational::BigRational;
-    ///
-    /// // ∫[0,2] x^2 dx = [x^3/3] from 0 to 2 = 8/3
-    /// let f = Polynomial::from_coeffs_int(&[(1, &[(0, 2)])]);
-    /// let result = f.definite_integral(0, &BigRational::from_integer(BigInt::from(0)),
-    ///                                     &BigRational::from_integer(BigInt::from(2)));
-    /// assert_eq!(result, Some(BigRational::new(BigInt::from(8), BigInt::from(3))));
-    /// ```
-    pub fn definite_integral(
-        &self,
-        var: Var,
-        lower: &BigRational,
-        upper: &BigRational,
-    ) -> Option<BigRational> {
-        // Get the antiderivative
-        let antideriv = self.integrate(var);
-
-        // Evaluate at upper and lower bounds
-        let mut upper_assignment = crate::prelude::FxHashMap::default();
-        upper_assignment.insert(var, upper.clone());
-        let upper_val = antideriv.eval(&upper_assignment);
-
-        let mut lower_assignment = crate::prelude::FxHashMap::default();
-        lower_assignment.insert(var, lower.clone());
-        let lower_val = antideriv.eval(&lower_assignment);
-
-        // Return F(b) - F(a)
-        Some(upper_val - lower_val)
-    }
-
-    /// Find critical points of a univariate polynomial by solving f'(x) = 0.
-    ///
-    /// Critical points are values where the derivative equals zero, which correspond
-    /// to local maxima, minima, or saddle points.
-    ///
-    /// # Arguments
-    /// * `var` - The variable to find critical points for
-    ///
-    /// # Returns
-    /// A vector of isolating intervals containing the critical points. Each interval
-    /// contains exactly one root of the derivative.
-    ///
-    /// # Examples
-    /// ```
-    /// use nixie_math::polynomial::Polynomial;
-    ///
-    /// // f(x) = x^3 - 3x = x(x^2 - 3)
-    /// // f'(x) = 3x^2 - 3 = 3(x^2 - 1) = 3(x-1)(x+1)
-    /// // Critical points at x = -1 and x = 1
-    /// let f = Polynomial::from_coeffs_int(&[
-    ///     (1, &[(0, 3)]),  // x^3
-    ///     (-3, &[(0, 1)]), // -3x
-    /// ]);
-    ///
-    /// let critical_points = f.find_critical_points(0);
-    /// assert_eq!(critical_points.len(), 2); // Two critical points
-    /// ```
-    pub fn find_critical_points(&self, var: Var) -> Vec<(BigRational, BigRational)> {
-        // Compute the derivative
-        let deriv = self.derivative(var);
-
-        // Find roots of the derivative (where f'(x) = 0)
-        deriv.isolate_roots(var)
-    }
-
-    /// Numerically integrate using the trapezoidal rule.
-    ///
-    /// Approximates ∫ₐᵇ f(x)dx using the trapezoidal rule with n subintervals.
-    /// The trapezoidal rule approximates the integral by summing the areas of trapezoids.
-    ///
-    /// # Arguments
-    /// * `var` - The variable to integrate with respect to
-    /// * `lower` - Lower bound of integration
-    /// * `upper` - Upper bound of integration
-    /// * `n` - Number of subintervals (more subintervals = higher accuracy)
-    ///
-    /// # Examples
-    /// ```
-    /// use nixie_math::polynomial::Polynomial;
-    /// use num_bigint::BigInt;
-    /// use num_rational::BigRational;
-    ///
-    /// // ∫[0,1] x^2 dx = 1/3
-    /// let f = Polynomial::from_coeffs_int(&[(1, &[(0, 2)])]);
-    /// let approx = f.trapezoidal_rule(0,
-    ///     &BigRational::from_integer(BigInt::from(0)),
-    ///     &BigRational::from_integer(BigInt::from(1)),
-    ///     100);
-    ///
-    /// let exact = BigRational::new(BigInt::from(1), BigInt::from(3));
-    /// // With 100 intervals, approximation should be very close
-    /// ```
-    pub fn trapezoidal_rule(
-        &self,
-        var: Var,
-        lower: &BigRational,
-        upper: &BigRational,
-        n: u32,
-    ) -> BigRational {
-        if n == 0 {
-            return BigRational::zero();
-        }
-
-        // Step size h = (b - a) / n
-        let h = (upper - lower) / BigRational::from_integer(BigInt::from(n));
-
-        let mut sum = BigRational::zero();
-
-        // First and last terms: f(a)/2 + f(b)/2
-        let mut assignment = crate::prelude::FxHashMap::default();
-        assignment.insert(var, lower.clone());
-        sum += &self.eval(&assignment) / BigRational::from_integer(BigInt::from(2));
-
-        assignment.insert(var, upper.clone());
-        sum += &self.eval(&assignment) / BigRational::from_integer(BigInt::from(2));
-
-        // Middle terms: sum of f(x_i) for i = 1 to n-1
-        for i in 1..n {
-            let x_i = lower + &h * BigRational::from_integer(BigInt::from(i));
-            assignment.insert(var, x_i);
-            sum += &self.eval(&assignment);
-        }
-
-        // Multiply by step size
-        sum * h
-    }
-
-    /// Numerically integrate using Simpson's rule.
-    ///
-    /// Approximates ∫ₐᵇ f(x)dx using Simpson's rule with n subintervals (n must be even).
-    /// Simpson's rule uses parabolic approximation and is generally more accurate than
-    /// the trapezoidal rule for smooth functions.
-    ///
-    /// # Arguments
-    /// * `var` - The variable to integrate with respect to
-    /// * `lower` - Lower bound of integration
-    /// * `upper` - Upper bound of integration
-    /// * `n` - Number of subintervals (must be even for Simpson's rule)
-    ///
-    /// # Examples
-    /// ```
-    /// use nixie_math::polynomial::Polynomial;
-    /// use num_bigint::BigInt;
-    /// use num_rational::BigRational;
-    ///
-    /// // ∫[0,1] x^2 dx = 1/3
-    /// let f = Polynomial::from_coeffs_int(&[(1, &[(0, 2)])]);
-    /// let approx = f.simpsons_rule(0,
-    ///     &BigRational::from_integer(BigInt::from(0)),
-    ///     &BigRational::from_integer(BigInt::from(1)),
-    ///     100);
-    ///
-    /// let exact = BigRational::new(BigInt::from(1), BigInt::from(3));
-    /// // Simpson's rule should give very accurate results for polynomials
-    /// ```
-    pub fn simpsons_rule(
-        &self,
-        var: Var,
-        lower: &BigRational,
-        upper: &BigRational,
-        n: u32,
-    ) -> BigRational {
-        if n == 0 {
-            return BigRational::zero();
-        }
-
-        // Ensure n is even for Simpson's rule
-        let n = if n % 2 == 1 { n + 1 } else { n };
-
-        // Step size h = (b - a) / n
-        let h = (upper - lower) / BigRational::from_integer(BigInt::from(n));
-
-        let mut sum = BigRational::zero();
-        let mut assignment = crate::prelude::FxHashMap::default();
-
-        // First and last terms: f(a) + f(b)
-        assignment.insert(var, lower.clone());
-        sum += &self.eval(&assignment);
-
-        assignment.insert(var, upper.clone());
-        sum += &self.eval(&assignment);
-
-        // Odd-indexed terms (multiplied by 4): i = 1, 3, 5, ..., n-1
-        for i in (1..n).step_by(2) {
-            let x_i = lower + &h * BigRational::from_integer(BigInt::from(i));
-            assignment.insert(var, x_i);
-            sum += BigRational::from_integer(BigInt::from(4)) * &self.eval(&assignment);
-        }
-
-        // Even-indexed terms (multiplied by 2): i = 2, 4, 6, ..., n-2
-        for i in (2..n).step_by(2) {
-            let x_i = lower + &h * BigRational::from_integer(BigInt::from(i));
-            assignment.insert(var, x_i);
-            sum += BigRational::from_integer(BigInt::from(2)) * &self.eval(&assignment);
-        }
-
-        // Multiply by h/3
-        sum * h / BigRational::from_integer(BigInt::from(3))
     }
 
     /// Evaluate the polynomial at a point (substituting a value for a variable).
@@ -647,7 +301,7 @@ impl super::Polynomial {
     /// for `var`, so it cannot be reduced to a scalar. Callers that cannot
     /// guarantee univariate-in-`var` input (e.g. because it comes from
     /// untrusted or incrementally built terms) should use
-    /// [`Self::try_eval_horner`] instead, which reports the same condition as
+    /// `Self::try_eval_horner` instead, which reports the same condition as
     /// `None` rather than aborting.
     pub fn eval_horner(&self, var: Var, value: &BigRational) -> BigRational {
         match self.try_eval_horner(var, value) {
@@ -666,7 +320,7 @@ impl super::Polynomial {
     ///
     /// This is the non-panicking counterpart of [`Self::eval_horner`]; see its
     /// documentation for the numeric contract.
-    pub fn try_eval_horner(&self, var: Var, value: &BigRational) -> Option<BigRational> {
+    pub(crate) fn try_eval_horner(&self, var: Var, value: &BigRational) -> Option<BigRational> {
         if self.is_zero() {
             return Some(BigRational::zero());
         }
@@ -732,7 +386,7 @@ impl super::Polynomial {
 
     /// Integer content: GCD of all coefficients (as integers).
     /// Assumes all coefficients are integers.
-    pub fn integer_content(&self) -> BigInt {
+    pub(crate) fn integer_content(&self) -> BigInt {
         if self.terms.is_empty() {
             return BigInt::one();
         }
@@ -852,7 +506,7 @@ impl super::Polynomial {
     /// than panicking on a crafted degenerate `divisor`, this returns
     /// `(0, self)` -- "no division performed" -- matching the convention
     /// used for the `deg(a) < deg(b)` case below.
-    pub fn pseudo_div_univariate(&self, divisor: &Polynomial) -> (Polynomial, Polynomial) {
+    pub(crate) fn pseudo_div_univariate(&self, divisor: &Polynomial) -> (Polynomial, Polynomial) {
         if divisor.is_zero() {
             return (Polynomial::zero(), self.clone());
         }
@@ -907,89 +561,6 @@ impl super::Polynomial {
         (q, r)
     }
 
-    /// Compute the subresultant polynomial remainder sequence (PRS).
-    ///
-    /// The subresultant PRS is a more efficient variant of the pseudo-remainder sequence
-    /// that avoids coefficient explosion through careful normalization. It's useful for
-    /// GCD computation and other polynomial algorithms.
-    ///
-    /// Returns a sequence of polynomials [p0, p1, ..., pk] where:
-    /// - p0 = self
-    /// - p1 = other
-    /// - Each subsequent polynomial is derived using the subresultant algorithm
-    ///
-    /// Reference: "Algorithms for Computer Algebra" by Geddes, Czapor, Labahn
-    pub fn subresultant_prs(&self, other: &Polynomial, var: Var) -> Vec<Polynomial> {
-        if self.is_zero() || other.is_zero() {
-            return vec![];
-        }
-
-        let mut prs = Vec::new();
-        let mut a = self.clone();
-        let mut b = other.clone();
-
-        // Ensure deg(a) >= deg(b)
-        if a.degree(var) < b.degree(var) {
-            core::mem::swap(&mut a, &mut b);
-        }
-
-        prs.push(a.clone());
-        prs.push(b.clone());
-
-        let mut g = Polynomial::one();
-        let mut h = Polynomial::one();
-
-        let max_iters = a.degree(var) as usize + b.degree(var) as usize + 10;
-        let mut iter_count = 0;
-
-        while !b.is_zero() && iter_count < max_iters {
-            iter_count += 1;
-
-            let delta = a.degree(var) as i32 - b.degree(var) as i32;
-            if delta < 0 {
-                break;
-            }
-
-            // Compute pseudo-remainder
-            let prem = a.pseudo_remainder(&b, var);
-
-            if prem.is_zero() {
-                break;
-            }
-
-            // Subresultant normalization to prevent coefficient explosion
-            let normalized = if delta == 0 {
-                // No adjustment needed for delta = 0
-                prem.scale(&(BigRational::one() / &h.constant_value()))
-            } else {
-                // For delta > 0, divide by g^delta * h
-                let g_pow = g.constant_value().pow(delta);
-                let divisor = &g_pow * &h.constant_value();
-                prem.scale(&(BigRational::one() / divisor))
-            };
-
-            // Update g and h for next iteration
-            let lc_b = b.leading_coeff_wrt(var);
-            g = lc_b;
-
-            h = if delta == 0 {
-                Polynomial::one()
-            } else {
-                let g_val = g.constant_value();
-                let h_val = h.constant_value();
-                let new_h = g_val.pow(delta) / h_val.pow(delta - 1);
-                Polynomial::constant(new_h)
-            };
-
-            // Move to next iteration
-            a = b;
-            b = normalized.primitive(); // Make primitive to keep coefficients manageable
-            prs.push(b.clone());
-        }
-
-        prs
-    }
-
     /// Resultant of two polynomials with respect to a variable.
     ///
     /// The resultant `Res_var(p, q)` eliminates `var` from `{p = 0, q = 0}`,
@@ -1041,26 +612,6 @@ impl super::Polynomial {
     pub fn discriminant(&self, var: Var) -> Polynomial {
         let deriv = self.derivative(var);
         self.resultant(&deriv, var)
-    }
-
-    /// Check if the polynomial has a positive sign for all variable assignments.
-    /// This is an incomplete check that only handles obvious cases.
-    pub fn is_definitely_positive(&self) -> bool {
-        // All terms with even total degree and positive coefficients
-        if self.terms.is_empty() {
-            return false;
-        }
-
-        // Check if all monomials are even powers and coefficients are positive
-        self.terms
-            .iter()
-            .all(|t| t.coeff.is_positive() && t.monomial.vars().iter().all(|vp| vp.power % 2 == 0))
-    }
-
-    /// Check if the polynomial has a negative sign for all variable assignments.
-    /// This is an incomplete check.
-    pub fn is_definitely_negative(&self) -> bool {
-        self.neg().is_definitely_positive()
     }
 
     /// Make the polynomial monic (leading coefficient = 1).
@@ -1249,38 +800,6 @@ impl super::Polynomial {
         var_a.saturating_sub(var_b)
     }
 
-    /// Compute Cauchy's root bound for a univariate polynomial.
-    /// Returns B such that all roots have absolute value <= B.
-    ///
-    /// Cauchy bound: 1 + max(|a_i| / |a_n|) for i < n
-    ///
-    /// This is a simple, conservative bound that's fast to compute.
-    pub fn cauchy_bound(&self, var: Var) -> BigRational {
-        cauchy_root_bound(self, var)
-    }
-
-    /// Compute Fujiwara's root bound for a univariate polynomial.
-    /// Returns B such that all roots have absolute value <= B.
-    ///
-    /// Fujiwara bound: 2 * max(|a_i/a_n|^(1/(n-i))) for i < n
-    ///
-    /// This bound is generally tighter than Cauchy's bound but more expensive to compute.
-    ///
-    /// Reference: Fujiwara, "Über die obere Schranke des absoluten Betrages
-    /// der Wurzeln einer algebraischen Gleichung" (1916)
-    pub fn fujiwara_bound(&self, var: Var) -> BigRational {
-        fujiwara_root_bound(self, var)
-    }
-
-    /// Compute Lagrange's bound for positive roots of a univariate polynomial.
-    /// Returns B such that all positive roots are <= B.
-    ///
-    /// This can provide a tighter bound than general root bounds when analyzing
-    /// only positive roots, useful for root isolation optimization.
-    pub fn lagrange_positive_bound(&self, var: Var) -> BigRational {
-        lagrange_positive_root_bound(self, var)
-    }
-
     /// Isolate real roots of a univariate polynomial.
     /// Returns a list of intervals, each containing exactly one root.
     /// Uses Descartes' rule of signs to optimize the search.
@@ -1375,95 +894,6 @@ impl super::Polynomial {
         intervals
     }
 
-    /// Refine a root approximation using Newton-Raphson iteration.
-    ///
-    /// Given an initial approximation and bounds, refines the root using the formula:
-    /// x_{n+1} = x_n - f(x_n) / f'(x_n)
-    ///
-    /// # Arguments
-    ///
-    /// * `var` - The variable to solve for
-    /// * `initial` - Initial approximation of the root
-    /// * `lower` - Lower bound for the root (for verification)
-    /// * `upper` - Upper bound for the root (for verification)
-    /// * `max_iterations` - Maximum number of iterations
-    /// * `tolerance` - Convergence tolerance (stop when |f(x)| < tolerance)
-    ///
-    /// # Returns
-    ///
-    /// The refined root approximation, or None if the method fails to converge
-    /// or if the derivative is zero.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use num_bigint::BigInt;
-    /// use num_rational::BigRational;
-    /// use nixie_math::polynomial::Polynomial;
-    ///
-    /// // Solve x^2 - 2 = 0 (find sqrt(2) ≈ 1.414...)
-    /// let p = Polynomial::from_coeffs_int(&[
-    ///     (1, &[(0, 2)]),  // x^2
-    ///     (-2, &[]),       // -2
-    /// ]);
-    ///
-    /// let initial = BigRational::new(BigInt::from(3), BigInt::from(2)); // 1.5
-    /// let lower = BigRational::from_integer(BigInt::from(1));
-    /// let upper = BigRational::from_integer(BigInt::from(2));
-    ///
-    /// let root = p.newton_raphson(0, initial, lower, upper, 10, &BigRational::new(BigInt::from(1), BigInt::from(1000000)));
-    /// assert!(root.is_some());
-    /// ```
-    pub fn newton_raphson(
-        &self,
-        var: Var,
-        initial: BigRational,
-        lower: BigRational,
-        upper: BigRational,
-        max_iterations: usize,
-        tolerance: &BigRational,
-    ) -> Option<BigRational> {
-        use num_traits::{Signed, Zero};
-
-        let derivative = self.derivative(var);
-
-        let mut x = initial;
-
-        for _ in 0..max_iterations {
-            // Evaluate f(x)
-            let mut assignment = FxHashMap::default();
-            assignment.insert(var, x.clone());
-            let fx = self.eval(&assignment);
-
-            // Check if we're close enough
-            if fx.abs() < *tolerance {
-                return Some(x);
-            }
-
-            // Evaluate f'(x)
-            let fpx = derivative.eval(&assignment);
-
-            // Check for zero derivative
-            if fpx.is_zero() {
-                return None;
-            }
-
-            // Newton-Raphson update: x_new = x - f(x)/f'(x)
-            let x_new = x - (fx / fpx);
-
-            // Verify the new point is within bounds
-            if x_new < lower || x_new > upper {
-                // If out of bounds, use bisection fallback
-                return None;
-            }
-
-            x = x_new;
-        }
-
-        // Return the result even if not fully converged
-        Some(x)
-    }
-
     // ======== Dense i64 coefficient fast paths (SIMD-accelerated) ========
 
     /// Extract the dense integer coefficient vector for a univariate polynomial.
@@ -1503,79 +933,6 @@ impl super::Polynomial {
         }
 
         Some(coeffs)
-    }
-
-    /// Add two univariate polynomials using the SIMD-accelerated i64 fast path.
-    ///
-    /// Falls back to the generic [`Polynomial::add`] when coefficients do not fit
-    /// in `i64` or the polynomials are not univariate in the same variable.
-    pub fn add_fast_i64(&self, other: &Polynomial, var: Var) -> Polynomial {
-        let a_opt = self.as_dense_i64(var);
-        let b_opt = other.as_dense_i64(var);
-
-        match (a_opt, b_opt) {
-            (Some(a), Some(b)) => {
-                // poly_add_coeffs pads the shorter slice to max(a.len(), b.len())
-                let out = poly_add_coeffs(&a, &b);
-                Polynomial::from_dense_i64(&out, var, self.order)
-            }
-            _ => Polynomial::add(self, other),
-        }
-    }
-
-    /// Scale a univariate polynomial by an integer scalar using the SIMD fast path.
-    ///
-    /// Falls back to generic scalar-multiply when coefficients do not fit in `i64`.
-    pub fn scale_fast_i64(&self, scalar: i64, var: Var) -> Polynomial {
-        match self.as_dense_i64(var) {
-            Some(coeffs) => {
-                let scaled = poly_mul_scalar(&coeffs, scalar);
-                Polynomial::from_dense_i64(&scaled, var, self.order)
-            }
-            None => {
-                let s = BigRational::from_integer(BigInt::from(scalar));
-                let scaled_terms: Vec<Term> = self
-                    .terms
-                    .iter()
-                    .map(|t| Term::new(&t.coeff * &s, t.monomial.clone()))
-                    .collect();
-                Polynomial::from_terms(scaled_terms, self.order)
-            }
-        }
-    }
-
-    /// Compute the i64 dot product between two same-degree dense coefficient arrays.
-    ///
-    /// Returns `Some(value)` when both polynomials are expressible as dense univariate
-    /// `i64` coefficient arrays of equal length, `None` otherwise.
-    pub fn dot_product_i64(&self, other: &Polynomial, var: Var) -> Option<i64> {
-        let a = self.as_dense_i64(var)?;
-        let b = other.as_dense_i64(var)?;
-        if a.len() != b.len() {
-            return None;
-        }
-        poly_dot_product(&a, &b).ok()
-    }
-
-    /// Reconstruct a [`Polynomial`] from a dense `i64` coefficient array.
-    ///
-    /// `coeffs[k]` is the coefficient of `var^k`.  Zero coefficients are omitted.
-    fn from_dense_i64(coeffs: &[i64], var: Var, order: super::types::MonomialOrder) -> Polynomial {
-        let terms: Vec<Term> = coeffs
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| **c != 0)
-            .map(|(k, c)| {
-                let coeff = BigRational::from_integer(BigInt::from(*c));
-                let mon = if k == 0 {
-                    Monomial::unit()
-                } else {
-                    Monomial::from_var_power(var, k as u32)
-                };
-                Term::new(coeff, mon)
-            })
-            .collect();
-        Polynomial::from_terms(terms, order)
     }
 }
 

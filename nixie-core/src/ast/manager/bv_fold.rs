@@ -89,7 +89,7 @@ pub fn bv_wrap_unsigned(value: &BigInt, width: u32) -> BigInt {
 /// returns the value unchanged – no allocation at all, where the borrowed
 /// form must clone it.  Identical results by construction.
 #[must_use]
-pub fn bv_wrap_unsigned_owned(value: BigInt, width: u32) -> BigInt {
+pub(crate) fn bv_wrap_unsigned_owned(value: BigInt, width: u32) -> BigInt {
     if width == 0 {
         return BigInt::ZERO;
     }

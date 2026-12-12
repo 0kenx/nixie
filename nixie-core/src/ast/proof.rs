@@ -99,7 +99,8 @@ impl Proof {
 
     /// Create a proof with a root node
     #[must_use]
-    pub fn with_root(root: ProofNode) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_root(root: ProofNode) -> Self {
         let root_id = root.id;
         let mut nodes = FxHashMap::default();
         nodes.insert(root_id, root);
@@ -163,7 +164,8 @@ impl Proof {
     /// - All premise references exist in the proof
     /// - The proof is well-founded (no cycles)
     /// - The root node exists
-    pub fn validate_structure(&self) -> Result<(), String> {
+    #[cfg(test)]
+    pub(crate) fn validate_structure(&self) -> Result<(), String> {
         // Check root exists
         if !self.nodes.contains_key(&self.root) {
             return Err(format!("Root node {:?} does not exist in proof", self.root));
@@ -281,7 +283,8 @@ impl Proof {
     /// Remove unreachable nodes (nodes not reachable from root)
     ///
     /// Returns the number of nodes removed
-    pub fn prune_unreachable(&mut self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn prune_unreachable(&mut self) -> usize {
         // Find all reachable nodes via DFS from root
         let mut reachable = crate::prelude::FxHashSet::default();
         let mut stack = vec![self.root];
@@ -503,7 +506,8 @@ impl ProofNode {
     }
 
     /// Add metadata
-    pub fn add_metadata(&mut self, key: String, value: String) {
+    #[cfg(test)]
+    pub(crate) fn add_metadata(&mut self, key: String, value: String) {
         self.metadata.insert(key, value);
     }
 }

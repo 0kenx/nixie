@@ -306,192 +306,24 @@ impl Probe for HasArrayProbe {
     }
 }
 
-/// Probe that checks if the goal contains floating-point operations
-#[derive(Debug, Default, Clone, Copy)]
-pub struct HasFloatingPointProbe;
-
-impl HasFloatingPointProbe {
-    fn has_fp(term_id: TermId, manager: &TermManager) -> bool {
-        struct FpChecker {
-            found: bool,
-        }
-
-        impl TermVisitor for FpChecker {
-            fn visit_pre(&mut self, term_id: TermId, manager: &TermManager) -> VisitorAction {
-                if let Some(term) = manager.get(term_id) {
-                    let is_fp = matches!(
-                        term.kind,
-                        TermKind::FpLit { .. }
-                            | TermKind::FpPlusInfinity { .. }
-                            | TermKind::FpMinusInfinity { .. }
-                            | TermKind::FpPlusZero { .. }
-                            | TermKind::FpMinusZero { .. }
-                            | TermKind::FpNaN { .. }
-                            | TermKind::FpAbs(_)
-                            | TermKind::FpNeg(_)
-                            | TermKind::FpAdd(_, _, _)
-                            | TermKind::FpSub(_, _, _)
-                            | TermKind::FpMul(_, _, _)
-                            | TermKind::FpDiv(_, _, _)
-                            | TermKind::FpRem(_, _)
-                            | TermKind::FpSqrt(_, _)
-                            | TermKind::FpFma(_, _, _, _)
-                            | TermKind::FpRoundToIntegral(_, _)
-                            | TermKind::FpMin(_, _)
-                            | TermKind::FpMax(_, _)
-                            | TermKind::FpLeq(_, _)
-                            | TermKind::FpLt(_, _)
-                            | TermKind::FpGeq(_, _)
-                            | TermKind::FpGt(_, _)
-                            | TermKind::FpEq(_, _)
-                            | TermKind::FpIsNormal(_)
-                            | TermKind::FpIsSubnormal(_)
-                            | TermKind::FpIsZero(_)
-                            | TermKind::FpIsInfinite(_)
-                            | TermKind::FpIsNaN(_)
-                            | TermKind::FpIsNegative(_)
-                            | TermKind::FpIsPositive(_)
-                            | TermKind::FpToReal(_)
-                            | TermKind::FpToFp { .. }
-                            | TermKind::FpToSBV { .. }
-                            | TermKind::FpToUBV { .. }
-                            | TermKind::RealToFp { .. }
-                            | TermKind::SBVToFp { .. }
-                            | TermKind::UBVToFp { .. }
-                    );
-                    if is_fp {
-                        self.found = true;
-                        return VisitorAction::Stop;
-                    }
-                }
-                VisitorAction::Continue
-            }
-        }
-
-        let mut checker = FpChecker { found: false };
-        let _ = traverse(term_id, manager, &mut checker);
-        checker.found
-    }
-}
-
-impl Probe for HasFloatingPointProbe {
-    fn name(&self) -> &str {
-        "has-floating-point"
-    }
-
-    fn evaluate(&self, goal: &Goal, manager: &TermManager) -> f64 {
-        let has_fp = goal.assertions.iter().any(|&a| Self::has_fp(a, manager));
-        if has_fp { 1.0 } else { 0.0 }
-    }
-
-    fn description(&self) -> &str {
-        "Returns 1.0 if the goal contains floating-point operations, 0.0 otherwise"
-    }
-}
-
-/// Probe that counts the number of distinct variables
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NumVarsProbe;
-
-impl Probe for NumVarsProbe {
-    fn name(&self) -> &str {
-        "num-vars"
-    }
-
-    fn evaluate(&self, goal: &Goal, manager: &TermManager) -> f64 {
-        let mut vars = FxHashSet::default();
-
-        struct VarCollector<'a> {
-            vars: &'a mut FxHashSet<TermId>,
-        }
-
-        impl TermVisitor for VarCollector<'_> {
-            fn visit_pre(&mut self, term_id: TermId, manager: &TermManager) -> VisitorAction {
-                if let Some(term) = manager.get(term_id)
-                    && matches!(term.kind, TermKind::Var(_))
-                {
-                    self.vars.insert(term_id);
-                }
-                VisitorAction::Continue
-            }
-        }
-
-        for &assertion in &goal.assertions {
-            let mut collector = VarCollector { vars: &mut vars };
-            let _ = traverse(assertion, manager, &mut collector);
-        }
-
-        vars.len() as f64
-    }
-
-    fn description(&self) -> &str {
-        "Returns the number of distinct variables in the goal"
-    }
-}
-
-/// Probe that counts the number of boolean connectives
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NumConnectivesProbe;
-
-impl Probe for NumConnectivesProbe {
-    fn name(&self) -> &str {
-        "num-connectives"
-    }
-
-    fn evaluate(&self, goal: &Goal, manager: &TermManager) -> f64 {
-        struct ConnectiveCounter {
-            count: usize,
-        }
-
-        impl TermVisitor for ConnectiveCounter {
-            fn visit_pre(&mut self, term_id: TermId, manager: &TermManager) -> VisitorAction {
-                if let Some(term) = manager.get(term_id) {
-                    let is_connective = matches!(
-                        term.kind,
-                        TermKind::Not(_)
-                            | TermKind::And(_)
-                            | TermKind::Or(_)
-                            | TermKind::Xor(_, _)
-                            | TermKind::Implies(_, _)
-                            | TermKind::Ite(_, _, _)
-                    );
-                    if is_connective {
-                        self.count += 1;
-                    }
-                }
-                VisitorAction::Continue
-            }
-        }
-
-        let mut total = 0;
-        for &assertion in &goal.assertions {
-            let mut counter = ConnectiveCounter { count: 0 };
-            let _ = traverse(assertion, manager, &mut counter);
-            total += counter.count;
-        }
-
-        total as f64
-    }
-
-    fn description(&self) -> &str {
-        "Returns the number of boolean connectives in the goal"
-    }
-}
-
 /// Constant probe that always returns a fixed value
 #[derive(Debug, Clone, Copy)]
-pub struct ConstProbe {
+#[cfg(test)]
+pub(crate) struct ConstProbe {
     value: f64,
 }
 
+#[cfg(test)]
 impl ConstProbe {
     /// Create a new constant probe
     #[must_use]
+    #[cfg(test)]
     pub fn new(value: f64) -> Self {
         Self { value }
     }
 }
 
+#[cfg(test)]
 impl Probe for ConstProbe {
     fn name(&self) -> &str {
         "const"
@@ -503,55 +335,6 @@ impl Probe for ConstProbe {
 
     fn description(&self) -> &str {
         "Returns a constant value"
-    }
-}
-
-/// Negation probe: returns -p
-#[derive(Debug)]
-pub struct NegProbe<P: Probe> {
-    inner: P,
-}
-
-impl<P: Probe> NegProbe<P> {
-    /// Create a new negation probe
-    #[must_use]
-    pub fn new(inner: P) -> Self {
-        Self { inner }
-    }
-}
-
-impl<P: Probe> Probe for NegProbe<P> {
-    fn name(&self) -> &str {
-        "neg"
-    }
-
-    fn evaluate(&self, goal: &Goal, manager: &TermManager) -> f64 {
-        -self.inner.evaluate(goal, manager)
-    }
-}
-
-/// Addition probe: returns p1 + p2
-#[derive(Debug)]
-pub struct AddProbe<P1: Probe, P2: Probe> {
-    left: P1,
-    right: P2,
-}
-
-impl<P1: Probe, P2: Probe> AddProbe<P1, P2> {
-    /// Create a new addition probe
-    #[must_use]
-    pub fn new(left: P1, right: P2) -> Self {
-        Self { left, right }
-    }
-}
-
-impl<P1: Probe, P2: Probe> Probe for AddProbe<P1, P2> {
-    fn name(&self) -> &str {
-        "add"
-    }
-
-    fn evaluate(&self, goal: &Goal, manager: &TermManager) -> f64 {
-        self.left.evaluate(goal, manager) + self.right.evaluate(goal, manager)
     }
 }
 
@@ -586,19 +369,23 @@ impl<P1: Probe, P2: Probe> Probe for LtProbe<P1, P2> {
 
 /// And probe: returns 1.0 if both probes return non-zero
 #[derive(Debug)]
-pub struct AndProbe<P1: Probe, P2: Probe> {
+#[cfg(test)]
+pub(crate) struct AndProbe<P1: Probe, P2: Probe> {
     left: P1,
     right: P2,
 }
 
+#[cfg(test)]
 impl<P1: Probe, P2: Probe> AndProbe<P1, P2> {
     /// Create a new conjunction probe
     #[must_use]
+    #[cfg(test)]
     pub fn new(left: P1, right: P2) -> Self {
         Self { left, right }
     }
 }
 
+#[cfg(test)]
 impl<P1: Probe, P2: Probe> Probe for AndProbe<P1, P2> {
     fn name(&self) -> &str {
         "and"
@@ -647,34 +434,6 @@ impl<P1: Probe, P2: Probe> Probe for OrProbe<P1, P2> {
             return 1.0;
         }
         0.0
-    }
-}
-
-/// Not probe: returns 1.0 if inner probe returns 0.0, otherwise 0.0
-#[derive(Debug)]
-pub struct NotProbe<P: Probe> {
-    inner: P,
-}
-
-impl<P: Probe> NotProbe<P> {
-    /// Create a new logical negation probe
-    #[must_use]
-    pub fn new(inner: P) -> Self {
-        Self { inner }
-    }
-}
-
-impl<P: Probe> Probe for NotProbe<P> {
-    fn name(&self) -> &str {
-        "not"
-    }
-
-    fn evaluate(&self, goal: &Goal, manager: &TermManager) -> f64 {
-        if self.inner.evaluate(goal, manager) == 0.0 {
-            1.0
-        } else {
-            0.0
-        }
     }
 }
 

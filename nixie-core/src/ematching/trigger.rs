@@ -108,7 +108,7 @@ impl Default for TriggerConfig {
 
 /// Statistics about trigger generation
 #[derive(Debug, Clone, Default)]
-pub struct TriggerStats {
+pub(crate) struct TriggerStats {
     /// Number of triggers generated
     pub triggers_generated: usize,
     /// Number of excellent triggers
@@ -125,7 +125,7 @@ pub struct TriggerStats {
 
 /// Trigger generator
 #[derive(Debug)]
-pub struct TriggerGenerator {
+pub(crate) struct TriggerGenerator {
     /// Configuration
     config: TriggerConfig,
     /// Statistics
@@ -142,7 +142,8 @@ impl TriggerGenerator {
     }
 
     /// Create with default configuration
-    pub fn new_default() -> Self {
+    #[cfg(test)]
+    pub(crate) fn new_default() -> Self {
         Self::new(TriggerConfig::default())
     }
 
@@ -150,7 +151,7 @@ impl TriggerGenerator {
     ///
     /// Extracts patterns from the quantifier if present, otherwise infers triggers
     /// from the body.
-    pub fn generate_triggers(
+    pub(crate) fn generate_triggers(
         &mut self,
         quant_id: TermId,
         manager: &TermManager,
@@ -743,16 +744,6 @@ impl TriggerGenerator {
             TriggerQuality::Poor => self.stats.poor_triggers += 1,
             TriggerQuality::Unusable => self.stats.unusable_triggers += 1,
         }
-    }
-
-    /// Get statistics
-    pub fn stats(&self) -> &TriggerStats {
-        &self.stats
-    }
-
-    /// Reset statistics
-    pub fn reset_stats(&mut self) {
-        self.stats = TriggerStats::default();
     }
 }
 

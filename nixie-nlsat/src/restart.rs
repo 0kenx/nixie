@@ -152,7 +152,8 @@ impl RestartManager {
     }
 
     /// Get the number of restarts performed.
-    pub fn num_restarts(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn num_restarts(&self) -> u64 {
         self.restarts
     }
 

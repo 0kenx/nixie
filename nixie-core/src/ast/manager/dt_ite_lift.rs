@@ -16,7 +16,7 @@ use crate::prelude::*;
 
 /// `ite` nodes one lift may rebuild (and the bound on the product of the two
 /// sides of a lifted equality).
-pub const MAX_ITE_LIFT_NODES: usize = 256;
+pub(crate) const MAX_ITE_LIFT_NODES: usize = 256;
 
 impl TermManager {
     /// The `ite` nodes of the datatype-sorted `ite` tree rooted at `root`, in

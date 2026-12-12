@@ -37,7 +37,7 @@ use smallvec::SmallVec;
 /// this rewriter's callers would silently install in place of the original
 /// application.
 #[derive(Debug, Clone)]
-pub struct UfRewriterConfig {
+pub(crate) struct UfRewriterConfig {
     /// Enable function congruence simplification
     pub enable_congruence: bool,
     /// Enable beta reduction
@@ -86,18 +86,16 @@ impl Default for UfRewriterConfig {
 
 /// Function definition (for inlining)
 #[derive(Debug, Clone)]
-pub struct FunctionDef {
+pub(crate) struct FunctionDef {
     /// Parameter names
     pub params: Vec<Spur>,
     /// Function body
     pub body: TermId,
-    /// Result sort
-    pub result_sort: SortId,
 }
 
 /// Uninterpreted function rewriter
 #[derive(Debug)]
-pub struct UfRewriter {
+pub(crate) struct UfRewriter {
     /// Configuration
     config: UfRewriterConfig,
     /// Function definitions for inlining
@@ -134,46 +132,31 @@ impl UfRewriter {
     }
 
     /// Register a function definition for inlining
-    pub fn register_definition(
-        &mut self,
-        func: Spur,
-        params: Vec<Spur>,
-        body: TermId,
-        result_sort: SortId,
-    ) {
-        self.definitions.insert(
-            func,
-            FunctionDef {
-                params,
-                body,
-                result_sort,
-            },
-        );
+    #[cfg(test)]
+    pub(crate) fn register_definition(&mut self, func: Spur, params: Vec<Spur>, body: TermId) {
+        self.definitions.insert(func, FunctionDef { params, body });
     }
 
     /// Mark a function as commutative
-    pub fn mark_commutative(&mut self, func: Spur) {
+    #[cfg(test)]
+    pub(crate) fn mark_commutative(&mut self, func: Spur) {
         self.commutative.insert(func);
     }
 
     /// Mark a function as associative
-    pub fn mark_associative(&mut self, func: Spur) {
+    #[cfg(test)]
+    pub(crate) fn mark_associative(&mut self, func: Spur) {
         self.associative.insert(func);
     }
 
     /// Check if function is commutative
-    pub fn is_commutative(&self, func: Spur) -> bool {
+    pub(crate) fn is_commutative(&self, func: Spur) -> bool {
         self.commutative.contains(&func)
     }
 
     /// Check if function is associative
-    pub fn is_associative(&self, func: Spur) -> bool {
+    pub(crate) fn is_associative(&self, func: Spur) -> bool {
         self.associative.contains(&func)
-    }
-
-    /// Clear the congruence cache
-    pub fn clear_cache(&mut self) {
-        self.congruence_cache.clear();
     }
 
     /// Create an Apply term with Spur-based function name

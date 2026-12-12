@@ -1,14 +1,10 @@
 //! Linear Programming and Mixed Integer Programming.
 
-pub(crate) mod basis_update;
 pub(crate) mod branch_cut;
 pub mod cutting_planes;
 pub mod dual_simplex;
 pub mod farkas;
 
-// Re-export main types explicitly to avoid ambiguous glob re-exports
-// (VarId, CuttingPlane, CutType are defined in multiple modules)
-pub use basis_update::{Basis, BasisUpdateConfig, BasisUpdateStats, BasisUpdater, EtaMatrix};
 pub use branch_cut::{
     BranchCutConfig, BranchCutResult, BranchCutSolver, BranchCutStats, BranchingStrategy,
     NodeSelection, VarType,
@@ -21,5 +17,3 @@ pub use farkas::{FarkasCertificate, FarkasConfig, FarkasGenerator, FarkasStats, 
 pub use cutting_planes::{CutType, CuttingPlane};
 /// Variable identifier (shared across LP modules)
 pub type VarId = usize;
-/// Constraint identifier (for Farkas proofs)
-pub type ConstraintId = usize;

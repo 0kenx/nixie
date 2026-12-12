@@ -135,7 +135,7 @@ mod tests;
 
 /// Whether a name has the lexical form of an SMT-LIB simple symbol.
 #[must_use]
-pub fn is_simple_symbol(name: &str) -> bool {
+pub(crate) fn is_simple_symbol(name: &str) -> bool {
     let allowed = |c: char| c.is_ascii_alphanumeric() || "~!@$%^&*_-+=<>.?/".contains(c);
     let mut chars = name.chars();
     chars

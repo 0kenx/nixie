@@ -94,7 +94,7 @@ impl<'a> SplitTactic<'a> {
 
 /// Stateless version for the Tactic trait
 #[derive(Debug, Default)]
-pub struct StatelessSplitTactic;
+pub(crate) struct StatelessSplitTactic;
 
 impl Tactic for StatelessSplitTactic {
     fn name(&self) -> &str {

@@ -3,9 +3,11 @@
 //! Completes partial models with default values for undefined terms.
 
 use super::{Model, ValueFactory, ValueFactoryConfig};
+#[cfg(test)]
 use crate::ast::traversal::get_children;
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::HashSet;
+#[cfg(any(test, not(feature = "std")))]
 use crate::prelude::*;
 use crate::sort::SortKind;
 
@@ -20,12 +22,12 @@ pub struct ModelCompletionConfig {
     /// function application (a [`crate::ast::TermKind::Apply`] term – this
     /// also covers the regex sublanguage, which lowers to `Apply` under the
     /// hood; see `TermManager::mk_regex_op`). When `false`, such terms are
-    /// left unassigned and recorded in [`ModelCompletion::incomplete_terms`]
+    /// left unassigned and recorded in `ModelCompletion::incomplete_terms`
     /// instead.
     pub complete_functions: bool,
     /// Whether to assign a default value to an unassigned Array-sorted term.
     /// When `false`, such terms are left unassigned and recorded in
-    /// [`ModelCompletion::incomplete_terms`] instead.
+    /// `ModelCompletion::incomplete_terms` instead.
     pub complete_arrays: bool,
 }
 
@@ -83,7 +85,8 @@ impl ModelCompletion {
     /// Terms that could not be (or, per `complete_functions` /
     /// `complete_arrays`, deliberately were not) assigned a default value by
     /// the most recent `complete` / `complete_variables` run.
-    pub fn incomplete_terms(&self) -> impl Iterator<Item = TermId> + '_ {
+    #[cfg(test)]
+    pub(crate) fn incomplete_terms(&self) -> impl Iterator<Item = TermId> + '_ {
         self.incomplete.iter().copied()
     }
 
@@ -156,7 +159,13 @@ impl ModelCompletion {
     }
 
     /// Complete all variables in a formula
-    pub fn complete_variables(&mut self, model: &mut Model, root: TermId, manager: &TermManager) {
+    #[cfg(test)]
+    pub(crate) fn complete_variables(
+        &mut self,
+        model: &mut Model,
+        root: TermId,
+        manager: &TermManager,
+    ) {
         let mut visited = HashSet::new();
         let mut worklist = vec![root];
 
@@ -194,6 +203,7 @@ impl ModelCompletion {
     /// silently never reached the variables underneath them and left them
     /// unassigned in the completed model. Adding a `TermKind` variant is now a
     /// compile error in one place instead of a silent gap here.
+    #[cfg(test)]
     fn add_children(&self, kind: &TermKind, worklist: &mut Vec<TermId>) {
         worklist.extend(get_children(kind));
     }
@@ -205,7 +215,8 @@ impl ModelCompletion {
     }
 
     /// Number of terms completed
-    pub fn num_completed(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn num_completed(&self) -> usize {
         self.completed.len()
     }
 }

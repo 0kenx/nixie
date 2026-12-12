@@ -17,10 +17,6 @@
 //! - Cutting planes (Gomory cuts)
 //! - Node selection strategies (best-first, depth-first)
 
-// Phase 2 enhancements - advanced LP algorithms from lp module
-pub use crate::lp::basis_update::{
-    Basis, BasisUpdateConfig, BasisUpdateStats, BasisUpdater, EtaMatrix,
-};
 pub use crate::lp::branch_cut::{
     BranchCutConfig as BranchAndCutConfig, BranchCutResult as BranchAndCutResult,
     BranchCutSolver as BranchAndCutSolver, BranchCutStats as BranchAndCutStats,
@@ -47,7 +43,7 @@ use num_traits::{One, Zero};
 pub type VarId = u32;
 
 /// Constraint identifier
-pub type ConstraintId = u32;
+pub(crate) type ConstraintId = u32;
 
 /// LP solver backend selection
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -246,18 +242,6 @@ impl Variable {
         self.upper = upper;
         self
     }
-
-    /// Set objective coefficient
-    pub fn with_obj(mut self, coeff: BigRational) -> Self {
-        self.obj_coeff = coeff;
-        self
-    }
-
-    /// Set name
-    pub fn with_name(mut self, name: impl Into<String>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
 }
 
 /// A constraint in the LP/MIP
@@ -299,7 +283,8 @@ impl Constraint {
     }
 
     /// Add a coefficient
-    pub fn add_coeff(mut self, var: VarId, coeff: BigRational) -> Self {
+    #[cfg(test)]
+    pub(crate) fn add_coeff(mut self, var: VarId, coeff: BigRational) -> Self {
         if !coeff.is_zero() {
             self.coeffs.insert(var, coeff);
         }
@@ -307,7 +292,8 @@ impl Constraint {
     }
 
     /// Set name
-    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
     }
@@ -401,7 +387,7 @@ impl LPSolver {
     }
 
     /// Add a variable
-    pub fn add_variable(&mut self, var: Variable) -> VarId {
+    pub(crate) fn add_variable(&mut self, var: Variable) -> VarId {
         let id = var.id;
         self.variables.insert(id, var);
         if id >= self.next_var_id {
@@ -418,14 +404,16 @@ impl LPSolver {
     }
 
     /// Create and add an integer variable
-    pub fn new_integer(&mut self) -> VarId {
+    #[cfg(test)]
+    pub(crate) fn new_integer(&mut self) -> VarId {
         let id = self.next_var_id;
         self.next_var_id += 1;
         self.add_variable(Variable::integer(id))
     }
 
     /// Create and add a binary variable
-    pub fn new_binary(&mut self) -> VarId {
+    #[cfg(test)]
+    pub(crate) fn new_binary(&mut self) -> VarId {
         let id = self.next_var_id;
         self.next_var_id += 1;
         self.add_variable(Variable::binary(id))
@@ -804,11 +792,6 @@ impl LPSolver {
     /// Get statistics
     pub fn stats(&self) -> &LPStats {
         &self.stats
-    }
-
-    /// Get a variable
-    pub fn get_variable(&self, id: VarId) -> Option<&Variable> {
-        self.variables.get(&id)
     }
 
     /// Get number of variables

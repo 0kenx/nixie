@@ -6,12 +6,8 @@
 
 pub(crate) mod field_extension;
 pub(crate) mod galois_theory;
-pub mod isolate;
 pub mod number;
 
-pub use field_extension::{
-    ExtensionId, FieldElement, FieldExtension, FieldExtensionError, FieldExtensionManager,
-};
-pub use galois_theory::{Automorphism, Discriminant, GaloisComputation, GaloisGroup};
-pub use isolate::{IntervalRefinement, RootIsolator};
+pub use field_extension::ExtensionId;
+pub use galois_theory::{Automorphism, Discriminant};
 pub use number::{AlgebraicNumber, AlgebraicNumberError};

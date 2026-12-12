@@ -5,5 +5,3 @@
 pub mod bv_rewriter;
 pub(crate) mod bvarray2uf;
 pub mod dt2bv;
-pub use bv_rewriter::{BvRewriterConfig, BvRewriterStats, BvRewriterTactic};
-pub use bvarray2uf::{BvArray2UfConfig, BvArray2UfStats, BvArray2UfTactic};

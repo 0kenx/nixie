@@ -255,7 +255,8 @@ impl PolynomialGcd {
     }
 
     /// Compute GCD of multiple polynomials.
-    pub fn gcd_multiple(&mut self, polys: &[Polynomial]) -> Polynomial {
+    #[cfg(test)]
+    pub(crate) fn gcd_multiple(&mut self, polys: &[Polynomial]) -> Polynomial {
         if polys.is_empty() {
             return Polynomial::zero();
         }

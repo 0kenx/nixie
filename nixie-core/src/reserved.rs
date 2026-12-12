@@ -14,7 +14,8 @@ pub const CONST_ARRAY_FUNC: &str = "\\nixie.const-array";
 pub const ARRAY_EXT_WITNESS_PREFIX: &str = "\\nixie.ext!";
 
 /// Prefix for array indices outside a store chain.
-pub const ARRAY_OFF_CHAIN_PREFIX: &str = "\\nixie.off!";
+#[cfg(test)]
+pub(crate) const ARRAY_OFF_CHAIN_PREFIX: &str = "\\nixie.off!";
 
 /// Construct an internal name from a purpose tag and a distinguishing suffix.
 #[must_use]

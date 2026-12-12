@@ -729,10 +729,6 @@ pub struct Term {
     pub sort: SortId,
 }
 
-/// Instantiation pattern for quantifier triggers.
-/// Each pattern is a list of terms that guide quantifier instantiation.
-pub type InstPattern = SmallVec<[TermId; 2]>;
-
 impl Term {
     /// Check if this term is a constant
     #[must_use]

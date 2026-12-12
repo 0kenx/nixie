@@ -36,37 +36,21 @@
 //! // Perform E-matching rounds
 //! let instantiations = engine.match_round(&mut tm);
 //! ```
-pub mod fingerprint;
+
 pub mod heuristics;
-pub mod index;
 pub mod pattern;
 pub(crate) mod quantifier_inst;
 pub mod relevancy;
 pub mod substitution;
 pub mod trigger;
-pub use fingerprint::{FingerprintCache, FingerprintConfig, TermFingerprint};
-pub use heuristics::{
-    ConflictDrivenHeuristic, GreedyHeuristic, HeuristicConfig, HybridHeuristic,
-    InstantiationHeuristic, InstantiationPriority,
-};
-pub use index::{EgraphIndex, IndexConfig, IndexStats, InvertedIndex, TermIndex, TermIndexEntry};
-pub use pattern::{
-    Pattern, PatternCompiler, PatternConfig, PatternKind, PatternNode, PatternStats,
-    PatternVariable,
-};
-pub use quantifier_inst::{
-    EmatchConfig, EmatchEngine, EmatchStats, InstantiationCache, InstantiationContext,
-    InstantiationResult, QuantifierInfo,
-};
-pub use relevancy::{
-    RelevancyConfig, RelevancyPropagator, RelevancyScore, RelevancyStats, RelevancyTracker,
-};
-pub use substitution::{
-    Substitution, SubstitutionBuilder, SubstitutionCache, SubstitutionConfig, SubstitutionStats,
-};
-pub use trigger::{
-    Trigger, TriggerConfig, TriggerGenerator, TriggerQuality, TriggerSelection, TriggerStats,
-};
+pub use heuristics::{InstantiationHeuristic, InstantiationPriority};
+pub use pattern::{Pattern, PatternKind, PatternVariable};
+pub(crate) use quantifier_inst::EmatchEngine;
+pub use quantifier_inst::{EmatchConfig, EmatchStats, InstantiationContext};
+pub use relevancy::{RelevancyConfig, RelevancyStats, RelevancyTracker};
+pub use substitution::{Substitution, SubstitutionBuilder};
+pub(crate) use trigger::TriggerGenerator;
+pub use trigger::{Trigger, TriggerConfig, TriggerQuality, TriggerSelection};
 
 // The names this module uses come from `std`'s prelude under `std` and
 // from the crate prelude without it (the glob is unused under `std`).
@@ -145,25 +129,20 @@ impl EmatchingEngine {
     }
 
     /// Number of quantifiers currently registered (see
-    /// [`EmatchEngine::num_quantifiers`]).
+    /// `EmatchEngine::num_quantifiers`).
     #[must_use]
     pub fn num_quantifiers(&self) -> usize {
         self.engine.num_quantifiers()
     }
 
     /// Suspend E-matching for one quantifier (see
-    /// [`EmatchEngine::suspend_quantifier`]).
+    /// `EmatchEngine::suspend_quantifier`).
     pub fn suspend_quantifier(&mut self, quant_id: TermId) {
         self.engine.suspend_quantifier(quant_id);
     }
 
-    /// Lift a suspension (see [`EmatchEngine::unsuspend_quantifier`]).
-    pub fn unsuspend_quantifier(&mut self, quant_id: TermId) {
-        self.engine.unsuspend_quantifier(quant_id);
-    }
-
     /// Drop every quantifier registered after the `len`-th one (see
-    /// [`EmatchEngine::truncate_quantifiers`]).  Used by an incremental solver
+    /// `EmatchEngine::truncate_quantifiers`).  Used by an incremental solver
     /// to undo the registrations made inside a popped assertion scope.
     pub fn truncate_quantifiers(&mut self, len: usize) {
         self.engine.truncate_quantifiers(len);

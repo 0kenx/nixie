@@ -176,7 +176,7 @@ mod tests {
 
     knob_table! {
         /// The tests' table: every rule once.
-        pub struct TestKnobs {
+        pub(crate) struct TestKnobs {
             /// `NIXIE_TEST_UNSET_A`: on unless `0`.
             pub a: bool = "NIXIE_TEST_UNSET_A", true, on_unless_zero;
             /// `NIXIE_TEST_UNSET_B`: on if non-zero.

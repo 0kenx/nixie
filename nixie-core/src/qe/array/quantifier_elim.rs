@@ -40,22 +40,9 @@ pub enum ArrayTerm {
 
 /// Index set for array quantifier elimination
 #[derive(Debug, Clone)]
-pub struct IndexSet {
+pub(crate) struct IndexSet {
     /// Concrete indices mentioned in the formula
     concrete: FxHashSet<TermId>,
-    /// Symbolic index variables
-    symbolic: FxHashSet<String>,
-    /// Index constraints (equalities and disequalities)
-    constraints: Vec<IndexConstraint>,
-}
-
-/// Index constraint
-#[derive(Debug, Clone)]
-pub enum IndexConstraint {
-    /// Two indices are equal
-    Equal(TermId, TermId),
-    /// Two indices are different
-    Disjoint(TermId, TermId),
 }
 
 /// Array property template
@@ -164,8 +151,6 @@ impl ArrayQuantifierEliminator {
         for var in quantified_vars {
             let index_set = IndexSet {
                 concrete: FxHashSet::default(),
-                symbolic: FxHashSet::default(),
-                constraints: Vec::new(),
             };
             self.index_sets.insert(var.clone(), index_set);
         }
@@ -400,7 +385,12 @@ impl ArrayQuantifierEliminator {
     /// none of which this placeholder-only module can do honestly (see the
     /// module-level note). `stats.rewrites` is only incremented on genuine
     /// success, never for a failed/fabricated attempt.
-    pub fn simplify_extensionality(&mut self, lhs: TermId, rhs: TermId) -> Result<TermId, String> {
+    #[cfg(test)]
+    pub(crate) fn simplify_extensionality(
+        &mut self,
+        lhs: TermId,
+        rhs: TermId,
+    ) -> Result<TermId, String> {
         let indices = self.collect_relevant_indices(lhs, rhs)?;
 
         let mut conjuncts = Vec::with_capacity(indices.len());
@@ -423,6 +413,7 @@ impl ArrayQuantifierEliminator {
     /// `lhs`/`rhs`, fabricating an index set unrelated to the actual
     /// formula. Without a `TermManager` to inspect the real array term
     /// structure, this cannot be done soundly, so it now fails explicitly.
+    #[cfg(test)]
     fn collect_relevant_indices(&self, _lhs: TermId, _rhs: TermId) -> Result<Vec<TermId>, String> {
         Err(
             "array QE: cannot analyze array term structure to collect relevant indices – this \
@@ -432,11 +423,13 @@ impl ArrayQuantifierEliminator {
     }
 
     /// Create select term.
+    #[cfg(test)]
     fn mk_select(&self, _array: TermId, _index: TermId) -> Result<TermId, String> {
         Err("array QE: cannot build a select term – this module has no TermManager".to_string())
     }
 
     /// Create equality term.
+    #[cfg(test)]
     fn mk_eq(&self, _lhs: TermId, _rhs: TermId) -> Result<TermId, String> {
         Err("array QE: cannot build an equality term – this module has no TermManager".to_string())
     }
@@ -451,6 +444,7 @@ impl ArrayQuantifierEliminator {
     /// output and be indistinguishable from a real term id, so we report
     /// failure instead. The `len() > 1` case previously silently dropped
     /// every conjunct but the first – an unsound simplification.
+    #[cfg(test)]
     fn mk_and(&self, terms: &[TermId]) -> Result<TermId, String> {
         if terms.len() == 1 {
             return Ok(terms[0]);
@@ -472,44 +466,6 @@ impl ArrayQuantifierEliminator {
     pub fn reset(&mut self) {
         self.index_sets.clear();
         self.skolem_functions.clear();
-    }
-}
-
-impl IndexSet {
-    /// Add a concrete index to the set
-    pub fn add_concrete(&mut self, index: TermId) {
-        self.concrete.insert(index);
-    }
-
-    /// Add a symbolic index variable
-    pub fn add_symbolic(&mut self, var: String) {
-        self.symbolic.insert(var);
-    }
-
-    /// Add an index constraint
-    pub fn add_constraint(&mut self, constraint: IndexConstraint) {
-        self.constraints.push(constraint);
-    }
-
-    /// Check if two indices are known to be equal
-    pub fn are_equal(&self, idx1: TermId, idx2: TermId) -> bool {
-        self.constraints.iter().any(|c| {
-            matches!(c, IndexConstraint::Equal(i1, i2)
-                if (*i1 == idx1 && *i2 == idx2) || (*i1 == idx2 && *i2 == idx1))
-        })
-    }
-
-    /// Check if two indices are known to be disjoint
-    pub fn are_disjoint(&self, idx1: TermId, idx2: TermId) -> bool {
-        self.constraints.iter().any(|c| {
-            matches!(c, IndexConstraint::Disjoint(i1, i2)
-                if (*i1 == idx1 && *i2 == idx2) || (*i1 == idx2 && *i2 == idx1))
-        })
-    }
-
-    /// Get the size of the index set
-    pub fn size(&self) -> usize {
-        self.concrete.len() + self.symbolic.len()
     }
 }
 

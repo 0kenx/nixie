@@ -169,7 +169,7 @@ impl TermManager {
 
     /// `ff.add` with the field known to the caller (the internal path used
     /// by the encoder, where the operand list may be empty).
-    pub fn mk_ff_add_fields(
+    pub(crate) fn mk_ff_add_fields(
         &mut self,
         field: FieldId,
         args: impl IntoIterator<Item = TermId>,

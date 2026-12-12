@@ -9,7 +9,6 @@
 
 pub mod binary_field;
 pub mod field;
-pub mod inference;
 
 use field::{FieldDesc, FieldError, FieldId, FieldTable};
 
@@ -187,21 +186,6 @@ impl Sort {
         matches!(self.kind, SortKind::Bag(_))
     }
 
-    /// The element sort of a finite-bag sort.
-    #[must_use]
-    pub fn bag_element(&self) -> Option<SortId> {
-        match self.kind {
-            SortKind::Bag(e) => Some(e),
-            _ => None,
-        }
-    }
-
-    /// Check if this is a finite-field sort
-    #[must_use]
-    pub fn is_finite_field(&self) -> bool {
-        matches!(self.kind, SortKind::FiniteField(_))
-    }
-
     /// The [`FieldId`] of a finite-field sort.
     #[must_use]
     pub fn finite_field(&self) -> Option<FieldId> {
@@ -266,9 +250,7 @@ pub struct DataTypeConstructor {
 /// Represents a declared parametric sort like `(declare-sort List 1)`
 /// where the sort takes a specified number of parameters.
 #[derive(Debug, Clone)]
-pub struct ParametricSortDecl {
-    /// Name of the parametric sort
-    pub name: crate::interner::Spur,
+pub(crate) struct ParametricSortDecl {
     /// Number of parameters this sort takes
     pub arity: usize,
 }
@@ -278,9 +260,7 @@ pub struct ParametricSortDecl {
 /// Represents a defined parametric sort like `(define-sort (List T) (Array Int T))`
 /// where T is a sort parameter.
 #[derive(Debug, Clone)]
-pub struct ParametricSortDef {
-    /// Name of the parametric sort
-    pub name: crate::interner::Spur,
+pub(crate) struct ParametricSortDef {
     /// Parameter names
     pub params: smallvec::SmallVec<[crate::interner::Spur; 2]>,
     /// The body sort expression (may reference parameters)
@@ -324,8 +304,6 @@ pub struct SortManager {
     pub rounding_mode_sort: SortId,
     /// String sort (cached)
     string_sort_cached: Option<SortId>,
-    /// Floating-point sorts (cached for common sizes)
-    float16_sort_cached: Option<SortId>,
     float32_sort_cached: Option<SortId>,
     float64_sort_cached: Option<SortId>,
     float128_sort_cached: Option<SortId>,
@@ -369,7 +347,6 @@ impl SortManager {
             real_sort: SortId(2),
             rounding_mode_sort: SortId(3),
             string_sort_cached: None,
-            float16_sort_cached: None,
             float32_sort_cached: None,
             float64_sort_cached: None,
             float128_sort_cached: None,
@@ -513,17 +490,6 @@ impl SortManager {
         self.fields.get(id)
     }
 
-    /// Get or create Float16 sort (IEEE 754 half precision: 5 exponent, 11 significand)
-    pub fn float16_sort(&mut self) -> SortId {
-        if let Some(id) = self.float16_sort_cached {
-            id
-        } else {
-            let id = self.intern(SortKind::FloatingPoint { eb: 5, sb: 11 });
-            self.float16_sort_cached = Some(id);
-            id
-        }
-    }
-
     /// Get or create Float32 sort (IEEE 754 single precision: 8 exponent, 24 significand)
     pub fn float32_sort(&mut self) -> SortId {
         if let Some(id) = self.float32_sort_cached {
@@ -574,14 +540,15 @@ impl SortManager {
     ///
     /// Returns the underlying sort if the alias exists, None otherwise
     #[must_use]
-    pub fn resolve_alias(&self, name: &str) -> Option<SortId> {
+    pub(crate) fn resolve_alias(&self, name: &str) -> Option<SortId> {
         let key = self.interner.get(name)?;
         self.aliases.get(&key).copied()
     }
 
     /// Check if a name is defined as an alias
     #[must_use]
-    pub fn is_alias(&self, name: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_alias(&self, name: &str) -> bool {
         self.resolve_alias(name).is_some()
     }
 
@@ -595,7 +562,8 @@ impl SortManager {
     }
 
     /// Remove an alias definition
-    pub fn undefine_alias(&mut self, name: &str) -> Option<SortId> {
+    #[cfg(test)]
+    pub(crate) fn undefine_alias(&mut self, name: &str) -> Option<SortId> {
         let key = self.interner.get(name)?;
         self.aliases.remove(&key)
     }
@@ -638,12 +606,13 @@ impl SortManager {
     pub fn declare_parametric_sort(&mut self, name: &str, arity: usize) {
         let key = self.interner.get_or_intern(name);
         self.parametric_decls
-            .insert(key, ParametricSortDecl { name: key, arity });
+            .insert(key, ParametricSortDecl { arity });
     }
 
     /// Check if a parametric sort with the given name is declared
     #[must_use]
-    pub fn is_parametric_sort_declared(&self, name: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_parametric_sort_declared(&self, name: &str) -> bool {
         self.interner
             .get(name)
             .is_some_and(|key| self.parametric_decls.contains_key(&key))
@@ -651,7 +620,8 @@ impl SortManager {
 
     /// Get the arity of a declared parametric sort
     #[must_use]
-    pub fn parametric_sort_arity(&self, name: &str) -> Option<usize> {
+    #[cfg(test)]
+    pub(crate) fn parametric_sort_arity(&self, name: &str) -> Option<usize> {
         let key = self.interner.get(name)?;
         self.parametric_decls.get(&key).map(|d| d.arity)
     }
@@ -679,7 +649,6 @@ impl SortManager {
         self.parametric_defs.insert(
             key,
             ParametricSortDef {
-                name: key,
                 params: param_spurs,
                 body,
             },
@@ -688,7 +657,8 @@ impl SortManager {
 
     /// Check if a parametric sort with the given name is defined
     #[must_use]
-    pub fn is_parametric_sort_defined(&self, name: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_parametric_sort_defined(&self, name: &str) -> bool {
         self.interner
             .get(name)
             .is_some_and(|key| self.parametric_defs.contains_key(&key))
@@ -936,7 +906,7 @@ impl SortManager {
     /// and `Parametric` nesting is input-controlled and a shared sub-sort can
     /// otherwise be revisited once per path through the DAG.
     #[must_use]
-    pub fn sort_mentions_rounding_mode(&self, sort_id: SortId) -> bool {
+    pub(crate) fn sort_mentions_rounding_mode(&self, sort_id: SortId) -> bool {
         let mut visited: FxHashSet<SortId> = FxHashSet::default();
         let mut stack: Vec<SortId> = vec![sort_id];
         while let Some(id) = stack.pop() {
@@ -964,21 +934,24 @@ impl SortManager {
 
     /// Check if a sort is a parametric sort (instantiated)
     #[must_use]
-    pub fn is_parametric(&self, sort_id: SortId) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_parametric(&self, sort_id: SortId) -> bool {
         self.get(sort_id)
             .is_some_and(|s| matches!(s.kind, SortKind::Parametric { .. }))
     }
 
     /// Check if a sort is a sort parameter
     #[must_use]
-    pub fn is_sort_parameter(&self, sort_id: SortId) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_sort_parameter(&self, sort_id: SortId) -> bool {
         self.get(sort_id)
             .is_some_and(|s| matches!(s.kind, SortKind::Parameter(_)))
     }
 
     /// Get the parameter name if this is a sort parameter
     #[must_use]
-    pub fn parameter_name(&self, sort_id: SortId) -> Option<&str> {
+    #[cfg(test)]
+    pub(crate) fn parameter_name(&self, sort_id: SortId) -> Option<&str> {
         let sort = self.get(sort_id)?;
         if let SortKind::Parameter(spur) = &sort.kind {
             Some(self.interner.resolve(spur))
@@ -989,7 +962,8 @@ impl SortManager {
 
     /// Get the arguments of a parametric sort
     #[must_use]
-    pub fn parametric_args(&self, sort_id: SortId) -> Option<&[SortId]> {
+    #[cfg(test)]
+    pub(crate) fn parametric_args(&self, sort_id: SortId) -> Option<&[SortId]> {
         let sort = self.get(sort_id)?;
         if let SortKind::Parametric { args, .. } = &sort.kind {
             Some(args.as_slice())

@@ -2,6 +2,4 @@
 //!
 //! This module provides quantifier elimination for algebraic datatype formulas.
 pub mod plugin;
-pub use plugin::{
-    Constructor, Datatype, DatatypeConstraint, DatatypeQeConfig, DatatypeQePlugin, DatatypeQeStats,
-};
+pub use plugin::{Constructor, Datatype, DatatypeQeConfig, DatatypeQePlugin, DatatypeQeStats};

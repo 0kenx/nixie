@@ -20,7 +20,8 @@ use smallvec::SmallVec;
 /// -- safe because `manager.get`/`mk_not`/`mk_and`/`mk_or` are deterministic
 /// hash-consing operations, so memoizing cannot change any result, only
 /// avoid recomputing an identical shared subterm reached from two parents.
-pub fn simplify_boolean(term_id: TermId, manager: &mut TermManager) -> TermId {
+#[cfg(test)]
+pub(crate) fn simplify_boolean(term_id: TermId, manager: &mut TermManager) -> TermId {
     let mut cache: FxHashMap<TermId, TermId> = FxHashMap::default();
     if let Some(&result) = cache.get(&term_id) {
         return result;
@@ -51,6 +52,7 @@ pub fn simplify_boolean(term_id: TermId, manager: &mut TermManager) -> TermId {
 /// Children `simplify_boolean` recurses into for `id`, or none for a leaf
 /// or any kind it does not touch (matching the original's implicit `_ =>
 /// term_id` catch-all, which never visited such a node's children).
+#[cfg(test)]
 fn simplify_boolean_children(id: TermId, manager: &TermManager) -> SmallVec<[TermId; 4]> {
     match manager.get(id).map(|t| &t.kind) {
         Some(TermKind::Not(arg)) => [*arg].into_iter().collect(),
@@ -60,6 +62,7 @@ fn simplify_boolean_children(id: TermId, manager: &TermManager) -> SmallVec<[Ter
 }
 
 /// Rebuild `id` from its already-simplified children.
+#[cfg(test)]
 fn combine_simplify_boolean(
     id: TermId,
     manager: &mut TermManager,

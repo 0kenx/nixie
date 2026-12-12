@@ -24,10 +24,9 @@ fn test_selector_constructor() {
     let first = manager.intern_str("first");
     let second = manager.intern_str("second");
     let pair = manager.intern_str("Pair");
-    let is_pair = manager.intern_str("is_Pair");
 
     // Register constructor info
-    rewriter.register_constructor(pair, vec![first, second], is_pair);
+    rewriter.register_constructor(pair, vec![first, second]);
 
     let constructor = manager.mk_dt_constructor("Pair", vec![x, y], dt_sort);
     let select = manager.mk_dt_selector("first", constructor, int_sort);
@@ -43,10 +42,9 @@ fn test_tester_true() {
 
     let dt_sort = manager.sorts.mk_datatype_sort("Color");
     let red = manager.intern_str("Red");
-    let is_red = manager.intern_str("is_Red");
 
     // Register constructor info
-    rewriter.register_constructor(red, vec![], is_red);
+    rewriter.register_constructor(red, vec![]);
 
     let constructor = manager.mk_dt_constructor("Red", vec![], dt_sort);
     let tester = manager.mk_dt_tester("Red", constructor);

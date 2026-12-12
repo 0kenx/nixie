@@ -94,7 +94,7 @@ fn test_beta_reduction() {
     let body = manager.mk_add(vec![param_var, one]);
 
     let f_spur = manager.intern_str("f");
-    rewriter.register_definition(f_spur, vec![param_x], body, int_sort);
+    rewriter.register_definition(f_spur, vec![param_x], body);
 
     // Now apply f(5)
     let five = manager.mk_int(5);
@@ -178,7 +178,7 @@ fn beta_reduction_substitutes_through_a_bitvector_operator() {
     let body = manager.mk_bv_add(param_var, one);
 
     let f = manager.intern_str("f");
-    rewriter.register_definition(f, vec![param], body, bv8);
+    rewriter.register_definition(f, vec![param], body);
 
     let five = manager.mk_bitvec(5, 8);
     let apply = manager.mk_apply("f", vec![five], bv8);
@@ -207,7 +207,7 @@ fn beta_reduction_substitutes_through_a_datatype_constructor() {
     let body = manager.mk_dt_selector("first", pair, int_sort);
 
     let f = manager.intern_str("f");
-    rewriter.register_definition(f, vec![param], body, int_sort);
+    rewriter.register_definition(f, vec![param], body);
 
     let seven = manager.mk_int(7);
     let apply = manager.mk_apply("f", vec![seven], int_sort);
@@ -238,7 +238,7 @@ fn beta_reduction_avoids_capturing_the_argument() {
     let body = manager.mk_forall(vec![("y", int_sort)], inner);
 
     let f = manager.intern_str("f");
-    rewriter.register_definition(f, vec![param], body, bool_sort);
+    rewriter.register_definition(f, vec![param], body);
 
     let apply = manager.mk_apply("f", vec![y], bool_sort);
     let result = rewriter.rewrite(apply, &mut ctx, &mut manager).term();
@@ -286,7 +286,7 @@ fn beta_reduction_descends_into_a_let_and_respects_shadowing() {
     let body = manager.mk_let(vec![("a", param_var)], inner);
 
     let f = manager.intern_str("f");
-    rewriter.register_definition(f, vec![param], body, bool_sort);
+    rewriter.register_definition(f, vec![param], body);
 
     let nine = manager.mk_int(9);
     let apply = manager.mk_apply("f", vec![nine], bool_sort);
@@ -328,13 +328,13 @@ fn register_definition_chain(manager: &mut TermManager, rewriter: &mut UfRewrite
     for index in 1..last {
         let body = manager.mk_apply(&format!("f{}", index + 1), vec![param_var], int_sort);
         let name = manager.intern_str(&format!("f{index}"));
-        rewriter.register_definition(name, vec![param], body, int_sort);
+        rewriter.register_definition(name, vec![param], body);
     }
 
     let one = manager.mk_int(1);
     let body = manager.mk_add(vec![param_var, one]);
     let name = manager.intern_str(&format!("f{last}"));
-    rewriter.register_definition(name, vec![param], body, int_sort);
+    rewriter.register_definition(name, vec![param], body);
 }
 
 /// A budget of zero refuses to inline at all -- the guard fires before
@@ -417,7 +417,7 @@ fn self_referential_definition_terminates_at_the_budget() {
     let one = manager.mk_int(1);
     let body = manager.mk_add(vec![recursive_call, one]);
     let f = manager.intern_str("f");
-    rewriter.register_definition(f, vec![param], body, int_sort);
+    rewriter.register_definition(f, vec![param], body);
 
     let five = manager.mk_int(5);
     let apply = manager.mk_apply("f", vec![five], int_sort);
@@ -449,11 +449,11 @@ fn inlining_does_not_enter_binder_scopes() {
     let predicate = manager.mk_apply("q", vec![param_var, y], bool_sort);
     let quantified = manager.mk_forall(vec![("y", int_sort)], predicate);
     let g = manager.intern_str("g");
-    rewriter.register_definition(g, vec![param], quantified, bool_sort);
+    rewriter.register_definition(g, vec![param], quantified);
 
     let g_call = manager.mk_apply("g", vec![param_var], bool_sort);
     let f = manager.intern_str("f");
-    rewriter.register_definition(f, vec![param], g_call, bool_sort);
+    rewriter.register_definition(f, vec![param], g_call);
 
     let five = manager.mk_int(5);
     let apply = manager.mk_apply("f", vec![five], bool_sort);
