@@ -6,6 +6,7 @@
 pub mod congruence;
 pub mod context;
 pub mod egraph;
+pub mod eval_ops;
 pub mod interpolation;
 mod manager;
 pub mod model;

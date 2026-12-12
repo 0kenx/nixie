@@ -36,6 +36,10 @@ use super::model_eval_bv::{self, BvBinaryOp, BvCompareOp};
 use super::types::Model;
 use super::{EvalVal, Solver, encode_depth_limit};
 use crate::prelude::*;
+use nixie_core::ast::eval_ops::{
+    ArithOp, BoolOp, CmpOp, IntDivOp, NumericPolicy, eval_arith, eval_bool_op, eval_cmp,
+    eval_distinct, eval_int_div_euclid,
+};
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use num_rational::Rational64;
 use num_traits::Zero;
@@ -582,18 +586,15 @@ impl Frame {
                     Step::Need(operands[self.filled])
                 } else {
                     let values = &values[self.base..];
-                    for (i, a) in values.iter().enumerate() {
-                        for b in &values[i + 1..] {
-                            match combine_eq_certify(a, b) {
-                                EvalOutcome::Value(EvalVal::Bool(false)) => {}
-                                EvalOutcome::Value(EvalVal::Bool(true)) => {
-                                    return Step::Done(EvalOutcome::boolean(false));
-                                }
-                                other => return Step::Done(other.demote()),
-                            }
-                        }
-                    }
-                    Step::Done(EvalOutcome::boolean(true))
+                    let outcome =
+                        match eval_distinct(values, |a, b| match combine_eq_certify(a, b) {
+                            EvalOutcome::Value(EvalVal::Bool(eq)) => Ok(eq),
+                            other => Err(other.demote()),
+                        }) {
+                            Ok(holds) => EvalOutcome::boolean(holds),
+                            Err(err) => err,
+                        };
+                    Step::Done(outcome)
                 }
             }
             Op::BvDistinct { operands } => {
@@ -801,107 +802,192 @@ fn eval_linear(
     }
 }
 
+/// Checked `Rational64` with exact `BigRational` fallback policy for
+/// [`combine_eager`].
+struct EvalValNumeric;
+
+impl EvalValNumeric {
+    fn number_big(v: num_rational::BigRational) -> EvalVal {
+        EvalVal::NumBig(Box::new(v))
+    }
+
+    fn int_div_mod(&self, a: &EvalVal, b: &EvalVal, op: IntDivOp) -> Result<EvalVal, EvalOutcome> {
+        let (Some(x), Some(y)) = (a.to_big(), b.to_big()) else {
+            return Err(EvalOutcome::UNDETERMINED);
+        };
+        if !x.is_integer() || !y.is_integer() {
+            return Err(EvalOutcome::UNDETERMINED);
+        }
+        let value =
+            eval_int_div_euclid(op, x.numer(), y.numer()).ok_or(EvalOutcome::UNDETERMINED)?;
+        Ok(Self::number_big(num_rational::BigRational::from(value)))
+    }
+}
+
+impl NumericPolicy for EvalValNumeric {
+    type Num = EvalVal;
+    type Error = EvalOutcome;
+
+    fn zero(&self, _real_domain: bool) -> EvalVal {
+        EvalVal::Num(Rational64::from_integer(0))
+    }
+
+    fn one(&self, _real_domain: bool) -> EvalVal {
+        EvalVal::Num(Rational64::from_integer(1))
+    }
+
+    fn neg(&self, a: &EvalVal, _real_domain: bool) -> Result<EvalVal, EvalOutcome> {
+        match a {
+            EvalVal::Num(n) => match n.numer().checked_neg() {
+                Some(numer) => Ok(EvalVal::Num(Rational64::new_raw(numer, *n.denom()))),
+                None => {
+                    let b = num_rational::BigRational::new(
+                        num_bigint::BigInt::from(*n.numer()),
+                        num_bigint::BigInt::from(*n.denom()),
+                    );
+                    Ok(Self::number_big(-b))
+                }
+            },
+            EvalVal::NumBig(n) => Ok(Self::number_big(-(**n).clone())),
+            _ => Err(EvalOutcome::UNDETERMINED),
+        }
+    }
+
+    fn add(&self, a: &EvalVal, b: &EvalVal, _real_domain: bool) -> Result<EvalVal, EvalOutcome> {
+        match (a, b) {
+            (EvalVal::Num(x), EvalVal::Num(y)) => match x.checked_add(y) {
+                Some(s) => Ok(EvalVal::Num(s)),
+                None => a
+                    .to_big()
+                    .zip(b.to_big())
+                    .map(|(x, y)| Self::number_big(x + y))
+                    .ok_or(EvalOutcome::Unrepresentable),
+            },
+            _ => a
+                .to_big()
+                .zip(b.to_big())
+                .map(|(x, y)| Self::number_big(x + y))
+                .ok_or(EvalOutcome::UNDETERMINED),
+        }
+    }
+
+    fn sub(&self, a: &EvalVal, b: &EvalVal, _real_domain: bool) -> Result<EvalVal, EvalOutcome> {
+        match (a, b) {
+            (EvalVal::Num(x), EvalVal::Num(y)) => match x.checked_sub(y) {
+                Some(d) => Ok(EvalVal::Num(d)),
+                None => a
+                    .to_big()
+                    .zip(b.to_big())
+                    .map(|(x, y)| Self::number_big(x - y))
+                    .ok_or(EvalOutcome::Unrepresentable),
+            },
+            _ => a
+                .to_big()
+                .zip(b.to_big())
+                .map(|(x, y)| Self::number_big(x - y))
+                .ok_or(EvalOutcome::UNDETERMINED),
+        }
+    }
+
+    fn mul(&self, a: &EvalVal, b: &EvalVal, _real_domain: bool) -> Result<EvalVal, EvalOutcome> {
+        match (a, b) {
+            (EvalVal::Num(x), EvalVal::Num(y)) => match x.checked_mul(y) {
+                Some(p) => Ok(EvalVal::Num(p)),
+                None => a
+                    .to_big()
+                    .zip(b.to_big())
+                    .map(|(x, y)| Self::number_big(x * y))
+                    .ok_or(EvalOutcome::Unrepresentable),
+            },
+            _ => a
+                .to_big()
+                .zip(b.to_big())
+                .map(|(x, y)| Self::number_big(x * y))
+                .ok_or(EvalOutcome::UNDETERMINED),
+        }
+    }
+
+    fn div_euclid(&self, a: &EvalVal, b: &EvalVal) -> Result<EvalVal, EvalOutcome> {
+        self.int_div_mod(a, b, IntDivOp::Div)
+    }
+
+    fn mod_euclid(&self, a: &EvalVal, b: &EvalVal) -> Result<EvalVal, EvalOutcome> {
+        self.int_div_mod(a, b, IntDivOp::Mod)
+    }
+
+    fn div_real(&self, a: &EvalVal, b: &EvalVal) -> Result<EvalVal, EvalOutcome> {
+        match (a.to_big(), b.to_big()) {
+            (Some(x), Some(y)) if !y.is_zero() => Ok(Self::number_big(x / y)),
+            _ => Err(EvalOutcome::UNDETERMINED),
+        }
+    }
+
+    fn arity_error(&self, _op: ArithOp, _got: usize) -> EvalOutcome {
+        EvalOutcome::UNDETERMINED
+    }
+}
+
+#[cfg(test)]
+fn combine_int_div_mod(a: &EvalVal, b: &EvalVal, want_mod: bool) -> EvalOutcome {
+    let op = if want_mod {
+        ArithOp::Mod
+    } else {
+        ArithOp::Div { int_sorted: true }
+    };
+    match eval_arith(&EvalValNumeric, op, &[a.clone(), b.clone()], false) {
+        Ok(v) => EvalOutcome::Value(v),
+        Err(e) => e,
+    }
+}
+
+/// Compare two [`EvalVal`] numeric operands using [`eval_cmp`].
+fn combine_cmp(a: &EvalVal, b: &EvalVal, op: CmpOp, strict_equal: Option<bool>) -> EvalOutcome {
+    let ord = match (a, b) {
+        (EvalVal::Num(x), EvalVal::Num(y)) => Some(x.cmp(y)),
+        _ => a.to_big().zip(b.to_big()).map(|(x, y)| x.cmp(&y)),
+    };
+    ord.and_then(|o| eval_cmp(op, o, strict_equal))
+        .map_or(EvalOutcome::UNDETERMINED, EvalOutcome::boolean)
+}
+
 /// `certify_live_read`: whether this conjunct's evaluation has read the live
 /// tableau (see the module note on `Solver::certify_live_read`); it decides
 /// the `CmpStrictCertify` equality case.
 fn combine_eager(kind: EagerKind, values: &[EvalVal], certify_live_read: bool) -> EvalOutcome {
-    use num_rational::BigRational;
-    /// Exact subtraction / negation on values that may be beyond width.
-    fn sub_big(a: &EvalVal, b: &EvalVal) -> Option<BigRational> {
-        Some(a.to_big()? - b.to_big()?)
-    }
-    fn number_big(v: BigRational) -> EvalOutcome {
-        EvalOutcome::Value(EvalVal::NumBig(Box::new(v)))
-    }
+    let arith = |op: ArithOp| -> EvalOutcome {
+        match eval_arith(&EvalValNumeric, op, values, false) {
+            Ok(v) => EvalOutcome::Value(v),
+            Err(e) => e,
+        }
+    };
     match (kind, values) {
         (EagerKind::ModelValue(sort), [value]) => sort.validate(value),
-        (EagerKind::ExactStrict { less }, [a, b]) => match (a.to_big(), b.to_big()) {
-            (Some(a), Some(b)) => EvalOutcome::boolean(if less { a < b } else { a > b }),
-            _ => EvalOutcome::UNDETERMINED,
-        },
-        (EagerKind::RealDiv, [a, b]) => match (a.to_big(), b.to_big()) {
-            (Some(a), Some(b)) if !b.is_zero() => {
-                EvalOutcome::Value(EvalVal::NumBig(Box::new(a / b)))
-            }
-            _ => EvalOutcome::UNDETERMINED,
-        },
-        (EagerKind::Not, [EvalVal::Bool(b)]) => EvalOutcome::boolean(!b),
+        (EagerKind::ExactStrict { less }, [a, b]) => {
+            combine_cmp(a, b, if less { CmpOp::Lt } else { CmpOp::Gt }, Some(false))
+        }
+        (EagerKind::RealDiv, [_, _]) => arith(ArithOp::Div { int_sorted: false }),
+        (EagerKind::Not, [EvalVal::Bool(b)]) => {
+            eval_bool_op(BoolOp::Not, &[*b]).map_or(EvalOutcome::UNDETERMINED, EvalOutcome::boolean)
+        }
         (EagerKind::Eq, [a, b]) => combine_eq(a.clone(), b.clone()),
         (EagerKind::EqCertify, [a, b]) => combine_eq_certify(a, b),
-        (EagerKind::Sub, [EvalVal::Num(x), EvalVal::Num(y)]) => match x.checked_sub(y) {
-            Some(d) => EvalOutcome::number(d),
-            // Beyond width is not unverifiable: the exact difference is
-            // computable, and comparisons on it stay decisive (the
-            // `(- x > i64::MAX)` at `x = i64::MIN` class – the honest
-            // model used to be blocked as nongenuine and the goal degraded
-            // to `unknown`).
-            None => match sub_big(&EvalVal::Num(*x), &EvalVal::Num(*y)) {
-                Some(d) => number_big(d),
-                None => EvalOutcome::Unrepresentable,
-            },
-        },
-        (EagerKind::Sub, [x, y]) => match sub_big(x, y) {
-            Some(d) => number_big(d),
-            None => EvalOutcome::UNDETERMINED,
-        },
-        // Negation is the one arithmetic operator that overflows on a *single*
-        // operand: `-i64::MIN` has no `i64`.  Negating the numerator of an
-        // already-reduced ratio keeps it reduced with a positive denominator,
-        // so no re-reduction is needed.
-        (EagerKind::Neg, [EvalVal::Num(n)]) => match n.numer().checked_neg() {
-            Some(numer) => EvalOutcome::number(Rational64::new_raw(numer, *n.denom())),
-            None => {
-                // Exact negation at the boundary.
-                let b = num_rational::BigRational::new(
-                    num_bigint::BigInt::from(*n.numer()),
-                    num_bigint::BigInt::from(*n.denom()),
-                );
-                number_big(-b)
-            }
-        },
-        (EagerKind::Neg, [EvalVal::NumBig(n)]) => number_big(-(**n).clone()),
-        (EagerKind::CmpStrict { less }, [EvalVal::Num(x), EvalVal::Num(y)]) => {
-            cmp_strict(*x, *y, less)
+        (EagerKind::Sub, [_, _]) => arith(ArithOp::Sub),
+        (EagerKind::Neg, [_]) => arith(ArithOp::Neg),
+        (EagerKind::CmpStrictCertify { less }, [x, y]) => combine_cmp(
+            x,
+            y,
+            if less { CmpOp::Lt } else { CmpOp::Gt },
+            if certify_live_read { None } else { Some(false) },
+        ),
+        (EagerKind::CmpStrict { less }, [x, y]) => {
+            combine_cmp(x, y, if less { CmpOp::Lt } else { CmpOp::Gt }, None)
         }
-        (EagerKind::CmpStrictCertify { less }, [x, y]) => match (x.to_big(), y.to_big()) {
-            (Some(a), Some(b)) if a == b => {
-                // Equality with all-concrete operands: `a > a` is FALSE.
-                // With any live read, the delta may have been dropped –
-                // ambiguous (the caller checks the provenance flag via the
-                // `evaluator` closure below; the frame machine exposes it
-                // through `EvalOutcome::UNDETERMINED`).
-                if certify_live_read {
-                    EvalOutcome::UNDETERMINED
-                } else {
-                    EvalOutcome::boolean(false)
-                }
-            }
-            (Some(a), Some(b)) => EvalOutcome::boolean(if less { a < b } else { a > b }),
-            _ => EvalOutcome::UNDETERMINED,
-        },
-        (EagerKind::CmpStrict { less }, [x, y]) => match (x.to_big(), y.to_big()) {
-            (Some(a), Some(b)) => {
-                if a == b {
-                    EvalOutcome::UNDETERMINED
-                } else {
-                    EvalOutcome::boolean(if less { a < b } else { a > b })
-                }
-            }
-            _ => EvalOutcome::UNDETERMINED,
-        },
-        (EagerKind::CmpWeak { less }, [EvalVal::Num(x), EvalVal::Num(y)]) => {
-            EvalOutcome::boolean(if less { x <= y } else { x >= y })
+        (EagerKind::CmpWeak { less }, [x, y]) => {
+            combine_cmp(x, y, if less { CmpOp::Le } else { CmpOp::Ge }, Some(false))
         }
-        (EagerKind::CmpWeak { less }, [x, y]) => match (x.to_big(), y.to_big()) {
-            (Some(a), Some(b)) => EvalOutcome::boolean(if less { a <= b } else { a >= b }),
-            _ => EvalOutcome::UNDETERMINED,
-        },
-        (EagerKind::IntDiv, [x, y]) => combine_int_div_mod(x, y, false),
-        (EagerKind::IntMod, [x, y]) => combine_int_div_mod(x, y, true),
+        (EagerKind::IntDiv, [_, _]) => arith(ArithOp::Div { int_sorted: true }),
+        (EagerKind::IntMod, [_, _]) => arith(ArithOp::Mod),
         // ======== bit-vectors ========
-        // No arithmetic is written here: `model_eval_bv` adapts to
-        // `nixie_core::ast::bv_fold`, the workspace's single definition of the
-        // SMT-LIB folding rules.
         (EagerKind::BvNot, [EvalVal::Bv { value, width }]) => {
             model_eval_bv::complement(value, *width)
         }
@@ -938,51 +1024,6 @@ fn combine_eager(kind: EagerKind, values: &[EvalVal], certify_live_read: bool) -
         // way round).  The gate has nothing to say about such a term.
         _ => EvalOutcome::UNDETERMINED,
     }
-}
-
-/// Combine the operands of SMT-LIB integer `div`/`mod` (Euclidean: the
-/// remainder is always non-negative, `0 <= a mod b < |b|`).
-///
-/// EXACT at any width (the operands are widened to `BigInt` before the
-/// division; a quotient that fits `Rational64` is published narrow only via
-/// `number_big`'s callers – here the value stays exact-big, which every
-/// comparison and the model printer handle).  Fail-closed classes, each
-/// [`EvalOutcome::UNDETERMINED`] (never a guess, never a fabricated
-/// refutation):
-/// * a non-integer operand value (a well-sorted Int term under an integral
-///   model never produces one; a fractional read is a broken model the
-///   gate must not launder);
-/// * a zero divisor (SMT-LIB leaves `div`/`mod` by zero UNINTERPRETED –
-///   there is no semantics to evaluate).
-fn combine_int_div_mod(a: &EvalVal, b: &EvalVal, want_mod: bool) -> EvalOutcome {
-    use num_integer::Integer;
-    let (Some(x), Some(y)) = (a.to_big(), b.to_big()) else {
-        return EvalOutcome::UNDETERMINED;
-    };
-    let (num, den) = (x.numer().clone(), x.denom().clone());
-    let (dnum, dden) = (y.numer().clone(), y.denom().clone());
-    if den != num_bigint::BigInt::from(1) || dden != num_bigint::BigInt::from(1) {
-        return EvalOutcome::UNDETERMINED;
-    }
-    if dnum.is_zero() {
-        return EvalOutcome::UNDETERMINED;
-    }
-    // Euclidean division from truncation: `a = b·q + r` with `0 <= r < |b|`
-    // (adjust the truncated pair when the remainder came out negative).
-    let (mut q, mut r) = num.div_rem(&dnum);
-    if r < 0.into() {
-        if dnum > 0.into() {
-            q -= 1;
-            r += dnum.clone();
-        } else {
-            q += 1;
-            r -= dnum.clone();
-        }
-    }
-    let value = if want_mod { r } else { q };
-    EvalOutcome::Value(EvalVal::NumBig(Box::new(num_rational::BigRational::from(
-        value,
-    ))))
 }
 
 /// Combine the operand values of `=`.
@@ -1062,16 +1103,6 @@ fn narrow_big_rational(r: &num_rational::BigRational) -> Option<Rational64> {
         return None;
     }
     Some(Rational64::new(n, d))
-}
-
-fn cmp_strict(x: Rational64, y: Rational64, less: bool) -> EvalOutcome {
-    if x == y {
-        EvalOutcome::UNDETERMINED
-    } else if less {
-        EvalOutcome::boolean(x < y)
-    } else {
-        EvalOutcome::boolean(x > y)
-    }
 }
 
 impl Solver {

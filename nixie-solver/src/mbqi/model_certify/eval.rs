@@ -8,11 +8,15 @@
 //! neither formula depth nor quantifier nesting touches the native call stack.
 
 use core::cmp::Ordering;
+use nixie_core::ast::eval_ops::{
+    ArithOp, BoolOp, CmpOp, IntDivOp, NumericPolicy, eval_arith, eval_bool_op, eval_cmp,
+    eval_distinct, eval_int_div_euclid,
+};
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
 use nixie_core::sort::SortId;
 use num_bigint::BigInt;
-use num_traits::{Euclid, One, Zero};
+use num_traits::{One, Zero};
 use smallvec::SmallVec;
 
 use crate::prelude::*;
@@ -240,214 +244,200 @@ fn reduce_step(
     Ok(())
 }
 
-/// Apply one operator to already-evaluated operands.
+/// 4,096-bit budgeted exact arithmetic policy for [`combine`].
+struct CertNumeric;
+
+impl CertNumeric {
+    fn as_int(v: &CertValue) -> Result<&BigInt, EvalError> {
+        v.as_int().ok_or(EvalError::Unsupported)
+    }
+
+    fn as_rat(v: &CertValue) -> Result<num_rational::BigRational, EvalError> {
+        match v {
+            CertValue::Int(n) => Ok(num_rational::BigRational::from(n.clone())),
+            CertValue::Real(r) => Ok(r.clone()),
+            CertValue::Bool(_) => Err(EvalError::Unsupported),
+        }
+    }
+
+    fn check_int(n: BigInt) -> Result<CertValue, EvalError> {
+        if n.bits() > MAX_INT_BITS {
+            Err(EvalError::Exhausted)
+        } else {
+            Ok(CertValue::Int(n))
+        }
+    }
+
+    fn check_rat(r: num_rational::BigRational) -> Result<CertValue, EvalError> {
+        if r.numer().bits() + r.denom().bits() > MAX_RAT_BITS {
+            Err(EvalError::Exhausted)
+        } else {
+            Ok(CertValue::Real(r))
+        }
+    }
+}
+
+impl NumericPolicy for CertNumeric {
+    type Num = CertValue;
+    type Error = EvalError;
+
+    fn zero(&self, real_domain: bool) -> CertValue {
+        if real_domain {
+            CertValue::Real(num_rational::BigRational::zero())
+        } else {
+            CertValue::Int(BigInt::from(0))
+        }
+    }
+
+    fn one(&self, real_domain: bool) -> CertValue {
+        if real_domain {
+            CertValue::Real(num_rational::BigRational::one())
+        } else {
+            CertValue::Int(BigInt::from(1))
+        }
+    }
+
+    fn neg(&self, a: &CertValue, real_domain: bool) -> Result<CertValue, EvalError> {
+        if real_domain {
+            Self::check_rat(-Self::as_rat(a)?)
+        } else {
+            Self::check_int(-Self::as_int(a)?.clone())
+        }
+    }
+
+    fn add(&self, a: &CertValue, b: &CertValue, real_domain: bool) -> Result<CertValue, EvalError> {
+        if real_domain {
+            Self::check_rat(Self::as_rat(a)? + Self::as_rat(b)?)
+        } else {
+            Self::check_int(Self::as_int(a)? + Self::as_int(b)?)
+        }
+    }
+
+    fn sub(&self, a: &CertValue, b: &CertValue, real_domain: bool) -> Result<CertValue, EvalError> {
+        if real_domain {
+            Self::check_rat(Self::as_rat(a)? - Self::as_rat(b)?)
+        } else {
+            Self::check_int(Self::as_int(a)? - Self::as_int(b)?)
+        }
+    }
+
+    fn mul(&self, a: &CertValue, b: &CertValue, real_domain: bool) -> Result<CertValue, EvalError> {
+        if real_domain {
+            Self::check_rat(Self::as_rat(a)? * Self::as_rat(b)?)
+        } else {
+            Self::check_int(Self::as_int(a)? * Self::as_int(b)?)
+        }
+    }
+
+    fn div_euclid(&self, a: &CertValue, b: &CertValue) -> Result<CertValue, EvalError> {
+        let q = eval_int_div_euclid(IntDivOp::Div, Self::as_int(a)?, Self::as_int(b)?)
+            .ok_or(EvalError::Unsupported)?;
+        Self::check_int(q)
+    }
+
+    fn mod_euclid(&self, a: &CertValue, b: &CertValue) -> Result<CertValue, EvalError> {
+        let r = eval_int_div_euclid(IntDivOp::Mod, Self::as_int(a)?, Self::as_int(b)?)
+            .ok_or(EvalError::Unsupported)?;
+        Self::check_int(r)
+    }
+
+    fn div_real(&self, a: &CertValue, b: &CertValue) -> Result<CertValue, EvalError> {
+        let (x, y) = (Self::as_rat(a)?, Self::as_rat(b)?);
+        if y.is_zero() {
+            return Err(EvalError::Unsupported);
+        }
+        Self::check_rat(x / y)
+    }
+
+    fn arity_error(&self, _op: ArithOp, _got: usize) -> EvalError {
+        EvalError::Unsupported
+    }
+}
+
+/// Apply one operator to already-evaluated operands via
+/// [`nixie_core::ast::eval_ops`].
 fn combine(
     kind: &TermKind,
     args: &[CertValue],
     interp: &Interpretation,
     domain: Option<ArithDomain>,
 ) -> Result<CertValue, EvalError> {
-    let bool_at = |i: usize| -> Result<bool, EvalError> {
-        args.get(i)
-            .and_then(CertValue::as_bool)
-            .ok_or(EvalError::Unsupported)
+    let real_domain = domain == Some(ArithDomain::Real);
+    let bool_args = || -> Result<SmallVec<[bool; 4]>, EvalError> {
+        args.iter()
+            .map(|v| v.as_bool().ok_or(EvalError::Unsupported))
+            .collect()
     };
-    let int_at = |i: usize| -> Result<&BigInt, EvalError> {
-        args.get(i)
-            .and_then(CertValue::as_int)
-            .ok_or(EvalError::Unsupported)
-    };
-    // Exact rational read with `Int` promotion – the value semantics of
-    // mixed SMT-LIB arithmetic.
-    let rat_at = |i: usize| -> Result<num_rational::BigRational, EvalError> {
-        args.get(i)
-            .and_then(|v| match v {
-                CertValue::Int(n) => Some(num_rational::BigRational::from(n.clone())),
-                CertValue::Real(r) => Some(r.clone()),
-                CertValue::Bool(_) => None,
-            })
-            .ok_or(EvalError::Unsupported)
-    };
-    let rat_bits_ok = |r: &num_rational::BigRational| -> bool {
-        r.numer().bits() + r.denom().bits() <= MAX_RAT_BITS
-    };
-    let order = |i: usize, j: usize| -> Result<Ordering, EvalError> {
-        args.get(i)
-            .zip(args.get(j))
+    let cmp_args = |op: CmpOp| -> Result<CertValue, EvalError> {
+        let ord: Ordering = args
+            .first()
+            .zip(args.get(1))
             .and_then(|(l, r)| l.compare_numeric(r))
-            .ok_or(EvalError::Unsupported)
+            .ok_or(EvalError::Unsupported)?;
+        let holds = eval_cmp(op, ord, Some(false)).ok_or(EvalError::Unsupported)?;
+        Ok(CertValue::Bool(holds))
     };
 
-    let value = match kind {
+    match kind {
         TermKind::Apply { func, .. } => {
             let interpretation = interp.funcs.get(func).ok_or(EvalError::Unsupported)?;
-            interpretation.apply(args).clone()
+            Ok(interpretation.apply(args).clone())
         }
-        TermKind::Not(_) => CertValue::Bool(!bool_at(0)?),
-        TermKind::And(_) => {
-            let mut acc = true;
-            for i in 0..args.len() {
-                acc &= bool_at(i)?;
-            }
-            CertValue::Bool(acc)
+        TermKind::Not(_)
+        | TermKind::And(_)
+        | TermKind::Or(_)
+        | TermKind::Xor(_, _)
+        | TermKind::Implies(_, _) => {
+            let op = match kind {
+                TermKind::Not(_) => BoolOp::Not,
+                TermKind::And(_) => BoolOp::And,
+                TermKind::Or(_) => BoolOp::Or,
+                TermKind::Xor(_, _) => BoolOp::Xor,
+                _ => BoolOp::Implies,
+            };
+            let bools = bool_args()?;
+            let holds = eval_bool_op(op, &bools).ok_or(EvalError::Unsupported)?;
+            Ok(CertValue::Bool(holds))
         }
-        TermKind::Or(_) => {
-            let mut acc = false;
-            for i in 0..args.len() {
-                acc |= bool_at(i)?;
-            }
-            CertValue::Bool(acc)
-        }
-        TermKind::Xor(_, _) => CertValue::Bool(bool_at(0)? ^ bool_at(1)?),
-        TermKind::Implies(_, _) => CertValue::Bool(!bool_at(0)? || bool_at(1)?),
         TermKind::Ite(_, _, _) => {
-            let branch = if bool_at(0)? { 1 } else { 2 };
-            args.get(branch).ok_or(EvalError::Unsupported)?.clone()
+            let cond = args
+                .first()
+                .and_then(CertValue::as_bool)
+                .ok_or(EvalError::Unsupported)?;
+            let branch = if cond { 1 } else { 2 };
+            args.get(branch).cloned().ok_or(EvalError::Unsupported)
         }
         TermKind::Eq(_, _) => {
             let (l, r) = (
                 args.first().ok_or(EvalError::Unsupported)?,
                 args.get(1).ok_or(EvalError::Unsupported)?,
             );
-            // Numeric operands compare exactly with `Int`→`Real` promotion
-            // (`3 = 3.0` is true); booleans only with booleans. A mixed
-            // boolean/numeric pair is a malformed term, not a false
-            // equality: decline rather than invent a verdict.
             let eq = l.numeric_eq(r).ok_or(EvalError::Unsupported)?;
-            CertValue::Bool(eq)
+            Ok(CertValue::Bool(eq))
         }
         TermKind::Distinct(_) => {
-            let mut all_distinct = true;
-            for (i, l) in args.iter().enumerate() {
-                for r in args.iter().skip(i + 1) {
-                    let equal = l.numeric_eq(r).ok_or(EvalError::Unsupported)?;
-                    if equal {
-                        all_distinct = false;
-                    }
-                }
-            }
-            CertValue::Bool(all_distinct)
+            let holds = eval_distinct(args, |l, r| l.numeric_eq(r).ok_or(EvalError::Unsupported))?;
+            Ok(CertValue::Bool(holds))
         }
-        TermKind::Neg(_) => match domain {
-            Some(ArithDomain::Real) => {
-                let v = -rat_at(0)?;
-                CertValue::Real(v)
-            }
-            _ => CertValue::Int(-int_at(0)?.clone()),
-        },
-        TermKind::Add(_) => match domain {
-            Some(ArithDomain::Real) => {
-                let mut acc = num_rational::BigRational::zero();
-                for i in 0..args.len() {
-                    acc += rat_at(i)?;
-                    if !rat_bits_ok(&acc) {
-                        return Err(EvalError::Exhausted);
-                    }
-                }
-                CertValue::Real(acc)
-            }
-            _ => {
-                let mut acc = BigInt::from(0);
-                for i in 0..args.len() {
-                    acc += int_at(i)?;
-                }
-                CertValue::Int(acc)
-            }
-        },
-        TermKind::Sub(_, _) => match domain {
-            Some(ArithDomain::Real) => {
-                let v = rat_at(0)? - rat_at(1)?;
-                if !rat_bits_ok(&v) {
-                    return Err(EvalError::Exhausted);
-                }
-                CertValue::Real(v)
-            }
-            _ => CertValue::Int(int_at(0)? - int_at(1)?),
-        },
-        TermKind::Div(_, _) => {
-            // SMT-LIB Euclidean integer division (the exact semantics the
-            // builder's constant folder and `arith_axioms` use: the unique
-            // `q` with `m = n·q + r`, `0 ≤ r < |n|`) for an Int-sorted
-            // node, or exact rational division for a Real-sorted one –
-            // decided by the node's SORT, never by the operand values
-            // (see `ArithDomain`). A zero divisor is UNINTERPRETED per
-            // SMT-LIB – decline rather than invent a value, so a model
-            // resting on it stays uncertified (`Unknown`), never wrongly
-            // trusted.
-            match domain {
-                Some(ArithDomain::Real) => {
-                    let (a, b) = (rat_at(0)?, rat_at(1)?);
-                    if b.is_zero() {
-                        return Err(EvalError::Unsupported);
-                    }
-                    let v = a / b;
-                    if !rat_bits_ok(&v) {
-                        return Err(EvalError::Exhausted);
-                    }
-                    CertValue::Real(v)
-                }
-                _ => {
-                    let (a, b) = (int_at(0)?, int_at(1)?);
-                    if b.is_zero() {
-                        return Err(EvalError::Unsupported);
-                    }
-                    CertValue::Int(a.div_euclid(b))
-                }
-            }
-        }
-        TermKind::Mod(_, _) => {
-            // Euclidean remainder, `0 ≤ r < |n|` – Int-sort only (a
-            // Real-sorted `Mod` is not an SMT-LIB term).  Zero divisor:
-            // uninterpreted, decline.
-            let (a, b) = (int_at(0)?, int_at(1)?);
-            if b.is_zero() {
-                return Err(EvalError::Unsupported);
-            }
-            CertValue::Int(a.rem_euclid(b))
-        }
-        TermKind::Mul(_) => match domain {
-            Some(ArithDomain::Real) => {
-                let mut acc = num_rational::BigRational::one();
-                for i in 0..args.len() {
-                    acc *= rat_at(i)?;
-                    if !rat_bits_ok(&acc) {
-                        return Err(EvalError::Exhausted);
-                    }
-                }
-                CertValue::Real(acc)
-            }
-            _ => {
-                let mut acc = BigInt::from(1);
-                for i in 0..args.len() {
-                    acc *= int_at(i)?;
-                    if acc.bits() > MAX_INT_BITS {
-                        return Err(EvalError::Exhausted);
-                    }
-                }
-                CertValue::Int(acc)
-            }
-        },
-        TermKind::Lt(_, _) => CertValue::Bool(order(0, 1)? == Ordering::Less),
-        TermKind::Le(_, _) => CertValue::Bool(order(0, 1)? != Ordering::Greater),
-        TermKind::Gt(_, _) => CertValue::Bool(order(0, 1)? == Ordering::Greater),
-        TermKind::Ge(_, _) => CertValue::Bool(order(0, 1)? != Ordering::Less),
-        _ => return Err(EvalError::Unsupported),
-    };
-
-    match (&value, domain) {
-        (CertValue::Int(n), _) => {
-            if n.bits() > MAX_INT_BITS {
-                return Err(EvalError::Exhausted);
-            }
-        }
-        (CertValue::Real(r), _) => {
-            if !rat_bits_ok(r) {
-                return Err(EvalError::Exhausted);
-            }
-        }
-        (CertValue::Bool(_), _) => {}
+        TermKind::Neg(_) => eval_arith(&CertNumeric, ArithOp::Neg, args, real_domain),
+        TermKind::Add(_) => eval_arith(&CertNumeric, ArithOp::Add, args, real_domain),
+        TermKind::Sub(_, _) => eval_arith(&CertNumeric, ArithOp::Sub, args, real_domain),
+        TermKind::Mul(_) => eval_arith(&CertNumeric, ArithOp::Mul, args, real_domain),
+        TermKind::Div(_, _) => eval_arith(
+            &CertNumeric,
+            ArithOp::Div {
+                int_sorted: !real_domain,
+            },
+            args,
+            real_domain,
+        ),
+        TermKind::Mod(_, _) => eval_arith(&CertNumeric, ArithOp::Mod, args, false),
+        TermKind::Lt(_, _) => cmp_args(CmpOp::Lt),
+        TermKind::Le(_, _) => cmp_args(CmpOp::Le),
+        TermKind::Gt(_, _) => cmp_args(CmpOp::Gt),
+        TermKind::Ge(_, _) => cmp_args(CmpOp::Ge),
+        _ => Err(EvalError::Unsupported),
     }
-    Ok(value)
 }
 
 /// A quantifier node taken apart: its bound variables, its body, and whether it
