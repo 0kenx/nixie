@@ -430,27 +430,23 @@ impl Solver {
         // Purify numeric (Int/Real) UF-application arguments into fresh shared
         // variables (QF_UFLIA/QF_UFIDL): `f(3)` -> `f(v)` + `v = 3` so an
         // arithmetic-derived equality reaches EUF and congruence fires.
-        // Gated OFF for the NIA family (QF_NIA/QF_ANIA/QF_NRA/QF_NIRA): there
-        // the grammar-driven `purify_arith` below owns purification, and this
-        // UF-arg rewrite would mangle the array `select`s the NIA ground search
-        // evaluates directly (regressed the QF_ANIA CE cases to Unknown).
+        // Polynomial purification normally owns these arguments for
+        // nonlinear logics. For integer arrays the linear encoding keeps
+        // direct reads and constant-index pins. The NIA dispatcher builds
+        // its own polynomial view of the complete goal if needed.
         //
         // Purification of a quantifier-relevant function's numeric arguments
         // turns a clean ground pin like `g(0) = 10` into `g(v) = 10 ∧ v = 0`,
         // which `mbqi::model_certify` cannot certify. That case is handled
         // PER-FUNCTION inside `purify_numeric_uf_args` (it skips any function
         // recorded in `quantifier_uf_funcs`), so an *unrelated* quantifier over
-        // `g` does not suppress `f`'s purification (pr30). Only the NIA family
-        // is gated globally here.
-        // Registry-driven (never substrings): the NIA family gates UF
-        // purification globally; `ALL`/missing have no spec and keep the
-        // purify path (shape detection decides at check time).
+        // `g` does not suppress `f`'s purification (pr30).
         let skip_uf_purify = self
             .asserted
             .logic
             .as_deref()
             .and_then(|l| crate::solver::logic_contract::lookup(l).ok().flatten())
-            .is_some_and(|spec| spec.arith && spec.nonlinear);
+            .is_some_and(|spec| spec.arith && spec.nonlinear && !spec.defer_array_purification());
         let term = if skip_uf_purify {
             term
         } else {
@@ -462,13 +458,7 @@ impl Solver {
         // pure polynomials.  Gated to NIA/NRA/NIRA/`ALL` – it rewrites foreign
         // numeric subterms (notably `str.len`/`str.indexof` in QF_S) into fresh
         // vars the string theory cannot consume.
-        let purify = match self.asserted.logic.as_deref() {
-            None | Some("ALL") => true,
-            Some(l) => crate::solver::logic_contract::lookup(l)
-                .ok()
-                .flatten()
-                .is_some_and(|spec| spec.arith && spec.nonlinear),
-        };
+        let purify = skip_uf_purify || matches!(self.asserted.logic.as_deref(), None | Some("ALL"));
         let purified = if purify {
             super::super::purify_arith::purify_assertion(
                 term,

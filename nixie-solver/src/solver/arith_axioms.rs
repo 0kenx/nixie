@@ -53,6 +53,7 @@ use super::trail::TrailOp;
 /// benchmarks define a few dozen.  Terms past the cap stay *undefined*, which
 /// the honesty gate turns into `Unknown` rather than a guess.
 const MAX_ARITH_DEFINED_TERMS: usize = 50_000;
+const MAX_REMAINDER_CASES: i64 = 16;
 
 /// How an arithmetic term that the linear solver treats as an opaque atom gets
 /// its meaning back.
@@ -191,6 +192,36 @@ impl Solver {
         // undefined so the honesty gate reports `Unknown`.
         let integer_mode = self.arith.is_integer();
 
+        // Give CDCL the sign of each wrap count as a branching choice
+        // before encoding the Euclidean identities. On array sums, integer
+        // refinement can otherwise spend its budget chasing fractional
+        // quotients along an unbounded ray. These atoms are decisions only:
+        // no sign is assumed and the identity below still defines div/mod.
+        if integer_mode
+            && self.arrays.has_array_ops
+            && self.asserted.features(manager).num_non_linear == 0
+        {
+            for &term in candidates.iter().take(MAX_ARITH_DEFINED_TERMS) {
+                if let Some(TermKind::Mod(m, n)) = manager.get(term).map(|t| &t.kind)
+                    && !self.arith_enc.arith_defined_terms.contains(&term)
+                    && let Some(divisor) = int_constant(*n, manager)
+                    && divisor > MAX_REMAINDER_CASES
+                    && divisor.unsigned_abs().is_power_of_two()
+                {
+                    let q = manager.mk_div(*m, *n);
+                    let zero = manager.mk_int(0);
+                    let signs = [
+                        manager.mk_eq(q, zero),
+                        manager.mk_lt(q, zero),
+                        manager.mk_gt(q, zero),
+                    ];
+                    for atom in signs {
+                        self.encode(atom, manager);
+                    }
+                }
+            }
+        }
+
         // Zero-divisor terms already visited in this pass, for pairwise
         // congruence.  `(mod _ 0)` is an uninterpreted unary function, so two
         // occurrences must agree whenever their dividends do.
@@ -311,7 +342,6 @@ impl Solver {
         // Capped: a large divisor would mint |divisor| literals for one
         // term; beyond the cap the ordinary bounds + B&B path handles it
         // (completeness only).
-        const MAX_REMAINDER_CASES: i64 = 16;
         if 0 < upper && upper <= MAX_REMAINDER_CASES {
             let cases: Vec<TermId> = (0..=upper)
                 .map(|k| {

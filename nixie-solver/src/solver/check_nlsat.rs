@@ -77,7 +77,8 @@ impl Solver {
     /// `(get-model)` / `(get-value …)` queries succeed.
     ///
     /// Backend selection:
-    /// - Explicit `*NIA*` / `*NIRA*` / `*NRA*` logics as before.
+    /// - Linear goals stay with CDCL(T), even under a nonlinear declaration.
+    /// - For nonlinear goals a closed logic selects the arithmetic domain.
     /// - Open logics (`ALL`, or no `set-logic`) **auto-detect** from formula
     ///   shape: nonlinear products (or array+nonlinear = ANIA) engage NIA;
     ///   pure-real nonlinear engages NRA. This closes the gap where users
@@ -90,6 +91,7 @@ impl Solver {
     /// - `(x + 1) * (y - 2)` (products of linear expressions)
     pub(super) fn dispatch_nl_solver(&mut self, manager: &mut TermManager) -> Option<SolverResult> {
         let backend = self.nl_backend(manager)?;
+        tracing::debug!(target: "nixie_solver::nl_route", ?backend, "dispatching nonlinear arithmetic");
 
         // The algebraic side-channel is cleared here, at the entry of the
         // only procedure that populates it: `invalidate_
@@ -128,10 +130,38 @@ impl Solver {
         );
         let result = match backend {
             NlBackend::Nia => {
+                // Purify the entire stack together. A linear bound on a read
+                // and a product involving that read must use the same proxy,
+                // regardless of assertion order or incremental scopes.
+                let purified;
+                let assertions = if self
+                    .asserted
+                    .logic
+                    .as_deref()
+                    .and_then(|l| super::logic_contract::lookup(l).ok().flatten())
+                    .is_some_and(|spec| spec.defer_array_purification())
+                {
+                    purified = self
+                        .asserted
+                        .assertions
+                        .iter()
+                        .map(|&term| {
+                            super::purify_arith::purify_assertion(
+                                term,
+                                manager,
+                                &mut self.arith_enc.arith_purify,
+                            )
+                            .term
+                        })
+                        .collect::<Vec<_>>();
+                    &purified
+                } else {
+                    &self.asserted.assertions
+                };
                 let roots = if original_stores {
                     &self.asserted.certificate_assertions
                 } else {
-                    &self.asserted.assertions
+                    assertions
                 };
                 let result = dispatch_nia_constraints(
                     roots,
@@ -142,7 +172,7 @@ impl Solver {
                 );
                 if result.is_none() && original_stores {
                     dispatch_nia_constraints(
-                        &self.asserted.assertions,
+                        assertions,
                         manager,
                         true,
                         self.config.nonlinear_model_search,
@@ -184,7 +214,13 @@ impl Solver {
 
     /// Resolve which NL backend to run, including formula-shape auto-detect
     /// under open logics (`ALL` / unset).
-    fn nl_backend(&self, manager: &TermManager) -> Option<NlBackend> {
+    fn nl_backend(&mut self, manager: &TermManager) -> Option<NlBackend> {
+        // A declaration permits nonlinear terms. Only the active assertions
+        // can require the polynomial solver (spec/system/solver.md §2).
+        if self.asserted.features(manager).num_non_linear == 0 {
+            return None;
+        }
+
         // Transcendental goals are the delta-ICP dispatcher's: the
         // polynomial translator would treat `exp`/`sin`/… as opaque
         // variables, dropping the terms' semantics.
@@ -199,13 +235,8 @@ impl Solver {
         // Unset logic behaves like SMT-LIB `ALL` (no theory restriction).
         let logic = self.asserted.logic.as_deref().unwrap_or("ALL");
 
-        // Explicit nonlinear logics win over shape detection.  Routing is
-        // registry-driven (never substrings): a KNOWN header with the
-        // `arith ∧ nonlinear` spec fields routes to NLSAT, integrality
-        // picking the mode (per-sort integrality in the translator keeps
-        // Real vars real under NIRA).  `ALL`/unknown names have no spec
-        // and fall through to open-logic shape detection below –
-        // trajectory parity with the historical behavior.
+        // Preserve the declared domain, including per-sort integrality for
+        // mixed logics. Open logics infer the domain from the operands.
         if let Ok(Some(spec)) = crate::solver::logic_contract::lookup(logic)
             && spec.arith
             && spec.nonlinear

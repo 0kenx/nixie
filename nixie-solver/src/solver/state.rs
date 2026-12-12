@@ -48,6 +48,12 @@ pub(crate) struct Asserted {
 }
 
 impl Asserted {
+    /// Reuse the goal walk until the assertion stack changes.
+    pub(super) fn features(&mut self, manager: &TermManager) -> &StaticFeatures {
+        self.last_features
+            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.assertions))
+    }
+
     /// What `Solver::reset` returns to its initial value.
     pub(super) fn reset(&mut self) {
         self.assertions.clear();

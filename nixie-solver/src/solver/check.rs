@@ -1080,20 +1080,13 @@ impl Solver {
         // `apply_feature_routing` takes `&mut self`.
         // Reuse the feature walk so non-FP goals pay no additional DAG scan.
         // Supported FP goals are decided before legacy pattern checks.
-        let has_fp = self
-            .asserted
-            .last_features
-            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
-            .has_fp_terms();
+        let has_fp = self.asserted.features(manager).has_fp_terms();
         if has_fp && let Some(result) = self.dispatch_fp_hybrid(manager) {
             return Some(result);
         }
 
         let ufidl_shape = {
-            let features = self
-                .asserted
-                .last_features
-                .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions));
+            let features = self.asserted.features(manager);
             // VSIDS is a pure branching heuristic – always sound – so it may
             // follow the features (Z3's `setup_QF_UFIDL(st)` shape: difference
             // logic + uninterpreted functions).  The declared logic still gates
@@ -1189,10 +1182,7 @@ impl Solver {
         // between a per-check full-assertion sweep and a flag read for
         // every goal that isn't using the theory.
         let early_scan_features = {
-            let features = self
-                .asserted
-                .last_features
-                .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions));
+            let features = self.asserted.features(manager);
             (
                 features.has_string_terms(),
                 features.has_fp_terms(),
@@ -1228,9 +1218,6 @@ impl Solver {
             return Some(SolverResult::Unsat);
         }
 
-        // For NIA/NRA logics: dispatch all assertions to the full polynomial
-        // solver first (NiaSolver or NlsatSolver). This gives a definitive
-        // SAT/UNSAT for most benchmark problems without the CDCL(T) loop.
         // The nonlinear cell-decomposition dispatch is behind the `nlsat`
         // feature; without it this goal falls through to the relaxation
         // engine below and then to the search, whose honesty gate
@@ -1294,7 +1281,7 @@ impl Solver {
         // it is the only nonlinear decider left. It declines Real-sorted
         // variables outright, so QF_NRA goals pass through untouched.
         #[cfg(feature = "std")]
-        {
+        if self.asserted.features(manager).num_non_linear > 0 {
             let is_nia = crate::solver::logic_contract::lookup(
                 self.asserted.logic.as_deref().unwrap_or("ALL"),
             )
@@ -1318,17 +1305,13 @@ impl Solver {
                     SolverResult::Unknown => {}
                 }
             }
-        }
 
-        // Check nonlinear arithmetic constraints for early conflict detection
-        // (static pattern matching, complementary to the dispatch above).
-        // The static nonlinear UNSAT pattern detector is part of the `nlsat`
-        // feature cluster (it lives in `check_nlsat`); without the feature
-        // the honesty gate below owns the verdict. (Upstream v0.3.3 keeps the
-        // detector compiled in; this fork's cluster is one module.)
-        #[cfg(feature = "nlsat")]
-        if self.check_nonlinear_constraints(manager) {
-            return Some(SolverResult::Unsat);
+            // Static polynomial contradictions can still refute the goal
+            // when both full engines decline it.
+            #[cfg(feature = "nlsat")]
+            if self.check_nonlinear_constraints(manager) {
+                return Some(SolverResult::Unsat);
+            }
         }
 
         // Positive FP path (completeness without sacrificing soundness): before
@@ -1621,12 +1604,7 @@ impl Solver {
         // subterm walk. Inert: `num_eqs` counts equalities of every sort.
         // The goal's equality count, off the feature scan the front ends
         // memoised (`last_features`).
-        let goal_has_eqs = self
-            .asserted
-            .last_features
-            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
-            .num_eqs
-            > 0;
+        let goal_has_eqs = self.asserted.features(manager).num_eqs > 0;
         if goal_has_eqs {
             self.bump_finite_domain_enumerations(manager);
         }
@@ -1920,11 +1898,7 @@ impl Solver {
         // in the goal there are no application arguments to repair, so the
         // vocabulary walk is provably empty – skip it (a full
         // var-table walk per check otherwise, on every UF-free goal).
-        let goal_has_uf = self
-            .asserted
-            .last_features
-            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
-            .has_uf();
+        let goal_has_uf = self.asserted.features(manager).has_uf();
         if goal_has_uf {
             self.intern_compound_uf_args_into_arith(manager);
         }
@@ -2661,11 +2635,7 @@ impl Solver {
         self.debug_check_invariants("check_core: mbqi round boundary");
         self.rebase_theory_state(RebaseReason::Round);
 
-        let round_goal_has_uf = self
-            .asserted
-            .last_features
-            .get_or_insert_with(|| StaticFeatures::collect(manager, &self.asserted.assertions))
-            .has_uf();
+        let round_goal_has_uf = self.asserted.features(manager).has_uf();
         if round_goal_has_uf {
             self.intern_compound_uf_args_into_arith(manager);
         }

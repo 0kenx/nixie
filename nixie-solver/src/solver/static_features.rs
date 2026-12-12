@@ -520,7 +520,7 @@ impl StaticFeatures {
         }
 
         // ======== non-linearity + UF detection inside arith heads ========
-        self.classify_arith_head(manager, &td.kind);
+        self.classify_arith_head(manager, &td.kind, sort);
 
         // ======== uninterpreted constants / function symbols ========
         self.classify_uninterp(&td.kind);
@@ -619,7 +619,7 @@ impl StaticFeatures {
     }
 
     /// Mirror of Z3's `OP_MUL` / `OP_DIV` … non-linearity classification.
-    fn classify_arith_head(&mut self, manager: &TermManager, kind: &TermKind) {
+    fn classify_arith_head(&mut self, manager: &TermManager, kind: &TermKind, sort: SortId) {
         match kind {
             TermKind::Mul(args) => {
                 // `(* c x)` is linear; `(* x y …)` (≥2 non-constant factors) is not.
@@ -631,7 +631,13 @@ impl StaticFeatures {
                     self.num_non_linear += 1;
                 }
             }
-            // Z3: div/mod by a non-constant (or zero) ⇒ non-linear + UF.
+            // Real division by a numeral normally folds to multiplication.
+            // Residual `/` (including division by zero) needs the guarded
+            // quotient encoding in the polynomial solver.
+            TermKind::Div(_, _) if sort == manager.sorts.real_sort => {
+                self.num_non_linear += 1;
+            }
+            // Integer div/mod by a numeral has linear Euclidean axioms.
             TermKind::Div(_, b) | TermKind::Mod(_, b) if !is_numeric_const_term(manager, *b) => {
                 self.num_non_linear += 1;
             }
@@ -784,11 +790,11 @@ fn is_zero_arity_uninterp(kind: &TermKind) -> bool {
     }
 }
 
-/// `true` if `t` is a numeric constant term (`IntConst` / `RealConst`).
+/// Use the same signed numerals as the declared logic contract.
 fn is_numeric_const_term(manager: &TermManager, t: TermId) -> bool {
     manager
         .get(t)
-        .is_some_and(|td| matches!(td.kind, TermKind::IntConst(_) | TermKind::RealConst(_)))
+        .is_some_and(|td| super::logic_contract::is_concrete_coefficient(&td.kind, manager))
 }
 
 /// A numeric constant extracted from a term kind, preserving sign and
