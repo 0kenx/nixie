@@ -11,6 +11,62 @@ mod extended;
 #[cfg(test)]
 mod tests;
 
+/// Whether `a` and `b` are syntactically identical or linked by a single
+/// asserted equality in `equalities`.
+fn terms_asserted_equal(a: TermId, b: TermId, equalities: &[(TermId, TermId)]) -> bool {
+    a == b
+        || equalities
+            .iter()
+            .any(|&(l, r)| (l == a && r == b) || (l == b && r == a))
+}
+
+/// If `term` is one endpoint of `eq`, return the other endpoint.
+fn eq_other(term: TermId, (eq_lhs, eq_rhs): (TermId, TermId)) -> Option<TermId> {
+    if eq_lhs == term {
+        Some(eq_rhs)
+    } else if eq_rhs == term {
+        Some(eq_lhs)
+    } else {
+        None
+    }
+}
+
+/// Extract the `f64` value of a `TermKind::RealConst` term, if any.
+fn real_const_f64(term: TermId, manager: &TermManager) -> Option<f64> {
+    match &manager.get(term)?.kind {
+        TermKind::RealConst(r) => r.to_f64(),
+        _ => None,
+    }
+}
+
+/// Whether `val` loses precision when rounded through IEEE-754 binary32 (`f32`).
+fn loses_f32_precision(val: f64) -> bool {
+    let as_f32 = val as f32;
+    let back_to_f64 = as_f32 as f64;
+    (val - back_to_f64).abs() > f64::EPSILON
+}
+
+/// Whether `a` and `b` denote the same real constant (identical term, exact
+/// rational equality, or `f64` values within `1e-15`).
+fn same_real_const(a: TermId, b: TermId, manager: &TermManager) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Some(d1), Some(d2)) = (manager.get(a), manager.get(b)) else {
+        return false;
+    };
+    match (&d1.kind, &d2.kind) {
+        (TermKind::RealConst(v1), TermKind::RealConst(v2)) => {
+            v1 == v2
+                || match (v1.to_f64(), v2.to_f64()) {
+                    (Some(f1), Some(f2)) => (f1 - f2).abs() < 1e-15,
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
 impl FpGoal<'_> {
     fn collect_fp_data_cached(&self, assertion: TermId, manager: &TermManager) -> FpConstraintData {
         if let Some(cached) = self.fp_constraint_cache.get(&assertion) {
@@ -188,57 +244,28 @@ impl FpGoal<'_> {
                 let (src1, eb1, sb1, result1) = fp_conversions[i];
                 let (src2, eb2, sb2, result2) = fp_conversions[j];
 
-                // Check if same target format
-                if eb1 == eb2 && sb1 == sb2 {
-                    // Check if result1 = result2 is asserted
-                    let results_equal = result1 == result2
-                        || fp_equalities.iter().any(|&(l, r)| {
-                            (l == result1 && r == result2) || (l == result2 && r == result1)
-                        });
-
-                    if results_equal {
-                        // Check if one source went through a smaller format (float32)
-                        // and the other is direct from a real value
-                        let src1_through_smaller = self.source_went_through_smaller_format_check(
-                            src1,
+                if eb1 == eb2
+                    && sb1 == sb2
+                    && terms_asserted_equal(result1, result2, &fp_equalities)
+                {
+                    // Check both orientations: one source went through a smaller
+                    // format and the other is direct from a lossy real value.
+                    for (indirect_src, direct_src) in [(src1, src2), (src2, src1)] {
+                        if self.source_went_through_smaller_format_check(
+                            indirect_src,
                             eb1,
                             sb1,
                             manager,
                             &fp_equalities,
-                        );
-                        let src2_direct =
-                            self.is_direct_from_real_value(src2, manager, &fp_equalities);
-
-                        if src1_through_smaller && src2_direct {
-                            if self.value_loses_precision_check(
-                                src2,
+                        ) && self.is_direct_from_real_value(direct_src, manager, &fp_equalities)
+                            && self.value_loses_precision_check(
+                                direct_src,
                                 manager,
                                 &fp_equalities,
                                 &real_to_fp_conversions,
-                            ) {
-                                return true;
-                            }
-                        }
-
-                        let src2_through_smaller = self.source_went_through_smaller_format_check(
-                            src2,
-                            eb2,
-                            sb2,
-                            manager,
-                            &fp_equalities,
-                        );
-                        let src1_direct =
-                            self.is_direct_from_real_value(src1, manager, &fp_equalities);
-
-                        if src2_through_smaller && src1_direct {
-                            if self.value_loses_precision_check(
-                                src1,
-                                manager,
-                                &fp_equalities,
-                                &real_to_fp_conversions,
-                            ) {
-                                return true;
-                            }
+                            )
+                        {
+                            return true;
                         }
                     }
                 }
@@ -251,388 +278,52 @@ impl FpGoal<'_> {
         // if x64_1 = x64_2 is asserted, this is UNSAT for values that lose precision
         for &(fp_src, fp_eb, fp_sb, fp_result) in &fp_conversions {
             for &(real_arg, real_eb, real_sb, real_result) in &real_to_fp_conversions {
-                // Check if same target format (both converting to float64)
-                if fp_eb == real_eb && fp_sb == real_sb {
-                    // Check if fp_result = real_result is asserted
-                    let results_equal = fp_result == real_result
-                        || fp_equalities.iter().any(|&(l, r)| {
-                            (l == fp_result && r == real_result)
-                                || (l == real_result && r == fp_result)
-                        });
-
-                    if results_equal {
-                        // The FP source went through a smaller format if:
-                        // fp_src is itself a float32 variable that was assigned from RealToFp
-                        // Check if fp_src is the result of a RealToFp conversion with smaller format
-                        let fp_src_smaller_format =
-                            real_to_fp_conversions.iter().any(
-                                |&(_, src_eb, src_sb, src_result)| {
-                                    src_result == fp_src && (src_eb < fp_eb || src_sb < fp_sb)
-                                },
-                            ) || fp_equalities.iter().any(|&(eq_l, eq_r)| {
-                                let check_term = if eq_l == fp_src {
-                                    eq_r
-                                } else if eq_r == fp_src {
-                                    eq_l
-                                } else {
-                                    return false;
-                                };
-                                real_to_fp_conversions.iter().any(
-                                    |&(_, src_eb, src_sb, src_result)| {
-                                        src_result == check_term
-                                            && (src_eb < fp_eb || src_sb < fp_sb)
-                                    },
-                                )
+                if fp_eb == real_eb
+                    && fp_sb == real_sb
+                    && terms_asserted_equal(fp_result, real_result, &fp_equalities)
+                {
+                    let fp_src_smaller_format =
+                        real_to_fp_conversions
+                            .iter()
+                            .any(|&(_, src_eb, src_sb, src_result)| {
+                                terms_asserted_equal(src_result, fp_src, &fp_equalities)
+                                    && (src_eb < fp_eb || src_sb < fp_sb)
                             });
-
-                        if fp_src_smaller_format {
-                            // Check if the real value loses precision in float32
-                            if let Some(real_data) = manager.get(real_arg) {
-                                if let TermKind::RealConst(r) = &real_data.kind {
-                                    if let Some(val) = r.to_f64() {
-                                        let as_f32 = val as f32;
-                                        let back_to_f64 = as_f32 as f64;
-                                        if (val - back_to_f64).abs() > f64::EPSILON {
-                                            return true; // Precision loss conflict
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if fp_src_smaller_format
+                        && real_const_f64(real_arg, manager).is_some_and(loses_f32_precision)
+                    {
+                        return true; // Precision loss conflict
                     }
                 }
             }
         }
 
-        // Additional fp_08 check: Look for chained conversions
+        // Additional fp_08 check: Look for chained conversions through either
+        // RealToFp or FpToFp for the widening step.
         // Pattern: x64_1 = to_fp64(x32), x32 = to_fp32(val), x64_2 = to_fp64(val), x64_1 = x64_2
-        // This pattern loses precision if val cannot be exactly represented in float32
-        //
-        // Find: small_conv = to_fp(small_eb, small_sb, val) [e.g., float32 from real]
-        //       large_conv_indirect = to_fp(large_eb, large_sb, small_conv) [e.g., float64 from var]
-        //       large_conv_direct = to_fp(large_eb, large_sb, val) [e.g., float64 from real]
-        //       assert large_conv_indirect = large_conv_direct
-        for &(small_arg, small_eb, small_sb, small_result) in &real_to_fp_conversions {
-            // Check if small_arg is a RealConst (this is the small format conversion from real)
-            let small_arg_is_real = if let Some(d) = manager.get(small_arg) {
-                matches!(d.kind, TermKind::RealConst(_))
-            } else {
-                false
-            };
-
-            if !small_arg_is_real {
-                continue;
-            }
-
-            // Look for a large format conversion that uses small_result as its source
-            for &(large_arg, large_eb, large_sb, large_result_indirect) in &real_to_fp_conversions {
-                // Check if this is a larger format
-                if large_eb <= small_eb && large_sb <= small_sb {
-                    continue;
-                }
-
-                // Check if large_arg is equal to small_result (the conversion chain)
-                let chain_connected = large_arg == small_result
-                    || fp_equalities.iter().any(|&(l, r)| {
-                        (l == large_arg && r == small_result)
-                            || (l == small_result && r == large_arg)
-                    });
-
-                if !chain_connected {
-                    continue;
-                }
-
-                // Now look for a direct conversion to the large format from the same real value
-                for &(direct_arg, direct_eb, direct_sb, large_result_direct) in
-                    &real_to_fp_conversions
-                {
-                    // Same large format
-                    if direct_eb != large_eb || direct_sb != large_sb {
-                        continue;
-                    }
-
-                    // Check if direct_arg is the same as small_arg (same original real value)
-                    let same_original = direct_arg == small_arg || {
-                        if let (Some(d1), Some(d2)) =
-                            (manager.get(small_arg), manager.get(direct_arg))
-                        {
-                            match (&d1.kind, &d2.kind) {
-                                (TermKind::RealConst(v1), TermKind::RealConst(v2)) => {
-                                    if v1 == v2 {
-                                        true
-                                    } else if let (Some(f1), Some(f2)) = (v1.to_f64(), v2.to_f64())
-                                    {
-                                        (f1 - f2).abs() < 1e-15
-                                    } else {
-                                        false
-                                    }
-                                }
-                                _ => false,
-                            }
-                        } else {
-                            false
-                        }
-                    };
-
-                    if !same_original {
-                        continue;
-                    }
-
-                    // Check if the indirect and direct results are asserted equal
-                    let results_equal = large_result_indirect == large_result_direct
-                        || fp_equalities.iter().any(|&(l, r)| {
-                            (l == large_result_indirect && r == large_result_direct)
-                                || (l == large_result_direct && r == large_result_indirect)
-                        });
-
-                    if results_equal {
-                        // Check if the value loses precision in the small format
-                        if let Some(real_data) = manager.get(small_arg) {
-                            if let TermKind::RealConst(r) = &real_data.kind {
-                                if let Some(val) = r.to_f64() {
-                                    let as_f32 = val as f32;
-                                    let back_to_f64 = as_f32 as f64;
-                                    if (val - back_to_f64).abs() > f64::EPSILON {
-                                        return true; // Precision loss conflict
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Also check with FpToFp conversions (if parser uses FpToFp for FP-to-FP conversion)
-        for &(small_arg, small_eb, small_sb, small_result) in &real_to_fp_conversions {
-            // Check if small_arg is a RealConst
-            let small_arg_is_real = if let Some(d) = manager.get(small_arg) {
-                matches!(d.kind, TermKind::RealConst(_))
-            } else {
-                false
-            };
-
-            if !small_arg_is_real {
-                continue;
-            }
-
-            // Look for FpToFp large format conversion that uses small_result as its source
-            for &(fp_src, fp_eb, fp_sb, fp_result) in &fp_conversions {
-                // Check if this is a larger format
-                if fp_eb <= small_eb && fp_sb <= small_sb {
-                    continue;
-                }
-
-                // Check if fp_src is equal to small_result (the conversion chain)
-                let chain_connected = fp_src == small_result
-                    || fp_equalities.iter().any(|&(l, r)| {
-                        (l == fp_src && r == small_result) || (l == small_result && r == fp_src)
-                    });
-
-                if !chain_connected {
-                    continue;
-                }
-
-                // Look for a direct conversion to the large format from the same real value
-                for &(direct_arg, direct_eb, direct_sb, large_result_direct) in
-                    &real_to_fp_conversions
-                {
-                    // Same large format
-                    if direct_eb != fp_eb || direct_sb != fp_sb {
-                        continue;
-                    }
-
-                    // Check if direct_arg is the same as small_arg (same original real value)
-                    let same_original = direct_arg == small_arg || {
-                        if let (Some(d1), Some(d2)) =
-                            (manager.get(small_arg), manager.get(direct_arg))
-                        {
-                            match (&d1.kind, &d2.kind) {
-                                (TermKind::RealConst(v1), TermKind::RealConst(v2)) => {
-                                    if v1 == v2 {
-                                        true
-                                    } else if let (Some(f1), Some(f2)) = (v1.to_f64(), v2.to_f64())
-                                    {
-                                        (f1 - f2).abs() < 1e-15
-                                    } else {
-                                        false
-                                    }
-                                }
-                                _ => false,
-                            }
-                        } else {
-                            false
-                        }
-                    };
-
-                    if !same_original {
-                        continue;
-                    }
-
-                    // Check if indirect (fp_result) and direct results are asserted equal
-                    let results_equal = fp_result == large_result_direct
-                        || fp_equalities.iter().any(|&(l, r)| {
-                            (l == fp_result && r == large_result_direct)
-                                || (l == large_result_direct && r == fp_result)
-                        });
-
-                    if results_equal {
-                        // Check if the value loses precision in the small format
-                        if let Some(real_data) = manager.get(small_arg) {
-                            if let TermKind::RealConst(r) = &real_data.kind {
-                                if let Some(val) = r.to_f64() {
-                                    let as_f32 = val as f32;
-                                    let back_to_f64 = as_f32 as f64;
-                                    if (val - back_to_f64).abs() > f64::EPSILON {
-                                        return true; // Precision loss conflict
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        if Self::has_lossy_chained_conversion(
+            &real_to_fp_conversions,
+            &fp_conversions,
+            &fp_equalities,
+            manager,
+        ) {
+            return true;
         }
 
         // Simplified fp_08 check: Track precision loss through literal values
-        // If two variables should be equal but one went through a smaller precision format
-        for &(small_arg, small_eb, small_sb, small_result) in &real_to_fp_conversions {
-            // Get the real value being converted to small format
-            let small_value = if let Some(d) = manager.get(small_arg) {
-                if let TermKind::RealConst(r) = &d.kind {
-                    r.to_f64()
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            let Some(small_val) = small_value else {
-                continue;
-            };
-
-            // Check if this value loses precision in the small format
-            let as_small = small_val as f32;
-            let back_to_large = as_small as f64;
-            if (small_val - back_to_large).abs() <= f64::EPSILON {
-                continue; // No precision loss, skip
-            }
-
-            // This value loses precision. Check if there's a larger format conversion
-            // from the small result that's asserted equal to a direct conversion
-            // First check in real_to_fp_conversions
-            for &(large_arg, large_eb, large_sb, large_result) in &real_to_fp_conversions {
-                // Skip if not a larger format
-                if large_eb <= small_eb && large_sb <= small_sb {
-                    continue;
-                }
-
-                // Check if large_arg is the small_result (or equal via equalities)
-                let is_chain = large_arg == small_result
-                    || fp_equalities.iter().any(|&(l, r)| {
-                        (l == large_arg && r == small_result)
-                            || (l == small_result && r == large_arg)
-                    });
-
-                if !is_chain {
-                    continue;
-                }
-
-                // Check if there's another conversion to large format from the same real value
-                // that's asserted equal to large_result
-                for &(direct_arg, direct_eb, direct_sb, direct_result) in &real_to_fp_conversions {
-                    if direct_eb != large_eb || direct_sb != large_sb {
-                        continue;
-                    }
-
-                    // Check if direct_arg has the same value as small_arg
-                    let direct_val = if let Some(d) = manager.get(direct_arg) {
-                        if let TermKind::RealConst(r) = &d.kind {
-                            r.to_f64()
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-
-                    let Some(dval) = direct_val else { continue };
-                    if (dval - small_val).abs() > f64::EPSILON {
-                        continue; // Different value
-                    }
-
-                    // Same value! Check if large_result and direct_result are asserted equal
-                    let are_equal = large_result == direct_result
-                        || fp_equalities.iter().any(|&(l, r)| {
-                            (l == large_result && r == direct_result)
-                                || (l == direct_result && r == large_result)
-                        });
-
-                    if are_equal {
-                        return true; // Precision loss conflict!
-                    }
-                }
-            }
-
-            // Also check in fp_conversions (FpToFp) for the large conversion
-            for &(fp_src, fp_eb, fp_sb, fp_result) in &fp_conversions {
-                // Skip if not a larger format
-                if fp_eb <= small_eb && fp_sb <= small_sb {
-                    continue;
-                }
-
-                // Check if fp_src is the small_result (or equal via equalities)
-                let is_chain = fp_src == small_result
-                    || fp_equalities.iter().any(|&(l, r)| {
-                        (l == fp_src && r == small_result) || (l == small_result && r == fp_src)
-                    });
-
-                if !is_chain {
-                    continue;
-                }
-
-                // Check if there's a direct RealToFp to the same large format with same real value
-                // that's asserted equal to fp_result
-                for &(direct_arg, direct_eb, direct_sb, direct_result) in &real_to_fp_conversions {
-                    if direct_eb != fp_eb || direct_sb != fp_sb {
-                        continue;
-                    }
-
-                    // Check if direct_arg has the same value as small_arg
-                    let direct_val = if let Some(d) = manager.get(direct_arg) {
-                        if let TermKind::RealConst(r) = &d.kind {
-                            r.to_f64()
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-
-                    let Some(dval) = direct_val else { continue };
-                    if (dval - small_val).abs() > f64::EPSILON {
-                        continue; // Different value
-                    }
-
-                    // Same value! Check if fp_result and direct_result are asserted equal
-                    let are_equal = fp_result == direct_result
-                        || fp_equalities.iter().any(|&(l, r)| {
-                            (l == fp_result && r == direct_result)
-                                || (l == direct_result && r == fp_result)
-                        });
-
-                    if are_equal {
-                        return true; // Precision loss conflict!
-                    }
-                }
-            }
+        // across both RealToFp and FpToFp widening conversions.
+        if Self::has_simplified_lossy_chain(
+            &real_to_fp_conversions,
+            &fp_conversions,
+            &fp_equalities,
+            manager,
+        ) {
+            return true;
         }
 
         // Check 4b: Direct fp_08 pattern - simplified detection
         // For any two FP variables asserted equal, check if one went through smaller precision
         for &(eq_lhs, eq_rhs) in &fp_equalities {
-            // Try to find the conversion source for each side
             let lhs_source = self.find_fp_conversion_source(
                 eq_lhs,
                 manager,
@@ -648,22 +339,13 @@ impl FpGoal<'_> {
                 &real_to_fp_conversions,
             );
 
-            // Check if one went through smaller precision and one is direct
             if let (Some((lhs_val, lhs_through_small)), Some((rhs_val, rhs_through_small))) =
                 (lhs_source, rhs_source)
+                && (lhs_val - rhs_val).abs() < 1e-15
+                && lhs_through_small != rhs_through_small
+                && loses_f32_precision(lhs_val)
             {
-                // Same original value?
-                if (lhs_val - rhs_val).abs() < 1e-15 {
-                    // One through small, one direct?
-                    if lhs_through_small != rhs_through_small {
-                        // Check if value loses precision in float32
-                        let as_f32 = lhs_val as f32;
-                        let back_to_f64 = as_f32 as f64;
-                        if (lhs_val - back_to_f64).abs() > f64::EPSILON {
-                            return true; // Precision loss conflict!
-                        }
-                    }
-                }
+                return true; // Precision loss conflict!
             }
         }
 
@@ -727,81 +409,40 @@ impl FpGoal<'_> {
 
         // Final fp_08 check: Direct analysis of precision loss through format conversion chains
         // Pattern: A value converted to small format (lossy) -> large format != same value directly to large format
-        // We look for chains where the small format conversion loses precision
         for &(small_real_arg, small_eb, small_sb, small_result) in &real_to_fp_conversions {
-            // Get the real value being converted to small format
-            let small_real_val = if let Some(d) = manager.get(small_real_arg) {
-                if let TermKind::RealConst(r) = &d.kind {
-                    r.to_f64()
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            let Some(real_val) = small_real_val else {
+            let Some(real_val) = real_const_f64(small_real_arg, manager) else {
                 continue;
             };
-
-            // Check if this value loses precision in the small format
-            let as_small = real_val as f32;
-            let back_to_large = as_small as f64;
-            if (real_val - back_to_large).abs() <= f64::EPSILON {
+            if !loses_f32_precision(real_val) {
                 continue; // No precision loss, skip
             }
 
-            // This value loses precision in small format (e.g., float32)
             // Look for FpToFp chain: small_result -> large_result
             for &(chain_src, chain_eb, chain_sb, chain_result) in &fp_conversions {
-                // Check if chain_src == small_result (direct or via equality)
-                let is_chain_src = chain_src == small_result
-                    || fp_equalities.iter().any(|&(l, r)| {
-                        (l == chain_src && r == small_result)
-                            || (l == small_result && r == chain_src)
-                    });
-
-                if !is_chain_src || chain_eb <= small_eb || chain_sb <= small_sb {
+                if !terms_asserted_equal(chain_src, small_result, &fp_equalities)
+                    || chain_eb <= small_eb
+                    || chain_sb <= small_sb
+                {
                     continue;
                 }
 
-                // We have: real_val -> small_result -> chain_result (lossy chain)
-                // Now look for: real_val -> direct_result (direct conversion to same large format)
+                // Look for direct conversion to the same large format from the same real value
                 for &(direct_real_arg, direct_eb, direct_sb, direct_result) in
                     &real_to_fp_conversions
                 {
                     if direct_eb != chain_eb || direct_sb != chain_sb {
                         continue;
                     }
-
-                    // Check if direct_real_arg has the same value as small_real_arg
-                    let direct_real_val = if let Some(d) = manager.get(direct_real_arg) {
-                        if let TermKind::RealConst(r) = &d.kind {
-                            r.to_f64()
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-
-                    let Some(direct_val) = direct_real_val else {
+                    let Some(direct_val) = real_const_f64(direct_real_arg, manager) else {
                         continue;
                     };
-                    if (real_val - direct_val).abs() > f64::EPSILON {
-                        continue; // Different real value
-                    }
-
-                    // Same real value! Check if chain_result == direct_result is asserted
-                    // Use BFS to find transitive equality through any number of hops
-                    let are_transitively_equal = Self::are_terms_equal_transitively(
-                        chain_result,
-                        direct_result,
-                        &fp_equalities,
-                    );
-
-                    if are_transitively_equal {
-                        // chain_result (lossy) == direct_result (lossless) is impossible!
+                    if (real_val - direct_val).abs() <= f64::EPSILON
+                        && Self::are_terms_equal_transitively(
+                            chain_result,
+                            direct_result,
+                            &fp_equalities,
+                        )
+                    {
                         return true;
                     }
                 }
@@ -809,6 +450,108 @@ impl FpGoal<'_> {
         }
 
         false
+    }
+
+    /// Detect a lossy conversion chain (`real -> small_fp -> large_fp`) equated
+    /// with a direct conversion (`real -> large_fp`), where the widening step
+    /// appears in either `real_to_fp_conversions` or `fp_conversions`.
+    fn has_lossy_chained_conversion(
+        real_to_fp_conversions: &[(TermId, u32, u32, TermId)],
+        fp_conversions: &[(TermId, u32, u32, TermId)],
+        fp_equalities: &[(TermId, TermId)],
+        manager: &TermManager,
+    ) -> bool {
+        for &(small_arg, small_eb, small_sb, small_result) in real_to_fp_conversions {
+            if !manager
+                .get(small_arg)
+                .is_some_and(|d| matches!(d.kind, TermKind::RealConst(_)))
+            {
+                continue;
+            }
+            for &(large_arg, large_eb, large_sb, large_result_indirect) in
+                real_to_fp_conversions.iter().chain(fp_conversions.iter())
+            {
+                if (large_eb <= small_eb && large_sb <= small_sb)
+                    || !terms_asserted_equal(large_arg, small_result, fp_equalities)
+                {
+                    continue;
+                }
+                for &(direct_arg, direct_eb, direct_sb, large_result_direct) in
+                    real_to_fp_conversions
+                {
+                    if direct_eb == large_eb
+                        && direct_sb == large_sb
+                        && same_real_const(small_arg, direct_arg, manager)
+                        && terms_asserted_equal(
+                            large_result_indirect,
+                            large_result_direct,
+                            fp_equalities,
+                        )
+                        && real_const_f64(small_arg, manager).is_some_and(loses_f32_precision)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Detect a lossy conversion chain by matching `f64` literal values within
+    /// `f64::EPSILON`, checking widening steps in both `real_to_fp_conversions`
+    /// and `fp_conversions`.
+    fn has_simplified_lossy_chain(
+        real_to_fp_conversions: &[(TermId, u32, u32, TermId)],
+        fp_conversions: &[(TermId, u32, u32, TermId)],
+        fp_equalities: &[(TermId, TermId)],
+        manager: &TermManager,
+    ) -> bool {
+        for &(small_arg, small_eb, small_sb, small_result) in real_to_fp_conversions {
+            let Some(small_val) = real_const_f64(small_arg, manager) else {
+                continue;
+            };
+            if !loses_f32_precision(small_val) {
+                continue;
+            }
+            for &(large_arg, large_eb, large_sb, large_result) in
+                real_to_fp_conversions.iter().chain(fp_conversions.iter())
+            {
+                if (large_eb <= small_eb && large_sb <= small_sb)
+                    || !terms_asserted_equal(large_arg, small_result, fp_equalities)
+                {
+                    continue;
+                }
+                for &(direct_arg, direct_eb, direct_sb, direct_result) in real_to_fp_conversions {
+                    if direct_eb != large_eb || direct_sb != large_sb {
+                        continue;
+                    }
+                    let Some(dval) = real_const_f64(direct_arg, manager) else {
+                        continue;
+                    };
+                    if (dval - small_val).abs() <= f64::EPSILON
+                        && terms_asserted_equal(large_result, direct_result, fp_equalities)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Test `pred` against `term` and every 1-hop neighbor of `term` in `equalities`.
+    fn any_eq_class_member(
+        term: TermId,
+        equalities: &[(TermId, TermId)],
+        mut pred: impl FnMut(TermId) -> bool,
+    ) -> bool {
+        if pred(term) {
+            return true;
+        }
+        equalities
+            .iter()
+            .filter_map(|&eq| eq_other(term, eq))
+            .any(pred)
     }
 
     /// Check if a source term went through a smaller FP format
@@ -820,27 +563,14 @@ impl FpGoal<'_> {
         manager: &TermManager,
         equalities: &[(TermId, TermId)],
     ) -> bool {
-        if let Some(term_data) = manager.get(source) {
-            if let TermKind::FpToFp { eb, sb, .. } = &term_data.kind {
-                return *eb < target_eb || *sb < target_sb;
-            }
-        }
-        // Check via equality constraints
-        for &(eq_lhs, eq_rhs) in equalities {
-            let to_check = if eq_lhs == source {
-                eq_rhs
-            } else if eq_rhs == source {
-                eq_lhs
-            } else {
-                continue;
-            };
-            if let Some(term_data) = manager.get(to_check) {
-                if let TermKind::FpToFp { eb, sb, .. } = &term_data.kind {
-                    return *eb < target_eb || *sb < target_sb;
-                }
-            }
-        }
-        false
+        Self::any_eq_class_member(source, equalities, |t| {
+            manager.get(t).is_some_and(|td| {
+                matches!(
+                    td.kind,
+                    TermKind::FpToFp { eb, sb, .. } if eb < target_eb || sb < target_sb
+                )
+            })
+        })
     }
 
     /// Check if term is directly converted from a real value
@@ -850,26 +580,11 @@ impl FpGoal<'_> {
         manager: &TermManager,
         equalities: &[(TermId, TermId)],
     ) -> bool {
-        if let Some(term_data) = manager.get(term) {
-            if matches!(term_data.kind, TermKind::RealToFp { .. }) {
-                return true;
-            }
-        }
-        for &(eq_lhs, eq_rhs) in equalities {
-            let to_check = if eq_lhs == term {
-                eq_rhs
-            } else if eq_rhs == term {
-                eq_lhs
-            } else {
-                continue;
-            };
-            if let Some(term_data) = manager.get(to_check) {
-                if matches!(term_data.kind, TermKind::RealToFp { .. }) {
-                    return true;
-                }
-            }
-        }
-        false
+        Self::any_eq_class_member(term, equalities, |t| {
+            manager
+                .get(t)
+                .is_some_and(|td| matches!(td.kind, TermKind::RealToFp { .. }))
+        })
     }
 
     /// Check if converting a value would lose precision in float32
@@ -880,18 +595,8 @@ impl FpGoal<'_> {
         equalities: &[(TermId, TermId)],
         real_to_fp: &[(TermId, u32, u32, TermId)],
     ) -> bool {
-        // Get the original real value
-        if let Some(val) =
-            self.get_original_real_value_from_term(term, manager, equalities, real_to_fp)
-        {
-            // Convert to f32 and back to see if precision is lost
-            let as_f32 = val as f32;
-            let back_to_f64 = as_f32 as f64;
-            if (val - back_to_f64).abs() > f64::EPSILON {
-                return true;
-            }
-        }
-        false
+        self.get_original_real_value_from_term(term, manager, equalities, real_to_fp)
+            .is_some_and(loses_f32_precision)
     }
 
     /// Get the original real value from a term
@@ -902,46 +607,26 @@ impl FpGoal<'_> {
         equalities: &[(TermId, TermId)],
         real_to_fp: &[(TermId, u32, u32, TermId)],
     ) -> Option<f64> {
-        // Check direct RealToFp
-        if let Some(term_data) = manager.get(term) {
-            if let TermKind::RealToFp { arg, .. } = &term_data.kind {
-                if let Some(arg_data) = manager.get(*arg) {
-                    if let TermKind::RealConst(r) = &arg_data.kind {
-                        return r.to_f64();
-                    }
-                }
+        let direct_real_to_fp = |t: TermId| -> Option<f64> {
+            if let TermKind::RealToFp { arg, .. } = &manager.get(t)?.kind {
+                return real_const_f64(*arg, manager);
             }
+            None
+        };
+        if let Some(val) = direct_real_to_fp(term) {
+            return Some(val);
         }
-        // Check via equalities
-        for &(eq_lhs, eq_rhs) in equalities {
-            let to_check = if eq_lhs == term {
-                eq_rhs
-            } else if eq_rhs == term {
-                eq_lhs
-            } else {
-                continue;
-            };
-            if let Some(term_data) = manager.get(to_check) {
-                if let TermKind::RealToFp { arg, .. } = &term_data.kind {
-                    if let Some(arg_data) = manager.get(*arg) {
-                        if let TermKind::RealConst(r) = &arg_data.kind {
-                            return r.to_f64();
-                        }
-                    }
-                }
-            }
+        if let Some(val) = equalities
+            .iter()
+            .filter_map(|&eq| eq_other(term, eq))
+            .find_map(direct_real_to_fp)
+        {
+            return Some(val);
         }
-        // Check via real_to_fp tracking
-        for &(real_arg, _, _, result) in real_to_fp {
-            if result == term {
-                if let Some(arg_data) = manager.get(real_arg) {
-                    if let TermKind::RealConst(r) = &arg_data.kind {
-                        return r.to_f64();
-                    }
-                }
-            }
-        }
-        None
+        real_to_fp
+            .iter()
+            .filter(|&&(_, _, _, result)| result == term)
+            .find_map(|&(real_arg, _, _, _)| real_const_f64(real_arg, manager))
     }
 
     /// Find the conversion source for an FP term
@@ -954,100 +639,41 @@ impl FpGoal<'_> {
         fp_conversions: &[(TermId, u32, u32, TermId)],
         real_to_fp_conversions: &[(TermId, u32, u32, TermId)],
     ) -> Option<(f64, bool)> {
-        // Helper to check if two terms match directly or via equalities
-        let terms_match = |a: TermId, b: TermId| -> bool {
-            a == b
-                || equalities
-                    .iter()
-                    .any(|&(l, r)| (l == a && r == b) || (l == b && r == a))
+        let find_smaller_real = |src: TermId, eb: u32, sb: u32| -> Option<f64> {
+            real_to_fp_conversions.iter().find_map(
+                |&(inner_arg, inner_eb, inner_sb, inner_result)| {
+                    if terms_asserted_equal(inner_result, src, equalities)
+                        && inner_eb < eb
+                        && inner_sb < sb
+                    {
+                        real_const_f64(inner_arg, manager)
+                    } else {
+                        None
+                    }
+                },
+            )
         };
 
-        // Helper to get RealConst value from a term
-        let get_real_value = |t: TermId| -> Option<f64> {
-            if let Some(data) = manager.get(t) {
-                if let TermKind::RealConst(r) = &data.kind {
-                    return r.to_f64();
-                }
-            }
-            None
-        };
-
-        // Check if term is in real_to_fp_conversions (eb=11, sb=53 for float64)
+        // Check if term (directly or via a 1-hop equality) is in real_to_fp_conversions (float64)
         for &(real_arg, eb, sb, result) in real_to_fp_conversions {
-            if terms_match(result, term) && eb == 11 && sb == 53 {
-                // Check if real_arg is a RealConst (direct conversion from real)
-                if let Some(val) = get_real_value(real_arg) {
-                    return Some((val, false)); // Direct conversion, no precision loss path
+            if terms_asserted_equal(result, term, equalities) && eb == 11 && sb == 53 {
+                if let Some(val) = real_const_f64(real_arg, manager) {
+                    return Some((val, false));
                 }
-
-                // Check if real_arg is a variable that came from a smaller format conversion
-                // This handles: x64_1 = to_fp(11, 53)(x32) where real_arg = x32
-                // and x32 = to_fp(8, 24)(real_value)
-                for &(inner_arg, inner_eb, inner_sb, inner_result) in real_to_fp_conversions {
-                    if terms_match(inner_result, real_arg) && inner_eb < eb && inner_sb < sb {
-                        // real_arg came from a smaller precision conversion
-                        if let Some(val) = get_real_value(inner_arg) {
-                            return Some((val, true)); // Went through smaller precision
-                        }
-                    }
+                if let Some(val) = find_smaller_real(real_arg, eb, sb) {
+                    return Some((val, true));
                 }
             }
         }
 
-        // Check if term is in fp_conversions (FpToFp from a smaller format)
+        // Check if term (directly or via a 1-hop equality) is in fp_conversions (FpToFp to float64)
         for &(fp_src, eb, sb, result) in fp_conversions {
-            if terms_match(result, term) && eb == 11 && sb == 53 {
-                // This is a conversion to float64 from another FP format
-                // Check if fp_src came from a smaller format RealToFp
-                for &(real_arg, src_eb, src_sb, src_result) in real_to_fp_conversions {
-                    if terms_match(fp_src, src_result) && src_eb < 11 && src_sb < 53 {
-                        // fp_src came from a smaller precision RealToFp
-                        if let Some(val) = get_real_value(real_arg) {
-                            return Some((val, true)); // Went through smaller precision
-                        }
-                    }
-                }
-            }
-        }
-
-        // Also check via equalities - term might be equal to a conversion result
-        for &(eq_lhs, eq_rhs) in equalities {
-            let other = if eq_lhs == term {
-                eq_rhs
-            } else if eq_rhs == term {
-                eq_lhs
-            } else {
-                continue;
-            };
-
-            // Check if other is in real_to_fp_conversions (float64)
-            for &(real_arg, eb, sb, result) in real_to_fp_conversions {
-                if result == other && eb == 11 && sb == 53 {
-                    if let Some(val) = get_real_value(real_arg) {
-                        return Some((val, false));
-                    }
-                    // Check chain through smaller format
-                    for &(inner_arg, inner_eb, inner_sb, inner_result) in real_to_fp_conversions {
-                        if terms_match(inner_result, real_arg) && inner_eb < eb && inner_sb < sb {
-                            if let Some(val) = get_real_value(inner_arg) {
-                                return Some((val, true));
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Check if other is in fp_conversions (FpToFp to float64)
-            for &(fp_src, eb, sb, result) in fp_conversions {
-                if result == other && eb == 11 && sb == 53 {
-                    for &(real_arg, src_eb, src_sb, src_result) in real_to_fp_conversions {
-                        if terms_match(fp_src, src_result) && src_eb < 11 && src_sb < 53 {
-                            if let Some(val) = get_real_value(real_arg) {
-                                return Some((val, true));
-                            }
-                        }
-                    }
-                }
+            if terms_asserted_equal(result, term, equalities)
+                && eb == 11
+                && sb == 53
+                && let Some(val) = find_smaller_real(fp_src, 11, 53)
+            {
+                return Some((val, true));
             }
         }
 

@@ -67,6 +67,7 @@
 //! Reference: none -- unlike most of this crate, this is Nixie's own
 //! incomplete FP conflict search rather than a port of a single Z3 routine.
 
+use super::{eq_other, real_const_f64};
 use crate::prelude::*;
 use nixie_core::ast::{RoundingMode, TermId, TermKind, TermManager};
 use num_traits::ToPrimitive;
@@ -192,54 +193,37 @@ impl FpGoal<'_> {
                                     fp_literals.insert(*rhs, val);
                                 }
 
-                                // Check for FP operation results
-                                if let Some(rhs_data) = manager.get(*rhs) {
-                                    match &rhs_data.kind {
-                                        TermKind::FpAdd(rm, x, y) => {
-                                            fp_additions.push((*lhs, *x, *y, *lhs, *rm));
-                                            rounding_add_results.insert((*x, *y, *rm), *lhs);
+                                // Check for FP operation results on either side of the equality
+                                for (op_side, res_side) in [(*rhs, *lhs), (*lhs, *rhs)] {
+                                    if let Some(op_data) = manager.get(op_side) {
+                                        match &op_data.kind {
+                                            TermKind::FpAdd(rm, x, y) => {
+                                                fp_additions
+                                                    .push((res_side, *x, *y, res_side, *rm));
+                                                rounding_add_results
+                                                    .insert((*x, *y, *rm), res_side);
+                                            }
+                                            TermKind::FpDiv(rm, x, y) => {
+                                                fp_divisions
+                                                    .push((res_side, *x, *y, res_side, *rm));
+                                            }
+                                            TermKind::FpMul(rm, x, y) => {
+                                                fp_multiplications
+                                                    .push((res_side, *x, *y, res_side, *rm));
+                                            }
+                                            TermKind::FpSub(_, x, y) => {
+                                                // Track: (lhs_operand, rhs_operand, result)
+                                                fp_subtractions.push((*x, *y, res_side));
+                                            }
+                                            TermKind::FpToFp { arg, eb, sb, .. } => {
+                                                fp_conversions.push((*arg, *eb, *sb, res_side));
+                                            }
+                                            TermKind::RealToFp { arg, eb, sb, .. } => {
+                                                real_to_fp_conversions
+                                                    .push((*arg, *eb, *sb, res_side));
+                                            }
+                                            _ => {}
                                         }
-                                        TermKind::FpDiv(rm, x, y) => {
-                                            fp_divisions.push((*lhs, *x, *y, *lhs, *rm));
-                                        }
-                                        TermKind::FpMul(rm, x, y) => {
-                                            fp_multiplications.push((*lhs, *x, *y, *lhs, *rm));
-                                        }
-                                        TermKind::FpSub(_, x, y) => {
-                                            // Track: (lhs_operand, rhs_operand, result)
-                                            fp_subtractions.push((*x, *y, *lhs));
-                                        }
-                                        TermKind::FpToFp { arg, eb, sb, .. } => {
-                                            fp_conversions.push((*arg, *eb, *sb, *lhs));
-                                        }
-                                        TermKind::RealToFp { arg, eb, sb, .. } => {
-                                            real_to_fp_conversions.push((*arg, *eb, *sb, *lhs));
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                                if let Some(lhs_data) = manager.get(*lhs) {
-                                    match &lhs_data.kind {
-                                        TermKind::FpAdd(rm, x, y) => {
-                                            fp_additions.push((*rhs, *x, *y, *rhs, *rm));
-                                            rounding_add_results.insert((*x, *y, *rm), *rhs);
-                                        }
-                                        TermKind::FpDiv(rm, x, y) => {
-                                            fp_divisions.push((*rhs, *x, *y, *rhs, *rm));
-                                        }
-                                        TermKind::FpMul(rm, x, y) => {
-                                            fp_multiplications.push((*rhs, *x, *y, *rhs, *rm));
-                                        }
-                                        TermKind::FpSub(_, x, y) => {
-                                            fp_subtractions.push((*x, *y, *rhs));
-                                        }
-                                        TermKind::FpToFp { arg, eb, sb, .. } => {
-                                            fp_conversions.push((*arg, *eb, *sb, *rhs));
-                                        }
-                                        TermKind::RealToFp { arg, eb, sb, .. } => {
-                                            real_to_fp_conversions.push((*arg, *eb, *sb, *rhs));
-                                        }
-                                        _ => {}
                                     }
                                 }
                             } // end `if in_positive_context`
@@ -421,22 +405,15 @@ impl FpGoal<'_> {
             }
         }
         // Check via equalities
-        for &(eq_lhs, eq_rhs) in equalities {
-            let to_check = if eq_lhs == term {
-                eq_rhs
-            } else if eq_rhs == term {
-                eq_lhs
-            } else {
+        for &eq in equalities {
+            let Some(to_check) = eq_other(term, eq) else {
                 continue;
             };
-            if let Some(term_data) = manager.get(to_check) {
-                if let TermKind::RealToFp { arg, .. } = &term_data.kind {
-                    if let Some(arg_data) = manager.get(*arg) {
-                        if let TermKind::RealConst(r) = &arg_data.kind {
-                            return r.to_f64();
-                        }
-                    }
-                }
+            if let Some(term_data) = manager.get(to_check)
+                && let TermKind::RealToFp { arg, .. } = &term_data.kind
+                && let Some(val) = real_const_f64(*arg, manager)
+            {
+                return Some(val);
             }
         }
         None

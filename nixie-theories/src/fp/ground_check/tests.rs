@@ -302,6 +302,108 @@ fn fp_to_fp_conversion_chain_survives_a_small_stack() {
 }
 
 // ========  ========
-// The narrow (polarity-free) collector: `collect_fp_constraints`.  Same
-// worklist conversion, same rationale – see its doc comment in `check_fp.rs`.
+// Precision-loss conversion chain checks (`check_fp_constraints`, Check 4).
 // ========  ========
+
+#[test]
+fn precision_loss_fp_to_fp_chain_equated_with_direct_f64_is_conflict() {
+    let mut manager = TermManager::new();
+    let f32_sort = manager.sorts.float_sort(8, 24);
+    let f64_sort = manager.sorts.float_sort(11, 53);
+
+    // 1/3 loses precision when rounded through binary32 vs binary64.
+    let one_third = manager.mk_real(Rational64::new(1, 3));
+    let x32 = manager.mk_var("x32", f32_sort);
+    let x64_indirect = manager.mk_var("x64_indirect", f64_sort);
+    let x64_direct = manager.mk_var("x64_direct", f64_sort);
+
+    let to_f32 = manager.mk_real_to_fp(RoundingMode::RNE, one_third, 8, 24);
+    let widen = manager.mk_fp_to_fp(RoundingMode::RNE, x32, 11, 53);
+    let to_f64 = manager.mk_real_to_fp(RoundingMode::RNE, one_third, 11, 53);
+
+    let assertions = vec![
+        manager.mk_eq(x32, to_f32),
+        manager.mk_eq(x64_indirect, widen),
+        manager.mk_eq(x64_direct, to_f64),
+        manager.mk_eq(x64_indirect, x64_direct),
+    ];
+
+    let mut cache = FxHashMap::default();
+    let mut goal = FpGoal {
+        assertions: &assertions,
+        fp_constraint_cache: &mut cache,
+    };
+    assert!(
+        goal.check_fp_constraints(&manager),
+        "equating binary32-widened 1/3 with direct binary64 1/3 must be a conflict"
+    );
+}
+
+#[test]
+fn exact_value_fp_to_fp_chain_equated_with_direct_f64_is_not_conflict() {
+    let mut manager = TermManager::new();
+    let f32_sort = manager.sorts.float_sort(8, 24);
+    let f64_sort = manager.sorts.float_sort(11, 53);
+
+    // 1/2 is exact in both binary32 and binary64.
+    let half = manager.mk_real(Rational64::new(1, 2));
+    let x32 = manager.mk_var("x32", f32_sort);
+    let x64_indirect = manager.mk_var("x64_indirect", f64_sort);
+    let x64_direct = manager.mk_var("x64_direct", f64_sort);
+
+    let to_f32 = manager.mk_real_to_fp(RoundingMode::RNE, half, 8, 24);
+    let widen = manager.mk_fp_to_fp(RoundingMode::RNE, x32, 11, 53);
+    let to_f64 = manager.mk_real_to_fp(RoundingMode::RNE, half, 11, 53);
+
+    let assertions = vec![
+        manager.mk_eq(x32, to_f32),
+        manager.mk_eq(x64_indirect, widen),
+        manager.mk_eq(x64_direct, to_f64),
+        manager.mk_eq(x64_indirect, x64_direct),
+    ];
+
+    let mut cache = FxHashMap::default();
+    let mut goal = FpGoal {
+        assertions: &assertions,
+        fp_constraint_cache: &mut cache,
+    };
+    assert!(
+        !goal.check_fp_constraints(&manager),
+        "exact binary32 value 1/2 must not trigger a precision-loss conflict"
+    );
+}
+
+#[test]
+fn precision_loss_transitive_equality_chain_is_conflict() {
+    let mut manager = TermManager::new();
+    let f32_sort = manager.sorts.float_sort(8, 24);
+    let f64_sort = manager.sorts.float_sort(11, 53);
+
+    let one_tenth = manager.mk_real(Rational64::new(1, 10));
+    let x32 = manager.mk_var("x32", f32_sort);
+    let x64_a = manager.mk_var("x64_a", f64_sort);
+    let x64_mid = manager.mk_var("x64_mid", f64_sort);
+    let x64_b = manager.mk_var("x64_b", f64_sort);
+
+    let to_f32 = manager.mk_real_to_fp(RoundingMode::RNE, one_tenth, 8, 24);
+    let widen = manager.mk_fp_to_fp(RoundingMode::RNE, x32, 11, 53);
+    let to_f64 = manager.mk_real_to_fp(RoundingMode::RNE, one_tenth, 11, 53);
+
+    let assertions = vec![
+        manager.mk_eq(x32, to_f32),
+        manager.mk_eq(x64_a, widen),
+        manager.mk_eq(x64_b, to_f64),
+        manager.mk_eq(x64_a, x64_mid),
+        manager.mk_eq(x64_mid, x64_b),
+    ];
+
+    let mut cache = FxHashMap::default();
+    let mut goal = FpGoal {
+        assertions: &assertions,
+        fp_constraint_cache: &mut cache,
+    };
+    assert!(
+        goal.check_fp_constraints(&manager),
+        "transitively equated lossy and lossless conversions must be detected"
+    );
+}
