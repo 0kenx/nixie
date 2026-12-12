@@ -15,6 +15,13 @@ Recorded measurements: [`agent/memory/studies/2026-12-11-spacer-mbp.md`](../../a
 Where the remaining time goes (three failure classes, the SMT-layer gap
 behind `LRA-Lin`, and a mechanism measured and reverted):
 [`agent/memory/studies/2026-12-12-smt-fixed-equality-gap.md`](../../agent/memory/studies/2026-12-12-smt-fixed-equality-gap.md).
+Why the enumerated-selector `LRA-Lin` queries stay open (conflicts only the
+final check sees, ~6 ms each, a thousand of them):
+[`agent/memory/studies/2026-12-12-final-check-only-conflicts.md`](../../agent/memory/studies/2026-12-12-final-check-only-conflicts.md).
+The fifteen `unknown` answers: none is a timeout, ten have a validated `sat`
+verdict, and they leave by two Spacer exits and a model the honesty gate
+keeps refusing (the first lead to take):
+[`agent/memory/studies/2026-12-12-fifteen-unknowns.md`](../../agent/memory/studies/2026-12-12-fifteen-unknowns.md).
 
 ## Files
 

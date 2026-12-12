@@ -182,8 +182,13 @@ Reverted in full (`nixie-sat`, `nixie-theories`, `nixie-solver`).
    live simplex bounds, which are popped with their scope; a liveness test
    (`trail_idx_of(var).is_some()`) is the honest guard if any of them is
    ever fed reasons from elsewhere.
-5. What makes z3's raw `smt` engine solve this in 74 conflicts is still
-   unknown; the parameter sweep in finding 3 rules out the obvious answers.
+5. What makes z3's raw `smt` engine solve this in 74 conflicts is answered
+   by `agent/memory/studies/2026-12-12-final-check-only-conflicts.md`:
+   equalities are EUF atoms there (two auxiliary bounds and three clauses per
+   equality, tried true first), and the facts our search pays a from-scratch
+   final check for are congruence propagations in z3. That study also
+   measures why neither the clause shape nor eager tracker conflicts close
+   the instance on their own.
 
 ## Reproduction
 
