@@ -12,6 +12,9 @@ Specification: [`spec/system/model-checking.md`](../../spec/system/model-checkin
 Corpus guide: [`agent/memory/guides/corpora.md`](../../agent/memory/guides/corpora.md).
 Recorded measurements: [`agent/memory/studies/2026-12-11-spacer-mbp.md`](../../agent/memory/studies/2026-12-11-spacer-mbp.md),
 [`agent/memory/studies/2026-12-12-spacer-incremental-gg.md`](../../agent/memory/studies/2026-12-12-spacer-incremental-gg.md).
+Where the remaining time goes (three failure classes, the SMT-layer gap
+behind `LRA-Lin`, and a mechanism measured and reverted):
+[`agent/memory/studies/2026-12-12-smt-fixed-equality-gap.md`](../../agent/memory/studies/2026-12-12-smt-fixed-equality-gap.md).
 
 ## Files
 

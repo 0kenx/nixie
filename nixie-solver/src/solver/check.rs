@@ -87,8 +87,16 @@ impl Solver {
             for (term, var) in self.bv.debug_bool_nodes() {
                 let _ = writeln!(out, "bool {term:?} var={}", var.index());
             }
+            let printer = nixie_core::smtlib::Printer::new(manager);
             for (term, var) in self.atoms.term_to_var.iter() {
-                let _ = writeln!(out, "t2v {term:?} var={}", var.index());
+                // The atom's SMT-LIB text follows the mapping so a decision
+                // trace's variable numbers can be read without the term table.
+                let _ = writeln!(
+                    out,
+                    "t2v {term:?} var={} # {}",
+                    var.index(),
+                    printer.print_term(*term)
+                );
             }
             let _ = std::fs::write(path, out);
             tracing::debug!("c [dump-terms] sidecar -> {path}");

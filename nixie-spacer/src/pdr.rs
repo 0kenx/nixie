@@ -146,6 +146,8 @@ pub struct SpacerStats {
     pub num_under_approx_hits: u32,
     /// Number of SMT queries avoided via under-approximation
     pub num_under_approx_avoided_queries: u32,
+    /// Deepest POB recursion depth reached
+    pub max_depth: usize,
     /// Total solving time (microseconds)
     pub total_time_us: u64,
     /// Time spent in reachability checks (microseconds)
@@ -274,7 +276,23 @@ impl<'a> Spacer<'a> {
     /// surfaced honestly as [`SpacerResult::Unknown`] rather than being
     /// collapsed into a (potentially unsound) Safe/Unsafe answer.
     pub fn solve(&mut self) -> Result<SpacerResult, SpacerError> {
-        match self.solve_inner() {
+        let started = nixie_time::Instant::now();
+        let result = self.solve_inner();
+        debug!(
+            "Spacer: done in {:?}: levels {} pobs {} blocked {} smt {} lemmas {} reach {} mic {} \
+             ctg {} max_depth {}",
+            started.elapsed(),
+            self.stats.num_frames,
+            self.stats.num_pobs,
+            self.stats.num_blocked,
+            self.stats.num_smt_queries,
+            self.stats.num_lemmas,
+            self.stats.num_under_approx_states,
+            self.stats.num_mic_attempts,
+            self.stats.num_ctg_strengthenings,
+            self.stats.max_depth
+        );
+        match result {
             Err(SpacerError::Smt(SmtError::Unknown)) | Err(SpacerError::ResourceLimit) => {
                 Ok(SpacerResult::Unknown)
             }
@@ -337,8 +355,12 @@ impl<'a> Spacer<'a> {
         self.stats.num_frames = self.stats.num_frames.saturating_add(1);
 
         // Main PDR/Spacer loop at `current_level >= 1`.
+        let started = nixie_time::Instant::now();
         loop {
             self.check_limits()?;
+            if tracing::enabled!(tracing::Level::TRACE) {
+                self.trace_progress("level", started);
+            }
 
             match self.check_and_block_queries()? {
                 QueryCheckResult::Unsafe => return Ok(SpacerResult::Unsafe),
@@ -1282,6 +1304,12 @@ impl<'a> Spacer<'a> {
         if depth > BLOCK_RECURSION_LIMIT {
             return Err(SpacerError::ResourceLimit);
         }
+        if depth > self.stats.max_depth {
+            self.stats.max_depth = depth;
+        }
+        if tracing::enabled!(tracing::Level::DEBUG) && self.stats.num_pobs.is_multiple_of(200) {
+            self.debug_progress();
+        }
         self.check_limits()?;
 
         let (level, pred, post) = {
@@ -1291,6 +1319,17 @@ impl<'a> Spacer<'a> {
                 .ok_or_else(|| SpacerError::Internal("POB not found".to_string()))?;
             (pob.level(), pob.pred, pob.post)
         };
+
+        if tracing::enabled!(tracing::Level::TRACE) {
+            trace!(
+                "Spacer: pob {:?} {:?} level {} depth {} post {}",
+                pob_id,
+                pred,
+                level,
+                depth,
+                self.render(post)
+            );
+        }
 
         // 1. Already blocked by `F_level(pred)`?
         if level >= 1 && self.is_blocked_by_frame(pred, post, level)? {
@@ -1423,15 +1462,14 @@ impl<'a> Spacer<'a> {
         }
         let lemma_id = self.add_lemma_dedup(pred, lemma, target_level);
         if tracing::enabled!(tracing::Level::TRACE) {
-            let printer = nixie_core::smtlib::Printer::new(self.terms);
             trace!(
-                "Spacer: blocked POB {:?} on {:?} at level {} -> lemma {:?} at level {}: {}",
+                "Spacer: blocked {:?} {:?} at {} -> lemma {:?} at {}: {}",
                 pob_id,
                 pred,
                 level,
                 lemma_id,
                 target_level,
-                printer.print_term(lemma)
+                self.render(lemma)
             );
         }
         self.pobs.close(pob_id, lemma_id);
@@ -1822,6 +1860,15 @@ impl<'a> Spacer<'a> {
         let id = self.frames.add_lemma(pred, formula, level);
         self.record_lemma_in_log(pred, level, formula);
         self.stats.num_lemmas = self.stats.num_lemmas.saturating_add(1);
+        if tracing::enabled!(tracing::Level::TRACE) {
+            trace!(
+                "Spacer: lemma {:?} {:?} @ {}: {}",
+                id,
+                pred,
+                level,
+                self.render(formula)
+            );
+        }
 
         // Syntactic and single-bound linear subsumption: deactivate strictly
         // weaker lemmas at `<= level` so `propagate()` does not waste queries
@@ -1867,6 +1914,47 @@ impl<'a> Spacer<'a> {
         }
         self.reach_facts.add(pred, fact, rule_id, false);
         self.stats.num_under_approx_states = self.stats.num_under_approx_states.saturating_add(1);
+        if tracing::enabled!(tracing::Level::TRACE) {
+            trace!("Spacer: reach {:?} += {}", pred, self.render(fact));
+        }
+    }
+
+    /// Emit one `debug!` line of search counters (periodic, survives the CLI watchdog).
+    fn debug_progress(&self) {
+        debug!(
+            "Spacer: progress level {} pobs {} blocked {} smt {} lemmas {} reach {} mic {} \
+             ctg {} max_depth {}",
+            self.frames.current_level(),
+            self.stats.num_pobs,
+            self.stats.num_blocked,
+            self.stats.num_smt_queries,
+            self.stats.num_lemmas,
+            self.stats.num_under_approx_states,
+            self.stats.num_mic_attempts,
+            self.stats.num_ctg_strengthenings,
+            self.stats.max_depth
+        );
+    }
+
+    /// Emit one `trace!` line of search counters for the current iteration.
+    fn trace_progress(&self, what: &str, started: nixie_time::Instant) {
+        trace!(
+            "Spacer: {} {} pobs {} blocked {} smt {} lemmas {} reach {} frames {} in {:?}",
+            what,
+            self.frames.current_level(),
+            self.stats.num_pobs,
+            self.stats.num_blocked,
+            self.stats.num_smt_queries,
+            self.stats.num_lemmas,
+            self.stats.num_under_approx_states,
+            self.stats.num_frames,
+            started.elapsed()
+        );
+    }
+
+    /// Render `term` for a `trace!` event; callers guard with `tracing::enabled!`.
+    fn render(&self, term: TermId) -> String {
+        nixie_core::smtlib::Printer::new(self.terms).print_term(term)
     }
 
     /// Check whether `F_level(pred) ∧ state` is UNSAT using the persistent
