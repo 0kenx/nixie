@@ -32,7 +32,7 @@ pub struct InterpolationConfig {
     pub simplify_interpolants: bool,
     /// Maximum recursion depth for simplifying the computed interpolant.
     ///
-    /// Threaded into [`super::term::InterpolantTerm::simplify_bounded`] by
+    /// Threaded into `super::term::InterpolantTerm::simplify_bounded` by
     /// [`super::interpolator::CraigInterpolator::extract`] whenever
     /// `simplify_interpolants` is set: an interpolant is built directly from
     /// the resolution proof's own structure, whose depth is driven by the

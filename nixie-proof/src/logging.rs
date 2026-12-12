@@ -66,7 +66,7 @@ pub enum LoggingError {
 }
 
 /// Result type for logging operations.
-pub type LoggingResult<T> = Result<T, LoggingError>;
+pub(crate) type LoggingResult<T> = Result<T, LoggingError>;
 
 /// Streams proof steps to a binary log file during solving.
 ///
@@ -169,7 +169,8 @@ impl ProofLogger {
 
     /// Return the number of proof steps written since this logger was created.
     #[must_use]
-    pub fn step_count(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn step_count(&self) -> u64 {
         self.step_count
     }
 

@@ -91,7 +91,8 @@ impl PremiseTracker {
 
     /// Get a premise by ID.
     #[must_use]
-    pub fn get_premise(&self, id: PremiseId) -> Option<&Premise> {
+    #[cfg(test)]
+    pub(crate) fn get_premise(&self, id: PremiseId) -> Option<&Premise> {
         self.premises.get(id.0 as usize)
     }
 
@@ -118,14 +119,9 @@ impl PremiseTracker {
     }
 
     /// Get all active premises.
-    pub fn active_premises(&self) -> impl Iterator<Item = PremiseId> + '_ {
+    #[cfg(test)]
+    pub(crate) fn active_premises(&self) -> impl Iterator<Item = PremiseId> + '_ {
         self.active_premises.iter().copied()
-    }
-
-    /// Get all premises.
-    #[must_use]
-    pub fn all_premises(&self) -> &[Premise] {
-        &self.premises
     }
 
     /// Get the number of premises.
@@ -170,15 +166,18 @@ impl Default for PremiseTracker {
 
 /// Tracks premise dependencies for derived clauses/terms.
 #[derive(Debug, Clone)]
-pub struct PremiseDependency {
+#[cfg(test)]
+pub(crate) struct PremiseDependency {
     /// The set of premises that this clause/term depends on.
     dependencies: FxHashMap<u32, FxHashSet<PremiseId>>,
     /// Next available clause/term ID.
     next_id: u32,
 }
+#[cfg(test)]
 impl PremiseDependency {
     /// Create a new premise dependency tracker.
     #[must_use]
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             dependencies: FxHashMap::default(),
@@ -189,7 +188,8 @@ impl PremiseDependency {
     /// Register a derived clause/term with its premise dependencies.
     ///
     /// Returns a unique ID for this derived item.
-    pub fn add_derived(&mut self, premises: impl IntoIterator<Item = PremiseId>) -> u32 {
+    #[cfg(test)]
+    pub(crate) fn add_derived(&mut self, premises: impl IntoIterator<Item = PremiseId>) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -201,7 +201,8 @@ impl PremiseDependency {
 
     /// Get the premises that a derived item depends on.
     #[must_use]
-    pub fn get_dependencies(&self, id: u32) -> Option<&FxHashSet<PremiseId>> {
+    #[cfg(test)]
+    pub(crate) fn get_dependencies(&self, id: u32) -> Option<&FxHashSet<PremiseId>> {
         self.dependencies.get(&id)
     }
 
@@ -209,7 +210,8 @@ impl PremiseDependency {
     ///
     /// Returns the union of all their premise dependencies.
     #[must_use]
-    pub fn merge_dependencies(&self, ids: &[u32]) -> FxHashSet<PremiseId> {
+    #[cfg(test)]
+    pub(crate) fn merge_dependencies(&self, ids: &[u32]) -> FxHashSet<PremiseId> {
         let mut merged = FxHashSet::default();
         for &id in ids {
             if let Some(deps) = self.dependencies.get(&id) {
@@ -220,6 +222,7 @@ impl PremiseDependency {
     }
 
     /// Clear all dependency information.
+    #[cfg(test)]
     pub fn clear(&mut self) {
         self.dependencies.clear();
         self.next_id = 0;
@@ -227,17 +230,20 @@ impl PremiseDependency {
 
     /// Get the number of tracked derived items.
     #[must_use]
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.dependencies.len()
     }
 
     /// Check if there are no tracked dependencies.
     #[must_use]
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.dependencies.is_empty()
     }
 }
 
+#[cfg(test)]
 impl Default for PremiseDependency {
     fn default() -> Self {
         Self::new()

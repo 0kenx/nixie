@@ -205,7 +205,8 @@ impl Proof {
     ///
     /// Returns `true` if the node was found and updated, `false` otherwise.
     /// This is useful for proof simplification and transformation.
-    pub fn update_conclusion(
+    #[cfg(test)]
+    pub(crate) fn update_conclusion(
         &mut self,
         id: ProofNodeId,
         new_conclusion: impl Into<String>,
@@ -270,16 +271,6 @@ impl Proof {
     #[must_use]
     pub fn node_count(&self) -> usize {
         self.len()
-    }
-
-    /// Get all leaf nodes (axioms - nodes with no premises)
-    #[must_use]
-    pub fn leaf_nodes(&self) -> Vec<ProofNodeId> {
-        self.nodes
-            .iter()
-            .filter(|node| matches!(node.step, ProofStep::Axiom { .. }))
-            .map(|node| node.id)
-            .collect()
     }
 
     /// Get the premises of a node (if it's an inference)
@@ -462,63 +453,12 @@ impl Proof {
             .collect()
     }
 
-    /// Find all nodes with a specific conclusion
-    #[must_use]
-    pub fn find_nodes_by_conclusion(&self, conclusion: &str) -> Vec<ProofNodeId> {
-        self.nodes
-            .iter()
-            .filter(|node| match &node.step {
-                ProofStep::Axiom { conclusion: c } => c == conclusion,
-                ProofStep::Inference { conclusion: c, .. } => c == conclusion,
-            })
-            .map(|node| node.id)
-            .collect()
-    }
-
     /// Get all direct children (premises) of a node
     #[must_use]
     pub fn get_children(&self, node_id: ProofNodeId) -> Vec<ProofNodeId> {
         self.premises(node_id)
             .map(|p| p.to_vec())
             .unwrap_or_default()
-    }
-
-    /// Get all direct parents (dependents) of a node
-    #[must_use]
-    pub fn get_parents(&self, node_id: ProofNodeId) -> Vec<ProofNodeId> {
-        self.get_node(node_id)
-            .map(|node| node.dependents.to_vec())
-            .unwrap_or_default()
-    }
-
-    /// Check if one node is an ancestor of another
-    #[must_use]
-    pub fn is_ancestor(&self, ancestor: ProofNodeId, descendant: ProofNodeId) -> bool {
-        if ancestor == descendant {
-            return false;
-        }
-
-        let mut visited = rustc_hash::FxHashSet::default();
-        let mut queue = std::collections::VecDeque::new();
-        queue.push_back(descendant);
-
-        while let Some(current) = queue.pop_front() {
-            if !visited.insert(current) {
-                continue;
-            }
-
-            if current == ancestor {
-                return true;
-            }
-
-            if let Some(premises) = self.premises(current) {
-                for &premise in premises {
-                    queue.push_back(premise);
-                }
-            }
-        }
-
-        false
     }
 
     /// Get all ancestors of a node (all nodes it depends on)
@@ -557,51 +497,38 @@ impl Proof {
             .count()
     }
 
-    /// Rebuild the internal term cache (useful after deserialization)
-    #[cfg(feature = "serde")]
-    pub fn rebuild_cache(&mut self) {
-        self.term_cache.clear();
-        for node in &self.nodes {
-            let conclusion = match &node.step {
-                ProofStep::Axiom { conclusion } => conclusion,
-                ProofStep::Inference { conclusion, .. } => conclusion,
-            };
-            self.term_cache.insert(conclusion.clone(), node.id);
-        }
-    }
-
     // Metadata API
 
     /// Set metadata for a proof node.
-    pub fn set_metadata(&mut self, node_id: ProofNodeId, metadata: ProofMetadata) {
+    #[cfg(test)]
+    pub(crate) fn set_metadata(&mut self, node_id: ProofNodeId, metadata: ProofMetadata) {
         self.metadata.insert(node_id, metadata);
     }
 
     /// Get metadata for a proof node.
     #[must_use]
-    pub fn get_metadata(&self, node_id: ProofNodeId) -> Option<&ProofMetadata> {
+    #[cfg(test)]
+    pub(crate) fn get_metadata(&self, node_id: ProofNodeId) -> Option<&ProofMetadata> {
         self.metadata.get(&node_id)
     }
 
-    /// Get mutable metadata for a proof node.
-    pub fn get_metadata_mut(&mut self, node_id: ProofNodeId) -> Option<&mut ProofMetadata> {
-        self.metadata.get_mut(&node_id)
-    }
-
     /// Remove metadata for a proof node.
-    pub fn remove_metadata(&mut self, node_id: ProofNodeId) -> Option<ProofMetadata> {
+    #[cfg(test)]
+    pub(crate) fn remove_metadata(&mut self, node_id: ProofNodeId) -> Option<ProofMetadata> {
         self.metadata.remove(&node_id)
     }
 
     /// Check if a node has metadata.
     #[must_use]
-    pub fn has_metadata(&self, node_id: ProofNodeId) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_metadata(&self, node_id: ProofNodeId) -> bool {
         self.metadata.contains_key(&node_id)
     }
 
     /// Get all nodes with a specific tag.
     #[must_use]
-    pub fn nodes_with_tag(&self, tag: &str) -> Vec<ProofNodeId> {
+    #[cfg(test)]
+    pub(crate) fn nodes_with_tag(&self, tag: &str) -> Vec<ProofNodeId> {
         self.metadata
             .iter()
             .filter(|(_, meta)| meta.has_tag(tag))
@@ -611,7 +538,11 @@ impl Proof {
 
     /// Get all nodes with a specific priority.
     #[must_use]
-    pub fn nodes_with_priority(&self, priority: crate::metadata::Priority) -> Vec<ProofNodeId> {
+    #[cfg(test)]
+    pub(crate) fn nodes_with_priority(
+        &self,
+        priority: crate::metadata::Priority,
+    ) -> Vec<ProofNodeId> {
         self.metadata
             .iter()
             .filter(|(_, meta)| meta.priority() == priority)
@@ -619,22 +550,13 @@ impl Proof {
             .collect()
     }
 
-    /// Get all nodes with a specific difficulty.
-    #[must_use]
-    pub fn nodes_with_difficulty(
-        &self,
-        difficulty: crate::metadata::Difficulty,
-    ) -> Vec<ProofNodeId> {
-        self.metadata
-            .iter()
-            .filter(|(_, meta)| meta.difficulty() == difficulty)
-            .map(|(id, _)| *id)
-            .collect()
-    }
-
     /// Get all nodes with a specific strategy.
     #[must_use]
-    pub fn nodes_with_strategy(&self, strategy: crate::metadata::Strategy) -> Vec<ProofNodeId> {
+    #[cfg(test)]
+    pub(crate) fn nodes_with_strategy(
+        &self,
+        strategy: crate::metadata::Strategy,
+    ) -> Vec<ProofNodeId> {
         self.metadata
             .iter()
             .filter(|(_, meta)| meta.has_strategy(strategy))
@@ -643,7 +565,8 @@ impl Proof {
     }
 
     /// Get or create metadata for a node.
-    pub fn get_or_create_metadata(&mut self, node_id: ProofNodeId) -> &mut ProofMetadata {
+    #[cfg(test)]
+    pub(crate) fn get_or_create_metadata(&mut self, node_id: ProofNodeId) -> &mut ProofMetadata {
         self.metadata.entry(node_id).or_default()
     }
 }

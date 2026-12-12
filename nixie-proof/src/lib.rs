@@ -22,9 +22,7 @@
 //! - **Isabelle**: Export to Isabelle/HOL
 //! - **Theory**: Theory-specific proof steps
 //! - **Checker**: Proof validation infrastructure
-//! - **PCC**: Proof-carrying code generation
 //! - **Merge**: Proof merging and slicing utilities
-//! - **Diff**: Proof comparison and similarity metrics
 //! - **Normalize**: Proof normalization for canonical representation
 
 // A library crate writes to no standard stream (issue #56): diagnostics are
@@ -47,12 +45,9 @@ pub mod compress;
 pub mod conversion;
 pub mod coq;
 pub mod craig;
-pub mod diff;
 pub mod drat;
-pub mod explanation;
 pub mod fingerprint;
 pub mod format;
-pub mod heuristic;
 pub mod incremental;
 pub mod interpolant;
 pub(crate) mod isabelle;
@@ -63,19 +58,11 @@ pub mod lrat_check;
 pub mod merge;
 pub mod metadata;
 pub mod minimize;
-pub mod mmap;
 pub mod normalize;
 pub mod pattern;
-pub mod pcc;
 pub mod proof;
-pub mod recorder;
-pub mod rules;
 pub mod streaming;
-pub mod template;
 pub mod theory;
-pub mod unsat_core;
-pub mod validation;
-pub mod visualization;
 
 // Internal modules
 
@@ -84,17 +71,11 @@ pub mod builder;
 // `TheoryProof` -> `AletheProof` conversion (distinct from, and narrower
 // than, `conversion`'s external-file-format converters).
 pub mod convert;
-// Quantifier proof-step recording (generic `Proof`) and e-matching.
-pub mod quantifier;
 
 // Premise tracking: public because `CraigInterpolator::new` (see `craig`)
 // takes a `PremiseTracker` by value, so callers outside this crate need to
 // be able to name and construct these types.
 pub mod premise;
-
-// Public modules with useful analysis and utility tools
-pub mod stats;
-pub mod traversal;
 
 // Proof logging and replay (binary format for offline verification)
 pub mod logging;
@@ -111,12 +92,9 @@ pub use compress::{
 pub use conversion::{ConversionError, ConversionResult, FormatConverter};
 pub use convert::{ConversionStats, theory_to_alethe, theory_to_alethe_with_stats};
 pub use coq::{CoqExporter, export_theory_to_coq, export_to_coq};
-pub use diff::{ProofDiff, ProofSimilarity, compute_similarity, diff_proofs};
 pub use drat::{DratProof, DratProofProducer, DratStep};
-pub use explanation::{ExplainedStep, ProofComplexity, ProofExplainer, Verbosity};
 pub use fingerprint::{FingerprintDatabase, FingerprintGenerator, ProofFingerprint, SizeFeatures};
 pub use format::ProofFormat;
-pub use heuristic::{HeuristicType, ProofHeuristic, StrategyLearner};
 pub use incremental::{IncrementalProofBuilder, IncrementalStats, ProofRecorder};
 pub use interpolant::{Color, Interpolant, InterpolantExtractor, Partition};
 pub use isabelle::{IsabelleExporter, export_theory_to_isabelle, export_to_isabelle};
@@ -124,44 +102,25 @@ pub use lazy::{LazyDependencyResolver, LazyNode, LazyProof, LazyStats};
 pub use lean::{LeanExporter, export_theory_to_lean, export_to_lean, export_to_lean3};
 pub use lfsc::{LfscDecl, LfscProof, LfscProofProducer, LfscSort, LfscTerm};
 pub use merge::{merge_proofs, slice_proof, slice_proof_multi};
-pub use metadata::{Difficulty, Priority, ProofMetadata, Strategy};
+pub use metadata::{Difficulty, Priority, Strategy};
 pub use minimize::{MinimizeConfig, MinimizeResult, ProofMinimizer};
-pub use mmap::{MmapConfig, MmapProof, MmapProofStorage};
 pub use normalize::{canonicalize_conclusions, normalize_proof};
 pub use pattern::{LemmaPattern, PatternExtractor, PatternStructure};
-pub use pcc::{CodeLocation, PccBuilder, ProofCarryingCode, SafetyProperty, VerificationCondition};
-pub use premise::{Premise, PremiseDependency, PremiseId, PremiseTracker};
+pub use premise::{Premise, PremiseId, PremiseTracker};
 pub use proof::{Proof, ProofNode, ProofNodeId, ProofStats, ProofStep};
-pub use quantifier::{
-    EMatchPattern, Instantiation, QuantVar, QuantifiedFormula, QuantifierProofError,
-    QuantifierProofRecorder, Substitution as QuantifierSubstitution,
-};
-#[cfg(feature = "arena")]
-pub use recorder::ArenaProofStepId;
-pub use recorder::Recorder;
-pub use rules::{
-    Clause, CnfValidator, Literal, ResolutionValidator, RuleValidation, TheoryLemmaValidator,
-    UnitPropagationValidator,
-};
-pub use stats::{DetailedProofStats, ProofQuality, TheoryProofStats};
 pub use streaming::{
     ProofChunk, ProofChunkIterator, ProofStreamer, StreamConfig, StreamingProofBuilder,
 };
-pub use template::{ProofTemplate, TemplateIdentifier, TemplateStep};
 pub use theory::{
     ArithProofRecorder, ArrayProofRecorder, EufProofRecorder, ProofTerm, TheoryProof,
     TheoryProofProducer, TheoryRule, TheoryStep, TheoryStepId,
 };
-pub use unsat_core::{UnsatCore, extract_minimal_unsat_core, extract_unsat_core, get_core_labels};
-pub use validation::{FormatValidator, ValidationError, ValidationResult};
-pub use visualization::{ProofVisualizer, VisualizationFormat};
 
 // Craig interpolation
 pub use craig::{
     ArrayInterpolator, CraigInterpolator, EufInterpolator, InterpolantColor, InterpolantPartition,
     InterpolantTerm, InterpolationAlgorithm, InterpolationConfig, InterpolationError,
-    InterpolationStats, LiaInterpolator, SequenceInterpolator, Symbol, TheoryInterpolator,
-    TreeInterpolator, TreeNode,
+    InterpolationStats, LiaInterpolator, Symbol, TheoryInterpolator, TreeNode,
 };
 
 /// If `text` is `(keyword ...)`, return the content following `keyword`.

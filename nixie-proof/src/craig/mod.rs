@@ -4,7 +4,7 @@
 //! - McMillan's algorithm (left-biased/weaker interpolants)
 //! - Pudlák's algorithm (symmetric interpolation)
 //! - Theory-specific interpolants (LIA, Arrays, EUF)
-//! - Sequence interpolation for tree/DAG proofs
+//! - Tree interpolation for tree-shaped proofs
 //!
 //! Given an UNSAT formula A ∧ B, compute an interpolant I such that:
 //! - A ⟹ I
@@ -25,8 +25,9 @@
 //!
 //! The shared/global vocabulary -- the only symbols a sound interpolant may
 //! mention -- is derived as the intersection of the vocabulary observed on
-//! directly-colored A axioms and B axioms, unioned with any symbols the
-//! caller explicitly declares shared via [`InterpolantPartition::set_shared_symbols`].
+//! directly-colored A axioms and B axioms, unioned with any symbols a
+//! caller declares shared itself; only the crate's tests do, through
+//! `InterpolantPartition::set_shared_symbols`.
 //!
 //! # References
 //!
@@ -39,7 +40,6 @@ mod error;
 mod interpolator;
 mod parsing;
 mod partition;
-mod sequence;
 mod term;
 mod theory;
 mod tree;
@@ -51,7 +51,8 @@ pub use config::{InterpolationAlgorithm, InterpolationConfig};
 pub use error::InterpolationError;
 pub use interpolator::{CraigInterpolator, InterpolationStats};
 pub use partition::{InterpolantColor, InterpolantPartition, Symbol};
-pub use sequence::SequenceInterpolator;
 pub use term::InterpolantTerm;
 pub use theory::{ArrayInterpolator, EufInterpolator, LiaInterpolator, TheoryInterpolator};
-pub use tree::{TreeInterpolator, TreeNode};
+#[cfg(test)]
+pub(crate) use tree::TreeInterpolator;
+pub use tree::TreeNode;

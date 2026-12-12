@@ -311,14 +311,6 @@ fn test_tree_node() {
 }
 
 #[test]
-fn test_sequence_interpolator_too_few() {
-    let seq = SequenceInterpolator::default();
-    let result = seq.interpolate_sequence(&[]);
-
-    assert!(matches!(result, Err(InterpolationError::TooFewFormulas)));
-}
-
-#[test]
 fn test_interpolation_error_display() {
     let err = InterpolationError::NoRoot;
     assert_eq!(format!("{}", err), "Proof has no root");

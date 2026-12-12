@@ -80,7 +80,7 @@ pub enum ProofError {
 }
 
 /// Result type for replay operations.
-pub type ReplayResult<T> = Result<T, ProofError>;
+pub(crate) type ReplayResult<T> = Result<T, ProofError>;
 
 /// Maximum allowed byte length for a single string field (64 MiB).
 const MAX_FIELD_BYTES: u32 = 64 * 1024 * 1024;
@@ -108,15 +108,6 @@ impl VerificationResult {
     #[must_use]
     pub fn is_valid(&self) -> bool {
         matches!(self, Self::Valid)
-    }
-
-    /// Return the reason string if the result is `Invalid`.
-    #[must_use]
-    pub fn invalid_reason(&self) -> Option<&str> {
-        match self {
-            Self::Invalid(reason) => Some(reason.as_str()),
-            _ => None,
-        }
     }
 }
 
