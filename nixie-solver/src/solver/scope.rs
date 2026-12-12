@@ -171,7 +171,7 @@ impl Solver {
         self.bv_route.last_iface_repair_vocab = usize::MAX;
         // Retracting a scope changes the parity-lemma basis (assertions of
         // the scope disappear; their rows and lemmas go with the trail ops).
-        self.parity.parity_generation = self.parity.parity_generation.wrapping_add(1);
+        self.parity.bump_generation();
         if let Some(state) = self.scopes.context_stack.pop() {
             // The verdict on the table was computed against the scope being
             // retracted.  Its unsat core indexes an `assertions` vector this
@@ -258,7 +258,7 @@ impl Solver {
                             // with the scope's clauses, so its dedup entry must
                             // go as well – otherwise a later scope would never
                             // re-assert an axiom it still needs.
-                            self.arrays.array_axiom_instances.remove(&term);
+                            self.arrays.axioms.array_axiom_instances.remove(&term);
                         }
                         TrailOp::LazySetRootsLen { len } => {
                             self.sets.lazy_set_roots.truncate(len);
@@ -276,7 +276,7 @@ impl Solver {
                             // the mark must go too: keeping it would let the
                             // honesty gate trust an atom whose meaning has just
                             // been dropped from the SAT core.
-                            self.arith_enc.arith_defined_terms.remove(&term);
+                            self.arith_enc.axioms.arith_defined_terms.remove(&term);
                         }
                         TrailOp::ParityScanAdded {
                             rows_len,
@@ -286,14 +286,13 @@ impl Solver {
                             // scope and restore the assertion watermark so
                             // only assertions of the popped scope are
                             // re-scanned later.
-                            self.parity.parity_rows.truncate(rows_len);
-                            self.parity.parity_watermark = watermark;
+                            self.parity.retract_scan(rows_len, watermark);
                         }
                         TrailOp::ParityLemmaAdded { term } => {
                             // The unit clause is retracted with the popped
                             // SAT scope; forget the dedup entry so a later
                             // scope re-emits the lemma if it still holds.
-                            self.parity.parity_lemmas.remove(&term);
+                            self.parity.retract_lemma(term);
                         }
                         TrailOp::FpFoldLemmaAdded { term } => {
                             // Same contract as the parity lemmas: the fold

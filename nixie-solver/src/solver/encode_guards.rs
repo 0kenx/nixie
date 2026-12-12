@@ -141,7 +141,7 @@ impl Solver {
             };
             match &node.kind {
                 TermKind::Div(a, b) | TermKind::Mod(a, b) => {
-                    if !self.arith_enc.arith_defined_terms.contains(&t) {
+                    if !self.arith_enc.axioms.arith_defined_terms.contains(&t) {
                         return true;
                     }
                     stack.push(*a);
@@ -151,7 +151,7 @@ impl Solver {
                     let numeric =
                         node.sort == manager.sorts.int_sort || node.sort == manager.sorts.real_sort;
                     if numeric {
-                        if !self.arith_enc.arith_defined_terms.contains(&t) {
+                        if !self.arith_enc.axioms.arith_defined_terms.contains(&t) {
                             return true;
                         }
                         stack.push(*a);
@@ -191,7 +191,7 @@ impl Solver {
             };
             match &node.kind {
                 TermKind::Div(a, b) | TermKind::Mod(a, b) => {
-                    if !self.arith_enc.arith_defined_terms.contains(&t) {
+                    if !self.arith_enc.axioms.arith_defined_terms.contains(&t) {
                         return true;
                     }
                     stack.push(*a);
@@ -201,7 +201,7 @@ impl Solver {
                     let numeric =
                         node.sort == manager.sorts.int_sort || node.sort == manager.sorts.real_sort;
                     if numeric {
-                        if !self.arith_enc.arith_defined_terms.contains(&t) {
+                        if !self.arith_enc.axioms.arith_defined_terms.contains(&t) {
                             return true;
                         }
                         stack.push(*a);

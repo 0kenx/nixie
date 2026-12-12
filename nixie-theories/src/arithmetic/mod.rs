@@ -3,9 +3,11 @@
 //! Implements the Dual Simplex algorithm for Linear Real Arithmetic (LRA)
 //! with extensions for Linear Integer Arithmetic (LIA).
 
+pub mod axioms;
 mod delta;
 mod lia;
 mod optimize;
+pub mod parity;
 pub(crate) mod simplex;
 mod simplex_opt;
 mod solver;

@@ -181,7 +181,7 @@ impl Solver {
             .assertions
             .iter()
             .copied()
-            .chain(self.arrays.array_axiom_instances.iter().copied())
+            .chain(self.arrays.axioms.array_axiom_instances.iter().copied())
             .collect();
         while let Some(current) = stack.pop() {
             if !visited.insert(current) {

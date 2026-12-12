@@ -285,9 +285,9 @@ impl Solver {
             if result != SolverResult::Sat || !self.arith_defs_incomplete(manager) {
                 break;
             }
-            let defined_before = self.arith_enc.arith_defined_terms.len();
+            let defined_before = self.arith_enc.axioms.arith_defined_terms.len();
             self.instantiate_arith_axioms(manager);
-            if self.arith_enc.arith_defined_terms.len() == defined_before {
+            if self.arith_enc.axioms.arith_defined_terms.len() == defined_before {
                 // Nothing new could be defined: the offending term has no linear
                 // axiomatisation (a symbolic divisor).  Fall through to the gate.
                 break;
@@ -1857,8 +1857,8 @@ impl Solver {
         self.arith_enc.nl_dispatch_answered = false;
         self.ff.ff_dispatch_answered = false;
         self.arrays.array_axioms_saturated = false;
-        self.arrays.array_witness_mints = 0;
-        self.arrays.array_witness_budget_exhausted = false;
+        self.arrays.axioms.array_witness_mints = 0;
+        self.arrays.axioms.array_witness_budget_exhausted = false;
         self.fp.fp_fold_pending = false;
         self.fp.fp_fold_verify = false;
         // Per-goal theory-lemma log (certified mode reads it after the
@@ -2249,8 +2249,8 @@ impl Solver {
         self.arrays.array_axioms_saturated = !dt_refined
             && !array_refined
             && !set_refined
-            && !self.arrays.array_witness_budget_exhausted;
-        if !array_refined && self.arrays.array_witness_budget_exhausted {
+            && !self.arrays.axioms.array_witness_budget_exhausted;
+        if !array_refined && self.arrays.axioms.array_witness_budget_exhausted {
             self.outcome.model = None;
             self.outcome.unsat_core = None;
             return Some(RoundAction::Done(SolverResult::Unknown));
@@ -2873,8 +2873,8 @@ impl Solver {
         self.arith_enc.nl_dispatch_answered = false;
         self.ff.ff_dispatch_answered = false;
         self.arrays.array_axioms_saturated = false;
-        self.arrays.array_witness_mints = 0;
-        self.arrays.array_witness_budget_exhausted = false;
+        self.arrays.axioms.array_witness_mints = 0;
+        self.arrays.axioms.array_witness_budget_exhausted = false;
         self.fp.fp_fold_pending = false;
         self.fp.fp_fold_verify = false;
         self.derived_reasons.clear_theory_lemmas();
@@ -3038,9 +3038,9 @@ impl Solver {
                         RoundAction::Continue => continue,
                         RoundAction::Done(SolverResult::Sat) => {
                             if self.arith_defs_incomplete(manager) && arith_def_rounds < 4 {
-                                let before = self.arith_enc.arith_defined_terms.len();
+                                let before = self.arith_enc.axioms.arith_defined_terms.len();
                                 self.instantiate_arith_axioms(manager);
-                                if self.arith_enc.arith_defined_terms.len() > before {
+                                if self.arith_enc.axioms.arith_defined_terms.len() > before {
                                     arith_def_rounds += 1;
                                     self.rebase_theory_state(RebaseReason::Round);
                                     continue;

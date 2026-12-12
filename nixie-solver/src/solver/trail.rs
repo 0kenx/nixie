@@ -261,14 +261,9 @@ impl super::Solver {
                     // `assert`s; no consumer yet (Stages 2–5 of ARRAY_THEORY_PLAN),
                     // so a stale entry after `pop` is harmless; cleared by `reset`.
                     array_store_terms: _,      // same as `array_select_terms`
-                    array_axiom_instances: _,  // TRAIL: ArrayAxiomInstanceAdded
+                    axioms: _,                 // TRAIL: ArrayAxiomInstanceAdded; per-check budget; monotone guards
                     array_axioms_saturated: _, // recomputed by every check's loop
-                    array_witness_mints: _,    // recomputed (per-check counter)
-                    array_witness_budget_exhausted: _, // recomputed (per-check flag)
                     array_ite_definitions: _,  // TRAIL: ArrayIteDefined
-                    class_row_guards: _,       // MONOTONE: only narrows which lemma-borne
-                    // pairs the refinement takes up; a stale entry after `pop` can
-                    // cost a lemma, never soundness; cleared by `reset`.
                     array_free_memo: _, // INVARIANT: ditto, terms proven free of
                                         // array operations.
                 },
@@ -388,7 +383,7 @@ impl super::Solver {
                     arith_parse_cache: _, // INVARIANT: keyed by term structure
                     arith_parse_overflow: _, // INVARIANT: keyed by term structure (same contract as arith_parse_cache)
                     arith_purify: _,         // rebuilt from assertions each check
-                    arith_defined_terms: _,  // TRAIL: ArithDefinedTermAdded
+                    axioms: _,               // TRAIL: ArithDefinedTermAdded
                     nl_dispatch_answered: _, // NOT trailed: per-check flag,
                     trans_dispatch_answered: _, // NOT trailed: per-check flag,
                     arith_const_axiom_pairs: _, // TRAIL: ArithConstAxiomAdded
@@ -499,14 +494,7 @@ impl super::Solver {
                                              // result splits / comparison links, so it is sound to leave it
                                              // (cleared only by `reset`).
                 },
-            parity:
-                super::state::ParityState {
-                    parity_generation: _,   // monotone counter; never needs restoring.
-                    parity_last_derived: _, // monotone watermark on that counter.
-                    parity_rows: _,         // TRAIL: ParityScanAdded
-                    parity_watermark: _,    // TRAIL: ParityScanAdded
-                    parity_lemmas: _,       // TRAIL: ParityLemmaAdded
-                },
+            parity: _, // TRAIL: ParityScanAdded, ParityLemmaAdded; generation monotone
             dt:
                 super::state::DatatypeState {
                     dt_var_constructors: _, // TRAIL: DtVarConstructorAdded

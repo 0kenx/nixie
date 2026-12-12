@@ -269,7 +269,7 @@ pub struct Solver {
     /// `ite` definitions and the table-lookup shapes recognised over them.
     pub(super) ite: state::IteTables,
     /// The mod-2 lemma pass's rows and ledger.
-    pub(super) parity: state::ParityState,
+    pub(super) parity: nixie_theories::arithmetic::parity::ParityState,
     /// Floating point: the fold lemmas and the ground scan's cache.
     pub(super) fp: state::FpState,
     /// Datatypes: the axiom ledger and what the model needs of it.
@@ -716,7 +716,7 @@ impl Solver {
                 arith_purify: purify_arith::PurifyState::new(),
                 arith_parse_cache: FxHashMap::default(),
                 arith_parse_overflow: FxHashSet::default(),
-                arith_defined_terms: FxHashSet::default(),
+                axioms: nixie_theories::arithmetic::axioms::ArithAxiomState::new(),
                 nl_dispatch_answered: false,
                 trans_dispatch_answered: false,
                 arith_const_axiom_pairs: FxHashSet::default(),
@@ -740,13 +740,7 @@ impl Solver {
                 table_index_key_score: FxHashMap::default(),
                 binary_table_results: FxHashSet::default(),
             },
-            parity: state::ParityState {
-                parity_generation: 0,
-                parity_last_derived: 0,
-                parity_rows: Vec::new(),
-                parity_watermark: 0,
-                parity_lemmas: FxHashSet::default(),
-            },
+            parity: nixie_theories::arithmetic::parity::ParityState::new(),
             fp: state::FpState {
                 fold: nixie_theories::fp::fold::FpFoldState::new(),
                 fp_fold_pending: false,
@@ -768,12 +762,9 @@ impl Solver {
                 array_select_terms: Vec::new(),
                 array_store_terms: Vec::new(),
                 array_theory: array_theory::ArrayTheory::new(),
-                array_axiom_instances: FxHashSet::default(),
+                axioms: nixie_theories::array::axioms::ArrayAxiomState::new(),
                 array_axioms_saturated: false,
-                array_witness_mints: 0,
-                array_witness_budget_exhausted: false,
                 array_ite_definitions: FxHashSet::default(),
-                class_row_guards: FxHashSet::default(),
             },
             certify: state::CertifyState {
                 unpinned_uf_apps: FxHashSet::default(),

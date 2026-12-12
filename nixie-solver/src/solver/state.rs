@@ -644,13 +644,9 @@ pub(crate) struct ArithEncoding {
     /// removes the wide-literal cases before a parse ever sees them; this is
     /// the residual class – accumulated sums across nested `Sub`/`Mul`.)
     pub(super) arith_parse_overflow: FxHashSet<TermId>,
-    /// `div` / `mod` / numeric-`ite` terms whose defining axioms have already
-    /// been asserted (see [`Solver::instantiate_arith_axioms`]).  The linear
-    /// solver treats those terms as opaque atoms, so this set is what tells the
-    /// honesty gate whether an atom's meaning is actually present: an atom
-    /// mentioning a term that is *not* in here has no theory semantics and
-    /// `check` must answer `Unknown`.
-    pub(super) arith_defined_terms: FxHashSet<TermId>,
+    /// `div` / `mod` / numeric-`ite` defining-axiom ledger owned by
+    /// `nixie_theories::arithmetic::axioms`.
+    pub(super) axioms: nixie_theories::arithmetic::axioms::ArithAxiomState,
     /// Whether the *current* check's verdict came from the nonlinear
     /// dispatcher (`dispatch_nl_solver` / `dispatch_ff_solver`), which
     /// encodes the arithmetic terms the linear CDCL(T) path cannot
@@ -724,7 +720,7 @@ impl ArithEncoding {
         self.interface_const_pins.clear();
         self.arith_terms.clear();
         self.arith_parse_cache.clear();
-        self.arith_defined_terms.clear();
+        self.axioms.reset();
         self.arith_const_axiom_pairs.clear();
         // The assertions that entailed these constants are gone; a survivor
         // would license a finite-range expansion the new formula never asserts.
@@ -809,41 +805,6 @@ impl IteTables {
     }
 }
 
-/// The mod-2 lemma pass's rows and ledger.
-#[derive(Debug)]
-pub(crate) struct ParityState {
-    /// Monotone counter bumped on every user-level mutation that can change
-    /// the parity-lemma basis (`assert` / `assert_named` / `pop`).  The
-    /// derivation in [`Solver::derive_parity_lemmas`] runs at the next
-    /// `check_core` entry after a bump – never per theory check (the
-    /// measured failure mode; see
-    /// `agent/memory/studies/2026-09-06-mixed-parity-lia-equality-gap.md`).
-    pub(super) parity_generation: u64,
-    /// Value of [`Solver::parity_generation`] at the last derivation.
-    pub(super) parity_last_derived: u64,
-    /// Integer-equality rows harvested from the assertions, scoped by the
-    /// trail (`TrailOp::ParityScanAdded`).
-    pub(super) parity_rows: Vec<parity_lemma::ParityRow>,
-    /// Number of assertions already harvested into
-    /// [`Solver::parity_rows`]; restored by the same trail op on `pop`.
-    pub(super) parity_watermark: usize,
-    /// Ground xor lemmas already emitted (hash-consed term ids), scoped by
-    /// the trail (`TrailOp::ParityLemmaAdded`) in lockstep with the SAT
-    /// clauses `pop` retracts.
-    pub(super) parity_lemmas: FxHashSet<TermId>,
-}
-
-impl ParityState {
-    /// What `Solver::reset` returns to its initial value.
-    pub(super) fn reset(&mut self) {
-        self.parity_generation = self.parity_generation.wrapping_add(1);
-        self.parity_last_derived = self.parity_generation;
-        self.parity_rows.clear();
-        self.parity_watermark = 0;
-        self.parity_lemmas.clear();
-    }
-}
-
 /// Floating point: the fold lemmas and the ground scan's cache.
 #[derive(Debug)]
 pub(crate) struct FpState {
@@ -905,12 +866,9 @@ pub(crate) struct ArrayState {
     /// reads/writes on an array instead of rescanning the formula each
     /// lazy-refinement round.
     pub(super) array_theory: array_theory::ArrayTheory,
-    /// Ground array-axiom instances (read-over-write / extensionality /
-    /// select-congruence) already added to the SAT core as lemmas, keyed by the
-    /// interned lemma term id.  Guarantees each valid instance is asserted at
-    /// most once, which makes the in-loop refinement in `check` terminate: every
-    /// refinement round either adds a strictly new instance or reports `Sat`.
-    pub(super) array_axiom_instances: FxHashSet<TermId>,
+    /// Ground array-axiom ledger, witness budget and class guards owned by
+    /// `nixie_theories::array::axioms`.
+    pub(super) axioms: nixie_theories::array::axioms::ArrayAxiomState,
     /// Whether the lazy array-axiom refinement loop reached its fixpoint in
     /// the last `check` (every applicable instance asserted, candidate model
     /// violating none).  `Context`'s array honesty gate consults this: a
@@ -920,24 +878,8 @@ pub(crate) struct ArrayState {
     /// waiting for.  Left `false` when the instance budget ran out – that
     /// exit is not a fixpoint, and certifying it would fabricate `Sat`.
     pub(crate) array_axioms_saturated: bool,
-    /// Witness pairs minted by the array refinement loop in the current
-    /// `check` (see `array_axioms::MAX_ARRAY_WITNESS_PAIRS`).  Reset at
-    /// every `check_core` entry.
-    pub(super) array_witness_mints: usize,
-    /// Set when the witness budget refused a mint in the current `check`:
-    /// the refinement is NOT saturated (a separated pair may lack its
-    /// differing-read witness), so the array honesty gate must answer
-    /// `Unknown` rather than certify the candidate model.
-    pub(super) array_witness_budget_exhausted: bool,
     /// Ground array ITE branch definitions installed in the current scopes.
     pub(super) array_ite_definitions: FxHashSet<TermId>,
-    /// The `(array, store)` and `(array, const)` pairs whose equality guards a
-    /// read lemma across a merged class (`array_axioms`, Phases 2.4 and 2.45). The guard is
-    /// a fact the search already holds, not an array equality the formula
-    /// asks about, so the refinement does not take it up as one: read
-    /// congruence and extensionality over every guard multiplied reads until
-    /// a lasso query stalled. A pair the input states keeps its families.
-    pub(super) class_row_guards: FxHashSet<(TermId, TermId)>,
 }
 
 impl ArrayState {
@@ -948,9 +890,8 @@ impl ArrayState {
         self.array_select_terms.clear();
         self.array_store_terms.clear();
         self.array_theory.reset();
-        self.array_axiom_instances.clear();
+        self.axioms.reset();
         self.array_ite_definitions.clear();
-        self.class_row_guards.clear();
     }
 }
 

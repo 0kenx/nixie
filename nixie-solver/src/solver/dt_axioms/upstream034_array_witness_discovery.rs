@@ -26,7 +26,7 @@ fn datatype_scan_includes_only_the_current_array_lemma_journal() {
     };
     let mut solver = Solver::new();
     assert!(solver.datatype_scan(&tm).is_none());
-    solver.arrays.array_axiom_instances.insert(lemma);
+    solver.arrays.axioms.array_axiom_instances.insert(lemma);
     let scan = solver
         .datatype_scan(&tm)
         .expect("generated reads discovered");
@@ -35,6 +35,6 @@ fn datatype_scan_includes_only_the_current_array_lemma_journal() {
             .iter()
             .any(|(_, terms)| terms.contains(&left) && terms.contains(&right))
     );
-    solver.arrays.array_axiom_instances.remove(&lemma);
+    solver.arrays.axioms.array_axiom_instances.remove(&lemma);
     assert!(solver.datatype_scan(&tm).is_none());
 }

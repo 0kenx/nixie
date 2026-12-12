@@ -31,6 +31,7 @@
     reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
 )]
 
+pub mod axioms;
 mod cardinality;
 pub mod ground_check;
 mod interpolation;

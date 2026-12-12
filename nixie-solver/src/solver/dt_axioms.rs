@@ -32,7 +32,7 @@ impl Solver {
         // Extensionality and read-over-write introduce fresh datatype-valued
         // reads. Reuse the scoped array journal; do not feed datatype-generated
         // recursive selectors back into discovery.
-        roots.extend(self.arrays.array_axiom_instances.iter().copied());
+        roots.extend(self.arrays.axioms.array_axiom_instances.iter().copied());
         roots.sort_unstable();
         roots.dedup();
         roots

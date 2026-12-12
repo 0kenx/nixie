@@ -126,7 +126,7 @@ impl Solver {
         }
         // A new assertion changes the parity-lemma basis; the derivation
         // re-runs at the next check (see `derive_parity_lemmas`).
-        self.parity.parity_generation = self.parity.parity_generation.wrapping_add(1);
+        self.parity.bump_generation();
         // Keep the caller's exact assertion outside the preprocessing path.
         // Certified mode must not trust rewrites, purification, or auxiliary
         // definitions when checking a candidate result.
@@ -764,7 +764,7 @@ impl Solver {
     /// Assert a term and associate it with an SMT-LIB assertion name.
     pub fn assert_named(&mut self, term: TermId, name: &str, manager: &mut TermManager) {
         // See `assert`: the parity-lemma basis changed.
-        self.parity.parity_generation = self.parity.parity_generation.wrapping_add(1);
+        self.parity.bump_generation();
         let index = self.asserted.assertions.len();
         self.asserted.assertions.push(term);
         self.asserted.certificate_assertions.push(term);
