@@ -23,7 +23,7 @@ fn reconstruction_axioms_never_equate_distinct_tuple_sorts() {
     let set = tm.mk_var("set", set_sort);
     let root = tm.mk_eq(set, singleton);
     let before = tm.len();
-    let reduction = reduce(&[root], &mut tm, &crate::knobs::SolverKnobs::default());
+    let reduction = reduce(&[root], &mut tm, &SetCaps::default());
     assert!(!reduction.axioms.is_empty());
     for index in before..tm.len() {
         let Some(node) = u32::try_from(index)

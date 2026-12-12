@@ -49,6 +49,8 @@
 //! negated directions, an oversized element list) raises `incomplete`, and
 //! a `Sat` resting on it degrades to `Unknown` – never a guess.
 
+pub mod model;
+
 use crate::prelude::*;
 use nixie_core::interner::Spur;
 use nixie_core::{SortId, TermId, TermKind, TermManager};
@@ -502,7 +504,7 @@ const MAX_FOLD_APPLICATIONS: u64 = 64;
 /// ground; the result is a **value term** (no variable or application
 /// anywhere) or `None` – a chain that did not fold (a `declare-fun`
 //  combinator, an unresolved accumulator) cannot certify a model.
-pub fn fold_faithful_value(
+pub(crate) fn fold_faithful_value(
     func: Spur,
     init: TermId,
     bag: TermId,

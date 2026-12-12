@@ -37,6 +37,7 @@ pub mod automata;
 pub(crate) mod char_ops;
 pub mod ground_check;
 pub(crate) mod ground_solver;
+pub mod model;
 pub mod normalization;
 mod regex;
 pub mod regex_membership;

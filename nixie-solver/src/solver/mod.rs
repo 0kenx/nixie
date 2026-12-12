@@ -9,7 +9,6 @@ pub(super) mod array_theory;
 pub(super) mod bag_model;
 pub(super) mod bv_unified;
 pub(super) mod candidates;
-pub(super) mod caps;
 pub(super) mod certification;
 #[cfg(feature = "nlsat")]
 pub(super) mod check_ff;
@@ -38,7 +37,6 @@ pub(super) mod purify_arith;
 mod resource_budget;
 mod set_model;
 mod set_refinement;
-pub(super) mod set_theory;
 pub(super) mod state;
 pub(super) mod static_features;
 mod string_model;

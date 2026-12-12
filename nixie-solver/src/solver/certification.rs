@@ -24,7 +24,99 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Zero};
 
+/// One strategy of the solver's unified model checker (ADR 0027 rule 3).
+///
+/// Every strategy shares one contract: a candidate is certified only when
+/// every active assertion is decided true under it; otherwise the strategy
+/// declines or refutes and never fabricates `Sat`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CertStrategy {
+    /// Independent exit-gate certificate (`CachedEvaluator`, congruence, CP).
+    IndependentExit,
+    /// Exact value-only evaluation of assertions (`model_eval`).
+    ExactValue,
+    /// Symbolic finite-region / real quantified certification (`mbqi::model_certify`).
+    QuantifiedSymbolic,
+    /// Quantified array completion search and certification (`array_completion_certify`).
+    ArrayCompletion,
+    /// Unpinned uninterpreted-function consistency check (`uf_consistency`).
+    UfConsistency,
+}
+
+/// Unified verdict of a [`CertStrategy`] run on the current candidate model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CertOutcome {
+    /// Every active assertion is decided true under the candidate.
+    Certified,
+    /// At least one active assertion is concretely falsified under the candidate.
+    Refuted(String),
+    /// The strategy declined (fragment or budget); never treated as certified.
+    Declined(String),
+}
+
+impl CertOutcome {
+    /// Whether the strategy positively certified the candidate model.
+    #[must_use]
+    pub(crate) fn is_certified(&self) -> bool {
+        matches!(self, Self::Certified)
+    }
+}
+
 impl Solver {
+    /// Unified entry point for model certification (ADR 0027 rule 3): dispatch
+    /// one [`CertStrategy`] against the current candidate model under the
+    /// shared "certified iff every active assertion is decided true" contract.
+    pub(crate) fn check_model_with(
+        &mut self,
+        strategy: CertStrategy,
+        manager: &mut TermManager,
+    ) -> CertOutcome {
+        match strategy {
+            CertStrategy::IndependentExit => match self.certify_sat(manager) {
+                Ok(()) => CertOutcome::Certified,
+                Err(reason) => {
+                    if reason.contains("falsifies") {
+                        CertOutcome::Refuted(reason)
+                    } else {
+                        CertOutcome::Declined(reason)
+                    }
+                }
+            },
+            CertStrategy::ExactValue => match self.model_certificate_status(manager) {
+                super::model_eval::CertStatus::Pass => CertOutcome::Certified,
+                super::model_eval::CertStatus::Refuted => {
+                    CertOutcome::Refuted("candidate model refutes an active assertion".to_string())
+                }
+                super::model_eval::CertStatus::Undecided => {
+                    CertOutcome::Declined("exact value evaluator declined".to_string())
+                }
+            },
+            CertStrategy::QuantifiedSymbolic => {
+                if self.certify_quantified_sat(manager) {
+                    CertOutcome::Certified
+                } else {
+                    CertOutcome::Declined("symbolic quantified certifier declined".to_string())
+                }
+            }
+            CertStrategy::ArrayCompletion => {
+                if self.certify_sat_by_array_completion(manager) {
+                    CertOutcome::Certified
+                } else {
+                    CertOutcome::Declined("array completion certifier declined".to_string())
+                }
+            }
+            CertStrategy::UfConsistency => {
+                if self.functional_collision_lemmas(manager, false).is_empty()
+                    && self.unpinned_function_model_is_consistent(manager)
+                {
+                    CertOutcome::Certified
+                } else {
+                    CertOutcome::Refuted("unverified function interpretation".to_string())
+                }
+            }
+        }
+    }
+
     /// Apply the configured result certificate policy to a raw solver result.
     pub(super) fn certify_result(
         &mut self,
@@ -44,7 +136,11 @@ impl Solver {
         self.outcome.certification_failure = None;
 
         let checked = match raw_result {
-            SolverResult::Sat => self.certify_sat(manager),
+            SolverResult::Sat => match self.check_model_with(CertStrategy::IndependentExit, manager)
+            {
+                CertOutcome::Certified => Ok(()),
+                CertOutcome::Refuted(reason) | CertOutcome::Declined(reason) => Err(reason),
+            },
             SolverResult::Unsat => self.certify_unsat(manager),
             SolverResult::Unknown => return SolverResult::Unknown,
         };

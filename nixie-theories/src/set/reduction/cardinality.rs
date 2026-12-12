@@ -91,11 +91,11 @@ use crate::prelude::*;
 use nixie_core::{SortId, TermId, TermManager};
 use num_bigint::BigInt;
 
-use super::{Pins, Shape, Survey, element_sort, shape_of, support_with};
+use super::{Pins, SetCaps, Shape, Survey, element_sort, shape_of, support_with};
 
 /// Cap on the number of set terms in one element sort's counting cone: a
 /// row of the solver's knobs (`NIXIE_CAPS`), reported on firing.
-fn max_cone_sets(knobs: &crate::knobs::SolverKnobs) -> usize {
+fn max_cone_sets(knobs: &SetCaps) -> usize {
     knobs.set_cone_sets
 }
 
@@ -103,7 +103,7 @@ fn max_cone_sets(knobs: &crate::knobs::SolverKnobs) -> usize {
 /// a cone's guards may number as many as the pairs of this many non-literal
 /// elements in each of [`max_cone_sets`] counting equations. A row of the
 /// solver's knobs (`NIXIE_CAPS`), reported on firing.
-fn max_count_elements(knobs: &crate::knobs::SolverKnobs) -> usize {
+fn max_count_elements(knobs: &SetCaps) -> usize {
     knobs.set_count_elements
 }
 
@@ -255,7 +255,7 @@ pub(super) fn reduce(
     pins: &Pins,
     manager: &mut TermManager,
     axioms: &mut Vec<TermId>,
-    knobs: &crate::knobs::SolverKnobs,
+    knobs: &SetCaps,
 ) -> CardOutcome {
     let mut incomplete = false;
     let mut extra_sets: Vec<TermId> = Vec::new();
@@ -299,7 +299,7 @@ pub(super) fn reduce(
             cone.sets.push(t);
             let cap = max_cone_sets(knobs);
             if cone.sets.len() > cap {
-                crate::solver::caps::report_fired("set_cone_sets", cone.sets.len(), cap);
+                knobs.report_fired("set_cone_sets", cone.sets.len(), cap);
                 capped = true;
                 break;
             }
@@ -463,7 +463,7 @@ pub(super) fn reduce(
         if guards > budget {
             // Decline honestly rather than emit a quadratic blowup or (worse)
             // an under-constrained sum.
-            crate::solver::caps::report_fired("set_count_elements", ground_elements.len(), cap);
+            knobs.report_fired("set_count_elements", ground_elements.len(), cap);
             incomplete = true;
             continue;
         }

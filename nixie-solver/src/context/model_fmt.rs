@@ -1461,11 +1461,9 @@ impl Context {
             false
         });
         if mentions_rel {
-            let survey = crate::solver::set_theory::survey_for_model(
-                terms,
-                &self.terms,
-                &self.solver.config().knobs,
-            );
+            let caps = self.solver.set_caps();
+            let survey =
+                nixie_theories::set::reduction::survey_for_model(terms, &self.terms, &caps);
             self.solver
                 .complete_rel_values(&survey, &mut model, &mut self.terms);
         }

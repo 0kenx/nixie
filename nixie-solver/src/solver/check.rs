@@ -176,7 +176,10 @@ impl Solver {
             let original_candidate = (raw_result == SolverResult::Sat)
                 .then(|| self.outcome.model.clone())
                 .flatten();
-            if self.certify_sat_by_array_completion(manager) {
+            if self
+                .check_model_with(certification::CertStrategy::ArrayCompletion, manager)
+                .is_certified()
+            {
                 self.arrays.replaced_candidate = original_candidate
                     .map(|model| array_completion_certify::ReplacedCandidate { model });
                 raw_result = SolverResult::Sat;
@@ -235,13 +238,14 @@ impl Solver {
             }
         }
         if raw_result == SolverResult::Sat
-            && (!self.functional_collision_lemmas(manager, false).is_empty()
-                || !self.unpinned_function_model_is_consistent(manager))
+            && let certification::CertOutcome::Refuted(reason)
+            | certification::CertOutcome::Declined(reason) =
+                self.check_model_with(certification::CertStrategy::UfConsistency, manager)
         {
             raw_result = SolverResult::Unknown;
             self.outcome.model = None;
             self.outcome.unsat_core = None;
-            self.outcome.certification_failure = Some("unverified function interpretation".into());
+            self.outcome.certification_failure = Some(reason);
         }
         if self.user_state.active() {
             if raw_result == SolverResult::Sat && !self.validate_user_model(manager) {
@@ -314,7 +318,9 @@ impl Solver {
         // capped or declined rewrite, including early ground/model routes.
         if result == SolverResult::Sat
             && self.quant.unowned_quantifier_seen
-            && !self.certify_quantified_sat(manager)
+            && !self
+                .check_model_with(certification::CertStrategy::QuantifiedSymbolic, manager)
+                .is_certified()
         {
             self.outcome.model = None;
             self.outcome.unsat_core = None;
@@ -371,41 +377,22 @@ impl Solver {
         // without this gate the abstraction would print unverified models).
         if result == SolverResult::Sat
             && self.arith_enc.arith_abstracted_big_const
-            && !self.certify_quantified_sat(manager)
-            // The MBQI certifier is FRAGMENT-LIMITED: a mixed Int/Real
-            // goal is declined by both its engines without ever being
-            // evaluated (the real engine refuses integer-sorted symbols,
-            // the integer engine reals) – a DECLINE, not a refutation.
-            // The value-only exact certificate
-            // ([`Self::model_certifies_assertions`], the pure-BV
-            // dispatch's Sat contract) evaluates the ORIGINAL assertions
-            // under the model with the true big constants and fails
-            // closed on anything it cannot decide: a pass is a positive
-            // verification, which is exactly what this gate exists to
-            // demand of the big-const abstraction (item 96's J5-(a)
-            // class – measured: the armed search's candidates on the
-            // ray members carry z3-valid models the fragment decline was
-            // discarding).
-            && !self.model_certifies_assertions(manager)
+            && !self
+                .check_model_with(certification::CertStrategy::QuantifiedSymbolic, manager)
+                .is_certified()
+            && !self
+                .check_model_with(certification::CertStrategy::ExactValue, manager)
+                .is_certified()
         {
-            // A REFUTED candidate (some assertion concretely FALSE under
-            // the published model – the dive-leaf divergence class, item
-            // 89's map) is blocked-and-retried like any other refuted
-            // model: the block excludes only this assignment's projection,
-            // and the next candidate may carry the good model.  A DECLINE
-            // (`Undecided`) is never blocked – excluding an undecided
-            // region can discard the good model.  Bounded like the BV
-            // pending rounds; budget out ⇒ the honest `Unknown` this gate
-            // always owned.
             const MAX_J5_BLOCK_ROUNDS: u32 = 8;
             let mut certified = false;
             for _ in 0..MAX_J5_BLOCK_ROUNDS {
-                match self.model_certificate_status(manager) {
-                    crate::solver::model_eval::CertStatus::Pass => {
+                match self.check_model_with(certification::CertStrategy::ExactValue, manager) {
+                    certification::CertOutcome::Certified => {
                         certified = true;
                         break;
                     }
-                    crate::solver::model_eval::CertStatus::Refuted => {
+                    certification::CertOutcome::Refuted(_) => {
                         if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
                             tracing::debug!(target: "nixie_solver::mbqi", "[qround] J5 refuted candidate: blocking + re-solve");
                         }
@@ -417,7 +404,7 @@ impl Solver {
                             break; // the blocks closed the space or budgeted out
                         }
                     }
-                    crate::solver::model_eval::CertStatus::Undecided => break,
+                    certification::CertOutcome::Declined(_) => break,
                 }
             }
             if !certified {
@@ -2433,7 +2420,9 @@ impl Solver {
 
         self.build_model(manager);
 
-        if self.certify_quantified_sat(manager)
+        if self
+            .check_model_with(certification::CertStrategy::QuantifiedSymbolic, manager)
+            .is_certified()
             && !self.downgrade_if_injective_model_dishonest(manager)
         {
             self.outcome.unsat_core = None;
@@ -2559,7 +2548,11 @@ impl Solver {
                 }
                 self.outcome.unsat_core = None;
                 self.debug_check_invariants("check_core: before returning sat (no quantifiers)");
-                if self.quant.unowned_quantifier_seen && !self.certify_quantified_sat(manager) {
+                if self.quant.unowned_quantifier_seen
+                    && !self
+                        .check_model_with(certification::CertStrategy::QuantifiedSymbolic, manager)
+                        .is_certified()
+                {
                     return RoundAction::Done(SolverResult::Unknown);
                 }
                 return RoundAction::Done(SolverResult::Sat);
@@ -2576,7 +2569,11 @@ impl Solver {
                 }
                 self.outcome.unsat_core = None;
                 self.debug_check_invariants("check_core: before returning sat (mbqi fixpoint)");
-                if self.quant.unowned_quantifier_seen && !self.certify_quantified_sat(manager) {
+                if self.quant.unowned_quantifier_seen
+                    && !self
+                        .check_model_with(certification::CertStrategy::QuantifiedSymbolic, manager)
+                        .is_certified()
+                {
                     if tracing::enabled!(target: "nixie_solver::mbqi", tracing::Level::DEBUG) {
                         tracing::debug!(
                             target: "nixie_solver::mbqi",

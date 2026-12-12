@@ -222,14 +222,15 @@ impl Solver {
             let started = tracing::enabled!(target: "nixie_solver::sets", tracing::Level::DEBUG)
                 .then(nixie_time::Instant::now);
             let reduction = if self.sets.set_axiom_budget_fired {
-                super::super::set_theory::Reduction {
+                nixie_theories::set::reduction::Reduction {
                     axioms: Vec::new(),
                     incomplete: true,
                     axiom_budget: true,
                     prefer_equal: Vec::new(),
                 }
             } else {
-                super::super::set_theory::reduce(&roots, manager, &self.config.knobs)
+                let caps = self.set_caps();
+                nixie_theories::set::reduction::reduce(&roots, manager, &caps)
             };
             if let Some(t) = started {
                 tracing::debug!(target: "nixie_solver::sets",
@@ -395,7 +396,8 @@ impl Solver {
         {
             let mut roots = self.asserted.assertions.clone();
             roots.push(term);
-            let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
+            let caps = self.set_caps();
+            let reduction = nixie_theories::set::reduction::reduce(&roots, manager, &caps);
             if reduction.incomplete {
                 self.sets.set_terms_unconstrained = true;
             }
@@ -948,7 +950,8 @@ impl Solver {
         }
         let mut roots = self.asserted.assertions.clone();
         roots.push(skolemized);
-        let reduction = super::super::set_theory::reduce(&roots, manager, &self.config.knobs);
+        let caps = self.set_caps();
+        let reduction = nixie_theories::set::reduction::reduce(&roots, manager, &caps);
         if reduction.incomplete {
             self.sets.set_terms_unconstrained = true;
         }

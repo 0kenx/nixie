@@ -47,7 +47,7 @@ impl Solver {
         }
         let mut roots = self.asserted.assertions.clone();
         roots.extend(self.sets.lazy_set_roots.iter().copied());
-        let s = super::set_theory::survey(&roots, manager);
+        let s = nixie_theories::set::reduction::survey(&roots, manager);
         if s.set_equalities.is_empty() {
             return Ok(false);
         }
@@ -91,7 +91,7 @@ impl Solver {
             if value(self, manager.mk_eq(a, b)) != Some(false) {
                 continue;
             }
-            let Some(es) = super::set_theory::element_sort(a, manager) else {
+            let Some(es) = nixie_theories::set::reduction::element_sort(a, manager) else {
                 continue;
             };
             // Served by an element the model already has, at which the two
@@ -110,7 +110,7 @@ impl Solver {
             if served {
                 continue;
             }
-            let k = super::set_theory::pair_witness(manager, es, a, b);
+            let k = nixie_theories::set::reduction::pair_witness(manager, es, a, b);
             let ka = manager.mk_set_member(k, a);
             let kb = manager.mk_set_member(k, b);
             let same = manager.mk_eq(a, b);
@@ -145,8 +145,8 @@ impl Solver {
         // membership definitions, its summands in the counting equations
         // (each over its own slack, consistent with the earlier ones, which
         // the new list extends), its congruence.
-        let knobs = self.config.knobs;
-        let reduction = super::set_theory::reduce(&roots, manager, &knobs);
+        let caps = self.set_caps();
+        let reduction = nixie_theories::set::reduction::reduce(&roots, manager, &caps);
         if reduction.incomplete {
             self.sets.set_terms_unconstrained = true;
         }

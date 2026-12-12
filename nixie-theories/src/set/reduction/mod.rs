@@ -51,7 +51,7 @@
 //! lattice, subset↔size rules, finite-universe bounds, complement over
 //! finite sorts, and `set.choose`. Its caps (cone size, element-list length)
 //! and the constructs it declines raise the honesty gate
-//! ([`Solver::set_terms_unconstrained`](super::super::Solver)) so a `Sat`
+//! (`Solver::set_terms_unconstrained`) so a `Sat`
 //! resting on an unreduced cardinality degrades to `Unknown`.
 
 #![allow(
@@ -60,6 +60,47 @@
 )]
 
 use crate::prelude::*;
+
+/// Completeness caps for the finite-set reduction (configured by the caller;
+/// defaults match `SolverKnobs::default()`).
+#[derive(Debug, Clone, Copy)]
+pub struct SetCaps {
+    /// Derived elements per sort (images, tuple products, joins).
+    pub set_derived_elements: usize,
+    /// Implicit / explicit set-equality pair budget.
+    pub set_pair_budget: usize,
+    /// Total set axioms minted in one reduction pass.
+    pub set_axiom_budget: usize,
+    /// Cardinality cone size ceiling.
+    pub set_cone_sets: usize,
+    /// Ground elements counted per cardinality cone.
+    pub set_count_elements: usize,
+}
+
+impl Default for SetCaps {
+    fn default() -> Self {
+        Self {
+            set_derived_elements: 24,
+            set_pair_budget: 4096,
+            set_axiom_budget: 200_000,
+            set_cone_sets: 192,
+            set_count_elements: 24,
+        }
+    }
+}
+
+impl SetCaps {
+    pub(super) fn report_fired(&self, name: &str, actual: usize, limit: usize) {
+        Self::report_cap_fired(name, actual, limit);
+    }
+
+    pub(super) fn report_cap_fired(name: &str, actual: usize, limit: usize) {
+        if tracing::enabled!(target: "nixie_solver::caps", tracing::Level::DEBUG) {
+            tracing::debug!(target: "nixie_solver::caps", "[cap] {name} actual={actual} cap={limit}");
+        }
+    }
+}
+
 use nixie_core::{SortKind, TermId, TermKind, TermManager};
 
 mod cardinality;
@@ -75,14 +116,13 @@ enum Shape {
     /// `(ite c a b)` at a set sort.
     ///
     /// Structured, and it must be treated as such here rather than left
-    /// opaque. The generic mux pass ([`Solver::eliminate_nonbool_ite`]) does
+    /// opaque. The generic mux pass (`Solver::eliminate_nonbool_ite`) does
     /// own this sort, but it runs *after* this reduction, so by the time the
     /// conditional equalities exist the survey that would have picked them up
     /// has already happened. Leaving it opaque made `(= (ite c {1} {2}) {})`
     /// answer `Sat` – a wrong `sat`, since neither branch is empty.
     ///
-    /// [`Solver::eliminate_nonbool_ite`]: super::super::Solver::eliminate_nonbool_ite
-    Ite(TermId, TermId, TermId),
+        Ite(TermId, TermId, TermId),
     /// `(set.complement s)`.
     Complement(TermId),
     /// `(rel.join r s)`.
@@ -162,7 +202,7 @@ fn shape_of(set: TermId, manager: &TermManager) -> Shape {
 /// ([`cardinality`]'s `MAX_COUNT_ELEMENTS`): the same population drives
 /// both passes' pair products. A row of the solver's knobs
 /// (`NIXIE_CAPS`), reported on firing.
-fn max_derived_elements(knobs: &crate::knobs::SolverKnobs) -> usize {
+fn max_derived_elements(knobs: &SetCaps) -> usize {
     knobs.set_derived_elements
 }
 
@@ -801,7 +841,7 @@ fn is_set_sorted(t: TermId, manager: &TermManager) -> bool {
 }
 
 /// The element sort of a set-sorted term.
-pub(super) fn element_sort(t: TermId, manager: &TermManager) -> Option<nixie_core::SortId> {
+pub fn element_sort(t: TermId, manager: &TermManager) -> Option<nixie_core::SortId> {
     let d = manager.get(t)?;
     match manager.sorts.get(d.sort).map(|s| &s.kind) {
         Some(SortKind::Set(e)) => Some(*e),
@@ -814,7 +854,7 @@ pub(super) fn element_sort(t: TermId, manager: &TermManager) -> Option<nixie_cor
 /// candidate-time minting, so the eager and the lazy witness of one pair are
 /// one term (the story of why it is keyed on the pair is at its first use,
 /// in [`reduce`]).
-pub(super) fn pair_witness(
+pub fn pair_witness(
     manager: &mut TermManager,
     sort: nixie_core::SortId,
     a: TermId,
@@ -834,16 +874,16 @@ fn unordered_pair(a: TermId, b: TermId) -> (TermId, TermId) {
 
 /// Everything a formula's set reasoning needs, gathered in one walk.
 #[derive(Default)]
-pub(super) struct Survey {
+pub struct Survey {
     /// Every set-sorted term, in discovery order.
     sets: Vec<TermId>,
     seen_sets: FxHashSet<TermId>,
     /// Element terms, grouped by their sort – an `Int` element can never be a
     /// member of a `Set Bool`, so instantiating across sorts would be waste.
-    pub(super) elements: FxHashMap<nixie_core::SortId, Vec<TermId>>,
+    pub elements: FxHashMap<nixie_core::SortId, Vec<TermId>>,
     seen_elements: FxHashSet<TermId>,
     /// `(= a b)` atoms between set-sorted terms.
-    pub(super) set_equalities: Vec<(TermId, TermId, TermId)>,
+    pub set_equalities: Vec<(TermId, TermId, TermId)>,
     /// `(= a b)` atoms between terms that are *not* sets, which are the
     /// element equalities membership has to be congruent over.
     element_equalities: Vec<(TermId, TermId)>,
@@ -912,7 +952,7 @@ impl Survey {
 /// instantiation happens after this runs. The cost of that is `Unknown`, not a
 /// wrong answer – memberships over an opaque set are free atoms the SAT layer
 /// owns, and an instantiated copy is the same term.
-pub(super) fn survey(roots: &[TermId], manager: &TermManager) -> Survey {
+pub fn survey(roots: &[TermId], manager: &TermManager) -> Survey {
     let mut out = Survey::default();
     // The asserted set disequalities: an assertion that is a `(not (= a b))`
     // of sets, or has one as a direct conjunct. Nothing below a disjunction,
@@ -1001,7 +1041,7 @@ pub(super) fn survey(roots: &[TermId], manager: &TermManager) -> Survey {
 }
 
 /// The result of reducing a formula's set constraints.
-pub(crate) struct Reduction {
+pub struct Reduction {
     /// Formulas to assert alongside the original.
     pub axioms: Vec<TermId>,
     /// Whether a construct outside this reduction was seen, so the caller
@@ -1047,14 +1087,14 @@ pub(crate) struct Reduction {
 /// degrades to `Unknown` rather than silently weakening the encoding. A row
 /// of the solver's knobs (`NIXIE_CAPS`). Both `reduce` and
 /// `survey_for_model` must agree, which is why this is one function.
-fn max_set_pairs(knobs: &crate::knobs::SolverKnobs) -> usize {
+fn max_set_pairs(knobs: &SetCaps) -> usize {
     knobs.set_pair_budget
 }
 
-pub(crate) fn reduce(
+pub fn reduce(
     roots: &[TermId],
     manager: &mut TermManager,
-    knobs: &crate::knobs::SolverKnobs,
+    knobs: &SetCaps,
 ) -> Reduction {
     let mut s = survey(roots, manager);
     let mut axioms = Vec::new();
@@ -1399,7 +1439,7 @@ pub(crate) fn reduce(
                 .iter()
                 .any(|sort| elements.get(sort).is_some_and(|l| l.len() + 2 > cap))
             {
-                crate::solver::caps::report_fired("set_derived_elements", target_sorts.len(), cap);
+                knobs.report_fired("set_derived_elements", target_sorts.len(), cap);
                 rel_incomplete = true;
                 break;
             }
@@ -1617,7 +1657,7 @@ pub(crate) fn reduce(
     macro_rules! axiom_budget {
         ($after:expr) => {
             if axioms.len() > knobs.set_axiom_budget {
-                crate::solver::caps::report_fired(
+                knobs.report_fired(
                     "set_axiom_budget",
                     axioms.len(),
                     knobs.set_axiom_budget,
@@ -2624,7 +2664,7 @@ fn implicit_pairs(
                     // before the gate could say so. Nothing is minted for
                     // the implicit pairs, then: the same `Unknown`, cheap.
                     overflowed = true;
-                    crate::solver::caps::report_fired(
+                    SetCaps::report_cap_fired(
                         "set_pair_budget",
                         start_len + pairs.len() + 1,
                         budget,
@@ -2652,31 +2692,31 @@ fn implicit_pairs(
 }
 
 /// The model-time view of a formula's set constraints, for
-/// [`super::set_model`]. Deterministic from the assertion stack (the same
+/// [`super::model`]. Deterministic from the assertion stack (the same
 /// survey the reduction ran), so the relations here are exactly the ones
 /// the reduction created atoms for.
-pub(crate) struct ModelSurvey {
+pub struct ModelSurvey {
     /// Every set-sorted term, in discovery order.
-    pub(crate) sets: Vec<TermId>,
+    pub sets: Vec<TermId>,
     /// Element terms grouped by sort.
-    pub(crate) elements: FxHashMap<nixie_core::SortId, Vec<TermId>>,
+    pub elements: FxHashMap<nixie_core::SortId, Vec<TermId>>,
     /// Asserted `(set.subset a b)` atoms: `(atom, a, b)`.
-    pub(crate) subsets: Vec<(TermId, TermId, TermId)>,
+    pub subsets: Vec<(TermId, TermId, TermId)>,
     /// Every pair whose equality atom `mk_eq(a, b)` the reduction relates:
     /// asserted equalities plus the implicit pairs.
-    pub(crate) eq_pairs: Vec<(TermId, TermId)>,
+    pub eq_pairs: Vec<(TermId, TermId)>,
     /// `set.choose` terms: `(choose, set)`.
-    pub(crate) chooses: Vec<(TermId, TermId)>,
+    pub chooses: Vec<(TermId, TermId)>,
 }
 
 /// Survey the assertion stack for model synthesis. The reduction's axioms
 /// are conjoined onto the user's assertions, so surveying the stack sees
 /// every term the reduction created (twins, witnesses, counting sums) as
 /// well as the user's own.
-pub(crate) fn survey_for_model(
+pub fn survey_for_model(
     roots: &[TermId],
     manager: &TermManager,
-    knobs: &crate::knobs::SolverKnobs,
+    knobs: &SetCaps,
 ) -> ModelSurvey {
     let s = survey(roots, manager);
     let (implicit, _overflowed) = implicit_pairs(

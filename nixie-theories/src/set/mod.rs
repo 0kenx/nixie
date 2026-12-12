@@ -51,6 +51,8 @@ use crate::prelude::*;
 mod cardinality;
 mod finite_sets;
 mod membership;
+pub mod model;
+pub mod reduction;
 pub use membership::{
     MemberConstraint, MemberDomain, MemberPropagator, MemberResult, MemberStats, MemberVar,
 };

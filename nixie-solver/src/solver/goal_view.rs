@@ -9,20 +9,26 @@
 //! (ADR 0030).
 
 use crate::prelude::*;
-use nixie_core::ast::{TermId, TermManager};
+use nixie_core::ast::{TermId, TermKind, TermManager};
+use nixie_core::interner::Spur;
 use nixie_sat::LBool;
+use nixie_theories::arithmetic::ArithSolver;
 use nixie_theories::arithmetic::parity::{IteDef, ParityHost};
 use nixie_theories::array::axioms::ArrayAxiomHost;
+use nixie_theories::bag::model::BagModelHost;
+use nixie_theories::bag::{BagFunDef, FoldDecline};
 use nixie_theories::euf::EufSolver;
 use nixie_theories::fp::fold::{FpConstKey, FpFoldHost};
 use nixie_theories::goal::{FpGoal, Goal, LemmaSink, LemmaTrailEntry, ModelSink};
+use nixie_theories::set::model::{AtomConstraint, SetModelHost};
+use nixie_theories::set::reduction::SetCaps;
 use num_rational::{BigRational, Rational64};
 use smallvec::SmallVec;
 
 use super::EvalVal;
 use super::Solver;
 use super::trail::TrailOp;
-use super::types::Model;
+use super::types::{Constraint, Model};
 
 impl Solver {
     /// The assertion roots, as a theory's ground passes read them.
@@ -41,6 +47,18 @@ impl Solver {
     /// Drop the floating-point scan's cache (the assertion stack moved).
     pub(super) fn invalidate_fp_cache(&mut self) {
         self.fp.fp_constraint_cache.clear();
+    }
+
+    /// The finite-set reduction caps configured on this solver.
+    pub(crate) fn set_caps(&self) -> SetCaps {
+        let k = &self.config.knobs;
+        SetCaps {
+            set_derived_elements: k.set_derived_elements,
+            set_pair_budget: k.set_pair_budget,
+            set_axiom_budget: k.set_axiom_budget,
+            set_cone_sets: k.set_cone_sets,
+            set_count_elements: k.set_count_elements,
+        }
     }
 }
 
@@ -195,5 +213,115 @@ impl ModelSink for Model {
 
     fn assignments(&self) -> &FxHashMap<TermId, TermId> {
         Model::assignments(self)
+    }
+}
+
+impl SetModelHost for Solver {
+    fn set_terms_unconstrained(&self) -> bool {
+        self.sets.set_terms_unconstrained
+    }
+
+    fn assertions(&self) -> &[TermId] {
+        &self.asserted.assertions
+    }
+
+    fn certificate_assertions(&self) -> &[TermId] {
+        &self.asserted.certificate_assertions
+    }
+
+    fn lazy_set_roots(&self) -> &[TermId] {
+        &self.sets.lazy_set_roots
+    }
+
+    fn set_caps(&self) -> SetCaps {
+        Solver::set_caps(self)
+    }
+
+    fn arith(&self) -> &ArithSolver {
+        &self.arith
+    }
+
+    fn purify_proxy_of(&self, term: TermId) -> Option<TermId> {
+        self.arith_enc.arith_purify.proxy_of(term)
+    }
+
+    fn purify_original_of(&self, term: TermId) -> Option<TermId> {
+        self.arith_enc.arith_purify.original_of(term)
+    }
+
+    fn ite_def(&self, term: TermId) -> Option<(TermId, TermId, TermId)> {
+        self.ite.ite_defs.get(&term).copied()
+    }
+
+    fn sat_atom_value(&self, atom: TermId) -> Option<LBool> {
+        self.atoms
+            .term_to_var
+            .get(&atom)
+            .map(|&var| self.sat.model_value(var))
+    }
+
+    fn for_each_constraint(&self, f: &mut dyn FnMut(LBool, AtomConstraint)) {
+        for (&var, constraint) in &self.atoms.var_to_constraint {
+            let ac = match constraint {
+                Constraint::Eq(l, r) => AtomConstraint::Eq(*l, *r),
+                Constraint::Lt(l, r) => AtomConstraint::Lt(*l, *r),
+                Constraint::Le(l, r) => AtomConstraint::Le(*l, *r),
+                Constraint::Gt(l, r) => AtomConstraint::Gt(*l, *r),
+                Constraint::Ge(l, r) => AtomConstraint::Ge(*l, *r),
+                Constraint::BoolApp(_) => continue,
+            };
+            f(self.sat.model_value(var), ac);
+        }
+    }
+}
+
+impl BagModelHost for Solver {
+    fn set_terms_unconstrained(&self) -> bool {
+        self.sets.set_terms_unconstrained
+    }
+
+    fn assertions(&self) -> &[TermId] {
+        &self.asserted.assertions
+    }
+
+    fn certificate_assertions(&self) -> &[TermId] {
+        &self.asserted.certificate_assertions
+    }
+
+    fn arith(&self) -> &ArithSolver {
+        &self.arith
+    }
+
+    fn purify_proxy_of(&self, term: TermId) -> Option<TermId> {
+        self.arith_enc.arith_purify.proxy_of(term)
+    }
+
+    fn bag_declined_folds(&self) -> &FxHashMap<TermId, FoldDecline> {
+        &self.sets.bag_declined_folds
+    }
+
+    fn bag_fun_defs(&self) -> &FxHashMap<Spur, BagFunDef> {
+        &self.sets.bag_fun_defs
+    }
+
+    fn committed_bool_model(
+        &self,
+        atom: TermId,
+        model: &dyn ModelSink,
+        manager: &TermManager,
+    ) -> Option<bool> {
+        if let Some(v) = model.get(atom) {
+            match manager.get(v).map(|d| &d.kind) {
+                Some(TermKind::True) => return Some(true),
+                Some(TermKind::False) => return Some(false),
+                _ => {}
+            }
+        }
+        let &var = self.atoms.term_to_var.get(&atom)?;
+        match self.sat.model_value(var) {
+            LBool::True => Some(true),
+            LBool::False => Some(false),
+            _ => None,
+        }
     }
 }
