@@ -632,28 +632,7 @@ impl Context {
 
     /// Every subterm of `term`, children before parents, each visited once.
     fn post_order(&self, term: TermId) -> Vec<TermId> {
-        let mut order = Vec::new();
-        let mut visited: FxHashSet<TermId> = FxHashSet::default();
-        // `(node, expanded)`: the second visit emits the node.
-        let mut stack: Vec<(TermId, bool)> = vec![(term, false)];
-        while let Some((node, expanded)) = stack.pop() {
-            if expanded {
-                order.push(node);
-                continue;
-            }
-            if !visited.insert(node) {
-                continue;
-            }
-            stack.push((node, true));
-            if let Some(t) = self.terms.get(node) {
-                for child in get_children(&t.kind) {
-                    if !visited.contains(&child) {
-                        stack.push((child, false));
-                    }
-                }
-            }
-        }
-        order
+        nixie_core::ast::traversal::postorder_dag(term, &self.terms)
     }
 
     /// Every application of an in-scope recursive definition occurring in

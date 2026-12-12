@@ -11,8 +11,6 @@
 
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::*;
-#[cfg(test)]
-use smallvec::SmallVec;
 /// Find all terms matching a predicate
 #[cfg(test)]
 pub(crate) fn find_terms<F>(term_id: TermId, manager: &TermManager, predicate: F) -> Vec<TermId>
@@ -157,258 +155,44 @@ pub fn is_ground(term_id: TermId, manager: &TermManager) -> bool {
 #[cfg(test)]
 pub(crate) fn term_complexity(term_id: TermId, manager: &TermManager) -> usize {
     let mut cache: FxHashMap<TermId, usize> = FxHashMap::default();
-    let mut stack: Vec<(TermId, bool)> = vec![(term_id, false)];
-
-    while let Some((id, expanded)) = stack.pop() {
-        if cache.contains_key(&id) {
-            continue;
-        }
-
-        if !expanded {
-            stack.push((id, true));
-            for child in complexity_children(id, manager) {
-                if !cache.contains_key(&child) {
-                    stack.push((child, false));
-                }
-            }
-            continue;
-        }
-
-        let complexity = combine_complexity(id, manager, &cache);
-        cache.insert(id, complexity);
-    }
-
+    crate::ast::traversal::fold_dag_postorder(term_id, manager, &mut cache, |_id, term, done| {
+        combine_complexity(term.map(|t| &t.kind), done)
+    });
     cache.get(&term_id).copied().unwrap_or(1)
 }
 
-/// Children whose complexity must be known before `id`'s own complexity can
-/// be combined. This is exactly [`crate::ast::traversal::get_children`] --
-/// unlike `is_ground`, `term_complexity` *does* need a `Forall`/`Exists`'s
-/// `body` (just combined with a `10 *` multiplier instead of the generic
-/// `N + 1`), and every other kind's children match `get_children`
-/// one-for-one too, so no separate child-enumeration logic is needed here.
+/// Combine a node's already-folded child complexities into its own complexity.
+///
+/// Almost every `TermKind` follows `1 + child_count + sum(child_complexities)`
+/// (nullary = `1`, unary = `2 + c`, binary = `3 + c0 + c1`, ternary = `4 + ...`,
+/// n-ary = `len + 1 + sum`). Only the five non-uniform forms below override it.
 #[cfg(test)]
-fn complexity_children(id: TermId, manager: &TermManager) -> SmallVec<[TermId; 4]> {
-    manager
-        .get(id)
-        .map(|t| crate::ast::traversal::get_children(&t.kind))
-        .unwrap_or_default()
-}
-
-/// Combine `id`'s already-cached children into `id`'s own complexity,
-/// mirroring the original recursive match arm-for-arm.
-#[cfg(test)]
-fn combine_complexity(
-    id: TermId,
-    manager: &TermManager,
-    cache: &FxHashMap<TermId, usize>,
-) -> usize {
-    // Every child of `id` was pushed, and popped, before `id` itself is
-    // re-popped with `expanded = true` (a LIFO stack fully drains a subtree
-    // before returning to its parent), so every lookup below is guaranteed to
-    // hit; `unwrap_or(1)` is a defensive fallback matching this crate's "no
-    // unwrap()" policy, not a case this can actually reach.
+fn combine_complexity(kind: Option<&TermKind>, cache: &FxHashMap<TermId, usize>) -> usize {
     let get = |c: TermId| cache.get(&c).copied().unwrap_or(1);
 
-    match manager.get(id).map(|t| &t.kind) {
-        None
-        | Some(
-            TermKind::True
-            | TermKind::False
-            | TermKind::IntConst(_)
-            | TermKind::RealConst(_)
-            | TermKind::BitVecConst { .. }
-            | TermKind::FfConst { .. }
-            | TermKind::StringLit(_)
-            | TermKind::SetEmpty(_)
-            | TermKind::SetUniv(_)
-            | TermKind::BagEmpty(_)
-            | TermKind::Var(_),
-        ) => 1,
-
-        Some(
-            TermKind::Not(a)
-            | TermKind::Neg(a)
-            | TermKind::Exp(a)
-            | TermKind::Log(a)
-            | TermKind::Sin(a)
-            | TermKind::Cos(a)
-            | TermKind::Atan(a)
-            | TermKind::Sqrt(a)
-            | TermKind::BvNot(a)
-            | TermKind::StrLen(a)
-            | TermKind::StrToInt(a)
-            | TermKind::IntToStr(a)
-            | TermKind::StrToCode(a)
-            | TermKind::SetSingleton(a)
-            | TermKind::SetCard(a)
-            | TermKind::SetComplement(a)
-            | TermKind::SetChoose(a)
-            | TermKind::SetRelTranspose(a)
-            | TermKind::SetRelIden(a)
-            | TermKind::BagCard(a)
-            | TermKind::BagSetof(a)
-            | TermKind::BagChoose(a)
-            | TermKind::StrFromCode(a)
-            | TermKind::FfNeg(a),
-        ) => 2 + get(*a),
+    match kind {
+        None => 1,
         // `bag.map`/`bag.filter` carry a function symbol (and `map` its
-        // codomain) – one node beyond the plain unary shape. A fold adds
-        // the initial accumulator child on top.
+        // codomain) – one node beyond the plain unary shape.
         Some(TermKind::BagMap { bag: a, .. } | TermKind::BagFilter { bag: a, .. }) => 3 + get(*a),
-        Some(TermKind::BagFold { init, bag, .. }) => 3 + get(*init) + get(*bag),
-
-        Some(TermKind::BvExtract { arg, .. }) => 2 + get(*arg),
-
-        Some(
-            TermKind::Sequence(_, args)
-            | TermKind::And(args)
-            | TermKind::Or(args)
-            | TermKind::Add(args)
-            | TermKind::Mul(args)
-            | TermKind::Distinct(args)
-            | TermKind::FfAdd(args)
-            | TermKind::FfMul(args)
-            | TermKind::FfBitsum(args),
-        ) => args.len() + 1 + args.iter().map(|&a| get(a)).sum::<usize>(),
-
-        Some(
-            TermKind::Implies(a, b)
-            | TermKind::Xor(a, b)
-            | TermKind::Eq(a, b)
-            | TermKind::Sub(a, b)
-            | TermKind::Div(a, b)
-            | TermKind::Mod(a, b)
-            | TermKind::Lt(a, b)
-            | TermKind::Le(a, b)
-            | TermKind::Gt(a, b)
-            | TermKind::Ge(a, b)
-            | TermKind::SetUnion(a, b)
-            | TermKind::SetInter(a, b)
-            | TermKind::SetMinus(a, b)
-            | TermKind::SetMember(a, b)
-            | TermKind::SetRelJoin(a, b)
-            | TermKind::SetRelProduct(a, b)
-            | TermKind::SetSubset(a, b)
-            | TermKind::BagMake(a, b)
-            | TermKind::BagUnionMax(a, b)
-            | TermKind::BagUnionDisjoint(a, b)
-            | TermKind::BagInterMin(a, b)
-            | TermKind::BagDifferenceSubtract(a, b)
-            | TermKind::BagDifferenceRemove(a, b)
-            | TermKind::BagMember(a, b)
-            | TermKind::BagSubbag(a, b)
-            | TermKind::BagCount(a, b)
-            | TermKind::Select(a, b)
-            | TermKind::BvConcat(a, b)
-            | TermKind::BvAnd(a, b)
-            | TermKind::BvOr(a, b)
-            | TermKind::BvXor(a, b)
-            | TermKind::BvAdd(a, b)
-            | TermKind::BvSub(a, b)
-            | TermKind::BvMul(a, b)
-            | TermKind::BvUdiv(a, b)
-            | TermKind::BvSdiv(a, b)
-            | TermKind::BvUrem(a, b)
-            | TermKind::BvSrem(a, b)
-            | TermKind::BvShl(a, b)
-            | TermKind::BvLshr(a, b)
-            | TermKind::BvAshr(a, b)
-            | TermKind::BvUlt(a, b)
-            | TermKind::BvUle(a, b)
-            | TermKind::BvSlt(a, b)
-            | TermKind::BvSle(a, b)
-            | TermKind::StrConcat(a, b)
-            | TermKind::StrAt(a, b)
-            | TermKind::StrContains(a, b)
-            | TermKind::StrPrefixOf(a, b)
-            | TermKind::StrSuffixOf(a, b)
-            | TermKind::StrInRe(a, b)
-            | TermKind::StrLt(a, b)
-            | TermKind::StrLe(a, b),
-        ) => 3 + get(*a) + get(*b),
-
-        Some(
-            TermKind::Ite(c, t, e)
-            | TermKind::Store(c, t, e)
-            | TermKind::StrSubstr(c, t, e)
-            | TermKind::StrIndexOf(c, t, e)
-            | TermKind::StrReplace(c, t, e)
-            | TermKind::StrReplaceAll(c, t, e)
-            | TermKind::StrReplaceRe(c, t, e)
-            | TermKind::StrReplaceReAll(c, t, e),
-        ) => 4 + get(*c) + get(*t) + get(*e),
-
-        Some(TermKind::Apply { args, .. }) => {
-            args.len() + 1 + args.iter().map(|&a| get(a)).sum::<usize>()
-        }
-
         Some(TermKind::Forall { body, .. } | TermKind::Exists { body, .. }) => 10 * get(*body),
-
         Some(TermKind::Let { bindings, body }) => {
             bindings.len() + bindings.iter().map(|(_, t)| get(*t)).sum::<usize>() + get(*body)
         }
-
-        // Floating-point literals have complexity 1
-        Some(
-            TermKind::FpLit { .. }
-            | TermKind::FpPlusInfinity { .. }
-            | TermKind::FpMinusInfinity { .. }
-            | TermKind::FpPlusZero { .. }
-            | TermKind::FpMinusZero { .. }
-            | TermKind::FpNaN { .. },
-        ) => 1,
-
-        // Unary FP operations
-        Some(
-            TermKind::FpAbs(a)
-            | TermKind::FpNeg(a)
-            | TermKind::FpSqrt(_, a)
-            | TermKind::FpRoundToIntegral(_, a)
-            | TermKind::FpIsNormal(a)
-            | TermKind::FpIsSubnormal(a)
-            | TermKind::FpIsZero(a)
-            | TermKind::FpIsInfinite(a)
-            | TermKind::FpIsNaN(a)
-            | TermKind::FpIsNegative(a)
-            | TermKind::FpIsPositive(a)
-            | TermKind::FpToReal(a)
-            | TermKind::FpToFp { arg: a, .. }
-            | TermKind::FpToSBV { arg: a, .. }
-            | TermKind::FpToUBV { arg: a, .. }
-            | TermKind::RealToFp { arg: a, .. }
-            | TermKind::SBVToFp { arg: a, .. }
-            | TermKind::UBVToFp { arg: a, .. },
-        ) => 2 + get(*a),
-
-        // Binary FP operations
-        Some(
-            TermKind::FpAdd(_, a, b)
-            | TermKind::FpSub(_, a, b)
-            | TermKind::FpMul(_, a, b)
-            | TermKind::FpDiv(_, a, b)
-            | TermKind::FpRem(a, b)
-            | TermKind::FpMin(a, b)
-            | TermKind::FpMax(a, b)
-            | TermKind::FpLeq(a, b)
-            | TermKind::FpLt(a, b)
-            | TermKind::FpGeq(a, b)
-            | TermKind::FpGt(a, b)
-            | TermKind::FpEq(a, b),
-        ) => 3 + get(*a) + get(*b),
-
-        // Ternary FP operations (FMA)
-        Some(TermKind::FpFma(_, a, b, c)) => 4 + get(*a) + get(*b) + get(*c),
-
-        // Algebraic datatypes
         Some(TermKind::DtConstructor { args, .. }) => {
             2 + args.iter().map(|&a| get(a)).sum::<usize>()
         }
-        Some(TermKind::DtTester { arg, .. } | TermKind::DtSelector { arg, .. }) => 2 + get(*arg),
-
-        // Match expressions
         Some(TermKind::Match { scrutinee, cases }) => {
             5 + get(*scrutinee) + cases.iter().map(|c| get(c.body)).sum::<usize>()
+        }
+        Some(other) => {
+            let mut count = 0usize;
+            let mut sum = 0usize;
+            other.for_each_child(|c| {
+                count += 1;
+                sum += get(c);
+            });
+            1 + count + sum
         }
     }
 }
@@ -463,8 +247,7 @@ pub(crate) fn compute_statistics(term_id: TermId, manager: &TermManager) -> Term
                 _ => {}
             }
 
-            let children = crate::ast::traversal::get_children(&term.kind);
-            queue.extend(children);
+            term.kind.for_each_child(|c| queue.push_back(c));
         }
     }
 

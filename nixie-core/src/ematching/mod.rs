@@ -74,32 +74,21 @@ pub(super) fn non_binder_children(kind: &TermKind) -> SmallVec<[TermId; 4]> {
     }
 }
 
+/// Visit every non-binder immediate child of `kind`, skipping nested binders.
+fn for_each_non_binder_child(kind: &TermKind, emit: &mut dyn FnMut(TermId)) {
+    match kind {
+        TermKind::Forall { .. }
+        | TermKind::Exists { .. }
+        | TermKind::Let { .. }
+        | TermKind::Match { .. } => {}
+        other => other.for_each_child(emit),
+    }
+}
+
 /// Children-before-parents listing of the non-binder sub-terms of `root`,
 /// computed with an explicit stack. Shared sub-terms appear exactly once.
 pub(super) fn non_binder_postorder(root: TermId, manager: &TermManager) -> Vec<TermId> {
-    let mut order = Vec::new();
-    let mut visited: FxHashSet<TermId> = FxHashSet::default();
-    let mut stack = vec![(root, false)];
-
-    while let Some((current, expanded)) = stack.pop() {
-        if expanded {
-            order.push(current);
-            continue;
-        }
-        if !visited.insert(current) {
-            continue;
-        }
-        stack.push((current, true));
-        if let Some(t) = manager.get(current) {
-            for child in non_binder_children(&t.kind) {
-                if !visited.contains(&child) {
-                    stack.push((child, false));
-                }
-            }
-        }
-    }
-
-    order
+    crate::ast::traversal::postorder_dag_with(root, manager, for_each_non_binder_child)
 }
 
 /// Iterative DAG reachability check for whether `term` contains any free
@@ -126,7 +115,7 @@ pub(super) fn contains_bound_var_matching(
             }
             continue;
         }
-        stack.extend(non_binder_children(&t.kind));
+        for_each_non_binder_child(&t.kind, &mut |child| stack.push(child));
     }
 
     false
@@ -136,19 +125,22 @@ pub(super) fn contains_bound_var_matching(
 /// with a memo so shared sub-terms are evaluated once.
 pub(super) fn non_binder_depth(root: TermId, manager: &TermManager) -> usize {
     let mut memo: FxHashMap<TermId, usize> = FxHashMap::default();
-    for current in non_binder_postorder(root, manager) {
-        let Some(t) = manager.get(current) else {
-            memo.insert(current, 0);
-            continue;
-        };
-        let child_depth = non_binder_children(&t.kind)
-            .iter()
-            .map(|c| memo.get(c).copied().unwrap_or(0))
-            .max()
-            .unwrap_or(0);
-        memo.insert(current, child_depth + 1);
-    }
-
+    crate::ast::traversal::fold_dag_postorder_with(
+        root,
+        manager,
+        for_each_non_binder_child,
+        &mut memo,
+        |_current, term, done| {
+            let Some(t) = term else {
+                return 0;
+            };
+            let mut max_child = 0usize;
+            for_each_non_binder_child(&t.kind, &mut |c| {
+                max_child = max_child.max(done.get(&c).copied().unwrap_or(0));
+            });
+            max_child + 1
+        },
+    );
     memo.get(&root).copied().unwrap_or(0)
 }
 

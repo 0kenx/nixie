@@ -1068,62 +1068,15 @@ fn saturating_index(n: &BigInt) -> i64 {
     }
 }
 
-/// Push every immediate sub-term of `kind` onto `out` (used to discover all
-/// string variables). Traverses through every compound kind that can carry a
-/// string sub-term; leaves without children push nothing.
+/// Push every non-binder immediate sub-term of `kind` onto `out` (used to
+/// discover all string variables, literals, and `str.to_code` equations).
 fn push_children(kind: &TermKind, out: &mut Vec<TermId>) {
     match kind {
-        TermKind::Not(a)
-        | TermKind::Neg(a)
-        | TermKind::StrLen(a)
-        | TermKind::StrToInt(a)
-        | TermKind::IntToStr(a)
-        | TermKind::StrToCode(a)
-        | TermKind::StrFromCode(a) => out.push(*a),
-        TermKind::Xor(a, b)
-        | TermKind::Implies(a, b)
-        | TermKind::Eq(a, b)
-        | TermKind::Sub(a, b)
-        | TermKind::Div(a, b)
-        | TermKind::Mod(a, b)
-        | TermKind::Lt(a, b)
-        | TermKind::Le(a, b)
-        | TermKind::Gt(a, b)
-        | TermKind::Ge(a, b)
-        | TermKind::StrConcat(a, b)
-        | TermKind::StrContains(a, b)
-        | TermKind::StrPrefixOf(a, b)
-        | TermKind::StrSuffixOf(a, b)
-        | TermKind::StrInRe(a, b)
-        | TermKind::StrAt(a, b)
-        | TermKind::StrLt(a, b)
-        | TermKind::StrLe(a, b)
-        | TermKind::Select(a, b) => {
-            out.push(*a);
-            out.push(*b);
-        }
-        TermKind::Ite(a, b, c)
-        | TermKind::StrSubstr(a, b, c)
-        | TermKind::StrIndexOf(a, b, c)
-        | TermKind::StrReplace(a, b, c)
-        | TermKind::StrReplaceAll(a, b, c)
-        | TermKind::StrReplaceRe(a, b, c)
-        | TermKind::StrReplaceReAll(a, b, c)
-        | TermKind::Store(a, b, c) => {
-            out.push(*a);
-            out.push(*b);
-            out.push(*c);
-        }
-        TermKind::And(args)
-        | TermKind::Or(args)
-        | TermKind::Add(args)
-        | TermKind::Mul(args)
-        | TermKind::Distinct(args) => out.extend(args.iter().copied()),
-        TermKind::Apply { args, .. } | TermKind::DtConstructor { args, .. } => {
-            out.extend(args.iter().copied())
-        }
-        TermKind::DtTester { arg, .. } | TermKind::DtSelector { arg, .. } => out.push(*arg),
-        _ => {}
+        TermKind::Forall { .. }
+        | TermKind::Exists { .. }
+        | TermKind::Let { .. }
+        | TermKind::Match { .. } => {}
+        other => other.for_each_child(|child| out.push(child)),
     }
 }
 

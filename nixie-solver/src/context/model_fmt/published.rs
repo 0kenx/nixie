@@ -878,23 +878,12 @@ impl Context {
             return value;
         }
         let mut done: FxHashMap<TermId, TermId> = FxHashMap::default();
-        let mut stack: Vec<(TermId, bool)> = vec![(value, false)];
-        while let Some((term, expanded)) = stack.pop() {
-            if done.contains_key(&term) {
-                continue;
-            }
+        let order = nixie_core::ast::traversal::postorder_dag(value, &self.terms);
+        for term in order {
             let Some(kind) = self.terms.get(term).map(|t| t.kind.clone()) else {
                 done.insert(term, term);
                 continue;
             };
-            if !expanded {
-                stack.push((term, true));
-                let children: Vec<TermId> = nixie_core::ast::traversal::get_children(&kind)
-                    .into_iter()
-                    .collect();
-                stack.extend(children.into_iter().map(|child| (child, false)));
-                continue;
-            }
             let get = |child: TermId, done: &FxHashMap<TermId, TermId>| {
                 done.get(&child).copied().unwrap_or(child)
             };

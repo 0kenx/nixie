@@ -10,7 +10,6 @@
 use crate::ast::proof::{Proof, ProofId, ProofRule};
 use crate::ast::{TermId, TermKind, TermManager};
 use crate::prelude::*;
-use smallvec::SmallVec;
 
 /// Interpolation context for computing Craig interpolants
 #[derive(Debug)]
@@ -366,38 +365,19 @@ impl InterpolationContext {
 /// Only the boolean skeleton is rewritten, so only those operands are
 /// traversed – exactly the sub-terms the recursive projection descended into.
 fn projection_postorder(root: TermId, manager: &TermManager) -> Vec<TermId> {
-    fn rewritten_children(kind: &TermKind) -> SmallVec<[TermId; 4]> {
-        match kind {
-            TermKind::And(args) | TermKind::Or(args) => args.iter().copied().collect(),
-            TermKind::Not(arg) => smallvec::smallvec![*arg],
-            TermKind::Implies(a, b) => smallvec::smallvec![*a, *b],
-            _ => SmallVec::new(),
-        }
-    }
-
-    let mut order = Vec::new();
-    let mut visited: FxHashSet<TermId> = FxHashSet::default();
-    let mut stack = vec![(root, false)];
-
-    while let Some((current, expanded)) = stack.pop() {
-        if expanded {
-            order.push(current);
-            continue;
-        }
-        if !visited.insert(current) {
-            continue;
-        }
-        stack.push((current, true));
-        if let Some(t) = manager.get(current) {
-            for child in rewritten_children(&t.kind) {
-                if !visited.contains(&child) {
-                    stack.push((child, false));
-                }
+    crate::ast::traversal::postorder_dag_with(root, manager, |kind, emit| match kind {
+        TermKind::And(args) | TermKind::Or(args) => {
+            for &arg in args {
+                emit(arg);
             }
         }
-    }
-
-    order
+        TermKind::Not(arg) => emit(*arg),
+        TermKind::Implies(a, b) => {
+            emit(*a);
+            emit(*b);
+        }
+        _ => {}
+    })
 }
 
 /// Collect all symbols (variables) from a term.

@@ -132,302 +132,32 @@ impl Solver {
                 continue;
             };
             match &t.kind {
-                // Function application: the one case with a side effect
-                // beyond traversal -- register the term as an MBQI candidate
-                // when its function name looks like a Skolem symbol, then
-                // recurse into its arguments like any other n-ary node.
-                TermKind::Apply { func, args } => {
+                // Function application: register as an MBQI candidate when its
+                // function name looks like a Skolem symbol.
+                TermKind::Apply { func, .. } => {
                     let fname = manager.resolve_str(*func);
-                    if nixie_core::reserved::is_reserved_tag(fname, "sk") || nixie_core::reserved::is_reserved_tag(fname, "skf") {
-                        // Register the whole application as a candidate
+                    if nixie_core::reserved::is_reserved_tag(fname, "sk")
+                        || nixie_core::reserved::is_reserved_tag(fname, "skf")
+                    {
                         self.mbqi.add_candidate(term, t.sort);
                     }
-                    for &arg in args.iter().rev() {
-                        stack.push(arg);
-                    }
                 }
-
-                // Nullary Skolem constants are minted as `Var` terms
-                // (`mk_skolem_constant` builds `sk!N` with `mk_var`), not
-                // applications, so the `Apply` arm above never sees them –
-                // and the witness constant of an asserted existential
-                // (`exists a. 2a+1 = y` rewritten to `2·sk!0+1 = y`) then
-                // never entered the candidate pool.  That starved exactly
-                // the refutation the pool exists for: instantiating the
-                // derived universal of `not (exists v. 2v+1 = y)` with
-                // `sk!0` conflicts with its own defining row (the jain /
-                // Ultimate `unknown`s: MBQI hopped `y` from odd value to
-                // odd value until its rounds ran out).  The name prefix is
-                // solver-minted and fresh (`sk!`), so unlike a bound
-                // variable of a pattern this Var is ground in every context
-                // it can appear in.
+                // Nullary Skolem constants are minted as `Var` terms (`sk!N`).
                 TermKind::Var(name) => {
                     let vname = manager.resolve_str(*name);
                     if nixie_core::reserved::is_reserved_tag(vname, "sk") {
                         self.mbqi.add_candidate(term, t.sort);
                     }
                 }
-
-                // Quantifiers: `body` only -- see "Quantifier patterns" above.
-                TermKind::Forall { body, .. } | TermKind::Exists { body, .. } => {
-                    stack.push(*body);
-                }
-
-                // Let: every bound value, then the body.
-                TermKind::Let { bindings, body } => {
-                    stack.push(*body);
-                    for (_, value) in bindings.iter().rev() {
-                        stack.push(*value);
-                    }
-                }
-
-                // Match: the scrutinee and every case body. A case's
-                // *pattern* binds constructor field names (`Spur`s), not
-                // `TermId`s, so there is nothing else to push.
-                TermKind::Match { scrutinee, cases } => {
-                    for case in cases.iter().rev() {
-                        stack.push(case.body);
-                    }
-                    stack.push(*scrutinee);
-                }
-
-                // Core Boolean / equality / arithmetic connectives.
-                TermKind::Sequence(_, args) | TermKind::And(args) | TermKind::Or(args) => {
-                    for &a in args.iter().rev() {
-                        stack.push(a);
-                    }
-                }
-                TermKind::Not(a)
-                | TermKind::Neg(a)
-                | TermKind::Exp(a)
-                | TermKind::Log(a)
-                | TermKind::Sin(a)
-                | TermKind::Cos(a)
-                | TermKind::Atan(a)
-                | TermKind::Sqrt(a) => {
-                    stack.push(*a);
-                }
-                TermKind::Xor(a, b)
-                | TermKind::Implies(a, b)
-                | TermKind::Eq(a, b)
-                | TermKind::Lt(a, b)
-                | TermKind::Le(a, b)
-                | TermKind::Gt(a, b)
-                | TermKind::Ge(a, b)
-                | TermKind::Sub(a, b)
-                | TermKind::Div(a, b)
-                | TermKind::Mod(a, b) => {
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-                TermKind::Add(args) | TermKind::Mul(args) | TermKind::Distinct(args) => {
-                    for &a in args.iter().rev() {
-                        stack.push(a);
-                    }
-                }
-                TermKind::Ite(c, t_br, e) => {
-                    stack.push(*e);
-                    stack.push(*t_br);
-                    stack.push(*c);
-                }
-
-                // Finite sets: ordinary traversal, no candidates of their own.
-                TermKind::SetUnion(a, b)
-                | TermKind::SetInter(a, b)
-                | TermKind::SetMinus(a, b)
-                | TermKind::SetMember(a, b)
-                | TermKind::SetRelJoin(a, b)
-                | TermKind::SetRelProduct(a, b)
-                | TermKind::SetSubset(a, b) => {
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-                // Finite bags: ordinary traversal, no candidates of their own.
-                TermKind::BagMake(a, b) | TermKind::BagUnionMax(a, b) | TermKind::BagUnionDisjoint(a, b) | TermKind::BagInterMin(a, b) | TermKind::BagDifferenceSubtract(a, b) | TermKind::BagDifferenceRemove(a, b) | TermKind::BagMember(a, b) | TermKind::BagSubbag(a, b) | TermKind::BagCount(a, b) => {
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-                TermKind::SetSingleton(a)
-                | TermKind::SetCard(a)
-                | TermKind::SetComplement(a)
-                | TermKind::SetChoose(a)
-                | TermKind::BagCard(a)
-                | TermKind::BagSetof(a)
-                | TermKind::BagChoose(a)
-                | TermKind::BagMap { bag: a, .. }
-                | TermKind::BagFilter { bag: a, .. }
-                | TermKind::SetRelTranspose(a)
-                | TermKind::SetRelIden(a) => stack.push(*a),
-                // A fold's initial accumulator and domain bag walk like any
-                // other subterm (its defining equation is conjoined by the
-                // bag reduction, whose axioms these children appear in).
-                TermKind::BagFold { init, bag, .. } => {
-                    stack.push(*bag);
-                    stack.push(*init);
-                }
-                TermKind::SetUniv(_) => {}
-
-                // Finite fields: ordinary traversal, no candidates of their
-                // own (FF has no function symbols).
-                TermKind::FfAdd(args) | TermKind::FfMul(args) | TermKind::FfBitsum(args) => {
-                    for &a in args.iter().rev() {
-                        stack.push(a);
-                    }
-                }
-                TermKind::FfNeg(a) => {
-                    stack.push(*a);
-                }
-                // No children: the payload is a sort.
-                TermKind::SetEmpty(_) => {}
-                TermKind::BagEmpty(_) => {}
-                // Arrays.
-                TermKind::Select(a, i) => {
-                    stack.push(*i);
-                    stack.push(*a);
-                }
-                TermKind::Store(a, i, v) => {
-                    stack.push(*v);
-                    stack.push(*i);
-                    stack.push(*a);
-                }
-
-                // Datatypes.
-                TermKind::DtConstructor { args, .. } => {
-                    for &a in args.iter().rev() {
-                        stack.push(a);
-                    }
-                }
-                TermKind::DtTester { arg, .. } | TermKind::DtSelector { arg, .. } => {
-                    stack.push(*arg);
-                }
-
-                // BitVector operations -- unary.
-                TermKind::BvNot(a) => {
-                    stack.push(*a);
-                }
-                TermKind::BvExtract { arg, .. } => {
-                    stack.push(*arg);
-                }
-                // BitVector operations -- binary (includes comparisons and
-                // the arithmetic-division/remainder family).
-                TermKind::BvConcat(a, b)
-                | TermKind::BvAnd(a, b)
-                | TermKind::BvOr(a, b)
-                | TermKind::BvXor(a, b)
-                | TermKind::BvAdd(a, b)
-                | TermKind::BvSub(a, b)
-                | TermKind::BvMul(a, b)
-                | TermKind::BvUdiv(a, b)
-                | TermKind::BvSdiv(a, b)
-                | TermKind::BvUrem(a, b)
-                | TermKind::BvSrem(a, b)
-                | TermKind::BvShl(a, b)
-                | TermKind::BvLshr(a, b)
-                | TermKind::BvAshr(a, b)
-                | TermKind::BvUlt(a, b)
-                | TermKind::BvUle(a, b)
-                | TermKind::BvSlt(a, b)
-                | TermKind::BvSle(a, b) => {
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-
-                // String operations -- unary.
-                TermKind::StrLen(a)
-                | TermKind::StrToInt(a)
-                | TermKind::IntToStr(a)
-                | TermKind::StrToCode(a)
-                | TermKind::StrFromCode(a) => {
-                    stack.push(*a);
-                }
-                // String operations -- binary.
-                TermKind::StrConcat(a, b)
-                | TermKind::StrAt(a, b)
-                | TermKind::StrContains(a, b)
-                | TermKind::StrPrefixOf(a, b)
-                | TermKind::StrSuffixOf(a, b)
-                | TermKind::StrInRe(a, b)
-                | TermKind::StrLt(a, b)
-                | TermKind::StrLe(a, b) => {
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-                // String operations -- ternary.
-                TermKind::StrSubstr(a, b, c)
-                | TermKind::StrIndexOf(a, b, c)
-                | TermKind::StrReplace(a, b, c)
-                | TermKind::StrReplaceAll(a, b, c)
-                | TermKind::StrReplaceRe(a, b, c)
-                | TermKind::StrReplaceReAll(a, b, c) => {
-                    stack.push(*c);
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-
-                // Floating-point operations -- unary (a leading `RoundingMode`
-                // argument, where present, carries no `TermId` and is simply
-                // not pushed).
-                TermKind::FpAbs(a)
-                | TermKind::FpNeg(a)
-                | TermKind::FpSqrt(_, a)
-                | TermKind::FpRoundToIntegral(_, a)
-                | TermKind::FpIsNormal(a)
-                | TermKind::FpIsSubnormal(a)
-                | TermKind::FpIsZero(a)
-                | TermKind::FpIsInfinite(a)
-                | TermKind::FpIsNaN(a)
-                | TermKind::FpIsNegative(a)
-                | TermKind::FpIsPositive(a)
-                | TermKind::FpToReal(a)
-                | TermKind::FpToFp { arg: a, .. }
-                | TermKind::FpToSBV { arg: a, .. }
-                | TermKind::FpToUBV { arg: a, .. }
-                | TermKind::RealToFp { arg: a, .. }
-                | TermKind::SBVToFp { arg: a, .. }
-                | TermKind::UBVToFp { arg: a, .. } => {
-                    stack.push(*a);
-                }
-                // Floating-point operations -- binary.
-                TermKind::FpAdd(_, a, b)
-                | TermKind::FpSub(_, a, b)
-                | TermKind::FpMul(_, a, b)
-                | TermKind::FpDiv(_, a, b)
-                | TermKind::FpRem(a, b)
-                | TermKind::FpMin(a, b)
-                | TermKind::FpMax(a, b)
-                | TermKind::FpLeq(a, b)
-                | TermKind::FpLt(a, b)
-                | TermKind::FpGeq(a, b)
-                | TermKind::FpGt(a, b)
-                | TermKind::FpEq(a, b) => {
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-                // Floating-point operations -- ternary (fused multiply-add).
-                TermKind::FpFma(_, a, b, c) => {
-                    stack.push(*c);
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-
-                // Leaves: constants and variables have no children to recurse
-                // into. Listed explicitly (rather than falling out of a
-                // wildcard) so the match above stays exhaustive.
-                TermKind::True
-                | TermKind::False
-                | TermKind::IntConst(_)
-                | TermKind::RealConst(_)
-                | TermKind::BitVecConst { .. }
-                | TermKind::FfConst { .. }
-                // `Var` has its own arm above (nullary `sk!N` constants).
-                | TermKind::StringLit(_)
-                | TermKind::FpLit { .. }
-                | TermKind::FpPlusInfinity { .. }
-                | TermKind::FpMinusInfinity { .. }
-                | TermKind::FpPlusZero { .. }
-                | TermKind::FpMinusZero { .. }
-                | TermKind::FpNaN { .. } => {}
+                _ => {}
             }
+
+            // Descend into every immediate child via the exhaustive
+            // `TermKind::for_each_child` (quantifier patterns are excluded by
+            // `for_each_child` itself), pushing in reverse so LIFO preserves
+            // left-to-right visit order.
+            let children = nixie_core::ast::traversal::get_children(&t.kind);
+            stack.extend(children.into_iter().rev());
         }
     }
 }

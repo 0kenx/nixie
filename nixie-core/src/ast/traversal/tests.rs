@@ -179,3 +179,76 @@ fn test_visitor_pattern() {
     // Should visit each node once (due to visited set)
     assert_eq!(visitor.count, 3);
 }
+
+#[test]
+fn test_postorder_dag_and_fold_dag_postorder_share_dag_nodes() {
+    let mut manager = TermManager::new();
+    let int_sort = manager.sorts.int_sort;
+    let x = manager.mk_var("x", int_sort);
+    let y = manager.mk_var("y", int_sort);
+    let shared = manager.mk_apply("f", [x, y], int_sort);
+    let root = manager.mk_apply("g", [shared, shared], int_sort);
+
+    let order = postorder_dag(root, &manager);
+    // Each reachable node appears once, children before parents.
+    assert_eq!(order.len(), 4);
+    assert_eq!(*order.last().expect("non-empty"), root);
+    let pos = |id: TermId| order.iter().position(|&t| t == id).expect("present");
+    assert!(pos(x) < pos(shared));
+    assert!(pos(y) < pos(shared));
+    assert!(pos(shared) < pos(root));
+
+    let mut memo: FxHashMap<TermId, usize> = FxHashMap::default();
+    let mut visits = 0usize;
+    fold_dag_postorder(root, &manager, &mut memo, |_id, term, done| {
+        visits += 1;
+        let Some(t) = term else {
+            return 0;
+        };
+        let mut total = 1usize;
+        t.kind.for_each_child(|c| {
+            total += done.get(&c).copied().unwrap_or(0);
+        });
+        total
+    });
+    assert_eq!(visits, 4, "shared DAG node must be folded only once");
+    // Size counting sharing occurrences: g(f(x,y), f(x,y)) = 1 + 3 + 3 = 7.
+    assert_eq!(memo.get(&root).copied(), Some(7));
+
+    // Reusing `memo` on an already-folded node must not revisit it.
+    fold_dag_postorder(shared, &manager, &mut memo, |_id, _term, _done| {
+        visits += 1;
+        0
+    });
+    assert_eq!(visits, 4);
+}
+
+#[test]
+fn test_fold_dag_postorder_survives_deep_chain_on_small_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 17) // 128 KiB
+        .spawn(|| {
+            let mut manager = TermManager::new();
+            let int_sort = manager.sorts.int_sort;
+            let mut cur = manager.mk_var("x", int_sort);
+            for _ in 0..10_000 {
+                cur = manager.mk_apply("f", [cur], int_sort);
+            }
+            let mut memo: FxHashMap<TermId, usize> = FxHashMap::default();
+            fold_dag_postorder(cur, &manager, &mut memo, |_id, term, done| {
+                let Some(t) = term else {
+                    return 0;
+                };
+                let mut child_depth = 0usize;
+                t.kind.for_each_child(|c| {
+                    child_depth = child_depth.max(done.get(&c).copied().unwrap_or(0));
+                });
+                child_depth + 1
+            });
+            assert_eq!(memo.get(&cur).copied(), Some(10_001));
+        })
+        .expect("spawn small-stack thread");
+    handle
+        .join()
+        .expect("deep postorder fold must not overflow stack");
+}

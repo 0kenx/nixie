@@ -19,7 +19,7 @@
 
 use super::TermManager;
 use crate::ast::term::{TermId, TermKind};
-use crate::ast::traversal::get_children;
+use crate::ast::traversal::fold_dag_postorder;
 use crate::prelude::*;
 
 impl TermManager {
@@ -31,68 +31,18 @@ impl TermManager {
         self.term_size_cached(id, &mut FxHashMap::default())
     }
 
-    /// Compute the size with memoization, using an explicit heap stack
-    /// instead of native recursion (see the module doc comment).
-    ///
-    /// Two-phase iterative post-order: a frame is first pushed *unexpanded*
-    /// (`expanded = false`); popping an unexpanded frame pushes it back
-    /// *expanded* followed by whichever of its children are not already
-    /// cached (so, LIFO, the children are fully processed -- including
-    /// their own nested children -- before the parent's expanded frame is
-    /// popped). Popping an expanded frame therefore finds every child
-    /// already in `cache` and combines them.
-    ///
-    /// `get_children` (see `ast/traversal.rs`) is used uniformly for every
-    /// `TermKind` here. That is faithful to what the prior recursive
-    /// implementation's explicit per-variant arms summed over in *every*
-    /// case, including the ones that don't just mean "every operand":
-    /// `Forall`/`Exists` count only their body (patterns excluded, and
-    /// `get_children` likewise excludes patterns), and `Let` counts every
-    /// binding's value plus the body (`get_children` returns exactly that
-    /// set, in that order). A missing term (`self.get` returning `None`)
-    /// is handled outside the `get_children` uniformity, matching the old
-    /// `None => 1` arm exactly.
+    /// Compute the size with memoization via [`fold_dag_postorder`].
     fn term_size_cached(&self, id: TermId, cache: &mut FxHashMap<TermId, usize>) -> usize {
-        if let Some(&size) = cache.get(&id) {
-            return size;
-        }
-
-        let mut stack: Vec<(TermId, bool)> = vec![(id, false)];
-        while let Some((current, expanded)) = stack.pop() {
-            // Already resolved, e.g. reached again via a second parent that
-            // shares this subterm (structural sharing) -- nothing to redo.
-            if cache.contains_key(&current) {
-                continue;
+        fold_dag_postorder(id, self, cache, |_current, term, done| match term {
+            None => 1,
+            Some(t) => {
+                let mut total = 1usize;
+                t.kind.for_each_child(|child| {
+                    total += done.get(&child).copied().unwrap_or(0);
+                });
+                total
             }
-
-            if expanded {
-                let size = match self.get(current).map(|t| &t.kind) {
-                    None => 1,
-                    Some(kind) => {
-                        // Every child is guaranteed to already be in `cache`
-                        // here: it was pushed (and therefore fully resolved,
-                        // by LIFO ordering) below this very frame. `unwrap_or`
-                        // is a defensive fallback for that structurally
-                        // unreachable case, not a real "missing data" path.
-                        1 + get_children(kind)
-                            .iter()
-                            .map(|child| cache.get(child).copied().unwrap_or(0))
-                            .sum::<usize>()
-                    }
-                };
-                cache.insert(current, size);
-            } else {
-                stack.push((current, true));
-                if let Some(term) = self.get(current) {
-                    for &child in &get_children(&term.kind) {
-                        if !cache.contains_key(&child) {
-                            stack.push((child, false));
-                        }
-                    }
-                }
-            }
-        }
-
+        });
         cache.get(&id).copied().unwrap_or(0)
     }
 
@@ -102,65 +52,34 @@ impl TermManager {
         self.term_depth_cached(id, &mut FxHashMap::default())
     }
 
-    /// Compute the depth with memoization, using an explicit heap stack
-    /// (see [`TermManager::term_size_cached`] for the traversal shape,
-    /// which this mirrors exactly).
+    /// Compute the depth with memoization via [`fold_dag_postorder`].
     ///
-    /// Unlike size, depth is *not* uniform over every zero-child kind: the
-    /// prior recursive implementation special-cased the "core" leaves
-    /// (`True`/`False`/`IntConst`/`RealConst`/`BitVecConst`/`StringLit`/
-    /// `Var`, and a missing term) as depth `0`, while every *other*
-    /// zero-child kind -- the FP literals `FpLit`/`FpPlusInfinity`/
-    /// `FpMinusInfinity`/`FpPlusZero`/`FpMinusZero`/`FpNaN` -- fell through
-    /// its catch-all arm to `1 + max(children).unwrap_or(0)`, i.e. depth
-    /// `1` (an empty `max` over zero children still adds the node's own
-    /// level). That distinction is preserved here verbatim, so memoized
-    /// results are bit-for-bit identical to what the old code returned for
-    /// every term it could handle.
+    /// Preserves the historical distinction between core leaves (`True`,
+    /// `False`, `IntConst`, `RealConst`, `BitVecConst`, `StringLit`, `Var`,
+    /// and missing terms) having depth `0` and other zero-child kinds (e.g. FP
+    /// literals) having depth `1`.
     fn term_depth_cached(&self, id: TermId, cache: &mut FxHashMap<TermId, usize>) -> usize {
-        if let Some(&depth) = cache.get(&id) {
-            return depth;
-        }
-
-        let mut stack: Vec<(TermId, bool)> = vec![(id, false)];
-        while let Some((current, expanded)) = stack.pop() {
-            if cache.contains_key(&current) {
-                continue;
-            }
-
-            if expanded {
-                let depth = match self.get(current).map(|t| &t.kind) {
-                    None => 0,
-                    Some(
-                        TermKind::True
-                        | TermKind::False
-                        | TermKind::IntConst(_)
-                        | TermKind::RealConst(_)
-                        | TermKind::BitVecConst { .. }
-                        | TermKind::StringLit(_)
-                        | TermKind::Var(_),
-                    ) => 0,
-                    Some(kind) => {
-                        1 + get_children(kind)
-                            .iter()
-                            .map(|child| cache.get(child).copied().unwrap_or(0))
-                            .max()
-                            .unwrap_or(0)
-                    }
-                };
-                cache.insert(current, depth);
-            } else {
-                stack.push((current, true));
-                if let Some(term) = self.get(current) {
-                    for &child in &get_children(&term.kind) {
-                        if !cache.contains_key(&child) {
-                            stack.push((child, false));
-                        }
-                    }
+        fold_dag_postorder(id, self, cache, |_current, term, done| {
+            match term.map(|t| &t.kind) {
+                None
+                | Some(
+                    TermKind::True
+                    | TermKind::False
+                    | TermKind::IntConst(_)
+                    | TermKind::RealConst(_)
+                    | TermKind::BitVecConst { .. }
+                    | TermKind::StringLit(_)
+                    | TermKind::Var(_),
+                ) => 0,
+                Some(kind) => {
+                    let mut max_child = 0usize;
+                    kind.for_each_child(|child| {
+                        max_child = max_child.max(done.get(&child).copied().unwrap_or(0));
+                    });
+                    1 + max_child
                 }
             }
-        }
-
+        });
         cache.get(&id).copied().unwrap_or(0)
     }
 }

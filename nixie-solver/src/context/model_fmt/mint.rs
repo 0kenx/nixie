@@ -353,37 +353,25 @@ impl Context {
         let member_set: FxHashSet<TermId> = members.iter().copied().collect();
         let mut depth: FxHashMap<TermId, usize> = FxHashMap::default();
         for &root in members {
-            let mut stack: Vec<(TermId, bool)> = vec![(root, false)];
-            while let Some((term, expanded)) = stack.pop() {
-                if depth.contains_key(&term) {
-                    continue;
-                }
-                let Some(data) = self.terms.get(term) else {
-                    depth.insert(term, 0);
-                    continue;
-                };
-                let children = nixie_core::ast::traversal::get_children(&data.kind);
-                if !expanded {
-                    stack.push((term, true));
-                    for &child in &children {
-                        if !depth.contains_key(&child) {
-                            stack.push((child, false));
-                        }
+            nixie_core::ast::traversal::fold_dag_postorder(
+                root,
+                &self.terms,
+                &mut depth,
+                |term, data, done| {
+                    let Some(data) = data else {
+                        return 0;
+                    };
+                    let mut inner = 0usize;
+                    data.kind.for_each_child(|child| {
+                        inner = inner.max(done.get(&child).copied().unwrap_or(0));
+                    });
+                    if member_set.contains(&term) {
+                        inner + 1
+                    } else {
+                        inner
                     }
-                    continue;
-                }
-                let inner = children
-                    .iter()
-                    .map(|child| depth.get(child).copied().unwrap_or(0))
-                    .max()
-                    .unwrap_or(0);
-                let own = if member_set.contains(&term) {
-                    inner + 1
-                } else {
-                    inner
-                };
-                depth.insert(term, own);
-            }
+                },
+            );
         }
         depth
     }
