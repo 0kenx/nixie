@@ -70,6 +70,12 @@ impl LogicSpec {
         quantifiers: false,
     };
 
+    /// Array reads in an integer polynomial need shared numeric proxies.
+    /// Delay their creation until the goal actually selects NIA.
+    pub(super) fn defer_array_purification(&self) -> bool {
+        self.arrays && self.arith && self.integer && self.nonlinear && !self.quantifiers && !self.uf
+    }
+
     const fn linear_arith(integer: bool, diff: bool) -> Self {
         Self {
             arith: true,
@@ -1399,7 +1405,7 @@ impl Capabilities {
 /// A numeric literal, possibly under negation – SMT-LIB's "concrete
 /// coefficient" (`2`, `(- 1)`, `4.5`, `(- 0.5)`).  The parser keeps unary
 /// minus as `Neg` over a literal, so both shapes are coefficients.
-fn is_concrete_coefficient(kind: &TermKind, manager: &TermManager) -> bool {
+pub(super) fn is_concrete_coefficient(kind: &TermKind, manager: &TermManager) -> bool {
     match kind {
         TermKind::IntConst(_) | TermKind::RealConst(_) => true,
         TermKind::Neg(inner) => manager

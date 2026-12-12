@@ -214,27 +214,13 @@ impl Solver {
         let Some(spec) = spec else {
             return;
         };
-        if spec.arith && spec.nonlinear {
-            // Nonlinear: NLSAT primary; the linear fallback keeps every
-            // linear atom answerable.  Per-sort integrality in the
-            // translator handles mixed NIRA.
+        if spec.arith {
+            // Prepare both engines for a nonlinear declaration. The active
+            // assertions determine whether to use the polynomial solver.
             #[cfg(feature = "nlsat")]
-            {
+            if spec.nonlinear {
                 self.nlsat = Some(nixie_theories::nlsat::NlsatTheory::new(spec.integer));
             }
-            self.arith = if spec.integer {
-                ArithSolver::lia_with_knobs(self.config.theory_knobs)
-            } else {
-                // Mixed-integer fallback: NRA goals are all-real (no integer
-                // marks → identical to LRA), NIRA keeps Int variables exact.
-                ArithSolver::mixed_with_knobs(self.config.theory_knobs)
-            };
-            #[cfg(feature = "std")]
-            tracing::info!(
-                "NLSAT solver engaged for {logic} (nonlinear, integer={})",
-                spec.integer
-            );
-        } else if spec.arith {
             // Integer logics are pure LIA (every term Int-sorted).  Everything
             // else – real logics *and the LIRA/NIRA mixed shapes, which the
             // contract table deliberately records with `integer: false`
