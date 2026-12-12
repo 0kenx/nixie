@@ -114,8 +114,8 @@ pub(super) enum Plan {
 
 /// Whether an operator `op` closing directly under `parent_op` joins the
 /// parent's operand list instead of building a term of its own (see
-/// [`Parser::close_or_absorb`]): the two variadic operators whose builder
-/// flattens a nested application of itself, `and` and `or`.
+/// [`Parser::close_or_absorb`]): the two associative variadic Boolean
+/// connectives, `and` and `or`.
 fn absorbs_nested(parent_op: &str, op: &str) -> bool {
     matches!(op, "and" | "or") && parent_op == op
 }
@@ -423,7 +423,7 @@ impl Parser<'_> {
     pub(super) fn charge_binding_depth(&self, what: &str, term: TermId) -> Result<()> {
         let used = PARSE_DEPTH.with(|d| d.get());
         let budget = MAX_PARSE_DEPTH.saturating_sub(used);
-        if self.term_depth_exceeds(term, budget) {
+        if self.manager.flattened_depth(term) > budget {
             return Err(NixieError::ParseError {
                 position: self.lexer.position(),
                 message: format!(
@@ -434,73 +434,6 @@ impl Parser<'_> {
             });
         }
         Ok(())
-    }
-
-    /// Whether `root`'s depth exceeds `budget` levels.
-    ///
-    /// Iterative, and memoized on `TermId` so a shared subterm of the
-    /// hash-consed DAG is measured once rather than re-expanded per
-    /// occurrence – without the memo, `(+ a a)` chains would take exponential
-    /// time. Aborts as soon as any node's depth passes `budget`, so the cost
-    /// of the check on an over-deep input is bounded by the budget rather
-    /// than by the input.
-    fn term_depth_exceeds(&self, root: TermId, budget: u32) -> bool {
-        use crate::ast::traversal::get_children;
-
-        /// One step of the post-order depth walk.
-        enum Step {
-            /// Schedule this node's children, then its own `Exit`.
-            Enter(TermId),
-            /// All children are measured; combine them into this node's depth.
-            Exit(TermId),
-        }
-
-        // The parse-lifetime memo (see the field's doc): entries are exact
-        // depths of immutable, hash-consed terms, so every binding charge
-        // only measures the nodes no earlier charge reached.  Aborting on a
-        // node past `budget` leaves only *completed* measurements behind, so
-        // the memo is never populated with an inexact value.
-        let mut memo = self.depth_memo.borrow_mut();
-        let mut stack = vec![Step::Enter(root)];
-        while let Some(step) = stack.pop() {
-            match step {
-                Step::Enter(id) => {
-                    if memo.contains_key(&id) {
-                        continue;
-                    }
-                    let children = match self.manager.get(id) {
-                        Some(term) => get_children(&term.kind),
-                        // A dangling id has no structure to descend into;
-                        // treat it as a leaf rather than guessing a depth.
-                        None => SmallVec::new(),
-                    };
-                    if children.is_empty() {
-                        memo.insert(id, 1);
-                        continue;
-                    }
-                    stack.push(Step::Exit(id));
-                    for &child in &children {
-                        stack.push(Step::Enter(child));
-                    }
-                }
-                Step::Exit(id) => {
-                    let children = match self.manager.get(id) {
-                        Some(term) => get_children(&term.kind),
-                        None => SmallVec::new(),
-                    };
-                    let mut deepest = 0u32;
-                    for child in &children {
-                        deepest = deepest.max(memo.get(child).copied().unwrap_or(0));
-                    }
-                    let depth = deepest.saturating_add(1);
-                    if depth > budget {
-                        return true;
-                    }
-                    memo.insert(id, depth);
-                }
-            }
-        }
-        false
     }
 
     /// Parse a non-`(` token into a leaf term.
@@ -733,29 +666,22 @@ impl Parser<'_> {
     /// Close a completed frame – or, for `and` and `or`, absorb it into a
     /// directly enclosing application of the same operator.
     ///
-    /// `(and a (and b c))` and `(and a b c)` build the same term: `mk_and`
-    /// flattens a nested `and`. Closing each level on its own made that
-    /// flattening quadratic – every level copied and interned the whole
-    /// prefix read so far (n − 1 nodes holding 2 + 3 + … + n operands for n
-    /// leaves: 8,390,655 stored operands at 4,096, against the flat
-    /// spelling's 4,096). So an `and` that closes directly under an `and`
+    /// `(and a (and b c))` and `(and a b c)` build one flat term without
+    /// interning intermediate levels: an `and` closing directly under an `and`
     /// (an `or` under an `or`) hands its operands to the parent instead of
     /// building a term, and only the outermost one is interned.
     ///
     /// "Directly" is the frame stack. A `let` or an annotation between the
     /// two keeps them apart: there the inner term is a term in its own right
     /// – the value a binding stands for, the term an annotation is attached
-    /// to – and it is built.
+    /// to – and `mk_and`/`mk_or` only splice small inner connectives inline,
+    /// keeping wider ones as children to avoid quadratic copying across
+    /// chained `let` bindings.
     ///
-    /// What the parent builds from the joined operands is what it built from
-    /// the closed inner term. `mk_and` returns `false` on a `false` operand,
-    /// drops `true`, flattens an `and` operand into the operand list, and
-    /// returns its single operand unwrapped; so for an inner level whose
-    /// operands are `I` and the parent's others `R`: an inner `false` makes
-    /// both spellings `false`; an all-`true` (or empty) `I` leaves `R` in
-    /// both; a single surviving operand is pushed in both; and two or more
-    /// are the flattened list in both. `mk_or` is the dual. The depth budget
-    /// is unchanged with it: the absorbed frame was on the stack, and was
+    /// The absorbed operands preserve constant folding: `mk_and` returns
+    /// `false` on a `false` operand, drops `true`, and returns a single
+    /// surviving operand unwrapped (`mk_or` is the dual). The depth budget is
+    /// unchanged with it: the absorbed frame was on the stack, and was
     /// counted, while it was open.
     fn close_or_absorb(
         &mut self,

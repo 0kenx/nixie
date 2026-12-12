@@ -1271,10 +1271,7 @@ impl Solver {
         // evaluates with its own per-walk memo.
         for &assertion in &self.asserted.assertions {
             conjuncts.clear();
-            match manager.get(assertion).map(|t| &t.kind) {
-                Some(TermKind::And(args)) => conjuncts.extend_from_slice(args),
-                _ => conjuncts.push(assertion),
-            }
+            conjuncts.extend(manager.flatten_connective_args(assertion, true));
             for &conj in &conjuncts {
                 self.certify.certify_live_read.set(false);
                 match self.eval_in_model_outcome(conj, model, manager, 0) {
@@ -1448,10 +1445,7 @@ impl Solver {
         manager: &TermManager,
         pass_memo: &mut FxHashMap<(TermId, u32), EvalOutcome>,
     ) -> EvalOutcome {
-        let conjuncts: Vec<TermId> = match manager.get(assertion).map(|t| &t.kind) {
-            Some(TermKind::And(args)) => args.to_vec(),
-            _ => vec![assertion],
-        };
+        let conjuncts = manager.flatten_connective_args(assertion, true);
         // Short-circuit free: evaluate conjuncts that need evaluation
         // individually – the `And`'s result is the conjunction of the
         // outcomes, and an already-`true` settled atom contributes `true`.
@@ -2046,16 +2040,16 @@ impl Solver {
                 }
             }),
             TermKind::Not(a) => Opened::Frame(Frame::unary(*a, EagerKind::Not, depth)),
-            TermKind::And(args) => Opened::Frame(Frame::new(
+            TermKind::And(_) => Opened::Frame(Frame::new(
                 Op::Connective {
-                    operands: args.clone(),
+                    operands: manager.flatten_connective_args(term, true),
                     conjunction: true,
                 },
                 depth,
             )),
-            TermKind::Or(args) => Opened::Frame(Frame::new(
+            TermKind::Or(_) => Opened::Frame(Frame::new(
                 Op::Connective {
-                    operands: args.clone(),
+                    operands: manager.flatten_connective_args(term, false),
                     conjunction: false,
                 },
                 depth,

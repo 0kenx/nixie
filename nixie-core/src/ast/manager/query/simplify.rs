@@ -1072,10 +1072,17 @@ impl TermManager {
                     };
                     for c in children {
                         match out.get(&c) {
-                            // Both present: merge the child's sorted set in.
+                            // Both present: merge the child's sorted set in,
+                            // aborting the moment it passes `MAX_MEMO_ATOM_SET`
+                            // so a wide conjunction does not pay O(width²) to
+                            // build a set that will be discarded.
                             Some(Some(cs)) => {
                                 if let Some(s) = set.as_mut() {
                                     merge_sorted_union(s, cs);
+                                    if s.len() > MAX_MEMO_ATOM_SET {
+                                        set = None;
+                                        break;
+                                    }
                                 }
                             }
                             // Oversized or absent child set: this subtree
@@ -1086,11 +1093,6 @@ impl TermManager {
                                 break;
                             }
                         }
-                    }
-                    if let Some(s) = &set
-                        && s.len() > MAX_MEMO_ATOM_SET
-                    {
-                        set = None;
                     }
                     let shared = set.map(Arc::new);
                     self.subtree_atom_cache
@@ -1115,22 +1117,34 @@ impl TermManager {
     ) -> Option<u64> {
         let relevant = sub_atoms.get(&t)?;
         let set = relevant.as_ref()?;
-        // Iterate the CONTEXT (small: it grows only along the walk's
-        // case-split/conjunct path) and test subtree membership – the
-        // intersection is what the walk can consult.  Membership in the
-        // sorted set is a binary search.
+        // Iterate whichever of `set` and `ctx` is smaller. On wide top-level
+        // conjunctions `ctx` grows to tens of thousands of conjunct polarities
+        // while a conjunct's `set` holds a handful of atoms; iterating `ctx`
+        // unconditionally made `ctx_simplify` quadratic in conjunction width.
+        // Because `set` is strictly ascending by `TermId.0`, iterating `set`
+        // directly hashes matching entries in the exact same canonical order
+        // without allocating or sorting.
         let mut h = signature_hasher();
         use core::hash::Hash;
-        let mut entries: SmallVec<[(TermId, bool); 8]> = SmallVec::new();
-        for (&atom, &pol) in ctx.iter() {
-            if set.binary_search(&atom).is_ok() {
-                entries.push((atom, pol));
+        if set.len() <= ctx.len() {
+            for &atom in set.iter() {
+                if let Some(&pol) = ctx.get(&atom) {
+                    atom.0.hash(&mut h);
+                    pol.hash(&mut h);
+                }
             }
-        }
-        entries.sort_unstable_by_key(|(a, _)| a.0);
-        for (atom, pol) in entries {
-            atom.0.hash(&mut h);
-            pol.hash(&mut h);
+        } else {
+            let mut entries: SmallVec<[(TermId, bool); 8]> = SmallVec::new();
+            for (&atom, &pol) in ctx.iter() {
+                if set.binary_search(&atom).is_ok() {
+                    entries.push((atom, pol));
+                }
+            }
+            entries.sort_unstable_by_key(|(a, _)| a.0);
+            for (atom, pol) in entries {
+                atom.0.hash(&mut h);
+                pol.hash(&mut h);
+            }
         }
         Some(core::hash::Hasher::finish(&h))
     }
@@ -1421,29 +1435,47 @@ impl TermManager {
         // flattening misses them (the large nec-smt member's top-level
         // and-tree is nested binary).
         let mut flat: SmallVec<[TermId; 4]> = SmallVec::with_capacity(args.len());
+        let mut seen_nodes: FxHashSet<TermId> = FxHashSet::default();
+        let mut stack: Vec<TermId> = Vec::new();
         for a in args {
-            let inner = if conjunction {
+            let is_same = if conjunction {
                 match self.get(a).map(|d| &d.kind) {
-                    Some(TermKind::And(inner)) => Some(inner.clone()),
-                    Some(TermKind::True) => {
-                        continue;
-                    }
+                    Some(TermKind::And(_)) => true,
+                    Some(TermKind::True) => continue,
                     Some(TermKind::False) => return self.false_id,
-                    _ => None,
+                    _ => false,
                 }
             } else {
                 match self.get(a).map(|d| &d.kind) {
-                    Some(TermKind::Or(inner)) => Some(inner.clone()),
-                    Some(TermKind::False) => {
-                        continue;
-                    }
+                    Some(TermKind::Or(_)) => true,
+                    Some(TermKind::False) => continue,
                     Some(TermKind::True) => return self.true_id,
-                    _ => None,
+                    _ => false,
                 }
             };
-            match inner {
-                Some(children) => flat.extend(children.iter().copied()),
-                None => flat.push(a),
+            if !is_same {
+                flat.push(a);
+                continue;
+            }
+            stack.push(a);
+            while let Some(id) = stack.pop() {
+                match self.get(id).map(|d| &d.kind) {
+                    Some(TermKind::And(inner)) if conjunction => {
+                        if seen_nodes.insert(id) {
+                            stack.extend(inner.iter().rev().copied());
+                        }
+                    }
+                    Some(TermKind::Or(inner)) if !conjunction => {
+                        if seen_nodes.insert(id) {
+                            stack.extend(inner.iter().rev().copied());
+                        }
+                    }
+                    Some(TermKind::True) if conjunction => continue,
+                    Some(TermKind::False) if conjunction => return self.false_id,
+                    Some(TermKind::False) if !conjunction => continue,
+                    Some(TermKind::True) if !conjunction => return self.true_id,
+                    _ => flat.push(id),
+                }
             }
         }
         let args = flat;
@@ -1540,12 +1572,9 @@ impl TermManager {
                 | TermKind::Var(_),
             ) => SmallVec::new(),
             Some(TermKind::Not(a) | TermKind::Neg(a)) => [*a].into_iter().collect(),
-            Some(
-                TermKind::And(args)
-                | TermKind::Or(args)
-                | TermKind::Add(args)
-                | TermKind::Mul(args),
-            ) => args.iter().copied().collect(),
+            Some(TermKind::And(_)) => self.flatten_connective_args(id, true),
+            Some(TermKind::Or(_)) => self.flatten_connective_args(id, false),
+            Some(TermKind::Add(args) | TermKind::Mul(args)) => args.iter().copied().collect(),
             Some(
                 TermKind::Implies(a, b)
                 | TermKind::Eq(a, b)
@@ -1581,12 +1610,20 @@ impl TermManager {
                 let new_arg = sub(cache, arg);
                 self.mk_not(new_arg)
             }
-            Some(TermKind::And(args)) => {
-                let new_args: SmallVec<[TermId; 4]> = args.iter().map(|&a| sub(cache, a)).collect();
+            Some(TermKind::And(_)) => {
+                let new_args: SmallVec<[TermId; 4]> = self
+                    .flatten_connective_args(id, true)
+                    .into_iter()
+                    .map(|a| sub(cache, a))
+                    .collect();
                 self.absorb_literals(new_args, true)
             }
-            Some(TermKind::Or(args)) => {
-                let new_args: SmallVec<[TermId; 4]> = args.iter().map(|&a| sub(cache, a)).collect();
+            Some(TermKind::Or(_)) => {
+                let new_args: SmallVec<[TermId; 4]> = self
+                    .flatten_connective_args(id, false)
+                    .into_iter()
+                    .map(|a| sub(cache, a))
+                    .collect();
                 self.absorb_literals(new_args, false)
             }
             Some(TermKind::Implies(lhs, rhs)) => {

@@ -160,8 +160,13 @@ impl Simplifier {
                 push_if_missing(cache, stack, *then_br, &mut pushed);
                 push_if_missing(cache, stack, *cond, &mut pushed);
             }
-            TermKind::And(args) | TermKind::Or(args) => {
-                for &arg in args.iter().rev() {
+            TermKind::And(_) | TermKind::Or(_) => {
+                let is_and = matches!(t.kind, TermKind::And(_));
+                // Collect the maximal same-connective fringe once so nested
+                // `And`/`Or` chains skip intermediate nodes (O(n) instead of
+                // rebuilding an intermediate flat node at every level).
+                let fringe = manager.flatten_connective_args(term, is_and);
+                for &arg in fringe.iter().rev() {
                     push_if_missing(cache, stack, arg, &mut pushed);
                 }
                 if pushed > 0 {
@@ -169,18 +174,21 @@ impl Simplifier {
                     return pushed;
                 }
 
-                let flattens_and = matches!(t.kind, TermKind::And(_));
-                for &arg in args.iter().rev() {
+                for &arg in fringe.iter().rev() {
                     let Some(&simplified) = cache.get(&arg) else {
                         continue;
                     };
                     let Some(simplified_term) = manager.get(simplified) else {
                         continue;
                     };
-                    let nested = match (&simplified_term.kind, flattens_and) {
-                        (TermKind::And(nested), true) | (TermKind::Or(nested), false) => nested,
-                        _ => continue,
-                    };
+                    let is_nested = matches!(
+                        (&simplified_term.kind, is_and),
+                        (TermKind::And(_), true) | (TermKind::Or(_), false)
+                    );
+                    if !is_nested {
+                        continue;
+                    }
+                    let nested = manager.flatten_connective_args(simplified, is_and);
                     for &nested_arg in nested.iter().rev() {
                         push_if_missing(cache, stack, nested_arg, &mut pushed);
                     }
@@ -239,8 +247,17 @@ impl Simplifier {
             TermKind::And(args) => {
                 let mut simplified_args = Vec::new();
                 let mut seen = FxHashMap::default();
+                let had_nested = args.iter().any(|&a| {
+                    manager
+                        .get(a)
+                        .is_some_and(|n| matches!(n.kind, TermKind::And(_)))
+                });
+                if had_nested {
+                    self.stats.operations_flattened += 1;
+                }
+                let fringe = manager.flatten_connective_args(term, true);
 
-                for &arg in args.iter() {
+                for &arg in &fringe {
                     let simplified = self.simplify(arg, manager);
 
                     // and(..., false, ...) => false
@@ -255,11 +272,11 @@ impl Simplifier {
                             continue;
                         }
 
-                        // Flatten nested ANDs: and(and(a, b), c) => and(a, b, c)
-                        if let TermKind::And(nested_args) = &arg_term.kind {
+                        // Flatten nested ANDs produced by simplifying a child.
+                        if matches!(arg_term.kind, TermKind::And(_)) {
                             self.stats.operations_flattened += 1;
-                            let nested_args_cloned = nested_args.clone();
-                            for &nested_arg in &nested_args_cloned {
+                            let nested_fringe = manager.flatten_connective_args(simplified, true);
+                            for nested_arg in nested_fringe {
                                 let nested_simplified = self.simplify(nested_arg, manager);
                                 if !seen.contains_key(&nested_simplified) {
                                     seen.insert(nested_simplified, ());
@@ -318,8 +335,17 @@ impl Simplifier {
             TermKind::Or(args) => {
                 let mut simplified_args = Vec::new();
                 let mut seen = FxHashMap::default();
+                let had_nested = args.iter().any(|&a| {
+                    manager
+                        .get(a)
+                        .is_some_and(|n| matches!(n.kind, TermKind::Or(_)))
+                });
+                if had_nested {
+                    self.stats.operations_flattened += 1;
+                }
+                let fringe = manager.flatten_connective_args(term, false);
 
-                for &arg in args.iter() {
+                for &arg in &fringe {
                     let simplified = self.simplify(arg, manager);
 
                     // or(..., true, ...) => true
@@ -334,11 +360,11 @@ impl Simplifier {
                             continue;
                         }
 
-                        // Flatten nested ORs: or(or(a, b), c) => or(a, b, c)
-                        if let TermKind::Or(nested_args) = &arg_term.kind {
+                        // Flatten nested ORs produced by simplifying a child.
+                        if matches!(arg_term.kind, TermKind::Or(_)) {
                             self.stats.operations_flattened += 1;
-                            let nested_args_cloned = nested_args.clone();
-                            for &nested_arg in &nested_args_cloned {
+                            let nested_fringe = manager.flatten_connective_args(simplified, false);
+                            for nested_arg in nested_fringe {
                                 let nested_simplified = self.simplify(nested_arg, manager);
                                 if !seen.contains_key(&nested_simplified) {
                                     seen.insert(nested_simplified, ());

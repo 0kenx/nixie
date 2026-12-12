@@ -1,24 +1,26 @@
 //! A directly nested `and`/`or` joins its parent's operand list in the
 //! parser (`Parser::close_or_absorb`, `nixie-core/src/smtlib/parser/terms.rs`).
 //!
-//! `mk_and` flattens a nested `and`, so closing each nesting level on its own
-//! copied and interned the whole prefix read so far: n − 1 nodes holding
-//! 2 + 3 + … + n operands for n leaves (8,390,655 stored operands at 4,096).
-//! The driver now hands an `and` that closes directly under an `and` (an `or`
-//! under an `or`) to its parent as operands, and only the outermost level is
-//! interned. These tests pin what that must preserve:
+//! `mk_and`/`mk_or` splice small already-built same-connective operands inline
+//! (up to `INLINE_FLATTEN_CAP`) and keep wider operands as children so chained
+//! `let` conjunctions stay O(n) in child slots and arena memory instead of
+//! Θ(n²). Directly nested syntactic `and` under `and` (`or` under `or`) is
+//! absorbed in the parser so flat and nested spellings build one flat term.
+//! These tests pin what that must preserve:
 //!
-//! 1. every spelling of one conjunction – right-nested, left-nested, flat –
-//!    builds the same term, with the same ordered operands, and no other;
-//! 2. the term built is the one the level-by-level construction built – the
-//!    retired rule, kept here as the oracle over random trees that mix `and`,
-//!    `or`, `true`, `false` and single-operand levels (the simplifications
-//!    that make the two spellings agree are not obvious, so they are checked,
-//!    not asserted);
-//! 3. a `let`, an annotation, a `not` or the other operator between the two
-//!    levels keeps the inner term a term: it is built, as it always was;
-//! 4. the nesting depth of the input is still charged while the frames are
-//!    open – the absorbed frame was on the stack, and counted.
+//! 1. every directly nested spelling of one conjunction – right-nested,
+//!    left-nested, flat – builds the same flat term, with the same ordered
+//!    operands, and no intermediate connective nodes;
+//! 2. directly nested random trees mixing `and`, `or`, `true`, `false` and
+//!    single-operand levels build the exact flattened term;
+//! 3. a `let`, an annotation, a `not` or the other operator between two
+//!    levels keeps the inner term as a built term (small inner connectives
+//!    still flatten into the outer node; wider ones stay as children);
+//! 4. chained `let` conjunctions/disjunctions stay O(n) in arena slots and
+//!    flattened depth even past `MAX_PARSE_DEPTH`, while alternating chains
+//!    that genuinely grow depth are still rejected;
+//! 5. the syntactic nesting depth of the input is still charged while the
+//!    frames are open – the absorbed frame was on the stack, and counted.
 
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::smtlib::{Command, parse_script, parse_term};
@@ -263,24 +265,63 @@ impl Tree {
     }
 }
 
-/// The retired rule, kept as the oracle: every level is closed through
-/// `mk_and`/`mk_or` on its children's terms, exactly as the parser did when
-/// each nesting level built a term of its own.
-fn build_level_by_level(manager: &mut TermManager, tree: &Tree) -> TermId {
+/// Reference builder mirroring syntactic same-connective absorption:
+/// directly nested `Tree::Node` children of the same connective join their
+/// parent's operand list, while a different connective that happens to
+/// collapse to the parent's connective via constant folding is kept as a
+/// child (matching `mk_and`/`mk_or` not splicing already-built nodes).
+fn build_absorbed(manager: &mut TermManager, tree: &Tree) -> TermId {
+    fn collect_same(manager: &mut TermManager, or: bool, node: &Tree, out: &mut Vec<TermId>) {
+        match node {
+            Tree::Node(_, children) if children.len() == 1 => {
+                collect_same(manager, or, &children[0], out);
+            }
+            Tree::Node(child_or, grandchildren) if *child_or == or => {
+                for g in grandchildren {
+                    collect_same(manager, or, g, out);
+                }
+            }
+            _ => out.push(build_absorbed(manager, node)),
+        }
+    }
+
+    match tree {
+        Tree::Leaf(true) => manager.mk_true(),
+        Tree::Leaf(false) => manager.mk_false(),
+        Tree::Var(i) => manager.mk_var(&format!("q{i}"), manager.sorts.bool_sort),
+        Tree::Node(_, children) if children.len() == 1 => build_absorbed(manager, &children[0]),
+        Tree::Node(or, children) => {
+            let mut args = Vec::new();
+            for child in children {
+                collect_same(manager, *or, child, &mut args);
+            }
+            if *or {
+                manager.mk_or(args)
+            } else {
+                manager.mk_and(args)
+            }
+        }
+    }
+}
+
+/// Level-by-level builder with no absorption: each syntactic binary level
+/// builds its own `mk_and`/`mk_or` node (the arena-bloat reference).
+fn build_unabsorbed_binary(manager: &mut TermManager, tree: &Tree) -> TermId {
     match tree {
         Tree::Leaf(true) => manager.mk_true(),
         Tree::Leaf(false) => manager.mk_false(),
         Tree::Var(i) => manager.mk_var(&format!("q{i}"), manager.sorts.bool_sort),
         Tree::Node(or, children) => {
-            let ids: Vec<TermId> = children
-                .iter()
-                .map(|c| build_level_by_level(manager, c))
-                .collect();
-            if *or {
-                manager.mk_or(ids)
-            } else {
-                manager.mk_and(ids)
+            let mut acc = build_unabsorbed_binary(manager, children.last().expect("a child"));
+            for child in children[..children.len() - 1].iter().rev() {
+                let lhs = build_unabsorbed_binary(manager, child);
+                acc = if *or {
+                    manager.mk_or([lhs, acc])
+                } else {
+                    manager.mk_and([lhs, acc])
+                };
             }
+            acc
         }
     }
 }
@@ -299,14 +340,17 @@ fn a_nested_tree_builds_what_the_level_by_level_construction_built() {
         let parsed = asserts[0];
         let parser_connectives = connective_nodes(&manager);
 
-        // The oracle runs in the parser's own arena: hash-consing answers
-        // the retired rule's root with the parser's term exactly when the
-        // two built one term.
-        let expected = build_level_by_level(&mut manager, &tree);
+        // The absorbed oracle runs in the parser's own arena: hash-consing
+        // answers the same `TermId` when syntactic absorption matched.
+        let expected = build_absorbed(&mut manager, &tree);
         assert_eq!(parsed, expected, "round {round}: {}", tree.spell_nested());
+
+        // Building every binary nesting level without absorption interns
+        // strictly more connective nodes on multi-level trees.
+        let _unabsorbed = build_unabsorbed_binary(&mut manager, &tree);
         assert!(
             connective_nodes(&manager) >= parser_connectives,
-            "round {round}: the oracle interned fewer connectives than the parser"
+            "round {round}: unabsorbed binary build interned fewer connectives than the parser"
         );
         fewer += (connective_nodes(&manager) > parser_connectives) as usize;
 
@@ -347,8 +391,8 @@ fn a_boundary_between_two_levels_keeps_the_inner_term() {
     assert_eq!(shape(&manager, asserts[0]), "(and a b c)");
 
     // A `let` around the inner level: its body is a term of its own – the
-    // value the binding stands for – built as before; the outer level still
-    // flattens it, so the assertion is the same term.
+    // value the binding stands for – built as before; small inner conjunctions
+    // (<= INLINE_FLATTEN_CAP) still flatten into the outer level.
     let (mut manager, asserts) = parse_asserts(
         "(declare-const a Bool)
          (declare-const b Bool)
@@ -367,7 +411,7 @@ fn a_boundary_between_two_levels_keeps_the_inner_term() {
     assert_eq!(shape(&manager, asserts[0]), "(and a b c)");
 
     // An annotation on the inner level: the annotated term is built (the
-    // annotation is keyed by it) and the outer level flattens it.
+    // annotation is keyed by it) and a small inner conjunction still flattens.
     let (mut manager, asserts) = parse_asserts(
         "(declare-const a Bool)
          (declare-const b Bool)
@@ -384,6 +428,18 @@ fn a_boundary_between_two_levels_keeps_the_inner_term() {
         "an annotated term is built"
     );
     assert_eq!(shape(&manager, asserts[0]), "(and a b c)");
+
+    // A wide `let`-bound conjunction (> INLINE_FLATTEN_CAP = 8) is kept as a
+    // child rather than spliced, bounding per-construction work to O(1).
+    let wide_decls = declare_bools(10);
+    let (manager, asserts) = parse_asserts(&format!(
+        "{wide_decls}(assert (let ((w (and p0 p1 p2 p3 p4 p5 p6 p7 p8))) (and p9 w)))"
+    ));
+    assert_eq!(
+        shape(&manager, asserts[0]),
+        "(and p9 (and p0 p1 p2 p3 p4 p5 p6 p7 p8))"
+    );
+    assert_eq!(manager.flatten_connective_args(asserts[0], true).len(), 10);
 
     // `not` between the two: the negated conjunction is a term.
     let (mut manager, asserts) = parse_asserts(
@@ -468,4 +524,96 @@ fn the_nesting_depth_of_the_input_is_still_charged() {
     let term = parse_term(&script, &mut manager).expect("at the budget");
     assert_eq!(term, manager.mk_true());
     assert_eq!(connective_nodes(&manager), 0, "every operand is `true`");
+}
+
+#[test]
+fn chained_let_conjunctions_stay_linear_and_parse_past_depth_cap() {
+    // 70,000 nested `let` bindings extending a conjunction (`$x_i = (and p_i $x_{i-1})`):
+    // - stays O(n) in stored `And` operand slots (each binding holds 2 operands,
+    //   not O(i));
+    // - parses past `MAX_PARSE_DEPTH = 65536` because associative same-connective
+    //   chains have flattened depth 2;
+    // - flattens cleanly to all `n` leaves in left-to-right order.
+    for (op, is_and, identity) in [("and", true, "true"), ("or", false, "false")] {
+        let n = 70_000usize;
+        let mut script = String::with_capacity(n * 48);
+        for i in 0..n {
+            script.push_str(&format!("(declare-const p{i} Bool)\n"));
+        }
+        script.push_str("(assert\n");
+        for i in 0..n {
+            let prev = if i == 0 {
+                identity.to_string()
+            } else {
+                format!("$x{}", i - 1)
+            };
+            script.push_str(&format!(" (let (($x{i} ({op} p{i} {prev})))"));
+        }
+        script.push_str(&format!(" $x{}", n - 1));
+        for _ in 0..n {
+            script.push(')');
+        }
+        script.push(')');
+
+        let (mut manager, asserts) = parse_asserts(&script);
+        assert_eq!(asserts.len(), 1);
+        let root = asserts[0];
+
+        // Total stored operand slots across every connective node in the arena
+        // must be linear in `n` (at most a small constant factor per binding,
+        // never Θ(n²) ≈ 2.45e9).
+        let total_slots: usize = (0..manager.len() as u32)
+            .filter_map(|i| manager.get(TermId(i)))
+            .map(|t| match &t.kind {
+                TermKind::And(args) | TermKind::Or(args) => args.len(),
+                _ => 0,
+            })
+            .sum();
+        assert!(
+            total_slots <= 10 * n,
+            "{op}: each binding must store O(1) operands, got {total_slots} for n = {n}"
+        );
+
+        let flat = manager.flatten_connective_args(root, is_and);
+        assert_eq!(flat.len(), n, "{op}: flattened fringe must hold all leaves");
+
+        // `TermManager::simplify` flattens the chain once in O(n).
+        let simplified = manager.simplify(root);
+        let simp_args = operands(&manager, simplified, !is_and);
+        assert_eq!(simp_args.len(), n, "{op}: simplified node must be flat");
+    }
+}
+
+#[test]
+fn alternating_let_and_or_chain_past_depth_cap_is_still_rejected() {
+    // Alternating `and`/`or` genuinely nests distinct connectives and cannot
+    // flatten to a single level, so 70,000 levels must still hit the depth cap.
+    let n = 70_000usize;
+    let mut script = String::with_capacity(n * 48);
+    for i in 0..n {
+        script.push_str(&format!("(declare-const p{i} Bool)\n"));
+    }
+    script.push_str("(assert\n");
+    for i in 0..n {
+        let op = if i % 2 == 0 { "and" } else { "or" };
+        let prev = if i == 0 {
+            "p0".to_string()
+        } else {
+            format!("$x{}", i - 1)
+        };
+        script.push_str(&format!(" (let (($x{i} ({op} p{i} {prev})))"));
+    }
+    script.push_str(&format!(" $x{}", n - 1));
+    for _ in 0..n {
+        script.push(')');
+    }
+    script.push(')');
+
+    let mut manager = TermManager::new();
+    let err = parse_script(&script, &mut manager)
+        .expect_err("alternating and/or chain past MAX_PARSE_DEPTH must fail");
+    assert!(
+        err.to_string().contains("term nesting too deep"),
+        "expected nesting error, got: {err}"
+    );
 }

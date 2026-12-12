@@ -381,8 +381,12 @@ impl Solver {
         // pre-processing passes actually descend into – are measured against
         // [`ENCODE_DEPTH_LIMIT`](super::ENCODE_DEPTH_LIMIT).
         let mut best: FxHashMap<TermId, u32> = FxHashMap::default();
+        let mut seen_skeleton: FxHashSet<(TermId, bool)> = FxHashSet::default();
         let mut skeleton: Vec<(TermId, bool)> = vec![(root, true)];
         while let Some((t, pol)) = skeleton.pop() {
+            if !seen_skeleton.insert((t, pol)) {
+                continue;
+            }
             let Some(node) = manager.get(t) else {
                 continue;
             };

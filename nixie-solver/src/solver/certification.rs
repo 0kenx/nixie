@@ -336,7 +336,11 @@ impl Solver {
         // An equality anywhere else (`or`, `not`, `ite`, …) is not known
         // true; skipping it can only lose coverage, never soundness.
         let mut guarantee_stack: Vec<TermId> = self.certification_roots();
+        let mut seen_guarantees: FxHashSet<TermId> = FxHashSet::default();
         while let Some(id) = guarantee_stack.pop() {
+            if !seen_guarantees.insert(id) {
+                continue;
+            }
             let Some(term) = manager.get(id) else {
                 continue;
             };
@@ -557,7 +561,11 @@ impl Solver {
 /// positions whose truth the assertions guarantee).
 fn assertion_spine_contains(manager: &TermManager, assertions: &[TermId], needle: TermId) -> bool {
     let mut stack: Vec<TermId> = assertions.to_vec();
+    let mut seen: FxHashSet<TermId> = FxHashSet::default();
     while let Some(t) = stack.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
         let Some(term) = manager.get(t) else {
             continue;
         };

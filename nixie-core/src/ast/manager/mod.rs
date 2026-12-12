@@ -104,6 +104,13 @@ pub struct TermManager {
     /// entry before loading the full `Term` from the arena – the dominant
     /// per-candidate cost of parsing large inputs (scan #3 item #2b).
     pub(super) hashes: Vec<u64>,
+    /// Flattened DAG depth side array, parallel to `terms`: `depths[i]` is
+    /// the structural depth of term `i` (leaves have depth 1; a nested
+    /// `And` under `And`, or `Or` under `Or`, contributes no extra level
+    /// because associative Boolean chains flatten to a single level).
+    /// Append-only and written once per term next to `terms.push`, so
+    /// querying a term's depth is O(1).
+    pub(super) depths: Vec<u32>,
     /// True constant
     pub true_id: TermId,
     /// False constant
@@ -276,6 +283,7 @@ impl TermManager {
             rounding_mode_used: false,
             table: HashTable::with_capacity(expected_terms.max(1024)),
             hashes: Vec::with_capacity(expected_terms.max(1024)),
+            depths: Vec::with_capacity(expected_terms.max(1024)),
             true_id: TermId(0),
             false_id: TermId(1),
             gc_stats: GCStatistics::default(),
@@ -552,17 +560,121 @@ impl TermManager {
             }
         }
 
-        // Miss: allocate the id, then push the term *before* recording it, so
-        // that the id the table stores is already resolvable through `terms`.
+        // Miss: compute flattened structural depth from the already-interned
+        // children (O(arity), zero allocations), allocate the id, then push
+        // the term *before* recording it so the id the table stores is already
+        // resolvable through `terms`.
+        let depth = self.compute_term_depth(&kind);
         let id = TermId(self.next_id.fetch_add(1, Ordering::Relaxed));
         self.terms.push(Term { id, kind, sort });
         self.hashes.push(hash);
+        self.depths.push(depth);
 
         let Self { table, hashes, .. } = self;
         table.insert_unique(hash, id, |&id| {
             hashes.get(id.0 as usize).copied().unwrap_or(0)
         });
         id
+    }
+
+    /// Flattened structural DAG depth of a term being interned.
+    ///
+    /// Leaves have depth 1. A nested `And` directly under `And` (or `Or`
+    /// under `Or`) adds no depth level, matching the depth the flattened
+    /// n-ary connective would have so chained `let` conjunctions do not
+    /// exhaust nesting budgets purely from avoiding quadratic splicing.
+    fn compute_term_depth(&self, kind: &TermKind) -> u32 {
+        match kind {
+            TermKind::And(args) => self.connective_depth(args, true),
+            TermKind::Or(args) => self.connective_depth(args, false),
+            _ => {
+                let mut deepest = 0u32;
+                kind.for_each_child(|child| {
+                    deepest = deepest.max(self.depths.get(child.0 as usize).copied().unwrap_or(0));
+                });
+                deepest.saturating_add(1)
+            }
+        }
+    }
+
+    /// Depth of an `And` (`is_and = true`) or `Or` (`is_and = false`) node
+    /// whose same-connective children are treated as flattened into this level.
+    fn connective_depth(&self, args: &[TermId], is_and: bool) -> u32 {
+        let mut depth = 1u32;
+        for &child in args {
+            let child_depth = self.depths.get(child.0 as usize).copied().unwrap_or(1);
+            let same_connective = self.terms.get(child.0 as usize).is_some_and(|t| {
+                if is_and {
+                    matches!(t.kind, TermKind::And(_))
+                } else {
+                    matches!(t.kind, TermKind::Or(_))
+                }
+            });
+            let contrib = if same_connective {
+                child_depth
+            } else {
+                child_depth.saturating_add(1)
+            };
+            depth = depth.max(contrib);
+        }
+        depth
+    }
+
+    /// Flattened structural DAG depth of an interned term (O(1)).
+    ///
+    /// Leaves have depth 1, and nested `And`-under-`And` or `Or`-under-`Or`
+    /// edges add no depth level.
+    #[must_use]
+    pub(crate) fn flattened_depth(&self, id: TermId) -> u32 {
+        self.depths.get(id.0 as usize).copied().unwrap_or(1)
+    }
+
+    /// Collect the maximal fringe of a conjunction (`conjunction = true`) or
+    /// disjunction (`conjunction = false`) rooted at `root`, iteratively and
+    /// in left-to-right order.
+    ///
+    /// Intermediate same-connective nodes are expanded on an explicit stack
+    /// with visited deduplication so shared DAGs stay linear. When `root` is
+    /// not the requested connective, returns `[root]`. When none of `root`'s
+    /// direct children is the same connective, returns those children directly
+    /// without allocating a worklist or visited set.
+    #[must_use]
+    pub fn flatten_connective_args(
+        &self,
+        root: TermId,
+        conjunction: bool,
+    ) -> SmallVec<[TermId; 4]> {
+        let same_args = |id: TermId| -> Option<&[TermId]> {
+            match self.get(id).map(|t| &t.kind) {
+                Some(TermKind::And(args)) if conjunction => Some(args.as_slice()),
+                Some(TermKind::Or(args)) if !conjunction => Some(args.as_slice()),
+                _ => None,
+            }
+        };
+        let Some(top_args) = same_args(root) else {
+            let mut single = SmallVec::new();
+            single.push(root);
+            return single;
+        };
+        // Fast path: already flat (no direct child is the same connective).
+        if !top_args.iter().any(|&c| same_args(c).is_some()) {
+            return SmallVec::from_slice(top_args);
+        }
+        let mut out: SmallVec<[TermId; 4]> = SmallVec::with_capacity(top_args.len());
+        let mut seen_nodes: FxHashSet<TermId> = FxHashSet::default();
+        seen_nodes.insert(root);
+        let mut stack: Vec<TermId> = Vec::with_capacity(top_args.len());
+        stack.extend(top_args.iter().rev().copied());
+        while let Some(id) = stack.pop() {
+            if let Some(children) = same_args(id) {
+                if seen_nodes.insert(id) {
+                    stack.extend(children.iter().rev().copied());
+                }
+            } else {
+                out.push(id);
+            }
+        }
+        out
     }
 
     /// Get a term by its ID

@@ -135,171 +135,290 @@ pub(crate) fn purify_assertion(
 }
 
 fn purify_rec(
-    term: TermId,
+    root: TermId,
     manager: &mut TermManager,
     state: &mut PurifyState,
     interface: &mut Vec<(TermId, TermId)>,
-    under_arith: bool,
+    root_under_arith: bool,
 ) -> TermId {
-    let Some(node) = manager.get(term) else {
-        return term;
-    };
-    let kind = node.kind.clone();
-    let sort = node.sort;
+    let mut memo: FxHashMap<(TermId, bool), TermId> = FxHashMap::default();
+    let mut stack: Vec<(TermId, bool, bool)> = vec![(root, root_under_arith, false)];
 
-    // Under arith, a numeric non-constructor is a foreign leaf → fresh const.
-    if under_arith && is_numeric_sort(manager, sort) && !is_arith_constructor(&kind) {
-        return allocate_fresh(term, sort, manager, state, interface);
+    while let Some((term, under_arith, exit)) = stack.pop() {
+        let key = (term, under_arith);
+        if memo.contains_key(&key) {
+            continue;
+        }
+        let Some(node) = manager.get(term) else {
+            memo.insert(key, term);
+            continue;
+        };
+        let sort = node.sort;
+
+        // Under arith, a numeric non-constructor is a foreign leaf -> fresh const.
+        if under_arith && is_numeric_sort(manager, sort) && !is_arith_constructor(&node.kind) {
+            let fresh = allocate_fresh(term, sort, manager, state, interface);
+            memo.insert(key, fresh);
+            continue;
+        }
+
+        if !exit {
+            let mut pushed = false;
+            let mut schedule =
+                |child: TermId, child_arith: bool, stack: &mut Vec<(TermId, bool, bool)>| {
+                    if !memo.contains_key(&(child, child_arith)) {
+                        if !pushed {
+                            stack.push((term, under_arith, true));
+                            pushed = true;
+                        }
+                        stack.push((child, child_arith, false));
+                    }
+                };
+            match &node.kind {
+                TermKind::IntConst(_)
+                | TermKind::RealConst(_)
+                | TermKind::Var(_)
+                | TermKind::True
+                | TermKind::False
+                | TermKind::StringLit(_)
+                | TermKind::BitVecConst { .. } => {
+                    memo.insert(key, term);
+                    continue;
+                }
+                TermKind::Neg(a) => schedule(*a, true, &mut stack),
+                TermKind::Add(args) | TermKind::Mul(args) => {
+                    for &a in args.iter().rev() {
+                        schedule(a, true, &mut stack);
+                    }
+                }
+                TermKind::Sub(a, b)
+                | TermKind::Div(a, b)
+                | TermKind::Mod(a, b)
+                | TermKind::Lt(a, b)
+                | TermKind::Le(a, b)
+                | TermKind::Gt(a, b)
+                | TermKind::Ge(a, b) => {
+                    schedule(*b, true, &mut stack);
+                    schedule(*a, true, &mut stack);
+                }
+                TermKind::Ite(c, t, e) => {
+                    let branch_arith = under_arith || is_numeric_sort(manager, sort);
+                    schedule(*e, branch_arith, &mut stack);
+                    schedule(*t, branch_arith, &mut stack);
+                    schedule(*c, false, &mut stack);
+                }
+                TermKind::Let { bindings, body } => {
+                    schedule(*body, under_arith, &mut stack);
+                    for &(_, val) in bindings.iter().rev() {
+                        schedule(val, under_arith, &mut stack);
+                    }
+                }
+                TermKind::Eq(a, b) => {
+                    let a_sort = manager.get(*a).map(|t| t.sort);
+                    let b_sort = manager.get(*b).map(|t| t.sort);
+                    let array_eq = a_sort.is_some_and(|s| is_array_sort(manager, s))
+                        || b_sort.is_some_and(|s| is_array_sort(manager, s));
+                    if array_eq {
+                        memo.insert(key, term);
+                        continue;
+                    }
+                    let numeric = a_sort.is_some_and(|s| is_numeric_sort(manager, s))
+                        || b_sort.is_some_and(|s| is_numeric_sort(manager, s));
+                    schedule(*b, numeric, &mut stack);
+                    schedule(*a, numeric, &mut stack);
+                }
+                TermKind::Not(a) => schedule(*a, false, &mut stack),
+                TermKind::And(args) | TermKind::Or(args) => {
+                    for &a in args.iter().rev() {
+                        schedule(a, false, &mut stack);
+                    }
+                }
+                TermKind::Xor(a, b) | TermKind::Implies(a, b) => {
+                    schedule(*b, false, &mut stack);
+                    schedule(*a, false, &mut stack);
+                }
+                TermKind::Distinct(args) => {
+                    for &a in args.iter().rev() {
+                        let s = manager.get(a).map(|t| t.sort);
+                        let num = s.is_some_and(|s| is_numeric_sort(manager, s));
+                        schedule(a, num, &mut stack);
+                    }
+                }
+                _ => {
+                    memo.insert(key, term);
+                    continue;
+                }
+            }
+            if pushed {
+                continue;
+            }
+        }
+
+        let Some(kind) = manager.get(term).map(|n| n.kind.clone()) else {
+            memo.insert(key, term);
+            continue;
+        };
+        let get = |memo: &FxHashMap<(TermId, bool), TermId>, child: TermId, arith: bool| {
+            memo.get(&(child, arith)).copied().unwrap_or(child)
+        };
+        let rebuilt = match kind {
+            TermKind::Neg(a) => {
+                let na = get(&memo, a, true);
+                if na == a { term } else { manager.mk_neg(na) }
+            }
+            TermKind::Add(args) => {
+                let new_args: Vec<TermId> = args.iter().map(|&a| get(&memo, a, true)).collect();
+                if new_args.as_slice() == args.as_slice() {
+                    term
+                } else {
+                    manager.mk_add(new_args)
+                }
+            }
+            TermKind::Mul(args) => {
+                let new_args: Vec<TermId> = args.iter().map(|&a| get(&memo, a, true)).collect();
+                if new_args.as_slice() == args.as_slice() {
+                    term
+                } else {
+                    manager.mk_mul(new_args)
+                }
+            }
+            TermKind::Sub(a, b) => {
+                let (na, nb) = (get(&memo, a, true), get(&memo, b, true));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_sub(na, nb)
+                }
+            }
+            TermKind::Div(a, b) => {
+                let (na, nb) = (get(&memo, a, true), get(&memo, b, true));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_div(na, nb)
+                }
+            }
+            TermKind::Mod(a, b) => {
+                let (na, nb) = (get(&memo, a, true), get(&memo, b, true));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_mod(na, nb)
+                }
+            }
+            TermKind::Ite(c, t, e) => {
+                let branch_arith = under_arith || is_numeric_sort(manager, sort);
+                let nc = get(&memo, c, false);
+                let nt = get(&memo, t, branch_arith);
+                let ne = get(&memo, e, branch_arith);
+                if nc == c && nt == t && ne == e {
+                    term
+                } else {
+                    manager.mk_ite(nc, nt, ne)
+                }
+            }
+            TermKind::Let { body, .. } => get(&memo, body, under_arith),
+            TermKind::Eq(a, b) => {
+                let a_sort = manager.get(a).map(|t| t.sort);
+                let b_sort = manager.get(b).map(|t| t.sort);
+                let numeric = a_sort.is_some_and(|s| is_numeric_sort(manager, s))
+                    || b_sort.is_some_and(|s| is_numeric_sort(manager, s));
+                let (na, nb) = (get(&memo, a, numeric), get(&memo, b, numeric));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_eq(na, nb)
+                }
+            }
+            TermKind::Lt(a, b) => {
+                let (na, nb) = (get(&memo, a, true), get(&memo, b, true));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_lt(na, nb)
+                }
+            }
+            TermKind::Le(a, b) => {
+                let (na, nb) = (get(&memo, a, true), get(&memo, b, true));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_le(na, nb)
+                }
+            }
+            TermKind::Gt(a, b) => {
+                let (na, nb) = (get(&memo, a, true), get(&memo, b, true));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_gt(na, nb)
+                }
+            }
+            TermKind::Ge(a, b) => {
+                let (na, nb) = (get(&memo, a, true), get(&memo, b, true));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_ge(na, nb)
+                }
+            }
+            TermKind::Not(a) => {
+                let na = get(&memo, a, false);
+                if na == a { term } else { manager.mk_not(na) }
+            }
+            TermKind::And(args) => {
+                let new_args: Vec<TermId> = args.iter().map(|&a| get(&memo, a, false)).collect();
+                if new_args.as_slice() == args.as_slice() {
+                    term
+                } else {
+                    manager.mk_and(new_args)
+                }
+            }
+            TermKind::Or(args) => {
+                let new_args: Vec<TermId> = args.iter().map(|&a| get(&memo, a, false)).collect();
+                if new_args.as_slice() == args.as_slice() {
+                    term
+                } else {
+                    manager.mk_or(new_args)
+                }
+            }
+            TermKind::Xor(a, b) => {
+                let (na, nb) = (get(&memo, a, false), get(&memo, b, false));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_xor(na, nb)
+                }
+            }
+            TermKind::Implies(a, b) => {
+                let (na, nb) = (get(&memo, a, false), get(&memo, b, false));
+                if na == a && nb == b {
+                    term
+                } else {
+                    manager.mk_implies(na, nb)
+                }
+            }
+            TermKind::Distinct(args) => {
+                let new_args: Vec<TermId> = args
+                    .iter()
+                    .map(|&a| {
+                        let s = manager.get(a).map(|t| t.sort);
+                        let num = s.is_some_and(|s| is_numeric_sort(manager, s));
+                        get(&memo, a, num)
+                    })
+                    .collect();
+                if new_args.as_slice() == args.as_slice() {
+                    term
+                } else {
+                    manager.mk_distinct(new_args)
+                }
+            }
+            _ => term,
+        };
+        memo.insert(key, rebuilt);
     }
 
-    match kind {
-        // ======== leaves ========
-        TermKind::IntConst(_)
-        | TermKind::RealConst(_)
-        | TermKind::Var(_)
-        | TermKind::True
-        | TermKind::False
-        | TermKind::StringLit(_)
-        | TermKind::BitVecConst { .. } => term,
-
-        // ======== arithmetic constructors: stay under arith ========
-        TermKind::Neg(a) => {
-            let a = purify_rec(a, manager, state, interface, true);
-            manager.mk_neg(a)
-        }
-        TermKind::Add(args) => {
-            let args: Vec<TermId> = args
-                .iter()
-                .map(|&a| purify_rec(a, manager, state, interface, true))
-                .collect();
-            manager.mk_add(args)
-        }
-        TermKind::Mul(args) => {
-            let args: Vec<TermId> = args
-                .iter()
-                .map(|&a| purify_rec(a, manager, state, interface, true))
-                .collect();
-            manager.mk_mul(args)
-        }
-        TermKind::Sub(a, b) => {
-            let a = purify_rec(a, manager, state, interface, true);
-            let b = purify_rec(b, manager, state, interface, true);
-            manager.mk_sub(a, b)
-        }
-        TermKind::Div(a, b) => {
-            let a = purify_rec(a, manager, state, interface, true);
-            let b = purify_rec(b, manager, state, interface, true);
-            manager.mk_div(a, b)
-        }
-        TermKind::Mod(a, b) => {
-            let a = purify_rec(a, manager, state, interface, true);
-            let b = purify_rec(b, manager, state, interface, true);
-            manager.mk_mod(a, b)
-        }
-        TermKind::Ite(c, t, e) => {
-            // Outside arith: keep ite, purify children in their contexts.
-            // (Under arith with non-constructor path already handled above –
-            // ite *is* a constructor so we keep structure.)
-            let c = purify_rec(c, manager, state, interface, false);
-            let branch_arith = under_arith || is_numeric_sort(manager, sort);
-            let t = purify_rec(t, manager, state, interface, branch_arith);
-            let e = purify_rec(e, manager, state, interface, branch_arith);
-            manager.mk_ite(c, t, e)
-        }
-        TermKind::Let { bindings, body } => {
-            // `let` is transparent naming. The SMT-LIB parser usually inlines
-            // names into `body` already; still purify binding values and body
-            // so selects under a let inside `*` become interface constants
-            // rather than collapsing the whole let to one unbound fresh var.
-            for &(_, val) in bindings.iter() {
-                let _ = purify_rec(val, manager, state, interface, under_arith);
-            }
-            purify_rec(body, manager, state, interface, under_arith)
-        }
-
-        // ======== comparisons: operands enter arith ========
-        TermKind::Eq(a, b) => {
-            let a_sort = manager.get(a).map(|t| t.sort);
-            let b_sort = manager.get(b).map(|t| t.sort);
-            let numeric = a_sort.is_some_and(|s| is_numeric_sort(manager, s))
-                || b_sort.is_some_and(|s| is_numeric_sort(manager, s));
-            // Array equalities stay outside arith (no purification of store chains).
-            let array_eq = a_sort.is_some_and(|s| is_array_sort(manager, s))
-                || b_sort.is_some_and(|s| is_array_sort(manager, s));
-            if array_eq {
-                // Still purify nested numeric subterms in indices if any appear
-                // only inside; store trees themselves are left intact.
-                return term;
-            }
-            let a = purify_rec(a, manager, state, interface, numeric);
-            let b = purify_rec(b, manager, state, interface, numeric);
-            manager.mk_eq(a, b)
-        }
-        TermKind::Lt(a, b) => {
-            let a = purify_rec(a, manager, state, interface, true);
-            let b = purify_rec(b, manager, state, interface, true);
-            manager.mk_lt(a, b)
-        }
-        TermKind::Le(a, b) => {
-            let a = purify_rec(a, manager, state, interface, true);
-            let b = purify_rec(b, manager, state, interface, true);
-            manager.mk_le(a, b)
-        }
-        TermKind::Gt(a, b) => {
-            let a = purify_rec(a, manager, state, interface, true);
-            let b = purify_rec(b, manager, state, interface, true);
-            manager.mk_gt(a, b)
-        }
-        TermKind::Ge(a, b) => {
-            let a = purify_rec(a, manager, state, interface, true);
-            let b = purify_rec(b, manager, state, interface, true);
-            manager.mk_ge(a, b)
-        }
-
-        // ======== boolean structure ========
-        TermKind::Not(a) => {
-            let a = purify_rec(a, manager, state, interface, false);
-            manager.mk_not(a)
-        }
-        TermKind::And(args) => {
-            let args: Vec<TermId> = args
-                .iter()
-                .map(|&a| purify_rec(a, manager, state, interface, false))
-                .collect();
-            manager.mk_and(args)
-        }
-        TermKind::Or(args) => {
-            let args: Vec<TermId> = args
-                .iter()
-                .map(|&a| purify_rec(a, manager, state, interface, false))
-                .collect();
-            manager.mk_or(args)
-        }
-        TermKind::Xor(a, b) => {
-            let a = purify_rec(a, manager, state, interface, false);
-            let b = purify_rec(b, manager, state, interface, false);
-            manager.mk_xor(a, b)
-        }
-        TermKind::Implies(a, b) => {
-            let a = purify_rec(a, manager, state, interface, false);
-            let b = purify_rec(b, manager, state, interface, false);
-            manager.mk_implies(a, b)
-        }
-        TermKind::Distinct(args) => {
-            let args: Vec<TermId> = args
-                .iter()
-                .map(|&a| {
-                    let s = manager.get(a).map(|t| t.sort);
-                    let num = s.is_some_and(|s| is_numeric_sort(manager, s));
-                    purify_rec(a, manager, state, interface, num)
-                })
-                .collect();
-            manager.mk_distinct(args)
-        }
-
-        // Foreign / other: if numeric under arith already handled; else leave.
-        _ => term,
-    }
+    memo.get(&(root, root_under_arith)).copied().unwrap_or(root)
 }
 
 fn allocate_fresh(

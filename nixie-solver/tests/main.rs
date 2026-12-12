@@ -102,6 +102,8 @@ mod bv_unified_regressions;
 mod bv_wide_soundness;
 #[path = "certified_uf_sat.rs"]
 mod certified_uf_sat;
+#[path = "chained_let_conjunctions.rs"]
+mod chained_let_conjunctions;
 #[path = "combined_theories_integration.rs"]
 mod combined_theories_integration;
 #[path = "const_array_and_rmw_regressions.rs"]

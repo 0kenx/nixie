@@ -4,6 +4,32 @@
 
 use super::*;
 
+/// Flatten a root conjunction into one flat `And` node once, iteratively and
+/// with DAG deduplication.
+///
+/// `TermManager::mk_and` keeps nested `And` operands as children so chained
+/// `let` bindings stay linear during parsing; flattening once at assertion
+/// time gives every downstream preprocessing and encoding pass a single flat
+/// conjunction in O(n) time and space.
+fn flatten_root_conjunction(term: TermId, manager: &mut TermManager) -> TermId {
+    let Some(args) = manager.get(term).and_then(|t| match &t.kind {
+        TermKind::And(args) => Some(args),
+        _ => None,
+    }) else {
+        return term;
+    };
+    let has_nested = args.iter().any(|&c| {
+        manager
+            .get(c)
+            .is_some_and(|t| matches!(t.kind, TermKind::And(_) | TermKind::True | TermKind::False))
+    });
+    if !has_nested {
+        return term;
+    }
+    let flat = manager.flatten_connective_args(term, true);
+    manager.mk_and(flat)
+}
+
 impl Solver {
     pub(crate) fn get_or_create_var(&mut self, term: TermId) -> Var {
         if let Some(&var) = self.atoms.term_to_var.get(&term) {
@@ -161,6 +187,7 @@ impl Solver {
         // bound to `(extract 255 64 a)`) loses its link to its definition and
         // an unsatisfiable formula reads as satisfiable.  See `expand_lets`.
         let mut term = self.expand_lets(term, manager);
+        term = flatten_root_conjunction(term, manager);
         // The assertion fold pass (flag-gated): value-level rewriting of
         // the let-expanded assertion – the nec-smt deep ite/`=` spines
         // fold to a constant here, before the depth guard below measures
@@ -811,6 +838,7 @@ impl Solver {
         // discarding the bindings – the exact `?v_0 = (extract ...)` false-SAT
         // shape `expand_lets` exists to prevent (see its doc comment).
         let mut term = self.expand_lets(term, manager);
+        term = flatten_root_conjunction(term, manager);
         // The assertion fold pass (flag-gated), same placement as `assert`:
         // after let-expansion, before the depth guard.  The ORIGINAL term
         // is already recorded in `assertions`/`certificate_assertions`

@@ -249,12 +249,24 @@ impl TermManager {
         self.mk_bool_nary::<false>(args)
     }
 
-    /// Shared flattening builder for n-ary Boolean conjunction (`IS_AND = true`)
-    /// and disjunction (`IS_AND = false`).
+    /// Shared builder for n-ary Boolean conjunction (`IS_AND = true`) and
+    /// disjunction (`IS_AND = false`).
+    ///
+    /// Absorbing and identity constants are folded immediately. A nested
+    /// same-connective operand with at most `INLINE_FLATTEN_CAP` children is
+    /// spliced inline so small conjunctions stay canonical; wider operands are
+    /// kept as children so chained `let` conjunctions stay O(n) in time and
+    /// arena memory instead of Θ(n²). Syntactic nesting is absorbed in the
+    /// parser (`Parser::close_or_absorb`) and asserted/simplified roots are
+    /// flattened once on demand.
     fn mk_bool_nary<const IS_AND: bool>(
         &mut self,
         args: impl IntoIterator<Item = TermId>,
     ) -> TermId {
+        /// Maximum child count of an already-built `And`/`Or` operand to
+        /// splice inline; caps per-call work and slot growth at a constant.
+        const INLINE_FLATTEN_CAP: usize = 8;
+
         let mut flat_args: SmallVec<[TermId; 4]> = SmallVec::new();
         let (absorbing, identity) = if IS_AND {
             (self.false_id, self.true_id)
@@ -269,8 +281,12 @@ impl TermManager {
                     TermKind::True if !IS_AND => return absorbing,
                     TermKind::True if IS_AND => continue,
                     TermKind::False if !IS_AND => continue,
-                    TermKind::And(inner) if IS_AND => flat_args.extend(inner.iter().copied()),
-                    TermKind::Or(inner) if !IS_AND => flat_args.extend(inner.iter().copied()),
+                    TermKind::And(inner) if IS_AND && inner.len() <= INLINE_FLATTEN_CAP => {
+                        flat_args.extend(inner.iter().copied());
+                    }
+                    TermKind::Or(inner) if !IS_AND && inner.len() <= INLINE_FLATTEN_CAP => {
+                        flat_args.extend(inner.iter().copied());
+                    }
                     _ => flat_args.push(arg),
                 }
             } else {
