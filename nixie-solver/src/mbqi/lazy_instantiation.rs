@@ -14,6 +14,7 @@
 use crate::prelude::*;
 use nixie_core::ast::{TermId, TermKind, TermManager};
 use nixie_core::interner::Spur;
+#[cfg(test)] // `TermDatabase` is the tests' alone
 use nixie_core::sort::SortId;
 
 use super::counterexample::CounterExampleGenerator;
@@ -37,11 +38,7 @@ pub enum LazyStrategy {
 
 /// Matching context for pattern-based instantiation
 #[derive(Debug)]
-pub struct MatchingContext {
-    /// E-graph (simplified representation)
-    pub egraph: EGraph,
-    /// Term database for pattern matching
-    pub term_db: TermDatabase,
+pub(crate) struct MatchingContext {
     /// Matching cache
     pub match_cache: FxHashMap<TermId, Vec<Match>>,
 }
@@ -50,32 +47,8 @@ impl MatchingContext {
     /// Create a new matching context
     pub fn new() -> Self {
         Self {
-            egraph: EGraph::new(),
-            term_db: TermDatabase::new(),
             match_cache: FxHashMap::default(),
         }
-    }
-
-    /// Add a term to the matching context
-    pub fn add_term(&mut self, term: TermId, manager: &TermManager) {
-        self.term_db.add_term(term, manager);
-        self.egraph.add_term(term, manager);
-    }
-
-    /// Find matches for a pattern
-    pub fn find_matches(&mut self, pattern: TermId, manager: &TermManager) -> Vec<Match> {
-        // Check cache first
-        if let Some(cached) = self.match_cache.get(&pattern) {
-            return cached.clone();
-        }
-
-        // Perform matching
-        let matches = self.term_db.match_pattern(pattern, manager);
-
-        // Cache results
-        self.match_cache.insert(pattern, matches.clone());
-
-        matches
     }
 
     /// Clear the cache
@@ -166,9 +139,10 @@ impl Default for EGraph {
     }
 }
 
-/// Term database for efficient pattern matching
+/// Term database for efficient pattern matching: the tests' alone
+#[cfg(test)]
 #[derive(Debug)]
-pub struct TermDatabase {
+pub(crate) struct TermDatabase {
     /// Terms indexed by top symbol
     by_symbol: FxHashMap<Spur, Vec<TermId>>,
     /// All ground terms
@@ -176,7 +150,7 @@ pub struct TermDatabase {
     /// Terms by sort
     by_sort: FxHashMap<SortId, Vec<TermId>>,
 }
-
+#[cfg(test)]
 impl TermDatabase {
     /// Create a new term database
     pub fn new() -> Self {
@@ -188,6 +162,7 @@ impl TermDatabase {
     }
 
     /// Add a term to the database
+    #[cfg(test)]
     pub fn add_term(&mut self, term: TermId, manager: &TermManager) {
         let Some(t) = manager.get(term) else {
             return;
@@ -227,11 +202,13 @@ impl TermDatabase {
     /// exhaustive over `TermKind` (a new variant is a compile error there,
     /// not a silent misclassification here) and scope-aware, so both
     /// directions are now correct.
+    #[cfg(test)]
     fn is_ground(&self, term: TermId, manager: &TermManager) -> bool {
         crate::mbqi::macros::utils::is_ground(term, manager)
     }
 
     /// Match a pattern against the database
+    #[cfg(test)]
     pub fn match_pattern(&self, pattern: TermId, manager: &TermManager) -> Vec<Match> {
         let mut matches = Vec::new();
 
@@ -261,6 +238,7 @@ impl TermDatabase {
     /// attempt, and a pair that succeeded pinned every pattern variable below
     /// it to the corresponding subterm of `term`, so revisiting it cannot
     /// change the outcome.
+    #[cfg(test)]
     fn try_match(
         &self,
         pattern: TermId,
@@ -326,18 +304,8 @@ impl TermDatabase {
 
         Some(binding)
     }
-
-    /// Get terms by symbol
-    pub fn get_by_symbol(&self, symbol: Spur) -> &[TermId] {
-        self.by_symbol.get(&symbol).map_or(&[], |v| v.as_slice())
-    }
-
-    /// Get terms by sort
-    pub fn get_by_sort(&self, sort: SortId) -> &[TermId] {
-        self.by_sort.get(&sort).map_or(&[], |v| v.as_slice())
-    }
 }
-
+#[cfg(test)]
 impl Default for TermDatabase {
     fn default() -> Self {
         Self::new()
@@ -767,7 +735,7 @@ impl Ord for ScoredInstantiation {
 
 /// Tracks relevance of quantifiers and terms
 #[derive(Debug)]
-pub struct RelevanceTracker {
+pub(crate) struct RelevanceTracker {
     /// Relevant terms
     relevant_terms: FxHashSet<TermId>,
     /// Relevant quantifiers
@@ -794,7 +762,7 @@ impl RelevanceTracker {
     }
 
     /// Update relevance from model
-    pub fn update_from_model(&mut self, model: &CompletedModel, _manager: &TermManager) {
+    pub(crate) fn update_from_model(&mut self, model: &CompletedModel, _manager: &TermManager) {
         // Mark all terms in model as relevant
         for &term in model.assignments.keys() {
             self.mark_relevant(term);

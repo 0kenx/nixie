@@ -2,7 +2,6 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use nixie_proof::alethe::AletheProof;
 use nixie_proof::compress::ProofCompressor;
 use nixie_proof::conversion::FormatConverter;
-use nixie_proof::diff::{compute_similarity, diff_proofs};
 use nixie_proof::drat::{Clause as DratClause, DratProof};
 use nixie_proof::merge::{merge_proofs, slice_proof};
 use nixie_proof::minimize::{MinimizeConfig, ProofMinimizer};
@@ -345,56 +344,6 @@ fn bench_proof_slicing(c: &mut Criterion) {
     group.finish();
 }
 
-fn bench_proof_diffing(c: &mut Criterion) {
-    let mut group = c.benchmark_group("proof_diffing");
-
-    for size in [20, 50, 100].iter() {
-        let mut proof1 = Proof::new();
-        let mut proof2 = Proof::new();
-
-        // Create similar but different proofs
-        for i in 0..*size {
-            proof1.add_axiom(format!("p{}", i));
-            if i % 2 == 0 {
-                proof2.add_axiom(format!("p{}", i));
-            } else {
-                proof2.add_axiom(format!("q{}", i));
-            }
-        }
-
-        group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, _| {
-            b.iter(|| black_box(diff_proofs(&proof1, &proof2)));
-        });
-    }
-
-    group.finish();
-}
-
-fn bench_proof_similarity(c: &mut Criterion) {
-    let mut group = c.benchmark_group("proof_similarity");
-
-    for size in [20, 50, 100].iter() {
-        let mut proof1 = Proof::new();
-        let mut proof2 = Proof::new();
-
-        // Create similar proofs with 70% overlap
-        for i in 0..*size {
-            proof1.add_axiom(format!("p{}", i));
-            if i < (*size * 7 / 10) {
-                proof2.add_axiom(format!("p{}", i));
-            } else {
-                proof2.add_axiom(format!("q{}", i));
-            }
-        }
-
-        group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, _| {
-            b.iter(|| black_box(compute_similarity(&proof1, &proof2)));
-        });
-    }
-
-    group.finish();
-}
-
 fn bench_drat_to_alethe_conversion(c: &mut Criterion) {
     let mut group = c.benchmark_group("drat_to_alethe_conversion");
 
@@ -526,8 +475,6 @@ criterion_group!(
     bench_node_queries,
     bench_proof_merging,
     bench_proof_slicing,
-    bench_proof_diffing,
-    bench_proof_similarity,
     bench_drat_to_alethe_conversion,
     bench_alethe_to_lfsc_conversion,
     bench_alethe_resolution_conversion,

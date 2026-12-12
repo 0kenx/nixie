@@ -8,7 +8,7 @@
 //!   `str.in_re`, or any `re.*` node) into a compiled [`Regex`]. Non-ground
 //!   regexes (containing string variables) yield `None`, so callers can report
 //!   an honest `Unknown` rather than an unsound result.
-//! - [`search_word`]: given a compiled regex (typically the intersection of a
+//! - `search_word`: given a compiled regex (typically the intersection of a
 //!   variable's positive memberships and the complements of its negative
 //!   memberships, together with any length bounds), decide whether the language
 //!   is non-empty and, if so, return the shortest accepted word – the concrete
@@ -29,7 +29,7 @@ use nixie_core::ast::{TermId, TermKind, TermManager};
 
 /// Outcome of a shortest-accepted-word search over a compiled regex.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WordSearch {
+pub(crate) enum WordSearch {
     /// A concrete accepted word (the shortest one satisfying the length bounds).
     Found(String),
     /// The language is provably empty (no accepted word exists within the
@@ -50,7 +50,7 @@ pub type Membership = (bool, Arc<Regex>, TermId);
 /// Result of trying to build a concrete value for one variable from its
 /// membership (and length) constraints.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VarModel {
+pub(crate) enum VarModel {
     /// A concrete witness string satisfying every membership and length bound.
     Assign(String),
     /// The combined language is provably empty – the memberships are jointly
@@ -68,7 +68,7 @@ const MAX_REGEX_WORD_LEN: usize = 4096;
 /// (positive as-is, negative complemented) intersected together, subject to the
 /// length window `[len_lo, len_hi]`. `extra_origins` (e.g. the length
 /// constraints' origins) are appended to a conflict explanation.
-pub fn solve_membership(
+pub(crate) fn solve_membership(
     memberships: &[Membership],
     len_lo: usize,
     len_hi: Option<usize>,
@@ -334,7 +334,7 @@ fn single_char(s: &str) -> Option<char> {
 /// `max_states` bounds the number of distinct derivative states explored and
 /// `max_len` bounds the word length considered; exceeding either yields
 /// [`WordSearch::Unknown`] rather than an unsound verdict.
-pub fn search_word(
+pub(crate) fn search_word(
     regex: &Arc<Regex>,
     len_lo: usize,
     len_hi: Option<usize>,

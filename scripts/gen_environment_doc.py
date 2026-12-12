@@ -30,7 +30,7 @@ CRATES = ["nixie-core", "nixie-math", "nixie-sat", "nixie-theories", "nixie-solv
 OUT = ROOT / "agent" / "memory" / "guides" / "environment.md"
 READ = re.compile(r'\benv::(get|get_os|is_set|get_str)\(\s*"([A-Za-z_][A-Za-z0-9_]*)"')
 TABLE = re.compile(r"knob_table!\s*\{(.*?)\n\}\n", re.S)
-STRUCT = re.compile(r"pub struct (\w+) \{")
+STRUCT = re.compile(r"\bpub(?:\([^)]*\))?\s+struct (\w+) \{")  # a table the sweep made crate-private is still a table
 ROW = re.compile(
     r'pub\s+(\w+):\s*([^=]+?)\s*=\s*"([A-Z][A-Z0-9_]+)"\s*,\s*(.*?)\s*,\s*(.*?)\s*;'
     r"\s*(?=\n\s*(?:///|\}\s*$|\n))",

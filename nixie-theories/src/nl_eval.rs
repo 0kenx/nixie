@@ -64,7 +64,7 @@ impl Value {
 
     /// The Boolean payload, or `None` for a non-Boolean value.
     #[must_use]
-    pub fn as_truth(&self) -> Option<bool> {
+    pub(crate) fn as_truth(&self) -> Option<bool> {
         match self {
             Value::Truth(b) => Some(*b),
             _ => None,
@@ -109,8 +109,9 @@ impl Interpretation {
 
     /// An interpretation that assigns nothing, with room for `numeric`
     /// numeric leaves before its table grows.
+    #[cfg(feature = "nlsat")]
     #[must_use]
-    pub fn with_numeric_capacity(numeric: usize) -> Self {
+    pub(crate) fn with_numeric_capacity(numeric: usize) -> Self {
         Self {
             numeric: FxHashMap::with_capacity_and_hasher(numeric, Default::default()),
             ..Self::default()
@@ -133,12 +134,14 @@ impl Interpretation {
     }
 
     /// Pin one cell of a free array symbol.
-    pub fn pin_cell(&mut self, root: TermId, index: BigRational, value: Value) {
+    #[cfg(feature = "nlsat")]
+    pub(crate) fn pin_cell(&mut self, root: TermId, index: BigRational, value: Value) {
         self.cells.insert((root, index), value);
     }
 
     /// Set the value every unlisted cell of `root` takes.
-    pub fn pin_fallback(&mut self, root: TermId, value: Value) {
+    #[cfg(feature = "nlsat")]
+    pub(crate) fn pin_fallback(&mut self, root: TermId, value: Value) {
         self.fallbacks.insert(root, value);
     }
 
@@ -162,12 +165,6 @@ impl Interpretation {
     /// Every pinned Boolean leaf, in unspecified order.
     pub fn truth_entries(&self) -> impl Iterator<Item = (TermId, bool)> {
         self.truths.iter().map(|(&t, &v)| (t, v))
-    }
-
-    /// How many numeric leaves are pinned.
-    #[must_use]
-    pub fn num_count(&self) -> usize {
-        self.numeric.len()
     }
 
     /// Resolve a read of `root` at `index`.
@@ -339,7 +336,7 @@ pub fn evaluate(term: TermId, manager: &TermManager, interp: &Interpretation) ->
 /// branch is then demanded, so a branch that is undefined under this
 /// interpretation (a division by zero the condition guards against, say) does
 /// not sink the whole evaluation.
-pub fn evaluate_memo(
+pub(crate) fn evaluate_memo(
     term: TermId,
     manager: &TermManager,
     interp: &Interpretation,

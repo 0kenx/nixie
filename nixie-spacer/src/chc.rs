@@ -7,7 +7,9 @@
 //! Reference: Z3's `muz/spacer/` implementation.
 
 use indexmap::IndexMap;
-use nixie_core::{TermId, TermManager};
+use nixie_core::TermId;
+#[cfg(test)]
+use nixie_core::TermManager;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -111,7 +113,7 @@ impl RuleHead {
     /// Get the predicate application if not a query
     #[inline]
     #[must_use]
-    pub fn as_predicate(&self) -> Option<&PredicateApp> {
+    pub(crate) fn as_predicate(&self) -> Option<&PredicateApp> {
         match self {
             RuleHead::Predicate(app) => Some(app),
             RuleHead::Query => None,
@@ -151,13 +153,6 @@ impl RuleBody {
     pub fn is_init(&self) -> bool {
         self.predicates.is_empty()
     }
-
-    /// Get the number of predicate applications (uninterpreted tail size)
-    #[inline]
-    #[must_use]
-    pub fn uninterpreted_tail_size(&self) -> usize {
-        self.predicates.len()
-    }
 }
 
 /// A CHC rule: `forall vars. (body => head)`
@@ -193,7 +188,7 @@ impl Rule {
     /// Get the head predicate if not a query
     #[inline]
     #[must_use]
-    pub fn head_predicate(&self) -> Option<PredId> {
+    pub(crate) fn head_predicate(&self) -> Option<PredId> {
         match &self.head {
             RuleHead::Predicate(app) => Some(app.pred),
             RuleHead::Query => None,
@@ -201,7 +196,7 @@ impl Rule {
     }
 
     /// Get all body predicate IDs
-    pub fn body_predicates(&self) -> impl Iterator<Item = PredId> + '_ {
+    pub(crate) fn body_predicates(&self) -> impl Iterator<Item = PredId> + '_ {
         self.body.predicates.iter().map(|app| app.pred)
     }
 }
@@ -279,26 +274,21 @@ impl ChcSystem {
 
     /// Get a predicate by ID
     #[must_use]
-    pub fn get_predicate(&self, id: PredId) -> Option<&Predicate> {
+    pub(crate) fn get_predicate(&self, id: PredId) -> Option<&Predicate> {
         self.predicates.get(id.0 as usize)
     }
 
     /// Get a predicate by name
     #[must_use]
-    pub fn get_predicate_by_name(&self, name: &str) -> Option<&Predicate> {
+    #[cfg(test)]
+    pub(crate) fn get_predicate_by_name(&self, name: &str) -> Option<&Predicate> {
         self.pred_by_name
             .get(name)
             .and_then(|&id| self.get_predicate(id))
     }
 
-    /// Get a predicate ID by name
-    #[must_use]
-    pub fn get_predicate_id(&self, name: &str) -> Option<PredId> {
-        self.pred_by_name.get(name).copied()
-    }
-
     /// Add a rule to the system
-    pub fn add_rule(
+    pub(crate) fn add_rule(
         &mut self,
         vars: impl IntoIterator<Item = (String, nixie_core::SortId)>,
         body: RuleBody,
@@ -377,7 +367,7 @@ impl ChcSystem {
 
     /// Get a rule by ID
     #[must_use]
-    pub fn get_rule(&self, id: RuleId) -> Option<&Rule> {
+    pub(crate) fn get_rule(&self, id: RuleId) -> Option<&Rule> {
         self.rules.get(id.0 as usize)
     }
 
@@ -402,7 +392,7 @@ impl ChcSystem {
     }
 
     /// Get rules with a given head predicate
-    pub fn rules_by_head(&self, pred: PredId) -> impl Iterator<Item = &Rule> {
+    pub(crate) fn rules_by_head(&self, pred: PredId) -> impl Iterator<Item = &Rule> {
         self.rules_by_head
             .get(&pred)
             .into_iter()
@@ -411,7 +401,8 @@ impl ChcSystem {
     }
 
     /// Get rules that use a predicate in the body
-    pub fn rules_using(&self, pred: PredId) -> impl Iterator<Item = &Rule> {
+    #[cfg(test)]
+    pub(crate) fn rules_using(&self, pred: PredId) -> impl Iterator<Item = &Rule> {
         self.rules_by_body
             .get(&pred)
             .into_iter()
@@ -485,46 +476,6 @@ impl ChcSystem {
         } else {
             None // Cycle detected
         }
-    }
-}
-
-/// Builder for constructing CHC systems conveniently
-pub struct ChcBuilder<'a> {
-    system: ChcSystem,
-    terms: &'a mut TermManager,
-}
-
-impl<'a> ChcBuilder<'a> {
-    /// Create a new CHC builder
-    pub fn new(terms: &'a mut TermManager) -> Self {
-        Self {
-            system: ChcSystem::new(),
-            terms,
-        }
-    }
-
-    /// Declare a predicate
-    pub fn declare_pred(
-        &mut self,
-        name: impl Into<String>,
-        params: impl IntoIterator<Item = nixie_core::SortId>,
-    ) -> PredId {
-        self.system.declare_predicate(name, params)
-    }
-
-    /// Get the term manager
-    pub fn terms(&mut self) -> &mut TermManager {
-        self.terms
-    }
-
-    /// Build the CHC system
-    pub fn build(self) -> ChcSystem {
-        self.system
-    }
-
-    /// Get mutable access to the system
-    pub fn system_mut(&mut self) -> &mut ChcSystem {
-        &mut self.system
     }
 }
 

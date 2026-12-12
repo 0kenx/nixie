@@ -142,7 +142,7 @@ impl VMTF {
     /// length; a growing value means the search pointer sits in stale,
     /// fully-assigned list territory (decision-stagnation studies read this).
     /// The gate keeps the default path free of the counter update.
-    pub fn next_decision<F>(&mut self, mut is_assigned: F) -> Option<Var>
+    pub(crate) fn next_decision<F>(&mut self, mut is_assigned: F) -> Option<Var>
     where
         F: FnMut(Var) -> bool,
     {
@@ -197,7 +197,7 @@ impl VMTF {
     /// the most-recently-bumped variable – instead of wherever the stable
     /// phase's (non-)use of the queue left it. Purely a scheduling-refresh;
     /// no list order is touched.
-    pub fn reset_search_cursor(&mut self) {
+    pub(crate) fn reset_search_cursor(&mut self) {
         self.search = self.tail;
     }
 
@@ -206,7 +206,7 @@ impl VMTF {
     /// pointer here (cadical `unassign` → `update_queue_unassigned`). This is
     /// what keeps the pointer at the most-recently-bumped unassigned variable
     /// – without it the pointer stalls and every decision re-scans.
-    pub fn notify_unassigned(&mut self, var: Var) {
+    pub(crate) fn notify_unassigned(&mut self, var: Var) {
         let v = match u32::try_from(var.index()) {
             Ok(v) if (v as usize) < self.btab.len() => v,
             _ => return,
@@ -230,7 +230,7 @@ impl VMTF {
     /// and VSIDS (score 0) – see `solver/factor.rs`'s port notes: the list's
     /// tail is the *next* decision (`bump` moves conflict vars there), so
     /// linking the fresh vars at the head schedules them last, not first.
-    pub fn enqueue_oldest_and_restamp(&mut self, vars: &[Var]) {
+    pub(crate) fn enqueue_oldest_and_restamp(&mut self, vars: &[Var]) {
         for &var in vars {
             let v = match u32::try_from(var.index()) {
                 Ok(v) if (v as usize) < self.next.len() => v,

@@ -58,7 +58,7 @@ impl From<io::Error> for DimacsError {
 /// tiny file such as `p cnf 999999999999 1` into an effectively infinite loop
 /// and OOM. The bound also ensures every variable has both signed DIMACS
 /// representations. Callers can lower it with [`DimacsParser::set_max_vars`].
-pub const DEFAULT_MAX_VARS: usize = Var::MAX_INDEX as usize + 1;
+pub(crate) const DEFAULT_MAX_VARS: usize = Var::MAX_INDEX as usize + 1;
 
 /// DIMACS CNF parser
 pub struct DimacsParser {
@@ -147,7 +147,10 @@ impl DimacsParser {
     /// # Errors
     ///
     /// Returns an error if parsing fails
-    pub fn parse_cnf_reader<R: BufRead>(&mut self, reader: R) -> Result<DimacsCnf, DimacsError> {
+    pub(crate) fn parse_cnf_reader<R: BufRead>(
+        &mut self,
+        reader: R,
+    ) -> Result<DimacsCnf, DimacsError> {
         let mut cnf = DimacsCnf::default();
         self.parse_reader_impl(reader, &mut cnf)?;
         // The plain representation is strict where the solver feed is

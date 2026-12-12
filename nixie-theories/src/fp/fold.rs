@@ -20,7 +20,7 @@ use smallvec::SmallVec;
 /// The bit-pattern key of an [`FpValue`]: `(eb, sb, sign, biased exponent,
 /// significand)`.  Two floats are `=` – datum identity, the SMT-LIB `=` on
 /// Floats – exactly when this tuple is equal.
-pub type FpConstKey = (u32, u32, bool, u64, u64);
+pub(crate) type FpConstKey = (u32, u32, bool, u64, u64);
 
 /// Decode an FP literal term into its exact [`FpValue`].  `None` for any
 /// non-literal kind (or a sort that is not a float format): those terms are
@@ -381,7 +381,7 @@ pub fn build_fold_lemma(
 }
 
 /// The rounding mode as the IEEE-754 engine spells it.
-pub fn engine_rm(rm: RoundingMode) -> FpRoundingMode {
+pub(crate) fn engine_rm(rm: RoundingMode) -> FpRoundingMode {
     match rm {
         RoundingMode::RNE => FpRoundingMode::RoundNearestTiesToEven,
         RoundingMode::RNA => FpRoundingMode::RoundNearestTiesToAway,
@@ -656,7 +656,7 @@ pub fn rational_to_fp(r: &BigRational, eb: u32, sb: u32, rm: RoundingMode) -> Op
 
 /// Saturate a beyond-range value per mode (the exact analogue of the
 /// engine's `overflow_result`).
-pub fn saturate_overflow(neg: bool, rm: RoundingMode, format: FpFormat) -> FpValue {
+pub(crate) fn saturate_overflow(neg: bool, rm: RoundingMode, format: FpFormat) -> FpValue {
     match rm {
         RoundingMode::RTP if neg => FpValue {
             sign: neg,

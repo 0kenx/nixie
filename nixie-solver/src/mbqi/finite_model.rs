@@ -16,17 +16,23 @@
     reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
 )]
 
+#[cfg(any(test, not(feature = "std")))]
 use crate::prelude::*;
 use core::fmt;
-use nixie_core::ast::{TermId, TermManager};
+use nixie_core::ast::TermId;
+#[cfg(test)]
+use nixie_core::ast::TermManager;
+#[cfg(test)]
 use nixie_core::sort::SortId;
 
+#[cfg(test)]
 use super::QuantifiedFormula;
+#[cfg(test)]
 use super::model_completion::CompletedModel;
 
 /// Size of a finite universe
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct UniverseSize(pub usize);
+pub(crate) struct UniverseSize(pub usize);
 
 impl UniverseSize {
     /// Create a new universe size
@@ -35,22 +41,26 @@ impl UniverseSize {
     }
 
     /// Get the size
+    #[cfg(test)]
     pub fn size(&self) -> usize {
         self.0
     }
 
     /// Check if this is a trivial size
+    #[cfg(test)]
     pub fn is_trivial(&self) -> bool {
         self.0 <= 1
     }
 
     /// Get the next larger size
+    #[cfg(test)]
     pub fn next(&self) -> Self {
         Self(self.0 + 1)
     }
 
     /// Get total number of possible assignments for n variables
-    pub fn total_assignments(&self, num_vars: usize) -> usize {
+    #[cfg(test)]
+    pub(crate) fn total_assignments(&self, num_vars: usize) -> usize {
         self.0.pow(num_vars as u32)
     }
 }
@@ -63,40 +73,28 @@ impl fmt::Display for UniverseSize {
 
 /// A finite model with bounded universes
 #[derive(Debug, Clone)]
-pub struct FiniteModel {
-    /// Base completed model
-    pub model: CompletedModel,
-    /// Universe sizes for each sort
-    pub universe_sizes: FxHashMap<SortId, UniverseSize>,
+#[cfg(test)]
+pub(crate) struct FiniteModel {
     /// Total number of elements in all universes
     pub total_elements: usize,
 }
 
+#[cfg(test)]
 impl FiniteModel {
     /// Create a new finite model
+    #[cfg(test)]
     pub fn new(model: CompletedModel) -> Self {
         let mut total_elements = 0;
-        let mut universe_sizes = FxHashMap::default();
 
-        for (sort, universe) in &model.universes {
-            let size = UniverseSize::new(universe.len());
-            universe_sizes.insert(*sort, size);
+        for universe in model.universes.values() {
             total_elements += universe.len();
         }
 
-        Self {
-            model,
-            universe_sizes,
-            total_elements,
-        }
-    }
-
-    /// Get the universe size for a sort
-    pub fn universe_size(&self, sort: SortId) -> Option<UniverseSize> {
-        self.universe_sizes.get(&sort).copied()
+        Self { total_elements }
     }
 
     /// Check if this model satisfies a quantified formula (approximation)
+    #[cfg(test)]
     pub fn satisfies(
         &self,
         _quantifier: &QuantifiedFormula,
@@ -117,6 +115,7 @@ pub struct FiniteModelFinder {
     /// Current search bound
     current_bound: UniverseSize,
     /// Symmetry breaker
+    #[cfg(test)]
     symmetry_breaker: SymmetryBreaker,
     /// Statistics
     stats: FinderStats,
@@ -131,6 +130,7 @@ impl FiniteModelFinder {
             min_size: UniverseSize::new(1),
             max_size: UniverseSize::new(8),
             current_bound: UniverseSize::new(1),
+            #[cfg(test)]
             symmetry_breaker: SymmetryBreaker::new(),
             stats: FinderStats::default(),
             learned_constraints: Vec::new(),
@@ -147,7 +147,8 @@ impl FiniteModelFinder {
     }
 
     /// Find a finite model for the given quantifiers
-    pub fn find_model(
+    #[cfg(test)]
+    pub(crate) fn find_model(
         &mut self,
         quantifiers: &[QuantifiedFormula],
         partial_model: &FxHashMap<TermId, TermId>,
@@ -182,6 +183,7 @@ impl FiniteModelFinder {
     }
 
     /// Find a model with a specific universe size bound
+    #[cfg(test)]
     fn find_model_with_bound(
         &mut self,
         quantifiers: &[QuantifiedFormula],
@@ -225,6 +227,7 @@ impl FiniteModelFinder {
     }
 
     /// Identify uninterpreted sorts in quantifiers
+    #[cfg(test)]
     fn identify_uninterpreted_sorts(
         &self,
         quantifiers: &[QuantifiedFormula],
@@ -244,6 +247,7 @@ impl FiniteModelFinder {
         sorts
     }
 
+    #[cfg(test)]
     fn is_uninterpreted(&self, sort: SortId, manager: &TermManager) -> bool {
         sort != manager.sorts.bool_sort
             && sort != manager.sorts.int_sort
@@ -251,6 +255,7 @@ impl FiniteModelFinder {
     }
 
     /// Create a universe of the given size for a sort
+    #[cfg(test)]
     fn create_universe(
         &self,
         sort: SortId,
@@ -312,7 +317,8 @@ impl SymmetryBreaker {
     }
 
     /// Generate symmetry breaking constraints
-    pub fn generate_constraints(
+    #[cfg(test)]
+    pub(crate) fn generate_constraints(
         &mut self,
         model: &CompletedModel,
         quantifiers: &[QuantifiedFormula],
@@ -339,6 +345,7 @@ impl SymmetryBreaker {
 
     /// Generate least-number symmetry breaking constraints
     /// Ensures that if element i is used, all elements 0..i-1 must be used
+    #[cfg(test)]
     fn generate_least_number_constraints(
         &self,
         model: &CompletedModel,
@@ -370,6 +377,7 @@ impl SymmetryBreaker {
     }
 
     /// Generate order constraints for breaking symmetries
+    #[cfg(test)]
     fn generate_order_constraints(
         &self,
         model: &CompletedModel,
@@ -396,6 +404,7 @@ impl SymmetryBreaker {
     }
 
     /// Generate predecessor constraints
+    #[cfg(test)]
     fn generate_predecessor_constraints(
         &self,
         model: &CompletedModel,
@@ -464,31 +473,28 @@ pub enum SymmetryStrategy {
 }
 
 #[derive(Debug, Clone)]
-pub enum FinderError {
+#[cfg(test)]
+pub(crate) enum FinderError {
     /// No concrete interpretation was verified against every quantifier.
     Uncertified,
     /// Unsatisfiable at the current bound
     UnsatAtBound,
     /// Exceeded maximum universe size bound
     ExceededMaxBound,
-    /// Resource limit exceeded
-    ResourceLimit,
-    /// Invalid configuration
-    InvalidConfig(String),
 }
 
+#[cfg(test)]
 impl fmt::Display for FinderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Uncertified => write!(f, "No verified finite interpretation"),
             Self::UnsatAtBound => write!(f, "Unsatisfiable at current bound"),
             Self::ExceededMaxBound => write!(f, "Exceeded maximum universe size"),
-            Self::ResourceLimit => write!(f, "Resource limit exceeded"),
-            Self::InvalidConfig(msg) => write!(f, "Invalid configuration: {}", msg),
         }
     }
 }
 
+#[cfg(test)]
 impl core::error::Error for FinderError {}
 
 /// Statistics for finite model finding

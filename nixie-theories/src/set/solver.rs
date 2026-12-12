@@ -83,7 +83,7 @@ impl SetVar {
     }
 
     /// Add a must-member element
-    pub fn add_must_member(&mut self, elem: u32) -> bool {
+    pub(crate) fn add_must_member(&mut self, elem: u32) -> bool {
         if self.must_not_members.contains(&elem) {
             return false; // Conflict
         }
@@ -92,7 +92,7 @@ impl SetVar {
     }
 
     /// Add a must-not-member element
-    pub fn add_must_not_member(&mut self, elem: u32) -> bool {
+    pub(crate) fn add_must_not_member(&mut self, elem: u32) -> bool {
         if self.must_members.contains(&elem) {
             return false; // Conflict
         }
@@ -112,7 +112,7 @@ impl SetVar {
     }
 
     /// Get current cardinality bounds
-    pub fn cardinality_bounds(&self) -> (i64, Option<i64>) {
+    pub(crate) fn cardinality_bounds(&self) -> (i64, Option<i64>) {
         let lower = self.must_members.len() as i64;
         let upper = if let Some(may) = &self.may_members {
             Some(may.len() as i64)
@@ -129,19 +129,8 @@ impl SetVar {
         )
     }
 
-    /// Check if cardinality is determined
-    pub fn cardinality_determined(&self) -> Option<i64> {
-        let (lower, upper) = self.cardinality_bounds();
-        if let Some(u) = upper
-            && lower == u
-        {
-            return Some(lower);
-        }
-        None
-    }
-
     /// Mark set as empty
-    pub fn set_empty(&mut self) -> bool {
+    pub(crate) fn set_empty(&mut self) -> bool {
         if !self.must_members.is_empty() {
             return false; // Conflict
         }
@@ -151,14 +140,14 @@ impl SetVar {
     }
 
     /// Check if set is definitely empty
-    pub fn is_definitely_empty(&self) -> bool {
+    pub(crate) fn is_definitely_empty(&self) -> bool {
         self.is_empty
             || self.card_bounds.1 == Some(0)
             || (self.may_members.as_ref().is_some_and(|m| m.is_empty()))
     }
 
     /// Tighten upper cardinality bound
-    pub fn tighten_upper_card(&mut self, bound: i64) -> bool {
+    pub(crate) fn tighten_upper_card(&mut self, bound: i64) -> bool {
         match self.card_bounds.1 {
             Some(current) if bound >= current => true,
             _ => {
@@ -178,7 +167,7 @@ impl SetVar {
     }
 
     /// Tighten lower cardinality bound
-    pub fn tighten_lower_card(&mut self, bound: i64) -> bool {
+    pub(crate) fn tighten_lower_card(&mut self, bound: i64) -> bool {
         match self.card_bounds.0 {
             Some(current) if bound <= current => true,
             _ => {
@@ -428,7 +417,7 @@ pub struct SetStats {
 }
 
 /// Set solver result
-pub type SetResult<T> = core::result::Result<T, SetConflict>;
+pub(crate) type SetResult<T> = core::result::Result<T, SetConflict>;
 
 /// Set solver state for push/pop
 #[derive(Debug, Clone)]
@@ -760,7 +749,7 @@ impl SetSolver {
         let set_var = self.extract_var(set)?;
 
         self.card_constraints
-            .push(CardConstraint::new(set_var, op, bound, self.level));
+            .push(CardConstraint::new(set_var, op, bound));
 
         // Save snapshot
         if let Some(var) = self.get_var(set_var) {

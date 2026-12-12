@@ -540,8 +540,6 @@ struct AtomSlack {
     single: Option<(VarId, Rational64)>,
 }
 
-impl ArithSolver {}
-
 /// What branch-and-bound may do with one integer variable (see
 /// `ArithSolver::find_fractional_int_var`): exact branch bounds, or a value
 /// that is neither readable nor branch-bounded (decline).
@@ -697,20 +695,11 @@ impl ArithSolver {
     ///
     /// Callers that need "is THIS variable an integer" must consult the
     /// per-variable set instead: in mixed mode this is `true` while
-    /// `Real`-sorted terms stay continuous.  [`ArithSolver::term_is_integer`]
-    /// is the per-term query.
+    /// `Real`-sorted terms stay continuous.  (`term_is_integer`, the
+    /// per-term query, is gone: nothing called it outside the tests.)
     #[must_use]
     pub fn is_integer(&self) -> bool {
         !matches!(self.mode, ArithMode::Lra)
-    }
-
-    /// Whether `term` is interned as an integer variable.  `false` for
-    /// continuous (`Real`-sorted) terms and for terms never interned.
-    #[must_use]
-    pub fn term_is_integer(&self, term: TermId) -> bool {
-        self.term_to_var
-            .get(&term)
-            .is_some_and(|&v| self.int_vars.contains(&v))
     }
 
     /// Maximum branch-and-bound tree depth for the LIA integrality search.
@@ -758,7 +747,7 @@ impl ArithSolver {
     /// when no fractional variable is bounded.
     /// Push a synthetic request (the minter's unit pin).
     #[cfg(test)]
-    pub fn push_branch_request_for_tests(&mut self, req: LiaBranchRequest) {
+    pub(crate) fn push_branch_request_for_tests(&mut self, req: LiaBranchRequest) {
         self.lia_branch_requests.push(req);
     }
 
@@ -1176,8 +1165,6 @@ impl TheoryCombination for ArithSolver {
         self.term_to_var.contains_key(&term)
     }
 }
-
-impl ArithSolver {}
 
 // The implementation's halves, split out so this file holds the struct, its
 // configuration and construction, and the `Theory` impls (issue #64).

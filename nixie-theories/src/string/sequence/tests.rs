@@ -291,16 +291,3 @@ fn test_rewriter_reverse_reverse() {
     let result = rewriter.simplify(expr);
     assert_eq!(result, SeqExpr::Var(1));
 }
-
-#[test]
-fn test_constraint_gen() {
-    let mut cgen = SeqConstraintGen::new();
-    let var_id = cgen.fresh_int_var();
-    cgen.gen_indexof(
-        &SeqExpr::Var(0),
-        &SeqExpr::Literal("test".to_string()),
-        &IntExpr::Literal(0),
-        var_id,
-    );
-    assert!(!cgen.constraints().is_empty());
-}

@@ -66,11 +66,6 @@ impl Proof {
         self.steps.push(step);
     }
 
-    /// Set the index of the empty clause (final step proving unsat)
-    pub fn set_empty_clause(&mut self, index: u32) {
-        self.empty_clause_index = Some(index);
-    }
-
     /// Check if the proof is complete (has an empty clause)
     #[must_use]
     pub fn is_complete(&self) -> bool {
@@ -212,7 +207,7 @@ pub(crate) enum Polarity {
 /// (`Solver::rebase_theory_state`); the incremental counters are kept per
 /// reason (issue #102).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RebaseReason {
+pub(crate) enum RebaseReason {
     /// A `check`'s entry.
     Entry,
     /// A user `pop`.
@@ -675,7 +670,8 @@ impl SolverConfig {
 
     /// Enable parallel solving
     #[must_use]
-    pub fn with_parallel(mut self, num_threads: usize) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_parallel(mut self, num_threads: usize) -> Self {
         self.parallel = true;
         self.num_threads = num_threads;
         self
@@ -683,14 +679,16 @@ impl SolverConfig {
 
     /// Set restart strategy
     #[must_use]
-    pub fn with_restart_strategy(mut self, strategy: RestartStrategy) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_restart_strategy(mut self, strategy: RestartStrategy) -> Self {
         self.restart_strategy = strategy;
         self
     }
 
     /// Set theory mode
     #[must_use]
-    pub fn with_theory_mode(mut self, mode: TheoryMode) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_theory_mode(mut self, mode: TheoryMode) -> Self {
         self.theory_mode = mode;
         self
     }
@@ -1813,56 +1811,6 @@ fn fold_div_mod(lhs: TermId, rhs: TermId, is_div: bool, manager: &mut TermManage
 impl Default for Model {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Model {
-    /// Pretty print the model in SMT-LIB2 format
-    #[cfg(feature = "std")]
-    pub fn pretty_print(&self, manager: &TermManager) -> String {
-        if self.assignments.is_empty() {
-            return "(model)".to_string();
-        }
-
-        let mut lines = vec!["(model".to_string()];
-        let printer = nixie_core::smtlib::Printer::new(manager);
-
-        for (&var, &value) in &self.assignments {
-            if let Some(term) = manager.get(var) {
-                // Only print top-level variables, not internal encoding variables
-                if let TermKind::Var(name) = &term.kind {
-                    let sort_str = Self::format_sort(term.sort, manager);
-                    let value_str = printer.print_term(value);
-                    // Use Debug format for the symbol name
-                    let name_str = format!("{:?}", name);
-                    lines.push(format!(
-                        "  (define-fun {} () {} {})",
-                        name_str, sort_str, value_str
-                    ));
-                }
-            }
-        }
-        lines.push(")".to_string());
-        lines.join("\n")
-    }
-
-    /// Format a sort ID to its SMT-LIB2 representation
-    fn format_sort(sort: nixie_core::sort::SortId, manager: &TermManager) -> String {
-        if sort == manager.sorts.bool_sort {
-            "Bool".to_string()
-        } else if sort == manager.sorts.int_sort {
-            "Int".to_string()
-        } else if sort == manager.sorts.real_sort {
-            "Real".to_string()
-        } else if let Some(s) = manager.sorts.get(sort) {
-            if let Some(w) = s.bitvec_width() {
-                format!("(_ BitVec {})", w)
-            } else {
-                "Unknown".to_string()
-            }
-        } else {
-            "Unknown".to_string()
-        }
     }
 }
 

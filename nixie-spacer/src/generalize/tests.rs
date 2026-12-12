@@ -29,7 +29,7 @@ fn test_extract_cube_single() {
     let mut terms = TermManager::new();
     let x = terms.mk_var("x", terms.sorts.int_sort);
 
-    let cube = Generalizer::extract_cube(&terms, x);
+    let cube = super::extract_cube(&terms, x);
     assert_eq!(cube.len(), 1);
     assert_eq!(cube[0], x);
 }
@@ -43,7 +43,7 @@ fn test_extract_cube_conjunction() {
 
     let conj = terms.mk_and(vec![x, y, z]);
 
-    let cube = Generalizer::extract_cube(&terms, conj);
+    let cube = super::extract_cube(&terms, conj);
     assert_eq!(cube.len(), 3);
     assert!(cube.contains(&x));
     assert!(cube.contains(&y));
@@ -174,7 +174,7 @@ fn extract_cube_survives_deep_nesting_and_pins_rules() {
     let truth = terms.mk_true();
     // `a /\ true /\ b /\ a` -> [a, b] (true skipped, duplicate dropped).
     let cube_term = terms.mk_and([a, truth, b, a]);
-    assert_eq!(Generalizer::extract_cube(&terms, cube_term), vec![a, b]);
+    assert_eq!(super::extract_cube(&terms, cube_term), vec![a, b]);
 
     let handle = std::thread::Builder::new()
         .stack_size(DEEP_STACK)
@@ -189,7 +189,7 @@ fn extract_cube_survives_deep_nesting_and_pins_rules() {
                 let atom = terms.mk_ge(v, zero);
                 formula = terms.mk_and([formula, atom]);
             }
-            assert!(Generalizer::extract_cube(&terms, formula).len() >= DEEP_DEPTH as usize);
+            assert!(super::extract_cube(&terms, formula).len() >= DEEP_DEPTH as usize);
         })
         .expect("thread spawn should succeed");
     handle.join().expect("deep cube extraction must return");

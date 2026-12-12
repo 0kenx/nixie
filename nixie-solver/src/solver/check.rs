@@ -3179,13 +3179,6 @@ impl Solver {
         self.certify_result(raw_result, manager)
     }
 
-    /// Build the model after SAT solving, which can be used to efficiently extract minimal unsat cores
-    pub fn enable_assumption_based_cores(&mut self) {
-        self.outcome.produce_unsat_cores = true;
-        // Assumption variables would be created during assertion
-        // to enable fine-grained core extraction
-    }
-
     /// From this many candidates on, core minimization tries removing blocks
     /// of assertions before single ones ([`Self::minimize_unsat_core`]).
     pub(super) const CORE_REMOVAL_BLOCK_MIN: usize = 32;
@@ -3290,7 +3283,7 @@ impl Solver {
     /// The algebraic side-channel (see the field doc). Consulted by the
     /// model renderer before the ordinary `Model`; empty = not in play.
     #[must_use]
-    pub fn nl_algebraic_values(
+    pub(crate) fn nl_algebraic_values(
         &self,
     ) -> &FxHashMap<TermId, nixie_theories::nl_witness::NlWitnessValue> {
         &self.outcome.nl_algebraic_values
@@ -3298,7 +3291,7 @@ impl Solver {
 
     /// One constant's exact algebraic value, if the side-channel pins it.
     #[must_use]
-    pub fn nl_algebraic_value(
+    pub(crate) fn nl_algebraic_value(
         &self,
         term: TermId,
     ) -> Option<&nixie_theories::nl_witness::NlWitnessValue> {

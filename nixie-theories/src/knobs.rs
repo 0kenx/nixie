@@ -18,7 +18,7 @@ use nixie_core::knobs::{self, Value};
 /// How the arithmetic solver memoizes an inequality atom's slack row
 /// (`NIXIE_ATOM_SLACK_MEMO`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AtomSlackMemo {
+pub(crate) enum AtomSlackMemo {
     /// No memo.
     Off,
     /// Non-strict inequalities only.
@@ -33,7 +33,7 @@ pub enum AtomSlackMemo {
 /// Which atom the graph propagator proposes at a decision
 /// (`NIXIE_GRAPH_DECIDE`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GraphDecide {
+pub(crate) enum GraphDecide {
     /// No proposal.
     #[default]
     None,

@@ -16,68 +16,68 @@
 //! (assert (= (str.norm nfc s1) s2))
 //! ```
 
+#[cfg(any(test, not(feature = "std")))]
 use crate::prelude::*;
+#[cfg(test)]
 use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_core::error::{NixieError, Result};
 
 /// Unicode normalization form
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NormalizationForm {
+#[cfg(test)]
+pub(crate) enum NormalizationForm {
     /// Canonical Decomposition (NFD)
-    NFD,
+    Nfd,
     /// Canonical Composition (NFC)
-    NFC,
+    Nfc,
     /// Compatibility Decomposition (NFKD)
-    NFKD,
+    Nfkd,
     /// Compatibility Composition (NFKC)
-    NFKC,
+    Nfkc,
 }
-
+#[cfg(test)]
 impl NormalizationForm {
     /// Parse normalization form from string
+    #[cfg(test)]
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_uppercase().as_str() {
-            "NFD" => Some(NormalizationForm::NFD),
-            "NFC" => Some(NormalizationForm::NFC),
-            "NFKD" => Some(NormalizationForm::NFKD),
-            "NFKC" => Some(NormalizationForm::NFKC),
+            "NFD" => Some(NormalizationForm::Nfd),
+            "NFC" => Some(NormalizationForm::Nfc),
+            "NFKD" => Some(NormalizationForm::Nfkd),
+            "NFKC" => Some(NormalizationForm::Nfkc),
             _ => None,
         }
-    }
-
-    /// Check if this form uses canonical decomposition
-    pub fn is_canonical(&self) -> bool {
-        matches!(self, NormalizationForm::NFD | NormalizationForm::NFC)
-    }
-
-    /// Check if this form uses composition
-    pub fn is_composed(&self) -> bool {
-        matches!(self, NormalizationForm::NFC | NormalizationForm::NFKC)
     }
 }
 
 /// Canonical Combining Class (CCC) values
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CombiningClass(pub u8);
+#[cfg(test)]
+pub(crate) struct CombiningClass(pub u8);
 
+#[cfg(test)]
+#[cfg(test)]
+#[cfg(test)]
 impl CombiningClass {
     /// Not reordered (spacing marks, base characters)
+    #[cfg(test)]
     pub const SPACING: Self = CombiningClass(0);
-    /// Overlay
-    pub const OVERLAY: Self = CombiningClass(1);
     /// Above
+    #[cfg(test)]
     pub const ABOVE: Self = CombiningClass(230);
     /// Below
+    #[cfg(test)]
     pub const BELOW: Self = CombiningClass(220);
-    /// Attached above right
-    pub const ABOVE_RIGHT: Self = CombiningClass(232);
 
     /// Check if this is a starter (CCC = 0)
-    pub fn is_starter(self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_starter(self) -> bool {
         self.0 == 0
     }
 
     /// Get combining class for a character
+    #[cfg(test)]
     pub fn of(c: char) -> Self {
         // Simplified implementation - in production, use Unicode Character Database
         // Combining diacritical marks (U+0300-U+036F)
@@ -180,15 +180,17 @@ impl Decomposition {
 
 /// Unicode normalizer
 #[derive(Debug)]
-pub struct UnicodeNormalizer {
+#[cfg(test)]
+pub(crate) struct UnicodeNormalizer {
     /// Decomposition mappings
     decompositions: FxHashMap<char, Decomposition>,
     /// Composition mappings (for NFC/NFKC)
     compositions: FxHashMap<(char, char), char>,
 }
-
+#[cfg(test)]
 impl UnicodeNormalizer {
     /// Create a new Unicode normalizer with built-in mappings
+    #[cfg(test)]
     pub fn new() -> Self {
         let mut normalizer = Self {
             decompositions: FxHashMap::default(),
@@ -199,6 +201,7 @@ impl UnicodeNormalizer {
     }
 
     /// Initialize decomposition and composition mappings
+    #[cfg(test)]
     fn init_mappings(&mut self) {
         // Common Latin decompositions
         self.add_canonical('À', vec!['A', '\u{0300}']); // A + grave
@@ -368,18 +371,21 @@ impl UnicodeNormalizer {
     }
 
     /// Add canonical decomposition
+    #[cfg(test)]
     fn add_canonical(&mut self, composed: char, decomposed: Vec<char>) {
         self.decompositions
             .insert(composed, Decomposition::canonical(decomposed));
     }
 
     /// Add compatibility decomposition
+    #[cfg(test)]
     fn add_compat(&mut self, composed: char, decomposed: Vec<char>) {
         self.decompositions
             .insert(composed, Decomposition::compat(decomposed));
     }
 
     /// Build composition pairs from decomposition mappings
+    #[cfg(test)]
     fn build_composition_pairs(&mut self) {
         let decomps: Vec<_> = self
             .decompositions
@@ -397,6 +403,7 @@ impl UnicodeNormalizer {
     }
 
     /// Check if a character is excluded from composition
+    #[cfg(test)]
     fn is_excluded(&self, c: char) -> bool {
         // Singleton exclusions (characters that should not be composed)
         // Examples: precomposed Hangul syllables, certain compatibility characters
@@ -438,22 +445,25 @@ impl UnicodeNormalizer {
     }
 
     /// Normalize a string using the specified normalization form
+    #[cfg(test)]
     pub fn normalize(&self, s: &str, form: NormalizationForm) -> String {
         match form {
-            NormalizationForm::NFD => self.nfd(s),
-            NormalizationForm::NFC => self.nfc(s),
-            NormalizationForm::NFKD => self.nfkd(s),
-            NormalizationForm::NFKC => self.nfkc(s),
+            NormalizationForm::Nfd => self.nfd(s),
+            NormalizationForm::Nfc => self.nfc(s),
+            NormalizationForm::Nfkd => self.nfkd(s),
+            NormalizationForm::Nfkc => self.nfkc(s),
         }
     }
 
     /// Canonical Decomposition (NFD)
+    #[cfg(test)]
     pub fn nfd(&self, s: &str) -> String {
         let decomposed = self.decompose(s, false);
         self.canonical_ordering(&decomposed)
     }
 
     /// Canonical Composition (NFC)
+    #[cfg(test)]
     pub fn nfc(&self, s: &str) -> String {
         let decomposed = self.decompose(s, false);
         let ordered = self.canonical_ordering(&decomposed);
@@ -461,12 +471,14 @@ impl UnicodeNormalizer {
     }
 
     /// Compatibility Decomposition (NFKD)
+    #[cfg(test)]
     pub fn nfkd(&self, s: &str) -> String {
         let decomposed = self.decompose(s, true);
         self.canonical_ordering(&decomposed)
     }
 
     /// Compatibility Composition (NFKC)
+    #[cfg(test)]
     pub fn nfkc(&self, s: &str) -> String {
         let decomposed = self.decompose(s, true);
         let ordered = self.canonical_ordering(&decomposed);
@@ -474,6 +486,7 @@ impl UnicodeNormalizer {
     }
 
     /// Decompose a string
+    #[cfg(test)]
     fn decompose(&self, s: &str, compat: bool) -> Vec<char> {
         let mut result = Vec::new();
         for c in s.chars() {
@@ -483,6 +496,7 @@ impl UnicodeNormalizer {
     }
 
     /// Recursively decompose a single character
+    #[cfg(test)]
     fn decompose_char(&self, c: char, compat: bool, result: &mut Vec<char>) {
         if let Some(decomp) = self.decompositions.get(&c) {
             // Skip compatibility decompositions if we only want canonical
@@ -500,6 +514,7 @@ impl UnicodeNormalizer {
     }
 
     /// Canonical ordering of combining marks
+    #[cfg(test)]
     fn canonical_ordering(&self, chars: &[char]) -> String {
         let mut result = Vec::new();
         let mut i = 0;
@@ -541,6 +556,7 @@ impl UnicodeNormalizer {
     }
 
     /// Compose a canonically ordered string
+    #[cfg(test)]
     fn compose(&self, s: &str) -> String {
         let chars: Vec<char> = s.chars().collect();
         if chars.is_empty() {
@@ -593,16 +609,18 @@ impl UnicodeNormalizer {
     }
 
     /// Check if two strings are canonically equivalent
+    #[cfg(test)]
     pub fn equivalent(&self, s1: &str, s2: &str) -> bool {
         self.nfc(s1) == self.nfc(s2)
     }
 
     /// Check if a string is in a specific normal form
-    pub fn is_normalized(&self, s: &str, form: NormalizationForm) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_normalized(&self, s: &str, form: NormalizationForm) -> bool {
         s == self.normalize(s, form)
     }
 }
-
+#[cfg(test)]
 impl Default for UnicodeNormalizer {
     fn default() -> Self {
         Self::new()
@@ -611,20 +629,20 @@ impl Default for UnicodeNormalizer {
 
 /// Normalization constraint for SMT solving
 #[derive(Debug, Clone)]
-pub struct NormalizationConstraint {
+#[cfg(test)]
+pub(crate) struct NormalizationConstraint {
     /// Source string variable
     pub source: TermId,
     /// Normalized result variable
     pub result: TermId,
     /// Normalization form
     pub form: NormalizationForm,
-    /// Origin term for conflict explanation
-    pub origin: TermId,
 }
 
 /// Normalization constraint solver
 #[derive(Debug)]
-pub struct NormalizationSolver {
+#[cfg(test)]
+pub(crate) struct NormalizationSolver {
     /// Normalizer instance
     normalizer: UnicodeNormalizer,
     /// Active normalization constraints
@@ -633,8 +651,10 @@ pub struct NormalizationSolver {
     assignments: FxHashMap<TermId, String>,
 }
 
+#[cfg(test)]
 impl NormalizationSolver {
     /// Create a new normalization solver
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             normalizer: UnicodeNormalizer::new(),
@@ -644,16 +664,19 @@ impl NormalizationSolver {
     }
 
     /// Add a normalization constraint
+    #[cfg(test)]
     pub fn add_constraint(&mut self, constraint: NormalizationConstraint) {
         self.constraints.push(constraint);
     }
 
     /// Assign a value to a string variable
+    #[cfg(test)]
     pub fn assign(&mut self, var: TermId, value: String) {
         self.assignments.insert(var, value);
     }
 
     /// Check normalization constraints and return conflicts
+    #[cfg(test)]
     pub fn check(&self) -> Result<Vec<(TermId, String)>> {
         let mut deductions = Vec::new();
 
@@ -678,13 +701,9 @@ impl NormalizationSolver {
 
         Ok(deductions)
     }
-
-    /// Get the normalizer instance
-    pub fn normalizer(&self) -> &UnicodeNormalizer {
-        &self.normalizer
-    }
 }
 
+#[cfg(test)]
 impl Default for NormalizationSolver {
     fn default() -> Self {
         Self::new()

@@ -77,7 +77,8 @@ impl Constructor {
 
     /// Check if this is a nullary constructor (no fields)
     #[must_use]
-    pub fn is_nullary(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_nullary(&self) -> bool {
         self.fields.is_empty()
     }
 
@@ -149,14 +150,8 @@ impl DatatypeDecl {
 
     /// Get a constructor by name
     #[must_use]
-    pub fn get_constructor(&self, name: &str) -> Option<&Constructor> {
+    pub(crate) fn get_constructor(&self, name: &str) -> Option<&Constructor> {
         self.constructors.iter().find(|c| c.name == name)
-    }
-
-    /// Get a constructor by tag
-    #[must_use]
-    pub fn get_constructor_by_tag(&self, tag: u32) -> Option<&Constructor> {
-        self.constructors.iter().find(|c| c.tag == tag)
     }
 
     /// Create selectors for all constructors
@@ -177,7 +172,8 @@ impl DatatypeDecl {
 
     /// Create recognizer function names for all constructors
     #[must_use]
-    pub fn recognizers(&self) -> Vec<String> {
+    #[cfg(test)]
+    pub(crate) fn recognizers(&self) -> Vec<String> {
         self.constructors
             .iter()
             .map(|c| format!("is-{}", c.name))
@@ -434,7 +430,7 @@ impl DatatypeSolver {
     }
 
     /// Assert that a term has a specific constructor
-    pub fn assert_constructor(&mut self, term: TermId, constructor: &str) {
+    pub(crate) fn assert_constructor(&mut self, term: TermId, constructor: &str) {
         // Extract constructor tag without holding borrow
         let cons_tag = self.constructor_tag_of_name(constructor);
 
@@ -447,7 +443,7 @@ impl DatatypeSolver {
     }
 
     /// Get the constructor tag for a term (if it's a constructor application)
-    pub fn get_constructor_tag(&self, term: TermId) -> Option<u32> {
+    pub(crate) fn get_constructor_tag(&self, term: TermId) -> Option<u32> {
         // First check term_info
         if let Some(info) = self.term_info.get(&term)
             && info.constructor.is_some()
@@ -1110,33 +1106,11 @@ impl Theory for DatatypeSolver {
 }
 
 impl DatatypeSolver {
-    /// Get constructor applications for model construction.
-    /// Returns (result_term, constructor_name, argument_terms) for each constructor app.
-    pub fn get_constructor_applications(&self) -> Vec<(TermId, String, Vec<TermId>)> {
-        self.constructor_apps
-            .iter()
-            .map(|(&term, (cons, args))| (term, cons.clone(), args.clone()))
-            .collect()
-    }
-
-    /// Get all interned datatype terms.
-    pub fn get_interned_terms(&self) -> Vec<TermId> {
-        self.term_info.keys().copied().collect()
-    }
-
     /// Check if a term is a datatype term.
     pub fn is_datatype_term(&self, term: TermId) -> bool {
         self.term_info.contains_key(&term)
             || self.constructor_apps.contains_key(&term)
             || self.selector_apps.contains_key(&term)
-    }
-
-    /// Get the constructor name for a constructor tag and datatype.
-    pub fn get_constructor_name_by_tag(&self, datatype: &str, tag: u32) -> Option<String> {
-        self.datatypes
-            .get(datatype)
-            .and_then(|dt| dt.get_constructor_by_tag(tag))
-            .map(|c| c.name.clone())
     }
 }
 

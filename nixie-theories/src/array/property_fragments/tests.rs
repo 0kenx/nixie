@@ -315,7 +315,7 @@ fn test_update_pattern_types() {
 fn test_fragment_class_display() {
     assert_eq!(format!("{}", FragmentClass::PureBMS), "Pure BMS");
     assert_eq!(format!("{}", FragmentClass::ExtendedBMS), "Extended BMS");
-    assert_eq!(format!("{}", FragmentClass::APF), "Array Property Fragment");
+    assert_eq!(format!("{}", FragmentClass::Apf), "Array Property Fragment");
     assert_eq!(format!("{}", FragmentClass::Monadic), "Monadic");
     assert_eq!(format!("{}", FragmentClass::Full), "Full Theory");
 }

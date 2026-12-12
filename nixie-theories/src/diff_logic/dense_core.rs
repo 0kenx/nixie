@@ -66,7 +66,7 @@ use crate::prelude::*;
 /// No supporting edge (Z3 `null_edge_id`).
 pub const NO_EDGE: u32 = u32::MAX;
 /// The diagonal's self edge (Z3 `self_edge_id`).
-pub const SELF_EDGE: u32 = u32::MAX - 1;
+pub(crate) const SELF_EDGE: u32 = u32::MAX - 1;
 
 /// Unreachable-distance sentinel. Real distances are bounded by
 /// `DL_MAX_NODES * DL_MAX_ABS_WEIGHT < 2^51`, far below this.
@@ -74,12 +74,12 @@ const DL_INF: i64 = i64::MAX / 4;
 
 /// Largest accepted `|weight|`; keeps every possible path sum `n·|k|` far
 /// below `DL_INF` (see the module doc's exactness argument).
-pub const DL_MAX_ABS_WEIGHT: i64 = 1 << 40;
+pub(crate) const DL_MAX_ABS_WEIGHT: i64 = 1 << 40;
 
 /// Largest accepted node count. The closure matrix is `n²` cells of
 /// `(i64, u32)`; 2048 nodes ≈ 34 MiB, matching Z3's dense-engine remit
 /// (`is_dense()` implies fewer than 1000 uninterpreted constants).
-pub const DL_MAX_NODES: usize = 2048;
+pub(crate) const DL_MAX_NODES: usize = 2048;
 
 /// One asserted edge: `src --offset--> dst`, justified by atom `key` being
 /// assigned `pol` (Z3: `edge { m_source, m_target, m_offset, m_justification }`).
@@ -192,12 +192,12 @@ impl DenseDlCore {
     }
 
     /// Whether the core can still accept another node (matrix budget).
-    pub fn has_node_budget(&self) -> bool {
+    pub(crate) fn has_node_budget(&self) -> bool {
         self.n < DL_MAX_NODES
     }
 
     /// Intern a fresh node, growing the matrix by one row and column.
-    pub fn intern_node(&mut self) -> u32 {
+    pub(crate) fn intern_node(&mut self) -> u32 {
         if self.n == self.cap {
             self.relayout();
         }
@@ -307,7 +307,7 @@ impl DenseDlCore {
     /// Returns [`DlAssert::Conflict`] when the edge closes a negative cycle
     /// (the reason lists the justifying atoms of the whole cycle), else
     /// [`DlAssert::Ok`] – in which case closure improvements may have queued
-    /// propagations (drained via [`Self::take_propagations`]).
+    /// propagations (drained via `Self::take_propagations`).
     pub fn assert_edge(
         &mut self,
         src: u32,
@@ -480,7 +480,7 @@ impl DenseDlCore {
     }
 
     /// Drain queued propagations (empty when none).
-    pub fn take_propagations(&mut self) -> Vec<DlPropagation> {
+    pub(crate) fn take_propagations(&mut self) -> Vec<DlPropagation> {
         core::mem::take(&mut self.pending)
     }
 

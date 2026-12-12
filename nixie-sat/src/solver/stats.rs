@@ -143,33 +143,6 @@ impl Solver {
         (self.restarts.ticks_focused, self.restarts.ticks_stable)
     }
 
-    /// Shrink-study accumulator (see `conflict.rs`; `NIXIE_SHRINK_TRACE=1`).
-    #[must_use]
-    pub fn shrink_trace_stats(&self) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
-        self.analysis.shrink_trace
-    }
-
-    /// Shrink-study failure-reason counters (doc-hidden measurement API;
-    /// see `NIXIE_SHRINK_TRACE` in `conflict.rs`).
-    #[doc(hidden)]
-    pub fn shrink_fail_stats(&self) -> (u64, u64, u64, u64, u64, u64, u64) {
-        (
-            self.analysis.shrink_fail_low,
-            self.analysis.shrink_fail_above,
-            self.analysis.mini_reject_no_reason,
-            self.analysis.mini_reject_poison,
-            self.analysis.mini_reject_conflict_level,
-            self.analysis.mini_reject_knuth,
-            self.analysis.mini_reject_early_abort,
-        )
-    }
-
-    /// Get memory optimizer statistics
-    #[must_use]
-    pub fn memory_opt_stats(&self) -> &crate::memory_opt::MemoryOptStats {
-        self.reduction.memory_optimizer.stats()
-    }
-
     /// Get number of variables
     #[must_use]
     pub fn num_vars(&self) -> usize {

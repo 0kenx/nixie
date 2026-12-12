@@ -277,11 +277,9 @@ enum NnfStep {
 
 /// Errors that can occur during Skolemization
 #[derive(Debug, Clone)]
-pub enum SkolemizationError {
+pub(crate) enum SkolemizationError {
     /// A term ID could not be resolved in the TermManager
     UnknownTerm(TermId),
-    /// Sort information could not be retrieved
-    UnknownSort(SortId),
     /// The Skolem counter overflowed (extremely unlikely)
     CounterOverflow,
     /// Internal error during term construction
@@ -293,9 +291,6 @@ impl fmt::Display for SkolemizationError {
         match self {
             SkolemizationError::UnknownTerm(id) => {
                 write!(f, "unknown term with id {}", id.raw())
-            }
-            SkolemizationError::UnknownSort(id) => {
-                write!(f, "unknown sort with id {}", id.0)
             }
             SkolemizationError::CounterOverflow => {
                 write!(f, "Skolem counter overflow")
@@ -311,15 +306,16 @@ impl core::error::Error for SkolemizationError {}
 
 /// Represents a generated Skolem symbol (constant or function)
 #[derive(Debug, Clone)]
-pub struct SkolemSymbol {
+pub(crate) struct SkolemSymbol {
     /// The generated name (e.g., "sk!0", "skf!1")
+    #[cfg(test)] // read by the tests alone
     pub name: String,
     /// The result sort of the Skolem constant or function
+    #[cfg(test)] // read by the tests alone
     pub sort: SortId,
-    /// The term created for this Skolem symbol
-    pub term: TermId,
     /// For Skolem functions, the sorts of the arguments (universal variables).
     /// Empty for Skolem constants.
+    #[cfg(test)] // read by the tests alone
     pub arg_sorts: Vec<SortId>,
 }
 
@@ -329,7 +325,7 @@ pub struct SkolemSymbol {
 /// existential variables to their Skolem replacements, and a counter
 /// for generating unique Skolem names.
 #[derive(Debug)]
-pub struct SkolemizationContext {
+pub(crate) struct SkolemizationContext {
     /// Stack of outer universal variables: (sort, term_id) pairs.
     /// When we enter a Forall scope, the bound variables are pushed here;
     /// when we leave, they are popped.
@@ -378,7 +374,7 @@ impl SkolemizationContext {
     /// Skolemizes more than once (the solver Skolemizes per assertion) must
     /// therefore thread a monotone counter through this constructor and read
     /// it back with [`SkolemizationContext::skolem_count`].
-    pub fn with_first_id(first_id: u64) -> Self {
+    pub(crate) fn with_first_id(first_id: u64) -> Self {
         SkolemizationContext {
             skolem_counter: first_id,
             ..SkolemizationContext::new()
@@ -386,12 +382,13 @@ impl SkolemizationContext {
     }
 
     /// Get the list of generated Skolem symbols
-    pub fn skolem_symbols(&self) -> &[SkolemSymbol] {
+    #[cfg(test)]
+    pub(crate) fn skolem_symbols(&self) -> &[SkolemSymbol] {
         &self.skolem_symbols
     }
 
     /// Get the number of Skolem symbols generated so far
-    pub fn skolem_count(&self) -> u64 {
+    pub(crate) fn skolem_count(&self) -> u64 {
         self.skolem_counter
     }
 
@@ -1062,9 +1059,12 @@ impl SkolemizationContext {
         let term = tm.mk_var(&name, sort);
 
         self.skolem_symbols.push(SkolemSymbol {
+            #[cfg(test)]
             name,
+            #[cfg(test)]
             sort,
-            term,
+            #[cfg(test)]
+            #[cfg(test)]
             arg_sorts: Vec::new(),
         });
 
@@ -1090,6 +1090,7 @@ impl SkolemizationContext {
         let name = nixie_core::reserved::reserved_name("skf", &counter.to_string());
 
         // Collect the argument sorts and term IDs from outer universals
+        #[cfg(test)]
         let arg_sorts: Vec<SortId> = self.outer_universals.iter().map(|(s, _)| *s).collect();
         let arg_terms: Vec<TermId> = self.outer_universals.iter().map(|(_, t)| *t).collect();
 
@@ -1097,9 +1098,12 @@ impl SkolemizationContext {
         let term = tm.mk_apply(&name, arg_terms, result_sort);
 
         self.skolem_symbols.push(SkolemSymbol {
+            #[cfg(test)]
             name,
+            #[cfg(test)]
             sort: result_sort,
-            term,
+            #[cfg(test)]
+            #[cfg(test)]
             arg_sorts,
         });
 

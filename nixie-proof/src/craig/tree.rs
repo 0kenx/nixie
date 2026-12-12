@@ -1,8 +1,11 @@
 //! Tree interpolation for hierarchical formulas.
 
+#[cfg(test)]
 use super::config::{InterpolationAlgorithm, InterpolationConfig};
+#[cfg(test)]
 use super::error::InterpolationError;
 use super::term::InterpolantTerm;
+#[cfg(test)]
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Tree interpolation for hierarchical formulas
@@ -10,7 +13,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// Given a tree of formulas where leaves are UNSAT,
 /// compute interpolants for internal nodes
 #[derive(Debug)]
-pub struct TreeInterpolator {
+#[cfg(test)]
+pub(crate) struct TreeInterpolator {
     config: InterpolationConfig,
 }
 
@@ -27,9 +31,11 @@ pub struct TreeNode {
     pub parent: Option<usize>,
 }
 
+#[cfg(test)]
 impl TreeInterpolator {
     /// Create a new tree interpolator
     #[must_use]
+    #[cfg(test)]
     pub fn new(config: InterpolationConfig) -> Self {
         Self { config }
     }
@@ -37,7 +43,8 @@ impl TreeInterpolator {
     /// Compute tree interpolants
     ///
     /// Returns an interpolant for each non-leaf node
-    pub fn interpolate_tree(
+    #[cfg(test)]
+    pub(crate) fn interpolate_tree(
         &self,
         nodes: &[TreeNode],
     ) -> Result<FxHashMap<usize, InterpolantTerm>, InterpolationError> {
@@ -76,6 +83,7 @@ impl TreeInterpolator {
     }
 
     /// Topological order of nodes (parents before children)
+    #[cfg(test)]
     fn topological_order(&self, nodes: &[TreeNode]) -> Vec<usize> {
         let mut order = Vec::new();
         let mut visited = FxHashSet::default();
@@ -110,6 +118,7 @@ impl TreeInterpolator {
     }
 }
 
+#[cfg(test)]
 impl Default for TreeInterpolator {
     fn default() -> Self {
         Self::new(InterpolationConfig::default())

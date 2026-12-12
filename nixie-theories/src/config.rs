@@ -4,9 +4,6 @@
 //! resource limits, algorithmic choices, and optimization strategies
 //! across all theory solvers.
 
-#[cfg(feature = "std")]
-use core::time::Duration;
-
 /// Configuration for simplex-based arithmetic solvers
 #[derive(Debug, Clone)]
 pub struct SimplexConfig {
@@ -115,66 +112,37 @@ impl Default for BvConfig {
 
 /// Configuration for theory combination
 #[derive(Debug, Clone)]
-pub struct CombinationConfig {
+#[cfg(test)]
+pub(crate) struct CombinationConfig {
     /// Maximum size of lemma cache (0 = unlimited)
     pub max_lemma_cache_size: usize,
-    /// Enable lemma subsumption checking
-    pub enable_lemma_subsumption: bool,
-    /// Enable conflict minimization
-    pub enable_conflict_minimization: bool,
-    /// Theory combination mode
-    pub combination_mode: CombinationMode,
 }
-
+#[cfg(test)]
 impl Default for CombinationConfig {
     fn default() -> Self {
         Self {
             max_lemma_cache_size: 10_000,
-            enable_lemma_subsumption: true,
-            enable_conflict_minimization: true,
-            combination_mode: CombinationMode::NelsonOppen,
         }
     }
 }
 
-/// Theory combination mode
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CombinationMode {
-    /// Classic Nelson-Oppen (equality propagation)
-    NelsonOppen,
-    /// Model-based theory combination (check arrangements)
-    ModelBased,
-    /// Delayed theory combination (lazy propagation)
-    Delayed,
-    /// Polite theory combination (more efficient for certain theory classes)
-    Polite,
-}
-
 /// Global configuration for all theory solvers
 #[derive(Debug, Clone, Default)]
-pub struct TheoryConfig {
+#[cfg(test)]
+pub(crate) struct TheoryConfig {
     /// Simplex configuration
     pub simplex: SimplexConfig,
     /// Linear integer arithmetic configuration
     pub lia: LiaConfig,
-    /// Bit-vector configuration
-    pub bv: BvConfig,
     /// Theory combination configuration
     pub combination: CombinationConfig,
-    /// Global timeout (None = no timeout)
-    #[cfg(feature = "std")]
-    pub timeout: Option<Duration>,
 }
 
+#[cfg(test)]
 impl TheoryConfig {
-    /// Create a new configuration with default values
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Create a configuration optimized for performance
     #[must_use]
+    #[cfg(test)]
     pub fn fast() -> Self {
         Self {
             simplex: SimplexConfig {
@@ -194,25 +162,15 @@ impl TheoryConfig {
                 strong_branching_iterations: 20,
                 strong_branching_candidates: 10,
             },
-            bv: BvConfig {
-                enable_word_level_propagation: true,
-                enable_lazy_blasting: true,
-                large_bitvector_threshold: 128,
-                knobs: crate::knobs::Knobs::default(),
-            },
             combination: CombinationConfig {
                 max_lemma_cache_size: 50_000,
-                enable_lemma_subsumption: true,
-                enable_conflict_minimization: true,
-                combination_mode: CombinationMode::ModelBased,
             },
-            #[cfg(feature = "std")]
-            timeout: Some(Duration::from_secs(300)),
         }
     }
 
     /// Create a configuration optimized for small problems
     #[must_use]
+    #[cfg(test)]
     pub fn small() -> Self {
         Self {
             simplex: SimplexConfig {
@@ -232,20 +190,9 @@ impl TheoryConfig {
                 strong_branching_iterations: 5,
                 strong_branching_candidates: 3,
             },
-            bv: BvConfig {
-                enable_word_level_propagation: false,
-                enable_lazy_blasting: false,
-                large_bitvector_threshold: 32,
-                knobs: crate::knobs::Knobs::default(),
-            },
             combination: CombinationConfig {
                 max_lemma_cache_size: 100,
-                enable_lemma_subsumption: false,
-                enable_conflict_minimization: false,
-                combination_mode: CombinationMode::NelsonOppen,
             },
-            #[cfg(feature = "std")]
-            timeout: Some(Duration::from_secs(10)),
         }
     }
 }

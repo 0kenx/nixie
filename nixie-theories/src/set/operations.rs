@@ -13,7 +13,7 @@
     reason = "docs lag for this module's items (part of the 202-item backlog counted in issue #58); the module docs state the contract"
 )]
 
-use super::{SetConflict, SetVarId};
+use super::SetVarId;
 use crate::prelude::*;
 
 /// Binary set operation kind
@@ -31,18 +31,21 @@ pub enum SetBinOp {
 
 /// Set operation builder for complex expressions
 #[derive(Debug, Clone)]
-pub struct SetOpBuilder {
+#[cfg(test)]
+pub(crate) struct SetOpBuilder {
     /// Operations to apply
     ops: Vec<SetOp>,
 }
-
+#[cfg(test)]
 impl SetOpBuilder {
     /// Create a new builder
+    #[cfg(test)]
     pub fn new() -> Self {
         Self { ops: Vec::new() }
     }
 
     /// Add a union operation
+    #[cfg(test)]
     pub fn union(mut self, lhs: SetVarId, rhs: SetVarId, result: SetVarId) -> Self {
         self.ops.push(SetOp::Binary {
             op: SetBinOp::Union,
@@ -54,6 +57,7 @@ impl SetOpBuilder {
     }
 
     /// Add an intersection operation
+    #[cfg(test)]
     pub fn intersection(mut self, lhs: SetVarId, rhs: SetVarId, result: SetVarId) -> Self {
         self.ops.push(SetOp::Binary {
             op: SetBinOp::Intersection,
@@ -64,29 +68,13 @@ impl SetOpBuilder {
         self
     }
 
-    /// Add a difference operation
-    pub fn difference(mut self, lhs: SetVarId, rhs: SetVarId, result: SetVarId) -> Self {
-        self.ops.push(SetOp::Binary {
-            op: SetBinOp::Difference,
-            lhs,
-            rhs,
-            result,
-        });
-        self
-    }
-
-    /// Add a complement operation
-    pub fn complement(mut self, set: SetVarId, result: SetVarId) -> Self {
-        self.ops.push(SetOp::Complement { set, result });
-        self
-    }
-
     /// Build the operation sequence
+    #[cfg(test)]
     pub fn build(self) -> Vec<SetOp> {
         self.ops
     }
 }
-
+#[cfg(test)]
 impl Default for SetOpBuilder {
     fn default() -> Self {
         Self::new()
@@ -161,35 +149,11 @@ impl SetUnion {
         (result_must, result_must_not)
     }
 
-    /// Backward propagation from result to operands
-    pub fn propagate_backward(
-        &self,
-        _result_members: &FxHashSet<u32>,
-        result_non_members: &FxHashSet<u32>,
-    ) -> (
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-    ) {
-        let mut lhs_must_not = FxHashSet::default();
-        let mut rhs_must_not = FxHashSet::default();
-        let lhs_must = FxHashSet::default();
-        let rhs_must = FxHashSet::default();
-
-        // x ∉ result ⟹ x ∉ lhs ∧ x ∉ rhs
-        for &elem in result_non_members {
-            lhs_must_not.insert(elem);
-            rhs_must_not.insert(elem);
-        }
-
-        (lhs_must, lhs_must_not, rhs_must, rhs_must_not)
-    }
-
     /// Compute cardinality bounds for union
     ///
     /// max(|lhs|, |rhs|) ≤ |result| ≤ |lhs| + |rhs|
-    pub fn cardinality_bounds(
+    #[cfg(test)]
+    pub(crate) fn cardinality_bounds(
         &self,
         lhs_card: (i64, Option<i64>),
         rhs_card: (i64, Option<i64>),
@@ -205,19 +169,15 @@ impl SetUnion {
 
 /// Set intersection implementation
 #[derive(Debug, Clone)]
-pub struct SetIntersection {
-    /// Left operand
-    pub lhs: SetVarId,
-    /// Right operand
-    pub rhs: SetVarId,
-    /// Result variable
-    pub result: SetVarId,
-}
+#[cfg(test)]
+pub(crate) struct SetIntersection {}
 
+#[cfg(test)]
 impl SetIntersection {
     /// Create a new intersection operation
-    pub fn new(lhs: SetVarId, rhs: SetVarId, result: SetVarId) -> Self {
-        Self { lhs, rhs, result }
+    #[cfg(test)]
+    pub fn new(_lhs: SetVarId, _rhs: SetVarId, _result: SetVarId) -> Self {
+        Self {}
     }
 
     /// Propagate intersection constraints
@@ -228,6 +188,7 @@ impl SetIntersection {
     /// - x ∈ result ⟹ x ∈ lhs ∧ x ∈ rhs
     /// - x ∉ lhs ⟹ x ∉ result
     /// - x ∉ rhs ⟹ x ∉ result
+    #[cfg(test)]
     pub fn propagate(
         &self,
         lhs_members: &FxHashSet<u32>,
@@ -258,35 +219,11 @@ impl SetIntersection {
         (result_must, result_must_not)
     }
 
-    /// Backward propagation from result to operands
-    pub fn propagate_backward(
-        &self,
-        result_members: &FxHashSet<u32>,
-        _result_non_members: &FxHashSet<u32>,
-    ) -> (
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-    ) {
-        let mut lhs_must = FxHashSet::default();
-        let mut rhs_must = FxHashSet::default();
-        let lhs_must_not = FxHashSet::default();
-        let rhs_must_not = FxHashSet::default();
-
-        // x ∈ result ⟹ x ∈ lhs ∧ x ∈ rhs
-        for &elem in result_members {
-            lhs_must.insert(elem);
-            rhs_must.insert(elem);
-        }
-
-        (lhs_must, lhs_must_not, rhs_must, rhs_must_not)
-    }
-
     /// Compute cardinality bounds for intersection
     ///
     /// 0 ≤ |result| ≤ min(|lhs|, |rhs|)
-    pub fn cardinality_bounds(
+    #[cfg(test)]
+    pub(crate) fn cardinality_bounds(
         &self,
         lhs_card: (i64, Option<i64>),
         rhs_card: (i64, Option<i64>),
@@ -304,19 +241,14 @@ impl SetIntersection {
 
 /// Set difference implementation
 #[derive(Debug, Clone)]
-pub struct SetDifference {
-    /// Left operand
-    pub lhs: SetVarId,
-    /// Right operand
-    pub rhs: SetVarId,
-    /// Result variable
-    pub result: SetVarId,
-}
-
+#[cfg(test)]
+pub(crate) struct SetDifference {}
+#[cfg(test)]
 impl SetDifference {
     /// Create a new difference operation
-    pub fn new(lhs: SetVarId, rhs: SetVarId, result: SetVarId) -> Self {
-        Self { lhs, rhs, result }
+    #[cfg(test)]
+    pub fn new(_lhs: SetVarId, _rhs: SetVarId, _result: SetVarId) -> Self {
+        Self {}
     }
 
     /// Propagate difference constraints
@@ -327,6 +259,7 @@ impl SetDifference {
     /// - x ∈ result ⟹ x ∉ rhs
     /// - x ∉ lhs ⟹ x ∉ result
     /// - x ∈ rhs ⟹ x ∉ result
+    #[cfg(test)]
     pub fn propagate(
         &self,
         lhs_members: &FxHashSet<u32>,
@@ -355,47 +288,6 @@ impl SetDifference {
         }
 
         (result_must, result_must_not)
-    }
-
-    /// Backward propagation from result to operands
-    pub fn propagate_backward(
-        &self,
-        result_members: &FxHashSet<u32>,
-        _result_non_members: &FxHashSet<u32>,
-    ) -> (
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-        FxHashSet<u32>,
-    ) {
-        let mut lhs_must = FxHashSet::default();
-        let mut rhs_must_not = FxHashSet::default();
-        let lhs_must_not = FxHashSet::default();
-        let rhs_must = FxHashSet::default();
-
-        // x ∈ result ⟹ x ∈ lhs
-        for &elem in result_members {
-            lhs_must.insert(elem);
-            rhs_must_not.insert(elem);
-        }
-
-        // x ∉ result ∧ x ∈ lhs ⟹ x ∈ rhs
-        // (This is weaker, we don't propagate it here)
-
-        (lhs_must, lhs_must_not, rhs_must, rhs_must_not)
-    }
-
-    /// Compute cardinality bounds for difference
-    ///
-    /// 0 ≤ |result| ≤ |lhs|
-    pub fn cardinality_bounds(
-        &self,
-        lhs_card: (i64, Option<i64>),
-        _rhs_card: (i64, Option<i64>),
-    ) -> (i64, Option<i64>) {
-        let lower = 0;
-        let upper = lhs_card.1;
-        (lower, upper)
     }
 }
 
@@ -458,69 +350,6 @@ impl SetComplement {
 
         (result_must, result_must_not)
     }
-
-    /// Backward propagation from result to set
-    pub fn propagate_backward(
-        &self,
-        result_members: &FxHashSet<u32>,
-        result_non_members: &FxHashSet<u32>,
-    ) -> (FxHashSet<u32>, FxHashSet<u32>) {
-        let mut set_must = FxHashSet::default();
-        let mut set_must_not = FxHashSet::default();
-
-        // x ∈ result ⟹ x ∉ set
-        for &elem in result_members {
-            set_must_not.insert(elem);
-        }
-
-        // x ∉ result ⟹ x ∈ set
-        for &elem in result_non_members {
-            set_must.insert(elem);
-        }
-
-        (set_must, set_must_not)
-    }
-
-    /// Compute cardinality bounds for complement
-    ///
-    /// If universe size is known: |result| = |universe| - |set|
-    pub fn cardinality_bounds(
-        &self,
-        set_card: (i64, Option<i64>),
-        universe_card: Option<i64>,
-    ) -> (i64, Option<i64>) {
-        if let Some(univ_size) = universe_card {
-            match set_card.1 {
-                Some(set_upper) => {
-                    let lower = (univ_size - set_upper).max(0);
-                    let upper = Some(univ_size - set_card.0);
-                    (lower, upper)
-                }
-                None => (0, Some(univ_size - set_card.0)),
-            }
-        } else {
-            // Universe is infinite or unknown
-            (0, None)
-        }
-    }
-}
-
-/// Set operation result
-pub type SetOpResult<T> = core::result::Result<T, SetConflict>;
-
-/// Set operation statistics
-#[derive(Debug, Clone, Default)]
-pub struct SetOpStats {
-    /// Number of union operations
-    pub num_unions: usize,
-    /// Number of intersection operations
-    pub num_intersections: usize,
-    /// Number of difference operations
-    pub num_differences: usize,
-    /// Number of complement operations
-    pub num_complements: usize,
-    /// Number of propagations
-    pub num_propagations: usize,
 }
 
 #[cfg(test)]

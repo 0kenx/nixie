@@ -657,7 +657,7 @@ pub struct IcpStats {
 }
 
 /// Mutable search state over a [`TransProblem`].
-pub struct IcpEngine<'a> {
+pub(crate) struct IcpEngine<'a> {
     prob: &'a TransProblem,
     /// Diagnostics (see `IcpStats`).
     pub(crate) stats: IcpStats,

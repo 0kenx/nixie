@@ -21,11 +21,9 @@ use std::sync::Mutex;
 use super::tracer::Tracer;
 
 /// Streaming DRAT proof writer (text or binary).
-pub struct DratTracer {
+pub(crate) struct DratTracer {
     writer: Mutex<BufWriter<File>>,
     binary: bool,
-    /// Backing file path (matches upstream's `name`).
-    pub name: String,
     /// Counters (mirror the `added` / `deleted` statistics).
     added: i64,
     deleted: i64,
@@ -39,7 +37,7 @@ impl DratTracer {
     }
 
     /// Open `path` for a **binary** DRAT proof (truncates an existing file).
-    pub fn open_binary(path: &str) -> io::Result<Self> {
+    pub(crate) fn open_binary(path: &str) -> io::Result<Self> {
         Self::new(path, true)
     }
 
@@ -48,17 +46,10 @@ impl DratTracer {
         Ok(Self {
             writer: Mutex::new(BufWriter::new(f)),
             binary,
-            name: path.to_string(),
             added: 0,
             deleted: 0,
             closed: false,
         })
-    }
-
-    /// Whether this tracer emits the binary proof format.
-    #[must_use]
-    pub fn binary(&self) -> bool {
-        self.binary
     }
 
     // ======== binary primitives (faithful `put_binary_*`) ========
@@ -84,7 +75,7 @@ impl DratTracer {
     // ======== core emission (`drat_add_clause` / `drat_delete_clause`) ========
 
     /// `drat_add_clause` – emit an added (derived) clause.
-    pub fn drat_add_clause(&mut self, clause: &[i32]) {
+    pub(crate) fn drat_add_clause(&mut self, clause: &[i32]) {
         if self.binary {
             let _ = self.writer.get_mut().expect("proof writer").write_all(b"a");
         }
@@ -107,7 +98,7 @@ impl DratTracer {
     }
 
     /// `drat_delete_clause` – emit a clause deletion.
-    pub fn drat_delete_clause(&mut self, clause: &[i32]) {
+    pub(crate) fn drat_delete_clause(&mut self, clause: &[i32]) {
         if self.binary {
             let _ = self.writer.get_mut().expect("proof writer").write_all(b"d");
         } else {
@@ -138,29 +129,15 @@ impl DratTracer {
     // ======== backward-compatible convenience wrappers ========
 
     /// Text-style convenience wrapper: `add_derived_clause(0, false, 0, lits, &[])`.
+    #[cfg(test)]
     pub fn add_clause(&mut self, lits: &[i32]) {
         self.add_derived_clause(0, false, 0, lits, &[]);
     }
 
     /// Emit the empty clause (final line of an UNSAT proof).
-    pub fn add_empty(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn add_empty(&mut self) {
         self.drat_add_clause(&[]);
-    }
-
-    /// Flush buffered output to disk.
-    pub fn flush(&mut self) {
-        let _ = self.writer.get_mut().expect("proof writer").flush();
-    }
-
-    /// Number of added clauses emitted.
-    #[must_use]
-    pub fn added(&self) -> i64 {
-        self.added
-    }
-    /// Number of deletions emitted.
-    #[must_use]
-    pub fn deleted(&self) -> i64 {
-        self.deleted
     }
 }
 

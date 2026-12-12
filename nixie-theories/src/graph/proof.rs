@@ -688,7 +688,7 @@ impl GraphStatement {
 
     /// The declaration's fixed vertex count.
     #[must_use]
-    pub fn vertices_count(&self) -> usize {
+    pub(crate) fn vertices_count(&self) -> usize {
         self.vertices
     }
 
@@ -707,7 +707,7 @@ impl GraphStatement {
 
     /// The declaration's reified reach atoms as `(from, to, atom, negation)`.
     #[must_use]
-    pub fn reach_atoms(&self) -> &[(u32, u32, TermId, TermId)] {
+    pub(crate) fn reach_atoms(&self) -> &[(u32, u32, TermId, TermId)] {
         &self.reach
     }
 
@@ -751,12 +751,6 @@ impl GraphStatement {
                     Err(GraphProofError("conclusion is not the acyclicity literal"))
                 }
             })
-    }
-
-    /// The declaration's acyclicity atom, if any.
-    #[must_use]
-    pub fn acyclic_atom(&self) -> Option<TermId> {
-        self.acyclic.map(|(atom, _)| atom)
     }
 
     fn classify(&self, term: TermId) -> PremiseKind {

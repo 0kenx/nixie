@@ -51,7 +51,8 @@ impl InstantiationContext {
     }
 
     /// Increment generation
-    pub fn next_generation(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn next_generation(&mut self) {
         self.generation += 1;
     }
 
@@ -60,27 +61,11 @@ impl InstantiationContext {
         self.equalities.insert(lhs, rhs);
         self.equalities.insert(rhs, lhs);
     }
-
-    /// Find representative in equality graph
-    pub fn find_representative(&self, term: TermId) -> TermId {
-        let mut current = term;
-        let mut visited = FxHashSet::default();
-
-        while let Some(&next) = self.equalities.get(&current) {
-            if visited.contains(&next) {
-                break; // Cycle detected
-            }
-            visited.insert(current);
-            current = next;
-        }
-
-        current
-    }
 }
 
 /// Pattern for instantiation (E-matching style)
 #[derive(Debug, Clone)]
-pub struct InstantiationPattern {
+pub(crate) struct InstantiationPattern {
     /// Terms that form the pattern
     pub terms: Vec<TermId>,
     /// Variables that must be matched
@@ -313,7 +298,7 @@ impl QuantifierInstantiator {
     }
 
     /// Generate instantiations for a quantifier using model-based approach
-    pub fn instantiate_from_model(
+    pub(crate) fn instantiate_from_model(
         &mut self,
         quantifier: &QuantifiedFormula,
         model: &CompletedModel,
@@ -705,7 +690,7 @@ impl InstantiationEngine {
     }
 
     /// Clear all caches
-    pub fn clear_caches(&mut self) {
+    pub(crate) fn clear_caches(&mut self) {
         self.instantiator.clear_cache();
         self.pattern_matcher.clear_cache();
     }

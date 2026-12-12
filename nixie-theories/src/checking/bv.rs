@@ -2,13 +2,21 @@
 //!
 //! Validates bitvector theory inferences.
 
-use super::{CheckResult, CheckerStats, Literal, TheoryChecker};
+#[cfg(test)]
+use super::CheckerStats;
+#[cfg(test)]
+use super::TheoryChecker;
+#[cfg(test)]
+use super::{CheckResult, Literal};
+#[cfg(test)]
 use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_time::Instant;
 
 /// Bitvector theory checker
 #[derive(Debug)]
 pub struct BvChecker {
+    #[cfg(test)]
     stats: CheckerStats,
 }
 
@@ -16,13 +24,7 @@ impl BvChecker {
     /// Create a new bitvector checker
     pub fn new() -> Self {
         Self {
-            stats: CheckerStats::default(),
-        }
-    }
-
-    /// Create with custom max width
-    pub fn with_max_width(_max_width: u32) -> Self {
-        Self {
+            #[cfg(test)]
             stats: CheckerStats::default(),
         }
     }
@@ -34,6 +36,7 @@ impl BvChecker {
     /// genuine bit-vector conflict must be certified by evaluating the
     /// bit-level semantics of the ground atoms, which needs the term structure
     /// this checker lacks, so it is reported as `Unknown` rather than `Valid`.
+    #[cfg(test)]
     fn check_bv_conflict(&self, clause: &[Literal]) -> CheckResult {
         if clause.is_empty() {
             return CheckResult::Invalid("Empty conflict clause".to_string());
@@ -47,6 +50,7 @@ impl BvChecker {
     }
 
     /// Check bitvector propagation.
+    #[cfg(test)]
     fn check_bv_propagation(&self, literal: Literal, explanation: &[Literal]) -> CheckResult {
         if super::explanation_entails(literal, explanation) {
             CheckResult::Valid
@@ -58,6 +62,7 @@ impl BvChecker {
     }
 
     /// Check model for bitvector consistency.
+    #[cfg(test)]
     fn check_bv_model(&self, assignments: &[(TermId, bool)]) -> CheckResult {
         if assignments.is_empty() {
             CheckResult::Valid
@@ -91,6 +96,7 @@ impl Default for BvChecker {
     }
 }
 
+#[cfg(test)]
 impl TheoryChecker for BvChecker {
     fn name(&self) -> &'static str {
         "bitvector"

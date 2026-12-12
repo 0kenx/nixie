@@ -137,16 +137,8 @@ pub struct CaseSplit {
 
 /// Length constraint
 #[derive(Debug, Clone)]
-pub struct LengthConstraint {
-    /// Variable ID
-    pub var: u32,
-    /// Coefficient (1 or -1)
-    pub coef: i32,
-    /// Relation to constant
-    pub rel: Relation,
-    /// Constant value
-    pub value: i64,
-}
+#[cfg(test)]
+pub(crate) struct LengthConstraint {}
 
 /// Relation type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,31 +159,23 @@ pub enum Relation {
 
 /// Word equation solver configuration
 #[derive(Debug, Clone)]
-pub struct WordEqConfig {
+#[cfg(test)]
+pub(crate) struct WordEqConfig {
     /// Maximum number of case splits
     pub max_splits: usize,
-    /// Maximum recursion depth
-    pub max_depth: usize,
-    /// Enable loop detection
-    pub loop_detection: bool,
-    /// Enable length abstraction
-    pub length_abstraction: bool,
 }
 
+#[cfg(test)]
 impl Default for WordEqConfig {
     fn default() -> Self {
-        Self {
-            max_splits: 1000,
-            max_depth: 50,
-            loop_detection: true,
-            length_abstraction: true,
-        }
+        Self { max_splits: 1000 }
     }
 }
 
 /// Advanced word equation solver using Nielsen transformation
 #[derive(Debug)]
-pub struct WordEqSolver {
+#[cfg(test)]
+pub(crate) struct WordEqSolver {
     /// Configuration
     config: WordEqConfig,
     /// Current substitution
@@ -200,10 +184,6 @@ pub struct WordEqSolver {
     pending: VecDeque<WordEquation>,
     /// Solved equations
     solved: Vec<WordEquation>,
-    /// Visited states for loop detection
-    visited: FxHashSet<u64>,
-    /// Current recursion depth
-    depth: usize,
     /// Number of splits performed
     splits: usize,
     /// Statistics
@@ -214,7 +194,8 @@ pub struct WordEqSolver {
 
 /// Solver statistics
 #[derive(Debug, Default)]
-pub struct WordEqStats {
+#[cfg(test)]
+pub(crate) struct WordEqStats {
     /// Number of equations processed
     pub equations_processed: u64,
     /// Number of Nielsen steps
@@ -223,20 +204,18 @@ pub struct WordEqStats {
     pub levi_applications: u64,
     /// Number of case splits
     pub case_splits: u64,
-    /// Number of backtracks
-    pub backtracks: u64,
 }
 
+#[cfg(test)]
 impl WordEqSolver {
     /// Create a new solver
+    #[cfg(test)]
     pub fn new(config: WordEqConfig) -> Self {
         Self {
             config,
             current_subst: Substitution::new(),
             pending: VecDeque::new(),
             solved: Vec::new(),
-            visited: FxHashSet::default(),
-            depth: 0,
             splits: 0,
             stats: WordEqStats::default(),
             initial_conflict: None,
@@ -244,7 +223,8 @@ impl WordEqSolver {
     }
 
     /// Add an equation to solve
-    pub fn add_equation(&mut self, eq: WordEquation) {
+    #[cfg(test)]
+    pub(crate) fn add_equation(&mut self, eq: WordEquation) {
         if !eq.is_solved() && !eq.has_conflict() {
             self.pending.push_back(eq);
         } else if eq.has_conflict() {
@@ -257,6 +237,7 @@ impl WordEqSolver {
     }
 
     /// Solve all equations
+    #[cfg(test)]
     pub fn solve(&mut self) -> SolveResult {
         // Check for initial conflict (from add_equation)
         if let Some(conflict) = self.initial_conflict.take() {
@@ -318,6 +299,7 @@ impl WordEqSolver {
     }
 
     /// Nielsen transformation step
+    #[cfg(test)]
     fn nielsen_step(&mut self, eq: &WordEquation) -> NielsenResult {
         self.stats.nielsen_steps += 1;
 
@@ -363,6 +345,7 @@ impl WordEqSolver {
     }
 
     /// Handle case where both first atoms are constants
+    #[cfg(test)]
     fn handle_const_const(&self, l: &str, r: &str, eq: &WordEquation) -> NielsenResult {
         // Strip common prefix
         let common_len = l.chars().zip(r.chars()).take_while(|(a, b)| a == b).count();
@@ -399,6 +382,7 @@ impl WordEqSolver {
     }
 
     /// Handle case where first atom is variable, second is constant
+    #[cfg(test)]
     fn handle_var_const(
         &self,
         var: u32,
@@ -493,6 +477,7 @@ impl WordEqSolver {
     }
 
     /// Handle case where both first atoms are variables
+    #[cfg(test)]
     fn handle_var_var(&self, v1: u32, v2: u32, eq: &WordEquation) -> NielsenResult {
         if v1 == v2 {
             // Same variable, remove both
@@ -565,6 +550,7 @@ impl WordEqSolver {
     }
 
     /// Make substitution that assigns all variables to empty string
+    #[cfg(test)]
     fn make_empty_subst(
         &self,
         atoms: &SmallVec<[StringAtom; 4]>,
@@ -577,12 +563,7 @@ impl WordEqSolver {
             match atom {
                 StringAtom::Var(v) => {
                     subst.add(*v, StringExpr::empty());
-                    constraints.push(LengthConstraint {
-                        var: *v,
-                        coef: 1,
-                        rel: Relation::Eq,
-                        value: 0,
-                    });
+                    constraints.push(LengthConstraint {});
                 }
                 StringAtom::Const(s) => {
                     if !s.is_empty() {
@@ -596,6 +577,7 @@ impl WordEqSolver {
     }
 
     /// Detect the reason for a conflict
+    #[cfg(test)]
     fn detect_conflict_reason(&self, eq: &WordEquation) -> ConflictReason {
         // Check for constant mismatch
         if let (Some(l), Some(r)) = (eq.lhs.first_char(), eq.rhs.first_char())
@@ -613,6 +595,7 @@ impl WordEqSolver {
     }
 
     /// Extract variables from an equation
+    #[cfg(test)]
     fn extract_vars(&self, eq: &WordEquation) -> Vec<u32> {
         let mut vars = Vec::new();
         for atom in eq.lhs.atoms.iter().chain(eq.rhs.atoms.iter()) {
@@ -624,24 +607,10 @@ impl WordEqSolver {
         }
         vars
     }
-
-    /// Get statistics
-    pub fn stats(&self) -> &WordEqStats {
-        &self.stats
-    }
-
-    /// Reset the solver
-    pub fn reset(&mut self) {
-        self.current_subst = Substitution::new();
-        self.pending.clear();
-        self.solved.clear();
-        self.visited.clear();
-        self.depth = 0;
-        self.splits = 0;
-    }
 }
 
 /// Result of a Nielsen step
+#[cfg(test)]
 enum NielsenResult {
     /// Successfully solved with substitution
     Solved(Substitution),
@@ -657,7 +626,8 @@ enum NielsenResult {
 
 /// Length abstraction for word equations
 #[derive(Debug)]
-pub struct LengthAbstraction {
+#[cfg(test)]
+pub(crate) struct LengthAbstraction {
     /// Variable length variables: var_id -> length_var_id
     var_lengths: FxHashMap<u32, u32>,
     /// Next length variable ID
@@ -677,8 +647,10 @@ pub struct LinearConstraint {
     pub rhs: i64,
 }
 
+#[cfg(test)]
 impl LengthAbstraction {
     /// Create new length abstraction
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             var_lengths: FxHashMap::default(),
@@ -688,6 +660,7 @@ impl LengthAbstraction {
     }
 
     /// Get or create length variable for string variable
+    #[cfg(test)]
     pub fn len_var(&mut self, str_var: u32) -> u32 {
         if let Some(&len_var) = self.var_lengths.get(&str_var) {
             len_var
@@ -706,7 +679,8 @@ impl LengthAbstraction {
     }
 
     /// Add constraint from word equation
-    pub fn add_eq_constraint(&mut self, eq: &WordEquation) {
+    #[cfg(test)]
+    pub(crate) fn add_eq_constraint(&mut self, eq: &WordEquation) {
         // |lhs| = |rhs|
         let lhs_len = self.expr_length(&eq.lhs);
         let rhs_len = self.expr_length(&eq.rhs);
@@ -727,6 +701,7 @@ impl LengthAbstraction {
     }
 
     /// Compute length terms for an expression
+    #[cfg(test)]
     fn expr_length(&mut self, expr: &StringExpr) -> Vec<(i64, u32)> {
         let mut terms = Vec::new();
         let mut constant = 0i64;
@@ -753,17 +728,13 @@ impl LengthAbstraction {
     }
 
     /// Get all constraints
+    #[cfg(test)]
     pub fn constraints(&self) -> &[LinearConstraint] {
         &self.constraints
     }
-
-    /// Clear constraints
-    pub fn clear(&mut self) {
-        self.constraints.clear();
-        // Keep var_lengths for consistency
-    }
 }
 
+#[cfg(test)]
 impl Default for LengthAbstraction {
     fn default() -> Self {
         Self::new()

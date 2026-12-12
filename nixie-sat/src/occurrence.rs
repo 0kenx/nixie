@@ -21,7 +21,8 @@ use smallvec::SmallVec;
 
 /// Statistics for occurrence tracking
 #[derive(Debug, Clone, Default)]
-pub struct OccurrenceStats {
+#[cfg(test)]
+pub(crate) struct OccurrenceStats {
     /// Total number of occurrences tracked
     pub total_occurrences: usize,
     /// Number of literals with occurrences
@@ -31,8 +32,9 @@ pub struct OccurrenceStats {
     /// Average occurrences per literal
     pub avg_occurrences: f64,
 }
-
+#[cfg(test)]
 impl OccurrenceStats {}
+#[cfg(test)]
 /// The statistics as [`core::fmt::Display`] renders them, for a caller that
 /// wants them on stdout: `tracing::info!("{stats}")`. The library itself writes
 /// to no stream (issue #56).
@@ -52,10 +54,11 @@ impl core::fmt::Display for OccurrenceStats {
 /// Maintains for each literal a list of clauses that contain it.
 /// This enables O(1) lookup of clauses containing a literal.
 #[derive(Debug)]
-pub struct OccurrenceList {
+pub(crate) struct OccurrenceList {
     /// occurrences[lit] = list of clause IDs containing lit
     occurrences: Vec<SmallVec<[ClauseId; 4]>>,
     /// Statistics
+    #[cfg(test)]
     stats: OccurrenceStats,
 }
 
@@ -71,6 +74,7 @@ impl OccurrenceList {
     pub fn new() -> Self {
         Self {
             occurrences: Vec::new(),
+            #[cfg(test)]
             stats: OccurrenceStats::default(),
         }
     }
@@ -126,13 +130,15 @@ impl OccurrenceList {
 
     /// Check if a literal has any occurrences
     #[must_use]
-    pub fn has_occurrences(&self, lit: Lit) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_occurrences(&self, lit: Lit) -> bool {
         !self.get(lit).is_empty()
     }
 
     /// Get total number of occurrences for a variable (positive + negative)
     #[must_use]
-    pub fn var_occurrence_count(&self, var_idx: usize) -> usize {
+    #[cfg(test)]
+    pub(crate) fn var_occurrence_count(&self, var_idx: usize) -> usize {
         if var_idx * 2 + 1 < self.occurrences.len() {
             self.occurrences[var_idx * 2].len() + self.occurrences[var_idx * 2 + 1].len()
         } else {
@@ -141,7 +147,8 @@ impl OccurrenceList {
     }
 
     /// Clear all occurrence lists for a literal
-    pub fn clear_literal(&mut self, lit: Lit) {
+    #[cfg(test)]
+    pub(crate) fn clear_literal(&mut self, lit: Lit) {
         let idx = lit.code() as usize;
         if idx < self.occurrences.len() {
             self.occurrences[idx].clear();
@@ -149,6 +156,7 @@ impl OccurrenceList {
     }
 
     /// Clear all occurrences
+    #[cfg(test)]
     pub fn clear(&mut self) {
         for list in &mut self.occurrences {
             list.clear();
@@ -157,6 +165,7 @@ impl OccurrenceList {
     }
 
     /// Update statistics
+    #[cfg(test)]
     pub fn update_stats(&mut self) {
         self.stats.total_occurrences = 0;
         self.stats.active_literals = 0;
@@ -180,6 +189,7 @@ impl OccurrenceList {
 
     /// Get statistics
     #[must_use]
+    #[cfg(test)]
     pub fn stats(&self) -> &OccurrenceStats {
         &self.stats
     }
@@ -188,7 +198,8 @@ impl OccurrenceList {
     ///
     /// Returns clause IDs that appear in all literal occurrence lists
     #[must_use]
-    pub fn find_common_clauses(&self, lits: &[Lit]) -> Vec<ClauseId> {
+    #[cfg(test)]
+    pub(crate) fn find_common_clauses(&self, lits: &[Lit]) -> Vec<ClauseId> {
         if lits.is_empty() {
             return Vec::new();
         }
@@ -213,7 +224,8 @@ impl OccurrenceList {
     ///
     /// Returns list of literals that appear only positive or only negative
     #[must_use]
-    pub fn find_pure_literals(&self) -> Vec<Lit> {
+    #[cfg(test)]
+    pub(crate) fn find_pure_literals(&self) -> Vec<Lit> {
         let mut pure = Vec::new();
 
         // Check pairs of literals (positive and negative)

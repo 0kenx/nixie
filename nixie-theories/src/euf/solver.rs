@@ -79,7 +79,7 @@ pub struct FunctionProperties {
 /// we compare fingerprints first (cheap u64 comparison) to avoid
 /// expensive argument-level equality checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct ENodeFingerprint(u64);
+pub(crate) struct ENodeFingerprint(u64);
 
 impl ENodeFingerprint {
     /// Compute a fingerprint from a function symbol and canonical argument representatives.
@@ -93,12 +93,6 @@ impl ENodeFingerprint {
                 .wrapping_add(arg as u64);
         }
         Self(h)
-    }
-
-    /// Return the raw fingerprint value
-    #[must_use]
-    pub fn raw(self) -> u64 {
-        self.0
     }
 }
 
@@ -1006,25 +1000,6 @@ impl EufSolver {
         out
     }
 
-    /// Application arguments excluding function symbols owned by quantified models.
-    pub fn app_argument_terms_excluding_funcs(
-        &self,
-        forbidden_funcs: &FxHashSet<u32>,
-    ) -> FxHashSet<TermId> {
-        let mut out: FxHashSet<TermId> = FxHashSet::default();
-        for node in &self.nodes {
-            if !node.is_app() || forbidden_funcs.contains(&node.func) {
-                continue;
-            }
-            for &arg in &node.args {
-                if let Some(term) = self.node_term(arg) {
-                    out.insert(term);
-                }
-            }
-        }
-        out
-    }
-
     /// Get the function symbol of a node (if it is a function application)
     pub fn node_func(&self, idx: u32) -> Option<u32> {
         self.nodes
@@ -1082,7 +1057,8 @@ impl EufSolver {
 
     /// Iterate over all node indices that are function applications of a given function symbol.
     /// Returns a Vec of node indices.
-    pub fn apps_by_func(&self, func_id: u32) -> Vec<u32> {
+    #[cfg(test)]
+    pub(crate) fn apps_by_func(&self, func_id: u32) -> Vec<u32> {
         let mut result = Vec::new();
         for (idx, node) in self.nodes.iter().enumerate() {
             if node.is_app() && node.func == func_id {
@@ -1190,18 +1166,6 @@ impl EufSolver {
     /// Iterate over all node indices (0..node_count)
     pub fn all_node_indices(&self) -> core::ops::Range<u32> {
         0..self.nodes.len() as u32
-    }
-
-    /// Get all distinct function symbols present in the E-graph
-    pub fn all_func_symbols(&self) -> Vec<u32> {
-        use crate::prelude::FxHashSet;
-        let mut funcs = FxHashSet::default();
-        for node in &self.nodes {
-            if node.is_app() {
-                funcs.insert(node.func);
-            }
-        }
-        funcs.into_iter().collect()
     }
 
     /// Get the fingerprint table size (for testing/debugging)

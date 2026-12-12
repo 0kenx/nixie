@@ -93,7 +93,7 @@ impl CHB {
     ///
     /// More efficient than calling `bump()` individually because we only
     /// rebuild the heap once after all score updates.
-    pub fn bump_batch(&mut self, vars: &[Var]) {
+    pub(crate) fn bump_batch(&mut self, vars: &[Var]) {
         for &var in vars {
             let idx = var.index();
             if idx < self.scores.len() {
@@ -139,7 +139,7 @@ impl CHB {
     }
 
     /// Rebuild the heap with current scores
-    pub fn rebuild_heap(&mut self) {
+    pub(crate) fn rebuild_heap(&mut self) {
         self.heap.clear();
         for (idx, &score) in self.scores.iter().enumerate() {
             if self.in_heap[idx] {

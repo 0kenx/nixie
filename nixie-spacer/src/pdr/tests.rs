@@ -279,7 +279,7 @@ fn test_mic_generalize_drops_irrelevant_literal() {
         .initialize()
         .expect("initialization populates init reach facts");
 
-    let raw_cube = Generalizer::extract_cube(spacer.terms, post);
+    let raw_cube = crate::generalize::extract_cube(spacer.terms, post);
     assert_eq!(raw_cube.len(), 2, "raw blocking cube has two literals");
 
     let generalized = spacer

@@ -42,7 +42,7 @@ pub(crate) const PROBE_EFFORT_PERMILLE: u64 = 80;
 ///   through the whole database without re-checking known-clean pairs
 ///   (full scan's waste) and without recency's systematic blind spots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SubsumeSchedule {
+pub(crate) enum SubsumeSchedule {
     /// The legacy full scan.
     Full,
     /// Schedule the clauses touched since the last round.
@@ -55,7 +55,7 @@ pub enum SubsumeSchedule {
 /// Where a factoring pass enqueues its fresh hub variable
 /// (`NIXIE_FACTOR_SCHED`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FreshSchedule {
+pub(crate) enum FreshSchedule {
     /// Bumped to the tail: the next decisions (the measured best arm here).
     #[default]
     Front,
@@ -349,7 +349,7 @@ impl SatKnobs {
     /// random slice (the measured default, 0.908× conflicts vs the full
     /// scan).
     #[must_use]
-    pub fn subsume_schedule(&self) -> SubsumeSchedule {
+    pub(crate) fn subsume_schedule(&self) -> SubsumeSchedule {
         match self.subsume2 {
             Some(0) => SubsumeSchedule::Full,
             Some(1) => SubsumeSchedule::Recency,

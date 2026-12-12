@@ -124,13 +124,15 @@ impl Solver {
 
     /// The AND-gate elimination arm (`NIXIE_AND_GATES`), set on this solver.
     #[doc(hidden)]
-    pub fn set_and_gates(&mut self, on: bool) {
+    #[cfg(test)]
+    pub(crate) fn set_and_gates(&mut self, on: bool) {
         self.config.knobs.and_gates = on;
     }
 
     /// The eager-subsumption arm (`NIXIE_EAGER_SUB`), set on this solver.
     #[doc(hidden)]
-    pub fn set_eager_sub(&mut self, on: bool) {
+    #[cfg(test)]
+    pub(crate) fn set_eager_sub(&mut self, on: bool) {
         self.config.knobs.eager_sub = on;
     }
 
@@ -324,11 +326,6 @@ impl Solver {
         for _ in 0..times {
             self.vsids.bump(var);
         }
-    }
-
-    /// Install (or replace) an external branching heuristic.
-    pub fn set_external_branching(&mut self, h: crate::solver::BoxedBranchingHeuristic) {
-        self.config.external_branching = Some(h);
     }
 
     /// Variables to decide before VSIDS (highest priority first).

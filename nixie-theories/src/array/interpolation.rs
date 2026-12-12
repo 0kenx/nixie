@@ -9,13 +9,16 @@
 //! Reference: "Interpolation and SAT-Based Model Checking" and Z3's interpolation support
 
 use crate::prelude::*;
+#[cfg(test)]
 use core::fmt;
 use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_core::error::{NixieError, Result};
 
 /// Interpolation problem for arrays
 #[derive(Debug, Clone)]
-pub struct InterpolationProblem {
+#[cfg(test)]
+pub(crate) struct InterpolationProblem {
     /// Formula A (left side)
     pub formula_a: TermId,
     /// Formula B (right side)
@@ -27,9 +30,10 @@ pub struct InterpolationProblem {
     /// Variables only in B
     pub local_vars_b: Vec<u32>,
 }
-
+#[cfg(test)]
 impl InterpolationProblem {
     /// Create a new interpolation problem
+    #[cfg(test)]
     pub fn new(formula_a: TermId, formula_b: TermId) -> Self {
         Self {
             formula_a,
@@ -41,25 +45,29 @@ impl InterpolationProblem {
     }
 
     /// Set shared variables
-    pub fn with_shared_vars(mut self, vars: Vec<u32>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_shared_vars(mut self, vars: Vec<u32>) -> Self {
         self.shared_vars = vars;
         self
     }
 
     /// Set local variables for A
-    pub fn with_local_a(mut self, vars: Vec<u32>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_local_a(mut self, vars: Vec<u32>) -> Self {
         self.local_vars_a = vars;
         self
     }
 
     /// Set local variables for B
-    pub fn with_local_b(mut self, vars: Vec<u32>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_local_b(mut self, vars: Vec<u32>) -> Self {
         self.local_vars_b = vars;
         self
     }
 
     /// Check if problem is well-formed
-    pub fn is_well_formed(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_well_formed(&self) -> bool {
         // Shared vars should not overlap with local vars
         let shared_set: FxHashSet<_> = self.shared_vars.iter().copied().collect();
         let local_a_set: FxHashSet<_> = self.local_vars_a.iter().copied().collect();
@@ -101,7 +109,8 @@ impl Interpolant {
 }
 
 /// Array interpolation engine
-pub struct ArrayInterpolationEngine {
+#[cfg(test)]
+pub(crate) struct ArrayInterpolationEngine {
     /// Cache of computed interpolants
     interpolant_cache: FxHashMap<(TermId, TermId), Interpolant>,
     /// Interpolation strategy
@@ -110,7 +119,8 @@ pub struct ArrayInterpolationEngine {
 
 /// Interpolation strategy
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InterpolationStrategy {
+#[cfg(test)]
+pub(crate) enum InterpolationStrategy {
     /// McMillan's symmetric interpolation
     Symmetric,
     /// Pudlak's asymmetric interpolation (stronger)
@@ -121,14 +131,17 @@ pub enum InterpolationStrategy {
     ArraySpecific,
 }
 
+#[cfg(test)]
 impl Default for ArrayInterpolationEngine {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl ArrayInterpolationEngine {
     /// Create a new interpolation engine
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             interpolant_cache: FxHashMap::default(),
@@ -137,12 +150,14 @@ impl ArrayInterpolationEngine {
     }
 
     /// Set interpolation strategy
+    #[cfg(test)]
     pub fn with_strategy(mut self, strategy: InterpolationStrategy) -> Self {
         self.strategy = strategy;
         self
     }
 
     /// Compute Craig interpolant
+    #[cfg(test)]
     pub fn compute_interpolant(&mut self, problem: &InterpolationProblem) -> Result<Interpolant> {
         // Check if problem is well-formed
         if !problem.is_well_formed() {
@@ -172,6 +187,7 @@ impl ArrayInterpolationEngine {
     }
 
     /// Compute symmetric interpolant
+    #[cfg(test)]
     fn compute_symmetric(&self, problem: &InterpolationProblem) -> Result<Interpolant> {
         // Simplified implementation
         Ok(Interpolant::new(
@@ -181,6 +197,7 @@ impl ArrayInterpolationEngine {
     }
 
     /// Compute strong asymmetric interpolant
+    #[cfg(test)]
     fn compute_asymmetric_strong(&self, problem: &InterpolationProblem) -> Result<Interpolant> {
         let mut interpolant = self.compute_symmetric(problem)?;
         interpolant.strength = 0.8;
@@ -188,6 +205,7 @@ impl ArrayInterpolationEngine {
     }
 
     /// Compute weak asymmetric interpolant
+    #[cfg(test)]
     fn compute_asymmetric_weak(&self, problem: &InterpolationProblem) -> Result<Interpolant> {
         let mut interpolant = self.compute_symmetric(problem)?;
         interpolant.strength = 0.2;
@@ -195,6 +213,7 @@ impl ArrayInterpolationEngine {
     }
 
     /// Compute array-specific interpolant
+    #[cfg(test)]
     fn compute_array_specific(&self, problem: &InterpolationProblem) -> Result<Interpolant> {
         // Use array-specific reasoning
         // For array formulas, we can use extensionality and read-over-write lemmas
@@ -207,25 +226,30 @@ impl ArrayInterpolationEngine {
     }
 
     /// Clear cache
+    #[cfg(test)]
     pub fn clear_cache(&mut self) {
         self.interpolant_cache.clear();
     }
 }
 
 /// Sequence interpolation for multiple formulas
-pub struct SequenceInterpolationEngine {
+#[cfg(test)]
+pub(crate) struct SequenceInterpolationEngine {
     /// Array interpolation engine
     array_engine: ArrayInterpolationEngine,
 }
 
+#[cfg(test)]
 impl Default for SequenceInterpolationEngine {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl SequenceInterpolationEngine {
     /// Create a new sequence interpolation engine
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             array_engine: ArrayInterpolationEngine::new(),
@@ -239,7 +263,8 @@ impl SequenceInterpolationEngine {
     /// - F₀ ∧ F₁ ⟹ I₂
     /// - ...
     /// - Iₙ ∧ Fₙ ⟹ ⊥
-    pub fn compute_sequence(&mut self, formulas: &[TermId]) -> Result<Vec<Interpolant>> {
+    #[cfg(test)]
+    pub(crate) fn compute_sequence(&mut self, formulas: &[TermId]) -> Result<Vec<Interpolant>> {
         if formulas.len() < 2 {
             return Err(NixieError::Internal(
                 "Need at least 2 formulas for sequence interpolation".to_string(),
@@ -263,6 +288,7 @@ impl SequenceInterpolationEngine {
     }
 
     /// Create interpolation problem for sequence
+    #[cfg(test)]
     fn create_sequence_problem(
         &self,
         _prefix: &[TermId],
@@ -274,11 +300,13 @@ impl SequenceInterpolationEngine {
 }
 
 /// Tree interpolation for DAG-structured formulas
-pub struct TreeInterpolationEngine {}
+#[cfg(test)]
+pub(crate) struct TreeInterpolationEngine {}
 
 /// Tree interpolation problem
 #[derive(Debug, Clone)]
-pub struct TreeInterpolationProblem {
+#[cfg(test)]
+pub(crate) struct TreeInterpolationProblem {
     /// Root node
     pub root: TreeNode,
     /// Node formulas
@@ -294,20 +322,24 @@ pub struct TreeNode {
     pub id: u32,
 }
 
+#[cfg(test)]
 impl Default for TreeInterpolationEngine {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl TreeInterpolationEngine {
     /// Create a new tree interpolation engine
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {}
     }
 
     /// Compute tree interpolants
-    pub fn compute_tree_interpolants(
+    #[cfg(test)]
+    pub(crate) fn compute_tree_interpolants(
         &mut self,
         problem: &TreeInterpolationProblem,
     ) -> Result<FxHashMap<u32, Interpolant>> {
@@ -330,6 +362,7 @@ impl TreeInterpolationEngine {
     }
 
     /// Post-order traversal of tree
+    #[cfg(test)]
     fn post_order_traversal(&self, problem: &TreeInterpolationProblem) -> Result<Vec<u32>> {
         let mut result = Vec::new();
         let mut visited = FxHashSet::default();
@@ -339,6 +372,7 @@ impl TreeInterpolationEngine {
         Ok(result)
     }
 
+    #[cfg(test)]
     fn post_order_dfs(
         &self,
         problem: &TreeInterpolationProblem,
@@ -362,6 +396,7 @@ impl TreeInterpolationEngine {
     }
 
     /// Compute interpolant for a node
+    #[cfg(test)]
     fn compute_node_interpolant(
         &mut self,
         _problem: &TreeInterpolationProblem,
@@ -373,7 +408,8 @@ impl TreeInterpolationEngine {
 }
 
 /// Interpolation-based verification engine
-pub struct InterpolationVerifier {
+#[cfg(test)]
+pub(crate) struct InterpolationVerifier {
     /// Interpolation engine
 
     /// Verification trace
@@ -382,20 +418,13 @@ pub struct InterpolationVerifier {
 
 /// Verification step
 #[derive(Debug, Clone)]
-pub struct VerificationStep {
-    /// Step number
-    pub step: usize,
-    /// Formula at this step
-    pub formula: TermId,
-    /// Interpolant computed
-    pub interpolant: Option<Interpolant>,
-    /// Verification result at this step
-    pub result: StepResult,
-}
+#[cfg(test)]
+pub(crate) struct VerificationStep {}
 
 /// Result of verification step
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StepResult {
+#[cfg(test)]
+pub(crate) enum StepResult {
     /// Step verified
     Verified,
     /// Step failed
@@ -404,39 +433,34 @@ pub enum StepResult {
     Refine,
 }
 
+#[cfg(test)]
 impl Default for InterpolationVerifier {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl InterpolationVerifier {
     /// Create a new verifier
+    #[cfg(test)]
     pub fn new() -> Self {
         Self { trace: Vec::new() }
     }
 
     /// Verify property using interpolation
-    pub fn verify(&mut self, property: TermId, _program: &[TermId]) -> Result<VerificationResult> {
+    #[cfg(test)]
+    pub fn verify(&mut self, _property: TermId, _program: &[TermId]) -> Result<VerificationResult> {
         // Simplified verification using interpolation
-        self.trace.push(VerificationStep {
-            step: 0,
-            formula: property,
-            interpolant: None,
-            result: StepResult::Verified,
-        });
+        self.trace.push(VerificationStep {});
 
         Ok(VerificationResult::Verified)
     }
 
     /// Get verification trace
+    #[cfg(test)]
     pub fn trace(&self) -> &[VerificationStep] {
         &self.trace
-    }
-
-    /// Clear trace
-    pub fn clear(&mut self) {
-        self.trace.clear();
     }
 }
 
@@ -452,19 +476,23 @@ pub enum VerificationResult {
 }
 
 /// Interpolation strength analyzer
-pub struct InterpolationStrengthAnalyzer {
+#[cfg(test)]
+pub(crate) struct InterpolationStrengthAnalyzer {
     /// Recorded strengths
     strengths: Vec<f64>,
 }
 
+#[cfg(test)]
 impl Default for InterpolationStrengthAnalyzer {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl InterpolationStrengthAnalyzer {
     /// Create a new analyzer
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             strengths: Vec::new(),
@@ -472,6 +500,7 @@ impl InterpolationStrengthAnalyzer {
     }
 
     /// Analyze interpolant strength
+    #[cfg(test)]
     pub fn analyze(&mut self, interpolant: &Interpolant) -> StrengthMetrics {
         self.strengths.push(interpolant.strength);
 
@@ -484,23 +513,20 @@ impl InterpolationStrengthAnalyzer {
     }
 
     /// Get average strength
-    pub fn average_strength(&self) -> f64 {
+    #[cfg(test)]
+    pub(crate) fn average_strength(&self) -> f64 {
         if self.strengths.is_empty() {
             0.5
         } else {
             self.strengths.iter().sum::<f64>() / self.strengths.len() as f64
         }
     }
-
-    /// Clear data
-    pub fn clear(&mut self) {
-        self.strengths.clear();
-    }
 }
 
 /// Strength metrics for an interpolant
 #[derive(Debug, Clone)]
-pub struct StrengthMetrics {
+#[cfg(test)]
+pub(crate) struct StrengthMetrics {
     /// Strength value
     pub strength: f64,
     /// Number of variables
@@ -511,6 +537,7 @@ pub struct StrengthMetrics {
     pub is_weak: bool,
 }
 
+#[cfg(test)]
 impl fmt::Display for StrengthMetrics {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Interpolant Strength Metrics:")?;

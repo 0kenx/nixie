@@ -19,7 +19,7 @@ use nixie_core::ast::{TermId, TermKind, TermManager};
 
 /// Simplification statistics
 #[derive(Debug, Clone, Default)]
-pub struct SimplifyStats {
+pub(crate) struct SimplifyStats {
     /// Number of constant propagations performed
     pub const_propagations: usize,
     /// Number of terms eliminated
@@ -44,7 +44,7 @@ pub struct SimplifyStats {
 /// - Trivial equality elimination
 /// - Contradiction detection
 #[derive(Debug)]
-pub struct Simplifier {
+pub(crate) struct Simplifier {
     /// Cache of simplified terms
     cache: FxHashMap<TermId, TermId>,
     /// Statistics

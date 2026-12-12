@@ -245,7 +245,7 @@ impl StaticFeatures {
     /// `is_in_diff_logic(st)`: every arithmetic equality, inequality and alien
     /// term is difference-logic-shaped.  Mirrors `smt_setup.cpp` exactly.
     #[must_use]
-    pub fn is_in_diff_logic(&self) -> bool {
+    pub(crate) fn is_in_diff_logic(&self) -> bool {
         self.num_arith_eqs == self.num_diff_eqs
             && self.num_arith_terms == self.num_diff_terms
             && self.num_arith_ineqs == self.num_diff_ineqs
@@ -254,7 +254,7 @@ impl StaticFeatures {
     /// `is_diff_logic(st)`: [`Self::is_in_diff_logic`] **and** there actually is
     /// some difference-logic content.
     #[must_use]
-    pub fn is_diff_logic(&self) -> bool {
+    pub(crate) fn is_diff_logic(&self) -> bool {
         self.is_in_diff_logic()
             && (self.num_diff_ineqs > 0 || self.num_diff_eqs > 0 || self.num_diff_terms > 0)
     }

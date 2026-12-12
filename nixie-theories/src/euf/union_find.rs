@@ -105,7 +105,7 @@ impl UnionFind {
     /// Find the representative of an element without path compression (immutable)
     #[inline]
     #[must_use]
-    pub fn find_no_compress(&self, mut x: u32) -> u32 {
+    pub(crate) fn find_no_compress(&self, mut x: u32) -> u32 {
         while self.parent[x as usize] != x {
             x = self.parent[x as usize];
         }
@@ -115,7 +115,7 @@ impl UnionFind {
     /// Check if two elements are in the same set (immutable version)
     #[inline]
     #[must_use]
-    pub fn same_no_compress(&self, x: u32, y: u32) -> bool {
+    pub(crate) fn same_no_compress(&self, x: u32, y: u32) -> bool {
         self.find_no_compress(x) == self.find_no_compress(y)
     }
 
@@ -156,34 +156,6 @@ impl UnionFind {
                     winner: root_x,
                     rank_incremented: true,
                 });
-                self.parent[root_y as usize] = root_x;
-                self.rank[root_x as usize] += 1;
-            }
-        }
-
-        true
-    }
-
-    /// Union two elements without tracking (for non-incremental use).
-    ///
-    /// Uses the non-compressing lookup so it records nothing on the trail, keeping
-    /// its "no undo state" contract intact regardless of the current scope depth.
-    pub fn union_no_trail(&mut self, x: u32, y: u32) -> bool {
-        let root_x = self.find_no_compress(x);
-        let root_y = self.find_no_compress(y);
-
-        if root_x == root_y {
-            return false;
-        }
-
-        match self.rank[root_x as usize].cmp(&self.rank[root_y as usize]) {
-            core::cmp::Ordering::Less => {
-                self.parent[root_x as usize] = root_y;
-            }
-            core::cmp::Ordering::Greater => {
-                self.parent[root_y as usize] = root_x;
-            }
-            core::cmp::Ordering::Equal => {
                 self.parent[root_y as usize] = root_x;
                 self.rank[root_x as usize] += 1;
             }

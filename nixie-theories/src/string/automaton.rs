@@ -38,7 +38,7 @@ pub enum Symbol {
 }
 
 /// Automaton builder for constructing automata from regex patterns.
-pub struct AutomatonBuilder {
+pub(crate) struct AutomatonBuilder {
     /// Next available state ID
     next_state: StateId,
 }
@@ -64,7 +64,7 @@ impl Automaton {
     }
 
     /// Mark a state as accepting.
-    pub fn mark_accepting(&mut self, state: StateId) {
+    pub(crate) fn mark_accepting(&mut self, state: StateId) {
         self.accepting.insert(state);
     }
 
@@ -359,7 +359,7 @@ impl Automaton {
     }
 
     /// Compute Kleene star: L(a)*.
-    pub fn kleene_star(&self) -> Automaton {
+    pub(crate) fn kleene_star(&self) -> Automaton {
         let mut result = Automaton::new(0);
         result.is_deterministic = false;
         result.mark_accepting(0); // Empty string is accepted
@@ -403,7 +403,7 @@ impl AutomatonBuilder {
     }
 
     /// Build automaton for single character.
-    pub fn char_automaton(&mut self, ch: char) -> Automaton {
+    pub(crate) fn char_automaton(&mut self, ch: char) -> Automaton {
         let start = self.next_state();
         let end = self.next_state();
 
@@ -415,7 +415,7 @@ impl AutomatonBuilder {
     }
 
     /// Build automaton for empty string.
-    pub fn empty_automaton(&mut self) -> Automaton {
+    pub(crate) fn empty_automaton(&mut self) -> Automaton {
         let state = self.next_state();
         let mut nfa = Automaton::new(state);
         nfa.mark_accepting(state);

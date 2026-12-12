@@ -372,35 +372,6 @@ impl UserPropagatorManager {
         }
     }
 
-    /// Notify that two terms are disequal
-    pub fn notify_disequality(&mut self, lhs: TermId, rhs: TermId) {
-        if !self.watched_terms.contains(&lhs) && !self.watched_terms.contains(&rhs) {
-            return;
-        }
-
-        self.stats.num_diseq_callbacks = self.stats.num_diseq_callbacks.saturating_add(1);
-
-        let mut ctx = PropagatorContext::new(
-            &mut self.consequences,
-            &mut self.consequence_journal,
-            &self.fixed_terms,
-            &self.equalities,
-        );
-
-        for prop in &mut self.propagators {
-            prop.on_disequality(lhs, rhs, &mut ctx);
-        }
-    }
-
-    /// Notify that a new term was created
-    pub fn notify_created(&mut self, term: TermId) {
-        self.stats.num_created_callbacks = self.stats.num_created_callbacks.saturating_add(1);
-
-        for prop in &mut self.propagators {
-            prop.on_created(term);
-        }
-    }
-
     /// Perform final check (complete satisfiability)
     pub fn final_check(&mut self) -> PropagatorResult {
         self.stats.num_final_checks = self.stats.num_final_checks.saturating_add(1);

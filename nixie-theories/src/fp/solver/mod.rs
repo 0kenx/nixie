@@ -962,7 +962,8 @@ impl FpSolver {
     /// fresh, unconstrained FP variable, so the solver is flagged and
     /// `check()` reports `Unknown` rather than claiming `Sat` on a model that
     /// ignores the conversion.
-    pub fn assert_sbv_to_fp(
+    #[cfg(test)]
+    pub(crate) fn assert_sbv_to_fp(
         &mut self,
         result: TermId,
         operand: TermId,
@@ -978,7 +979,8 @@ impl FpSolver {
     ///
     /// UNSUPPORTED (see [`Self::assert_sbv_to_fp`]): `result` is unconstrained,
     /// so the solver is flagged and `check()` reports `Unknown`.
-    pub fn assert_ubv_to_fp(
+    #[cfg(test)]
+    pub(crate) fn assert_ubv_to_fp(
         &mut self,
         result: TermId,
         operand: TermId,
@@ -1005,7 +1007,8 @@ impl FpSolver {
     /// UNSUPPORTED (see [`Self::assert_fp_to_real`]): `result` is left a
     /// fresh, unconstrained FP variable, so the solver is flagged and
     /// `check()` reports `Unknown`.
-    pub fn assert_real_to_fp(&mut self, result: TermId, _operand: TermId, format: FpFormat) {
+    #[cfg(test)]
+    pub(crate) fn assert_real_to_fp(&mut self, result: TermId, _operand: TermId, format: FpFormat) {
         self.last_sat_model.clear();
         self.new_fp(result, format);
         self.has_unsupported_conversion = true;
@@ -1075,14 +1078,6 @@ impl FpSolver {
             significand,
             format: fp.format,
         })
-    }
-    /// Get all floating-point term IDs registered with this solver.
-    pub fn get_interned_terms(&self) -> Vec<TermId> {
-        self.term_to_fp.keys().copied().collect()
-    }
-    /// Check if a term is a floating-point term.
-    pub fn is_fp_term(&self, term: TermId) -> bool {
-        self.term_to_fp.contains_key(&term)
     }
 }
 impl Theory for FpSolver {

@@ -1526,7 +1526,7 @@ impl SolverStats {
 
     /// Get average decisions per conflict
     #[must_use]
-    pub fn avg_decisions_per_conflict(&self) -> f64 {
+    pub(crate) fn avg_decisions_per_conflict(&self) -> f64 {
         if self.conflicts == 0 {
             0.0
         } else {
@@ -1536,7 +1536,7 @@ impl SolverStats {
 
     /// Get propagations per conflict
     #[must_use]
-    pub fn propagations_per_conflict(&self) -> f64 {
+    pub(crate) fn propagations_per_conflict(&self) -> f64 {
         if self.conflicts == 0 {
             0.0
         } else {
@@ -1546,7 +1546,7 @@ impl SolverStats {
 
     /// Get clause deletion ratio
     #[must_use]
-    pub fn deletion_ratio(&self) -> f64 {
+    pub(crate) fn deletion_ratio(&self) -> f64 {
         if self.learned_clauses == 0 {
             0.0
         } else {
@@ -1556,7 +1556,7 @@ impl SolverStats {
 
     /// Get chronological backtrack ratio
     #[must_use]
-    pub fn chrono_backtrack_ratio(&self) -> f64 {
+    pub(crate) fn chrono_backtrack_ratio(&self) -> f64 {
         let total = self.chrono_backtracks + self.non_chrono_backtracks;
         if total == 0 {
             0.0

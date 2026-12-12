@@ -45,16 +45,17 @@ pub(crate) mod replace_operations;
 pub mod sequence;
 mod solver;
 pub(crate) mod string_length_reasoning;
+pub use string_length_reasoning::{
+    ArithmeticConstraint, LengthBound, LengthConstraint, LengthSolver, LengthSolverStats,
+    LengthVar, StringOp,
+};
 mod unicode;
 pub mod word_eq;
 
 // Core exports
-pub use ground_solver::{
-    GroundStringModel, GroundStringOutcome, eval_ground_bool, solve_ground_string,
-    solve_ground_string_model,
-};
+pub use ground_solver::{eval_ground_bool, solve_ground_string_model};
 pub use regex::{Regex, RegexOp};
-pub use regex_membership::{WordSearch, compile_regex, search_word};
+pub use regex_membership::compile_regex;
 pub use regex_solver::{
     Regex as RegexSolverRegex, RegexSolver, RegexSolverConfig, RegexSolverStats, StrVar,
     StringConstraint,
@@ -63,44 +64,28 @@ pub use solver::{StringAtom, StringExpr, StringSolver};
 pub use unicode::UnicodeCategory;
 
 // Sequence operation exports
-pub use sequence::{
-    IntExpr, RegexId, SeqConstraint, SeqConstraintGen, SeqEvaluator, SeqExpr, SeqResult,
-    SeqRewriter,
-};
+pub use sequence::{IntExpr, RegexId, SeqExpr, SeqRewriter};
 
 // Word equation exports
 pub use word_eq::{
-    CaseSplit, Conflict, ConflictReason, LengthAbstraction,
-    LengthConstraint as WordEqLengthConstraint, LinearConstraint, Relation,
-    SolveResult as WordEqSolveResult, Substitution, WordEqConfig, WordEqSolver, WordEqStats,
+    CaseSplit, Conflict, ConflictReason, LinearConstraint, Relation,
+    SolveResult as WordEqSolveResult, Substitution,
 };
 
 // Automata exports
-pub use automata::{ConstraintAutomaton, Dfa, Label, Nfa, ProductAutomaton, StateId, Transition};
+pub use automata::{ConstraintAutomaton, Dfa, Label, Nfa, StateId, Transition};
 
 // Character operations exports
-pub use char_ops::{CharAt, CharClass, CharOpSolver, CharOpStats, CodePoint, PredefinedClass};
+pub use char_ops::CharAt;
 
 // Normalization exports
-pub use normalization::{
-    CombiningClass, Decomposition, NormalizationConstraint, NormalizationForm, NormalizationSolver,
-    UnicodeNormalizer,
-};
+pub use normalization::Decomposition;
 
 // Advanced regex exports
 pub use advanced_regex::{
-    AdvancedRegex, BinaryProperty, CaptureGroup, CharacterClass, Condition, Match, RegexBuilder,
-    RegexMatcher, UnicodeBlock, UnicodeProperty, UnicodeScript,
-};
-
-// Length reasoning exports
-pub use string_length_reasoning::{
-    ArithmeticConstraint, LengthBound, LengthConstraint, LengthSolver, LengthSolverStats,
-    LengthVar, StringOp,
+    AdvancedRegex, BinaryProperty, CaptureGroup, CharacterClass, Condition, Match, RegexMatcher,
+    UnicodeBlock, UnicodeProperty, UnicodeScript,
 };
 
 // Replace operations exports
-pub use replace_operations::{
-    Pattern, ReplaceAnalyzer, ReplaceBuilder, ReplaceConstraint, ReplaceConstraintGen, ReplaceMode,
-    ReplaceSolver, ReplaceSolverStats,
-};
+pub use replace_operations::Pattern;

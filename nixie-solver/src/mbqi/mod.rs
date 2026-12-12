@@ -69,27 +69,21 @@ pub mod patterns;
 mod sat_certify;
 
 // Re-export key types
-pub use conflict_driven::{ConflictDrivenInstantiator, ConflictScores};
-pub use counterexample::{
-    CexGenerationResult, CounterExample, CounterExampleGenerator, RefinementStrategy,
-};
-pub use finite_model::{FiniteModel, FiniteModelFinder, SymmetryBreaker, UniverseSize};
+pub use conflict_driven::ConflictScores;
+pub use counterexample::{CexGenerationResult, CounterExample, CounterExampleGenerator};
+pub use finite_model::{FiniteModelFinder, SymmetryBreaker};
 pub use heuristics::{
-    InstantiationHeuristic, MBQIBudget, MBQIHeuristics, MultiTriggerScorer, ScoredTriggerSet,
-    ScorerPolicy, SelectionStrategy, TriggerSelection, TriggerSet,
+    InstantiationHeuristic, MBQIHeuristics, MultiTriggerScorer, ScoredTriggerSet, ScorerPolicy,
+    SelectionStrategy, TriggerSelection, TriggerSet,
 };
-pub use instantiation::{
-    InstantiationContext, InstantiationEngine, InstantiationPattern, QuantifierInstantiator,
-};
+pub use instantiation::{InstantiationContext, InstantiationEngine, QuantifierInstantiator};
 pub use integration::{MBQIIntegration, SolverCallback};
-pub use lazy_instantiation::{LazyInstantiator, LazyStrategy, MatchingContext};
-pub use model_completion::{
-    MacroSolver, ModelCompleter, ModelFixer, ProjectionFunction, UninterpretedSortHandler,
-};
+pub use lazy_instantiation::{LazyInstantiator, LazyStrategy};
+pub use model_completion::ModelCompleter;
 pub use patterns::{Pattern, PatternCoverScorer, PatternSet, PatternStrategy, TermShape};
 
 /// Quantifier identifier used by MBQI components.
-pub type QuantifierId = TermId;
+pub(crate) type QuantifierId = TermId;
 
 /// Per-quantifier configuration shared across MBQI helpers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,7 +173,8 @@ impl QuantifiedFormula {
     }
 
     /// Create with custom parameters
-    pub fn with_params(
+    #[cfg(test)]
+    pub(crate) fn with_params(
         term: TermId,
         bound_vars: SmallVec<[(Spur, SortId); 4]>,
         body: TermId,
@@ -194,7 +189,7 @@ impl QuantifiedFormula {
     }
 
     /// Check if we can instantiate more
-    pub fn can_instantiate(&self) -> bool {
+    pub(crate) fn can_instantiate(&self) -> bool {
         self.instantiation_count < self.max_instantiations
     }
 
@@ -266,7 +261,7 @@ impl Instantiation {
     }
 
     /// Create with reason
-    pub fn with_reason(
+    pub(crate) fn with_reason(
         quantifier: TermId,
         substitution: FxHashMap<Spur, TermId>,
         result: TermId,
@@ -284,7 +279,8 @@ impl Instantiation {
     }
 
     /// Get the binding as a sorted vector for hashing
-    pub fn binding_key(&self) -> Vec<(Spur, TermId)> {
+    #[cfg(test)]
+    pub(crate) fn binding_key(&self) -> Vec<(Spur, TermId)> {
         let mut key: Vec<_> = self.substitution.iter().map(|(&k, &v)| (k, v)).collect();
         key.sort_by_key(|(name, _)| *name);
         key
@@ -353,7 +349,8 @@ impl MBQIResult {
     }
 
     /// Check if new instantiations were found
-    pub fn has_instantiations(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_instantiations(&self) -> bool {
         matches!(self, Self::NewInstantiations(_))
     }
 
@@ -405,7 +402,7 @@ impl MBQIStats {
     }
 
     /// Get average instantiations per check
-    pub fn avg_instantiations_per_check(&self) -> f64 {
+    pub(crate) fn avg_instantiations_per_check(&self) -> f64 {
         if self.num_checks == 0 {
             0.0
         } else {
@@ -414,7 +411,8 @@ impl MBQIStats {
     }
 
     /// Get average time per check (microseconds)
-    pub fn avg_time_per_check_us(&self) -> f64 {
+    #[cfg(test)]
+    pub(crate) fn avg_time_per_check_us(&self) -> f64 {
         if self.num_checks == 0 {
             0.0
         } else {

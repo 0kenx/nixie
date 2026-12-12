@@ -13,6 +13,7 @@
 )]
 
 use crate::prelude::*;
+#[cfg(test)]
 use core::fmt;
 use nixie_core::ast::TermId;
 
@@ -23,7 +24,8 @@ use nixie_core::ast::TermId;
 /// - Restricted array update patterns
 /// - Decidable satisfiability checking
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BMSFragment {
+#[cfg(test)]
+pub(crate) struct BMSFragment {
     /// Maximum store depth allowed
     pub max_store_depth: usize,
     /// Maximum quantifier alternations
@@ -31,7 +33,7 @@ pub struct BMSFragment {
     /// Allow nested array accesses
     pub allow_nested_access: bool,
 }
-
+#[cfg(test)]
 impl Default for BMSFragment {
     fn default() -> Self {
         Self {
@@ -41,9 +43,10 @@ impl Default for BMSFragment {
         }
     }
 }
-
+#[cfg(test)]
 impl BMSFragment {
     /// Create a new BMS fragment configuration
+    #[cfg(test)]
     pub fn new(max_store_depth: usize, max_quantifier_alternations: usize) -> Self {
         Self {
             max_store_depth,
@@ -53,16 +56,19 @@ impl BMSFragment {
     }
 
     /// Check if a term is within the fragment
-    pub fn is_in_fragment(&self, term: &ArrayTerm) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_in_fragment(&self, term: &ArrayTerm) -> bool {
         self.check_store_depth(term) && self.check_access_pattern(term)
     }
 
     /// Check store depth constraint
+    #[cfg(test)]
     fn check_store_depth(&self, term: &ArrayTerm) -> bool {
         term.store_depth() <= self.max_store_depth
     }
 
     /// Check access pattern constraint
+    #[cfg(test)]
     fn check_access_pattern(&self, term: &ArrayTerm) -> bool {
         if !self.allow_nested_access {
             !term.has_nested_access()
@@ -79,7 +85,7 @@ impl BMSFragment {
 /// There is deliberately no bound on how deep an `ArrayTerm`'s `array` spine
 /// (the chain of `Select`/`Store` base arrays) may be: the variants are
 /// public, so callers build values directly, and this is exactly the shape
-/// [`UpdatePatternAnalyzer::analyze`] walks with an explicit loop rather than
+/// `UpdatePatternAnalyzer::analyze` walks with an explicit loop rather than
 /// recursion. [`Clone`] and [`Drop`] are therefore iterative over that same
 /// spine -- see their impls below -- rather than derived. `indices` and
 /// `value` keep their ordinary (derived) `Clone`/`Drop`: they are a different
@@ -108,7 +114,8 @@ pub enum ArrayTerm {
 
 impl ArrayTerm {
     /// Get the store depth of this term
-    pub fn store_depth(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn store_depth(&self) -> usize {
         match self {
             ArrayTerm::Variable { .. } => 0,
             ArrayTerm::Select { array, .. } => array.store_depth(),
@@ -118,7 +125,8 @@ impl ArrayTerm {
     }
 
     /// Check if this term has nested array accesses
-    pub fn has_nested_access(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_nested_access(&self) -> bool {
         match self {
             ArrayTerm::Variable { .. } => false,
             ArrayTerm::Select { array, indices, .. } => {
@@ -199,7 +207,7 @@ impl Clone for ArrayTerm {
     /// the same hazard the iterative [`Drop`] below exists to avoid.
     /// `indices` and `value` keep their ordinary derived `Clone`: this type's
     /// depth invariant is driven by the `array` spine, which
-    /// [`UpdatePatternAnalyzer::analyze`] walks with an explicit loop for the
+    /// `UpdatePatternAnalyzer::analyze` walks with an explicit loop for the
     /// same reason.
     fn clone(&self) -> Self {
         /// A childless stand-in, used only when the result stack is starved
@@ -283,7 +291,7 @@ impl Drop for ArrayTerm {
     ///
     /// Compiler-generated drop glue recursed once per level of the `array`
     /// chain; a `Store`/`Select` spine deep enough to build (see
-    /// [`UpdatePatternAnalyzer::analyze`], which walks the same spine with an
+    /// `UpdatePatternAnalyzer::analyze`, which walks the same spine with an
     /// explicit loop) is deep enough to abort the process at scope exit.
     /// `indices` and `value` are released via their own (derived) `Drop`,
     /// unaffected by this: the hazard is specifically the `array` chain.
@@ -331,7 +339,8 @@ pub enum IndexTerm {
 
 impl IndexTerm {
     /// Check if this index contains array accesses
-    pub fn contains_array_access(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn contains_array_access(&self) -> bool {
         match self {
             IndexTerm::Variable(_) | IndexTerm::Constant(_) => false,
             IndexTerm::Arithmetic { operands, .. } => {
@@ -367,70 +376,65 @@ pub enum ValueTerm {
 
 impl ValueTerm {
     /// Check if this value contains array accesses
-    pub fn contains_array_access(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn contains_array_access(&self) -> bool {
         matches!(self, ValueTerm::ArraySelect(_))
     }
 }
 
 /// Array property fragment classifier
-pub struct PropertyFragmentClassifier {
-    /// BMS fragment configuration
-    bms_config: BMSFragment,
+#[cfg(test)]
+pub(crate) struct PropertyFragmentClassifier {
     /// Classification cache
     cache: FxHashMap<TermId, FragmentClass>,
 }
 
 /// Fragment classification result
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FragmentClass {
+#[cfg(test)]
+pub(crate) enum FragmentClass {
     /// Pure Bradley-Manna-Sipma fragment
     PureBMS,
     /// Extended BMS (relaxed constraints)
     ExtendedBMS,
-    /// Array property fragment (APF)
-    APF,
+    /// Array property fragment (Apf)
+    Apf,
     /// Monadic fragment
     Monadic,
     /// Full theory (not in a decidable fragment)
     Full,
 }
 
+#[cfg(test)]
 impl fmt::Display for FragmentClass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             FragmentClass::PureBMS => write!(f, "Pure BMS"),
             FragmentClass::ExtendedBMS => write!(f, "Extended BMS"),
-            FragmentClass::APF => write!(f, "Array Property Fragment"),
+            FragmentClass::Apf => write!(f, "Array Property Fragment"),
             FragmentClass::Monadic => write!(f, "Monadic"),
             FragmentClass::Full => write!(f, "Full Theory"),
         }
     }
 }
-
+#[cfg(test)]
 impl Default for PropertyFragmentClassifier {
     fn default() -> Self {
         Self::new()
     }
 }
-
+#[cfg(test)]
 impl PropertyFragmentClassifier {
     /// Create a new classifier
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
-            bms_config: BMSFragment::default(),
-            cache: FxHashMap::default(),
-        }
-    }
-
-    /// Create with custom BMS configuration
-    pub fn with_bms_config(config: BMSFragment) -> Self {
-        Self {
-            bms_config: config,
             cache: FxHashMap::default(),
         }
     }
 
     /// Classify a formula
+    #[cfg(test)]
     pub fn classify(&mut self, formula: TermId) -> FragmentClass {
         if let Some(&class) = self.cache.get(&formula) {
             return class;
@@ -441,30 +445,17 @@ impl PropertyFragmentClassifier {
         class
     }
 
+    #[cfg(test)]
     fn classify_impl(&self, _formula: TermId) -> FragmentClass {
         // Simplified implementation
         // Would analyze formula structure in detail
         FragmentClass::PureBMS
     }
-
-    /// Check if a term is in pure BMS fragment
-    pub fn is_pure_bms(&self, term: &ArrayTerm) -> bool {
-        self.bms_config.is_in_fragment(term)
-    }
-
-    /// Get BMS configuration
-    pub fn bms_config(&self) -> &BMSFragment {
-        &self.bms_config
-    }
-
-    /// Clear cache
-    pub fn clear_cache(&mut self) {
-        self.cache.clear();
-    }
 }
 
 /// Decidability checker for array formulas
-pub struct DecidabilityChecker {
+#[cfg(test)]
+pub(crate) struct DecidabilityChecker {
     /// Fragment classifier
     classifier: PropertyFragmentClassifier,
     /// Known decidable patterns
@@ -473,7 +464,8 @@ pub struct DecidabilityChecker {
 
 /// Decidable pattern in array logic
 #[derive(Debug, Clone)]
-pub struct DecidablePattern {
+#[cfg(test)]
+pub(crate) struct DecidablePattern {
     /// Pattern name
     pub name: String,
     /// Pattern description
@@ -482,14 +474,17 @@ pub struct DecidablePattern {
     pub fragment: FragmentClass,
 }
 
+#[cfg(test)]
 impl Default for DecidabilityChecker {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl DecidabilityChecker {
     /// Create a new decidability checker
+    #[cfg(test)]
     pub fn new() -> Self {
         let mut checker = Self {
             classifier: PropertyFragmentClassifier::new(),
@@ -500,6 +495,7 @@ impl DecidabilityChecker {
     }
 
     /// Initialize known decidable patterns
+    #[cfg(test)]
     fn initialize_patterns(&mut self) {
         self.decidable_patterns.push(DecidablePattern {
             name: "BMS-QF".to_string(),
@@ -510,7 +506,7 @@ impl DecidabilityChecker {
         self.decidable_patterns.push(DecidablePattern {
             name: "Array-Property".to_string(),
             description: "Array property fragment with limited quantification".to_string(),
-            fragment: FragmentClass::APF,
+            fragment: FragmentClass::Apf,
         });
 
         self.decidable_patterns.push(DecidablePattern {
@@ -521,13 +517,15 @@ impl DecidabilityChecker {
     }
 
     /// Check if a formula is decidable
-    pub fn is_decidable(&mut self, formula: TermId) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_decidable(&mut self, formula: TermId) -> bool {
         let fragment = self.classifier.classify(formula);
         !matches!(fragment, FragmentClass::Full)
     }
 
     /// Get decidability report
-    pub fn get_report(&mut self, formula: TermId) -> DecidabilityReport {
+    #[cfg(test)]
+    pub(crate) fn get_report(&mut self, formula: TermId) -> DecidabilityReport {
         let fragment = self.classifier.classify(formula);
         let is_decidable = !matches!(fragment, FragmentClass::Full);
 
@@ -547,27 +545,24 @@ impl DecidabilityChecker {
         }
     }
 
+    #[cfg(test)]
     fn get_classification_reason(&self, fragment: FragmentClass) -> String {
         match fragment {
             FragmentClass::PureBMS => "Formula is in pure Bradley-Manna-Sipma fragment".to_string(),
             FragmentClass::ExtendedBMS => {
                 "Formula is in extended BMS fragment with relaxed constraints".to_string()
             }
-            FragmentClass::APF => "Formula is in array property fragment".to_string(),
+            FragmentClass::Apf => "Formula is in array property fragment".to_string(),
             FragmentClass::Monadic => "Formula is in monadic fragment".to_string(),
             FragmentClass::Full => "Formula is in full theory (undecidable in general)".to_string(),
         }
-    }
-
-    /// Get classifier
-    pub fn classifier(&self) -> &PropertyFragmentClassifier {
-        &self.classifier
     }
 }
 
 /// Decidability report for a formula
 #[derive(Debug, Clone)]
-pub struct DecidabilityReport {
+#[cfg(test)]
+pub(crate) struct DecidabilityReport {
     /// Formula being analyzed
     pub formula: TermId,
     /// Fragment classification
@@ -580,6 +575,7 @@ pub struct DecidabilityReport {
     pub reason: String,
 }
 
+#[cfg(test)]
 impl fmt::Display for DecidabilityReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Decidability Report")?;
@@ -597,7 +593,8 @@ impl fmt::Display for DecidabilityReport {
 }
 
 /// Array update pattern analyzer
-pub struct UpdatePatternAnalyzer {
+#[cfg(test)]
+pub(crate) struct UpdatePatternAnalyzer {
     /// Detected update patterns
     patterns: Vec<UpdatePattern>,
     /// Pattern statistics
@@ -606,20 +603,16 @@ pub struct UpdatePatternAnalyzer {
 
 /// Array update pattern
 #[derive(Debug, Clone)]
-pub struct UpdatePattern {
+#[cfg(test)]
+pub(crate) struct UpdatePattern {
     /// Pattern type
     pub pattern_type: UpdatePatternType,
-    /// Array being updated
-    pub array: u32,
-    /// Update locations
-    pub locations: Vec<Vec<u32>>,
-    /// Update depth
-    pub depth: usize,
 }
 
 /// Type of update pattern
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdatePatternType {
+#[cfg(test)]
+pub(crate) enum UpdatePatternType {
     /// Single update: store(A, i, v)
     Single,
     /// Sequential updates: store(store(A, i1, v1), i2, v2)
@@ -634,7 +627,8 @@ pub enum UpdatePatternType {
 
 /// Statistics for update patterns
 #[derive(Debug, Clone, Default)]
-pub struct UpdatePatternStats {
+#[cfg(test)]
+pub(crate) struct UpdatePatternStats {
     /// Number of single updates
     pub num_single: usize,
     /// Number of sequential updates
@@ -646,15 +640,16 @@ pub struct UpdatePatternStats {
     /// Maximum update depth seen
     pub max_depth: usize,
 }
-
+#[cfg(test)]
 impl Default for UpdatePatternAnalyzer {
     fn default() -> Self {
         Self::new()
     }
 }
-
+#[cfg(test)]
 impl UpdatePatternAnalyzer {
     /// Create a new analyzer
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             patterns: Vec::new(),
@@ -663,6 +658,7 @@ impl UpdatePatternAnalyzer {
     }
 
     /// Analyze array term for update patterns
+    #[cfg(test)]
     pub fn analyze(&mut self, term: &ArrayTerm) {
         self.analyze_impl(term, 0);
     }
@@ -673,6 +669,7 @@ impl UpdatePatternAnalyzer {
     /// (`store(store(store(...)))` chains are exactly what this analyzer is
     /// for), and it returns nothing -- there is no channel on which a depth cap
     /// could report that the tail of the spine went unanalysed.
+    #[cfg(test)]
     fn analyze_impl(&mut self, term: &ArrayTerm, recursion_depth: usize) {
         let mut current = term;
         let mut recursion_depth = recursion_depth;
@@ -700,12 +697,7 @@ impl UpdatePatternAnalyzer {
                         }
                     };
 
-                    let pattern = UpdatePattern {
-                        pattern_type,
-                        array: 0, // Would extract actual array ID
-                        locations: vec![vec![]],
-                        depth: store_depth,
-                    };
+                    let pattern = UpdatePattern { pattern_type };
 
                     self.patterns.push(pattern);
                     self.update_stats(pattern_type, store_depth);
@@ -726,6 +718,7 @@ impl UpdatePatternAnalyzer {
         }
     }
 
+    #[cfg(test)]
     fn update_stats(&mut self, pattern_type: UpdatePatternType, depth: usize) {
         match pattern_type {
             UpdatePatternType::Single => self.stats.num_single += 1,
@@ -738,38 +731,38 @@ impl UpdatePatternAnalyzer {
     }
 
     /// Get detected patterns
+    #[cfg(test)]
     pub fn get_patterns(&self) -> &[UpdatePattern] {
         &self.patterns
     }
 
     /// Get statistics
+    #[cfg(test)]
     pub fn get_stats(&self) -> &UpdatePatternStats {
         &self.stats
-    }
-
-    /// Clear analysis
-    pub fn clear(&mut self) {
-        self.patterns.clear();
-        self.stats = UpdatePatternStats::default();
     }
 }
 
 /// Quantifier complexity analyzer for array formulas
-pub struct QuantifierComplexityAnalyzer {
+#[cfg(test)]
+pub(crate) struct QuantifierComplexityAnalyzer {
     /// Maximum quantifier nesting depth
     max_nesting: usize,
     /// Number of quantifier alternations
     num_alternations: usize,
 }
 
+#[cfg(test)]
 impl Default for QuantifierComplexityAnalyzer {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl QuantifierComplexityAnalyzer {
     /// Create a new analyzer
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             max_nesting: 0,
@@ -778,6 +771,7 @@ impl QuantifierComplexityAnalyzer {
     }
 
     /// Analyze quantifier complexity
+    #[cfg(test)]
     pub fn analyze(&mut self, _formula: TermId) -> QuantifierComplexity {
         // Would analyze formula structure
         QuantifierComplexity {
@@ -787,22 +781,12 @@ impl QuantifierComplexityAnalyzer {
             has_index_quantifiers: true,
         }
     }
-
-    /// Check if complexity is within BMS limits
-    pub fn is_within_bms(&self, config: &BMSFragment) -> bool {
-        self.num_alternations <= config.max_quantifier_alternations
-    }
-
-    /// Reset analysis
-    pub fn reset(&mut self) {
-        self.max_nesting = 0;
-        self.num_alternations = 0;
-    }
 }
 
 /// Quantifier complexity metrics
 #[derive(Debug, Clone)]
-pub struct QuantifierComplexity {
+#[cfg(test)]
+pub(crate) struct QuantifierComplexity {
     /// Maximum nesting depth
     pub max_nesting: usize,
     /// Number of alternations (∀∃ or ∃∀)
@@ -813,6 +797,7 @@ pub struct QuantifierComplexity {
     pub has_index_quantifiers: bool,
 }
 
+#[cfg(test)]
 impl fmt::Display for QuantifierComplexity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Quantifier Complexity:")?;

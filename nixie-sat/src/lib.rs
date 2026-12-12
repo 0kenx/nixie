@@ -136,34 +136,20 @@ extern crate alloc;
 
 mod prelude;
 
-// ======== Always-available modules (no_std compatible) ========
-mod activity;
-mod agility;
 mod allsat;
-mod assumptions;
 mod asymmetric_branching;
-mod autotuning;
 mod backbone;
-mod big;
 mod cardinality;
 mod cce;
 mod chb;
 mod chrono;
-mod chronological_backtrack;
 mod clause;
-mod clause_maintenance;
-mod clause_size_manager;
 #[cfg(feature = "clause-traffic")]
 mod clause_traffic;
-mod community;
-mod community_partition;
 mod config_presets;
 mod cube;
 pub(crate) mod diagnostics;
 mod distillation;
-#[cfg(feature = "std")]
-mod drat_inprocessing;
-mod dynamic_lbd;
 mod dynamic_subsumption;
 mod els;
 mod extended_resolution;
@@ -183,25 +169,19 @@ mod invariants;
 mod kitten;
 mod knobs;
 mod literal;
-mod lookahead;
 mod lrb;
 mod maxsat;
 mod memory;
 mod memory_opt;
-mod ml_branching;
 mod mut_trace;
 mod occurrence;
 pub mod preprocessing;
 mod preprocessing_core;
-mod recursive_minimization;
 #[cfg(feature = "bcp-regions")]
 mod region_stats;
 #[cfg(feature = "std")]
 pub mod relation_factor;
-mod reluctant;
-mod resolution_graph;
 mod restart_model;
-mod smoothed_lbd;
 mod solver;
 mod stabilization;
 mod subsumption;
@@ -209,12 +189,9 @@ mod symmetry;
 #[cfg(feature = "std")]
 pub mod tactics;
 mod trail;
-mod trail_saving;
-mod uip_strategies;
 mod unsat_core;
 mod vivification;
 mod vmtf;
-mod vmtf_queue;
 mod vsids;
 #[cfg(feature = "bcp-groups")]
 mod watch_groups;
@@ -233,25 +210,11 @@ pub mod profiling;
 mod proof;
 
 // ======== Always-available exports ========
-pub use activity::{ActivityStats, ClauseActivityManager, VariableActivityManager};
-pub use agility::{AgilityStats, AgilityTracker};
 pub use allsat::{AllSatEnumerator, EnumerationConfig, EnumerationResult, EnumerationStats, Model};
-pub use assumptions::{
-    Assumption, AssumptionContext, AssumptionCoreMinimizer, AssumptionLevel, AssumptionStack,
-    AssumptionStats,
-};
 pub use asymmetric_branching::{AsymmetricBranching, AsymmetricBranchingStats};
-pub use autotuning::{
-    Autotuner, AutotuningStats, Configuration, Parameter,
-    PerformanceMetrics as TuningPerformanceMetrics, TuningStrategy,
-};
 pub use backbone::{BackboneAlgorithm, BackboneDetector, BackboneFilter, BackboneStats};
-pub use big::{BigStats, BinaryImplicationGraph};
 pub use cardinality::CardinalityEncoder;
 pub use cce::{CceStats, CoveredClauseElimination};
-pub use chronological_backtrack::{
-    BacktrackDecision, ChronoBacktrackConfig, ChronoBacktrackEngine, ChronoBacktrackStats,
-};
 /// Diagnostics (`NIXIE_REASON_STATS`): BCP propagation counts split by whether
 /// the reason clause was learned or original. Process-global atomics so the
 /// stats harness can read them after `solve()`; diagnostic-only.
@@ -367,18 +330,9 @@ visits={} hits={} del={} miss={} sat1={} satr={} moved={} unit={} conf={} swaps=
 }
 
 pub use clause::{Clause, ClauseDatabase, ClauseDatabaseStats, ClauseId, ClauseTier};
-pub use clause_maintenance::{ClauseMaintenance, MaintenanceStats};
-pub use clause_size_manager::{ClauseSizeManager, SizeAdjustmentStrategy, SizeManagerStats};
-pub use community::{
-    Communities, CommunityOrdering, CommunityStats, LouvainDetector, VariableIncidenceGraph,
-};
-pub use community_partition::{CommunityPartition, PartitionStats};
 pub use config_presets::ConfigPreset;
 pub use cube::{Cube, CubeConfig, CubeGenerator, CubeResult, CubeSplittingStrategy, CubeStats};
 pub use distillation::{Distillation, DistillationStats};
-#[cfg(feature = "std")]
-pub use drat_inprocessing::{DratInprocessingConfig, DratInprocessingStats, DratInprocessor};
-pub use dynamic_lbd::{DynamicLbdManager, DynamicLbdStats};
 pub use dynamic_subsumption::{
     DynamicSubsumption, SubsumptionConfig as DynamicSubsumptionConfig, SubsumptionResult,
     SubsumptionStats as DynamicSubsumptionStats,
@@ -387,21 +341,11 @@ pub use els::{ElsStats, EquivalentLiteralSubstitution};
 pub use extended_resolution::{ClauseSubstitution, ExtendedResolution, Extension, ExtensionType};
 pub use gate::{GateDetector, GateStats, GateType};
 pub use hyper_binary::{HbrResult, HyperBinaryResolver, HyperBinaryStats};
-pub use knobs::{FreshSchedule, SatKnobs, SubsumeSchedule};
+pub use knobs::SatKnobs;
 pub use literal::{LBool, Lit, Var};
-pub use lookahead::{LookaheadBranching, LookaheadHeuristic, LookaheadStats};
 pub use maxsat::{MaxSatClause, MaxSatConfig, MaxSatResult, MaxSatSolver, MaxSatStats, Weight};
 pub use memory::{ClauseArena, ClauseRef, MemoryStats};
-pub use memory_opt::{MemoryAction, MemoryOptStats, MemoryOptimizer, SizeClass};
-pub use ml_branching::{MLBranching, MLBranchingConfig, MLBranchingStats};
-pub use occurrence::{OccurrenceList, OccurrenceStats};
 pub use preprocessing_core::Preprocessor;
-pub use recursive_minimization::{RecursiveMinStats, RecursiveMinimizer};
-pub use reluctant::{ReluctantDoubling, ReluctantStats};
-pub use resolution_graph::{
-    GraphStats as ResolutionGraphStats, ResolutionAnalyzer, ResolutionGraph, ResolutionNode,
-};
-pub use smoothed_lbd::{SmoothedLbdStats, SmoothedLbdTracker};
 #[cfg(feature = "bcp-work")]
 pub use solver::PropagationWork;
 pub use solver::{
@@ -420,16 +364,10 @@ pub use symmetry::{
 #[cfg(feature = "std")]
 pub use tactics::{CubeImproveTactic, SymmetryBreakTactic};
 pub use trail::{Reason, Trail};
-pub use trail_saving::{SavedTrail, TrailSavingManager, TrailSavingStats};
-pub use uip_strategies::{UipAnalysisResult, UipAnalyzer, UipConfig, UipStats, UipStrategy};
 pub use unsat_core::UnsatCore;
 pub use vivification::{Vivification, VivificationStats};
 pub use vmtf::{VMTF, VmtfStats};
-pub use vmtf_queue::{VmtfBumpQueue, VmtfBumpStats};
-pub use xor::{
-    GF2Matrix, GF2Row, PropagateResult, XorAddResult, XorClause, XorClauseId, XorConstraint,
-    XorDetector, XorManager, XorPropagator, XorPropagatorStats, XorStrengthening, XorSubsumption,
-};
+pub use xor::GF2Row;
 
 // ======== std-only exports ========
 #[cfg(feature = "std")]
@@ -439,13 +377,13 @@ pub use cube_solver::{
     CubeAndConquer, CubeSolveResult, CubeSolverConfig, CubeSolverStats, ParallelCubeSolver,
 };
 #[cfg(feature = "std")]
+#[cfg(feature = "std")]
 pub use dimacs::{DimacsError, DimacsParser, DimacsWriter};
 #[cfg(feature = "profiling")]
 pub use profiling::{
     ProfilingCategory, ProfilingCategorySnapshot, ProfilingSnapshot, ProfilingStats, ScopedTimer,
 };
-pub use proof::{
-    ConclusionType, LratTranscript, LratTranscriptHandle, MemoryLratTracer, Proof, Tracer,
-};
+pub use proof::{ConclusionType, LratTranscript, LratTranscriptHandle, Proof, Tracer};
 #[cfg(feature = "std")]
-pub use proof::{DratTracer, DratWriter, LratTracer, LratWriter, ProofTrimmer};
+#[cfg(feature = "std")]
+pub use proof::{LratTracer, LratWriter};

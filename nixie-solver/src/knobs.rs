@@ -16,7 +16,7 @@ use nixie_core::knobs::{self, Value};
 /// How the theory manager propagates arithmetic bounds at assertion time
 /// (`NIXIE_BOUND_PROP`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BoundPropMode {
+pub(crate) enum BoundPropMode {
     /// No assertion-time bound propagation.
     Off,
     /// Propagate the direct bound only.

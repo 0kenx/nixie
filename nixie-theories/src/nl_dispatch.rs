@@ -54,13 +54,13 @@ pub enum NlDispatchResult {
 impl NlDispatchResult {
     /// Satisfiable with an empty assignment map (defaults fill gaps).
     #[must_use]
-    pub fn sat_empty() -> Self {
+    pub(crate) fn sat_empty() -> Self {
         Self::Sat(NlSatModel::default())
     }
 
     /// Satisfiable with the given term→value map.
     #[must_use]
-    pub fn sat_with(assignments: HashMap<TermId, BigRational>) -> Self {
+    pub(crate) fn sat_with(assignments: HashMap<TermId, BigRational>) -> Self {
         Self::Sat(NlSatModel {
             assignments,
             algebraic: FxHashMap::default(),
@@ -68,24 +68,12 @@ impl NlDispatchResult {
         })
     }
 
-    /// Satisfiable with numeric assignments AND the Boolean values the
-    /// search decided (see [`NlSatModel::truths`]).
-    #[must_use]
-    pub fn sat_with_truths(
-        assignments: HashMap<TermId, BigRational>,
-        truths: HashMap<TermId, bool>,
-    ) -> Self {
-        Self::Sat(NlSatModel {
-            assignments,
-            algebraic: FxHashMap::default(),
-            truths,
-        })
-    }
-
     /// A `Sat` whose witness is algebraic: exact `root-obj` values for every
     /// variable, no rational channel. (Upstream v0.3.3.)
     #[must_use]
-    pub fn sat_algebraic(algebraic: FxHashMap<TermId, crate::nl_witness::NlWitnessValue>) -> Self {
+    pub(crate) fn sat_algebraic(
+        algebraic: FxHashMap<TermId, crate::nl_witness::NlWitnessValue>,
+    ) -> Self {
         Self::Sat(NlSatModel {
             assignments: HashMap::new(),
             algebraic,

@@ -268,7 +268,7 @@ impl LiaSolver {
     /// Root cuts asserted by this method are *not* retracted: they are valid
     /// inequalities of the constraint set present at the entry scope, so they
     /// belong to that scope and are undone by the caller's own `pop`.
-    pub fn check_balanced(&mut self) -> Result<Option<FxHashMap<VarId, Rational64>>> {
+    pub(crate) fn check_balanced(&mut self) -> Result<Option<FxHashMap<VarId, Rational64>>> {
         let entry_depth = self.simplex.scope_depth();
         let outcome = self.check_balanced_inner();
         debug_assert_eq!(
@@ -395,7 +395,7 @@ impl LiaSolver {
     }
 
     /// Find the first fractional variable (fastest, but may not be optimal)
-    pub fn find_first_fractional(&self) -> Option<(VarId, Rational64)> {
+    pub(crate) fn find_first_fractional(&self) -> Option<(VarId, Rational64)> {
         for &var in self.int_vars.keys() {
             let value = self.simplex.value(var);
             if !value.is_integer() {
@@ -407,7 +407,7 @@ impl LiaSolver {
 
     /// Find the most fractional variable (closest to 0.5)
     /// This heuristic prefers variables that are "most uncertain"
-    pub fn find_most_fractional(&self) -> Option<(VarId, Rational64)> {
+    pub(crate) fn find_most_fractional(&self) -> Option<(VarId, Rational64)> {
         let mut best_var = None;
         let mut best_fractionality = 0.0;
 
@@ -430,7 +430,7 @@ impl LiaSolver {
 
     /// Find variable using pseudo-cost heuristic
     /// Pseudo-cost estimates the expected objective change when branching on a variable
-    pub fn find_pseudo_cost_var(&self) -> Option<(VarId, Rational64)> {
+    pub(crate) fn find_pseudo_cost_var(&self) -> Option<(VarId, Rational64)> {
         let mut best_var = None;
         let mut best_score = -1.0;
 
@@ -494,7 +494,7 @@ impl LiaSolver {
     /// branch-and-bound tree size by 20-50%, leading to faster overall solving.
     ///
     /// Reference: Achterberg (2007) "Constraint Integer Programming"
-    pub fn find_strong_branching_var(&self) -> Option<(VarId, Rational64)> {
+    pub(crate) fn find_strong_branching_var(&self) -> Option<(VarId, Rational64)> {
         // Collect all fractional variables with their values
         let mut candidates: Vec<(VarId, Rational64)> = self
             .int_vars

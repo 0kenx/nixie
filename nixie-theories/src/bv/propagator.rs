@@ -126,7 +126,7 @@ impl Interval {
 
     /// Propagate subtraction: c = a - b
     #[must_use]
-    pub fn propagate_sub(a: &Interval, b: &Interval) -> Interval {
+    pub(crate) fn propagate_sub(a: &Interval, b: &Interval) -> Interval {
         assert_eq!(a.width, b.width);
 
         let lower = a.lower.wrapping_sub(b.upper);
@@ -137,7 +137,7 @@ impl Interval {
 
     /// Propagate bitwise AND: c = a & b
     #[must_use]
-    pub fn propagate_and(a: &Interval, b: &Interval) -> Interval {
+    pub(crate) fn propagate_and(a: &Interval, b: &Interval) -> Interval {
         assert_eq!(a.width, b.width);
 
         // Conservative: result is at most min(a.upper, b.upper)
@@ -148,7 +148,7 @@ impl Interval {
 
     /// Propagate bitwise OR: c = a | b
     #[must_use]
-    pub fn propagate_or(a: &Interval, b: &Interval) -> Interval {
+    pub(crate) fn propagate_or(a: &Interval, b: &Interval) -> Interval {
         assert_eq!(a.width, b.width);
 
         // Conservative: result is at least max(a.lower, b.lower)
@@ -160,7 +160,7 @@ impl Interval {
 
     /// Propagate left shift: c = a << b
     #[must_use]
-    pub fn propagate_shl(a: &Interval, b: &Interval) -> Interval {
+    pub(crate) fn propagate_shl(a: &Interval, b: &Interval) -> Interval {
         assert_eq!(a.width, b.width);
 
         if b.is_singleton() {
@@ -176,7 +176,7 @@ impl Interval {
 
     /// Propagate logical right shift: c = a >> b
     #[must_use]
-    pub fn propagate_lshr(a: &Interval, b: &Interval) -> Interval {
+    pub(crate) fn propagate_lshr(a: &Interval, b: &Interval) -> Interval {
         assert_eq!(a.width, b.width);
 
         if b.is_singleton() {
@@ -210,7 +210,7 @@ impl Interval {
 
     /// Propagate unsigned division: c = a / b
     #[must_use]
-    pub fn propagate_udiv(a: &Interval, b: &Interval) -> Interval {
+    pub(crate) fn propagate_udiv(a: &Interval, b: &Interval) -> Interval {
         assert_eq!(a.width, b.width);
 
         // Division by zero is undefined, so we assume b.lower > 0
@@ -226,7 +226,7 @@ impl Interval {
 
     /// Propagate unsigned remainder: c = a % b
     #[must_use]
-    pub fn propagate_urem(a: &Interval, b: &Interval) -> Interval {
+    pub(crate) fn propagate_urem(a: &Interval, b: &Interval) -> Interval {
         assert_eq!(a.width, b.width);
 
         // a % b < b, so the upper bound is b.upper - 1
@@ -240,7 +240,7 @@ impl Interval {
 
     /// Propagate bitwise XOR: c = a ^ b
     #[must_use]
-    pub fn propagate_xor(a: &Interval, b: &Interval) -> Interval {
+    pub(crate) fn propagate_xor(a: &Interval, b: &Interval) -> Interval {
         assert_eq!(a.width, b.width);
 
         // Conservative: result could be any value
@@ -251,7 +251,7 @@ impl Interval {
 
     /// Propagate bitwise NOT: c = ~a
     #[must_use]
-    pub fn propagate_not(a: &Interval) -> Interval {
+    pub(crate) fn propagate_not(a: &Interval) -> Interval {
         let mask = if a.width == 64 {
             u64::MAX
         } else {
@@ -265,42 +265,6 @@ impl Interval {
         Interval::new(lower, upper, a.width)
     }
 
-    /// Propagate sign extension: extend 'a' from 'from_width' to 'to_width'
-    #[must_use]
-    pub fn propagate_sign_extend(a: &Interval, from_width: u32, to_width: u32) -> Interval {
-        if from_width >= to_width {
-            return a.clone();
-        }
-
-        let sign_bit = 1u64 << (from_width - 1);
-
-        // Check if lower has sign bit set
-        let lower = if (a.lower & sign_bit) != 0 {
-            // Negative number, extend with 1s
-            let extension = ((1u64 << to_width) - 1) ^ ((1u64 << from_width) - 1);
-            a.lower | extension
-        } else {
-            a.lower
-        };
-
-        // Check if upper has sign bit set
-        let upper = if (a.upper & sign_bit) != 0 {
-            let extension = ((1u64 << to_width) - 1) ^ ((1u64 << from_width) - 1);
-            a.upper | extension
-        } else {
-            a.upper
-        };
-
-        Interval::new(lower, upper, to_width)
-    }
-
-    /// Propagate zero extension: extend 'a' from 'from_width' to 'to_width'
-    #[must_use]
-    pub fn propagate_zero_extend(a: &Interval, _from_width: u32, to_width: u32) -> Interval {
-        // Zero extension just adds zeros to the high bits
-        Interval::new(a.lower, a.upper, to_width)
-    }
-
     /// Backward propagation for addition: given c = a + b and interval for c,
     /// refine intervals for a and b
     ///
@@ -308,7 +272,8 @@ impl Interval {
     /// - Forward: c = a + b
     /// - Backward: a = c - b, b = c - a
     #[must_use]
-    pub fn refine_add(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
+    #[cfg(test)]
+    pub(crate) fn refine_add(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
         assert_eq!(a.width, b.width);
         assert_eq!(a.width, c.width);
 
@@ -325,32 +290,13 @@ impl Interval {
         (refined_a, refined_b)
     }
 
-    /// Backward propagation for subtraction: given c = a - b and interval for c,
-    /// refine intervals for a and b
-    #[must_use]
-    pub fn refine_sub(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
-        assert_eq!(a.width, b.width);
-        assert_eq!(a.width, c.width);
-
-        // Refine a: a = c + b
-        let a_lower = c.lower.wrapping_add(b.lower);
-        let a_upper = c.upper.wrapping_add(b.upper);
-        let refined_a = Interval::new(a_lower.max(a.lower), a_upper.min(a.upper), a.width);
-
-        // Refine b: b = a - c
-        let b_lower = a.lower.wrapping_sub(c.upper);
-        let b_upper = a.upper.wrapping_sub(c.lower);
-        let refined_b = Interval::new(b_lower.max(b.lower), b_upper.min(b.upper), b.width);
-
-        (refined_a, refined_b)
-    }
-
     /// Backward propagation for multiplication: given c = a * b and interval for c,
     /// refine intervals for a and b
     ///
     /// This is more conservative than addition/subtraction due to wrapping
     #[must_use]
-    pub fn refine_mul(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
+    #[cfg(test)]
+    pub(crate) fn refine_mul(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
         assert_eq!(a.width, b.width);
         assert_eq!(a.width, c.width);
 
@@ -379,7 +325,8 @@ impl Interval {
     /// For AND operation, we can derive tighter bounds by analyzing which bits
     /// must be 0 or 1 in the result
     #[must_use]
-    pub fn refine_and(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
+    #[cfg(test)]
+    pub(crate) fn refine_and(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
         assert_eq!(a.width, b.width);
         assert_eq!(a.width, c.width);
 
@@ -398,7 +345,8 @@ impl Interval {
     /// OR can only set bits, never clear them
     /// So if a bit is 0 in c, it must be 0 in both a and b
     #[must_use]
-    pub fn refine_or(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
+    #[cfg(test)]
+    pub(crate) fn refine_or(c: &Interval, a: &Interval, b: &Interval) -> (Interval, Interval) {
         assert_eq!(a.width, b.width);
         assert_eq!(a.width, c.width);
 
@@ -489,7 +437,8 @@ impl WordLevelPropagator {
 
     /// Get the interval for a term
     #[must_use]
-    pub fn get_interval(&self, term: TermId) -> Option<&Interval> {
+    #[cfg(test)]
+    pub(crate) fn get_interval(&self, term: TermId) -> Option<&Interval> {
         self.intervals.get(&term)
     }
 

@@ -269,22 +269,6 @@ impl QuantifiedFormula {
         }
     }
 
-    /// Create with explicit weight
-    #[must_use]
-    pub fn with_weight(
-        vars: Vec<VarId>,
-        body: TermId,
-        triggers: Vec<Trigger>,
-        weight: u32,
-    ) -> Self {
-        Self {
-            vars,
-            body,
-            triggers,
-            weight,
-        }
-    }
-
     /// Get the quantified variables
     #[must_use]
     pub fn vars(&self) -> &[VarId] {
@@ -330,6 +314,7 @@ pub struct EMatchEngine {
     /// Model values for Model-Based Quantifier Instantiation (MBQI)
     model: FxHashMap<TermId, TermId>,
     /// Enable MBQI
+    #[cfg(test)]
     use_mbqi: bool,
 }
 
@@ -352,22 +337,9 @@ impl EMatchEngine {
             relevant_terms: FxHashSet::default(),
             use_relevance_filter: false,
             model: FxHashMap::default(),
+            #[cfg(test)]
             use_mbqi: false,
         }
-    }
-
-    /// Enable relevance filtering
-    ///
-    /// When enabled, E-matching will only generate instantiations using relevant terms.
-    /// This reduces the number of irrelevant quantifier instantiations, which is crucial
-    /// for scalability in practice.
-    ///
-    /// Relevance is typically determined by:
-    /// - Terms appearing in the original formula
-    /// - Terms involved in recent conflicts
-    /// - Terms in the current partial model
-    pub fn enable_relevance_filtering(&mut self, enable: bool) {
-        self.use_relevance_filter = enable;
     }
 
     /// Mark a term as relevant
@@ -379,16 +351,6 @@ impl EMatchEngine {
     /// - Terms in the current theory assignment
     pub fn mark_relevant(&mut self, term: TermId) {
         self.relevant_terms.insert(term);
-    }
-
-    /// Mark multiple terms as relevant
-    pub fn mark_relevant_batch(&mut self, terms: &[TermId]) {
-        self.relevant_terms.extend(terms.iter().copied());
-    }
-
-    /// Clear relevance information
-    pub fn clear_relevance(&mut self) {
-        self.relevant_terms.clear();
     }
 
     /// Check if a term is relevant
@@ -412,7 +374,8 @@ impl EMatchEngine {
     /// for handling quantifiers in practice.
     ///
     /// Reference: "Efficient E-Matching for SMT Solvers" by de Moura & Bjørner (2007)
-    pub fn enable_mbqi(&mut self, enable: bool) {
+    #[cfg(test)]
+    pub(crate) fn enable_mbqi(&mut self, enable: bool) {
         self.use_mbqi = enable;
     }
 
@@ -425,7 +388,8 @@ impl EMatchEngine {
     }
 
     /// Update a single model value
-    pub fn set_model_value(&mut self, term: TermId, value: TermId) {
+    #[cfg(test)]
+    pub(crate) fn set_model_value(&mut self, term: TermId, value: TermId) {
         self.model.insert(term, value);
     }
 
@@ -433,11 +397,6 @@ impl EMatchEngine {
     #[must_use]
     pub fn get_model_value(&self, term: TermId) -> Option<TermId> {
         self.model.get(&term).copied()
-    }
-
-    /// Clear the model
-    pub fn clear_model(&mut self) {
-        self.model.clear();
     }
 
     /// Perform Model-Based Quantifier Instantiation.
@@ -451,7 +410,8 @@ impl EMatchEngine {
     /// in the model. Downstream consumers (the theory/solver driving
     /// instantiation) are responsible for checking whether an instantiated
     /// formula is actually violated before relying on it.
-    pub fn mbqi_instantiate(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn mbqi_instantiate(&mut self) {
         if !self.use_mbqi || self.model.is_empty() {
             return;
         }
@@ -486,6 +446,7 @@ impl EMatchEngine {
     /// a returned witness is a genuine counter-example (e.g. by asserting
     /// the instantiated body and observing a conflict) rather than treating
     /// `Some(_)` as verified.
+    #[cfg(test)]
     fn find_counter_example(&self, formula: &QuantifiedFormula) -> Option<Substitution> {
         if formula.vars().is_empty() {
             return None;
@@ -734,11 +695,6 @@ impl EMatchEngine {
         &self.instantiations
     }
 
-    /// Clear instantiations
-    pub fn clear_instantiations(&mut self) {
-        self.instantiations.clear();
-    }
-
     /// Reset the engine
     pub fn reset(&mut self) {
         self.formulas.clear();
@@ -761,7 +717,8 @@ impl EMatchEngine {
     /// class as interchangeable. Successful matches are deduplicated using
     /// canonical E-graph representatives before being appended to
     /// `self.instantiations`.
-    pub fn match_all_egraph(&mut self, solver: &super::solver::EufSolver) {
+    #[cfg(test)]
+    pub(crate) fn match_all_egraph(&mut self, solver: &super::solver::EufSolver) {
         // Deduplication set: for each formula index, collect the canonical
         // substitution keys we have already generated.
         let mut seen: FxHashMap<usize, FxHashSet<Vec<TermId>>> = FxHashMap::default();
@@ -824,6 +781,7 @@ impl EMatchEngine {
     /// For multi-pattern triggers, matching is iterative: we start with
     /// substitutions from the first pattern, then extend each one by matching
     /// subsequent patterns.
+    #[cfg(test)]
     fn match_trigger_egraph(
         &self,
         trigger: &Trigger,
@@ -856,6 +814,7 @@ impl EMatchEngine {
     /// - For `Pattern::App { func, args }`: iterate over all E-graph nodes whose
     ///   function symbol (as a u32) matches `func.raw()`, then recursively match
     ///   argument patterns, checking E-class equivalence for already-bound variables.
+    #[cfg(test)]
     fn match_pattern_egraph(
         &self,
         pattern: &Pattern,
@@ -930,6 +889,7 @@ impl EMatchEngine {
     /// Nested operands are pushed in reverse so they are matched left to
     /// right and before the next sibling – the order the recursive descent
     /// used.
+    #[cfg(test)]
     fn match_args_egraph(
         &self,
         patterns: &[Pattern],
@@ -999,28 +959,6 @@ impl EMatchEngine {
         }
 
         Some(subst)
-    }
-}
-
-/// Code tree for efficient pattern matching
-///
-/// A code tree is a compiled representation of patterns that allows for
-/// efficient matching against the E-graph.
-#[derive(Debug)]
-pub struct CodeTree {}
-
-impl CodeTree {
-    /// Build a code tree from patterns
-    #[must_use]
-    pub fn build(_patterns: &[Pattern]) -> Self {
-        // Placeholder for code tree construction
-        Self {}
-    }
-
-    /// Execute the code tree
-    pub fn execute(&self, _engine: &EMatchEngine) -> Vec<Substitution> {
-        // Placeholder for code tree execution
-        Vec::new()
     }
 }
 

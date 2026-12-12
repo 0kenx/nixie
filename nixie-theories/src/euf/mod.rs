@@ -8,13 +8,10 @@ mod proof;
 mod solver;
 mod union_find;
 
-pub use ematching::{
-    CodeTree, EMatchEngine, Pattern, QuantifiedFormula, Substitution, Trigger, VarId,
-};
+pub use ematching::{EMatchEngine, Pattern, QuantifiedFormula, Substitution, Trigger, VarId};
 pub use incremental::{
-    AnalysisData, ConstValue, EClass, EClassId, EGraph, EGraphBuilder, EGraphConfig, EGraphStats,
-    ENode, TheoryPropagator,
+    AnalysisData, ConstValue, EClass, EClassId, EGraph, EGraphConfig, EGraphStats, ENode,
 };
-pub use proof::{Conflict, ProofForest, ProofManager, ProofStep};
-pub use solver::{ClassMembers, ENodeFingerprint, EufSolver, FuncAppEntry, FunctionProperties};
+pub use proof::{Conflict, ProofStep};
+pub use solver::{ClassMembers, EufSolver, FuncAppEntry, FunctionProperties};
 pub use union_find::UnionFind;

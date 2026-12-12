@@ -16,8 +16,11 @@
 
 use crate::prelude::*;
 use core::fmt;
+use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_core::ast::traversal::contains_term;
-use nixie_core::ast::{TermId, TermKind, TermManager};
+#[cfg(test)]
+use nixie_core::ast::{TermKind, TermManager};
 use nixie_core::error::{NixieError, Result};
 
 /// Quantifier type in array context
@@ -68,7 +71,7 @@ impl QuantifiedVar {
     }
 
     /// Check if this is existentially quantified
-    pub fn is_existential(&self) -> bool {
+    pub(crate) fn is_existential(&self) -> bool {
         self.qtype == QuantifierType::Exists
     }
 }
@@ -101,8 +104,6 @@ pub enum ArrayQuantifierPattern {
 
 /// Quantifier elimination context
 pub struct QuantifierEliminationContext {
-    /// Quantified variables
-    quantified_vars: Vec<QuantifiedVar>,
     /// Free variables
     free_vars: FxHashSet<u32>,
     /// Skolem functions/constants introduced
@@ -136,7 +137,6 @@ impl QuantifierEliminationContext {
     /// Create a new quantifier elimination context
     pub fn new() -> Self {
         Self {
-            quantified_vars: Vec::new(),
             free_vars: FxHashSet::default(),
             skolem_functions: FxHashMap::default(),
             patterns: Vec::new(),
@@ -144,13 +144,9 @@ impl QuantifierEliminationContext {
         }
     }
 
-    /// Register a quantified variable
-    pub fn register_quantified_var(&mut self, var: QuantifiedVar) {
-        self.quantified_vars.push(var);
-    }
-
     /// Register a free variable
-    pub fn register_free_var(&mut self, var_id: u32) {
+    #[cfg(test)]
+    pub(crate) fn register_free_var(&mut self, var_id: u32) {
         self.free_vars.insert(var_id);
     }
 
@@ -185,7 +181,8 @@ impl QuantifierEliminationContext {
     }
 
     /// Find dependencies of a quantified variable (free variables in the formula)
-    pub fn find_dependencies(&self, _var_id: u32) -> Vec<u32> {
+    #[cfg(test)]
+    pub(crate) fn find_dependencies(&self, _var_id: u32) -> Vec<u32> {
         // Return all free variables as dependencies
         self.free_vars.iter().copied().collect()
     }
@@ -202,7 +199,6 @@ impl QuantifierEliminationContext {
 
     /// Clear the context
     pub fn clear(&mut self) {
-        self.quantified_vars.clear();
         self.free_vars.clear();
         self.skolem_functions.clear();
         self.patterns.clear();
@@ -236,7 +232,8 @@ impl ArrayQuantifierEliminator {
     /// 1. If φ contains (A = store(B, i, v)), substitute A with store(B, i, v)
     /// 2. If φ contains select(A, i) = t, introduce fresh array B and substitute A with store(B, i, t)
     /// 3. For complex cases, use model-based projection
-    pub fn eliminate_existential_array(
+    #[cfg(test)]
+    pub(crate) fn eliminate_existential_array(
         &mut self,
         array_var: u32,
         formula: TermId,
@@ -247,7 +244,6 @@ impl ArrayQuantifierEliminator {
         if self.find_array_equality(array_var, formula).is_some() {
             return Ok(EliminationResult {
                 eliminated_var: array_var,
-                result_formula: formula,
                 auxiliary_vars: Vec::new(),
                 auxiliary_constraints: Vec::new(),
             });
@@ -263,6 +259,7 @@ impl ArrayQuantifierEliminator {
     }
 
     /// Find an equality A = t in the formula
+    #[cfg(test)]
     fn find_array_equality(&self, _array_var: u32, _formula: TermId) -> Option<TermId> {
         // Placeholder: would analyze formula to find equalities
         None
@@ -276,6 +273,7 @@ impl ArrayQuantifierEliminator {
     /// (`Ok(None)`). The real read-over-write reduction is implemented by
     /// [`ArrayQuantifierEliminator::eliminate_existential_over_terms`], which
     /// operates on genuine [`TermId`]s via a [`TermManager`].
+    #[cfg(test)]
     fn solve_select_equation(
         &mut self,
         _array_var: u32,
@@ -291,78 +289,18 @@ impl ArrayQuantifierEliminator {
     /// substitution (the quantifier is *not* eliminated) instead of a
     /// fabricated fresh-array substitution that a caller could mistake for a
     /// sound projection.
+    #[cfg(test)]
     fn model_based_projection(
         &mut self,
         array_var: u32,
-        formula: TermId,
+        _formula: TermId,
     ) -> Result<EliminationResult> {
         Ok(EliminationResult {
             eliminated_var: array_var,
-            result_formula: formula,
 
             auxiliary_vars: Vec::new(),
             auxiliary_constraints: Vec::new(),
         })
-    }
-
-    /// Eliminate universal quantifiers using instantiation
-    ///
-    /// For ∀i. φ(i), find relevant instantiation terms and generate instances
-    pub fn eliminate_universal_index(
-        &mut self,
-        index_var: u32,
-        _formula: TermId,
-    ) -> Result<Vec<TermId>> {
-        // Collect relevant index terms for instantiation
-        let instantiation_terms = self.collect_index_terms(index_var);
-
-        // Generate instances
-        let mut instances = Vec::new();
-        for term in instantiation_terms {
-            let _instance = self.instantiate_formula(index_var, term);
-            instances.push(term); // Placeholder
-        }
-
-        Ok(instances)
-    }
-
-    /// Collect relevant index terms for instantiation
-    fn collect_index_terms(&self, _index_var: u32) -> Vec<TermId> {
-        // Would collect index terms from select and store operations
-        Vec::new()
-    }
-
-    /// Instantiate a formula with a specific term.
-    ///
-    /// The index-only layer cannot perform a term-level substitution (it has no
-    /// term manager), so it honestly returns the formula unchanged rather than
-    /// the fabricated `TermId::new(0)`. Real instantiation happens through the
-    /// term manager (`TermManager::substitute`).
-    fn instantiate_formula(&self, _var: u32, formula: TermId) -> TermId {
-        formula
-    }
-
-    /// Register an extensionality obligation `(∀i. select(A,i)=select(B,i)) → A=B`.
-    ///
-    /// This records the extensionality pattern for later term-level handling.
-    /// Without a term manager it cannot build the conclusion term `A = B`, so it
-    /// returns `None` (obligation registered, conclusion not synthesized) rather
-    /// than a fabricated `TermId::new(0)`. Use
-    /// [`ArrayQuantifierEliminator::extensionality_conclusion`] to build the real
-    /// `A = B` term when a manager and the array terms are available.
-    pub fn eliminate_extensionality(
-        &mut self,
-        index_var: u32,
-        array1: u32,
-        array2: u32,
-    ) -> Result<Option<TermId>> {
-        self.context
-            .add_pattern(ArrayQuantifierPattern::ExtensionalityPattern {
-                array1,
-                array2,
-                index_var,
-            });
-        Ok(None)
     }
 
     /// Build the extensionality conclusion `array1 = array2` over real terms.
@@ -370,7 +308,8 @@ impl ArrayQuantifierEliminator {
     /// This is the term-level counterpart of [`Self::eliminate_extensionality`]:
     /// given a term manager and the two array terms, it constructs the genuine
     /// equality term (the sound conclusion of the extensionality rule).
-    pub fn extensionality_conclusion(
+    #[cfg(test)]
+    pub(crate) fn extensionality_conclusion(
         &self,
         manager: &mut TermManager,
         array1: TermId,
@@ -394,7 +333,8 @@ impl ArrayQuantifierEliminator {
     /// no placeholder term is ever fabricated.
     ///
     /// Reference: Z3's qe_array_plugin.cpp (`store`/`select` projection).
-    pub fn eliminate_existential_over_terms(
+    #[cfg(test)]
+    pub(crate) fn eliminate_existential_over_terms(
         &mut self,
         manager: &mut TermManager,
         array: TermId,
@@ -429,11 +369,12 @@ impl ArrayQuantifierEliminator {
         }
 
         // No supported pattern: retain the quantifier honestly.
-        ArrayQeOutcome::Residual { array, formula }
+        ArrayQeOutcome::Residual {}
     }
 
     /// Find a top-level conjunct `array = t` (or `t = array`) whose right-hand
     /// side `t` does not itself mention `array`.
+    #[cfg(test)]
     fn find_defining_equality(
         manager: &TermManager,
         array: TermId,
@@ -454,6 +395,7 @@ impl ArrayQuantifierEliminator {
 
     /// Find a top-level conjunct `select(array, i) = t` (either operand order)
     /// with `i` and `t` free of `array`. Returns `(i, t)`.
+    #[cfg(test)]
     fn find_select_equation(
         manager: &TermManager,
         array: TermId,
@@ -477,6 +419,7 @@ impl ArrayQuantifierEliminator {
 
     /// Split a formula into its top-level conjuncts (a non-`And` formula is a
     /// single conjunct).
+    #[cfg(test)]
     fn conjuncts(manager: &TermManager, formula: TermId) -> Vec<TermId> {
         match manager.get(formula).map(|t| t.kind.clone()) {
             Some(TermKind::And(args)) => args.to_vec(),
@@ -506,7 +449,8 @@ impl ArrayQuantifierEliminator {
 /// genuine [`TermId`]s produced through a [`TermManager`]. It is either a real
 /// eliminated formula or an honest residual – never a fabricated placeholder.
 #[derive(Debug, Clone)]
-pub enum ArrayQeOutcome {
+#[cfg(test)]
+pub(crate) enum ArrayQeOutcome {
     /// The existential array was eliminated; `formula` no longer mentions it.
     /// Any freshly introduced auxiliary array variables are listed.
     Eliminated {
@@ -516,17 +460,14 @@ pub enum ArrayQeOutcome {
         aux_arrays: Vec<TermId>,
     },
     /// No supported read-over-write pattern applied; the quantifier is retained.
-    Residual {
-        /// The array that could not be eliminated.
-        array: TermId,
-        /// The formula, unchanged.
-        formula: TermId,
-    },
+    Residual {},
 }
 
+#[cfg(test)]
 impl ArrayQeOutcome {
     /// Whether the array was actually eliminated.
     #[must_use]
+    #[cfg(test)]
     pub fn is_eliminated(&self) -> bool {
         matches!(self, ArrayQeOutcome::Eliminated { .. })
     }
@@ -534,11 +475,10 @@ impl ArrayQeOutcome {
 
 /// Result of quantifier elimination
 #[derive(Debug, Clone)]
-pub struct EliminationResult {
+#[cfg(test)]
+pub(crate) struct EliminationResult {
     /// The variable that was eliminated
     pub eliminated_var: u32,
-    /// The resulting formula (after elimination)
-    pub result_formula: TermId,
     /// Auxiliary variables introduced
     pub auxiliary_vars: Vec<u32>,
     /// Auxiliary constraints added
@@ -546,32 +486,31 @@ pub struct EliminationResult {
 }
 
 /// Decidable fragment analyzer for arrays
-pub struct ArrayFragmentAnalyzer {
+#[cfg(test)]
+pub(crate) struct ArrayFragmentAnalyzer {
     /// Fragment classification cache
     fragment_cache: FxHashMap<TermId, ArrayFragment>,
 }
 
 /// Types of array formula fragments
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ArrayFragment {
+#[cfg(test)]
+pub(crate) enum ArrayFragment {
     /// Bradley-Manna-Sipma fragment (quantifier-free with limited nesting)
     BradleyMannaSipma,
-    /// Array Property Fragment (APF)
-    ArrayProperty,
-    /// Monadic fragment
-    Monadic,
-    /// Full theory (undecidable in general)
-    Full,
 }
 
+#[cfg(test)]
 impl Default for ArrayFragmentAnalyzer {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl ArrayFragmentAnalyzer {
     /// Create a new fragment analyzer
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             fragment_cache: FxHashMap::default(),
@@ -579,6 +518,7 @@ impl ArrayFragmentAnalyzer {
     }
 
     /// Classify a formula into a fragment
+    #[cfg(test)]
     pub fn classify(&mut self, formula: TermId) -> ArrayFragment {
         if let Some(&fragment) = self.fragment_cache.get(&formula) {
             return fragment;
@@ -591,6 +531,7 @@ impl ArrayFragmentAnalyzer {
     }
 
     /// Analyze formula structure
+    #[cfg(test)]
     fn analyze_formula(&self, _formula: TermId) -> ArrayFragment {
         // Simplified: would analyze formula structure
         // Check for:
@@ -599,32 +540,11 @@ impl ArrayFragmentAnalyzer {
         // - Index variable dependencies
         ArrayFragment::BradleyMannaSipma
     }
-
-    /// Check if a formula is in the Bradley-Manna-Sipma fragment
-    ///
-    /// BMS fragment characteristics:
-    /// - Quantifier-free or limited quantification
-    /// - Bounded array updates
-    /// - Simple index expressions
-    pub fn is_bradley_manna_sipma(&mut self, formula: TermId) -> bool {
-        matches!(self.classify(formula), ArrayFragment::BradleyMannaSipma)
-    }
-
-    /// Check if a formula is in a decidable fragment
-    pub fn is_decidable(&mut self, formula: TermId) -> bool {
-        !matches!(self.classify(formula), ArrayFragment::Full)
-    }
-
-    /// Clear the cache
-    pub fn clear(&mut self) {
-        self.fragment_cache.clear();
-    }
 }
 
 /// Quantifier instantiation strategy
-pub struct QuantifierInstantiationStrategy {
-    /// E-matching patterns
-    e_matching_patterns: Vec<EMatchingPattern>,
+#[cfg(test)]
+pub(crate) struct QuantifierInstantiationStrategy {
     /// Trigger terms for instantiation
     trigger_terms: FxHashMap<u32, Vec<TermId>>,
     /// Instantiation heuristic
@@ -633,13 +553,10 @@ pub struct QuantifierInstantiationStrategy {
 
 /// E-matching pattern for quantifier instantiation
 #[derive(Debug, Clone)]
-pub struct EMatchingPattern {
+#[cfg(test)]
+pub(crate) struct EMatchingPattern {
     /// Quantified variables bound by this pattern
     pub bound_vars: Vec<u32>,
-    /// Pattern term
-    pub pattern: TermId,
-    /// Body formula
-    pub body: TermId,
 }
 
 /// Instantiation heuristic
@@ -653,44 +570,39 @@ pub enum InstantiationHeuristic {
     ModelBased,
 }
 
+#[cfg(test)]
 impl Default for QuantifierInstantiationStrategy {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl QuantifierInstantiationStrategy {
     /// Create a new instantiation strategy
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
-            e_matching_patterns: Vec::new(),
             trigger_terms: FxHashMap::default(),
             heuristic: InstantiationHeuristic::Conservative,
         }
     }
 
-    /// Add an e-matching pattern
-    pub fn add_pattern(&mut self, pattern: EMatchingPattern) {
-        self.e_matching_patterns.push(pattern);
-    }
-
     /// Register a trigger term
-    pub fn register_trigger(&mut self, var: u32, term: TermId) {
+    #[cfg(test)]
+    pub(crate) fn register_trigger(&mut self, var: u32, term: TermId) {
         self.trigger_terms.entry(var).or_default().push(term);
     }
 
     /// Set instantiation heuristic
-    pub fn set_heuristic(&mut self, heuristic: InstantiationHeuristic) {
+    #[cfg(test)]
+    pub(crate) fn set_heuristic(&mut self, heuristic: InstantiationHeuristic) {
         self.heuristic = heuristic;
     }
 
-    /// Get instantiation heuristic
-    pub fn get_heuristic(&self) -> InstantiationHeuristic {
-        self.heuristic
-    }
-
     /// Find instantiations for a pattern
-    pub fn find_instantiations(&self, pattern: &EMatchingPattern) -> Vec<Vec<TermId>> {
+    #[cfg(test)]
+    pub(crate) fn find_instantiations(&self, pattern: &EMatchingPattern) -> Vec<Vec<TermId>> {
         let mut instantiations = Vec::new();
 
         // For each bound variable, collect possible instantiation terms
@@ -718,6 +630,7 @@ impl QuantifierInstantiationStrategy {
     }
 
     /// Filter instantiations based on heuristic
+    #[cfg(test)]
     fn filter_instantiations(&self, instantiations: Vec<Vec<TermId>>) -> Vec<Vec<TermId>> {
         match self.heuristic {
             InstantiationHeuristic::Conservative => {
@@ -734,30 +647,28 @@ impl QuantifierInstantiationStrategy {
             }
         }
     }
-
-    /// Clear all data
-    pub fn clear(&mut self) {
-        self.e_matching_patterns.clear();
-        self.trigger_terms.clear();
-    }
 }
 
 /// Index term collector for quantifier instantiation
-pub struct IndexTermCollector {
+#[cfg(test)]
+pub(crate) struct IndexTermCollector {
     /// Collected index terms
     index_terms: FxHashSet<TermId>,
     /// Index terms by sort
     terms_by_sort: FxHashMap<u32, FxHashSet<TermId>>,
 }
 
+#[cfg(test)]
 impl Default for IndexTermCollector {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl IndexTermCollector {
     /// Create a new index term collector
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             index_terms: FxHashSet::default(),
@@ -766,18 +677,15 @@ impl IndexTermCollector {
     }
 
     /// Add an index term
+    #[cfg(test)]
     pub fn add_term(&mut self, term: TermId, sort: u32) {
         self.index_terms.insert(term);
         self.terms_by_sort.entry(sort).or_default().insert(term);
     }
 
-    /// Get all index terms
-    pub fn get_all_terms(&self) -> Vec<TermId> {
-        self.index_terms.iter().copied().collect()
-    }
-
     /// Get index terms of a specific sort
-    pub fn get_terms_of_sort(&self, sort: u32) -> Vec<TermId> {
+    #[cfg(test)]
+    pub(crate) fn get_terms_of_sort(&self, sort: u32) -> Vec<TermId> {
         self.terms_by_sort
             .get(&sort)
             .map(|set| set.iter().copied().collect())
@@ -785,44 +693,41 @@ impl IndexTermCollector {
     }
 
     /// Get number of collected terms
+    #[cfg(test)]
     pub fn num_terms(&self) -> usize {
         self.index_terms.len()
-    }
-
-    /// Clear all terms
-    pub fn clear(&mut self) {
-        self.index_terms.clear();
-        self.terms_by_sort.clear();
     }
 }
 
 /// Array formula simplifier with quantifier elimination
-pub struct ArrayFormulaSimplifier {
-    /// Quantifier eliminator
-    eliminator: ArrayQuantifierEliminator,
+#[cfg(test)]
+pub(crate) struct ArrayFormulaSimplifier {
     /// Fragment analyzer
     fragment_analyzer: ArrayFragmentAnalyzer,
     /// Simplification cache
     simplification_cache: FxHashMap<TermId, TermId>,
 }
 
+#[cfg(test)]
 impl Default for ArrayFormulaSimplifier {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl ArrayFormulaSimplifier {
     /// Create a new simplifier
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
-            eliminator: ArrayQuantifierEliminator::new(),
             fragment_analyzer: ArrayFragmentAnalyzer::new(),
             simplification_cache: FxHashMap::default(),
         }
     }
 
     /// Simplify a formula with quantifiers
+    #[cfg(test)]
     pub fn simplify(&mut self, formula: TermId) -> Result<TermId> {
         // Check cache
         if let Some(&simplified) = self.simplification_cache.get(&formula) {
@@ -837,18 +742,6 @@ impl ArrayFormulaSimplifier {
                 // Use specialized techniques for BMS fragment
                 self.simplify_bms(formula)?
             }
-            ArrayFragment::ArrayProperty => {
-                // Use array property techniques
-                self.simplify_apf(formula)?
-            }
-            ArrayFragment::Monadic => {
-                // Use monadic simplification
-                self.simplify_monadic(formula)?
-            }
-            ArrayFragment::Full => {
-                // Use general quantifier elimination
-                formula // Placeholder
-            }
         };
 
         self.simplification_cache.insert(formula, result);
@@ -856,38 +749,10 @@ impl ArrayFormulaSimplifier {
     }
 
     /// Simplify Bradley-Manna-Sipma fragment
+    #[cfg(test)]
     fn simplify_bms(&mut self, formula: TermId) -> Result<TermId> {
         // BMS-specific simplification
         Ok(formula)
-    }
-
-    /// Simplify Array Property Fragment
-    fn simplify_apf(&mut self, formula: TermId) -> Result<TermId> {
-        // APF-specific simplification
-        Ok(formula)
-    }
-
-    /// Simplify monadic fragment
-    fn simplify_monadic(&mut self, formula: TermId) -> Result<TermId> {
-        // Monadic-specific simplification
-        Ok(formula)
-    }
-
-    /// Get the eliminator
-    pub fn eliminator(&self) -> &ArrayQuantifierEliminator {
-        &self.eliminator
-    }
-
-    /// Get mutable eliminator
-    pub fn eliminator_mut(&mut self) -> &mut ArrayQuantifierEliminator {
-        &mut self.eliminator
-    }
-
-    /// Clear all caches
-    pub fn clear(&mut self) {
-        self.eliminator.clear();
-        self.fragment_analyzer.clear();
-        self.simplification_cache.clear();
     }
 }
 

@@ -2,22 +2,29 @@
 //!
 //! Validates quantifier-related inferences (instantiations, skolemization).
 
-use super::{CheckResult, CheckerStats, Literal, TheoryChecker};
+#[cfg(test)]
+use super::TheoryChecker;
+#[cfg(test)]
+use super::{CheckResult, CheckerStats, Literal};
+#[cfg(test)]
 use nixie_core::ast::TermId;
+#[cfg(test)]
 use nixie_time::Instant;
 
 /// Quantifier theory checker
 #[derive(Debug)]
-pub struct QuantChecker {
+#[cfg(test)]
+pub(crate) struct QuantChecker {
     stats: CheckerStats,
     /// Maximum instantiation depth to check
     max_depth: u32,
     /// Check skolemization correctness
     check_skolem: bool,
 }
-
+#[cfg(test)]
 impl QuantChecker {
     /// Create a new quantifier checker
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             stats: CheckerStats::default(),
@@ -27,6 +34,7 @@ impl QuantChecker {
     }
 
     /// Create with custom max depth
+    #[cfg(test)]
     pub fn with_max_depth(depth: u32) -> Self {
         Self {
             stats: CheckerStats::default(),
@@ -39,6 +47,7 @@ impl QuantChecker {
     /// Quantifier conflicts arise from:
     /// - Instantiation conflicts: ∀x.φ(x) and ¬φ(t) for some ground t
     /// - Skolem function applications leading to contradiction
+    #[cfg(test)]
     fn check_quant_conflict(&self, clause: &[Literal]) -> CheckResult {
         if clause.is_empty() {
             return CheckResult::Invalid("Empty conflict clause".to_string());
@@ -55,6 +64,7 @@ impl QuantChecker {
     }
 
     /// Check quantifier propagation.
+    #[cfg(test)]
     fn check_quant_propagation(&self, literal: Literal, explanation: &[Literal]) -> CheckResult {
         if super::explanation_entails(literal, explanation) {
             CheckResult::Valid
@@ -66,6 +76,7 @@ impl QuantChecker {
     }
 
     /// Check model for quantifier satisfaction.
+    #[cfg(test)]
     fn check_quant_model(&self, assignments: &[(TermId, bool)]) -> CheckResult {
         if assignments.is_empty() {
             CheckResult::Valid
@@ -97,22 +108,24 @@ impl QuantChecker {
     }
 
     /// Set maximum instantiation depth
-    pub fn set_max_depth(&mut self, depth: u32) {
+    #[cfg(test)]
+    pub(crate) fn set_max_depth(&mut self, depth: u32) {
         self.max_depth = depth;
     }
 
     /// Enable/disable Skolemization checking
-    pub fn set_check_skolem(&mut self, enabled: bool) {
+    #[cfg(test)]
+    pub(crate) fn set_check_skolem(&mut self, enabled: bool) {
         self.check_skolem = enabled;
     }
 }
-
+#[cfg(test)]
 impl Default for QuantChecker {
     fn default() -> Self {
         Self::new()
     }
 }
-
+#[cfg(test)]
 impl TheoryChecker for QuantChecker {
     fn name(&self) -> &'static str {
         "quantifier"

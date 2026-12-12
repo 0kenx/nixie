@@ -54,7 +54,7 @@ impl Simplex {
     /// discarding every decision-level bound.  Used by optimisation queries
     /// that must range over the *asserted* constraints alone (see
     /// `ArithSolver::lp_int_bounds`).
-    pub fn pop_to_base(&mut self) {
+    pub(crate) fn pop_to_base(&mut self) {
         while self.scope_depth() > 0 {
             self.pop();
         }
@@ -204,7 +204,7 @@ impl Simplex {
     /// `ArithSolver::snapshot_lia_model` (`NIXIE_INV_TRACE`) or the
     /// `debug_assertions` gate of [`Simplex::check`].
     #[cfg(any(feature = "std", debug_assertions))]
-    pub fn debug_verify_invariant(&self) -> Option<String> {
+    pub(crate) fn debug_verify_invariant(&self) -> Option<String> {
         for i in 0..self.assignment.len() {
             // WIDE basics are certified against their EXACT row evaluation
             // in the wide loop below: an unrepresentable exact value leaves

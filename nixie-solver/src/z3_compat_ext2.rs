@@ -91,7 +91,7 @@ impl Z3Statistics {
 
     /// Format all statistics as a multi-line string (for debugging).
     #[must_use]
-    pub fn to_stat_string(&self) -> String {
+    pub(crate) fn to_stat_string(&self) -> String {
         let mut s = String::new();
         for (k, v) in &self.pairs {
             s.push_str(&format!("  {} = {}\n", k, v));
@@ -277,18 +277,9 @@ impl Z3Goal {
         self.inner.assertions.iter().all(|&a| a == true_id)
     }
 
-    /// Returns `true` if the goal has been determined to be unsatisfiable
-    /// (at least one assertion is `false`).
-    #[must_use]
-    pub fn is_decided_unsat(&self) -> bool {
-        let tm = self.ctx_tm.borrow();
-        let false_id = tm.mk_false_ro();
-        self.inner.assertions.contains(&false_id)
-    }
-
     /// Access the underlying [`Goal`] for use with the tactic framework.
     #[must_use]
-    pub fn as_inner(&self) -> &Goal {
+    pub(crate) fn as_inner(&self) -> &Goal {
         &self.inner
     }
 }
@@ -1210,7 +1201,6 @@ impl Z3AstVector {
 
 trait TermManagerExt {
     fn mk_true_ro(&self) -> TermId;
-    fn mk_false_ro(&self) -> TermId;
 }
 
 impl TermManagerExt for TermManager {
@@ -1229,19 +1219,6 @@ impl TermManagerExt for TermManager {
             }
         }
         TermId(0) // fallback – should never be reached
-    }
-
-    fn mk_false_ro(&self) -> TermId {
-        use nixie_core::ast::TermKind;
-        for idx in 0..8u32 {
-            let tid = TermId(idx);
-            if let Some(t) = self.get(tid) {
-                if matches!(t.kind, TermKind::False) {
-                    return tid;
-                }
-            }
-        }
-        TermId(1) // fallback
     }
 }
 
@@ -1339,16 +1316,6 @@ impl Z3FuncInterp {
     #[must_use]
     pub fn else_value(&self) -> &Z3Value {
         &self.else_value
-    }
-
-    /// Return the `i`-th entry.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `i >= self.num_entries()`.
-    #[must_use]
-    pub fn get_entry(&self, i: usize) -> &Z3FuncEntry {
-        &self.entries[i]
     }
 
     /// Iterate over all explicit entries.

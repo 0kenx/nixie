@@ -29,13 +29,11 @@ mod bv;
 mod proof;
 mod quant;
 
-pub use arith::{ArithCheckConfig, ArithChecker};
 pub use array::ArrayChecker;
 pub use bv::BvChecker;
 pub use proof::{ProofChecker, ProofStep, ProofStepKind};
-pub use quant::QuantChecker;
 
-use crate::prelude::HashSet;
+#[cfg(test)]
 use crate::prelude::*;
 use nixie_core::ast::TermId;
 
@@ -57,7 +55,8 @@ impl CheckResult {
     }
 
     /// Check if the result is invalid
-    pub fn is_invalid(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_invalid(&self) -> bool {
         matches!(self, CheckResult::Invalid(_))
     }
 
@@ -114,6 +113,7 @@ impl Literal {
 /// this is a sound theory-independent certificate. The converse does not hold:
 /// most genuine theory conflicts are *not* tautologies and cannot be certified
 /// from literal identities alone – those must be reported as `Unknown`.
+#[cfg(test)]
 pub(crate) fn clause_has_complementary_pair(clause: &[Literal]) -> bool {
     for (i, li) in clause.iter().enumerate() {
         for lj in &clause[i + 1..] {
@@ -128,12 +128,14 @@ pub(crate) fn clause_has_complementary_pair(clause: &[Literal]) -> bool {
 /// Whether `explanation` structurally entails `literal`: either it already
 /// contains the literal, or it is itself propositionally contradictory (and so
 /// entails anything). This is a sound but incomplete entailment check.
+#[cfg(test)]
 pub(crate) fn explanation_entails(literal: Literal, explanation: &[Literal]) -> bool {
     explanation.contains(&literal) || clause_has_complementary_pair(explanation)
 }
 
 /// Trait for theory-specific checkers
-pub trait TheoryChecker: Send + Sync {
+#[cfg(test)]
+pub(crate) trait TheoryChecker: Send + Sync {
     /// Name of the theory
     fn name(&self) -> &'static str;
 
@@ -150,12 +152,6 @@ pub trait TheoryChecker: Send + Sync {
 
     /// Check that a model satisfies theory constraints
     fn check_model(&self, assignments: &[(TermId, bool)]) -> CheckResult;
-
-    /// Check a lemma (clause that should be T-valid)
-    fn check_lemma(&self, clause: &[Literal]) -> CheckResult {
-        // Default: check as conflict (all negated should be T-unsat)
-        self.check_conflict(clause)
-    }
 
     /// Get statistics
     fn stats(&self) -> CheckerStats;
@@ -209,111 +205,44 @@ impl CheckerStats {
 
 /// Combined theory checker that dispatches to appropriate theory
 #[derive(Debug)]
-pub struct CombinedChecker {
-    /// Arithmetic checker
-    pub arith: ArithChecker,
-    /// Array checker
-    pub array: ArrayChecker,
-    /// Bitvector checker
-    pub bv: BvChecker,
-    /// Quantifier checker
-    pub quant: QuantChecker,
+#[cfg(test)]
+pub(crate) struct CombinedChecker {
     /// Terms that belong to each theory
     theory_terms: crate::prelude::HashMap<TermId, TheoryKind>,
 }
 
 /// Kind of theory a term belongs to
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TheoryKind {
-    /// Boolean/propositional
-    Bool,
+#[cfg(test)]
+pub(crate) enum TheoryKind {
     /// Arithmetic (LIA/LRA)
     Arith,
-    /// Arrays
-    Array,
-    /// Bitvectors
-    Bv,
-    /// Quantifiers
-    Quant,
-    /// Uninterpreted functions
-    Uf,
 }
 
+#[cfg(test)]
 impl CombinedChecker {
     /// Create a new combined checker
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
-            arith: ArithChecker::new(),
-            array: ArrayChecker::new(),
-            bv: BvChecker::new(),
-            quant: QuantChecker::new(),
             theory_terms: crate::prelude::HashMap::new(),
         }
     }
 
     /// Register a term with its theory
+    #[cfg(test)]
     pub fn register_term(&mut self, term: TermId, kind: TheoryKind) {
         self.theory_terms.insert(term, kind);
     }
 
     /// Get the theory kind for a term
-    pub fn get_theory(&self, term: TermId) -> Option<TheoryKind> {
+    #[cfg(test)]
+    pub(crate) fn get_theory(&self, term: TermId) -> Option<TheoryKind> {
         self.theory_terms.get(&term).copied()
-    }
-
-    /// Check a conflict, dispatching to appropriate theory
-    pub fn check_conflict(&self, clause: &[Literal]) -> CheckResult {
-        // Determine theory from literals
-        let theories: HashSet<_> = clause
-            .iter()
-            .filter_map(|lit| self.theory_terms.get(&lit.term))
-            .collect();
-
-        if theories.len() > 1 {
-            // Multi-theory conflict - need combined checking
-            return CheckResult::Unknown("Multi-theory conflict".to_string());
-        }
-
-        match theories.iter().next() {
-            Some(TheoryKind::Arith) => self.arith.check_conflict(clause),
-            Some(TheoryKind::Array) => self.array.check_conflict(clause),
-            Some(TheoryKind::Bv) => self.bv.check_conflict(clause),
-            Some(TheoryKind::Quant) => self.quant.check_conflict(clause),
-            _ => {
-                // Bool/UF: certify only the sound propositional cases; never
-                // rubber-stamp an arbitrary clause as valid.
-                if clause.is_empty() {
-                    CheckResult::Invalid("Empty conflict clause".to_string())
-                } else if clause_has_complementary_pair(clause) {
-                    CheckResult::Valid
-                } else {
-                    CheckResult::Unknown(
-                        "Bool/UF conflict not certifiable without term semantics".to_string(),
-                    )
-                }
-            }
-        }
-    }
-
-    /// Get combined statistics
-    pub fn stats(&self) -> CheckerStats {
-        let mut stats = CheckerStats::default();
-        stats.merge(&self.arith.stats());
-        stats.merge(&self.array.stats());
-        stats.merge(&self.bv.stats());
-        stats.merge(&self.quant.stats());
-        stats
-    }
-
-    /// Reset all statistics
-    pub fn reset_stats(&mut self) {
-        self.arith.reset_stats();
-        self.array.reset_stats();
-        self.bv.reset_stats();
-        self.quant.reset_stats();
     }
 }
 
+#[cfg(test)]
 impl Default for CombinedChecker {
     fn default() -> Self {
         Self::new()

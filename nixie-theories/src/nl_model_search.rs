@@ -156,7 +156,7 @@ pub(crate) fn fold_array_reads(assertions: Vec<TermId>, manager: &mut TermManage
 ///
 /// Returns `Some(Sat)` only with a verified witness. Unsupported or exhausted
 /// searches return `None` so the caller can fall through to another procedure.
-pub fn try_model_based_nia_search(
+pub(crate) fn try_model_based_nia_search(
     assertions: &[TermId],
     manager: &mut TermManager,
 ) -> Option<NlDispatchResult> {

@@ -40,7 +40,7 @@ mod consequences_tests;
 ///
 /// Used as the return type of [`Context::get_func_interp_raw`] to avoid pulling
 /// `nixie_core::model` types into the public API of this file.
-pub type RawFuncInterp = (Vec<(Vec<String>, String)>, String, usize);
+pub(crate) type RawFuncInterp = (Vec<(Vec<String>, String)>, String, usize);
 
 /// A declared constant
 #[derive(Debug, Clone)]
@@ -763,7 +763,7 @@ impl Context {
     /// is idempotent and a no-op without declarations. Errors (unknown
     /// automaton references, malformed declarations, registration at a
     /// non-zero scope) are command errors, never silent drops.
-    pub fn ensure_fsm_registered(&mut self) -> Result<()> {
+    pub(crate) fn ensure_fsm_registered(&mut self) -> Result<()> {
         if self.fsm_decls.is_empty() {
             return Ok(());
         }
@@ -1751,13 +1751,6 @@ impl Context {
     pub fn set_theory_mode(&mut self, mode: crate::solver::TheoryMode) {
         let mut config = self.solver.config().clone();
         config.theory_mode = mode;
-        self.solver.set_config(config);
-    }
-
-    /// Enable or disable pre-solve simplification of asserted formulas.
-    pub fn set_simplify(&mut self, enabled: bool) {
-        let mut config = self.solver.config().clone();
-        config.simplify = enabled;
         self.solver.set_config(config);
     }
 

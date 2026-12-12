@@ -232,7 +232,7 @@ impl InterpolantTerm {
     /// internal default, currently 100) levels before bailing out and
     /// returning the remaining subterm unsimplified.
     ///
-    /// Prefer [`InterpolantTerm::simplify_bounded`] with
+    /// Prefer `InterpolantTerm::simplify_bounded` with
     /// [`super::config::InterpolationConfig::max_simplify_depth`] when a
     /// configured interpolator is available (see
     /// [`super::interpolator::CraigInterpolator::extract`], which does
@@ -251,7 +251,7 @@ impl InterpolantTerm {
     /// valid (if less-simplified) contribution to the overall result -- it
     /// is simply not rewritten any further below the cap.
     #[must_use]
-    pub fn simplify_bounded(&self, max_depth: usize) -> Self {
+    pub(crate) fn simplify_bounded(&self, max_depth: usize) -> Self {
         self.simplify_at_depth(0, max_depth)
     }
 

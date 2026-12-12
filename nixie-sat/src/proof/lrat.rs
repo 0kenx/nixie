@@ -77,7 +77,7 @@ struct LratTranscriptState {
 
 /// LRAT tracer that retains both the original clause set and the proof body in
 /// memory for an in-process exit-gate checker.
-pub struct MemoryLratTracer {
+pub(crate) struct MemoryLratTracer {
     inner: Arc<Mutex<LratTranscriptState>>,
     latest_id: i64,
     delete_ids: Vec<i64>,
@@ -233,7 +233,7 @@ impl LratTracer {
     }
 
     /// Open `path` for a **binary** LRAT proof (truncates an existing file).
-    pub fn open_binary(path: &str) -> io::Result<Self> {
+    pub(crate) fn open_binary(path: &str) -> io::Result<Self> {
         Self::new(path, true)
     }
 
@@ -332,7 +332,7 @@ impl LratTracer {
 
     /// Flush any pending deletions, then write an added clause with its RUP
     /// hint chain. Faithful port of `LratTracer::lrat_add_clause`.
-    pub fn lrat_add_clause(&mut self, id: i64, clause: &[i32], chain: &[i64]) {
+    pub(crate) fn lrat_add_clause(&mut self, id: i64, clause: &[i32], chain: &[i64]) {
         self.flush_deletes();
         self.latest_id = id;
 
@@ -378,7 +378,7 @@ impl LratTracer {
 
     /// Defer a clause deletion (`lrat_delete_clause`): the id is buffered and
     /// emitted as part of a batched `d …` line ahead of the next addition.
-    pub fn lrat_delete_clause(&mut self, id: i64) {
+    pub(crate) fn lrat_delete_clause(&mut self, id: i64) {
         self.delete_ids.push(id);
     }
 

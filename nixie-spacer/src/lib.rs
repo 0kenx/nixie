@@ -76,9 +76,6 @@ pub(crate) mod abduction;
 pub mod bmc;
 pub mod chc;
 pub mod chccomp;
-pub mod ctg;
-pub mod diagnostics;
-pub mod existential;
 pub mod frames;
 pub mod generalize;
 pub mod interp;
@@ -92,7 +89,6 @@ pub mod reach;
 pub mod recursive;
 pub mod smt;
 pub mod tactics;
-pub mod theory;
 pub mod walk;
 
 // Re-exports for convenience
@@ -104,14 +100,7 @@ pub use abduction::{
 pub use bmc::{Bmc, BmcConfig, BmcError, BmcResult, BmcStats, HybridSolver};
 pub use chc::{ChcSystem, PredId, Predicate, PredicateApp, Rule, RuleBody, RuleHead, RuleId};
 pub use chccomp::{ChcCompError, ChcCompParser};
-pub use ctg::{CtgError, CtgResult, CtgStrengthener};
-pub use diagnostics::{InvariantFormatter, StatsReporter, TraceBuffer, TraceEvent, TraceLevel};
-pub use existential::{
-    ExistentialError, ExistentialHandler, ExistentialInfo, ExistentialProjector, ExistentialResult,
-    SkolemContext, WitnessExtractor,
-};
-pub use frames::{FrameManager, INFTY_LEVEL, Lemma, LemmaId, PredicateFrames};
-pub use generalize::{GeneralizationError, GeneralizationResult, Generalizer};
+pub use frames::{FrameManager, Lemma, LemmaId, PredicateFrames};
 pub use interp::{Interpolant, InterpolationError, InterpolationResult, Interpolator};
 pub use invariant::{
     Candidate, CandidateSource, InferenceResult, InferenceStats, InvariantConfig,
@@ -123,14 +112,9 @@ pub use nonlinear::{
 };
 pub use parser::{ChcParser, ParseError};
 pub use pdr::{Spacer, SpacerConfig, SpacerError, SpacerResult, SpacerStats};
-pub use pob::{Pob, PobId, PobManager, PobQueue};
+pub use pob::{Pob, PobId};
 pub use proof::{ProofBuilder, ProofStep, SafetyProof};
-pub use reach::{
-    CexState, ConcreteState, ConcreteValue, ConcreteWitness, ConcreteWitnessExtractor,
-    Counterexample, Generalization, OverApproximation, Projection, ReachFact, ReachFactId,
-    ReachFactStore, ReachabilityChecker, UnderApproximation, WitnessError,
-};
+pub use reach::{CexState, Counterexample, Generalization, Projection};
 pub use recursive::{RecursionKind, RecursiveAnalyzer, RecursiveError, RecursiveInfo};
-pub use smt::{MbpResult, Model, SmtError, SmtSolver, SmtStats};
+pub use smt::{MbpResult, Model, SmtError};
 pub use tactics::{BmcEngine, BmcUnrollTactic};
-pub use theory::TheoryIntegration;

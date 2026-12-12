@@ -176,7 +176,7 @@ impl Simplex {
     /// Get the current delta-rational value of a variable
     #[inline]
     #[must_use]
-    pub fn delta_value(&self, var: VarId) -> DeltaRational {
+    pub(crate) fn delta_value(&self, var: VarId) -> DeltaRational {
         self.assignment
             .get(var as usize)
             .copied()
@@ -221,7 +221,7 @@ impl Simplex {
     /// would have.
     #[inline]
     #[must_use]
-    pub fn narrow_point_value(&self, var: VarId) -> Option<DeltaRational> {
+    pub(crate) fn narrow_point_value(&self, var: VarId) -> Option<DeltaRational> {
         if self.wide_rows.contains_key(&var) || self.wide_points.contains_key(&var) {
             return None;
         }
@@ -305,20 +305,10 @@ impl Simplex {
     /// (no row, or an unassigned column).  This is the wide-value
     /// PUBLICATION channel: a value that does not fit `Rational64` is still
     /// exactly known here, and a model that needs it is honest to print.
-    pub fn wide_basic_value_exact(&self, var: VarId) -> Option<num_rational::BigRational> {
+    pub(crate) fn wide_basic_value_exact(&self, var: VarId) -> Option<num_rational::BigRational> {
         let wexpr = self.wide_rows.get(&var)?;
         let (real, _delta) = self.eval_big_raw(wexpr)?;
         Some(real)
-    }
-
-    /// The EXACT delta-rational of a wide basic's defining row (both parts),
-    /// for model publication's δ-instantiation; see
-    /// [`Self::wide_basic_value_exact`].
-    #[must_use]
-    pub fn wide_basic_delta_exact(&self, var: VarId) -> Option<BigDeltaRational> {
-        let wexpr = self.wide_rows.get(&var)?;
-        let (real, delta) = self.eval_big_raw(wexpr)?;
-        Some(BigDeltaRational { real, delta })
     }
 
     /// Branch bounds `(floor, ceil)` for a WIDE-basic variable, derived
@@ -377,19 +367,19 @@ impl Simplex {
     }
 
     /// Iterate the wide store: `(basic variable, exact row)`.
-    pub fn wide_rows_iter(&self) -> impl Iterator<Item = (VarId, &BigLinExpr)> {
+    pub(crate) fn wide_rows_iter(&self) -> impl Iterator<Item = (VarId, &BigLinExpr)> {
         self.wide_rows.iter().map(|(v, e)| (*v, e))
     }
 
     /// Whether `var`'s defining row lives in the wide store.
     #[must_use]
-    pub fn is_wide_basic(&self, var: VarId) -> bool {
+    pub(crate) fn is_wide_basic(&self, var: VarId) -> bool {
         self.wide_rows.contains_key(&var)
     }
 
     /// Whether the assignment vector is current (the atom-row canary's
     /// freshness gate: a stale basic entry is not evidence of anything).
-    pub fn assignment_is_current(&self) -> bool {
+    pub(crate) fn assignment_is_current(&self) -> bool {
         self.assignment_current
     }
 
@@ -411,7 +401,7 @@ impl Simplex {
 
     /// Whether `var` currently carries any bound (the atom-row canary's
     /// liveness gate).
-    pub fn has_live_bound(&self, var: VarId) -> bool {
+    pub(crate) fn has_live_bound(&self, var: VarId) -> bool {
         let i = var as usize;
         self.lower.get(i).is_some_and(Option::is_some)
             || self.upper.get(i).is_some_and(Option::is_some)
@@ -424,7 +414,7 @@ impl Simplex {
     /// reading its raw entry published a fabricated `0` while its exact
     /// value sat at `-9.2×10¹⁸`.
     #[must_use]
-    pub fn is_wide_point(&self, var: VarId) -> bool {
+    pub(crate) fn is_wide_point(&self, var: VarId) -> bool {
         self.wide_points.contains_key(&var)
     }
 
@@ -469,7 +459,7 @@ impl Simplex {
 
     /// The narrow `δ₀`; `None` while any bound or point is wide (see
     /// `has_wide_bound_state`) – the exact variant owns those states.
-    pub fn delta_instantiation(&self) -> Option<Rational64> {
+    pub(crate) fn delta_instantiation(&self) -> Option<Rational64> {
         if self.has_wide_bound_state() {
             return None;
         }
@@ -677,7 +667,7 @@ impl Simplex {
 
     /// Set a lower bound EXACTLY (see `set_lower_value`); the value
     /// is narrowed when representable.
-    pub fn set_lower_exact(
+    pub(crate) fn set_lower_exact(
         &mut self,
         var: VarId,
         value: BigDeltaRational,
@@ -740,7 +730,7 @@ impl Simplex {
     }
 
     /// Set an upper bound EXACTLY (see `set_lower_exact`).
-    pub fn set_upper_exact(
+    pub(crate) fn set_upper_exact(
         &mut self,
         var: VarId,
         value: BigDeltaRational,
@@ -750,7 +740,7 @@ impl Simplex {
     }
 
     /// Set a strict lower bound (x > value), represented as x >= value + δ.
-    pub fn set_strict_lower(&mut self, var: VarId, value: Rational64, reason: u32) {
+    pub(crate) fn set_strict_lower(&mut self, var: VarId, value: Rational64, reason: u32) {
         self.set_lower_delta(
             var,
             DeltaRational::new(value, Rational64::one()),
@@ -768,36 +758,12 @@ impl Simplex {
     }
 
     /// Set a strict upper bound (x < value), represented as x <= value - δ.
-    pub fn set_strict_upper(&mut self, var: VarId, value: Rational64, reason: u32) {
+    pub(crate) fn set_strict_upper(&mut self, var: VarId, value: Rational64, reason: u32) {
         self.set_upper_delta(
             var,
             DeltaRational::new(value, -Rational64::one()),
             smallvec::smallvec![reason],
         );
-    }
-
-    /// O(variables) scan for any crossed bound pair; the pre-pending version
-    /// of [`Self::bound_crossing_conflict`], kept for callers that want a
-    /// full sweep (debug assertions, scratch scopes with no probe cadence).
-    pub fn scan_bound_crossing_conflict(&self) -> Option<Vec<u32>> {
-        for i in 0..self.assignment.len() {
-            if let (Some(lo), Some(hi)) = (&self.lower[i], &self.upper[i])
-                && lo.value.cmp_value(&hi.value) == core::cmp::Ordering::Greater
-            {
-                // Emit ALL antecedents of both crossing bounds, not just their
-                // primary reasons: a propagated bound is implied by every
-                // reason that fed its derivation, and dropping them yields an
-                // incomplete (unsound) conflict explanation.
-                let mut conflict: Vec<u32> = Vec::new();
-                for r in lo.all_reasons().chain(hi.all_reasons()) {
-                    if !conflict.contains(&r) {
-                        conflict.push(r);
-                    }
-                }
-                return Some(conflict);
-            }
-        }
-        None
     }
 
     /// Crash basis initialization for faster convergence
@@ -1053,7 +1019,7 @@ impl Simplex {
     /// `floor` for STORAGE on integer basics only; real basics keep
     /// exact-or-decline. Crossings are tested on the EXACT value and
     /// planted through `pending_crossing` (never on a weakened form).
-    pub fn propagate_bounds_in(&mut self, int_vars: &FxHashSet<VarId>) -> usize {
+    pub(crate) fn propagate_bounds_in(&mut self, int_vars: &FxHashSet<VarId>) -> usize {
         self.propagated.clear();
         // Candidate set for this pass. The fixpoint caller re-runs a pass
         // while it stores something (up to 16 passes per check), and each
@@ -1883,48 +1849,6 @@ impl Simplex {
         None
     }
 
-    /// Tighten bounds on a variable if possible
-    /// Returns true if bounds were tightened
-    ///
-    /// Like [`Self::propagate_bounds`] (see its doc comment for the full
-    /// rationale), this routes writes through the undo trail via
-    /// `set_lower_delta`/`set_upper_delta` rather than writing
-    /// `self.lower`/`self.upper` directly, and skips applying a derived
-    /// bound with no recorded reason rather than fabricating one.
-    pub fn tighten_bounds(&mut self, var: VarId) -> bool {
-        let idx = var as usize;
-        let mut changed = false;
-        if let Some(expr) = self.row_lin(var)
-            && let Some(prop) = self.derive_basic_bound(var, &expr)
-            && !prop.reasons.is_empty()
-        {
-            if prop.is_lower {
-                let should_update = match &self.lower[idx] {
-                    None => true,
-                    Some(existing) => {
-                        prop.value.cmp_value(&existing.value) == core::cmp::Ordering::Greater
-                    }
-                };
-                if should_update {
-                    self.set_lower_value(var, prop.value.clone(), prop.reasons.clone());
-                    changed = true;
-                }
-            } else {
-                let should_update = match &self.upper[idx] {
-                    None => true,
-                    Some(existing) => {
-                        prop.value.cmp_value(&existing.value) == core::cmp::Ordering::Less
-                    }
-                };
-                if should_update {
-                    self.set_upper_value(var, prop.value.clone(), prop.reasons.clone());
-                    changed = true;
-                }
-            }
-        }
-        changed
-    }
-
     /// Number of allocated variable slots (original + slack).
     #[inline]
     pub(crate) fn assignment_len(&self) -> usize {
@@ -1960,7 +1884,7 @@ impl Simplex {
     /// Start maintaining the touched-row set (idempotent). Rows go stale
     /// only through bound writes from this point on, so enable before the
     /// first assertion of a search.
-    pub fn set_aprop_tracking(&mut self, on: bool) {
+    pub(crate) fn set_aprop_tracking(&mut self, on: bool) {
         self.aprop_track = on;
     }
 

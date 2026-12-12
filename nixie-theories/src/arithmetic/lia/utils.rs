@@ -104,7 +104,7 @@ impl LiaSolver {
     /// Higher scores indicate variables that appear frequently in conflicts.
     /// These are good candidates for cut generation.
     #[must_use]
-    pub fn conflict_score(&self, var: VarId) -> u32 {
+    pub(crate) fn conflict_score(&self, var: VarId) -> u32 {
         self.conflict_vars.get(&var).copied().unwrap_or(0)
     }
 
@@ -117,7 +117,7 @@ impl LiaSolver {
     ///
     /// Reference: "Conflict-Driven Cutting Planes" by Achterberg (2007)
     #[must_use]
-    pub fn select_var_for_cut(&self) -> Option<(VarId, Rational64)> {
+    pub(crate) fn select_var_for_cut(&self) -> Option<(VarId, Rational64)> {
         let mut candidates: Vec<(VarId, Rational64, u32)> = Vec::new();
 
         // Collect all fractional variables with their conflict scores
@@ -162,7 +162,7 @@ impl LiaSolver {
     /// 1. Select a variable using conflict-driven heuristic
     /// 2. Generate the appropriate cut type (Gomory, MIR, or CG)
     /// 3. Apply coefficient lifting to strengthen the cut
-    pub fn generate_conflict_driven_cut(&mut self) -> Option<LinExpr> {
+    pub(crate) fn generate_conflict_driven_cut(&mut self) -> Option<LinExpr> {
         // Select the best variable for cutting
         let (var, value) = self.select_var_for_cut()?;
 

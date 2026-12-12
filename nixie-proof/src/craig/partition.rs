@@ -77,7 +77,8 @@ impl InterpolantPartition {
     }
 
     /// Set shared symbols
-    pub fn set_shared_symbols(&mut self, symbols: impl IntoIterator<Item = Symbol>) {
+    #[cfg(test)]
+    pub(crate) fn set_shared_symbols(&mut self, symbols: impl IntoIterator<Item = Symbol>) {
         self.shared_symbols = symbols.into_iter().collect();
     }
 
@@ -97,18 +98,6 @@ impl InterpolantPartition {
     #[must_use]
     pub fn is_shared(&self, symbol: &Symbol) -> bool {
         self.shared_symbols.contains(symbol)
-    }
-
-    /// Get A premises
-    #[must_use]
-    pub fn a_premises(&self) -> &FxHashSet<PremiseId> {
-        &self.a_premises
-    }
-
-    /// Get B premises
-    #[must_use]
-    pub fn b_premises(&self) -> &FxHashSet<PremiseId> {
-        &self.b_premises
     }
 
     /// Get the explicitly declared shared/global symbols.

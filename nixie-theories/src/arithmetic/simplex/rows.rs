@@ -106,14 +106,14 @@ impl Simplex {
 
     /// Whether `var` currently has a defining row (the tripwire's
     /// rowless-skip gate).
-    pub fn has_defining_row(&self, var: VarId) -> bool {
+    pub(crate) fn has_defining_row(&self, var: VarId) -> bool {
         self.tableau.contains_key(&var) || self.wide_rows.contains_key(&var)
     }
 
     /// A basic's own row evaluated exactly over the current point (the
     /// leaf tripwire's discriminator: entry vs own-row vs key-form
     /// separates staleness from form corruption).
-    pub fn row_eval_exact(&self, var: VarId) -> Option<num_rational::BigRational> {
+    pub(crate) fn row_eval_exact(&self, var: VarId) -> Option<num_rational::BigRational> {
         if let Some(w) = self.wide_rows.get(&var) {
             let (r, _d) = self.eval_big_raw(w)?;
             return Some(r);
@@ -144,11 +144,6 @@ impl Simplex {
         }))
     }
 
-    /// A slack's wide defining row (the atom-row canary).
-    pub fn wide_row_of(&self, slack: VarId) -> Option<BigLinExpr> {
-        self.wide_rows.get(&slack).cloned()
-    }
-
     /// Add a constraint: expr <= 0
     pub fn add_le(&mut self, expr: LinExpr, reason: u32) {
         // Content-addressed slack (`slack = expr`); the constraint is the
@@ -161,7 +156,7 @@ impl Simplex {
     /// antecedent atoms whose conjunction implies it – e.g. a Gomory cut
     /// derived from several asserted bounds).  Any conflict the constraint
     /// participates in explains back to the full set, never to just one.
-    pub fn add_le_with_reasons(
+    pub(crate) fn add_le_with_reasons(
         &mut self,
         expr: LinExpr,
         reasons: SmallVec<[u32; 4]>,
@@ -597,7 +592,7 @@ impl Simplex {
 
     /// Add a strict constraint: expr < 0
     /// Uses infinitesimals: expr + s = 0 with s > 0
-    pub fn add_strict_lt(&mut self, expr: LinExpr, reason: u32) {
+    pub(crate) fn add_strict_lt(&mut self, expr: LinExpr, reason: u32) {
         // expr < 0  <=>  slack(expr) < 0 (delta-strict upper bound).
         let slack = self.intern_row_cached(&expr);
         self.set_strict_upper(slack, Rational64::zero(), reason);
@@ -605,7 +600,7 @@ impl Simplex {
 
     /// Add a strict constraint: expr > 0
     /// Uses infinitesimals: -expr < 0
-    pub fn add_strict_gt(&mut self, expr: LinExpr, reason: u32) {
+    pub(crate) fn add_strict_gt(&mut self, expr: LinExpr, reason: u32) {
         // expr > 0  <=>  slack(expr) > 0 (delta-strict lower bound).
         let slack = self.intern_row_cached(&expr);
         self.set_strict_lower(slack, Rational64::zero(), reason);
@@ -647,7 +642,7 @@ impl Simplex {
 
     /// The pending bound-crossing conflict, if the most recent bound
     /// assertions created one (see the `pending_crossing` field).  O(1).
-    pub fn bound_crossing_conflict(&mut self) -> Option<Vec<u32>> {
+    pub(crate) fn bound_crossing_conflict(&mut self) -> Option<Vec<u32>> {
         let taken = self.pending_crossing.take();
         if taken.is_some() {
             // Re-arm every row: a crossing that would re-fire at unchanged
@@ -656,11 +651,6 @@ impl Simplex {
             self.cross_ver = self.cross_ver.wrapping_add(1);
         }
         taken
-    }
-
-    /// TEMP DIAG (item 51 hunt): peek the pending crossing without consuming.
-    pub fn debug_peek_crossing(&self) -> Option<&Vec<u32>> {
-        self.pending_crossing.as_ref()
     }
 
     /// `var` joined the narrow tableau's basics (idempotent).
@@ -1051,7 +1041,7 @@ impl Simplex {
     /// constraint).
     #[inline]
     #[must_use]
-    pub fn row_defines_var(&self, var: VarId) -> bool {
+    pub(crate) fn row_defines_var(&self, var: VarId) -> bool {
         self.tableau.contains_key(&var)
     }
 
@@ -1059,7 +1049,7 @@ impl Simplex {
     /// that must reason about the slack's actual defining form – e.g. the
     /// integrality re-check after a *rescaled* intern (see the private
     /// `RowInternMode`). A wide-store basic has no narrow row; `None` then.
-    pub fn defining_row(&self, var: VarId) -> Option<Cow<'_, LinExpr>> {
+    pub(crate) fn defining_row(&self, var: VarId) -> Option<Cow<'_, LinExpr>> {
         self.row_lin_view(var)
     }
 

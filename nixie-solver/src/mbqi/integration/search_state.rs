@@ -34,7 +34,7 @@ use crate::mbqi::heuristics::MBQIBudget;
 /// [`MBQIIntegration::restore_search_state`], which documents exactly what is
 /// and is not restored.
 #[derive(Debug, Clone, Default)]
-pub struct MbqiSearchCheckpoint {
+pub(crate) struct MbqiSearchCheckpoint {
     /// Size of each per-sort extra-candidate pool before the search ran.
     candidate_pool_sizes: Vec<(SortId, usize)>,
 }
@@ -47,7 +47,7 @@ impl MBQIIntegration {
     /// candidate without touching the assertion stack, so this is the counter
     /// that notices it.
     #[must_use]
-    pub fn num_candidates(&self) -> usize {
+    pub(crate) fn num_candidates(&self) -> usize {
         self.extra_candidates.values().map(Vec::len).sum()
     }
 
@@ -57,7 +57,7 @@ impl MBQIIntegration {
     /// See [`Self::restore_search_state`] for what "belongs to one search"
     /// means and why the distinction matters.
     #[must_use]
-    pub fn search_checkpoint(&self) -> MbqiSearchCheckpoint {
+    pub(crate) fn search_checkpoint(&self) -> MbqiSearchCheckpoint {
         MbqiSearchCheckpoint {
             candidate_pool_sizes: self
                 .extra_candidates
@@ -109,7 +109,7 @@ impl MBQIIntegration {
     /// finished search derived, so the next search on the same goal explores
     /// the same bounded space that this one did, and a search on a *changed*
     /// goal starts from the widened goal state that the change left behind.
-    pub fn restore_search_state(&mut self, checkpoint: &MbqiSearchCheckpoint) {
+    pub(crate) fn restore_search_state(&mut self, checkpoint: &MbqiSearchCheckpoint) {
         let mut pool_sizes: FxHashMap<SortId, usize> = FxHashMap::default();
         pool_sizes.extend(checkpoint.candidate_pool_sizes.iter().copied());
         self.extra_candidates.retain(|sort, terms| {

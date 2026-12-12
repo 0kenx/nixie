@@ -1,11 +1,12 @@
 //\! Presolve optimizations for LIA solver
 
-// The names this module uses come from `std`'s prelude under `std` and
-// from the crate prelude without it (the glob is unused under `std`).
-use super::super::simplex::{LinExpr, VarId};
+#[cfg(test)]
+use super::super::simplex::LinExpr;
+#[cfg(test)]
 use super::helpers::gcd;
 use super::types::{IntBound, LiaSolver};
 #[cfg(not(feature = "std"))]
+#[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
 use nixie_core::error::Result;
 use num_rational::Rational64;
@@ -58,35 +59,14 @@ impl LiaSolver {
         Ok(true)
     }
 
-    /// Apply aggressive presolve with constraint simplification
-    ///
-    /// This is a more comprehensive presolve that modifies constraints.
-    /// Should be called before the main solving loop.
-    ///
-    /// Returns false if infeasibility is detected, true otherwise.
-    pub fn presolve_aggressive(&mut self) -> bool {
-        // Count of simplifications made
-        let mut _num_simplified = 0;
-
-        // In a full implementation:
-        // 1. Collect all constraints from the Simplex tableau
-        // 2. For each constraint, apply GCD normalization
-        // 3. Detect dominated variables (appear in only one constraint)
-        // 4. Eliminate fixed variables (lower bound = upper bound)
-        // 5. Detect parallel constraints (same coefficients, different RHS)
-        // 6. Apply constraint strengthening using GCD
-
-        // For now, return true (no infeasibility detected)
-        true
-    }
-
     /// Normalize a constraint by dividing by GCD of coefficients
     ///
     /// For a constraint like 6x + 9y + 12z <= 30, we can divide by gcd(6,9,12) = 3
     /// to get 2x + 3y + 4z <= 10, which is easier to work with.
     ///
     /// This is applied during presolve to simplify constraints.
-    pub fn normalize_constraint(expr: &mut LinExpr) {
+    #[cfg(test)]
+    pub(crate) fn normalize_constraint(expr: &mut LinExpr) {
         if expr.terms.is_empty() {
             return;
         }
@@ -122,22 +102,6 @@ impl LiaSolver {
         expr.constant /= g_rat;
     }
 
-    /// Eliminate a singleton variable (appears in only one constraint)
-    ///
-    /// If a variable appears in only one constraint, we can often substitute it out
-    /// or fix its value directly, reducing problem size.
-    ///
-    /// For example, if we have "2x + 3y <= 10" and "x" only appears here,
-    /// we can derive bounds on x and potentially eliminate it.
-    pub fn eliminate_singleton_var(&mut self, _var: VarId) -> bool {
-        // Placeholder for singleton variable elimination
-        // In a full implementation:
-        // 1. Find all constraints containing the variable
-        // 2. If only one constraint, try to eliminate or fix the variable
-        // 3. Update other constraints if necessary
-        false
-    }
-
     /// Fix variables to integer values when bounds are tight
     ///
     /// This technique, also known as bound-based fixing or probing, identifies variables
@@ -163,7 +127,8 @@ impl LiaSolver {
     /// - Savelsbergh, "Preprocessing and Probing Techniques for MIP" (1994)
     ///
     /// Returns the number of variables fixed.
-    pub fn fix_tight_bounds(&mut self) -> Result<usize> {
+    #[cfg(test)]
+    pub(crate) fn fix_tight_bounds(&mut self) -> Result<usize> {
         let mut fixed_count = 0;
 
         // Collect variables to fix first (to avoid borrow checker issues)

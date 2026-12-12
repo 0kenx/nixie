@@ -2,9 +2,11 @@
 //!
 //! Handles finite set enumeration and model generation
 
+#[cfg(test)]
 use super::{SetConflict, SetVar, SetVarId};
 
 /// One suspended branch of the iterative subset enumeration.
+#[cfg(test)]
 struct SubsetFrame {
     /// Index of the next candidate to decide on.
     start: usize,
@@ -14,22 +16,6 @@ struct SubsetFrame {
     include: Option<u32>,
 }
 use crate::prelude::*;
-
-/// Set element (for enumeration)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SetElement(pub u32);
-
-impl SetElement {
-    /// Create a new set element
-    pub fn new(value: u32) -> Self {
-        Self(value)
-    }
-
-    /// Get the value
-    pub fn value(&self) -> u32 {
-        self.0
-    }
-}
 
 /// Enumerated set (concrete representation)
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +46,8 @@ impl EnumSet {
     }
 
     /// Create a set from elements
-    pub fn from_elements(elements: FxHashSet<u32>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_elements(elements: FxHashSet<u32>) -> Self {
         Self {
             elements,
             infinite: false,
@@ -68,7 +55,8 @@ impl EnumSet {
     }
 
     /// Create a set from a range
-    pub fn from_range(start: u32, end: u32) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_range(start: u32, end: u32) -> Self {
         let mut elements = FxHashSet::default();
         for i in start..end {
             elements.insert(i);
@@ -158,7 +146,8 @@ impl EnumSet {
     }
 
     /// Convert to a sorted vector
-    pub fn to_sorted_vec(&self) -> Vec<u32> {
+    #[cfg(test)]
+    pub(crate) fn to_sorted_vec(&self) -> Vec<u32> {
         let mut v: Vec<u32> = self.elements.iter().copied().collect();
         v.sort_unstable();
         v
@@ -167,42 +156,42 @@ impl EnumSet {
 
 /// Set enumeration configuration
 #[derive(Debug, Clone)]
-pub struct SetEnumConfig {
+#[cfg(test)]
+pub(crate) struct SetEnumConfig {
     /// Maximum set size for enumeration
     pub max_size: usize,
     /// Universe size (if finite)
     pub universe_size: Option<usize>,
-    /// Enumerate all models or just one
-    pub enumerate_all: bool,
 }
 
+#[cfg(test)]
 impl Default for SetEnumConfig {
     fn default() -> Self {
         Self {
             max_size: 100,
             universe_size: None,
-            enumerate_all: false,
         }
     }
 }
 
 /// Set enumeration result
-pub type SetEnumResult<T> = Result<T, SetConflict>;
+#[cfg(test)]
+pub(crate) type SetEnumResult<T> = Result<T, SetConflict>;
 
 /// Set enumeration statistics
 #[derive(Debug, Clone, Default)]
-pub struct SetEnumStats {
+#[cfg(test)]
+pub(crate) struct SetEnumStats {
     /// Number of sets enumerated
     pub num_enumerated: usize,
     /// Number of models found
     pub num_models: usize,
-    /// Total elements considered
-    pub total_elements: usize,
 }
 
 /// Finite set enumerator
 #[derive(Debug)]
-pub struct FiniteSetEnumerator {
+#[cfg(test)]
+pub(crate) struct FiniteSetEnumerator {
     /// Configuration
     config: SetEnumConfig,
     /// Statistics
@@ -213,8 +202,10 @@ pub struct FiniteSetEnumerator {
     enumerated: FxHashMap<SetVarId, EnumSet>,
 }
 
+#[cfg(test)]
 impl FiniteSetEnumerator {
     /// Create a new enumerator
+    #[cfg(test)]
     pub fn new(config: SetEnumConfig) -> Self {
         let universe = if let Some(size) = config.universe_size {
             (0..size as u32).collect()
@@ -230,17 +221,8 @@ impl FiniteSetEnumerator {
         }
     }
 
-    /// Set the universe of elements
-    pub fn set_universe(&mut self, universe: FxHashSet<u32>) {
-        self.universe = universe;
-    }
-
-    /// Add an element to the universe
-    pub fn add_to_universe(&mut self, elem: u32) {
-        self.universe.insert(elem);
-    }
-
     /// Enumerate a set variable
+    #[cfg(test)]
     pub fn enumerate(&mut self, var: &SetVar) -> SetEnumResult<EnumSet> {
         self.stats.num_enumerated += 1;
 
@@ -315,6 +297,7 @@ impl FiniteSetEnumerator {
     }
 
     /// Get candidate elements for a set variable
+    #[cfg(test)]
     fn get_candidates(&self, var: &SetVar) -> Vec<u32> {
         if let Some(may) = &var.may_members {
             may.difference(&var.must_members).copied().collect()
@@ -328,6 +311,7 @@ impl FiniteSetEnumerator {
     }
 
     /// Enumerate all possible sets for a variable
+    #[cfg(test)]
     pub fn enumerate_all(&mut self, var: &SetVar) -> SetEnumResult<Vec<EnumSet>> {
         let must = &var.must_members;
         let _must_not = &var.must_not_members;
@@ -364,6 +348,7 @@ impl FiniteSetEnumerator {
         Ok(results)
     }
 
+    #[cfg(test)]
     fn generate_subsets(
         &self,
         candidates: &[u32],
@@ -382,6 +367,7 @@ impl FiniteSetEnumerator {
     /// dropped, so a truncated enumeration would silently under-approximate the
     /// model set. Frames carry the position the shared `current` prefix must be
     /// rewound to, which reproduces the recursive push/pop exactly.
+    #[cfg(test)]
     fn generate_subsets_rec(
         &self,
         candidates: &[u32],
@@ -434,6 +420,7 @@ impl FiniteSetEnumerator {
     }
 
     /// Check if an enumerated set satisfies all constraints
+    #[cfg(test)]
     pub fn verify(&self, set: &EnumSet, var: &SetVar) -> bool {
         // Check must members
         for &elem in &var.must_members {
@@ -464,22 +451,6 @@ impl FiniteSetEnumerator {
         }
 
         true
-    }
-
-    /// Get enumerated set for a variable
-    pub fn get_enumerated(&self, var: SetVarId) -> Option<&EnumSet> {
-        self.enumerated.get(&var)
-    }
-
-    /// Get statistics
-    pub fn stats(&self) -> &SetEnumStats {
-        &self.stats
-    }
-
-    /// Reset the enumerator
-    pub fn reset(&mut self) {
-        self.enumerated.clear();
-        self.stats = SetEnumStats::default();
     }
 }
 

@@ -18,15 +18,12 @@ use std::vec::IntoIter as VecIntoIter;
 
 /// Sequence operation result
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SeqResult {
+#[cfg(test)]
+pub(crate) enum SeqResult {
     /// Concrete string result
     String(String),
-    /// Concrete integer result
-    Integer(i64),
     /// Symbolic expression
     Symbolic(SeqExpr),
-    /// Error/undefined
-    Undefined,
 }
 
 /// Symbolic sequence expression
@@ -244,6 +241,7 @@ mod derived_impls;
 /// `Enter` expands a node's operands; `Reduce` combines their values once they
 /// are available. Both sides of the mutually recursive `SeqExpr`/`IntExpr` pair
 /// share a single task stack.
+#[cfg(test)]
 enum SeqEvalTask<'a> {
     /// Expand a sequence node's operands.
     EnterSeq(&'a SeqExpr),
@@ -257,6 +255,7 @@ enum SeqEvalTask<'a> {
 
 /// Task stack plus the two heterogeneous result slots operands land in.
 #[derive(Default)]
+#[cfg(test)]
 struct SeqEvalState<'a> {
     /// Pending work, innermost operand on top.
     tasks: Vec<SeqEvalTask<'a>>,
@@ -266,14 +265,17 @@ struct SeqEvalState<'a> {
     int_results: Vec<Option<i64>>,
 }
 
+#[cfg(test)]
 impl SeqEvalState<'_> {
     /// Detach the last `count` sequence operand values, oldest first.
+    #[cfg(test)]
     fn take_seq(&mut self, count: usize) -> Vec<SeqResult> {
         let at = self.seq_results.len().saturating_sub(count);
         self.seq_results.split_off(at)
     }
 
     /// Detach the last `count` integer operand values, oldest first.
+    #[cfg(test)]
     fn take_int(&mut self, count: usize) -> Vec<Option<i64>> {
         let at = self.int_results.len().saturating_sub(count);
         self.int_results.split_off(at)
@@ -281,6 +283,7 @@ impl SeqEvalState<'_> {
 }
 
 /// Queue `expr`'s operands so they are evaluated left to right.
+#[cfg(test)]
 fn push_seq_operands<'a>(expr: &'a SeqExpr, tasks: &mut Vec<SeqEvalTask<'a>>) {
     match expr {
         SeqExpr::Var(_) | SeqExpr::Literal(_) => {}
@@ -313,6 +316,7 @@ fn push_seq_operands<'a>(expr: &'a SeqExpr, tasks: &mut Vec<SeqEvalTask<'a>>) {
 }
 
 /// [`push_seq_operands`] for the integer side.
+#[cfg(test)]
 fn push_int_operands<'a>(expr: &'a IntExpr, tasks: &mut Vec<SeqEvalTask<'a>>) {
     match expr {
         IntExpr::Var(_) | IntExpr::Literal(_) => {}
@@ -341,43 +345,35 @@ pub struct RegexId(pub u32);
 
 /// Sequence operations evaluator
 #[derive(Debug)]
-pub struct SeqEvaluator {
+#[cfg(test)]
+pub(crate) struct SeqEvaluator {
     /// String variable assignments
     string_vars: FxHashMap<u32, String>,
     /// Integer variable assignments
     int_vars: FxHashMap<u32, i64>,
-    /// Evaluation cache for expressions
-    cache: FxHashMap<u64, SeqResult>,
 }
 
+#[cfg(test)]
 impl SeqEvaluator {
     /// Create a new evaluator
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             string_vars: FxHashMap::default(),
             int_vars: FxHashMap::default(),
-            cache: FxHashMap::default(),
         }
     }
 
     /// Set a string variable value
-    pub fn set_string(&mut self, var: u32, value: String) {
+    #[cfg(test)]
+    pub(crate) fn set_string(&mut self, var: u32, value: String) {
         self.string_vars.insert(var, value);
     }
 
     /// Set an integer variable value
+    #[cfg(test)]
     pub fn set_int(&mut self, var: u32, value: i64) {
         self.int_vars.insert(var, value);
-    }
-
-    /// Get string value
-    pub fn get_string(&self, var: u32) -> Option<&String> {
-        self.string_vars.get(&var)
-    }
-
-    /// Get integer value
-    pub fn get_int(&self, var: u32) -> Option<i64> {
-        self.int_vars.get(&var).copied()
     }
 
     /// Evaluate a sequence expression
@@ -387,7 +383,8 @@ impl SeqEvaluator {
     /// level of a caller-supplied expression tree. Semantics are unchanged --
     /// evaluation is side-effect free, so operands whose value the original
     /// short-circuited past are simply computed and discarded.
-    pub fn eval_seq(&self, expr: &SeqExpr) -> SeqResult {
+    #[cfg(test)]
+    pub(crate) fn eval_seq(&self, expr: &SeqExpr) -> SeqResult {
         let mut state = SeqEvalState::default();
         push_seq_operands(expr, &mut state.tasks);
         self.run_eval(&mut state);
@@ -397,6 +394,7 @@ impl SeqEvaluator {
     /// Evaluate an integer expression
     ///
     /// Iterative for the same reason as [`Self::eval_seq`].
+    #[cfg(test)]
     pub fn eval_int(&self, expr: &IntExpr) -> Option<i64> {
         let mut state = SeqEvalState::default();
         push_int_operands(expr, &mut state.tasks);
@@ -409,6 +407,7 @@ impl SeqEvaluator {
     /// The root node itself is never pushed as a task: its reduction is
     /// performed by the public entry point, which returns the value directly.
     /// That is what keeps "the result stack is empty at the end" unwritable.
+    #[cfg(test)]
     fn run_eval(&self, state: &mut SeqEvalState<'_>) {
         while let Some(task) = state.tasks.pop() {
             match task {
@@ -433,6 +432,7 @@ impl SeqEvaluator {
     }
 
     /// Combine the already-computed operand values of one sequence node.
+    #[cfg(test)]
     fn reduce_seq(&self, expr: &SeqExpr, state: &mut SeqEvalState<'_>) -> SeqResult {
         match expr {
             SeqExpr::Var(v) => {
@@ -540,6 +540,7 @@ impl SeqEvaluator {
     }
 
     /// Combine the already-computed operand values of one integer node.
+    #[cfg(test)]
     fn reduce_int(&self, expr: &IntExpr, state: &mut SeqEvalState<'_>) -> Option<i64> {
         match expr {
             IntExpr::Var(v) => self.int_vars.get(v).copied(),
@@ -608,15 +609,9 @@ impl SeqEvaluator {
             }
         }
     }
-
-    /// Clear all assignments
-    pub fn clear(&mut self) {
-        self.string_vars.clear();
-        self.int_vars.clear();
-        self.cache.clear();
-    }
 }
 
+#[cfg(test)]
 impl Default for SeqEvaluator {
     fn default() -> Self {
         Self::new()
@@ -624,162 +619,6 @@ impl Default for SeqEvaluator {
 }
 
 // ======== Sequence Constraint Generation ========
-
-/// Constraint generated from sequence operations
-#[derive(Debug, Clone)]
-pub enum SeqConstraint {
-    /// String equality
-    StringEq(SeqExpr, SeqExpr),
-    /// Integer equality
-    IntEq(IntExpr, IntExpr),
-    /// Integer inequality
-    IntLe(IntExpr, IntExpr),
-    /// Integer less than
-    IntLt(IntExpr, IntExpr),
-    /// Non-negative constraint
-    NonNeg(IntExpr),
-    /// And of constraints
-    And(Vec<SeqConstraint>),
-    /// Or of constraints
-    Or(Vec<SeqConstraint>),
-    /// Implication
-    Implies(Box<SeqConstraint>, Box<SeqConstraint>),
-}
-
-/// Constraint generator for sequence operations
-#[derive(Debug)]
-pub struct SeqConstraintGen {
-    /// Generated constraints
-    constraints: Vec<SeqConstraint>,
-    /// Next fresh variable ID
-    next_var: u32,
-}
-
-impl SeqConstraintGen {
-    /// Create a new constraint generator
-    pub fn new() -> Self {
-        Self {
-            constraints: Vec::new(),
-            next_var: 0,
-        }
-    }
-
-    /// Create a fresh string variable
-    pub fn fresh_string_var(&mut self) -> u32 {
-        let var = self.next_var;
-        self.next_var += 1;
-        var
-    }
-
-    /// Create a fresh integer variable
-    pub fn fresh_int_var(&mut self) -> u32 {
-        let var = self.next_var;
-        self.next_var += 1;
-        var
-    }
-
-    /// Add a constraint
-    pub fn add(&mut self, constraint: SeqConstraint) {
-        self.constraints.push(constraint);
-    }
-
-    /// Generate constraints for extract operation
-    /// extract(s, start, len) = result
-    pub fn gen_extract(&mut self, s: &SeqExpr, start: &IntExpr, len: &IntExpr, result: &SeqExpr) {
-        // Preconditions: start >= 0, len >= 0
-        self.add(SeqConstraint::NonNeg(start.clone()));
-        self.add(SeqConstraint::NonNeg(len.clone()));
-
-        // Length constraint: |result| <= len
-        let result_len = IntExpr::Length(Box::new(result.clone()));
-        self.add(SeqConstraint::IntLe(result_len.clone(), len.clone()));
-
-        // Length constraint: |result| <= |s| - start
-        let s_len = IntExpr::Length(Box::new(s.clone()));
-        let avail = IntExpr::Sub(Box::new(s_len.clone()), Box::new(start.clone()));
-        self.add(SeqConstraint::IntLe(result_len.clone(), avail));
-
-        // If start < |s|, then |result| >= min(len, |s| - start)
-        // This is a complex constraint that requires case analysis
-    }
-
-    /// Generate constraints for indexof operation
-    /// indexof(s, pattern, start) = result
-    pub fn gen_indexof(
-        &mut self,
-        s: &SeqExpr,
-        pattern: &SeqExpr,
-        start: &IntExpr,
-        result_var: u32,
-    ) {
-        let result = IntExpr::Var(result_var);
-
-        // Preconditions
-        self.add(SeqConstraint::NonNeg(start.clone()));
-
-        // Result is either -1 or a valid index
-        // result >= -1
-        self.add(SeqConstraint::IntLe(IntExpr::Literal(-1), result.clone()));
-
-        // If result != -1:
-        // - result >= start
-        // - result + |pattern| <= |s|
-        // - s[result..result+|pattern|] = pattern
-        let s_len = IntExpr::Length(Box::new(s.clone()));
-        let pattern_len = IntExpr::Length(Box::new(pattern.clone()));
-
-        // result + |pattern| <= |s| when result >= 0
-        let end = IntExpr::Add(vec![result.clone(), pattern_len.clone()]);
-        self.add(SeqConstraint::Or(vec![
-            SeqConstraint::IntEq(result.clone(), IntExpr::Literal(-1)),
-            SeqConstraint::IntLe(end, s_len),
-        ]));
-    }
-
-    /// Generate constraints for replace operation
-    /// replace(s, from, to) = result
-    pub fn gen_replace(&mut self, s: &SeqExpr, from: &SeqExpr, to: &SeqExpr, result: &SeqExpr) {
-        let from_len = IntExpr::Length(Box::new(from.clone()));
-        let to_len = IntExpr::Length(Box::new(to.clone()));
-        let s_len = IntExpr::Length(Box::new(s.clone()));
-        let result_len = IntExpr::Length(Box::new(result.clone()));
-
-        // Case 1: from not found -> result = s
-        // Case 2: from found at index i -> result = s[0..i] ++ to ++ s[i+|from|..]
-        // |result| = |s| - |from| + |to| (if found) or |result| = |s| (if not found)
-
-        let found_len = IntExpr::Add(vec![
-            IntExpr::Sub(Box::new(s_len.clone()), Box::new(from_len.clone())),
-            to_len.clone(),
-        ]);
-
-        self.add(SeqConstraint::Or(vec![
-            SeqConstraint::IntEq(result_len.clone(), s_len),
-            SeqConstraint::IntEq(result_len, found_len),
-        ]));
-    }
-
-    /// Get all generated constraints
-    pub fn constraints(&self) -> &[SeqConstraint] {
-        &self.constraints
-    }
-
-    /// Take all constraints
-    pub fn take_constraints(&mut self) -> Vec<SeqConstraint> {
-        core::mem::take(&mut self.constraints)
-    }
-
-    /// Clear all constraints
-    pub fn clear(&mut self) {
-        self.constraints.clear();
-    }
-}
-
-impl Default for SeqConstraintGen {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 // ======== String Builder for Model Generation ========
 

@@ -51,34 +51,23 @@ use crate::prelude::*;
 mod cardinality;
 mod finite_sets;
 mod membership;
-mod operations;
-mod powerset;
-mod solver;
-mod subset;
-
-// Re-export public types
-pub use cardinality::{
-    CardConstraint, CardConstraintKind, CardDomain, CardPropagator, CardResult, CardStats,
-};
-pub use finite_sets::{
-    EnumSet, FiniteSetEnumerator, SetElement, SetEnumConfig, SetEnumResult, SetEnumStats,
-};
 pub use membership::{
     MemberConstraint, MemberDomain, MemberPropagator, MemberResult, MemberStats, MemberVar,
 };
-pub use operations::{
-    SetBinOp, SetComplement, SetDifference, SetIntersection, SetOp, SetOpBuilder, SetOpResult,
-    SetOpStats, SetUnion,
-};
-pub use powerset::{
-    PowersetBuilder, PowersetConstraint, PowersetIter, PowersetResult, PowersetStats,
-};
-pub use solver::{
-    SetConfig, SetConstraint, SetExpr, SetModelValue, SetResult, SetSolver, SetStats, SetVar,
-    SetVarId,
-};
+mod operations;
+mod solver;
+mod subset;
 pub use subset::{
     SubsetConstraint, SubsetDomain, SubsetGraph, SubsetPropagator, SubsetResult, SubsetStats,
+};
+
+// Re-export public types
+pub(crate) use cardinality::CardConstraint;
+pub use cardinality::CardConstraintKind;
+pub use finite_sets::EnumSet;
+pub use operations::{SetBinOp, SetComplement, SetOp, SetUnion};
+pub use solver::{
+    SetConfig, SetConstraint, SetExpr, SetModelValue, SetSolver, SetStats, SetVar, SetVarId,
 };
 
 /// Set sort kinds
@@ -165,7 +154,8 @@ pub enum SetProofStep {
 
 impl SetSort {
     /// Check if this is a nested set sort
-    pub fn is_nested(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_nested(&self) -> bool {
         matches!(self, SetSort::SetSet(_))
     }
 

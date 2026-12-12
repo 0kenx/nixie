@@ -27,7 +27,7 @@ impl LiaSolver {
     ///
     /// Every constraint, bound and cut asserted after this call is undone by
     /// the matching [`LiaSolver::pop`]. Scopes nest; [`LiaSolver::check`] and
-    /// [`LiaSolver::check_balanced`] may push scopes of their own inside this
+    /// `LiaSolver::check_balanced` may push scopes of their own inside this
     /// one, and `check_balanced` is guaranteed to leave the depth unchanged.
     pub fn push(&mut self) {
         self.simplex.push();

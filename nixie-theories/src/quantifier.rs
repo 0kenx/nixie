@@ -19,14 +19,16 @@
 //! 3. Generates instantiation lemmas
 //! 4. Returns to the main solver for further solving
 
+#[cfg(any(test, not(feature = "std")))]
 use crate::prelude::*;
-use nixie_core::ast::{TermId, TermKind, TermManager};
+#[cfg(test)]
+use nixie_core::ast::{TermId, TermManager};
+#[cfg(test)]
 use nixie_core::error::Result;
-use nixie_core::interner::Spur;
-use nixie_core::sort::SortId;
+#[cfg(test)]
 use nixie_core::tactic::{GroundTermCollector, PatternMatcher};
-use smallvec::SmallVec;
 
+#[cfg(test)]
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 
 /// Configuration for the quantifier solver
@@ -67,96 +69,42 @@ impl Default for QuantifierConfig {
 
 /// Tracked quantified formula
 #[derive(Debug, Clone)]
-pub struct TrackedQuantifier {
+#[cfg(test)]
+pub(crate) struct TrackedQuantifier {
     /// Original term ID
     pub term: TermId,
-    /// Bound variables
-    pub bound_vars: SmallVec<[(Spur, SortId); 2]>,
-    /// Body of the quantifier
-    pub body: TermId,
-    /// Patterns/triggers for E-matching
-    pub patterns: SmallVec<[SmallVec<[TermId; 2]>; 2]>,
-    /// Whether this is a universal quantifier
-    pub universal: bool,
-    /// Current instantiation count
-    pub instantiation_count: usize,
-}
-
-impl TrackedQuantifier {
-    /// Create from a universal quantifier
-    pub fn from_forall(
-        term: TermId,
-        vars: SmallVec<[(Spur, SortId); 2]>,
-        body: TermId,
-        patterns: SmallVec<[SmallVec<[TermId; 2]>; 2]>,
-    ) -> Self {
-        Self {
-            term,
-            bound_vars: vars,
-            body,
-            patterns,
-            universal: true,
-            instantiation_count: 0,
-        }
-    }
-
-    /// Create from an existential quantifier
-    pub fn from_exists(
-        term: TermId,
-        vars: SmallVec<[(Spur, SortId); 2]>,
-        body: TermId,
-        patterns: SmallVec<[SmallVec<[TermId; 2]>; 2]>,
-    ) -> Self {
-        Self {
-            term,
-            bound_vars: vars,
-            body,
-            patterns,
-            universal: false,
-            instantiation_count: 0,
-        }
-    }
 }
 
 /// An instantiation lemma
 #[derive(Debug, Clone)]
-pub struct InstantiationLemma {
+#[cfg(test)]
+pub(crate) struct InstantiationLemma {
     /// The quantifier that was instantiated
     pub quantifier: TermId,
-    /// The substitution
-    pub substitution: FxHashMap<Spur, TermId>,
     /// The ground instance
     pub instance: TermId,
 }
 
 /// Quantifier solver statistics
 #[derive(Debug, Clone, Default)]
-pub struct QuantifierStats {
+#[cfg(test)]
+pub(crate) struct QuantifierStats {
     /// Number of quantifiers
     pub num_quantifiers: usize,
-    /// Number of E-matching instantiations
-    pub ematch_instantiations: usize,
-    /// Number of MBQI instantiations
-    pub mbqi_instantiations: usize,
     /// Total instantiations
     pub total_instantiations: usize,
-    /// Number of conflicts from quantifiers
-    pub conflicts: usize,
 }
 
 /// Quantifier theory solver
 #[derive(Debug)]
-pub struct QuantifierSolver {
-    /// Configuration
-    config: QuantifierConfig,
+#[cfg(test)]
+pub(crate) struct QuantifierSolver {
     /// Tracked quantifiers
     quantifiers: Vec<TrackedQuantifier>,
     /// Pattern matcher for E-matching
     pattern_matcher: PatternMatcher,
     /// Ground term collector
     ground_collector: GroundTermCollector,
-    /// Generated instantiations (for deduplication)
-    generated_instances: FxHashSet<(TermId, Vec<(Spur, TermId)>)>,
     /// Context stack (number of quantifiers at each level)
     context_stack: Vec<usize>,
     /// Pending lemmas to add
@@ -165,180 +113,60 @@ pub struct QuantifierSolver {
     stats: QuantifierStats,
 }
 
+#[cfg(test)]
 impl Default for QuantifierSolver {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl QuantifierSolver {
     /// Create a new quantifier solver
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::with_config(QuantifierConfig::default())
     }
 
     /// Create with custom configuration
-    pub fn with_config(config: QuantifierConfig) -> Self {
+    #[cfg(test)]
+    pub fn with_config(_config: QuantifierConfig) -> Self {
         Self {
-            config,
             quantifiers: Vec::new(),
             pattern_matcher: PatternMatcher::new(),
             ground_collector: GroundTermCollector::new(),
-            generated_instances: FxHashSet::default(),
             context_stack: Vec::new(),
             pending_lemmas: Vec::new(),
             stats: QuantifierStats::default(),
         }
     }
 
-    /// Get configuration
-    pub fn config(&self) -> &QuantifierConfig {
-        &self.config
-    }
-
-    /// Set configuration
-    pub fn set_config(&mut self, config: QuantifierConfig) {
-        self.config = config;
-    }
-
     /// Get statistics
+    #[cfg(test)]
     pub fn stats(&self) -> &QuantifierStats {
         &self.stats
     }
 
-    /// Reset statistics
-    pub fn reset_stats(&mut self) {
-        self.stats = QuantifierStats::default();
-    }
-
-    /// Add a quantified formula
-    pub fn add_quantifier(&mut self, term: TermId, manager: &TermManager) {
-        let Some(t) = manager.get(term) else {
-            return;
-        };
-
-        match &t.kind {
-            TermKind::Forall {
-                vars,
-                body,
-                patterns,
-            } => {
-                let tracked =
-                    TrackedQuantifier::from_forall(term, vars.clone(), *body, patterns.clone());
-
-                // Register with the pattern matcher
-                self.pattern_matcher.add_pattern(term, manager);
-
-                self.quantifiers.push(tracked);
-                self.stats.num_quantifiers += 1;
-            }
-            TermKind::Exists {
-                vars,
-                body,
-                patterns,
-            } => {
-                let tracked =
-                    TrackedQuantifier::from_exists(term, vars.clone(), *body, patterns.clone());
-                self.quantifiers.push(tracked);
-                self.stats.num_quantifiers += 1;
-            }
-            _ => {}
-        }
-    }
-
     /// Collect ground terms from a formula
+    #[cfg(test)]
     pub fn collect_ground_terms(&mut self, term: TermId, manager: &TermManager) {
         self.ground_collector.collect(term, manager);
     }
 
-    /// Get ground terms by sort
-    pub fn get_ground_terms(&self, sort: SortId) -> &[TermId] {
-        self.ground_collector.get_terms(sort)
-    }
-
-    /// Perform E-matching instantiation
-    pub fn do_ematch(&mut self, manager: &mut TermManager) -> Vec<InstantiationLemma> {
-        if !self.config.enable_ematch {
-            return Vec::new();
-        }
-
-        let mut lemmas = Vec::new();
-
-        // Match patterns against ground terms
-        let bindings = self
-            .pattern_matcher
-            .match_against(&self.ground_collector, manager);
-
-        for binding in bindings {
-            // Check limits
-            if self.stats.total_instantiations >= self.config.max_total_instantiations {
-                break;
-            }
-
-            // Find the quantifier for this binding
-            let Some(quantifier_id) = self.pattern_matcher.get_quantifier(binding.pattern_idx)
-            else {
-                continue;
-            };
-
-            let quantifier_idx = self
-                .quantifiers
-                .iter()
-                .position(|q| q.term == quantifier_id);
-            let Some(idx) = quantifier_idx else {
-                continue;
-            };
-
-            if self.quantifiers[idx].instantiation_count >= self.config.max_inst_per_quantifier {
-                continue;
-            }
-
-            // Check for duplicates
-            let mut key_vec: Vec<_> = binding.substitution.iter().map(|(&k, &v)| (k, v)).collect();
-            key_vec.sort_by_key(|(k, _)| k.into_inner());
-            let key = (quantifier_id, key_vec.clone());
-
-            if self.generated_instances.contains(&key) {
-                continue;
-            }
-
-            // Create the instantiation using the pattern matcher's instantiate method
-            let Some(instance) = self.pattern_matcher.instantiate(&binding, manager) else {
-                continue;
-            };
-
-            let lemma = InstantiationLemma {
-                quantifier: quantifier_id,
-                substitution: binding.substitution.clone(),
-                instance,
-            };
-
-            self.generated_instances.insert(key);
-            self.quantifiers[idx].instantiation_count += 1;
-            self.stats.ematch_instantiations += 1;
-            self.stats.total_instantiations += 1;
-            lemmas.push(lemma);
-        }
-
-        lemmas
-    }
-
-    /// Get pending lemmas
-    pub fn get_pending_lemmas(&mut self) -> Vec<InstantiationLemma> {
-        core::mem::take(&mut self.pending_lemmas)
-    }
-
     /// Check if there are any quantifiers
+    #[cfg(test)]
     pub fn has_quantifiers(&self) -> bool {
         !self.quantifiers.is_empty()
     }
 
     /// Get the number of quantifiers
+    #[cfg(test)]
     pub fn num_quantifiers(&self) -> usize {
         self.quantifiers.len()
     }
 }
 
+#[cfg(test)]
 impl Theory for QuantifierSolver {
     fn id(&self) -> TheoryId {
         // Use Bool as placeholder since TheoryId doesn't have Quantifier variant
@@ -393,11 +221,11 @@ impl Theory for QuantifierSolver {
         }
     }
 
+    #[cfg(test)]
     fn reset(&mut self) {
         self.quantifiers.clear();
         self.pattern_matcher = PatternMatcher::new();
         self.ground_collector.clear();
-        self.generated_instances.clear();
         self.context_stack.clear();
         self.pending_lemmas.clear();
         self.stats = QuantifierStats::default();
@@ -408,6 +236,7 @@ impl Theory for QuantifierSolver {
     }
 }
 
+#[cfg(test)]
 impl TheoryCombination for QuantifierSolver {
     fn notify_equality(&mut self, _eq: EqualityNotification) -> bool {
         // Equalities might trigger new pattern matches

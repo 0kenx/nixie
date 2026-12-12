@@ -92,7 +92,7 @@ impl StringExpr {
     }
 
     /// Minimum possible length
-    pub fn min_length(&self) -> usize {
+    pub(crate) fn min_length(&self) -> usize {
         self.atoms
             .iter()
             .map(|a| match a {
@@ -103,7 +103,7 @@ impl StringExpr {
     }
 
     /// First character (if constant prefix)
-    pub fn first_char(&self) -> Option<char> {
+    pub(crate) fn first_char(&self) -> Option<char> {
         self.atoms.first().and_then(|a| match a {
             StringAtom::Const(s) => s.chars().next(),
             StringAtom::Var(_) => None,
@@ -235,7 +235,7 @@ impl WordEquation {
 
 /// A length constraint for interaction with arithmetic
 #[derive(Debug, Clone)]
-pub struct LengthConstraint {
+pub(crate) struct LengthConstraint {
     /// Variable ID
     pub var: u32,
     /// Lower bound (inclusive)
@@ -446,7 +446,8 @@ impl StringSolver {
     /// Add string-to-int constraint: int = str.to_int(s)
     /// Returns the integer value that string s represents
     /// Returns -1 if s is not a valid numeral
-    pub fn add_str_to_int(&mut self, str_var: u32, int_value: i64, origin: TermId) {
+    #[cfg(test)]
+    pub(crate) fn add_str_to_int(&mut self, str_var: u32, int_value: i64, origin: TermId) {
         // Check if we have a concrete assignment for the string variable
         if let Some(s) = self.assignments.get(&str_var) {
             // Try to parse the string as an integer
@@ -471,7 +472,8 @@ impl StringSolver {
 
     /// Add int-to-string constraint: s = str.from_int(int)
     /// Converts integer to its decimal string representation
-    pub fn add_int_to_str(&mut self, str_var: u32, int_value: i64, origin: TermId) {
+    #[cfg(test)]
+    pub(crate) fn add_int_to_str(&mut self, str_var: u32, int_value: i64, origin: TermId) {
         // Check if we have a concrete assignment for the string variable
         if let Some(s) = self.assignments.get(&str_var) {
             let expected = if int_value < 0 {
@@ -1280,16 +1282,6 @@ impl StringSolver {
             }
         }
         result
-    }
-
-    /// Get all interned string terms.
-    pub fn get_interned_terms(&self) -> Vec<TermId> {
-        self.term_to_var.keys().copied().collect()
-    }
-
-    /// Check if a term is a string variable.
-    pub fn is_string_term(&self, term: TermId) -> bool {
-        self.term_to_var.contains_key(&term)
     }
 }
 

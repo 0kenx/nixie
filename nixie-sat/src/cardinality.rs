@@ -77,7 +77,8 @@ impl CardinalityEncoder {
     }
 
     /// Encode an exactly-k constraint: sum(lits) == k
-    pub fn encode_exactly_k(solver: &mut Solver, lits: &[Lit], k: usize) -> bool {
+    #[cfg(test)]
+    pub(crate) fn encode_exactly_k(solver: &mut Solver, lits: &[Lit], k: usize) -> bool {
         if k > lits.len() {
             return false;
         }

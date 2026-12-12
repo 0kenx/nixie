@@ -21,18 +21,12 @@ impl Solver {
         self.asserted.define_fun_equations.push(eq);
     }
 
-    /// Check if theory-aware branching is enabled
-    #[must_use]
-    pub fn theory_aware_branching(&self) -> bool {
-        self.atoms.theory_aware_branching
-    }
-
     /// Register a declared constant as an MBQI ground instantiation candidate.
     ///
     /// This must be called from the context layer whenever a `declare-const`
     /// command is processed, so that trigger-free quantifiers can be
     /// instantiated with constants that exist in scope.
-    pub fn register_declared_const(&mut self, term: TermId, sort: SortId) {
+    pub(crate) fn register_declared_const(&mut self, term: TermId, sort: SortId) {
         self.mbqi.register_declared_const(term, sort);
     }
 
@@ -58,7 +52,8 @@ impl Solver {
 
     /// Check if the solver has any assertions
     #[must_use]
-    pub fn has_assertions(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_assertions(&self) -> bool {
         !self.asserted.assertions.is_empty()
     }
 

@@ -88,16 +88,6 @@ impl CraigInterpolator {
         }
     }
 
-    /// Create with default configuration
-    #[must_use]
-    pub fn with_partition(partition: InterpolantPartition) -> Self {
-        Self::new(
-            InterpolationConfig::default(),
-            partition,
-            PremiseTracker::new(),
-        )
-    }
-
     /// Get statistics
     #[must_use]
     pub fn stats(&self) -> &InterpolationStats {

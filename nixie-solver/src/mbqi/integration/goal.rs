@@ -19,7 +19,7 @@ impl MBQIIntegration {
     /// Called by `Solver::check_core` before each round rather than kept
     /// incrementally: the assertion stack moves with `push`/`pop`, and a copy
     /// taken from it cannot outlive the scope that asserted a term.
-    pub fn note_goal(&mut self, assertions: &[TermId]) {
+    pub(crate) fn note_goal(&mut self, assertions: &[TermId]) {
         self.goal_assertions = assertions.to_vec();
     }
 
@@ -70,13 +70,6 @@ impl MBQIIntegration {
             }
             CertifyResult::NotEligible => None,
         }
-    }
-
-    /// Whether the last nontrivial certification round emitted only the
-    /// additional representatives of unnamed index regions, after saturating
-    /// the ordinary relevant set. This is a diagnostic hint, not a SAT proof.
-    pub fn only_unnamed_region_pending(&self) -> bool {
-        self.unnamed_only
     }
 
     /// The instances of `insts` not emitted in an earlier round, each

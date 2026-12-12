@@ -1528,7 +1528,7 @@ impl Simplex {
     /// Census-only: `var`'s value when it is FIXED (a δ-free singleton bound
     /// pair), else `None`.
     #[cfg(feature = "std")]
-    pub fn debug_fixed_value(&self, var: VarId) -> Option<num_rational::BigRational> {
+    pub(crate) fn debug_fixed_value(&self, var: VarId) -> Option<num_rational::BigRational> {
         let idx = var as usize;
         let lo = self.lower.get(idx).and_then(Option::as_ref)?;
         let hi = self.upper.get(idx).and_then(Option::as_ref)?;

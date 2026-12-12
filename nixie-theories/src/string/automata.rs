@@ -116,15 +116,6 @@ impl Nfa {
         nfa
     }
 
-    /// Create NFA accepting any single character
-    pub fn any_char() -> Self {
-        let mut nfa = Self::new();
-        nfa.num_states = 2;
-        nfa.add_transition(0, 1, Label::Any);
-        nfa.accepting.insert(1);
-        nfa
-    }
-
     /// Add a state and return its ID
     pub fn add_state(&mut self) -> StateId {
         let id = self.num_states;
@@ -141,7 +132,7 @@ impl Nfa {
     }
 
     /// Get transitions from a state
-    pub fn transitions_from(&self, state: StateId) -> &[Transition] {
+    pub(crate) fn transitions_from(&self, state: StateId) -> &[Transition] {
         self.transitions
             .get(&state)
             .map(|v| v.as_slice())
@@ -243,7 +234,7 @@ impl Nfa {
     }
 
     /// Compute epsilon closure of a set of states
-    pub fn epsilon_closure(&self, states: &FxHashSet<StateId>) -> FxHashSet<StateId> {
+    pub(crate) fn epsilon_closure(&self, states: &FxHashSet<StateId>) -> FxHashSet<StateId> {
         let mut closure = states.clone();
         let mut worklist: Vec<_> = states.iter().copied().collect();
 
@@ -280,13 +271,9 @@ impl Nfa {
         current.iter().any(|s| self.accepting.contains(s))
     }
 
-    /// Number of states
-    pub fn num_states(&self) -> StateId {
-        self.num_states
-    }
-
     /// Check if accepting a state
-    pub fn is_accepting(&self, state: StateId) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_accepting(&self, state: StateId) -> bool {
         self.accepting.contains(&state)
     }
 }
@@ -362,7 +349,8 @@ impl Dfa {
     }
 
     /// Convert from NFA using subset construction
-    pub fn from_nfa(nfa: &Nfa) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_nfa(nfa: &Nfa) -> Self {
         let mut dfa = Dfa::new();
         let mut state_map: FxHashMap<Vec<StateId>, StateId> = FxHashMap::default();
         let mut worklist: VecDeque<Vec<StateId>> = VecDeque::new();
@@ -602,11 +590,6 @@ impl Dfa {
 
         true
     }
-
-    /// Number of states
-    pub fn num_states(&self) -> StateId {
-        self.num_states
-    }
 }
 
 impl Default for Dfa {
@@ -617,13 +600,16 @@ impl Default for Dfa {
 
 /// Product automaton for intersection
 #[derive(Debug)]
-pub struct ProductAutomaton {
+#[cfg(test)]
+pub(crate) struct ProductAutomaton {
     /// Product DFA
     product: Dfa,
 }
 
+#[cfg(test)]
 impl ProductAutomaton {
     /// Build product automaton for intersection
+    #[cfg(test)]
     pub fn intersection(dfa1: Dfa, dfa2: Dfa) -> Self {
         let mut product = Dfa::new();
         let mut state_map: FxHashMap<StateId, (StateId, StateId)> = FxHashMap::default();
@@ -684,17 +670,8 @@ impl ProductAutomaton {
         Self { product }
     }
 
-    /// Check if intersection is empty
-    pub fn is_empty(&self) -> bool {
-        self.product.accepting.is_empty()
-    }
-
-    /// Get the product DFA
-    pub fn product(&self) -> &Dfa {
-        &self.product
-    }
-
     /// Check if a string is accepted
+    #[cfg(test)]
     pub fn accepts(&self, s: &str) -> bool {
         self.product.accepts(s)
     }
@@ -725,7 +702,8 @@ impl ConstraintAutomaton {
     }
 
     /// Add length bounds
-    pub fn with_length_bounds(mut self, min: usize, max: Option<usize>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_length_bounds(mut self, min: usize, max: Option<usize>) -> Self {
         self.length_bounds = Some((min, max));
         self
     }
@@ -733,12 +711,6 @@ impl ConstraintAutomaton {
     /// Add prefix constraint
     pub fn with_prefix(mut self, prefix: String) -> Self {
         self.prefixes.push(prefix);
-        self
-    }
-
-    /// Add suffix constraint
-    pub fn with_suffix(mut self, suffix: String) -> Self {
-        self.suffixes.push(suffix);
         self
     }
 
@@ -811,11 +783,6 @@ impl ConstraintAutomaton {
         }
 
         None
-    }
-
-    /// Check if constraint is satisfiable
-    pub fn is_satisfiable(&self) -> bool {
-        self.sample().is_some()
     }
 
     /// Get the underlying DFA

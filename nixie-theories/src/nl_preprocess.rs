@@ -70,7 +70,7 @@ const MAX_SYMBOLS_PER_EQ: usize = 512;
 const MAX_EXPANDED_TERMS: usize = 64;
 
 /// Result of [`gaussian_eliminate`].
-pub struct GaussianResult {
+pub(crate) struct GaussianResult {
     /// The transformed (equivalent) conjunct list.  Empty means the goal was
     /// reduced to `true`; a conjunct equal to `false` means unsat is already
     /// established syntactically.
@@ -85,7 +85,10 @@ pub struct GaussianResult {
 /// Flatten the conjunctive skeleton and Gaussian-eliminate defining
 /// equalities.  See the module docs for the algorithm and soundness
 /// argument.
-pub fn gaussian_eliminate(assertions: &[TermId], manager: &mut TermManager) -> GaussianResult {
+pub(crate) fn gaussian_eliminate(
+    assertions: &[TermId],
+    manager: &mut TermManager,
+) -> GaussianResult {
     let mut conjuncts: Vec<TermId> = Vec::new();
     for &a in assertions {
         flatten_and(a, manager, &mut conjuncts);
@@ -272,7 +275,7 @@ fn definition_is_foreign(def: TermId, manager: &TermManager) -> bool {
 /// environment in reverse elimination order.  Returns `false` if any
 /// defining term cannot be evaluated (unknown leaf) – the caller must then
 /// treat the model as unverified rather than guess values.
-pub fn extend_model(
+pub(crate) fn extend_model(
     eliminations: &[(TermId, TermId)],
     model: &mut HashMap<TermId, BigInt>,
     manager: &TermManager,
@@ -948,7 +951,7 @@ pub fn eval_rational(
 /// structure is walked directly, arithmetic leaves delegate to
 /// [`eval_rational`].  `None` means "cannot decide" (never `false`).
 #[must_use]
-pub fn eval_bool_rational(
+pub(crate) fn eval_bool_rational(
     term: TermId,
     env: &HashMap<TermId, num_rational::BigRational>,
     manager: &TermManager,

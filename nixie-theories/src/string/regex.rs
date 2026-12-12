@@ -426,7 +426,7 @@ impl Regex {
     }
 
     /// Create regex matching any single character
-    pub fn all_char() -> Arc<Self> {
+    pub(crate) fn all_char() -> Arc<Self> {
         Self::make(RegexOp::AllChar, false)
     }
 

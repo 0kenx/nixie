@@ -37,7 +37,7 @@ impl DiffVar {
     }
 
     /// Check if this is the source node.
-    pub fn is_source(self) -> bool {
+    pub(crate) fn is_source(self) -> bool {
         self == Self::SOURCE
     }
 }
@@ -106,7 +106,7 @@ impl DiffConstraint {
     /// Effective bound: strict `< c` becomes `≤ c - 1` over the integers
     /// (the caller keeps `< c` over the reals; real strictness is tracked by
     /// [`DiffEdge::strict`] and handled by the search algorithms).
-    pub fn effective_bound(&self, is_integer: bool) -> Rational64 {
+    pub(crate) fn effective_bound(&self, is_integer: bool) -> Rational64 {
         match self.constraint_type {
             ConstraintType::LeqConst => self.bound,
             ConstraintType::LtConst => {
@@ -148,7 +148,7 @@ impl DiffEdge {
     }
 
     /// Create a new strict edge.
-    pub fn new_strict(
+    pub(crate) fn new_strict(
         from: DiffVar,
         to: DiffVar,
         weight: Rational64,
@@ -275,12 +275,12 @@ impl ConstraintGraph {
     }
 
     /// Get all edges in the graph.
-    pub fn all_edges(&self) -> impl Iterator<Item = &DiffEdge> {
+    pub(crate) fn all_edges(&self) -> impl Iterator<Item = &DiffEdge> {
         self.edges.iter().flatten()
     }
 
     /// Get a constraint by index.
-    pub fn get_constraint(&self, idx: usize) -> Option<&DiffConstraint> {
+    pub(crate) fn get_constraint(&self, idx: usize) -> Option<&DiffConstraint> {
         self.constraints.get(idx)
     }
 

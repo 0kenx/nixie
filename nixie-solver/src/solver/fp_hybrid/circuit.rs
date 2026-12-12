@@ -210,7 +210,7 @@ impl Circuit {
             self.not(self.eq(self.exp(x, f), self.n(f.max_exponent(), f.exponent_bits))),
         ])
     }
-    pub fn datum_eq(&self, x: Expr, y: Expr, f: FpFormat) -> Expr {
+    pub(crate) fn datum_eq(&self, x: Expr, y: Expr, f: FpFormat) -> Expr {
         self.or(&[
             self.eq(x, y),
             self.and(&[self.is_nan(x, f), self.is_nan(y, f)]),

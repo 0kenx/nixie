@@ -45,7 +45,8 @@ use num_traits::ToPrimitive;
 /// [`eval_ground_bool`].  This procedure only ever *confirms* satisfiability
 /// with a concrete witness (`Sat`) or gives up (`Unknown`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GroundStringOutcome {
+#[cfg(test)]
+pub(crate) enum GroundStringOutcome {
     /// A concrete model was constructed and verified against every assertion.
     Sat,
     /// No verified model could be built within the search bounds.
@@ -73,7 +74,7 @@ const MAX_EXTRA_REPAIR_CANDIDATES: usize = 6;
 
 /// A verified assignment of concrete strings to the string-sorted variables of
 /// a ground formula, as `(variable term, value)` pairs.
-pub type GroundStringModel = Vec<(TermId, String)>;
+pub(crate) type GroundStringModel = Vec<(TermId, String)>;
 
 /// Attempt to decide a ground string formula by constructing and verifying a
 /// concrete model.
@@ -82,14 +83,18 @@ pub type GroundStringModel = Vec<(TermId, String)>;
 /// string variable makes *all* `assertions` evaluate to `true`; otherwise
 /// [`GroundStringOutcome::Unknown`].
 #[must_use]
-pub fn solve_ground_string(manager: &TermManager, assertions: &[TermId]) -> GroundStringOutcome {
+#[cfg(test)]
+pub(crate) fn solve_ground_string(
+    manager: &TermManager,
+    assertions: &[TermId],
+) -> GroundStringOutcome {
     match solve_ground_string_model(manager, assertions) {
         Some(_) => GroundStringOutcome::Sat,
         None => GroundStringOutcome::Unknown,
     }
 }
 
-/// Same decision as [`solve_ground_string`], but returning the concrete witness
+/// Same decision as `solve_ground_string`, but returning the concrete witness
 /// it verified instead of only the verdict.
 ///
 /// `Some(model)` is produced exactly when every assertion evaluates to `true`

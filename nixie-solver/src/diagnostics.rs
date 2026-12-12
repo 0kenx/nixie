@@ -11,7 +11,7 @@ use nixie_core::knobs::{self, Value};
 knob_table! {
     /// The orchestrator's diagnostics: a dump's path, a counter's arm, a
     /// dump's cap.
-    pub struct SolverDiagnostics {
+    pub(crate) struct SolverDiagnostics {
         /// `NIXIE_DUMP_TERMS=<path>`: the encoded terms before a check.
         pub dump_terms: Value<'static> = "NIXIE_DUMP_TERMS", None, knobs::text;
         /// `NIXIE_DUMP_CNF=<path>`: the pure-BV dispatch's CNF (the SAT

@@ -60,7 +60,8 @@ impl DeltaRational {
 
     /// Create a negative infinitesimal (0 - δ)
     #[must_use]
-    pub fn neg_epsilon() -> Self {
+    #[cfg(test)]
+    pub(crate) fn neg_epsilon() -> Self {
         Self {
             real: Rational64::zero(),
             delta: -Rational64::one(),
@@ -292,7 +293,7 @@ impl BigDeltaRational {
 
     /// A real-only value (zero infinitesimal).
     #[must_use]
-    pub fn real_only(real: num_rational::BigRational) -> Self {
+    pub(crate) fn real_only(real: num_rational::BigRational) -> Self {
         Self {
             real,
             delta: num_rational::BigRational::zero(),
@@ -321,7 +322,7 @@ impl BigDeltaRational {
     /// Lexicographic `(real, delta)` comparison against a narrow value,
     /// without materializing this value's narrow form.
     #[must_use]
-    pub fn cmp_narrow(&self, other: &DeltaRational) -> Ordering {
+    pub(crate) fn cmp_narrow(&self, other: &DeltaRational) -> Ordering {
         let other_real = num_rational::BigRational::new(
             num_bigint::BigInt::from(*other.real.numer()),
             num_bigint::BigInt::from(*other.real.denom()),
@@ -399,7 +400,7 @@ impl BoundValue {
 
     /// Exact lexicographic comparison against a narrow value.
     #[must_use]
-    pub fn cmp_narrow(&self, other: &DeltaRational) -> Ordering {
+    pub(crate) fn cmp_narrow(&self, other: &DeltaRational) -> Ordering {
         match self {
             BoundValue::Narrow(d) => d.cmp(other),
             BoundValue::Wide(w) => w.cmp_narrow(other),
@@ -442,7 +443,7 @@ impl BoundValue {
 
     /// The exact real part.
     #[must_use]
-    pub fn real_big(&self) -> num_rational::BigRational {
+    pub(crate) fn real_big(&self) -> num_rational::BigRational {
         match self {
             BoundValue::Narrow(d) => num_rational::BigRational::new(
                 num_bigint::BigInt::from(*d.real.numer()),
@@ -454,7 +455,7 @@ impl BoundValue {
 
     /// The exact infinitesimal coefficient.
     #[must_use]
-    pub fn delta_big(&self) -> num_rational::BigRational {
+    pub(crate) fn delta_big(&self) -> num_rational::BigRational {
         match self {
             BoundValue::Narrow(d) => num_rational::BigRational::new(
                 num_bigint::BigInt::from(*d.delta.numer()),
