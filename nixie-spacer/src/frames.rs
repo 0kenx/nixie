@@ -15,14 +15,15 @@ use nixie_core::{TermId, TermManager};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 use std::cmp::Ordering;
+#[cfg(test)]
 use std::collections::BinaryHeap;
 
 /// Represents infinity level for inductive lemmas
-pub const INFTY_LEVEL: u32 = u32::MAX;
+pub(crate) const INFTY_LEVEL: u32 = u32::MAX;
 
 /// Check if a level is infinity
 #[inline]
-pub fn is_infty_level(level: u32) -> bool {
+pub(crate) fn is_infty_level(level: u32) -> bool {
     level == INFTY_LEVEL
 }
 
@@ -36,17 +37,14 @@ pub struct Lemma {
     /// Current level of the lemma
     level: u32,
     /// Initial level when the lemma was created
+    #[cfg(test)]
     init_level: u32,
     /// Number of times this lemma has been bumped (priority boost)
     bumped: u16,
-    /// Weakness score for prioritization
-    weakness: u16,
     /// Whether this lemma came from an external source
     external: bool,
     /// Whether this lemma is blocked by a counter-example to pushing
     blocked: bool,
-    /// Whether this is a background assumption
-    background: bool,
 }
 
 impl Lemma {
@@ -56,19 +54,18 @@ impl Lemma {
             id,
             formula,
             level,
+            #[cfg(test)]
             init_level: level,
             bumped: 0,
-            weakness: 0,
             external: false,
             blocked: false,
-            background: false,
         }
     }
 
     /// Check if this lemma is inductive (at infinity level)
     #[inline]
     #[must_use]
-    pub fn is_inductive(&self) -> bool {
+    pub(crate) fn is_inductive(&self) -> bool {
         is_infty_level(self.level)
     }
 
@@ -82,7 +79,8 @@ impl Lemma {
     /// Get the initial level
     #[inline]
     #[must_use]
-    pub fn init_level(&self) -> u32 {
+    #[cfg(test)]
+    pub(crate) fn init_level(&self) -> u32 {
         self.init_level
     }
 
@@ -105,19 +103,6 @@ impl Lemma {
         self.bumped
     }
 
-    /// Get the weakness score
-    #[inline]
-    #[must_use]
-    pub fn weakness(&self) -> u16 {
-        self.weakness
-    }
-
-    /// Set the weakness score
-    #[inline]
-    pub fn set_weakness(&mut self, weakness: u16) {
-        self.weakness = weakness;
-    }
-
     /// Check if this is an external lemma
     #[inline]
     #[must_use]
@@ -125,36 +110,11 @@ impl Lemma {
         self.external
     }
 
-    /// Mark as external
-    #[inline]
-    pub fn set_external(&mut self, external: bool) {
-        self.external = external;
-    }
-
     /// Check if blocked by CTP
     #[inline]
     #[must_use]
     pub fn is_blocked(&self) -> bool {
         self.blocked
-    }
-
-    /// Set blocked status
-    #[inline]
-    pub fn set_blocked(&mut self, blocked: bool) {
-        self.blocked = blocked;
-    }
-
-    /// Check if this is a background assumption
-    #[inline]
-    #[must_use]
-    pub fn is_background(&self) -> bool {
-        self.background
-    }
-
-    /// Mark as background
-    #[inline]
-    pub fn set_background(&mut self, background: bool) {
-        self.background = background;
     }
 }
 
@@ -240,7 +200,7 @@ impl PredicateFrames {
     }
 
     /// Add a new frame
-    pub fn add_frame(&mut self) {
+    pub(crate) fn add_frame(&mut self) {
         self.num_frames += 1;
     }
 
@@ -257,16 +217,6 @@ impl PredicateFrames {
         id
     }
 
-    /// Add a background invariant
-    pub fn add_background(&mut self, formula: TermId) -> LemmaId {
-        let id = self.add_lemma(formula, INFTY_LEVEL);
-        if let Some(lemma) = self.get_lemma_mut(id) {
-            lemma.set_background(true);
-        }
-        self.bg_invariants.push(id);
-        id
-    }
-
     /// Get a lemma by ID
     #[must_use]
     pub fn get_lemma(&self, id: LemmaId) -> Option<&Lemma> {
@@ -274,37 +224,30 @@ impl PredicateFrames {
     }
 
     /// Get a mutable lemma by ID
-    pub fn get_lemma_mut(&mut self, id: LemmaId) -> Option<&mut Lemma> {
+    pub(crate) fn get_lemma_mut(&mut self, id: LemmaId) -> Option<&mut Lemma> {
         self.lemmas.get_mut(id.0 as usize)
     }
 
     /// Get all active lemmas
     #[inline]
-    pub fn active_lemmas(&self) -> impl Iterator<Item = &Lemma> {
+    pub(crate) fn active_lemmas(&self) -> impl Iterator<Item = &Lemma> {
         self.active.iter().filter_map(|&id| self.get_lemma(id))
     }
 
     /// Get lemmas at a specific level
-    pub fn lemmas_at_level(&self, level: u32) -> impl Iterator<Item = &Lemma> {
+    pub(crate) fn lemmas_at_level(&self, level: u32) -> impl Iterator<Item = &Lemma> {
         self.active_lemmas().filter(move |l| l.level() == level)
     }
 
     /// Get lemmas at or above a level (for frame queries)
-    pub fn lemmas_geq_level(&self, level: u32) -> impl Iterator<Item = &Lemma> {
+    pub(crate) fn lemmas_geq_level(&self, level: u32) -> impl Iterator<Item = &Lemma> {
         self.active_lemmas().filter(move |l| l.level() >= level)
     }
 
     /// Get all inductive lemmas
     #[inline]
-    pub fn inductive_lemmas(&self) -> impl Iterator<Item = &Lemma> {
+    pub(crate) fn inductive_lemmas(&self) -> impl Iterator<Item = &Lemma> {
         self.active_lemmas().filter(|l| l.is_inductive())
-    }
-
-    /// Get background invariants
-    pub fn background_invariants(&self) -> impl Iterator<Item = &Lemma> {
-        self.bg_invariants
-            .iter()
-            .filter_map(|&id| self.get_lemma(id))
     }
 
     /// Propagate a lemma to a higher level
@@ -320,28 +263,13 @@ impl PredicateFrames {
     }
 
     /// Propagate lemmas to infinity (inductive)
-    pub fn propagate_to_infinity(&mut self, from_level: u32) {
+    pub(crate) fn propagate_to_infinity(&mut self, from_level: u32) {
         for lemma in &mut self.lemmas {
             if self.active.contains(&lemma.id) && lemma.level() >= from_level {
                 lemma.set_level(INFTY_LEVEL);
             }
         }
         self.sorted = false;
-    }
-
-    /// Try to propagate all lemmas at a level to the next level
-    /// Returns true if all lemmas were successfully propagated
-    pub fn propagate_level(&mut self, level: u32) -> bool {
-        let mut all_propagated = true;
-        let lemma_ids: Vec<_> = self.lemmas_at_level(level).map(|l| l.id).collect();
-
-        for id in lemma_ids {
-            if !self.propagate(id, level + 1) {
-                all_propagated = false;
-            }
-        }
-
-        all_propagated
     }
 
     /// Deactivate a lemma (mark as subsumed)
@@ -357,67 +285,14 @@ impl PredicateFrames {
 
     /// Get number of active lemmas
     #[must_use]
-    pub fn num_active_lemmas(&self) -> usize {
+    pub(crate) fn num_active_lemmas(&self) -> usize {
         self.active.len()
     }
 
     /// Get number of inductive lemmas
     #[must_use]
-    pub fn num_inductive(&self) -> usize {
+    pub(crate) fn num_inductive(&self) -> usize {
         self.inductive_lemmas().count()
-    }
-
-    /// Remove subsumed lemmas using syntactic subsumption
-    /// Returns the number of lemmas removed
-    pub fn remove_subsumed_syntactic(&mut self) -> usize {
-        let mut to_deactivate = Vec::new();
-
-        // Collect all active lemma IDs and formulas
-        let active_lemmas: Vec<_> = self
-            .active
-            .iter()
-            .filter_map(|&id| self.get_lemma(id).map(|l| (id, l.formula)))
-            .collect();
-
-        // Check for syntactic duplicates
-        for i in 0..active_lemmas.len() {
-            for j in (i + 1)..active_lemmas.len() {
-                if active_lemmas[i].1 == active_lemmas[j].1 {
-                    // Same formula - remove one (keep the one with lower level)
-                    let lemma_i = self.get_lemma(active_lemmas[i].0);
-                    let lemma_j = self.get_lemma(active_lemmas[j].0);
-
-                    if let (Some(li), Some(lj)) = (lemma_i, lemma_j) {
-                        if li.level() > lj.level() {
-                            to_deactivate.push(active_lemmas[i].0);
-                        } else {
-                            to_deactivate.push(active_lemmas[j].0);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Remove duplicates from deactivation list
-        to_deactivate.sort_unstable_by_key(|id| id.0);
-        to_deactivate.dedup();
-
-        // Actually deactivate
-        let count = to_deactivate.len();
-        for id in to_deactivate {
-            self.deactivate(id);
-        }
-
-        count
-    }
-
-    /// Sort lemmas by level (for efficient queries)
-    pub fn sort_lemmas(&mut self) {
-        if !self.sorted {
-            // We don't actually need to sort the storage, just mark as sorted
-            // since we filter through active set anyway
-            self.sorted = true;
-        }
     }
 
     /// Clear all lemmas (reset)
@@ -533,26 +408,14 @@ impl FrameManager {
         self.get_or_create(pred).add_lemma(formula, level)
     }
 
-    /// Check for fixpoint: all lemmas at current level are inductive
-    #[must_use]
-    pub fn is_fixpoint(&self) -> bool {
-        let level = self.current_level;
-        for frames in self.frames.values() {
-            // Check if there are any non-inductive lemmas at current level
-            if frames.lemmas_at_level(level).any(|l| !l.is_inductive()) {
-                return false;
-            }
-        }
-        true
-    }
-
     /// Try to propagate all frames, checking genuine inductiveness (via
-    /// [`SmtSolver::is_lemma_inductive`]) for each lemma before promoting
+    /// `SmtSolver::is_lemma_inductive`) for each lemma before promoting
     /// it to a higher level.
     ///
-    /// This previously called [`PredicateFrames::propagate_level`] (which
-    /// bumps every lemma's recorded level unconditionally, with no
-    /// inductiveness check at all) directly, so `all_propagated` was
+    /// This previously called `PredicateFrames::propagate_level` (which
+    /// bumped every lemma's recorded level unconditionally, with no
+    /// inductiveness check at all; nothing calls it any more and the sweep
+    /// of issue #129 deleted it) directly, so `all_propagated` was
     /// always `true` and this method always declared a fixpoint on its
     /// very first level -- silently fabricating a safety proof for any
     /// external caller of this public API. It now mirrors exactly what
@@ -626,23 +489,6 @@ impl FrameManager {
         total_removed
     }
 
-    /// Get total memory usage statistics across all predicates
-    #[must_use]
-    pub fn total_memory_stats(&self) -> (usize, usize, usize) {
-        let mut total_lemmas = 0;
-        let mut total_active = 0;
-        let mut total_bg = 0;
-
-        for frames in self.frames.values() {
-            let (lemmas, active, bg) = frames.memory_stats();
-            total_lemmas += lemmas;
-            total_active += active;
-            total_bg += bg;
-        }
-
-        (total_lemmas, total_active, total_bg)
-    }
-
     /// Reset all frames
     pub fn reset(&mut self) {
         for frames in self.frames.values_mut() {
@@ -690,18 +536,22 @@ pub struct FrameStats {
 
 /// Priority queue for lemmas (by level, lower first)
 #[derive(Debug)]
-pub struct LemmaQueue {
+#[cfg(test)]
+pub(crate) struct LemmaQueue {
     heap: BinaryHeap<std::cmp::Reverse<(u32, LemmaId, PredId)>>,
 }
 
+#[cfg(test)]
 impl Default for LemmaQueue {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(test)]
 impl LemmaQueue {
     /// Create a new lemma queue
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             heap: BinaryHeap::new(),
@@ -709,30 +559,22 @@ impl LemmaQueue {
     }
 
     /// Push a lemma to the queue
+    #[cfg(test)]
     pub fn push(&mut self, level: u32, lemma: LemmaId, pred: PredId) {
         self.heap.push(std::cmp::Reverse((level, lemma, pred)));
     }
 
     /// Pop the lemma with lowest level
+    #[cfg(test)]
     pub fn pop(&mut self) -> Option<(u32, LemmaId, PredId)> {
         self.heap.pop().map(|r| r.0)
     }
 
     /// Check if empty
     #[must_use]
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.heap.is_empty()
-    }
-
-    /// Get the number of items
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.heap.len()
-    }
-
-    /// Clear the queue
-    pub fn clear(&mut self) {
-        self.heap.clear();
     }
 }
 

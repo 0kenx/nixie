@@ -3,14 +3,13 @@
 //! Covers:
 //!  * `bmc_unroll`: renaming must reach *every* term kind (Div/Mod/Neg/...),
 //!    so no variable can escape step-indexing and mix time frames.
-//!  * `existential`: `WitnessExtractor::extract_witnesses` must map witness
-//!    values to the variable they actually belong to (by name), never an
-//!    arbitrary model entry.
+//!
+//! The `existential` finding this file also pinned went with its module in
+//! the sweep of issue #129: nothing in the engine reached it.
 
 use nixie_core::tactic::{Goal, TacticResult};
 use nixie_core::{TermId, TermKind, TermManager};
-use nixie_spacer::{BmcUnrollTactic, WitnessExtractor};
-use std::collections::HashMap;
+use nixie_spacer::BmcUnrollTactic;
 
 /// Collect every variable name occurring in `term` (via the manager's free-var
 /// walk, which visits all term kinds).
@@ -78,38 +77,5 @@ fn bmc_unroll_renames_div_mod_subterms() {
     assert!(
         names.iter().any(|n| n == "x@0"),
         "expected the `x` inside `x div 2` to be renamed to `x@0`, got names: {names:?}"
-    );
-}
-
-/// `extract_witnesses` must bind each existential variable to the model value
-/// of the term that carries *its* name – not an arbitrary hash-ordered entry.
-#[test]
-fn witness_extraction_matches_variable_names() {
-    let mut manager = TermManager::new();
-    let int_sort = manager.sorts.int_sort;
-
-    let y1 = manager.mk_var("y1", int_sort);
-    let y2 = manager.mk_var("y2", int_sort);
-    let v1 = manager.mk_int(11);
-    let v2 = manager.mk_int(22);
-
-    // Model: y1 -> 11, y2 -> 22 (keyed by the variable terms).
-    let mut model: HashMap<TermId, TermId> = HashMap::new();
-    model.insert(y1, v1);
-    model.insert(y2, v2);
-
-    let existentials = vec![("y1".to_string(), int_sort), ("y2".to_string(), int_sort)];
-
-    let witnesses = WitnessExtractor::extract_witnesses(&manager, &model, &existentials);
-
-    assert_eq!(
-        witnesses.get("y1"),
-        Some(&v1),
-        "y1 must map to its own model value (11), not an arbitrary entry"
-    );
-    assert_eq!(
-        witnesses.get("y2"),
-        Some(&v2),
-        "y2 must map to its own model value (22), not an arbitrary entry"
     );
 }

@@ -47,7 +47,7 @@ use rustc_hash::FxHashSet;
 ///
 /// Every node is visited at most once, so a shared DAG costs `O(nodes)`,
 /// not `O(paths)`.
-pub fn any_node(
+pub(crate) fn any_node(
     manager: &TermManager,
     root: TermId,
     mut pred: impl FnMut(TermId, Option<&TermKind>) -> bool,
@@ -79,7 +79,7 @@ pub fn any_node(
 /// produced, so collectors that push into an order-sensitive `Vec` keep
 /// their exact output sequence. Dangling ids are skipped, exactly as the
 /// old `let Some(t) = manager.get(term) else { return }` guards did.
-pub fn for_each_node(
+pub(crate) fn for_each_node(
     manager: &TermManager,
     root: TermId,
     mut visit: impl FnMut(TermId, &TermKind),
@@ -127,7 +127,7 @@ pub fn collect_vars(manager: &TermManager, root: TermId) -> Vec<TermId> {
 /// on a shared DAG (`c_n = (and c_{n-1} c_{n-1})` has `2^n` tree leaves and
 /// `n` distinct nodes).
 #[must_use]
-pub fn flatten_conjuncts(manager: &TermManager, root: TermId) -> Vec<TermId> {
+pub(crate) fn flatten_conjuncts(manager: &TermManager, root: TermId) -> Vec<TermId> {
     let mut out = Vec::new();
     let mut expanded: FxHashSet<TermId> = FxHashSet::default();
     let mut stack: Vec<TermId> = vec![root];

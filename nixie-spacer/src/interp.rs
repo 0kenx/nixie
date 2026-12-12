@@ -11,7 +11,7 @@
 //! Reference: Z3's `muz/spacer/spacer_iuc.h` and `spacer_interpolant.h`
 
 use crate::chc::PredId;
-use crate::generalize::Generalizer;
+use crate::generalize::extract_cube;
 use nixie_core::{TermId, TermManager};
 use smallvec::SmallVec;
 use std::collections::HashSet;
@@ -180,7 +180,7 @@ impl Interpolator {
         // Candidate: the sub-conjunction of A whose literals mention only shared
         // symbols. This guarantees A ⇒ I (I is a weakening of A) and
         // vars(I) ⊆ vars(A) ∩ vars(B).
-        let a_cube = Generalizer::extract_cube(terms, a);
+        let a_cube = extract_cube(terms, a);
         let shared_lits: Vec<TermId> = a_cube
             .into_iter()
             .filter(|&lit| {
@@ -317,7 +317,7 @@ impl Interpolator {
         use nixie_core::TermKind;
 
         // Extract literals from the counterexample that involve variables in the interpolant
-        let cex_cube = crate::generalize::Generalizer::extract_cube(terms, counterexample);
+        let cex_cube = crate::generalize::extract_cube(terms, counterexample);
 
         // Filter to only constraints involving interpolant variables
         let relevant_lits: Vec<TermId> = cex_cube
@@ -367,7 +367,7 @@ impl Interpolator {
         use nixie_core::TermKind;
 
         // Extract cube from interpolant
-        let cube = crate::generalize::Generalizer::extract_cube(terms, interp.formula);
+        let cube = crate::generalize::extract_cube(terms, interp.formula);
 
         if cube.len() <= 1 {
             // Already minimal

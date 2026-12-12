@@ -5,10 +5,15 @@
 //!
 //! Reference: Z3's `muz/spacer/spacer_context.h` pob class.
 
-use crate::chc::{ChcSystem, PredId};
+#[cfg(test)]
+use crate::chc::ChcSystem;
+use crate::chc::PredId;
 use crate::frames::LemmaId;
+#[cfg(test)]
 use crate::smt::{SmtError, SmtSolver};
-use nixie_core::{TermId, TermManager};
+use nixie_core::TermId;
+#[cfg(test)]
+use nixie_core::TermManager;
 use smallvec::SmallVec;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -55,10 +60,6 @@ pub struct Pob {
     closed: bool,
     /// The lemma that blocked this POB (if closed)
     blocking_lemma: Option<LemmaId>,
-    /// Weakness score for generalization
-    weakness: u16,
-    /// Whether this POB is expandable
-    expandable: bool,
 }
 
 impl Pob {
@@ -74,8 +75,6 @@ impl Pob {
             bindings: SmallVec::new(),
             closed: false,
             blocking_lemma: None,
-            weakness: 0,
-            expandable: true,
         }
     }
 
@@ -136,7 +135,8 @@ impl Pob {
     /// Get the blocking lemma
     #[inline]
     #[must_use]
-    pub fn blocking_lemma(&self) -> Option<LemmaId> {
+    #[cfg(test)]
+    pub(crate) fn blocking_lemma(&self) -> Option<LemmaId> {
         self.blocking_lemma
     }
 
@@ -144,42 +144,6 @@ impl Pob {
     #[inline]
     pub fn bindings(&self) -> &[TermId] {
         &self.bindings
-    }
-
-    /// Add a binding
-    pub fn add_binding(&mut self, binding: TermId) {
-        self.bindings.push(binding);
-    }
-
-    /// Set bindings
-    pub fn set_bindings(&mut self, bindings: impl IntoIterator<Item = TermId>) {
-        self.bindings = bindings.into_iter().collect();
-    }
-
-    /// Get weakness
-    #[inline]
-    #[must_use]
-    pub fn weakness(&self) -> u16 {
-        self.weakness
-    }
-
-    /// Set weakness
-    #[inline]
-    pub fn set_weakness(&mut self, weakness: u16) {
-        self.weakness = weakness;
-    }
-
-    /// Check if expandable
-    #[inline]
-    #[must_use]
-    pub fn is_expandable(&self) -> bool {
-        self.expandable
-    }
-
-    /// Set expandable
-    #[inline]
-    pub fn set_expandable(&mut self, expandable: bool) {
-        self.expandable = expandable;
     }
 
     /// Check if this is a root POB (no parent)
@@ -247,16 +211,19 @@ impl Ord for PobPriority {
 
 /// POB queue with priority ordering
 #[derive(Debug)]
-pub struct PobQueue {
+pub(crate) struct PobQueue {
     /// Priority queue (min-heap by level, then depth)
+    #[cfg(test)]
     heap: BinaryHeap<PobPriority>,
     /// All POBs
     pobs: Vec<Pob>,
     /// Next POB ID
+    #[cfg(test)]
     next_id: AtomicU32,
     /// Maximum level for this queue
     max_level: u32,
     /// Cached count of open (unclosed) POBs
+    #[cfg(test)]
     open_pobs_count: AtomicU32,
 }
 
@@ -270,15 +237,19 @@ impl PobQueue {
     /// Create a new POB queue
     pub fn new() -> Self {
         Self {
+            #[cfg(test)]
             heap: BinaryHeap::new(),
             pobs: Vec::new(),
+            #[cfg(test)]
             next_id: AtomicU32::new(0),
             max_level: 0,
+            #[cfg(test)]
             open_pobs_count: AtomicU32::new(0),
         }
     }
 
     /// Create a new POB and add it to the queue
+    #[cfg(test)]
     pub fn create(&mut self, pred: PredId, post: TermId, level: u32, depth: u32) -> PobId {
         let id = PobId(self.next_id.fetch_add(1, AtomicOrdering::Relaxed));
         let pob = Pob::new(id, pred, post, level, depth);
@@ -294,7 +265,8 @@ impl PobQueue {
     }
 
     /// Create a derived POB and add it to the queue
-    pub fn create_derived(
+    #[cfg(test)]
+    pub(crate) fn create_derived(
         &mut self,
         pred: PredId,
         post: TermId,
@@ -318,16 +290,19 @@ impl PobQueue {
     /// Get a POB by ID
     #[inline]
     #[must_use]
+    #[cfg(test)]
     pub fn get(&self, id: PobId) -> Option<&Pob> {
         self.pobs.get(id.0 as usize)
     }
 
     /// Get a mutable POB by ID
+    #[cfg(test)]
     pub fn get_mut(&mut self, id: PobId) -> Option<&mut Pob> {
         self.pobs.get_mut(id.0 as usize)
     }
 
     /// Pop the highest priority POB (lowest level, then depth)
+    #[cfg(test)]
     pub fn pop(&mut self) -> Option<PobId> {
         while let Some(priority) = self.heap.pop() {
             // Check if this POB is still valid (not closed)
@@ -341,33 +316,8 @@ impl PobQueue {
         None
     }
 
-    /// Peek at the highest priority POB without removing
-    pub fn peek(&self) -> Option<PobId> {
-        for priority in self.heap.iter() {
-            if let Some(pob) = self.get(priority.id)
-                && !pob.is_closed()
-                && pob.level() == priority.level
-            {
-                return Some(priority.id);
-            }
-        }
-        None
-    }
-
-    /// Re-queue a POB (e.g., after level change)
-    pub fn requeue(&mut self, id: PobId) {
-        if let Some(pob) = self.get(id)
-            && !pob.is_closed()
-        {
-            self.heap.push(PobPriority {
-                level: pob.level(),
-                depth: pob.depth(),
-                id,
-            });
-        }
-    }
-
     /// Close a POB with a blocking lemma
+    #[cfg(test)]
     pub fn close(&mut self, id: PobId, lemma: LemmaId) {
         if let Some(pob) = self.get_mut(id)
             && !pob.is_closed()
@@ -381,6 +331,7 @@ impl PobQueue {
     /// Check if the queue is empty (no open POBs)
     #[inline]
     #[must_use]
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.open_count() == 0
     }
@@ -388,52 +339,9 @@ impl PobQueue {
     /// Get the number of open (unclosed) POBs (cached)
     #[inline]
     #[must_use]
-    pub fn open_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn open_count(&self) -> usize {
         self.open_pobs_count.load(AtomicOrdering::Relaxed) as usize
-    }
-
-    /// Get the total number of POBs
-    #[inline]
-    #[must_use]
-    pub fn total_count(&self) -> usize {
-        self.pobs.len()
-    }
-
-    /// Get the maximum level
-    #[inline]
-    #[must_use]
-    pub fn max_level(&self) -> u32 {
-        self.max_level
-    }
-
-    /// Get all open POBs at a given level
-    pub fn open_at_level(&self, level: u32) -> impl Iterator<Item = &Pob> {
-        self.pobs
-            .iter()
-            .filter(move |p| !p.is_closed() && p.level() == level)
-    }
-
-    /// Get all open POBs for a predicate
-    pub fn open_for_pred(&self, pred: PredId) -> impl Iterator<Item = &Pob> {
-        self.pobs
-            .iter()
-            .filter(move |p| !p.is_closed() && p.pred == pred)
-    }
-
-    /// Clear all POBs
-    pub fn clear(&mut self) {
-        self.heap.clear();
-        self.pobs.clear();
-        self.next_id = AtomicU32::new(0);
-        self.max_level = 0;
-    }
-
-    /// Find a POB by post-condition and parent
-    #[must_use]
-    pub fn find(&self, parent: Option<PobId>, post: TermId) -> Option<&Pob> {
-        self.pobs
-            .iter()
-            .find(|p| p.parent() == parent && p.post == post)
     }
 
     /// Check subsumption: is there a POB that subsumes the given state?
@@ -453,6 +361,7 @@ impl PobQueue {
     /// obligations as already handled, which is unsound: it could cause a
     /// genuinely reachable bad state to be skipped as "subsumed" by a
     /// completely unrelated blocked state.
+    #[cfg(test)]
     pub fn is_subsumed(
         &self,
         terms: &mut TermManager,
@@ -478,7 +387,8 @@ impl PobQueue {
     }
 
     /// Get the derivation trace from a POB to root
-    pub fn trace_to_root(&self, id: PobId) -> Vec<PobId> {
+    #[cfg(test)]
+    pub(crate) fn trace_to_root(&self, id: PobId) -> Vec<PobId> {
         let mut trace = Vec::new();
         let mut current = Some(id);
 
@@ -494,7 +404,7 @@ impl PobQueue {
 
 /// POB manager for multiple predicates
 #[derive(Debug)]
-pub struct PobManager {
+pub(crate) struct PobManager {
     /// Per-predicate POB queues
     queues: rustc_hash::FxHashMap<PredId, PobQueue>,
     /// Global queue for priority ordering across predicates
@@ -538,7 +448,7 @@ impl PobManager {
     }
 
     /// Create a derived POB
-    pub fn create_derived(
+    pub(crate) fn create_derived(
         &mut self,
         pred: PredId,
         post: TermId,
@@ -575,6 +485,7 @@ impl PobManager {
     }
 
     /// Pop the highest priority POB globally
+    #[cfg(test)]
     pub fn pop(&mut self) -> Option<PobId> {
         while let Some(priority) = self.global_queue.pop() {
             if let Some(pob) = self.get(priority.id)
@@ -592,24 +503,6 @@ impl PobManager {
         if let Some(pob) = self.get_mut(id) {
             pob.close(lemma);
         }
-    }
-
-    /// Get the queue for a predicate
-    #[must_use]
-    pub fn queue(&self, pred: PredId) -> Option<&PobQueue> {
-        self.queues.get(&pred)
-    }
-
-    /// Check if all POBs are closed
-    #[must_use]
-    pub fn all_closed(&self) -> bool {
-        self.queues.values().all(|q| q.is_empty())
-    }
-
-    /// Get total open POB count
-    #[must_use]
-    pub fn open_count(&self) -> usize {
-        self.queues.values().map(|q| q.open_count()).sum()
     }
 
     /// Clear all POBs

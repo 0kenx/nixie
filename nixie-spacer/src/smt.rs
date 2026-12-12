@@ -4,9 +4,8 @@
 //!
 //! Reference: Z3's `muz/spacer/spacer_context.cpp` solver integration
 
-use crate::chc::{ChcSystem, PredId, Rule};
+use crate::chc::{ChcSystem, PredId};
 use crate::frames::FrameManager;
-use crate::interp::Interpolator;
 use nixie_core::ast::TermKind;
 use nixie_core::{TermId, TermManager};
 use nixie_solver::{Solver, SolverResult};
@@ -165,7 +164,7 @@ impl SearchLimits {
 /// all `TermId`s produced by e.g. `mk_not` / `mk_and` are valid when
 /// asserted.  The underlying `Solver` is kept separate and accepts the same
 /// manager on every call.
-pub struct SmtSolver<'a> {
+pub(crate) struct SmtSolver<'a> {
     /// The underlying SAT/SMT solver (does NOT own a TermManager)
     solver: Solver,
     /// Canonical term manager – the same arena used by the CHC system
@@ -175,9 +174,8 @@ pub struct SmtSolver<'a> {
     /// Current assertion level (for push/pop tracking)
     level: u32,
     /// Cache of predicate frame formulas
+    #[cfg(test)]
     frame_cache: FxHashMap<(PredId, u32), TermId>,
-    /// Interpolator for Craig interpolation
-    interpolator: Interpolator,
     /// Statistics
     stats: SmtStats,
     limits: SearchLimits,
@@ -187,7 +185,7 @@ pub struct SmtSolver<'a> {
 
 /// Statistics for SMT queries
 #[derive(Debug, Clone, Default)]
-pub struct SmtStats {
+pub(crate) struct SmtStats {
     /// Number of check-sat queries
     pub num_queries: u64,
     /// Number of SAT results
@@ -203,10 +201,13 @@ pub struct SmtStats {
     /// Total time spent in check-sat (microseconds)
     pub total_check_sat_time_us: u64,
     /// Total time spent in model extraction (microseconds)
+    #[cfg(test)]
     pub total_model_extraction_time_us: u64,
     /// Frame cache hits
+    #[cfg(test)]
     pub frame_cache_hits: u64,
     /// Frame cache misses
+    #[cfg(test)]
     pub frame_cache_misses: u64,
 }
 
@@ -224,8 +225,8 @@ impl<'a> SmtSolver<'a> {
             terms,
             system,
             level: 0,
+            #[cfg(test)]
             frame_cache: FxHashMap::default(),
-            interpolator: Interpolator::new(),
             stats: SmtStats::default(),
             limits: SearchLimits::default(),
             logic: "HORN",
@@ -247,8 +248,8 @@ impl<'a> SmtSolver<'a> {
             terms,
             system,
             level: 0,
+            #[cfg(test)]
             frame_cache: FxHashMap::default(),
-            interpolator: Interpolator::new(),
             stats: SmtStats::default(),
             limits: limits.clone(),
             logic,
@@ -350,7 +351,7 @@ impl<'a> SmtSolver<'a> {
     ///
     /// Top-level `And` conjuncts are asserted separately (see [`Self::assert`]).
     /// Check satisfiability of `assertions` on a fresh solver.
-    pub fn check_sat_fresh(&mut self, assertions: &[TermId]) -> Result<bool, SmtError> {
+    pub(crate) fn check_sat_fresh(&mut self, assertions: &[TermId]) -> Result<bool, SmtError> {
         let mut solver = Solver::new();
         solver.set_logic(self.logic);
         if let Err(e) = self.limits.apply(&mut solver) {
@@ -387,7 +388,8 @@ impl<'a> SmtSolver<'a> {
     }
 
     /// Check if a state is reachable: F_level(pred) ∧ state is SAT?
-    pub fn is_state_reachable(
+    #[cfg(test)]
+    pub(crate) fn is_state_reachable(
         &mut self,
         pred: PredId,
         state: TermId,
@@ -416,38 +418,6 @@ impl<'a> SmtSolver<'a> {
         let result = if is_sat {
             // Extract model
             Some(self.extract_model(pred))
-        } else {
-            None
-        };
-
-        self.pop();
-        Ok(result)
-    }
-
-    /// Check if a transition is feasible:
-    /// F_level(body_preds) ∧ transition_constraint ∧ post is SAT?
-    pub fn is_transition_feasible(
-        &mut self,
-        rule: &Rule,
-        body_frames: &[(PredId, TermId)],
-        post: TermId,
-    ) -> Result<Option<Model>, SmtError> {
-        self.push();
-
-        // Assert frames for body predicates
-        for (_pred, frame_formula) in body_frames {
-            self.assert(*frame_formula);
-        }
-
-        // Assert transition constraint
-        self.assert(rule.body.constraint);
-
-        // Assert post-condition
-        self.assert(post);
-
-        let is_sat = self.check_sat()?;
-        let result = if is_sat {
-            Some(self.extract_model(PredId::new(0))) // Will be refined
         } else {
             None
         };
@@ -566,7 +536,8 @@ impl<'a> SmtSolver<'a> {
 
     /// Check if state is blocked by a lemma:
     /// lemma ∧ state is UNSAT?
-    pub fn is_blocked_by(&mut self, lemma: TermId, state: TermId) -> Result<bool, SmtError> {
+    #[cfg(test)]
+    pub(crate) fn is_blocked_by(&mut self, lemma: TermId, state: TermId) -> Result<bool, SmtError> {
         self.push();
 
         self.assert(lemma);
@@ -592,6 +563,7 @@ impl<'a> SmtSolver<'a> {
     /// the solver's arbitrary default for a totally unconstrained
     /// variable -- not the real value of the predicate's argument in the
     /// reachable state the model actually describes.
+    #[cfg(test)]
     fn extract_model(&mut self, pred: PredId) -> Model {
         use nixie_time::Instant;
 
@@ -612,92 +584,6 @@ impl<'a> SmtSolver<'a> {
         trace!("Model extraction: {}µs", elapsed);
 
         model
-    }
-
-    /// Generalize a cube using model-based projection
-    /// Given a model M that satisfies cube C, find a minimal generalization
-    pub fn generalize_cube(
-        &mut self,
-        cube: &[TermId],
-        _pred: PredId,
-        _model: &Model,
-    ) -> Vec<TermId> {
-        // MBP: Model-Based Projection
-        // Try to drop literals from the cube while maintaining unsatisfiability
-
-        let mut generalized = cube.to_vec();
-        let mut i = 0;
-
-        while i < generalized.len() {
-            // Try removing literal i
-            let removed = generalized.remove(i);
-
-            // Check if the remaining cube is still sufficient
-            self.push();
-
-            // Assert all remaining literals
-            let remaining = generalized.clone();
-            for &lit in &remaining {
-                self.assert(lit);
-            }
-
-            // Check if the cube is still unsatisfiable with the bad state
-            // (This is a simplified version - real MBP is more sophisticated)
-            let is_sat = self.check_sat().unwrap_or(true);
-
-            self.pop();
-
-            if is_sat {
-                // Need this literal, put it back
-                generalized.insert(i, removed);
-                i += 1;
-            }
-            // else: successfully removed, continue with same index
-        }
-
-        generalized
-    }
-
-    /// Compute interpolant between A and B where A ∧ B is UNSAT
-    /// Returns a formula I such that:
-    /// - A => I
-    /// - I ∧ B is UNSAT
-    /// - I only uses common variables
-    pub fn interpolate(&mut self, a: TermId, b: TermId) -> Result<TermId, SmtError> {
-        // Check that A ∧ B is UNSAT
-        self.push();
-        self.assert(a);
-        self.assert(b);
-        let is_sat = self.check_sat()?;
-        self.pop();
-
-        if is_sat {
-            return Err(SmtError::Internal(
-                "Cannot interpolate SAT formula".to_string(),
-            ));
-        }
-
-        // Use the Interpolator to compute Craig interpolant
-        // This projects A onto common variables with B
-        let interp = self
-            .interpolator
-            .interpolate(self.terms, a, b)
-            .map_err(|e| SmtError::Internal(format!("Interpolation failed: {}", e)))?;
-
-        Ok(interp.formula)
-    }
-
-    /// Get the current statistics
-    pub fn stats(&self) -> &SmtStats {
-        &self.stats
-    }
-
-    /// Reset the solver
-    pub fn reset(&mut self) {
-        self.solver.reset();
-        self.level = 0;
-        self.frame_cache.clear();
-        self.stats = SmtStats::default();
     }
 }
 
@@ -760,12 +646,14 @@ impl MbpResult {
     }
 
     /// Mark as inductive
-    pub fn set_inductive(&mut self, inductive: bool) {
+    #[cfg(test)]
+    pub(crate) fn set_inductive(&mut self, inductive: bool) {
         self.is_inductive = inductive;
     }
 
     /// Add an eliminated literal
-    pub fn add_eliminated(&mut self, lit: TermId) {
+    #[cfg(test)]
+    pub(crate) fn add_eliminated(&mut self, lit: TermId) {
         self.eliminated.push(lit);
     }
 }

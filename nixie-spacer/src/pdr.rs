@@ -26,7 +26,7 @@ mod preprocess;
 
 use crate::chc::{ChcSystem, PredId, RuleId};
 use crate::frames::{FrameManager, LemmaId};
-use crate::generalize::Generalizer;
+use crate::generalize::extract_cube;
 use crate::pob::{PobId, PobManager};
 use crate::reach::{CexState, Counterexample, ReachFactStore};
 use crate::smt::{SearchLimits, SmtError, SmtSolver, canon_cur_vars, var_subst};
@@ -1317,7 +1317,7 @@ impl<'a> Spacer<'a> {
         // 4. `level >= 1`: probe every transition rule with head `pred`,
         // collecting the union of per-rule UNSAT cores within `post_lits` so
         // MIC starts from the already-refuted subcube instead of all literals.
-        let post_lits = Generalizer::extract_cube(self.terms, post);
+        let post_lits = extract_cube(self.terms, post);
         let mut union_core = vec![false; post_lits.len()];
         let mut have_exact_core = !post_lits.is_empty();
 
@@ -1666,7 +1666,7 @@ impl<'a> Spacer<'a> {
         let Some(TermKind::Not(inner)) = self.terms.get(lemma).map(|t| &t.kind) else {
             return Ok(());
         };
-        let raw_lits = Generalizer::extract_cube(self.terms, *inner);
+        let raw_lits = extract_cube(self.terms, *inner);
         let Some(parsed) = global_guidance::parse_cube(&raw_lits, self.terms) else {
             return Ok(());
         };
@@ -1885,7 +1885,7 @@ impl<'a> Spacer<'a> {
             return Ok(false);
         }
 
-        let state_lits = Generalizer::extract_cube(self.terms, state);
+        let state_lits = extract_cube(self.terms, state);
         // Fast syntactic check: if `F_level` contains `¬c` where every literal
         // of `c` appears verbatim in `state_lits`, `state` is trivially blocked.
         if let Some(pf) = self.frames.get(pred) {
@@ -2275,7 +2275,7 @@ impl<'a> Spacer<'a> {
     ) -> Result<Vec<TermId>, SpacerError> {
         let mut cube: Vec<TermId> = match pre_extracted {
             Some(lits) => lits.to_vec(),
-            None => Generalizer::extract_cube(self.terms, post),
+            None => extract_cube(self.terms, post),
         };
         if cube.len() <= 1 {
             return Ok(cube);
@@ -2581,7 +2581,7 @@ impl<'a> Spacer<'a> {
         if ctg_level == 0 {
             return Ok(false);
         }
-        let ctg_lits = Generalizer::extract_cube(self.terms, ctg_cube);
+        let ctg_lits = extract_cube(self.terms, ctg_cube);
         match self.check_init_cube_core(ctg_pred, &ctg_lits, false) {
             Ok((true, _, _)) => return Ok(false),
             Ok((false, _, _)) => {}
@@ -2841,7 +2841,7 @@ impl<'a> Spacer<'a> {
             Some(TermKind::Not(inner)) => *inner,
             _ => self.terms.mk_not(lemma),
         };
-        let cube = Generalizer::extract_cube(self.terms, not_lemma);
+        let cube = extract_cube(self.terms, not_lemma);
         Ok(self
             .check_consecution_core(pred, &cube, prev_level, assume_self)?
             .is_some())
@@ -3174,24 +3174,21 @@ enum BlockResult {
 }
 
 /// Legacy interface for backward compatibility
-pub struct LegacySpacer {
+#[cfg(test)]
+pub(crate) struct LegacySpacer {
     result: SpacerResult,
 }
-
+#[cfg(test)]
 impl LegacySpacer {
     /// Create a new legacy Spacer solver
+    #[cfg(test)]
     pub fn new() -> Self {
         Self {
             result: SpacerResult::Unknown,
         }
     }
-
-    /// Solve (placeholder for legacy interface)
-    pub fn solve(&mut self) -> SpacerResult {
-        self.result.clone()
-    }
 }
-
+#[cfg(test)]
 impl Default for LegacySpacer {
     fn default() -> Self {
         Self::new()
