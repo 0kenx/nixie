@@ -1653,6 +1653,9 @@ pub struct Simplex {
     /// same derivations, and the last derivation at a version already
     /// stored everything it could tighten.
     bound_ver: Vec<u64>,
+    /// Variables whose simplex bounds changed since the atom-forcing
+    /// bound-propagation pass last drained them (issue #149).
+    bound_dirty: BoundDirtyQueue,
     /// Touched-row set for the row-driven atom propagation (z3
     /// `touched_rows`): basics whose rows reference a variable whose bound
     /// changed since the propagation last drained the set. Tracked only
@@ -1852,6 +1855,7 @@ impl Simplex {
             num_vars: 0,
             pending_crossing: None,
             bound_ver: Vec::new(),
+            bound_dirty: BoundDirtyQueue::default(),
             aprop_track: false,
             aprop_dirty_rows: Vec::new(),
             aprop_row_marked: Vec::new(),
@@ -2053,6 +2057,16 @@ impl Simplex {
         self.bound_ver.get(idx).copied()
     }
 
+    /// Enable or disable dirty-variable tracking for atom bound propagation.
+    pub(crate) fn set_bound_dirty_tracking(&mut self, on: bool) {
+        self.bound_dirty.set_tracking(on);
+    }
+
+    /// Drain every variable whose simplex bound changed since the last drain.
+    pub(crate) fn drain_bound_dirty(&mut self, f: impl FnMut(VarId)) {
+        self.bound_dirty.drain_each(f);
+    }
+
     /// Full lower bound (with reasons) for variable at `idx`, if any.
     /// Used by the Gomory-cut generator, which needs the bound's *reasons*
     /// to justify the cut as a consequence of the asserted atoms.
@@ -2079,6 +2093,7 @@ mod scope;
 mod state;
 mod todo;
 
+pub(crate) use state::BoundDirtyQueue;
 use state::S6Candidates;
 #[cfg(test)]
 mod tests;

@@ -826,6 +826,51 @@ impl ArithSolver {
             self.prop_ver.resize(idx + 1, 0);
         }
         self.prop_ver[idx] = self.prop_ver[idx].wrapping_add(1);
+        self.prop_dirty.mark(idx);
+    }
+
+    /// Enable or disable dirty-variable tracking for atom bound propagation
+    /// (issue #149).  Clears any pending entries on both transitions.
+    pub fn set_bound_dirty_tracking(&mut self, on: bool) {
+        self.simplex.set_bound_dirty_tracking(on);
+        self.prop_dirty.set_tracking(on);
+    }
+
+    /// Drain every term whose simplex or prop-tracker bound changed since the
+    /// previous drain into `out` (slack variables are skipped).
+    pub fn drain_bound_dirty_terms(&mut self, out: &mut Vec<TermId>) {
+        out.clear();
+        let var_term = &self.var_term;
+        self.simplex.drain_bound_dirty(|v| {
+            if let Some(term) = var_term.get(v as usize).copied().flatten() {
+                out.push(term);
+            }
+        });
+        self.prop_dirty.drain_each(|v| {
+            if let Some(term) = var_term.get(v as usize).copied().flatten() {
+                out.push(term);
+            }
+        });
+    }
+
+    /// Seed the initial dirty-term set with every interned term that currently
+    /// holds a simplex or prop-tracker bound, draining both dirty queues so
+    /// subsequent calls report only incremental changes.
+    pub fn collect_bounded_and_drain_dirty_terms(&mut self, out: &mut Vec<TermId>) {
+        out.clear();
+        self.simplex.drain_bound_dirty(|_| {});
+        self.prop_dirty.drain_each(|_| {});
+        for &term in &self.var_to_term {
+            let Some(&var) = self.term_to_var.get(&term) else {
+                continue;
+            };
+            if self.simplex.has_any_bound(var)
+                || self.prop_get_lower(var).is_some()
+                || self.prop_get_upper(var).is_some()
+            {
+                out.push(term);
+            }
+        }
     }
 
     /// Memoization stamp for [`Self::derive_expr_bound_reasons`]: the

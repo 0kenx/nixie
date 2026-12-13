@@ -1121,52 +1121,104 @@ impl<'a> TheoryManager<'a> {
         if self.tables.var_to_parsed_arith.is_empty() {
             return None;
         }
-        let mut props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
-        // Worklist of never-assigned atoms (built once – see the field's
-        // doc): the map iteration order below is the exact order the old
-        // full scan produced, filtered by the same two skip conditions
-        // (eq_placeholder at build, assigned-at-compaction), so the derive
-        // output is identical while each call walks only the atoms that can
-        // still fire.
-        let mut worklist = self.undecided_arith_atoms.take().unwrap_or_else(|| {
-            self.tables
-                .var_to_parsed_arith
-                .iter()
-                .filter(|(_, p)| !p.eq_placeholder)
-                .collect::<Vec<_>>()
+        // Event-driven occurrence index (issue #149, z3 `m_unassigned_bounds[v]`):
+        // built once per `TheoryManager` from the frozen `var_to_parsed_arith`
+        // map.  Instead of scanning every undecided inequality atom on every
+        // arithmetic assertion, we drain only the terms whose simplex or
+        // prop-tracker bounds changed since the last call, gather their
+        // occurrence lists (lazily compacting out permanently decided atoms),
+        // deduplicate, and sort by dense atom index so the evaluated atoms and
+        // emitted propagations preserve the exact original iteration order.
+        let initial_seed = self.arith_bound_prop.is_none();
+        let mut index = self.arith_bound_prop.take().unwrap_or_else(|| {
+            self.theories.arith().set_bound_dirty_tracking(true);
+            super::state::ArithBoundPropIndex::build(self.tables.var_to_parsed_arith)
         });
+        // Advance the monotonic undecided cursor in O(1) amortized time to test
+        // whether at least one undecided inequality atom remains before paying
+        // for `tighten_tableau_bounds` (preserving the empty-worklist skip).
         {
             let stamps = &self.sat.assigned_pol_gen;
             let cur = self.sat.assigned_pol_cur;
-            worklist.retain(|&(v, _)| stamps.get(v.index()).copied() != Some(cur));
+            while index.first_undecided < index.atoms.len()
+                && stamps
+                    .get(index.atoms[index.first_undecided].0.index())
+                    .copied()
+                    == Some(cur)
+            {
+                index.first_undecided += 1;
+            }
         }
-        // Tighten the tableau's variable bounds ONCE (to a fixpoint) so the
-        // per-atom derivation below sees transitive (recurrence-derived)
-        // bounds cheaply.  Done here rather than inside
-        // `derive_expr_bound_reasons` (which runs per atom) so the
-        // O(tableau) cost is paid once per assertion, not per atom × per
-        // assertion.  Deferred until the first passable candidate so an
-        // all-equality/all-decided map skips it exactly as the empty
-        // candidate list did.  `tighten_tableau_bounds` goes through the
-        // `arith` reference field while the iteration reads the
-        // `var_to_parsed_arith` reference field – separate borrows, and no
-        // derivation runs before the tighten.
-        let mut tightened = false;
-        for &(var, parsed) in &worklist {
-            let var = *var;
-            // Built-time filter (eq_placeholder) and call-time compaction
-            // (ever-assigned) already removed these; the re-checks are the
-            // loop's original guards kept in place – each is one branch on
-            // an atom that cannot pass it.
+        if index.first_undecided == index.atoms.len() {
+            self.arith_bound_prop = Some(index);
+            return None;
+        }
+        // Tighten the tableau's variable bounds ONCE (to a fixpoint) BEFORE
+        // draining dirty terms so transitive bounds derived through tableau
+        // rows feed the dirty queue on this very call.
+        if tighten {
+            self.theories.arith().tighten_tableau_bounds();
+        }
+        if initial_seed {
+            self.theories
+                .arith()
+                .collect_bounded_and_drain_dirty_terms(&mut index.dirty_terms);
+        } else {
+            self.theories
+                .arith()
+                .drain_bound_dirty_terms(&mut index.dirty_terms);
+        }
+        if index.dirty_terms.is_empty() {
+            self.arith_bound_prop = Some(index);
+            return None;
+        }
+        index.candidates.clear();
+        index.seen_cur = index.seen_cur.wrapping_add(1);
+        if index.seen_cur == 0 {
+            index.seen_gen.fill(0);
+            index.seen_cur = 1;
+        }
+        let cur_gen = index.seen_cur;
+        {
+            let stamps = &self.sat.assigned_pol_gen;
+            let cur = self.sat.assigned_pol_cur;
+            for &term in &index.dirty_terms {
+                let Some(list) = index.occ.get_mut(&term) else {
+                    continue;
+                };
+                let mut i = 0;
+                while i < list.len() {
+                    let atom_idx = list[i] as usize;
+                    let atom_var = index.atoms[atom_idx].0;
+                    if stamps.get(atom_var.index()).copied() == Some(cur) {
+                        list.swap_remove(i);
+                        continue;
+                    }
+                    if index.seen_gen[atom_idx] != cur_gen {
+                        index.seen_gen[atom_idx] = cur_gen;
+                        index.candidates.push(atom_idx as u32);
+                    }
+                    i += 1;
+                }
+            }
+        }
+        if index.candidates.is_empty() {
+            self.arith_bound_prop = Some(index);
+            return None;
+        }
+        // Restore exact `var_to_parsed_arith` order so emitted propagations
+        // are identical in order as well as set.
+        index.candidates.sort_unstable();
+
+        let mut props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
+        for ci in 0..index.candidates.len() {
+            let atom_idx = index.candidates[ci] as usize;
+            let (var, parsed) = index.atoms[atom_idx];
             if parsed.eq_placeholder {
                 continue;
             }
             if self.assigned_pol_of(var).is_some() {
                 continue; // already decided
-            }
-            if !tightened && tighten {
-                self.theories.arith().tighten_tableau_bounds();
-                tightened = true;
             }
             // Memo stamp, read AFTER the once-per-call tighten so it names
             // the exact state the derivation below reads: an unchanged
@@ -1175,7 +1227,7 @@ impl<'a> TheoryManager<'a> {
             // `ArithSolver::expr_bound_version`), so the atom contributes
             // nothing new and is skipped outright.
             let ver = self.theories.arith().expr_bound_version(&parsed.terms);
-            if self.atom_derive_ver.get(&var) == Some(&ver) {
+            if index.atom_ver[atom_idx] == Some(ver) {
                 continue;
             }
             let (less, strict) = match parsed.constraint_type {
@@ -1202,7 +1254,7 @@ impl<'a> TheoryManager<'a> {
             // Record the stamp for every completed derivation (fired or
             // not): re-running it on unchanged bounds reproduces the same
             // result, including the same no-fire.
-            self.atom_derive_ver.insert(var, ver);
+            index.atom_ver[atom_idx] = Some(ver);
             // Determine whether the atom `e ○ c` is forced TRUE or FALSE.
             //
             //   less (e ≤ c / e < c): TRUE ⇔ upper(e) ≤/< c ;  FALSE ⇔ lower(e) >/≥ c
@@ -1445,7 +1497,7 @@ impl<'a> TheoryManager<'a> {
                 ));
             }
         }
-        self.undecided_arith_atoms = Some(worklist);
+        self.arith_bound_prop = Some(index);
         if props.is_empty() { None } else { Some(props) }
     }
 

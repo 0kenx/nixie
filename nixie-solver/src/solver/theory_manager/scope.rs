@@ -247,6 +247,9 @@ impl TheoryManager<'_> {
         self.memo.processed_lits.clear();
         self.memo.processed_lit_trail.clear();
         self.memo.processed_lit_marks = vec![0];
+        if let Some(ref mut idx) = self.arith_bound_prop {
+            idx.atom_ver.fill(None);
+        }
         if self.eager_interned {
             self.intern_all_euf_terms();
         }

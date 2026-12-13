@@ -3,8 +3,8 @@
 use super::delta::{BoundValue, DeltaRational};
 use super::nla::checked_neg_r64;
 use super::simplex::{
-    Bound, LinExpr, RowInternMode, Simplex, SimplexOptStatus, VarId, checked_add_r64,
-    checked_div_r64, checked_mul_r64, checked_sub_r64,
+    Bound, BoundDirtyQueue, LinExpr, RowInternMode, Simplex, SimplexOptStatus, VarId,
+    checked_add_r64, checked_div_r64, checked_mul_r64, checked_sub_r64,
 };
 use crate::SimplexConfig;
 use crate::knobs::AtomSlackMemo;
@@ -154,8 +154,11 @@ pub struct ArithSolver {
     pub(crate) lia_branch_requests: Vec<LiaBranchRequest>,
     /// Term to variable mapping
     term_to_var: FxHashMap<TermId, VarId>,
-    /// Variable to term mapping
+    /// Variable to term mapping (push-ordered by term intern)
     var_to_term: Vec<TermId>,
+    /// Direct `VarId -> Option<TermId>` lookup table (slacks map to `None`,
+    /// term variables map to their `TermId` even when interned after slacks).
+    var_term: Vec<Option<TermId>>,
     /// Reason counter
     reason_counter: u32,
     /// Reason to term mapping
@@ -226,6 +229,9 @@ pub struct ArithSolver {
     /// reads – tracker bounds, simplex bounds, and the bound-carried
     /// reason/aux-reason lists rewritten with them – is unchanged.
     prop_ver: Vec<u64>,
+    /// Variables whose prop-tracker bounds changed since the atom-forcing
+    /// bound-propagation pass last drained them (issue #149).
+    prop_dirty: BoundDirtyQueue,
     /// See [`Self::prop_lower`].
     prop_upper: Vec<Option<PropBoundEntry>>,
     /// Undo trail for `prop_lower`/`prop_upper`, with a `Scope` marker pushed
@@ -627,6 +633,7 @@ impl ArithSolver {
             knobs,
             term_to_var: FxHashMap::default(),
             var_to_term: Vec::new(),
+            var_term: Vec::new(),
             reason_counter: 0,
             reasons: Vec::new(),
             mode,
@@ -639,6 +646,7 @@ impl ArithSolver {
             int_eq_verdict_cache: None,
             prop_lower: Vec::new(),
             prop_ver: Vec::new(),
+            prop_dirty: BoundDirtyQueue::default(),
             prop_upper: Vec::new(),
             prop_undo: Vec::new(),
             two_term_bounds: Vec::new(),
@@ -1092,6 +1100,7 @@ impl Theory for ArithSolver {
         // too; the wide-LP build retired it – every `assert_*` entry now
         // interns its row exactly, so there is no dropped atom to remember.)
         self.var_to_term.clear();
+        self.var_term.clear();
         self.reason_counter = 0;
         self.reasons.clear();
         self.two_term_bounds.clear();
@@ -1103,6 +1112,11 @@ impl Theory for ArithSolver {
         self.int_equalities.clear();
         self.int_eq_verdict_cache = None;
         self.prop_lower.clear();
+        // `prop_ver` is deliberately KEPT (as before): it keeps growing across
+        // a reset/replay, so a derive memo stamp can never collide with a
+        // pre-reset one.  Only the dirty queue is cleared (the replay re-marks
+        // every bound it re-asserts).
+        self.prop_dirty.clear();
         self.prop_upper.clear();
         self.prop_undo.clear();
         self.lia_branch_requests.clear();

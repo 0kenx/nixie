@@ -297,6 +297,67 @@ pub(crate) struct ScopeMemos {
     pub(super) asserted_arith_eq_marks: Vec<usize>,
 }
 
+/// Event-driven occurrence index for [`super::TheoryManager::derive_arith_bound_propagations`]
+/// (issue #149): maps each arithmetic term to the undecided inequality atoms
+/// mentioning it so each call visits only the atoms of variables whose bounds
+/// actually changed, in the original `var_to_parsed_arith` iteration order.
+pub(super) struct ArithBoundPropIndex<'a> {
+    /// Non-`eq_placeholder` arithmetic atoms in `var_to_parsed_arith` iteration
+    /// order. Dense index `i` identifies atom `i` across `occ`, `atom_ver`, and
+    /// `seen_gen`.
+    pub(super) atoms: Vec<(Var, &'a ParsedArithConstraint)>,
+    /// Occurrence lists: arithmetic `TermId` → dense atom indices mentioning
+    /// that term.  Decided atoms (`assigned_pol_of.is_some()`, monotonic within
+    /// a `TheoryManager`) are lazily `swap_remove`d when visited.
+    pub(super) occ: FxHashMap<TermId, Vec<u32>>,
+    /// Per-atom memoized `ArithSolver::expr_bound_version` (`None` until first
+    /// evaluated or after a full theory resync).  Direct-indexed by atom index
+    /// (zero hash probes).
+    pub(super) atom_ver: Vec<Option<u64>>,
+    /// Monotonic cursor: every atom below `first_undecided` already has
+    /// `assigned_pol_of.is_some()`.
+    pub(super) first_undecided: usize,
+    /// Per-call deduplication stamps (generation-stamped, indexed by atom idx).
+    pub(super) seen_gen: Vec<u32>,
+    pub(super) seen_cur: u32,
+    /// Reusable scratch buffer of dirty atom indices for the current call.
+    pub(super) candidates: Vec<u32>,
+    /// Reusable scratch buffer of drained dirty arithmetic `TermId`s.
+    pub(super) dirty_terms: Vec<TermId>,
+}
+
+impl<'a> ArithBoundPropIndex<'a> {
+    /// Build the occurrence index once from the frozen `var_to_parsed_arith` map.
+    pub(super) fn build(var_to_parsed_arith: &'a FxHashMap<Var, ParsedArithConstraint>) -> Self {
+        let mut atoms: Vec<(Var, &'a ParsedArithConstraint)> = Vec::new();
+        let mut occ: FxHashMap<TermId, Vec<u32>> = FxHashMap::default();
+        for (&var, parsed) in var_to_parsed_arith.iter() {
+            if parsed.eq_placeholder {
+                continue;
+            }
+            let idx = atoms.len() as u32;
+            atoms.push((var, parsed));
+            for &(term, _) in &parsed.terms {
+                let list = occ.entry(term).or_default();
+                if list.last() != Some(&idx) {
+                    list.push(idx);
+                }
+            }
+        }
+        let n = atoms.len();
+        Self {
+            atoms,
+            occ,
+            atom_ver: vec![None; n],
+            first_undecided: 0,
+            seen_gen: vec![0; n],
+            seen_cur: 0,
+            candidates: Vec::new(),
+            dirty_terms: Vec::new(),
+        }
+    }
+}
+
 impl ScopeMemos {
     /// Empty, with one scope marker each – the values the flat manager
     /// always started with.

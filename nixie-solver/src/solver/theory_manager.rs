@@ -145,7 +145,7 @@ mod tight_equalities;
 pub(crate) use derived_reasons::DerivedReasons;
 use pin_propagation::PinAtom;
 pub(super) use state::{Accounting, AtomTables, Limits, Round, TheoryHandles};
-use state::{SatAssignment, ScopeMemos};
+use state::{ArithBoundPropIndex, SatAssignment, ScopeMemos};
 
 /// One entry of the theory manager's own deduplicated assignment trail.
 ///
@@ -499,27 +499,13 @@ pub(crate) struct TheoryManager<'a> {
     bv_atom_unmodelled: bool,
     bv_relevant: bool,
     bv_euf_undecided: bool,
-    /// Worklist of not-yet-assigned arithmetic atoms, in
-    /// `var_to_parsed_arith` iteration order (see
-    /// `derive_arith_bound_propagations`): entries BORROW the map (same
-    /// `'a` as the manager's map reference), so the loop body reads them
-    /// with no per-atom lookups.  `None` until the first derive call: the
-    /// borrowed map is frozen for the manager's lifetime (a shared borrow
-    /// – Solver can only insert/remove between manager generations), so
-    /// the list is built exactly once and then only shrinks:
-    /// `assigned_pol_of` has ever-set semantics (the polarity maps are
-    /// deliberately never pruned on backtrack), so an assigned atom is
-    /// skipped forever and is compacted out here on first observation.
-    /// The full-map rescan this replaces was 75.6% of a QF_UFIDL profile
-    /// (vlsat3_f77; 2026-11-12 profile split of the standing 77% derive
-    /// share).
-    undecided_arith_atoms: Option<Vec<(&'a Var, &'a ParsedArithConstraint)>>,
-    /// Per-atom memoization stamp for the derive pass: the atom's
-    /// `ArithSolver::expr_bound_version` at its last derivation.  A repeat
-    /// call with an unchanged stamp reproduces the identical derivation
-    /// (pure function of the versioned bounds), so the atom is skipped
-    /// outright – same propagations out, no re-derivation work.
-    atom_derive_ver: FxHashMap<Var, u64>,
+    /// Event-driven occurrence index for [`Self::derive_arith_bound_propagations`]
+    /// (issue #149): `None` until the first derive call.  Built once per
+    /// manager from the frozen `var_to_parsed_arith` map, mapping each
+    /// arithmetic term to the inequality atoms mentioning it so each call
+    /// visits only the atoms of variables whose bounds changed (replaces the
+    /// full-worklist scan + per-atom version hash probe).
+    arith_bound_prop: Option<ArithBoundPropIndex<'a>>,
     bv_embedded_check_ceiling: u64,
     /// Set to `true` when a theory reported a conflict whose justification this
     /// manager could not account for, so that no conflict clause could be built
@@ -639,6 +625,10 @@ impl<'a> TheoryManager<'a> {
                         .is_some_and(|sort| sort.is_bitvec())
                 })
             });
+        // Ensure dirty-variable tracking on the persistent arithmetic solver
+        // starts clean and unarmed for this round; `derive_arith_bound_propagations`
+        // arms it lazily on its first call (zero cost on non-UFIDL rounds).
+        arith.set_bound_dirty_tracking(false);
         let mut this = Self {
             sat: SatAssignment::new(),
             memo: ScopeMemos::new(),
@@ -677,8 +667,7 @@ impl<'a> TheoryManager<'a> {
             colocated_split_pairs: Vec::new(),
             manager,
             theories: TheoryRegistry::new(euf, arith, bv, diff, registered_theories),
-            undecided_arith_atoms: None,
-            atom_derive_ver: FxHashMap::default(),
+            arith_bound_prop: None,
             pin_index: None,
             arrangement_splits: Vec::new(),
             is_dl_family: logic

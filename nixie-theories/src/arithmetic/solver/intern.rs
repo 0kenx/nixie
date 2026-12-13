@@ -312,6 +312,11 @@ impl ArithSolver {
         }
         self.term_to_var.insert(term, var);
         self.var_to_term.push(term);
+        let vi = var as usize;
+        if vi >= self.var_term.len() {
+            self.var_term.resize(vi + 1, None);
+        }
+        self.var_term[vi] = Some(term);
         var
     }
 

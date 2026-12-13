@@ -967,3 +967,85 @@ fn narrow_leaf_paths_publish_the_exact_leaf_values() {
         }
     }
 }
+
+/// Dirty-variable tracking for atom bound propagation (issue #149):
+/// - unarmed tracking records nothing;
+/// - armed tracking reports terms whose simplex or prop-tracker bounds change
+///   (including terms interned after row slacks, where `var_id > var_to_term.len()`),
+///   skipping slack variables and clearing after each drain;
+/// - `pop` restoring a bound marks the restored term dirty again;
+/// - `reset` clears pending entries while keeping tracking armed for replay.
+#[test]
+fn bound_dirty_tracking_tracks_changes_pops_and_resets() {
+    let mut s = ArithSolver::lia();
+    let x = TermId::new(1);
+    let y = TermId::new(2);
+    let z = TermId::new(3);
+    let r1 = TermId::new(100);
+    let r2 = TermId::new(101);
+    let r3 = TermId::new(102);
+    let mut out = Vec::new();
+
+    // Unarmed by default: asserting bounds queues nothing.
+    s.assert_le(
+        &[(x, Rational64::one()), (y, Rational64::one())],
+        Rational64::from_integer(10),
+        r1,
+    );
+    s.assert_le(&[(x, Rational64::one())], Rational64::from_integer(5), r2);
+    s.drain_bound_dirty_terms(&mut out);
+    assert!(out.is_empty(), "unarmed tracking must queue nothing");
+
+    // Arm tracking and seed with already-bounded terms (`x` is bounded, `y` is not).
+    s.set_bound_dirty_tracking(true);
+    s.collect_bounded_and_drain_dirty_terms(&mut out);
+    assert_eq!(out, vec![x]);
+    s.drain_bound_dirty_terms(&mut out);
+    assert!(out.is_empty(), "seed must drain both dirty queues");
+
+    // Intern `z` AFTER the `x + y <= 10` slack row was created so `var(z)` sits
+    // past `var_to_term.len()`, then tighten bounds on `z` inside a scope via
+    // both the simplex bound path and the prop-tracker path.
+    let vz = s.intern(z);
+    assert!(
+        (vz as usize) >= s.var_to_term.len(),
+        "test setup expects `z`'s VarId ({vz}) to sit past var_to_term.len() ({})",
+        s.var_to_term.len()
+    );
+    s.push();
+    let r3_id = s.add_reason(r3);
+    s.simplex.set_lower(vz, Rational64::from_integer(7), r3_id);
+    s.drain_bound_dirty_terms(&mut out);
+    assert_eq!(
+        out,
+        vec![z],
+        "simplex bound write on a post-slack term must report `z` dirty"
+    );
+    s.note_fixed_var(z, Rational64::from_integer(7), r3);
+    s.drain_bound_dirty_terms(&mut out);
+    assert_eq!(
+        out,
+        vec![z],
+        "prop-tracker write on `z` must report `z` dirty"
+    );
+
+    // Popping restores `z`'s bounds and must mark `z` dirty again.
+    s.pop();
+    s.drain_bound_dirty_terms(&mut out);
+    assert!(
+        out.contains(&z),
+        "pop restoring a bound must re-mark the term dirty: {out:?}"
+    );
+
+    // Reset clears pending dirty vars while keeping tracking armed for replay.
+    s.assert_le(&[(y, Rational64::one())], Rational64::from_integer(3), r2);
+    s.reset();
+    s.drain_bound_dirty_terms(&mut out);
+    assert!(out.is_empty(), "reset must clear pre-reset dirty entries");
+    s.assert_le(&[(y, Rational64::one())], Rational64::from_integer(4), r2);
+    s.drain_bound_dirty_terms(&mut out);
+    assert!(
+        out.contains(&y),
+        "tracking must stay armed across reset for replay: {out:?}"
+    );
+}

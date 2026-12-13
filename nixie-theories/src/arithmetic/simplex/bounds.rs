@@ -1872,6 +1872,7 @@ impl Simplex {
             self.bound_ver.resize(idx + 1, 0);
         }
         self.bound_ver[idx] = self.bound_ver[idx].wrapping_add(1);
+        self.bound_dirty.mark(idx);
         self.s6_mark_rows_of(idx as VarId);
         if self.aprop_track {
             self.aprop_mark_rows_of(idx as VarId);
