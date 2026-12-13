@@ -77,8 +77,23 @@ const MAG_BOUND: i128 = 1 << 40;
 /// `GiveUp`, degrading a decidable `unsat` to `unknown`).
 const MAG_BOUND_SOLVE: i128 = (1i128 << 63) - 1;
 
-/// Entry budget: systems larger than this defer to the caller's search.
+/// Entry budget for the reduced matrix `H`: systems with `rows × cols`
+/// larger than this defer to the caller's search.
 const MAX_ENTRIES: usize = 200_000;
+
+/// Entry budget for the explicit `cols × cols` unimodular transform `U`
+/// requested by [`HermiteNormalForm::try_compute`], guarded separately
+/// from `rows × cols` with checked multiplication so wide, shallow
+/// matrices never allocate a quadratic transform.
+#[cfg(test)]
+const MAX_TRANSFORM_ENTRIES: usize = 200_000;
+
+/// Maximum number of logged elementary column operations retained by
+/// [`solve_integer_eq_system`].  Since each `Combine` zeroes one open
+/// entry of `H` and each pivot adds at most one `Swap` and one `Negate`,
+/// any matrix within `MAX_ENTRIES` stays well inside this bound; the
+/// explicit check keeps workspace strictly bounded.
+const MAX_COL_OPS: usize = MAX_ENTRIES + 1_024;
 
 /// Result of [`solve_integer_eq_system`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,8 +161,201 @@ fn fits(v: i128, mag: i128) -> Option<i128> {
     }
 }
 
-/// Column-echelon reduction state (shared by HNF computation and the
-/// equality solver).
+/// Elementary column operation applied to `H` on the right (`H' = H · E`).
+///
+/// Replaying `ops` in reverse chronological order on `v = [z; 0]` computes
+/// `x = E_1 · E_2 · … · E_k · v = U · v` in `O(|ops|)` time and space
+/// without materializing the `cols × cols` matrix `U`.
+#[derive(Debug, Clone, Copy)]
+enum ColOp {
+    /// 2×2 unimodular update:
+    /// `col_p' = m11·col_p + m12·col_q`, `col_q' = m21·col_p + m22·col_q`.
+    /// Left-multiplying a column vector `v` by the corresponding matrix `E`
+    /// gives `v_p' = m11·v_p + m21·v_q`, `v_q' = m12·v_p + m22·v_q`.
+    Combine {
+        p: usize,
+        q: usize,
+        m11: i128,
+        m12: i128,
+        m21: i128,
+        m22: i128,
+    },
+    /// Swap columns `p` and `q` (symmetric: swaps `v[p]` and `v[q]`).
+    Swap { p: usize, q: usize },
+    /// Negate column `col` (diagonal: negates `v[col]`).
+    Negate { col: usize },
+}
+
+/// Sink for elementary column operations emitted by [`reduce_column_echelon`].
+trait ColTransform {
+    fn on_combine(
+        &mut self,
+        p: usize,
+        q: usize,
+        m11: i128,
+        m12: i128,
+        m21: i128,
+        m22: i128,
+        mag: i128,
+    ) -> Option<()>;
+    fn on_swap(&mut self, p: usize, q: usize) -> Option<()>;
+    fn on_negate(&mut self, col: usize) -> Option<()>;
+}
+
+/// Operation-log transform used by [`solve_integer_eq_system`]: records
+/// each elementary column step in chronological order in `O(1)` time and
+/// space per step.
+struct OpLog {
+    ops: Vec<ColOp>,
+}
+
+impl OpLog {
+    fn new() -> Self {
+        Self { ops: Vec::new() }
+    }
+
+    fn push(&mut self, op: ColOp) -> Option<()> {
+        if self.ops.len() >= MAX_COL_OPS {
+            return None;
+        }
+        self.ops.push(op);
+        Some(())
+    }
+
+    /// Apply the logged elementary matrices to `v` in reverse chronological
+    /// order, computing `U · v` with checked `i128` arithmetic.
+    fn replay_reverse(&self, v: &mut [i128]) -> Option<()> {
+        for &op in self.ops.iter().rev() {
+            match op {
+                ColOp::Combine {
+                    p,
+                    q,
+                    m11,
+                    m12,
+                    m21,
+                    m22,
+                } => {
+                    let (vp, vq) = (v[p], v[q]);
+                    if vp == 0 && vq == 0 {
+                        continue;
+                    }
+                    let np = m11.checked_mul(vp)?.checked_add(m21.checked_mul(vq)?)?;
+                    let nq = m12.checked_mul(vp)?.checked_add(m22.checked_mul(vq)?)?;
+                    v[p] = np;
+                    v[q] = nq;
+                }
+                ColOp::Swap { p, q } => {
+                    v.swap(p, q);
+                }
+                ColOp::Negate { col } => {
+                    v[col] = v[col].checked_neg()?;
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+impl ColTransform for OpLog {
+    fn on_combine(
+        &mut self,
+        p: usize,
+        q: usize,
+        m11: i128,
+        m12: i128,
+        m21: i128,
+        m22: i128,
+        _mag: i128,
+    ) -> Option<()> {
+        self.push(ColOp::Combine {
+            p,
+            q,
+            m11,
+            m12,
+            m21,
+            m22,
+        })
+    }
+
+    fn on_swap(&mut self, p: usize, q: usize) -> Option<()> {
+        self.push(ColOp::Swap { p, q })
+    }
+
+    fn on_negate(&mut self, col: usize) -> Option<()> {
+        self.push(ColOp::Negate { col })
+    }
+}
+
+/// Dense `cols × cols` unimodular transform used when a caller explicitly
+/// asks for the full matrix `U` ([`HermiteNormalForm::try_compute`] and
+/// differential tests).
+#[cfg(test)]
+struct DenseTransform {
+    u: Vec<Vec<i128>>,
+}
+
+#[cfg(test)]
+impl DenseTransform {
+    /// Allocate the `cols × cols` identity transform, guarding `cols²`
+    /// separately with checked multiplication.
+    fn identity(cols: usize) -> Option<Self> {
+        let transform_entries = cols.checked_mul(cols)?;
+        if transform_entries > MAX_TRANSFORM_ENTRIES {
+            return None;
+        }
+        let mut u: Vec<Vec<i128>> = vec![vec![0i128; cols]; cols];
+        for (i, row) in u.iter_mut().enumerate() {
+            row[i] = 1;
+        }
+        Some(Self { u })
+    }
+}
+
+#[cfg(test)]
+impl ColTransform for DenseTransform {
+    fn on_combine(
+        &mut self,
+        p: usize,
+        q: usize,
+        m11: i128,
+        m12: i128,
+        m21: i128,
+        m22: i128,
+        mag: i128,
+    ) -> Option<()> {
+        for row in self.u.iter_mut() {
+            let (up, uq) = (row[p], row[q]);
+            if up == 0 && uq == 0 {
+                continue;
+            }
+            let np = m11.checked_mul(up)?.checked_add(m12.checked_mul(uq)?)?;
+            let nq = m21.checked_mul(up)?.checked_add(m22.checked_mul(uq)?)?;
+            fits(np, mag)?;
+            fits(nq, mag)?;
+            row[p] = np;
+            row[q] = nq;
+        }
+        Some(())
+    }
+
+    fn on_swap(&mut self, p: usize, q: usize) -> Option<()> {
+        for row in self.u.iter_mut() {
+            row.swap(p, q);
+        }
+        Some(())
+    }
+
+    fn on_negate(&mut self, col: usize) -> Option<()> {
+        for row in self.u.iter_mut() {
+            row[col] = row[col].checked_neg()?;
+        }
+        Some(())
+    }
+}
+
+/// Column-echelon reduction state with explicit dense transform `U`
+/// (used by HNF computation and differential tests against the op-log path).
+#[cfg(test)]
 struct ColEchelon {
     h: Vec<Vec<i128>>,
     u: Vec<Vec<i128>>,
@@ -155,111 +363,204 @@ struct ColEchelon {
     rank: usize,
 }
 
-/// Reduce `a` (rows × cols, row-major) to column-echelon form with the
-/// unimodular column transform tracked in `u` (starts as the identity).
+/// Column-echelon reduction state with logged elementary column operations
+/// (used by [`solve_integer_eq_system`]).
+struct ColEchelonLogged {
+    h: Vec<Vec<i128>>,
+    ops: OpLog,
+    pivot_rows: Vec<usize>,
+    rank: usize,
+    cols: usize,
+}
+
+/// Reduce `a` (rows × cols, row-major) to column-echelon form, forwarding
+/// every elementary column operation to `transform`.
 ///
-/// Invariant maintained: `orig_a · U_current = H_current`.
+/// Invariant maintained: `orig_a · U_current = H_current`, and before
+/// processing row `r`, every row `r' < r` has zeros across all open
+/// columns `cs..cols`.
 ///
 /// After the call: pivot columns are `0..rank`; pivot row `pivot_rows[i]`
 /// has zeros right of column `i` and a positive pivot at column `i`.
-/// Returns `None` when a magnitude/size guard trips.  All update
-/// arithmetic is CHECKED: a Euclid step on entries within `mag` computes
-/// products of at most `mag²` (fits `i128` for `mag ≤ 2^63`) and sums of
-/// at most two such products, so a trip is always a guard decision,
+/// Returns `None` when a magnitude/size guard trips or `a` is ragged.
+/// All update arithmetic is CHECKED: a Euclid step on entries within `mag`
+/// computes products of at most `mag²` (fits `i128` for `mag ≤ 2^63`) and
+/// sums of at most two such products, so a trip is always a guard decision,
 /// never a wrapped intermediate.
-fn column_echelon(a: &[Vec<i128>], mag: i128) -> Option<ColEchelon> {
+fn reduce_column_echelon<T: ColTransform>(
+    a: &[Vec<i128>],
+    mag: i128,
+    transform: &mut T,
+) -> Option<(Vec<Vec<i128>>, Vec<usize>)> {
     let rows = a.len();
-    let cols = a.first().map_or(0, |r| r.len());
-    if rows * cols > MAX_ENTRIES {
+    let cols = a.first().map_or(0, Vec::len);
+    if a.iter().any(|row| row.len() != cols) {
+        return None;
+    }
+    if rows.checked_mul(cols)? > MAX_ENTRIES {
         return None;
     }
     let mut h: Vec<Vec<i128>> = a.to_vec();
-    let mut u: Vec<Vec<i128>> = vec![vec![0i128; cols]; cols];
-    for (i, row) in u.iter_mut().enumerate() {
-        row[i] = 1;
-    }
     let mut pivot_rows: Vec<usize> = Vec::new();
 
     for r in 0..rows {
         let cs = pivot_rows.len(); // pivot columns found so far
-        // Euclid-reduce row r over the open columns cs..cols until at
-        // most one nonzero entry remains, then install it as a pivot.
-        loop {
-            let mut nz = [usize::MAX, usize::MAX];
-            for (i, &v) in h[r][cs..cols].iter().enumerate() {
-                if v != 0 {
-                    if nz[0] == usize::MAX {
-                        nz[0] = cs + i;
-                    } else {
-                        nz[1] = cs + i;
-                        break;
-                    }
-                }
+        // Find the leftmost nonzero in row r over the open columns cs..cols.
+        let Some(p) = (cs..cols).find(|&c| h[r][c] != 0) else {
+            continue;
+        };
+        // Single linear pass over (p+1)..cols: each Euclid step reduces
+        // (h[r][p], h[r][q]) to (g > 0, 0), so `p` remains the unique
+        // nonzero in cs..=q without rescanning from `cs`.
+        for q in (p + 1)..cols {
+            let b0 = h[r][q];
+            if b0 == 0 {
+                continue;
             }
-            if nz[1] == usize::MAX {
-                break;
-            }
-            let (p, q) = (nz[0], nz[1]);
-            let (a0, b0) = (h[r][p], h[r][q]);
+            let a0 = h[r][p];
+            // Guard `i128::MIN` before `ext_gcd` / negation.
+            let neg_b0 = b0.checked_neg()?;
+            a0.checked_neg()?;
             let (g, s, t) = ext_gcd(a0, b0);
             if g == 0 {
-                // Both entries zero cannot happen here (nz only lists
-                // nonzeros); defensive, keeps arithmetic total.
                 break;
             }
             // Unimodular pair update (det = s·(a0/g) − t·(−b0/g) = 1):
             //   c_p' =  s·c_p + t·c_q
             //   c_q' = -(b0/g)·c_p + (a0/g)·c_q     (zeroes h[r][q])
             let (m11, m12) = (s, t);
-            let (m21, m22) = (-b0 / g, a0 / g);
-            // Checked throughout: the pair coefficients are bounded by
-            // the entries' Bézout cofactors (≤ mag), so products stay
-            // within `mag² ≤ 2^126`, and the sums of two products are
-            // checked – an overflow here is a guard trip (`None`),
-            // never a wrap.
-            for row in h.iter_mut() {
+            let (m21, m22) = (neg_b0 / g, a0 / g);
+            // Rows 0..r already have zeros across cs..cols by the echelon
+            // invariant, so column operations on (p, q) leave them zero.
+            // Row r itself becomes (g, 0).
+            fits(g, mag)?;
+            h[r][p] = g;
+            h[r][q] = 0;
+            for row in &mut h[(r + 1)..] {
                 let (hp, hq) = (row[p], row[q]);
-                row[p] = m11.checked_mul(hp)?.checked_add(m12.checked_mul(hq)?)?;
-                row[q] = m21.checked_mul(hp)?.checked_add(m22.checked_mul(hq)?)?;
-                fits(row[p], mag)?;
-                fits(row[q], mag)?;
+                if hp == 0 && hq == 0 {
+                    continue;
+                }
+                let np = m11.checked_mul(hp)?.checked_add(m12.checked_mul(hq)?)?;
+                let nq = m21.checked_mul(hp)?.checked_add(m22.checked_mul(hq)?)?;
+                fits(np, mag)?;
+                fits(nq, mag)?;
+                row[p] = np;
+                row[q] = nq;
             }
-            for row in u.iter_mut() {
-                let (up, uq) = (row[p], row[q]);
-                row[p] = m11.checked_mul(up)?.checked_add(m12.checked_mul(uq)?)?;
-                row[q] = m21.checked_mul(up)?.checked_add(m22.checked_mul(uq)?)?;
-                fits(row[p], mag)?;
-                fits(row[q], mag)?;
-            }
+            transform.on_combine(p, q, m11, m12, m21, m22, mag)?;
         }
-        // Install the (at most one) remaining nonzero as the pivot at the
-        // next column slot, swapping it into position.
-        if let Some(p) = (cs..cols).find(|&c| h[r][c] != 0) {
-            if p != cs {
-                for row in h.iter_mut() {
-                    row.swap(p, cs);
-                }
-                for row in u.iter_mut() {
-                    row.swap(p, cs);
-                }
+        // Install `p` (the sole remaining nonzero in row r across cs..cols)
+        // as the pivot at column `cs`.
+        if p != cs {
+            for row in &mut h[r..] {
+                row.swap(p, cs);
             }
-            if h[r][cs] < 0 {
-                for row in h.iter_mut() {
-                    row[cs] = -row[cs];
-                }
-                for row in u.iter_mut() {
-                    row[cs] = -row[cs];
-                }
-            }
-            pivot_rows.push(r);
+            transform.on_swap(p, cs)?;
         }
+        if h[r][cs] < 0 {
+            for row in &mut h[r..] {
+                row[cs] = row[cs].checked_neg()?;
+            }
+            transform.on_negate(cs)?;
+        }
+        pivot_rows.push(r);
     }
+    Some((h, pivot_rows))
+}
+
+/// Column-echelon reduction with full dense transform `U` (guarded on both
+/// `rows × cols` and `cols²`).
+#[cfg(test)]
+fn column_echelon(a: &[Vec<i128>], mag: i128) -> Option<ColEchelon> {
+    let cols = a.first().map_or(0, Vec::len);
+    let mut dense = DenseTransform::identity(cols)?;
+    let (h, pivot_rows) = reduce_column_echelon(a, mag, &mut dense)?;
     Some(ColEchelon {
         rank: pivot_rows.len(),
         h,
-        u,
+        u: dense.u,
         pivot_rows,
     })
+}
+
+/// Column-echelon reduction with logged elementary column operations
+/// (no `cols × cols` allocation).
+fn column_echelon_logged(a: &[Vec<i128>], mag: i128) -> Option<ColEchelonLogged> {
+    let cols = a.first().map_or(0, Vec::len);
+    let mut ops = OpLog::new();
+    let (h, pivot_rows) = reduce_column_echelon(a, mag, &mut ops)?;
+    Some(ColEchelonLogged {
+        rank: pivot_rows.len(),
+        h,
+        ops,
+        pivot_rows,
+        cols,
+    })
+}
+
+/// Forward substitution and consistency check over a reduced column-echelon
+/// matrix `h`, returning either the pivot assignment `z` (`Ok(z)`) or an
+/// early [`EqSolution::Infeasible`] / [`EqSolution::GiveUp`].
+///
+/// Infeasibility depends only on `h`, `b`, and the original row lineage
+/// (`pivot_rows`) – it never inspects the unimodular transform.
+fn forward_substitute_echelon(
+    h: &[Vec<i128>],
+    pivot_rows: &[usize],
+    b: &[i128],
+) -> core::result::Result<Vec<i128>, EqSolution> {
+    let mut z = vec![0i128; pivot_rows.len()];
+    for (i, &pr) in pivot_rows.iter().enumerate() {
+        // `b[pr]` is an `i64`-range input (`IntEquation::rhs`); the
+        // accumulator below is CHECKED-only (exact within `i128`) – the
+        // historical `fits` here is what refused every wide-constant
+        // system before the first pivot.
+        let mut val = b[pr];
+        for (j, &zj) in z[..i].iter().enumerate() {
+            let term = h[pr][j].checked_mul(zj).ok_or(EqSolution::GiveUp)?;
+            val = val.checked_sub(term).ok_or(EqSolution::GiveUp)?;
+        }
+        let d = h[pr][i];
+        if d == 0 {
+            return Err(EqSolution::GiveUp);
+        }
+        if val % d != 0 {
+            // Lineage: the failing effective row is `pr` after
+            // substituting the earlier pivots, so every pivot row that
+            // fed a z value (transitively) is responsible.
+            let mut core: Vec<usize> = pivot_rows[..=i].to_vec();
+            core.sort_unstable();
+            core.dedup();
+            return Err(EqSolution::Infeasible(core));
+        }
+        z[i] = val / d;
+    }
+    // Consistency rows: non-pivot rows must be satisfied (their entries
+    // live only in pivot columns by the echelon invariant). `pivot_rows` is
+    // strictly increasing, so a cursor skips pivot rows in O(1).
+    let mut pivot_cursor = 0usize;
+    for (w, row) in h.iter().enumerate() {
+        if pivot_rows.get(pivot_cursor) == Some(&w) {
+            pivot_cursor += 1;
+            continue;
+        }
+        let mut sum: i128 = 0;
+        for (j, &zj) in z.iter().enumerate() {
+            let term = row[j].checked_mul(zj).ok_or(EqSolution::GiveUp)?;
+            sum = sum.checked_add(term).ok_or(EqSolution::GiveUp)?;
+        }
+        if sum != b[w] {
+            // The consistency row failed on its own; the earlier pivots
+            // determined z, so their lineage is responsible too.
+            let mut core: Vec<usize> = vec![w];
+            core.extend_from_slice(pivot_rows);
+            core.sort_unstable();
+            core.dedup();
+            return Err(EqSolution::Infeasible(core));
+        }
+    }
+    Ok(z)
 }
 
 /// Decide the integer system `A·x = b` completely.
@@ -273,88 +574,49 @@ fn column_echelon(a: &[Vec<i128>], mag: i128) -> Option<ColEchelon> {
 /// row-Gaussian elimination with free variables, where integrality can
 /// depend on the free choice, this substitution order never consults
 /// them).
+///
+/// Reduces `H` while logging elementary column operations (`O(rows·cols)`
+/// workspace) and recovers witnesses `x = U·[z; 0]` by replaying the
+/// logged operations in reverse chronological order, avoiding the
+/// `cols × cols` transform matrix.
 pub(crate) fn solve_integer_eq_system(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
-    let rows = a.len();
-    if rows != b.len() {
+    if a.len() != b.len() {
         return EqSolution::GiveUp;
     }
-    if rows == 1 {
-        return solve_single_integer_eq(&a[0], b[0]);
+    let Some(e) = column_echelon_logged(a, MAG_BOUND_SOLVE) else {
+        return EqSolution::GiveUp;
+    };
+    let z = match forward_substitute_echelon(&e.h, &e.pivot_rows, b) {
+        Ok(z) => z,
+        Err(early) => return early,
+    };
+    // Witness: y = [z; 0] over the transformed columns, x = U·y via
+    // reverse replay of the logged elementary column matrices.
+    let mut x = vec![0i128; e.cols];
+    x[..e.rank].copy_from_slice(&z);
+    if e.ops.replay_reverse(&mut x).is_none() {
+        return EqSolution::GiveUp;
     }
-    solve_integer_eq_system_rows(a, b)
+    EqSolution::Feasible(x)
 }
 
-/// [`solve_integer_eq_system`] by the column-echelon reduction itself (the
-/// path every system of two or more rows takes, and the reference the
-/// one-row chain is tested against).
-fn solve_integer_eq_system_rows(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
+/// Dense-transform reference path for [`solve_integer_eq_system`]:
+/// materializes the full `cols × cols` unimodular matrix `U` (subject to
+/// `MAX_TRANSFORM_ENTRIES`) and multiplies `U · [z; 0]`.  Used by tests to
+/// cross-check the operation-replay solver on small systems.
+#[cfg(test)]
+fn solve_integer_eq_system_dense(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
+    if a.len() != b.len() {
+        return EqSolution::GiveUp;
+    }
     let Some(e) = column_echelon(a, MAG_BOUND_SOLVE) else {
         return EqSolution::GiveUp;
     };
+    let z = match forward_substitute_echelon(&e.h, &e.pivot_rows, b) {
+        Ok(z) => z,
+        Err(early) => return early,
+    };
     let cols = e.u.len();
-    // Forward substitution over pivot rows in pivot order: pivot row i
-    // reads sum_{j<=i} H[pr_i][j]·y_j = b[pr_i]; y_i is uniquely
-    // determined by y_0..y_{i-1}.
-    let mut z = vec![0i128; e.rank];
-    for (i, &pr) in e.pivot_rows.iter().enumerate() {
-        // `b[pr]` is an `i64`-range input (`IntEquation::rhs`); the
-        // accumulator below is CHECKED-only (exact within `i128`) – the
-        // historical `fits` here is what refused every wide-constant
-        // system before the first pivot.
-        let mut val = b[pr];
-        for (j, &zj) in z.iter().enumerate() {
-            let term = match e.h[pr][j].checked_mul(zj) {
-                Some(t) => t,
-                None => return EqSolution::GiveUp,
-            };
-            val = match val.checked_sub(term) {
-                Some(v) => v,
-                None => return EqSolution::GiveUp,
-            };
-        }
-        let d = e.h[pr][i];
-        if d == 0 {
-            return EqSolution::GiveUp;
-        }
-        if val % d != 0 {
-            // Lineage: the failing effective row is `pr` after
-            // substituting the earlier pivots, so every pivot row that
-            // fed a z value (transitively) is responsible.
-            let mut core: Vec<usize> = e.pivot_rows[..=i].to_vec();
-            core.sort_unstable();
-            core.dedup();
-            return EqSolution::Infeasible(core);
-        }
-        z[i] = val / d;
-    }
-    // Consistency rows: non-pivot rows must be satisfied (their entries
-    // live only in pivot columns by the echelon invariant).
-    for (w, row) in e.h.iter().enumerate() {
-        if e.pivot_rows.contains(&w) {
-            continue;
-        }
-        let mut sum: i128 = 0;
-        for (j, &zj) in z.iter().enumerate() {
-            let term = match row[j].checked_mul(zj) {
-                Some(t) => t,
-                None => return EqSolution::GiveUp,
-            };
-            sum = match sum.checked_add(term) {
-                Some(v) => v,
-                None => return EqSolution::GiveUp,
-            };
-        }
-        if sum != b[w] {
-            // The consistency row failed on its own; the earlier pivots
-            // determined z, so their lineage is responsible too.
-            let mut core: Vec<usize> = vec![w];
-            core.extend_from_slice(&e.pivot_rows);
-            core.sort_unstable();
-            core.dedup();
-            return EqSolution::Infeasible(core);
-        }
-    }
-    // Witness: y = [z; 0] over the transformed columns, x = U·y.
     let mut x = vec![0i128; cols];
     for (c, xc) in x.iter_mut().enumerate() {
         let mut acc: i128 = 0;
@@ -369,121 +631,6 @@ fn solve_integer_eq_system_rows(a: &[Vec<i128>], b: &[i128]) -> EqSolution {
             };
         }
         *xc = acc;
-    }
-    EqSolution::Feasible(x)
-}
-
-/// [`solve_integer_eq_system`] for one equation `Σⱼ aⱼ·xⱼ = b`: the gcd
-/// chain the column-echelon reduction of a single row performs, without
-/// its transform.  The reduction keeps a `cols × cols` unimodular matrix
-/// and rewrites every column of it at each Euclid step, which for one row
-/// of width n is n steps over n columns – 92 % of a run on the single wide
-/// sum `x_0 + … + x_n = n` (issue #80).  Of that transform a verdict or a
-/// witness reads the pivot column alone – the one that accumulates the
-/// Bézout vector `s` with `Σⱼ sⱼ·aⱼ = g` – and every other column is zero
-/// in the row after its step, so it can never become a pivot; its largest
-/// entry is what the general path's magnitude guard reads, and it is read
-/// here without the column.  Verdict (`Infeasible` iff `g ∤ b`), witness
-/// (`xⱼ = (b/g)·sⱼ`, the general path's coefficients term for term), core
-/// (`[0]`) and every guard are the general path's.
-fn solve_single_integer_eq(row: &[i128], b: i128) -> EqSolution {
-    let cols = row.len();
-    if cols > MAX_ENTRIES {
-        return EqSolution::GiveUp;
-    }
-    let mag = MAG_BOUND_SOLVE;
-    // The pivot column of the transform, by original column: the running
-    // Bézout vector.  `kept` lists the columns it holds an entry for (the
-    // rows of the transform the general path's step rewrites to a nonzero).
-    let mut s: Vec<i128> = vec![0i128; cols];
-    let mut kept: Vec<usize> = Vec::new();
-    // The largest magnitude among those entries: exactly the largest entry
-    // the discarded column of the next step would hold, once scaled.
-    let mut largest: i128 = 0;
-    let mut g: i128 = 0;
-    let mut started = false;
-    for (q, &aq) in row.iter().enumerate() {
-        if aq == 0 || !started {
-            if aq != 0 {
-                // The first nonzero column is the pivot column, as the
-                // identity column it starts as.
-                g = aq;
-                s[q] = 1;
-                kept.push(q);
-                largest = 1;
-                started = true;
-            }
-            continue;
-        }
-        let (g_new, m11, m12) = ext_gcd(g, aq);
-        if g_new == 0 {
-            break;
-        }
-        let (m21, m22) = (-aq / g_new, g / g_new);
-        // The row: the pivot takes `g_new`, the step's column zero.
-        if fits(g_new, mag).is_none() {
-            return EqSolution::GiveUp;
-        }
-        // The transform's step column, which is never read again: `m21` at
-        // every row the pivot column holds and `m22` at its own.
-        let dead_largest = match m21.checked_mul(largest) {
-            Some(product) => product,
-            None => return EqSolution::GiveUp,
-        };
-        if fits(dead_largest, mag).is_none() || fits(m22, mag).is_none() {
-            return EqSolution::GiveUp;
-        }
-        // The transform's pivot column: `m11·s + m12·(identity column q)`.
-        // Every entry is replaced by its scaled self, so the largest
-        // magnitude is taken over the scaled entries alone.
-        let mut scaled_largest: i128 = 0;
-        for &c in &kept {
-            let scaled = match m11.checked_mul(s[c]) {
-                Some(scaled) => scaled,
-                None => return EqSolution::GiveUp,
-            };
-            if fits(scaled, mag).is_none() {
-                return EqSolution::GiveUp;
-            }
-            s[c] = scaled;
-            scaled_largest = scaled_largest.max(scaled.abs());
-        }
-        largest = scaled_largest;
-        if fits(m12, mag).is_none() {
-            return EqSolution::GiveUp;
-        }
-        s[q] = m12;
-        largest = largest.max(m12.abs());
-        kept.push(q);
-        g = g_new;
-    }
-    // The pivot is normalized positive, its column negated with it.
-    if g < 0 {
-        for &c in &kept {
-            s[c] = -s[c];
-        }
-        g = -g;
-    }
-    // Forward substitution over the one pivot row, then the consistency
-    // rows (none but the pivot's own when the row is all zero).
-    let z0 = if g == 0 {
-        if b == 0 {
-            return EqSolution::Feasible(vec![0i128; cols]);
-        }
-        return EqSolution::Infeasible(vec![0]);
-    } else if b % g != 0 {
-        return EqSolution::Infeasible(vec![0]);
-    } else {
-        b / g
-    };
-    // Witness: `x = U·y` with `y = (z0, 0, …)`, i.e. the pivot column
-    // scaled – the one product of the general path's witness loop.
-    let mut x = vec![0i128; cols];
-    for &c in &kept {
-        x[c] = match s[c].checked_mul(z0) {
-            Some(product) => product,
-            None => return EqSolution::GiveUp,
-        };
     }
     EqSolution::Feasible(x)
 }

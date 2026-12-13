@@ -411,14 +411,56 @@ impl Lcg {
     }
 }
 
-/// The one-row chain answers what the general column-echelon reduction
-/// answers – verdict, core and witness term for term, guards included –
-/// on small rows with zeros and negative entries, on wide magnitudes
-/// around the guard, and on rows shaped like a cardinality sum.
+/// Verify that `x` satisfies every original equation `A · x = b` using
+/// exact arbitrary-precision arithmetic (so witnesses with `|x|` near `2^120`
+/// paired with `2^62` coefficients are still checked exactly).
+fn verify_witness(a: &[Vec<i128>], b: &[i128], x: &[i128]) {
+    let cols = a.first().map_or(0, Vec::len);
+    assert_eq!(x.len(), cols, "witness width mismatch");
+    for (r, (row, &rhs)) in a.iter().zip(b.iter()).enumerate() {
+        let mut acc = num_bigint::BigInt::from(0);
+        for (&c, &xv) in row.iter().zip(x.iter()) {
+            acc += num_bigint::BigInt::from(c) * num_bigint::BigInt::from(xv);
+        }
+        assert_eq!(
+            acc,
+            num_bigint::BigInt::from(rhs),
+            "witness fails row {r}: A={a:?} b={b:?} x={x:?}"
+        );
+    }
+}
+
+/// Replay an infeasible core on the subset of equations it names and verify
+/// that the core alone is infeasible (soundness of the row lineage).
+fn verify_infeasible_core(a: &[Vec<i128>], b: &[i128], core: &[usize]) {
+    assert!(!core.is_empty(), "infeasible core must be non-empty");
+    assert!(
+        core.windows(2).all(|w| w[0] < w[1]),
+        "infeasible core must be strictly sorted and deduplicated: {core:?}"
+    );
+    let sub_a: Vec<Vec<i128>> = core.iter().map(|&r| a[r].clone()).collect();
+    let sub_b: Vec<i128> = core.iter().map(|&r| b[r]).collect();
+    match solve_integer_eq_system(&sub_a, &sub_b) {
+        EqSolution::Infeasible(sub_core) => {
+            assert!(!sub_core.is_empty() && sub_core.len() <= core.len());
+        }
+        other => panic!(
+            "replaying infeasible core {core:?} was not Infeasible ({other:?}) for A={a:?} b={b:?}"
+        ),
+    }
+}
+
+/// Cross-check the operation-replay solver against the dense-transform
+/// reference path on small systems (permutations, redundant rows,
+/// nontrivial gcds, rank deficiency, and wide rows).  Every witness is
+/// substituted back into `A · x = b` and every infeasible core is replayed.
 #[test]
-fn solve_single_row_matches_the_general_reduction() {
+fn replay_matches_dense_across_small_systems() {
     let mut rng = Lcg(0x7180_2026);
-    let shapes: fn(&mut Lcg) -> Vec<i128> = |rng| {
+    let mut dense_only_giveups = 0usize;
+
+    // 1. Single-row systems including wide magnitudes around the guard.
+    let single_row_shape = |rng: &mut Lcg| -> Vec<i128> {
         let width = 1 + rng.below(9) as usize;
         (0..width)
             .map(|_| match rng.below(6) {
@@ -431,25 +473,187 @@ fn solve_single_row_matches_the_general_reduction() {
             })
             .collect()
     };
-    for _ in 0..20_000 {
-        let row = shapes(&mut rng);
+    for _ in 0..5_000 {
+        let row = single_row_shape(&mut rng);
         let b = match rng.below(4) {
             0 => i128::from(rng.below(1 << 40)) - (1 << 39),
             1 => (1i128 << 62) + i128::from(rng.below(1 << 20)),
             2 => -(1i128 << 62) - i128::from(rng.below(1 << 20)),
             _ => i128::from(rng.below(2001)) - 1000,
         };
-        let general = solve_integer_eq_system_rows(core::slice::from_ref(&row), &[b]);
-        let single = solve_single_integer_eq(&row, b);
-        assert_eq!(single, general, "row {row:?} = {b}");
-    }
-    // The wide cardinality sum itself: one row, every coefficient 1.
-    for n in [1usize, 2, 7, 100, 2000] {
-        let row = vec![1i128; n];
-        for b in [0, 1, n as i128, -3, n as i128 * 5] {
-            let single = solve_single_integer_eq(&row, b);
-            let general = solve_integer_eq_system_rows(core::slice::from_ref(&row), &[b]);
-            assert_eq!(single, general, "sum of {n} unit coefficients = {b}");
+        let a = core::slice::from_ref(&row);
+        let dense = solve_integer_eq_system_dense(a, &[b]);
+        let replay = solve_integer_eq_system(a, &[b]);
+        match (&dense, &replay) {
+            (EqSolution::GiveUp, EqSolution::Feasible(x)) => {
+                // Dead column of U tripped dense's magnitude guard while
+                // replay never materialized it: verify the witness directly.
+                verify_witness(a, &[b], x);
+                dense_only_giveups += 1;
+            }
+            (EqSolution::GiveUp, EqSolution::Infeasible(core)) => {
+                verify_infeasible_core(a, &[b], core);
+                dense_only_giveups += 1;
+            }
+            _ => {
+                assert_eq!(replay, dense, "row {row:?} = {b}");
+                match &replay {
+                    EqSolution::Feasible(x) => verify_witness(a, &[b], x),
+                    EqSolution::Infeasible(core) => verify_infeasible_core(a, &[b], core),
+                    EqSolution::GiveUp => {}
+                }
+            }
         }
     }
+    assert!(
+        dense_only_giveups > 0,
+        "expected wide single-row cases where replay avoids dense U dead-column GiveUp"
+    );
+
+    // 2. Multi-row small systems: permutations, redundant/zero rows, nontrivial gcds.
+    for _ in 0..5_000 {
+        let rows = 1 + rng.below(5) as usize;
+        let cols = 1 + rng.below(6) as usize;
+        let gcd_scale = match rng.below(5) {
+            0 => 1i128,
+            1 => 2,
+            2 => 6,
+            3 => 12,
+            _ => -3,
+        };
+        let mut a = vec![vec![0i128; cols]; rows];
+        let mut b = vec![0i128; rows];
+        for r in 0..rows {
+            let mode = rng.below(6);
+            if mode == 0 && r > 0 {
+                // Redundant linear combination of earlier rows (possibly inconsistent rhs).
+                let src = rng.below(r as u64) as usize;
+                let k = i128::from(rng.below(5) as i64) - 2;
+                for c in 0..cols {
+                    a[r][c] = k * a[src][c];
+                }
+                b[r] = k * b[src] + i128::from(rng.below(3) as i64) - 1;
+            } else if mode == 1 {
+                // Zero row.
+                b[r] = if rng.below(3) == 0 { 1 } else { 0 };
+            } else {
+                for slot in &mut a[r] {
+                    let v = i128::from(rng.below(11) as i64) - 5;
+                    *slot = v * gcd_scale;
+                }
+                b[r] = (i128::from(rng.below(21) as i64) - 10)
+                    * if rng.below(2) == 0 { gcd_scale } else { 1 };
+            }
+        }
+        // Apply a random row and column permutation to exercise swaps and pivot ordering.
+        for i in (1..rows).rev() {
+            let j = rng.below((i + 1) as u64) as usize;
+            a.swap(i, j);
+            b.swap(i, j);
+        }
+        for i in (1..cols).rev() {
+            let j = rng.below((i + 1) as u64) as usize;
+            for row in &mut a {
+                row.swap(i, j);
+            }
+        }
+
+        let dense = solve_integer_eq_system_dense(&a, &b);
+        let replay = solve_integer_eq_system(&a, &b);
+        assert_eq!(replay, dense, "mismatch on A={a:?} b={b:?}");
+        match &replay {
+            EqSolution::Feasible(x) => verify_witness(&a, &b, x),
+            EqSolution::Infeasible(core) => verify_infeasible_core(&a, &b, core),
+            EqSolution::GiveUp => panic!("small system must not GiveUp: A={a:?} b={b:?}"),
+        }
+    }
+
+    // 3. Wide unit cardinality sums (up to dense guard boundary cols = 447).
+    for n in [1usize, 2, 7, 100, 447] {
+        let row = vec![1i128; n];
+        for b in [0, 1, n as i128, -3, n as i128 * 5] {
+            let replay = solve_integer_eq_system(core::slice::from_ref(&row), &[b]);
+            let dense = solve_integer_eq_system_dense(core::slice::from_ref(&row), &[b]);
+            assert_eq!(replay, dense, "sum of {n} unit coefficients = {b}");
+            if let EqSolution::Feasible(ref x) = replay {
+                verify_witness(core::slice::from_ref(&row), &[b], x);
+            }
+        }
+    }
+}
+
+/// Guard boundaries for transform storage (HNF / dense path) vs equation
+/// solving (op-replay path):
+/// - `DenseTransform::identity` rejects `cols² > MAX_TRANSFORM_ENTRIES`
+///   and `usize` overflow cleanly.
+/// - `solve_integer_eq_system` solves the two-row `n = 3,072` overlapping
+///   and disjoint systems without allocating a `cols × cols` transform, and
+///   still honors `rows × cols > MAX_ENTRIES`.
+/// - Overflow during reverse replay returns `GiveUp` honestly.
+#[test]
+fn guard_boundaries_transform_vs_replay() {
+    // Dense transform guard: 447² = 199,809 <= 200,000; 448² = 200,704 > 200,000.
+    assert!(DenseTransform::identity(447).is_some());
+    assert!(DenseTransform::identity(448).is_none());
+    assert!(DenseTransform::identity(usize::MAX).is_none());
+    assert!(
+        HermiteNormalForm::try_compute(&[vec![1i64; 448]]).is_none(),
+        "HNF must reject cols² > MAX_TRANSFORM_ENTRIES without allocating U"
+    );
+
+    // Issue #216 two-row variants at n = 3,072: overlapping and disjoint.
+    let n = 3_072usize;
+    let row0 = vec![1i128; n];
+    let mut row1_overlap = vec![0i128; n];
+    row1_overlap[0] = 1;
+    row1_overlap[1] = 1;
+    let a_overlap = vec![row0, row1_overlap];
+    let b_overlap = vec![1i128, 0];
+    match solve_integer_eq_system(&a_overlap, &b_overlap) {
+        EqSolution::Feasible(x) => verify_witness(&a_overlap, &b_overlap, &x),
+        other => panic!("expected Feasible for 3072-col overlapping two-row, got {other:?}"),
+    }
+
+    let mut row0_disjoint = vec![1i128; n + 2];
+    row0_disjoint[n] = 0;
+    row0_disjoint[n + 1] = 0;
+    let mut row1_disjoint = vec![0i128; n + 2];
+    row1_disjoint[n] = 1;
+    row1_disjoint[n + 1] = 1;
+    let a_disjoint = vec![row0_disjoint, row1_disjoint];
+    let b_disjoint = vec![1i128, 0];
+    match solve_integer_eq_system(&a_disjoint, &b_disjoint) {
+        EqSolution::Feasible(x) => verify_witness(&a_disjoint, &b_disjoint, &x),
+        other => panic!("expected Feasible for 3072-col disjoint two-row, got {other:?}"),
+    }
+
+    // Infeasible two-row wide system: all even coefficients on odd rhs.
+    let mut row0_even = vec![2i128; n];
+    let mut row1_even = vec![0i128; n];
+    row1_even[0] = 2;
+    row1_even[1] = 2;
+    row0_even[n - 1] = 4;
+    let a_inf = vec![row0_even, row1_even];
+    let b_inf = vec![1i128, 0];
+    match solve_integer_eq_system(&a_inf, &b_inf) {
+        EqSolution::Infeasible(core) => verify_infeasible_core(&a_inf, &b_inf, &core),
+        other => panic!("expected Infeasible for even-coeff wide system, got {other:?}"),
+    }
+
+    // Matrix entry budget guard still fires when rows × cols > MAX_ENTRIES.
+    let over_budget = vec![vec![1i128; 500]; 401];
+    assert_eq!(
+        solve_integer_eq_system(&over_budget, &vec![0i128; 401]),
+        EqSolution::GiveUp
+    );
+
+    // Reverse-replay overflow returns GiveUp instead of wrapping or panicking
+    // (for [[5, 7]], ext_gcd gives m11 = 3, m12 = -2, so 3 * (i128::MAX / 2)
+    // overflows i128 during replay).
+    let huge = i128::MAX / 2;
+    let a_overflow = vec![vec![5i128, 7]];
+    assert_eq!(
+        solve_integer_eq_system(&a_overflow, &[huge]),
+        EqSolution::GiveUp
+    );
 }
