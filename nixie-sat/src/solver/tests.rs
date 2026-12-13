@@ -1096,6 +1096,181 @@ fn theory_lazy_switch_flips_at_the_configured_count() {
     assert!(solver.theory_lazy_reasons_enabled());
 }
 
+/// Issue #177: past `THEORY_LAZY_SWITCH_AFTER`, both plain minimization and
+/// block shrinking resolve through `Reason::Theory` tails so a theory-implied
+/// literal is minimized/shrunk away identically to materialized reason clauses,
+/// and `clear_minimize_flags` empties the per-conflict expansion cache.
+#[test]
+fn lazy_theory_reason_is_minimized_and_shrunk_like_materialized() {
+    for enable_shrink in [false, true] {
+        let run = |lazy: bool| -> SmallVec<[Lit; 32]> {
+            let config = SolverConfig {
+                enable_shrink,
+                ..Default::default()
+            };
+            let mut solver = Solver::with_config(config);
+            let a = solver.new_var();
+            let b = solver.new_var();
+            let c = solver.new_var();
+            let u = solver.new_var();
+            // Falsified at level 2 once a, c, u are true: raw 1-UIP clause is
+            // (¬u ∨ ¬a ∨ ¬c); c is implied by a via a 2-hop theory chain
+            // a => b => c, so ¬c must be minimized/shrunk away leaving [¬u, ¬a].
+            assert!(solver.add_clause([Lit::neg(u), Lit::neg(a), Lit::neg(c)]));
+
+            solver.trail.new_decision_level();
+            solver.trail.assign_decision(Lit::pos(a));
+            if lazy {
+                solver.incr.theory_reason_clauses = super::learn::THEORY_LAZY_SWITCH_AFTER;
+                assert!(solver.theory_lazy_reasons_enabled());
+                solver.assign_theory_propagation(Lit::pos(b), smallvec::smallvec![Lit::pos(a)]);
+                solver.assign_theory_propagation(Lit::pos(c), smallvec::smallvec![Lit::pos(b)]);
+            } else {
+                let r1 = solver.add_theory_reason_clause(&[Lit::pos(a)], Lit::pos(b));
+                solver.trail.assign_propagation(Lit::pos(b), r1);
+                let r2 = solver.add_theory_reason_clause(&[Lit::pos(b)], Lit::pos(c));
+                solver.trail.assign_propagation(Lit::pos(c), r2);
+            }
+            assert!(solver.propagate().is_none());
+
+            solver.trail.new_decision_level();
+            solver.trail.assign_decision(Lit::pos(u));
+            let conflict = solver.propagate().expect("clause must be falsified");
+            let (_level, learnt) = solver.analyze(conflict);
+            assert!(
+                solver.analysis.mini_theory_cache.is_empty()
+                    && solver.analysis.mini_theory_index.is_empty(),
+                "per-conflict theory-reason cache must be cleared after analyze"
+            );
+            learnt
+        };
+
+        let materialized = run(false);
+        let lazy = run(true);
+        assert_eq!(
+            lazy, materialized,
+            "enable_shrink={enable_shrink}: lazy and materialized clauses must match"
+        );
+        assert_eq!(
+            lazy.len(),
+            2,
+            "enable_shrink={enable_shrink}: theory-implied literal ¬c must be removed, got {lazy:?}"
+        );
+        assert!(
+            !lazy.iter().any(|l| l.var().0 == 2),
+            "¬c must be minimized away: {lazy:?}"
+        );
+    }
+}
+
+/// Issue #177: block shrinking resolves through `Reason::Theory` within the
+/// block AND calls recursive minimization through `Reason::Theory` on
+/// lower-level antecedents, replacing a two-literal theory block with its
+/// block UIP identically to materialized clauses.
+#[test]
+fn lazy_theory_reason_shrink_replaces_block_with_uip_and_minimizes_lower_level() {
+    let run = |lazy: bool| -> SmallVec<[Lit; 32]> {
+        let config = SolverConfig {
+            enable_shrink: true,
+            ..Default::default()
+        };
+        let mut solver = Solver::with_config(config);
+        let a = solver.new_var();
+        let b = solver.new_var();
+        let d = solver.new_var();
+        let e = solver.new_var();
+        let f = solver.new_var();
+        let u = solver.new_var();
+        // Raw 1-UIP clause: (¬u ∨ ¬a ∨ ¬e ∨ ¬f).
+        // Level 1: a (decision) => b (theory).
+        // Level 2: d (decision); (d ∧ b) => e (theory); d => f (theory).
+        // Shrinking block {¬e, ¬f} at level 2 must resolve e through (d, b),
+        // recursively minimize lower-level b through a (which is kept), and
+        // collapse {¬e, ¬f} to the single block UIP ¬d -> [¬u, ¬d, ¬a].
+        assert!(solver.add_clause([Lit::neg(u), Lit::neg(a), Lit::neg(e), Lit::neg(f)]));
+
+        if lazy {
+            solver.incr.theory_reason_clauses = super::learn::THEORY_LAZY_SWITCH_AFTER;
+        }
+        let assign_th = |s: &mut Solver, lit: Lit, reasons: &[Lit]| {
+            if lazy {
+                s.assign_theory_propagation(lit, SmallVec::from_slice(reasons));
+            } else {
+                let cid = s.add_theory_reason_clause(reasons, lit);
+                s.trail.assign_propagation(lit, cid);
+            }
+        };
+
+        solver.trail.new_decision_level();
+        solver.trail.assign_decision(Lit::pos(a));
+        assign_th(&mut solver, Lit::pos(b), &[Lit::pos(a)]);
+        assert!(solver.propagate().is_none());
+
+        solver.trail.new_decision_level();
+        solver.trail.assign_decision(Lit::pos(d));
+        assign_th(&mut solver, Lit::pos(e), &[Lit::pos(d), Lit::pos(b)]);
+        assign_th(&mut solver, Lit::pos(f), &[Lit::pos(d)]);
+        assert!(solver.propagate().is_none());
+
+        solver.trail.new_decision_level();
+        solver.trail.assign_decision(Lit::pos(u));
+        let conflict = solver.propagate().expect("clause must be falsified");
+        let (_level, learnt) = solver.analyze(conflict);
+        learnt
+    };
+
+    let materialized = run(false);
+    let lazy = run(true);
+    assert_eq!(lazy, materialized);
+    assert_eq!(
+        lazy.len(),
+        3,
+        "block {{¬e, ¬f}} must shrink to ¬d: {lazy:?}"
+    );
+    assert!(
+        lazy.iter().any(|l| l.var().0 == 2),
+        "must contain block UIP d: {lazy:?}"
+    );
+    assert!(
+        !lazy.iter().any(|l| l.var().0 == 3 || l.var().0 == 4),
+        "e and f must be shrunk away: {lazy:?}"
+    );
+}
+
+/// Issue #177: a `Reason::Theory` literal with no stored tail (e.g. proof
+/// attached mid-search or stale entry) is treated as a decision and kept.
+#[test]
+fn lazy_theory_reason_missing_tail_is_kept_as_decision() {
+    for enable_shrink in [false, true] {
+        let config = SolverConfig {
+            enable_shrink,
+            ..Default::default()
+        };
+        let mut solver = Solver::with_config(config);
+        let a = solver.new_var();
+        let c = solver.new_var();
+        let u = solver.new_var();
+        assert!(solver.add_clause([Lit::neg(u), Lit::neg(a), Lit::neg(c)]));
+
+        solver.trail.new_decision_level();
+        solver.trail.assign_decision(Lit::pos(a));
+        // Assign c with Reason::Theory directly, with NO entry in theory_prop_reasons.
+        solver.trail.assign_theory(Lit::pos(c));
+        assert!(solver.propagate().is_none());
+
+        solver.trail.new_decision_level();
+        solver.trail.assign_decision(Lit::pos(u));
+        let conflict = solver.propagate().expect("clause must be falsified");
+        let (_level, learnt) = solver.analyze(conflict);
+        assert_eq!(
+            learnt.len(),
+            3,
+            "enable_shrink={enable_shrink}: missing theory tail must be kept like a decision: {learnt:?}"
+        );
+        assert!(learnt.iter().any(|l| l.var() == c));
+    }
+}
+
 // ======== cadical-faithful rephase / target-phase machinery ========
 //
 // These tests pin the parts of the port that matter for search behaviour:

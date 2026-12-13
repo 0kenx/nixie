@@ -225,6 +225,36 @@ struct ShrinkTraceDbg {
     fallback_saved: u64,
 }
 
+/// Resolved antecedent source for one minimization/shrink step (issue #177):
+/// either a live clause in `clauses` or a slot in the per-conflict
+/// `mini_theory_cache` for a lazily explained `Reason::Theory` propagation.
+#[derive(Clone, Copy)]
+enum MinimizeReason {
+    Clause(ClauseId),
+    Theory(u32),
+}
+
+impl Solver {
+    /// Fetch and cache the lazy antecedent tail for a `Reason::Theory`
+    /// variable within the current conflict's minimization/shrink pass.
+    ///
+    /// Returns `None` under LRAT, when a proof is connected, or when no tail
+    /// is recorded (missing/stale entry -> treated like a decision).
+    fn minimize_cache_theory_tail(&mut self, var: Var) -> Option<u32> {
+        if self.lrat {
+            return None;
+        }
+        if let Some(&slot) = self.analysis.mini_theory_index.get(&var) {
+            return Some(slot);
+        }
+        let tail = self.theory_reason_tail(var)?.clone();
+        let slot = self.analysis.mini_theory_cache.len() as u32;
+        self.analysis.mini_theory_cache.push(tail);
+        self.analysis.mini_theory_index.insert(var, slot);
+        Some(slot)
+    }
+}
+
 impl Solver {
     /// Analyze conflict and learn clause
     /// Mark one antecedent literal during 1-UIP resolution in [`Self::analyze`].
@@ -1304,16 +1334,17 @@ impl Solver {
     /// `minimize_literal`), minus the LRAT chain bookkeeping.  `lit` is the
     /// TRUE form of a learnt literal; returns `true` if it can be resolved out.
     /// Early-exit classification shared by the root and every pushed child
-    /// of [`Solver::minimize_literal_plain`]: `Ok(cid)` means the literal
-    /// must be resolved through its reason clause; `Err(res)` is an early
-    /// exit with that result (no flag marking, no `lrat_minimized` record –
-    /// exactly the recursive form's pre-children returns).
+    /// of [`Solver::minimize_literal_plain`]: `Ok(reason)` means the literal
+    /// must be resolved through its clausal or cached lazy-theory reason;
+    /// `Err(res)` is an early exit with that result (no flag marking, no
+    /// `lrat_minimized` record – exactly the recursive form's pre-children
+    /// returns).
     ///
     /// Counter/debug gates mirror the recursive form: the `mini_reject_*`
     /// diagnostics and Don Knuth's `seen.count < 2` gate fire only at
     /// depth 0; the `v.trail <= l.seen.trail` early abort fires at every
     /// depth (its counter still only at depth 0).
-    fn minimize_classify(&mut self, lit: Lit, depth: u32) -> Result<ClauseId, bool> {
+    fn minimize_classify(&mut self, lit: Lit, depth: u32) -> Result<MinimizeReason, bool> {
         #[cfg(feature = "bcp-stats")]
         {
             use crate::diag_bcp::analysis::*;
@@ -1339,7 +1370,15 @@ impl Solver {
             return Err(true);
         }
         let reason = self.trail.reason(var);
-        let no_reason = !matches!(reason, Reason::Propagation(_));
+        let no_reason = match reason {
+            Reason::Propagation(_) => false,
+            Reason::Theory => {
+                self.lrat
+                    || (!self.analysis.mini_theory_index.contains_key(&var)
+                        && self.theory_reason_tail(var).is_none())
+            }
+            Reason::Decision => true,
+        };
         if depth == 0 {
             if no_reason {
                 self.analysis.mini_reject_no_reason += 1;
@@ -1391,13 +1430,21 @@ impl Solver {
         if depth > MINIMIZE_DEPTH_LIMIT {
             return Err(false);
         }
-        let Reason::Propagation(cid) = reason else {
-            return Err(false);
-        };
-        if self.minimize_reason_lits(lit, cid).is_none() {
-            return Err(false);
+        match reason {
+            Reason::Propagation(cid) => {
+                if self.minimize_reason_lits(lit, cid).is_none() {
+                    return Err(false);
+                }
+                Ok(MinimizeReason::Clause(cid))
+            }
+            Reason::Theory => {
+                let Some(slot) = self.minimize_cache_theory_tail(var) else {
+                    return Err(false);
+                };
+                Ok(MinimizeReason::Theory(slot))
+            }
+            Reason::Decision => Err(false),
         }
-        Ok(cid)
     }
 
     /// A reason usable by the optional minimization/shrink proof search.
@@ -1446,14 +1493,14 @@ impl Solver {
     /// form's per-node snapshot. Every frame starts with a live reason
     /// containing its true head; unavailable reasons fail the removal attempt.
     fn minimize_literal_plain(&mut self, lit: Lit, depth: u32) -> bool {
-        let root_cid = match self.minimize_classify(lit, depth) {
+        let root_reason = match self.minimize_classify(lit, depth) {
             Err(res) => return res,
-            Ok(cid) => cid,
+            Ok(reason) => reason,
         };
 
         struct Frame {
             lit: Lit,
-            cid: ClauseId,
+            reason: MinimizeReason,
             next: usize,
             depth: u32,
             failed: bool,
@@ -1461,7 +1508,7 @@ impl Solver {
         let mut stack: SmallVec<[Frame; 32]> = SmallVec::new();
         stack.push(Frame {
             lit,
-            cid: root_cid,
+            reason: root_reason,
             next: 0,
             depth,
             failed: false,
@@ -1483,24 +1530,33 @@ impl Solver {
                 }
                 continue;
             }
-            // Next child: the next reason literal after `next` that is not
-            // the frame's own literal. Skip the exact signed head, not its
-            // opposite polarity or a fixed watched position.
+            // Next child: the next antecedent literal after `next`.  For a
+            // clausal reason skip the exact signed head; a lazy theory tail
+            // stores only the false antecedents (no head).
             let (child, child_depth) = {
                 let Some(frame) = stack.last_mut() else {
                     break;
                 };
                 let depth = frame.depth + 1;
                 let mut child: Option<Lit> = None;
-                let Some(clause) = self.clauses.get(frame.cid).filter(|c| !c.deleted) else {
-                    frame.failed = true;
-                    continue;
+                let (lits, skip_head): (&[Lit], bool) = match frame.reason {
+                    MinimizeReason::Clause(cid) => {
+                        let Some(clause) = self.clauses.get(cid).filter(|c| !c.deleted) else {
+                            frame.failed = true;
+                            continue;
+                        };
+                        (clause.lits, true)
+                    }
+                    MinimizeReason::Theory(slot) => (
+                        self.analysis.mini_theory_cache[slot as usize].as_slice(),
+                        false,
+                    ),
                 };
                 let mut i = frame.next;
-                while i < clause.lits.len() {
-                    let l = clause.lits[i];
+                while i < lits.len() {
+                    let l = lits[i];
                     i += 1;
-                    if l != frame.lit {
+                    if !skip_head || l != frame.lit {
                         child = Some(l);
                         break;
                     }
@@ -1531,9 +1587,9 @@ impl Solver {
                         frame.failed = true; // short-circuit this frame
                     }
                 }
-                Ok(cid) => stack.push(Frame {
+                Ok(reason) => stack.push(Frame {
                     lit: child_lit.negate(),
-                    cid,
+                    reason,
                     next: 0,
                     depth: child_depth,
                     failed: false,
@@ -1766,6 +1822,10 @@ impl Solver {
             }
         }
         self.lrat_ids.unit_analyzed.clear();
+        if !self.analysis.mini_theory_cache.is_empty() {
+            self.analysis.mini_theory_cache.clear();
+            self.analysis.mini_theory_index.clear();
+        }
     }
 
     /// We use a recursive check: a literal l is redundant if its reason clause
@@ -2194,18 +2254,28 @@ impl Solver {
                 break;
             }
             // `shrink_along_reason`: resolve the popped literal against its
-            // reason (`resolve_large_clauses` is unconditionally true under
-            // `shrink == 3`).
-            let Reason::Propagation(cid) = self.trail.reason(uip_lit.var()) else {
-                failed = true;
-                break;
+            // clausal or lazily stored theory reason (`resolve_large_clauses`
+            // is unconditionally true under `shrink == 3`).
+            let reason_lits: SmallVec<[Lit; 8]> = match self.trail.reason(uip_lit.var()) {
+                Reason::Propagation(cid) => {
+                    let Some(reason) = self.minimize_reason_lits(uip_lit, cid) else {
+                        failed = true;
+                        break;
+                    };
+                    reason.iter().filter(|&&l| l != uip_lit).copied().collect()
+                }
+                Reason::Theory => {
+                    let Some(slot) = self.minimize_cache_theory_tail(uip_lit.var()) else {
+                        failed = true;
+                        break;
+                    };
+                    self.analysis.mini_theory_cache[slot as usize].clone()
+                }
+                Reason::Decision => {
+                    failed = true;
+                    break;
+                }
             };
-            let Some(reason) = self.minimize_reason_lits(uip_lit, cid) else {
-                failed = true;
-                break;
-            };
-            let reason_lits: SmallVec<[Lit; 8]> =
-                reason.iter().filter(|&&l| l != uip_lit).copied().collect();
             if reason_lits.is_empty() {
                 failed = true;
                 break;

@@ -158,6 +158,14 @@ pub(crate) struct Analysis {
     /// Minimization must reject literals at this level (cadical
     /// `v.level == level`), not at `decision_level()`.
     pub(super) current_conflict_level: u32,
+    /// Per-conflict cache of expanded `Reason::Theory` antecedent tails for
+    /// clause minimization and shrinking (issue #177).  Populated lazily only
+    /// when a `Reason::Theory` literal is encountered and cleared in
+    /// `clear_minimize_flags` only when non-empty.
+    pub(super) mini_theory_cache: Vec<SmallVec<[Lit; 8]>>,
+    /// Maps a variable whose `Reason::Theory` tail is cached in
+    /// [`Self::mini_theory_cache`] to its slot index for the current conflict.
+    pub(super) mini_theory_index: FxHashMap<Var, u32>,
 }
 
 /// The LRAT proof's clause identifiers and the antecedent chains under construction.

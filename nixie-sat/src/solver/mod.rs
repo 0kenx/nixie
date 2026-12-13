@@ -1966,6 +1966,8 @@ impl Solver {
                 analysis_walk_glue: 0,
                 analysis_walk_glue_prev: 0,
                 current_conflict_level: 0,
+                mini_theory_cache: Vec::new(),
+                mini_theory_index: FxHashMap::default(),
             },
             control: state::Control {
                 propagate_step_limit: None,
