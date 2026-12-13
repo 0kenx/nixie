@@ -745,3 +745,45 @@ fn houdini_init_seeding_proves_jointly_inductive_system_safe() {
     ));
     assert_eq!(sp.solve().expect("solve"), SpacerResult::Safe);
 }
+
+/// A safety proof whose blocking queries keep asking arithmetic for a model
+/// (`sally-chc-benchmarks/misc/Ex3`, the shortest of the fifteen `unknown`s
+/// in `agent/memory/studies/2026-12-12-fifteen-unknowns.md`; `sat` for the
+/// Horn clause set, which is `Safe` here).  The arithmetic solver's model
+/// snapshot covered only the term variables whose ids fall below the number
+/// of interned terms, so a term interned after a row – an incremental
+/// session asserting over time, which is what this engine's persistent
+/// solvers do – was read live while its equals were read from the leaf.
+/// Two terms the tableau held equal published unequal, the model gate
+/// refuted the candidate and blocked it, and a decidable proof came back
+/// `unknown` in 0.2 s.  With the snapshot over every term's variable it is
+/// proved in a quarter of a second.
+#[test]
+fn real_clock_safety_proof_is_not_refuted_by_the_model_gate() {
+    let mut terms = TermManager::new();
+    let script = "
+        (set-logic HORN) (declare-fun |invariant| ( Real Real Real Real Real Real Real Real Real Real
+        Real ) Bool) 
+        (assert (forall ( (A Real) (B Real) (C Real) (D Real) (E Real) (F Real) (G Real) (H Real) (I
+        Real) (J Real) (K Real) ) (=> (and (and (= H 0.0) (= G (+ 1.0 H)) (= F H) (= E 1.0) (= D 0.0)
+        (= C (+ 1.0 D)) (= B D) (= A 1.0) (not (<= 5.0 K)) (not (<= 5.0 J)) (<= 0.0 K) (<= 0.0 J) (= I
+        0.0)) ) (invariant A B C D E F G H I J K) ) ) ) 
+        (assert (forall ( (A Real) (B Real) (C Real) (D Real) (E Real) (F Real) (G Real) (H Real) (I
+        Real) (J Real) (K Real) (L Real) (M Real) (N Real) (O Real) (P Real) (Q Real) (R Real) (S Real)
+        (T Real) (U Real) (V Real) ) (=> (and (invariant A C E G I K M O Q S U) (let ((a!1 (or (and (<=
+        Q (+ (- 5.0) T)) (<= T (+ 5.0 Q)) (= P O) (= Q S) (= V U) (= H E)) (and (<= Q (+ (- 5.0) V))
+        (<= V (+ 5.0 Q)) (= P M) (= Q U) (= T S) (= H G))))) (let ((a!2 (or (and a!1 (= R Q)) (and (or
+        (= R S) (= R U)) (<= R S) (<= R U) (not (<= S Q)) (not (<= U Q)) (= P O) (= T S) (= V U) (= H
+        G))))) (and (= J 1.0) (= I 1.0) (= F (+ 1.0 H)) (= E (+ 1.0 G)) (= D H) (= C G) (= B 1.0) (= A
+        1.0) (= N (+ 1.0 P)) (= M (+ 1.0 O)) (= L P) a!2 (= K O)))) ) (invariant B D F H J L N P R T V)
+        ) ) ) 
+        (assert (forall ( (A Real) (B Real) (C Real) (D Real) (E Real) (F Real) (G Real) (H Real) (I
+        Real) (J Real) (K Real) ) (=> (and (invariant A B C D E F G H I J K) (let ((a!1 (not (<= (-
+        1.0) (+ H (* (- 1.0) D))))) (a!2 (not (<= (+ H (* (- 1.0) D)) 1.0)))) (or a!1 a!2)) ) false ) )
+        ) (check-sat) (exit)";
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse Ex3");
+    let mut spacer = Spacer::new(&mut terms, &sys);
+    assert_eq!(spacer.solve().expect("solve Ex3"), SpacerResult::Safe);
+}

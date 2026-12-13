@@ -174,6 +174,18 @@ pub struct ArithSolver {
     /// fractional) LP-relaxation optimum.  Cleared at the start of every
     /// `check()` and on `reset()`.
     lia_model: FxHashMap<VarId, num_rational::BigRational>,
+    /// The last check's leaf point for every REAL-sorted term variable, as
+    /// its `(real, δ)` entry – the narrow half of the model snapshot
+    /// (`lia_model` is its `BigRational` half: the integers and the wide
+    /// values).  Two `Rational64`s per variable and no allocation, which is
+    /// what lets the snapshot cover *every* term: a `BigRational` per term
+    /// doubled the time of `LIA`'s integer-heavy tasks.  Cleared wherever
+    /// `lia_model` is.
+    leaf_reals: Vec<Option<DeltaRational>>,
+    /// The narrow `δ₀` the leaf's reals instantiate with when read
+    /// (`None`: the leaf had no infinitesimal to instantiate, or only the
+    /// exact one).
+    leaf_d0: Option<Rational64>,
     /// Integer equalities asserted in LIA mode, kept as raw
     /// `(sum a_i·x_i = b)` rows so that a linear Diophantine consistency check
     /// can detect cross-constraint parity infeasibility (e.g. `y=2x ∧ y=2z+1`)
@@ -621,6 +633,8 @@ impl ArithSolver {
             context_stack: Vec::new(),
             shared_equalities: Vec::new(),
             lia_model: FxHashMap::default(),
+            leaf_reals: Vec::new(),
+            leaf_d0: None,
             int_equalities: Vec::new(),
             int_eq_verdict_cache: None,
             prop_lower: Vec::new(),
@@ -806,6 +820,8 @@ impl Theory for ArithSolver {
 
     fn check(&mut self) -> Result<TheoryResult> {
         self.lia_model.clear();
+        self.leaf_reals.clear();
+        self.leaf_d0 = None;
         // Slice 6 cadence: the tighten runs at every final-check round (the
         // only place wide rows from earlier rounds exist). A pending
         // crossing planted by an EARLIER round is discarded first – reason
@@ -1031,6 +1047,8 @@ impl Theory for ArithSolver {
             // `check()` repopulates it. It is only valid immediately after a
             // successful `check()`, so drop it on backtrack.
             self.lia_model.clear();
+            self.leaf_reals.clear();
+            self.leaf_d0 = None;
             self.simplex.pop();
             // Replay the propagation-bound undo trail back to the scope marker.
             while let Some(entry) = self.prop_undo.pop() {
@@ -1080,6 +1098,8 @@ impl Theory for ArithSolver {
         self.context_stack.clear();
         self.shared_equalities.clear();
         self.lia_model.clear();
+        self.leaf_reals.clear();
+        self.leaf_d0 = None;
         self.int_equalities.clear();
         self.int_eq_verdict_cache = None;
         self.prop_lower.clear();

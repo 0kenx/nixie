@@ -4,13 +4,18 @@
 > (the fifteen tasks it records as `unknown`, over the three tracks),
 > `bench/chc/expected.tsv`, release and debug builds of `f614daad`. Found by
 > following two losses of `2026-12-12-final-check-only-conflicts.md` (§7).
-> Nothing behavioural landed from it; it is the first lead to take.
+> Section 4 is the cause of §2 and the fix that landed for it; §3 is still
+> open.
 
 ## Question
 
 `bench/chc/nixie.tsv` has 729 timeouts and **15 `unknown`s**. An `unknown` is
 the solver declining, not running out of time – what makes it decline, and
 is any of it a defect rather than an honest limit?
+
+Throughout, verdicts are the corpus' (SMT-LIB for a Horn clause set): `sat`
+is `SpacerResult::Safe`, a proof that every query is unreachable; `unsat` is
+a reachable query. So an expected-`sat` task is a *proof* search.
 
 ## Findings
 
@@ -74,7 +79,7 @@ refutes the candidate, blocks it, and after a few rounds the instance is
 `unsat` over its own blocking clauses → `unknown`.
 
 **Not reproduced standalone.** The exact assertions of the failing fresh
-query (appendix) are `sat` through the CLI: as dumped, with the top-level
+query (appendix) are satisfiable through the CLI: as dumped, with the top-level
 conjunctions flattened into one assertion per conjunct (as Spacer asserts
 them), with `:simplify false`, with `:relevancy 0` and `2`, with
 `:theory-mode eager`, under the logics `QF_LRA` (what Spacer selects),
@@ -89,21 +94,11 @@ model's values stop agreeing with the tableau that produced them was not
 found; it needs an API-level harness (a bare `Solver` driven on terms from
 the live arena), not the CLI.
 
-Two leads for that harness, in the order I would try them:
-
-1. **The lazy replay.** In `TheoryMode::Lazy` (the default) each final
-   check rebuilds the theory solvers from the *shadow trail*. A literal the
-   core committed that is missing from the shadow trail is simply absent
-   from the replayed theory – the simplex is then free to give `O ≠ P`.
-   The check to write: at a `Genuine` refutation, every atom of the
-   refuted assertion that the core committed is on the shadow trail.
-2. **Two value sources.** `ArithSolver::value` lets a branch-and-bound
-   snapshot (`lia_model`, "the leaf SNAPSHOT wins") override the live read.
-   A snapshot taken in one round and read in the next publishes the
-   previous candidate's numbers under the new assignment.
-
-The stakes: ten validated-`sat` tasks answer `unknown` within seconds, and
-every refuted candidate anywhere costs a blocking round.
+The second of the two leads I wrote down here was the right one –
+`ArithSolver::value` lets a snapshot override the live read – but not in the
+way I guessed; §4 has what the harness found. The stakes: ten validated-`sat`
+tasks answered `unknown` within seconds, and every refuted candidate anywhere
+cost a blocking round.
 
 ### 3. The "no progress" guard turns a legitimate outcome into `unknown`
 
@@ -152,10 +147,136 @@ This is trajectory-dependent, which is why the baseline passes
 `kbfiltr_simpl2.cil` and the arms' different SMT models did not. It is a
 Spacer robustness defect of its own, independent of the SMT layer.
 
+### 4. The cause: a model snapshot with a hole, and the fix
+
+Instrumented at the gate (`model_refutation_kind`'s `Genuine` arm), each
+refuted candidate of `Ex3` showed the same facts:
+
+- the **arithmetic solver's own values** violated the committed equality
+  (`ArithSolver::value(O) = 1`, `value(P) = ½` with `(= O P)` true on the
+  core) – the model builder published what it was given;
+- the live tableau held the equality: its row carried a live bound and its
+  slack sat at `0`; the tableau called itself feasible, and
+  `ensure_feasible_or_conflict()` found nothing to repair;
+- the values came from the branch-and-bound snapshot `lia_model`, and for
+  `(= O P)` that snapshot had **`O = 1` and no entry for `P` at all**.
+
+Clearing the snapshot before the gate removed every refutation (0 of 244
+candidates) and solved `Ex3`; so did a full `ArithSolver::check()` before
+the gate. An event log per candidate ruled out the obvious reading – that
+the snapshot was old: the refuted candidate had four fresh checks, each
+ending in a snapshot, immediately before the gate.
+
+What was wrong was the snapshot's *coverage*. The real pass of
+`ArithSolver::snapshot_lia_model` iterated
+
+```rust
+for var in 0..self.var_to_term.len() as VarId
+```
+
+– the **number of interned terms, used as a range of variable ids**. Those
+ids are one space with row slacks and constant columns, so a term interned
+after a row gets an id beyond that range and is never snapshotted. That
+never happens in a one-shot solve, which interns every term before any row
+(dense low ids, a complete snapshot) – and always happens in an incremental
+session that asserts over time, which is what Spacer's persistent solvers
+are: hence "only on the live arena". `value()` reads the snapshot first and
+the live point otherwise, so the model mixed leaf values (low ids, `O = 1`)
+with live values (high ids, `P = ½`) from wherever a later probe or
+re-homing had moved the point, and two terms the tableau held equal came out
+unequal.
+
+The fix is the iteration: the snapshot covers every term's variable
+(`term_to_var.values()`). With it `Ex3` is proved in 0.24 s; a Spacer-level
+regression test carries the script and fails `Unknown` without the change.
+
+Making it cheap took two more steps, both in the same pass:
+
+- **The narrow `δ₀` first.** The pass instantiated a real at a strict bound
+  with `delta_instantiation_exact` – a `BigRational` pass over every
+  variable and bound – and narrowed the result afterwards. Under the old
+  partial coverage that ran only when a low-id real had an infinitesimal;
+  covering every term, it ran on every check. It now takes the narrow
+  `Rational64` instantiation (what the live read beside it always used) and
+  falls back to the exact one only for the wide states the narrow one
+  declines.
+- **A narrow leaf point.** The reals of the leaf are kept as their
+  `(real, δ)` entries – two `Rational64`s per variable, no allocation – in
+  `leaf_reals`, and instantiated when read; `lia_model` keeps the integers
+  and the wide values. Both halves are cleared together and both are read
+  by `value`, `delta_value_term` and `value_exact`.
+
+Two guards were tried beside it, and dropped:
+
+- *Re-check unconditionally.* `TheoryManager::final_check` re-ran
+  `arith().check()` before `Sat` left. It also removed every refutation,
+  and cost the satisfiable `LRA-Lin` tasks a median 1.34× and five of them
+  their verdict at 30 s (41 → 41, five gains and five losses).
+- *Re-check when arithmetic tightened after the last check* (the model-based
+  pass's equalities; an interface pin re-tightened once its scope was
+  popped; the check loop's last round re-homes without re-checking): a
+  counter of strict tightenings in the simplex, saved and restored by
+  `push`/`pop`. On its own it leaves `Ex3` at `unknown` – it is not the
+  cause. The exposure it addressed is old and small: the model gate still
+  refutes a candidate that violates such a bound.
+
+**How this was measured, and how it must be.** Comparing a track run
+against the recorded `bench/chc/nixie.tsv` said the complete snapshot made
+`LIA` 1.5–2.1× slower and cost it three to six verdicts – and said so
+differently on every run, for a change that alters no value. The host is
+shared (load average 30–60 from other sessions) and the baseline file was
+recorded under some other load; a 30 s verdict near the limit moves with it.
+Run interleaved against a binary built from `main`, back to back on the same
+tasks, the same tasks show no slowdown at all: on 200 `LIA` tasks
+branch/main has median 0.93–1.04 in every size bucket, on 120 `kind2` tasks
+1.01, on 40 `llreve` tasks 0.98, and on the six tasks the track runs had
+"lost", 0.91 with all six solved. On the `LRA-Lin` tasks the track run had
+gained, the same paired run flips 9 of 15 from unsolved to solved, loses
+none, and differs on no verdict: `Ex3` `unknown` → `sat` in 0.3 s, three
+`bubblesort` and two `simple_array_inversion` tasks → `sat`,
+`diskperf_simpl1` → `unsat`, `bubblesort_init-1` 16.2 s → 4.2 s. A track
+total is still worth recording; it is not evidence on its own.
+
+On the fifteen: three are now proved (`Ex3`, `simple_array_inversion-3`,
+`om1_with_relays_general_3_3_agreement`; all validated `sat`); the other
+early SMT `unknown`s are gone – those tasks now search until the limit; the
+two "no progress" exits of §3 remain.
+
+### 5. The corpus at 30 s
+
+One full run per commit, `bench/chc/chc.py`, 14 jobs, on the shared host:
+
+| track (tasks) | before | after | gained | lost | wrong / disagreeing |
+|---|---:|---:|---:|---:|---:|
+| `LIA-Lin` (1 406) | 1 070 | **1 091** | 24 | 3 | 0 / 0 |
+| `LIA` (1 287) | 1 115 | 1 113 | 1 | 3 | 0 / 0 |
+| `LRA-Lin` (277) | 41 | **46** | 7 | 2 | 0 / 0 |
+| **Total (2 970)** | **2 226** | **2 250** | 32 | 8 | **0 / 0** |
+
+`LIA-Lin`'s gains are sixteen `DRAGON_*`, three `MESI_*`, `lifo.c`,
+`rtp_vt`, `s_multipl_17`, `svd-some-loop.c` and `svd1.c`, all `timeout` →
+`sat`; its commonly solved tasks run at a median 0.94× (306 more than 1.5×
+faster). `LRA-Lin`'s `unknown`s fell from 13 to 1. A second run of the same
+change an hour earlier read `LRA-Lin` 41 → 53 (13 gained, 1 lost): read §4
+on what a track total is worth here. The eight losses, run paired against
+the `main` binary: four are solved by both (within a few seconds of the
+limit before), two by neither (`16.c`, `metros_2_e1_1116_e7_1440`: the load
+of the moment), one is gained by the branch (`libc__strncmp_1`, `sat` in
+21 s where `main` runs out), and one is flaky on both –
+`aeval-benchmarks/multi-phase/s_split_39` answers `sat` in 40 ms and, in
+about one run in forty, searches past the limit (`main`: 2 of 80 runs;
+branch: 2 of 60). `bench/chc/nixie.tsv` holds the run above.
+
 ## What was ruled out
 
 - A resource limit: `probe_rule_fresh`'s query returns `Unknown` with
   `SearchLimits::default()`.
+- The lazy replay: in eager theory mode the same queries return the same
+  refutations.
+- The difference-logic engines: the pure route needs integer-only input and
+  the sparse route a declared DL logic; this is `Real` under `QF_LRA`.
+- A late tightening as *the* cause: the conditional re-check of §4 on its
+  own leaves `Ex3` at `unknown`.
 - An unblameable conflict: the debug build's `debug_assert!`s in
   `terms_to_conflict_clause` do not fire; the refutations are `Genuine`.
 - The SMT-layer arms of the other study: with them off, thirteen tasks
@@ -165,15 +286,17 @@ Spacer robustness defect of its own, independent of the SMT layer.
 
 ## Next steps
 
-1. An API-level harness for §2: on the live arena, re-solve the failing
-   query with a bare `Solver` and, at a `Genuine` refutation, dump the
-   candidate together with the core's committed equalities and the shadow
-   trail. Then lead 1 or 2 above.
-2. Fix the "no progress" guard as proposed; check `s_split_18`,
-   `fib_bench_safe_v1` and `kbfiltr_simpl2.cil` under the arms.
-3. Trace the four untraced exits the same way (a `tracing` line at each
-   `Err(SpacerError::…)` source, not only in `pdr.rs`: the error propagates
-   through `?` from `pdr/inc_smt.rs` and the other modules).
+1. Fix the "no progress" guard as §3 proposes (the two exits that remain);
+   check `s_split_18`,
+   `fib_bench_safe_v1` and `kbfiltr_simpl2.cil` under the arms. The sound
+   refinement behind it: once a child cube is found reachable but does not
+   fire the rule, the parent's `k = 0` probe should exclude the known
+   reachable body states (`F ∧ ¬R(B₀) ∧ T ∧ post`); its `Unsat` together
+   with the `R`-prefix `Unsat` blocks the rule, its `Sat` yields a cube
+   that is not already covered.
+2. The tasks that now run to the limit: where their counterexample search
+   spends its time (the PDR trace events of
+   `2026-12-12-smt-fixed-equality-gap.md`).
 
 ## Appendix: the fresh query that returns `Unknown` on the live arena
 

@@ -5,6 +5,18 @@
 use super::*;
 
 impl ArithSolver {
+    /// The leaf's value of a REAL term variable the last check snapshotted
+    /// (`leaf_reals`): `real + δ·δ₀` with the leaf's own narrow `δ₀`.
+    /// `None` for a variable the snapshot does not cover.
+    fn leaf_real(&self, var: VarId) -> Option<Rational64> {
+        let dr = self.leaf_reals.get(var as usize).copied().flatten()?;
+        if dr.delta.is_zero() {
+            return Some(dr.real);
+        }
+        let dd = checked_mul_r64(dr.delta, self.leaf_d0?)?;
+        checked_add_r64(dr.real, dd)
+    }
+
     /// A concrete δ₀ the current point tolerates (every live strict bound
     /// satisfied under `real + δ₀·delta`), or `None` – the certificate's
     /// instantiation (see the solver's `certify_delta0`).
@@ -33,6 +45,9 @@ impl ArithSolver {
             use num_traits::ToPrimitive as _;
             let real = Rational64::new_raw(v.numer().to_i64()?, v.denom().to_i64()?);
             return Some(super::super::delta::DeltaRational::from_rational(real));
+        }
+        if let Some(v) = self.leaf_real(var) {
+            return Some(super::super::delta::DeltaRational::from_rational(v));
         }
         if self.simplex.is_wide_point(var) {
             self.simplex.delta_value_exact(var)
@@ -156,6 +171,10 @@ impl ArithSolver {
                 Some(dval.real)
             }
         } else {
+            // A real the last check snapshotted: the leaf's narrow point.
+            if let Some(v) = self.leaf_real(var) {
+                return Some(v);
+            }
             // For reals, the raw real part is NOT a model: a variable
             // sitting at a strict bound is stored as `r ± δ`, so returning
             // `r` alone reports a witness that violates the very constraint
@@ -198,6 +217,9 @@ impl ArithSolver {
         // fractional pre-dive point – see `value`'s snapshot note).
         if let Some(v) = self.lia_model.get(&var) {
             return Some(v.clone());
+        }
+        if let Some(v) = self.leaf_real(var) {
+            return Some(super::lia::big_from_narrow(&v));
         }
         // The exact read covers BOTH wide channels: a wide basic's defining
         // row and a wide point value (a non-basic snapped to a wide

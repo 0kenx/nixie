@@ -532,29 +532,45 @@ impl ArithSolver {
         // by atoms, the growing script's 1 000 checks – never needs it (the
         // #102 study profiled the pass at 6 % of that script).  `None`
         // outside: not computed; inside: the instantiation, or its decline.
-        let mut d0: Option<Option<num_rational::BigRational>> = None;
-        for var in 0..self.var_to_term.len() as VarId {
+        let mut d0: Option<Option<Rational64>> = None;
+        let mut d0_exact: Option<Option<num_rational::BigRational>> = None;
+        self.leaf_reals.clear();
+        self.leaf_reals.resize(self.simplex.assignment_len(), None);
+        // Every TERM's variable, wherever its id falls: variable ids are one
+        // space with row slacks and constant columns, so a term interned
+        // after a row (an incremental session asserting over time) sits
+        // beyond `var_to_term.len()`.  The old `0..var_to_term.len()` range
+        // skipped those, and the model then mixed this leaf's values (low
+        // ids) with live reads (high ids) from wherever a later probe or
+        // re-homing had moved the point – two terms the tableau held equal
+        // published unequal, the model gate refuted the candidate, blocked
+        // it, and a decidable `sat` came back `unknown`
+        // (`agent/memory/studies/2026-12-12-fifteen-unknowns.md`).  A
+        // one-shot solve interns every term before any row and never met it.
+        for &var in self.term_to_var.values() {
             if self.lia_model.contains_key(&var) || self.int_vars.contains(&var) {
                 continue; // integers are snapshotted above (rounded)
             }
-            // NARROW FIRST, as above: a real on the narrow channels with no
-            // infinitesimal is its assignment entry; one resting at a
-            // strict bound instantiates in `i64` when `δ₀` narrows and the
-            // sum fits.  Any `None` takes the exact path, which computes
-            // the same value or declines.
-            if let Some(narrow) = self.simplex.narrow_point_value(var) {
+            // NARROW: a real on the narrow channels is its `(real, δ)` point
+            // entry; it is kept as such and instantiated when read.
+            if let Some(narrow) = self.simplex.narrow_point_value(var)
+                && let Some(slot) = self.leaf_reals.get_mut(var as usize)
+            {
                 if narrow.delta.is_zero() {
-                    self.lia_model.insert(var, big_from_narrow(&narrow.real));
+                    *slot = Some(narrow);
                     continue;
                 }
-                let d0_narrow = d0
-                    .get_or_insert_with(|| self.simplex.delta_instantiation_exact())
-                    .as_ref()
-                    .and_then(big_to_narrow);
-                if let Some(dd) = d0_narrow.and_then(|d0| checked_mul_r64(narrow.delta, d0))
-                    && let Some(sum) = checked_add_r64(narrow.real, dd)
+                // The narrow `δ₀` is a `Rational64` pass; the exact one is a
+                // `BigRational` pass over every variable and bound, and
+                // with this loop covering every term it ran on every check
+                // of the integer-heavy tasks – measured at 2.1x the time of
+                // `LIA`'s small tasks.  The exact pass stays for the wide
+                // states the narrow one declines (`Simplex::delta_instantiation`).
+                if d0
+                    .get_or_insert_with(|| self.simplex.delta_instantiation())
+                    .is_some()
                 {
-                    self.lia_model.insert(var, big_from_narrow(&sum));
+                    *slot = Some(narrow);
                     continue;
                 }
             }
@@ -564,13 +580,14 @@ impl ArithSolver {
             let value = if exact.delta.is_zero() {
                 exact.real
             } else {
-                match d0.get_or_insert_with(|| self.simplex.delta_instantiation_exact()) {
+                match d0_exact.get_or_insert_with(|| self.simplex.delta_instantiation_exact()) {
                     Some(d0) => exact.real + exact.delta * &*d0,
                     None => continue, // no positive instantiation at the leaf: leave unpublished
                 }
             };
             self.lia_model.insert(var, value);
         }
+        self.leaf_d0 = d0.unwrap_or(None);
     }
 
     /// Decide the recorded integer-equality subsystem *completely* via the
@@ -1666,14 +1683,4 @@ pub(super) fn big_from_narrow(r: &Rational64) -> num_rational::BigRational {
         if negative { -numer } else { numer },
         num_bigint::BigInt::from(gd / g),
     )
-}
-
-/// The narrow form of an exact rational whose numerator and denominator fit
-/// `i64`; `None` otherwise.
-pub(super) fn big_to_narrow(r: &num_rational::BigRational) -> Option<Rational64> {
-    use num_traits::ToPrimitive as _;
-    Some(Rational64::new_raw(
-        r.numer().to_i64()?,
-        r.denom().to_i64()?,
-    ))
 }

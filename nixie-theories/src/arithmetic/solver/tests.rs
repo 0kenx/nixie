@@ -6,6 +6,45 @@
 use super::*;
 use num_traits::{One, Zero};
 
+/// The model snapshot covers a term interned AFTER a row.  Variable ids are
+/// one space with row slacks, so such a term sits beyond
+/// `var_to_term.len()`; the snapshot's real pass once took that count for an
+/// id range, read the term live, and – once a later scoped probe had moved
+/// the point – published it unequal to the terms the tableau holds it equal
+/// to (the fifteen `unknown`s of
+/// `agent/memory/studies/2026-12-12-fifteen-unknowns.md`).
+#[test]
+fn model_snapshot_covers_a_term_interned_after_a_row() {
+    use crate::theory::Theory as _;
+    let mut s = ArithSolver::mixed();
+    let t = |i: u32| TermId::new(i);
+    let r = Rational64::from_integer;
+    let (a, b, c) = (t(1), t(2), t(3));
+    // A row first, then a term: `c` is interned after a slack exists.
+    s.assert_eq(&[(a, r(1)), (b, r(-1))], r(0), t(100)); // a = b
+    s.intern(c);
+    s.assert_eq(&[(b, r(1)), (c, r(-1))], r(0), t(101)); // b = c
+    assert!(s.check().is_ok());
+    // The shape of an entailment probe: a strict bound in a scope, one
+    // re-solve that moves the point, then the pop.
+    s.simplex.push();
+    let mut e = LinExpr::new();
+    e.add_term(s.term_to_var[&c], -Rational64::one());
+    s.simplex.add_strict_lt(e, 0); // -c < 0, i.e. c > 0: feasible, a = b = c = δ
+    assert!(s.simplex.check().is_ok());
+    s.simplex.pop();
+    let (va, vb, vc) = (
+        s.value(a).expect("a has a value"),
+        s.value(b).expect("b has a value"),
+        s.value(c).expect("c has a value"),
+    );
+    assert_eq!(va, vb);
+    assert_eq!(
+        vb, vc,
+        "b = c is asserted; the model published a = {va}, b = {vb}, c = {vc}"
+    );
+}
+
 /// Regression (2026-09-10): the Gomory mixed-integer cut's
 /// continuous-variable branch had a sign error for `bar_a >= 0`
 /// (`-bar_a / f0`, a negative γ where the GMI formula requires

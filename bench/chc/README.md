@@ -19,8 +19,12 @@ Why the enumerated-selector `LRA-Lin` queries stay open (conflicts only the
 final check sees, ~6 ms each, a thousand of them):
 [`agent/memory/studies/2026-12-12-final-check-only-conflicts.md`](../../agent/memory/studies/2026-12-12-final-check-only-conflicts.md).
 The fifteen `unknown` answers: none is a timeout, ten have a validated `sat`
-verdict, and they leave by two Spacer exits and a model the honesty gate
-keeps refusing (the first lead to take):
+verdict; nine left through a model the honesty gate kept refusing – the
+arithmetic solver's model snapshot skipped every term interned after a row,
+which only an incremental session does – fixed, with a Spacer exit still
+open. `nixie.tsv` now records 2 250 / 2 970 at 30 s (`LIA-Lin` 1 091,
+`LIA` 1 113, `LRA-Lin` 46; 2 226 before), and the study says why its track
+totals are worth less than its paired runs on a shared host:
 [`agent/memory/studies/2026-12-12-fifteen-unknowns.md`](../../agent/memory/studies/2026-12-12-fifteen-unknowns.md).
 
 ## Files
