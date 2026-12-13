@@ -315,3 +315,199 @@ fn arith_incremental_matches_replay_fuzz() {
         }
     }
 }
+
+/// A bounded random stream of assertions, pushes and pops with a check after
+/// every step – the generator of `arith_incremental_matches_replay_fuzz`,
+/// kept in one place so the two harnesses probe the same streams.
+fn random_op(rng: &mut Rng, depth: usize) -> Op {
+    match rng.below(100) {
+        0..=74 => {
+            // 1-3 distinct-ish terms, coefficients in [-3,3]\{0}, rhs in [-8,8]
+            let n = 1 + rng.below(3) as usize;
+            let mut terms = Vec::with_capacity(n);
+            for _ in 0..n {
+                let t = TermId::new(1 + rng.below(6));
+                let mut c = rng.below(7) as i64 - 3;
+                if c == 0 {
+                    c = 1;
+                }
+                terms.push((t, c));
+            }
+            Op::Assert(rng.below(5) as u8, terms, rng.below(17) as i64 - 8)
+        }
+        75..=87 if depth < 5 => Op::Push,
+        88..=99 if depth > 1 => Op::Pop,
+        _ => Op::Push,
+    }
+}
+
+/// Core validity: every `Unsat(core)` the incremental solver exports must be
+/// an integer-infeasible set of atoms ON ITS OWN – a fresh solver fed only
+/// the core's atoms has to answer `Unsat` too.  The verdict differential
+/// above cannot see a violation (an incremental solver and its replay go
+/// wrong together), and the CDCL layer turns an invalid core into a learned
+/// clause nothing implies, which refutes satisfiable assignments later: the
+/// false `unsat` of two `div`/`mod` definitions
+/// (`nixie-solver/tests/false_unsat_lia_divmod.rs`) and the depth-2
+/// disjunction of `audit_solver_p3c.rs` both start here.
+///
+/// The LIA search's core is the union of the conflicts of every branch it
+/// explores – an integer solution lies in one of them – and each nested
+/// free-variable sign split used to clear the collection on entry, so a
+/// split whose two branches were refuted by different atoms exported only
+/// the last branch's (found at seed 302, step 40; reduced to
+/// `unsat_core_spans_both_branches_of_a_sign_split` in `tests.rs`).
+#[test]
+fn arith_unsat_core_replays_as_unsat_fuzz() {
+    use crate::theory::Theory as _;
+    for seed in 300..330u64 {
+        let mut rng = Rng::new(seed);
+        let mut live = ArithSolver::lia();
+        let mut reason = 10_000u32;
+        let mut log: Vec<Vec<(Op, u32)>> = vec![Vec::new()];
+        for step in 0..600 {
+            let op = random_op(&mut rng, log.len());
+            let tag = reason + 1;
+            apply(&mut live, &op, &mut reason);
+            match op {
+                Op::Push => log.push(Vec::new()),
+                Op::Pop => {
+                    log.pop();
+                }
+                other => {
+                    if let Some(l) = log.last_mut() {
+                        l.push((other, tag));
+                    }
+                }
+            }
+            let Ok(TheoryResult::Unsat(core)) = live.check() else {
+                continue;
+            };
+            let mut fresh = ArithSolver::lia();
+            let mut r2 = 10_000u32;
+            for (o, tag) in log.iter().flatten() {
+                if core.contains(&TermId::new(*tag)) {
+                    apply(&mut fresh, o, &mut r2);
+                }
+            }
+            let replay = fresh.check();
+            assert!(
+                matches!(replay, Ok(TheoryResult::Unsat(_))),
+                "seed {seed} step {step}: exported core {core:?} replays as {replay:?}\n live ops: {log:?}"
+            );
+        }
+    }
+}
+
+/// The reduced stream behind `arith_unsat_core_replays_as_unsat_fuzz`
+/// (seed 302, step 40), as a fixed regression: one solver, a check after
+/// every step (two after the last), and every core it exports has to be a
+/// refutation on its own.
+///
+/// After the final pop the live system is eight atoms, and every refutation
+/// needs `3·t2 >= 2` (`t2 <= -1`) or `t2 < 0` together with
+/// `-t2 + 3·t3 = -3`.  The unfixed search exported `t2 < 0`,
+/// `-3·t5 - t2 + t6 < 5`, `t5 - 3·t2 < 6`, `-t2 + 3·t3 = -3`,
+/// `3·t4 + 2·t5 - 2·t3 = 4` – which `t2 = -3, t3 = -2, t4 = 4, t5 = -6,
+/// t6 = -17` satisfies.  A free-variable sign split had refuted its two
+/// branches by different atoms and, having cleared the collection on
+/// entering each, exported only the last branch's.  Reaching it takes this
+/// particular history – whether the broken path is taken depends on the LP
+/// state a check inherits – which is why the random harness stays too.
+#[test]
+fn unsat_core_of_a_sign_split_covers_both_branches() {
+    use crate::theory::Theory as _;
+    let hist: Vec<Op> = vec![
+        Op::Assert(
+            3,
+            vec![
+                (TermId::new(5), -3),
+                (TermId::new(2), -1),
+                (TermId::new(6), 1),
+            ],
+            5,
+        ),
+        Op::Assert(1, vec![(TermId::new(2), -3)], 2),
+        Op::Assert(3, vec![(TermId::new(2), 1)], 0),
+        Op::Assert(
+            3,
+            vec![
+                (TermId::new(3), -1),
+                (TermId::new(4), -1),
+                (TermId::new(4), -2),
+            ],
+            2,
+        ),
+        Op::Assert(4, vec![(TermId::new(5), 2), (TermId::new(2), -2)], -3),
+        Op::Push,
+        Op::Assert(2, vec![(TermId::new(3), 1), (TermId::new(6), -1)], -3),
+        Op::Assert(1, vec![(TermId::new(4), -1), (TermId::new(6), 3)], 1),
+        Op::Pop,
+        Op::Assert(3, vec![(TermId::new(5), 1), (TermId::new(2), -3)], 6),
+        Op::Assert(2, vec![(TermId::new(2), -1), (TermId::new(3), 3)], -3),
+        Op::Assert(
+            2,
+            vec![
+                (TermId::new(4), 3),
+                (TermId::new(5), 2),
+                (TermId::new(3), -2),
+            ],
+            4,
+        ),
+        Op::Push,
+        Op::Push,
+        Op::Pop,
+        Op::Push,
+        Op::Assert(1, vec![(TermId::new(6), 1), (TermId::new(1), 3)], 2),
+        Op::Pop,
+        Op::Assert(1, vec![(TermId::new(1), -3)], 1),
+        Op::Assert(4, vec![(TermId::new(4), -1), (TermId::new(6), -2)], 2),
+        Op::Assert(0, vec![(TermId::new(6), 1)], 2),
+        Op::Assert(0, vec![(TermId::new(3), -3)], 0),
+        Op::Pop,
+    ];
+    let mut live = ArithSolver::lia();
+    let mut reason = 10_000u32;
+    let mut log: Vec<Vec<(Op, u32)>> = vec![Vec::new()];
+    let mut exported = 0usize;
+    for (step, op) in hist.iter().enumerate() {
+        let tag = reason + 1;
+        apply(&mut live, op, &mut reason);
+        match op {
+            Op::Push => log.push(Vec::new()),
+            Op::Pop => {
+                log.pop();
+            }
+            other => {
+                if let Some(l) = log.last_mut() {
+                    l.push((Op::clone(other), tag));
+                }
+            }
+        }
+        // One check per step; at the last step a second one – the check
+        // after it that first exposed the broken core.
+        let checks = if step + 1 == hist.len() { 2 } else { 1 };
+        for check in 0..checks {
+            let Ok(TheoryResult::Unsat(core)) = live.check() else {
+                continue;
+            };
+            exported += 1;
+            let mut fresh = ArithSolver::lia();
+            let mut r2 = 10_000u32;
+            for (o, tag) in log.iter().flatten() {
+                if core.contains(&TermId::new(*tag)) {
+                    apply(&mut fresh, o, &mut r2);
+                }
+            }
+            let replay = fresh.check();
+            assert!(
+                matches!(replay, Ok(TheoryResult::Unsat(_))),
+                "step {step} check {check}: exported core {core:?} replays as {replay:?}"
+            );
+        }
+    }
+    assert!(
+        exported >= 2,
+        "the stream is refuted from its 12th assertion on; {exported} cores exported"
+    );
+}

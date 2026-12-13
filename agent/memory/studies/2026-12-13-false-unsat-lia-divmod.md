@@ -6,6 +6,12 @@
 > `2026-12-12-fifteen-unknowns.md` §3), `main` at `c192bb6d`, z3 4.16.0.
 > Nothing behavioural landed from it: the defect is in the LIA solver, and
 > what landed is an `#[ignore]`d test that specifies the right answer.
+>
+> **Resolved the same day** – the cause, the fix and the paired measurement
+> are in `2026-12-13-unsat-core-sign-split.md`; the test is active now, and
+> the "next steps" below are history.  Of step 2: the depth-2 disjunction of
+> `audit_solver_p3c` passes on `main` with or without the fix, so it was not
+> a second instance of this bug.
 
 ## Question
 

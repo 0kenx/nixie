@@ -308,6 +308,16 @@ impl ArithSolver {
     /// The branch-and-bound unsat core: the collected conflict atoms, falling
     /// back to the full reason set only when nothing was collected (defensive:
     /// an over-approximate core is sound, an empty one is not).
+    ///
+    /// The collection spans the WHOLE theory check – every conflict of every
+    /// branch of the search, down to the free-variable sign splits – and is
+    /// cleared once per check by [`Self::lia_branch_and_bound`], never by the
+    /// nested calls.  A refutation is the union of its dead branches: an
+    /// integer solution lies in one of them, and that branch's conflict
+    /// refutes it.  A core that carried only the last branch's atoms would
+    /// not be implied by the theory, and the clause learned from it would
+    /// refute satisfiable assignments (the false `unsat` of two `div`/`mod`
+    /// definitions, `nixie-solver/tests/false_unsat_lia_divmod.rs`).
     pub(crate) fn bnb_unsat_core(&self) -> Vec<TermId> {
         if self.bnb_used_reasons.is_empty() {
             return self.full_unsat_core();
@@ -763,6 +773,12 @@ impl ArithSolver {
         // eagerly changes theory verdicts from Unknown to Sat under
         // partial assignments and measurably steers searches badly; the
         // incumbent stays post-hoc.
+        //
+        // The conflict collection starts here, once per check: every
+        // nested search below adds to it and none clears it, so the core
+        // exported at any exit is the union over the whole tree (see
+        // [`Self::bnb_unsat_core`]).
+        self.bnb_used_reasons.clear();
         if let IntEqVerdict::Infeasible(core) = &self.int_eq_cache().verdict {
             return Ok(TheoryResult::Unsat(core.clone()));
         }
@@ -796,7 +812,9 @@ impl ArithSolver {
 
     /// Gomory-cut rounds, then branch-and-bound, inside the caller's scope.
     pub(crate) fn lia_cuts_then_bnb(&mut self) -> Result<TheoryResult> {
-        self.bnb_used_reasons.clear();
+        // The conflict collection is NOT cleared here: this runs once per
+        // branch of a sign split, and the union of the branches' conflicts
+        // is the core (`lia_branch_and_bound` clears it, once per check).
         for round in 0..Self::LIA_MAX_CUT_ROUNDS {
             // Re-solve after the previous round's cuts.
             match self.simplex.check() {
@@ -1485,11 +1503,15 @@ impl ArithSolver {
                             }
                             return Ok(TheoryResult::Unknown);
                         }
-                        Err(_) => {
+                        Err(reasons) => {
                             // Genuinely dead leaf: fall into the unwind
                             // loop (it pops this node's scope and tries the
                             // ancestors' siblings; an exhausted tree
-                            // answers Unsat).
+                            // answers Unsat).  Its reasons join the
+                            // collection like every other conflict's – the
+                            // tree's core is the union of its dead leaves,
+                            // and this leaf's atoms are part of it.
+                            self.note_bnb_conflict_reasons(&reasons);
                             dead_leaf = true;
                             (
                                 0,

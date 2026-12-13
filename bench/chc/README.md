@@ -32,10 +32,18 @@ fires on one-literal cubes, and an exploration of its ray finds the right
 invariant for one predicate, gains nothing on 48 unsolved tasks and loses
 one on `LIA`):
 [`agent/memory/studies/2026-12-13-cube-dominance.md`](../../agent/memory/studies/2026-12-13-cube-dominance.md).
-The "no progress" exits are a false `unsat` in the LIA solver (two `div`/`mod`
-definitions, one invalid conflict in 221; reduced to fourteen assertions, kept
-as an ignored test):
+The "no progress" exits were a false `unsat` in the LIA solver – a conflict
+whose antecedents are satisfiable, reduced to fourteen assertions:
 [`agent/memory/studies/2026-12-13-false-unsat-lia-divmod.md`](../../agent/memory/studies/2026-12-13-false-unsat-lia-divmod.md).
+Its cause and fix: a free-variable sign split exported only its last
+branch's conflict atoms, so CDCL learned clauses nothing implied.  The core
+is now the union over the search, at a measured price of one task paired
+(three real losses near the limit against two gains) for a sound solver;
+the study also records why 12 of the raw run's 15 losses were host load,
+and the precision leads that follow from the fix.  `nixie.tsv` now records 2 287 / 2 970
+(`LIA-Lin` 1 115, `LIA` 1 111, `LRA-Lin` 61) on a host quieter than the
+2 250 before it:
+[`agent/memory/studies/2026-12-13-unsat-core-sign-split.md`](../../agent/memory/studies/2026-12-13-unsat-core-sign-split.md).
 
 ## Files
 

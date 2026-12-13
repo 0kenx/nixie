@@ -258,20 +258,20 @@ fn generous_timeout_still_solves_small_problem() {
 }
 
 // ========  ========
-// LIA depth-2 disjunction (package-note item 2) – KNOWN spurious UNSAT.
+// LIA depth-2 disjunction (package-note item 2) – a spurious UNSAT of the
+// audit that no longer reproduces.
 //
-// x0=0 ∧ (x1=x0±1) ∧ (x2=x1±1) ∧ x2=2 is Sat (x1=1, x2=2), yet the solver
-// returns Unsat.  Investigation (see the audit notes) traced this to the
-// incremental theory-conflict clause-learning path in `nixie-sat`
-// (`solve_with_theory` / `analyze_theory_conflict`): the equivalent *static*
-// CNF solves correctly, and no encoding / theory-routing change confined to
-// the owned solver-glue files affects the outcome.  The fix therefore lives
-// outside this package's owned files.  Kept as an `#[ignore]`d executable
-// specification of the expected (Sat) behaviour.
+// x0=0 ∧ (x1=x0±1) ∧ (x2=x1±1) ∧ x2=2 is Sat (x1=1, x2=2), yet the audit's
+// solver returned Unsat, and this was kept as an `#[ignore]`d
+// specification of the expected behaviour.  It passes on `main` today in
+// both profiles, and did before the fix of 2026-12-13 (an invalid conflict
+// core in a free-variable sign split, `nixie-theories`'
+// `unsat_core_of_a_sign_split_covers_both_branches`) – some change between
+// the audit and then closed it, and which one is not established.  Active
+// again so that it stays watched.
 // ========  ========
 
 #[test]
-#[ignore = "spurious UNSAT rooted in nixie-sat theory conflict learning; outside owned files"]
 fn lia_depth2_disjunction_is_sat() {
     let r = run_script(
         r#"
