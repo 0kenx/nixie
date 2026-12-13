@@ -138,6 +138,9 @@ Three outcomes are "no progress" by construction and are not a loop:
 - a child whose reach fact is a duplicate.
 
 The child's `BlockResult` is the fact; the counters are a proxy for it.
+(Not what is wrong on these two tasks: the child's "already blocked" is a
+false `unsat` of the LIA solver –
+`agent/memory/studies/2026-12-13-false-unsat-lia-divmod.md`.)
 Proposed: return `Ok(BlockResult::Reachable)` when the child does, and keep
 a guard only against a *repeated child cube* after its POB was blocked
 (the one shape that would otherwise not terminate). The top-level

@@ -32,6 +32,10 @@ fires on one-literal cubes, and an exploration of its ray finds the right
 invariant for one predicate, gains nothing on 48 unsolved tasks and loses
 one on `LIA`):
 [`agent/memory/studies/2026-12-13-cube-dominance.md`](../../agent/memory/studies/2026-12-13-cube-dominance.md).
+The "no progress" exits are a false `unsat` in the LIA solver (two `div`/`mod`
+definitions, one invalid conflict in 221; reduced to fourteen assertions, kept
+as an ignored test):
+[`agent/memory/studies/2026-12-13-false-unsat-lia-divmod.md`](../../agent/memory/studies/2026-12-13-false-unsat-lia-divmod.md).
 
 ## Files
 

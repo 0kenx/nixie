@@ -132,6 +132,8 @@ mod dl_model_anchor;
 mod dl_route_undeclared;
 #[path = "equality_forest_peeling.rs"]
 mod equality_forest_peeling;
+#[path = "false_unsat_lia_divmod.rs"]
+mod false_unsat_lia_divmod;
 #[path = "ff_binary_extension.rs"]
 mod ff_binary_extension;
 #[path = "ff_solver_regression.rs"]
