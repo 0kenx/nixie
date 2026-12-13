@@ -1,9 +1,9 @@
-# Pruning a POB cube's implied literals does not shorten the sat walk
+# Two attempts on the sat walk: pruning a POB cube's implied literals, and widening along its ray
 
 > **Study** – dated 2026-12-13; inputs: `extra-small-lia/count_by_2_000.smt2`
-> and a 160-task sample of `LIA-Lin`, `main` at `62689905` and the change
-> below, run paired. Nothing behavioural landed from it; the change was
-> reverted. It takes the first lead of
+> and a paired sample of `LIA-Lin` and `LIA`, `main` at `62689905` and the changes
+> below. Nothing behavioural landed from either; both were
+> reverted. The first takes the lead of
 > `2026-12-12-smt-fixed-equality-gap.md` and closes it.
 
 ## Question
@@ -70,6 +70,49 @@ cube that no longer carries them yields a weaker lemma.
 
 The walk's cost is not the cube's size. It is that each level yields a
 lemma one constant further (`C >= A + 128`, then `+126`, …): the
-single-bound widening the global guidance module was written for, and which
-`count_by_2` shows it does not fire on. That is where this class's next
-lever is; the cubes should be left as they are.
+single-bound widening the global guidance module was written for. The cubes
+should be left as they are. What that widening does on this task, and why
+the task still resists, follows.
+
+## Why the widening never fired – and why firing it is not enough
+
+With a `tracing` probe in `run_global_guidance`: every lemma of
+`count_by_2` is a one-literal cube that the guidance parses, the history
+holds the shifted siblings, and `conjectures` is empty every time. For a
+one-literal cube the single-bound case has two proposals, the `Init`
+boundary and its midpoint, and both need a cached `Init` model
+(`init_models`, empty throughout this run – `itp2` has no initial rule, and
+`itp1`'s are never cached here). The third, dropping the bound, needs a
+second literal. So the module stays silent on exactly the shape it names.
+
+Its ray needs no `Init` model. Implemented and measured, then reverted: the
+lemma's own bound, just proven, and the shift per level bracket the
+inductive frontier; double along the shift while inductive, bisect the
+first failure. On `itp1` it does what it should – from `a < b + 126` at
+level 4: `+ 122`, `+ 114`, `+ 98`, `+ 66`, `+ 2` inductive, `− 126` not;
+bisected; `a < b + 2`, the invariant, in thirteen checks where the walk
+takes sixty-four levels.
+
+Three things make that worthless here:
+
+- **`itp2`'s series runs the other way** (`b <= a + 2`, then `+ 4`, `+ 6`,
+  …): its frontier lies behind the start, and the lemma's own bound is not
+  inductive one level up, so there is no bracket.
+- **The task needs a parity invariant.** Both counters step by 2 from an
+  even start; the query is reached only at an odd intermediate value, and
+  excluding each of those is one lemma per value, ~128 for each predicate.
+  Eldarica (20.7 s) and z3 manage that because each of their levels stays
+  small. Here every level re-derives the earlier lemmas, so POBs per level
+  grow with depth (36 at level 73, 48 with the pruned cubes), and ~80
+  levels exhaust 30 s. That growth is this class's real cost.
+- **Guidance is a bet on the trajectory.** Paired against `main`: on 200
+  solved `LIA-Lin` tasks 200 = 200 with medians 0.88–0.97; on 48 unsolved
+  ones the same three solved and no flip; and on 120 `LIA` tasks one loss,
+  deterministic (3 of 3): `hcai-bench/svcomp/O0/O0_Ackermann04…`, `sat` in
+  0.64 s on `main` (16 levels, 94 POBs), the limit on the branch – the
+  exploration accepted 22 guidance lemmas in two seconds, each sound and
+  pushable, and steered the search onto a worse path.
+
+Where this class's lever is: the per-level cost – why a lemma proven at
+level `k` is re-derived at `k + 1` instead of pushed – and, for the
+counters, an invariant the linear frames cannot express.
