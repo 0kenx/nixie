@@ -2987,3 +2987,197 @@ mod s6_scan_tests {
         assert_eq!(sx.s6_scan_census()[SCANS], after[SCANS] + 1);
     }
 }
+
+mod violation_heap_tests {
+    use super::*;
+
+    fn slack_of_var(sx: &mut Simplex, x: VarId) -> VarId {
+        let mut expr = LinExpr::new();
+        expr.add_term(x, Rational64::one());
+        sx.intern_row_cached(&expr)
+    }
+
+    #[test]
+    fn find_violating_selects_smallest_id_from_reverse_and_shuffled_marks() {
+        let mut sx = Simplex::new();
+        let vars: Vec<VarId> = (0..6).map(|_| sx.new_var()).collect();
+        let slacks: Vec<VarId> = vars.iter().map(|&x| slack_of_var(&mut sx, x)).collect();
+
+        // Mark violations in a scrambled order with both lower and upper violations.
+        for &(i, lower) in &[(4, true), (2, false), (5, true), (1, false), (3, true)] {
+            if lower {
+                sx.set_lower(slacks[i], Rational64::from_integer(5), (i + 1) as u32);
+            } else {
+                sx.set_upper(slacks[i], Rational64::from_integer(-5), (i + 1) as u32);
+            }
+        }
+
+        // Smallest violating basic id is slacks[1] (upper violation), then 2, 3, 4, 5.
+        for &(i, lower) in &[(1, false), (2, false), (3, true), (4, true), (5, true)] {
+            let expected_kind = if lower {
+                BoundType::Lower
+            } else {
+                BoundType::Upper
+            };
+            assert_eq!(
+                sx.find_violating().map(|(v, b)| (v, b.kind)),
+                Some((slacks[i], expected_kind)),
+                "heap must select the smallest violating basic id first"
+            );
+            // Satisfy slacks[i] directly so the next call lazily pops it and advances.
+            let target = if lower { 5 } else { -5 };
+            sx.set_assignment(
+                slacks[i] as usize,
+                DeltaRational::from_rational(Rational64::from_integer(target)),
+            );
+        }
+        assert_eq!(sx.find_violating().map(|(v, _)| v), None);
+        assert!(sx.violation_todo.is_empty());
+    }
+
+    #[test]
+    fn find_violating_lazily_discards_satisfied_and_reentered_entries() {
+        let mut sx = Simplex::new();
+        let x0 = sx.new_var();
+        let x1 = sx.new_var();
+        let x2 = sx.new_var();
+        let s0 = slack_of_var(&mut sx, x0);
+        let s1 = slack_of_var(&mut sx, x1);
+        let s2 = slack_of_var(&mut sx, x2);
+
+        // Violate all three; satisfy s0 via pop so s0 becomes a stale heap entry.
+        sx.set_lower(s1, Rational64::from_integer(2), 11);
+        sx.set_lower(s2, Rational64::from_integer(3), 12);
+        sx.push();
+        sx.set_lower(s0, Rational64::from_integer(1), 10);
+        assert_eq!(sx.find_violating().map(|(v, _)| v), Some(s0));
+        sx.pop();
+
+        // s0 is still at the heap root until lazily discarded; s1 must be chosen next.
+        assert_eq!(sx.find_violating().map(|(v, _)| v), Some(s1));
+        assert!(!sx.violation_marked[s0 as usize]);
+
+        // Pivot s2 out while s1 is still smaller at the heap root, leaving s2
+        // deeper in the heap with `violation_marked[s2] == true`, then pivot s2
+        // back into the basis with a violating bound: it must still be found.
+        assert!(sx.pivot(s2, x2, SnapBound::Lower));
+        assert!(sx.violation_marked[s2 as usize]);
+        // Re-enter s2 into the basis (pivot x2 out, s2 in) and violate s2 again.
+        assert!(sx.pivot(x2, s2, SnapBound::Lower));
+        sx.set_assignment(s2 as usize, DeltaRational::zero());
+
+        // Repair s1 first; s2 (still marked and still in the heap) must be selected next.
+        assert_eq!(sx.find_violating().map(|(v, _)| v), Some(s1));
+        assert!(sx.pivot(s1, x1, SnapBound::Lower));
+        assert_eq!(sx.find_violating().map(|(v, _)| v), Some(s2));
+        assert!(sx.check().is_ok());
+        assert_eq!(sx.find_violating().map(|(v, _)| v), None);
+    }
+
+    #[test]
+    fn declined_repair_leaves_all_violating_variables_in_heap() {
+        let mut sx = Simplex::new();
+        let x0 = sx.new_var();
+        let x1 = sx.new_var();
+        let s0 = slack_of_var(&mut sx, x0);
+        let s1 = slack_of_var(&mut sx, x1);
+
+        // Base scope: s1 = x1 >= 4 (repairable), x0 <= 0.
+        sx.set_upper(x0, Rational64::zero(), 1);
+        sx.set_lower(s1, Rational64::from_integer(4), 2);
+
+        // Scoped conflict on the smaller basic s0: s0 = x0 >= 1 while x0 <= 0
+        // has no entering column, so `make_feasible` declines the repair.
+        sx.push();
+        sx.set_lower(s0, Rational64::from_integer(1), 3);
+        assert!(
+            sx.check().is_err(),
+            "conflicting s0 must be reported as infeasible"
+        );
+        // Repeating `check` without a pop must still see the declined s0.
+        assert!(
+            sx.check().is_err(),
+            "declined violating basic must remain in the heap"
+        );
+
+        // Popping retracts only s0's scoped lower bound; s1 must still be in
+        // the heap and get repaired by `check`.
+        sx.pop();
+        assert!(sx.check().is_ok());
+        assert!(sx.value(x1) >= Rational64::from_integer(4));
+        assert_eq!(sx.find_violating().map(|(v, _)| v), None);
+    }
+
+    #[test]
+    fn unbounded_basic_skipped_until_bound_added_later() {
+        let mut sx = Simplex::new();
+        let x = sx.new_var();
+        let s = slack_of_var(&mut sx, x);
+
+        // Fresh slack has no bounds, so marking it does not enqueue it.
+        assert!(sx.violation_todo.is_empty());
+        sx.set_assignment(
+            s as usize,
+            DeltaRational::from_rational(Rational64::from_integer(3)),
+        );
+        assert!(sx.violation_todo.is_empty());
+
+        // Adding a violating bound later enqueues and repairs it.
+        sx.set_lower(s, Rational64::from_integer(7), 1);
+        assert_eq!(sx.find_violating().map(|(v, _)| v), Some(s));
+        assert!(sx.check().is_ok());
+        assert!(sx.value(x) >= Rational64::from_integer(7));
+    }
+
+    #[test]
+    fn duplicate_marks_do_not_duplicate_heap_entries_and_reset_clears() {
+        let mut sx = Simplex::new();
+        let x = sx.new_var();
+        let s = slack_of_var(&mut sx, x);
+        sx.set_lower(s, Rational64::from_integer(10), 1);
+        assert_eq!(sx.violation_todo.len(), 1);
+
+        for v in 1..=32 {
+            sx.set_assignment(
+                s as usize,
+                DeltaRational::from_rational(Rational64::from_integer(v)),
+            );
+            sx.mark_violation(s);
+        }
+        assert_eq!(
+            sx.violation_todo.len(),
+            1,
+            "marking an already-marked variable must not push duplicates"
+        );
+        assert!(sx.violation_marked[s as usize]);
+
+        sx.reset();
+        assert!(sx.violation_todo.is_empty());
+        assert!(sx.violation_marked.is_empty());
+    }
+
+    #[test]
+    fn many_simultaneous_violations_repair_cleanly_in_id_order() {
+        let mut sx = Simplex::new();
+        let n = 500usize;
+        let xs: Vec<VarId> = (0..n).map(|_| sx.new_var()).collect();
+        let slacks: Vec<VarId> = xs.iter().map(|&x| slack_of_var(&mut sx, x)).collect();
+        // Assert bounds in reverse order so the heap must reorder them.
+        for i in (0..n).rev() {
+            sx.set_lower(
+                slacks[i],
+                Rational64::from_integer((i + 1) as i64),
+                (i + 1) as u32,
+            );
+        }
+        assert!(sx.check().is_ok());
+        for (i, &x) in xs.iter().enumerate() {
+            assert!(
+                sx.value(x) >= Rational64::from_integer((i + 1) as i64),
+                "x[{i}] must satisfy lower bound {}",
+                i + 1
+            );
+        }
+        assert_eq!(sx.find_violating().map(|(v, _)| v), None);
+    }
+}

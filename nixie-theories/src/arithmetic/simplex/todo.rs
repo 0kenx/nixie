@@ -3,17 +3,19 @@
 //! `check()` used to scan every variable's bounds against each other and
 //! every basic variable's assignment against its bounds after every
 //! assertion – O(rows) per check, O(n²) over a goal of n arithmetic
-//! assertions that makes no conflict (19.8 M row visits, a third of the
-//! 2 560-point goal of issue #126).  A violation can only appear where
+//! assertions that makes no conflict.  A violation can only appear where
 //! something moved since the last check: a basic variable's assignment
 //! (written through [`Simplex::set_assignment`]), a bound (`note_bound_change`,
 //! and a pop's restorations), or the basis (`basic_list_insert`); a bound
 //! conflict (`lower > upper`) only where a bound moved.  Those sites mark
 //! the variable – and, for a non-basic variable, the basic variables of its
 //! column, whose assignments follow it – and the checks visit the marked
-//! ones.  Both selections are those of the full scans (the smallest
-//! violating variable id, the first bound conflict in id order), checked
-//! against the scans in debug builds.
+//! ones.  Violations live in a binary min-heap keyed by `VarId` with lazy
+//! deletion (and `violation_marked` preventing duplicate heap entries), so
+//! Bland's smallest-index selection takes O(log k) per repair instead of
+//! rescanning the whole todo list on every step.  Both selections are those
+//! of the full scans (the smallest violating variable id, the first bound
+//! conflict in id order), checked against the scans in debug builds.
 
 use super::*;
 
@@ -38,18 +40,21 @@ impl Simplex {
 
     #[inline]
     pub(crate) fn mark_violation(&mut self, var: VarId) {
-        Self::push_mark(&mut self.violation_marked, &mut self.violation_todo, var);
-    }
-
-    #[inline]
-    fn push_mark(marked: &mut Vec<bool>, todo: &mut Vec<VarId>, var: VarId) {
         let i = var as usize;
-        if i >= marked.len() {
-            marked.resize(i + 1, false);
+        // A variable with neither a lower nor an upper bound cannot violate
+        // a bound; adding a bound later goes through `note_bound_change`,
+        // which marks it then.
+        if self.lower.get(i).is_none_or(Option::is_none)
+            && self.upper.get(i).is_none_or(Option::is_none)
+        {
+            return;
         }
-        if !marked[i] {
-            marked[i] = true;
-            todo.push(var);
+        if i >= self.violation_marked.len() {
+            self.violation_marked.resize(i + 1, false);
+        }
+        if !self.violation_marked[i] {
+            self.violation_marked[i] = true;
+            self.violation_todo.push(core::cmp::Reverse(var));
         }
     }
 
@@ -67,7 +72,8 @@ impl Simplex {
 
     /// Every basic variable: after an assignment restored wholesale.
     pub(crate) fn mark_all_basic_violations(&mut self) {
-        for var in self.basic_list.clone() {
+        for i in 0..self.basic_list.len() {
+            let var = self.basic_list[i];
             self.mark_violation(var);
         }
     }
@@ -85,56 +91,46 @@ impl Simplex {
     }
 
     /// The smallest marked basic variable whose assignment violates one of
-    /// its bounds, with that bound.  Every entry is visited: those within
-    /// their bounds are unmarked, those still violating stay marked – the
-    /// caller repairs one per call (its assignment or basis moves, and it
-    /// is marked again) or declines (a row with no entering column: the
-    /// conflict is reported and the state stays infeasible until a pop; the
-    /// next scan must still find every one of them).
+    /// its bounds, with that bound.
+    ///
+    /// `violation_todo` is a binary min-heap keyed by variable id, paired
+    /// with `violation_marked` to prevent duplicate entries.  Entries that
+    /// are no longer basic or are within their bounds are popped lazily as
+    /// they reach the root.  The returned winner stays at the root (and
+    /// stays marked) so a caller that declines to repair it – a conflict
+    /// with no entering column, or a pivot that aborts – leaves every
+    /// violating variable in the heap for the next check; a successful
+    /// pivot removes the leaving variable from the basis, and the next call
+    /// discards it lazily.
     pub(crate) fn find_violating(&mut self) -> Option<(VarId, Bound)> {
-        // In place: the entries still violating are compacted to the front
-        // and stay marked, the rest are spent.  No allocation per call.
-        let mut keep = 0;
-        let mut winner: Option<(VarId, bool)> = None;
-        for at in 0..self.violation_todo.len() {
-            let var = self.violation_todo[at];
-            self.violation_marked[var as usize] = false;
-            if !self.tableau.contains_key(&var) {
-                continue;
-            }
+        while let Some(&core::cmp::Reverse(var)) = self.violation_todo.peek() {
             let idx = var as usize;
-            let val = &self.assignment[idx];
-            let side = if let Some(lo) = &self.lower[idx]
-                && lo.value.cmp_narrow(val) == core::cmp::Ordering::Greater
-            {
-                true
-            } else if let Some(hi) = &self.upper[idx]
-                && hi.value.cmp_narrow(val) == core::cmp::Ordering::Less
-            {
-                false
-            } else {
-                continue;
-            };
-            // Still violating: stays marked until a visit finds it within
-            // bounds (its repair moves its assignment or basis, and marks
-            // it again; a repair declined leaves it for the next scan).
-            self.violation_todo[keep] = var;
-            keep += 1;
-            self.violation_marked[idx] = true;
-            if winner.as_ref().is_none_or(|(v, _)| var < *v) {
-                winner = Some((var, side));
+            if self.is_basic(idx) && self.tableau.contains_key(&var) {
+                let val = &self.assignment[idx];
+                if let Some(lo) = &self.lower[idx]
+                    && lo.value.cmp_narrow(val) == core::cmp::Ordering::Greater
+                {
+                    let bound = lo.clone();
+                    #[cfg(debug_assertions)]
+                    self.debug_check_violating_choice(Some(var));
+                    return Some((var, bound));
+                }
+                if let Some(hi) = &self.upper[idx]
+                    && hi.value.cmp_narrow(val) == core::cmp::Ordering::Less
+                {
+                    let bound = hi.clone();
+                    #[cfg(debug_assertions)]
+                    self.debug_check_violating_choice(Some(var));
+                    return Some((var, bound));
+                }
             }
+            // No longer basic or within its bounds: discard and unmark.
+            self.violation_todo.pop();
+            self.violation_marked[idx] = false;
         }
-        self.violation_todo.truncate(keep);
         #[cfg(debug_assertions)]
-        self.debug_check_violating_choice(winner.map(|(var, _)| var));
-        let (var, is_lower) = winner?;
-        let bound = if is_lower {
-            self.lower[var as usize].as_ref()
-        } else {
-            self.upper[var as usize].as_ref()
-        };
-        bound.map(|b| (var, b.clone()))
+        self.debug_check_violating_choice(None);
+        None
     }
 
     /// The full scan the todo replaces: every basic variable, the smallest

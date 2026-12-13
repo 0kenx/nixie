@@ -1661,10 +1661,11 @@ pub struct Simplex {
     aprop_track: bool,
     aprop_dirty_rows: Vec<VarId>,
     aprop_row_marked: Vec<bool>,
-    /// The basic variables to check for a violated bound (`todo`), and
-    /// which are on it (`marked`); see `todo`.
+    /// The basic variables to check for a violated bound (`todo`, a binary
+    /// min-heap keyed by variable id with lazy deletion), and which are on
+    /// it (`marked`, preventing duplicates); see `todo`.
     violation_marked: Vec<bool>,
-    violation_todo: Vec<VarId>,
+    violation_todo: BinaryHeap<core::cmp::Reverse<VarId>>,
     /// The variables whose bounds moved since the last `check`, for the
     /// `lower > upper` look; see `todo`.
     bound_check_marked: Vec<bool>,
@@ -1855,7 +1856,7 @@ impl Simplex {
             aprop_dirty_rows: Vec::new(),
             aprop_row_marked: Vec::new(),
             violation_marked: Vec::new(),
-            violation_todo: Vec::new(),
+            violation_todo: BinaryHeap::new(),
             bound_check_marked: Vec::new(),
             bound_check_todo: Vec::new(),
             rows_ver: 0,
