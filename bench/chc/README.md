@@ -26,6 +26,10 @@ open. `nixie.tsv` now records 2 250 / 2 970 at 30 s (`LIA-Lin` 1 091,
 `LIA` 1 113, `LRA-Lin` 46; 2 226 before), and the study says why its track
 totals are worth less than its paired runs on a shared host:
 [`agent/memory/studies/2026-12-12-fifteen-unknowns.md`](../../agent/memory/studies/2026-12-12-fifteen-unknowns.md).
+Why the sat walk is not the POB cubes' size (pruning a cube's implied
+literals leaves `count_by_2`'s level rate unchanged and loses two tasks
+paired; the literals are what generalization works from):
+[`agent/memory/studies/2026-12-13-cube-dominance.md`](../../agent/memory/studies/2026-12-13-cube-dominance.md).
 
 ## Files
 
