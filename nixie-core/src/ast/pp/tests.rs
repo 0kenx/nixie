@@ -105,3 +105,53 @@ fn every_head_is_separated_from_its_arguments() {
     assert_eq!(to_smt2(&m, app), "(f x y)");
     assert_eq!(to_smt2(&m, nullary), "(g )");
 }
+
+/// `mod` printed as `(modB 16)` – the operator token without the trailing
+/// space every other operator carries.  Balanced parens, so the shape test
+/// above passed; and every `NIXIE_THEORY_CONFLICT_DUMP` file with a `mod`
+/// antecedent was unreadable to z3, which is the one thing those files are
+/// for (found when such a dump was the soundness oracle for the sign-split
+/// conflict core, 2026-12-14).
+#[test]
+fn mod_is_separated_from_its_first_argument() {
+    let m = &mut TermManager::new();
+    let i = m.sorts.int_sort;
+    let b = m.mk_var("B", i);
+    let sixteen = m.mk_int(16);
+    let md = m.mk_mod(b, sixteen);
+    assert_eq!(to_smt2(m, md), "(mod B 16)");
+    let one = m.mk_int(1);
+    let plus = m.mk_add(vec![b, one]);
+    let md_plus = m.mk_mod(plus, sixteen);
+    assert_eq!(to_smt2(m, md_plus), "(mod (+ B 1) 16)");
+}
+
+/// A dump declares the variables of the formulas it prints; the
+/// declarations must use the printer's own spelling of each name.  They
+/// used to be emitted raw (`__sp_c#1#0`) under formulas that spelled them
+/// sanitized (`__sp_c_1_0`), so z3 rejected the file at its first assert.
+#[test]
+fn collected_var_names_are_the_printed_spellings() {
+    let m = &mut TermManager::new();
+    let i = m.sorts.int_sort;
+    let hashed = m.mk_var("__sp_c#1#0", i);
+    let plain = m.mk_var("x", i);
+    let two = m.mk_int(2);
+    let two_hashed = m.mk_mul(vec![two, hashed]);
+    let eq = m.mk_eq(two_hashed, plain);
+    let printed = to_smt2(m, eq);
+    assert_eq!(printed, "(= x (* __sp_c_1_0 2))");
+    let mut names = BTreeSet::new();
+    collect_var_names(m, eq, &mut names);
+    assert_eq!(
+        names.into_iter().collect::<Vec<_>>(),
+        vec![to_smt2(m, hashed), to_smt2(m, plain)]
+    );
+    // Every declaration occurs in the formula, as a whole word.
+    for name in ["__sp_c_1_0", "x"] {
+        assert!(
+            printed.split(['(', ')', ' ']).any(|tok| tok == name),
+            "{name} is declared but not printed: {printed}"
+        );
+    }
+}

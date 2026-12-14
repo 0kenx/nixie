@@ -114,9 +114,11 @@ search to the deadline; it hides a wrong answer rather than fixing it.
    without `div`/`mod` (`lia_depth2_disjunction_is_sat`) and attributes it to
    theory-conflict learning in `nixie-sat`.  Two instances, one root is the
    thing to establish first – fix either and re-run the other's test.
-3. `NIXIE_THEORY_CONFLICT_DUMP` prints each antecedent set with a name its
-   own declaration line does not use (`(mod x 16)` as `mod__sp_c_1_0 16`), so
-   the files cannot be given to z3 as they stand.
+3. `NIXIE_THEORY_CONFLICT_DUMP` printed each antecedent set with a name its
+   own declaration line did not use, and `(mod x 16)` as `(modx 16)` – z3
+   rejected the files as they stood.  Fixed 2026-12-14: the printer's
+   `mod` token and one spelling for names
+   (`2026-12-14-split-core-measurement.md`).
 
 ## Reproduction
 

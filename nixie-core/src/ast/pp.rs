@@ -88,18 +88,9 @@ pub(crate) fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) 
                         let _ = write!(out, "(_term {id:?})");
                     }
                     TermKind::Var(name) => {
-                        let resolved = manager.resolve_str(*name);
-                        let sanitized: String = resolved
-                            .chars()
-                            .map(|c| {
-                                if c.is_ascii_alphanumeric() || c == '_' {
-                                    c
-                                } else {
-                                    '_'
-                                }
-                            })
-                            .collect();
-                        stack.push(Frame::Name(sanitized.into_boxed_str()));
+                        stack.push(Frame::Name(
+                            spelled_name(manager.resolve_str(*name)).into_boxed_str(),
+                        ));
                     }
                     TermKind::Not(a) => {
                         push_app(&mut stack, "(not ", &[*a]);
@@ -180,7 +171,7 @@ pub(crate) fn write_smt2(out: &mut String, manager: &TermManager, root: TermId) 
                             Frame::Term(*b),
                             Frame::Tok(" "),
                             Frame::Term(*a),
-                            Frame::Tok("(mod"),
+                            Frame::Tok("(mod "),
                         ]);
                     }
                     TermKind::Lt(a, b) => {
@@ -291,8 +282,29 @@ pub fn to_smt2(manager: &TermManager, root: TermId) -> String {
     out
 }
 
+/// The SMT-LIB spelling of a variable's name: every character outside
+/// `[A-Za-z0-9_]` becomes `_`.  One function for the printer and for the
+/// declaration lines its sibling [`collect_var_names`] emits – a name
+/// spelled two ways is a dump z3 cannot read.
+///
+/// Not a quoting: two names that differ only in such characters spell the
+/// same, as they always have in the printed formulas.
+fn spelled_name(resolved: &str) -> String {
+    resolved
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 /// Collect the names of every `Var` under `root` (explicit stack; the
-/// printer's sibling for emitting `declare-fun` lines).
+/// printer's sibling for emitting `declare-fun` lines) – in the printer's
+/// own spelling of each name, so a declaration matches its uses.
 pub fn collect_var_names(manager: &TermManager, root: TermId, out: &mut BTreeSet<String>) {
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -301,7 +313,7 @@ pub fn collect_var_names(manager: &TermManager, root: TermId, out: &mut BTreeSet
         };
         match &term.kind {
             TermKind::Var(n) => {
-                out.insert(manager.resolve_str(*n).to_string());
+                out.insert(spelled_name(manager.resolve_str(*n)));
             }
             TermKind::Not(a) | TermKind::Neg(a) => {
                 stack.push(*a);

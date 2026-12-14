@@ -72,7 +72,9 @@ atom is a bound on that variable.
 2. Barring that, a one-shot hand-off per variable bounds the damage but
    cannot help: with basic variables the bound never lands, so each
    hand-off is one wasted round.
-3. The other precision design stands: at the exit of a refuted split,
-   replay each branch's core alone in a scratch solver and export it when
-   it is a refutation by itself.  Whether the last branch's core is often
-   valid on its own is unmeasured, and decides if this is worth building.
+3. The other precision design: at the exit of a refuted split, replay each
+   branch's core alone in a scratch solver and export it when it is a
+   refutation by itself.  Measured the same day and closed – the last
+   side's atoms are a refutation in 6 of 212 exported conflicts, the first
+   side's in 163 but at nearly the union's size:
+   `2026-12-14-split-core-measurement.md`.

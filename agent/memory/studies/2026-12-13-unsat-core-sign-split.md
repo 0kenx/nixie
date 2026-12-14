@@ -127,7 +127,8 @@ paired rows above are the measurement.
    minimal one.  Two designs: (a) at the exit of a refuted split, replay
    each branch's core alone in a scratch solver and export it if it is a
    refutation by itself – the old behaviour wherever the old behaviour was
-   right; (b) hand the split to CDCL: record a `LiaBranchRequest` for the
+   right (measured the next day: rarely right, and little to gain –
+   `2026-12-14-split-core-measurement.md`); (b) hand the split to CDCL: record a `LiaBranchRequest` for the
    free variable (`(>= u 0) ∨ (< u 0)`), so later checks see a decided atom,
    no free variable and no internal split, and each branch's conflict is a
    clause of its own size.  (b) is Z3's shape and the one the

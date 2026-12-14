@@ -48,6 +48,12 @@ Handing that split to CDCL through the branch-request channel ends the
 solve in milliseconds: every free variable the split sees is basic, and the
 minted atom bounds its definition, not the variable – measured, reverted:
 [`agent/memory/studies/2026-12-14-sign-split-handoff.md`](../../agent/memory/studies/2026-12-14-sign-split-handoff.md).
+Whether either side of such a split is a refutation on its own (z3 on 212
+exported conflicts: the union always, the last side – the old clause – in
+6, the first side usually but at nearly the union's size; the precision
+lead closes by measurement, and the conflict dump that could not run it is
+repaired):
+[`agent/memory/studies/2026-12-14-split-core-measurement.md`](../../agent/memory/studies/2026-12-14-split-core-measurement.md).
 
 ## Files
 
