@@ -73,6 +73,7 @@ impl Scratch {
                 pure_dl: false,
                 sparse_dl: false,
                 has_set_or_bag_terms: true,
+                record_lemmas: false,
             },
             Accounting {
                 statistics: &mut self.statistics,

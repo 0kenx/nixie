@@ -730,6 +730,13 @@ pub trait TheoryCallback {
         false
     }
 
+    /// Whether [`Self::record_lemma`] actively stores lemmas (certified / proof
+    /// mode).  When `false`, the CDCL(T) loop skips constructing per-propagation
+    /// lemma clauses (issue #146).
+    fn records_lemmas(&self) -> bool {
+        false
+    }
+
     /// Record a **theory lemma**: the disjunction of exactly these literals
     /// is valid in the theory. Called from the CDCL(T) loop for every
     /// theory conflict clause and every propagation explanation
