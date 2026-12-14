@@ -17,9 +17,10 @@
 //! An unexplainable fact is skipped, never fabricated.
 
 use super::TheoryManager;
+use super::state::LazyEqJustification;
 use crate::prelude::*;
 use nixie_core::ast::TermId;
-use nixie_sat::{Lit, Var};
+use nixie_sat::{Lit, TheoryCheckResult, Var};
 use smallvec::SmallVec;
 
 impl TheoryManager<'_> {
@@ -79,33 +80,161 @@ impl TheoryManager<'_> {
         }
     }
 
+    /// Record a scoped on-demand EUF justification for `var` -> `lit`, trailed
+    /// on `self.memo.lazy_eq_trail` so `pop_theory_scope` restores the prior
+    /// slot on backtrack.
+    pub(super) fn record_lazy_eq_justification(
+        &mut self,
+        var: Var,
+        lit: Lit,
+        just: LazyEqJustification,
+    ) {
+        let idx = var.index();
+        if idx >= self.memo.lazy_eq_reasons.len() {
+            self.memo.lazy_eq_reasons.resize(idx + 1, None);
+        }
+        let prev = core::mem::replace(&mut self.memo.lazy_eq_reasons[idx], Some((lit, just)));
+        self.memo.lazy_eq_trail.push((var, prev));
+    }
+
+    /// Expand a previously recorded on-demand EUF propagation justification
+    /// into its antecedent literals (in **TRUE** form on the trail, issue #146).
+    pub(super) fn explain_lazy_eq_propagation(&mut self, lit: Lit) -> Option<SmallVec<[Lit; 8]>> {
+        let var = lit.var();
+        let (stored_lit, just) = self.memo.lazy_eq_reasons.get(var.index())?.as_ref()?.clone();
+        if stored_lit != lit {
+            return None;
+        }
+        let reasons = match just {
+            LazyEqJustification::Materialized(lits) => return Some(lits),
+            LazyEqJustification::Equal { a, b } => self.theories.euf().try_explain_eq(a, b)?,
+            LazyEqJustification::Diseq {
+                a,
+                b,
+                side_a,
+                side_b,
+                diseq_reason,
+            } => self
+                .theories
+                .euf()
+                .try_explain_diseq_witness(a, b, side_a, side_b, diseq_reason)?,
+            LazyEqJustification::ValueApart { a, wa, b, wb } => self
+                .theories
+                .euf()
+                .try_explain_value_apart_witness(a, wa, b, wb)?,
+        };
+        let reason_lits = self.terms_to_propagation_reason(&reasons)?;
+        let filtered: SmallVec<[Lit; 8]> =
+            reason_lits.into_iter().filter(|l| l.var() != var).collect();
+        Some(filtered)
+    }
+
     /// Convert the atoms whose endpoints the e-graph just made equal or proven
-    /// disequal into SAT propagations with explanations.
+    /// disequal into SAT propagations.
     ///
-    /// Drains the watch-triggered queue (see `EufSolver::drain_forced_eq_atoms`).
-    /// Each entry is re-validated at conversion time – `forced_eq_lit` recomputes
-    /// the equal/disequal status from the live e-graph – so an entry that went
-    /// stale across a backtrack is dropped rather than propagated.  The whole
-    /// drain is converted: the EUF-side per-epoch stamp already deduplicates
-    /// re-delivery, so every entry the queue hands over is a genuinely new
-    /// forced atom (equality-atom propagation is search guidance only, so a
-    /// queue overflow drop just delays the atom to the decision machinery –
-    /// it never changes the verdict).
-    pub(super) fn drain_forced_eq_atoms(&mut self) -> Option<Vec<(Lit, SmallVec<[Lit; 8]>)>> {
+    /// In normal (uncertified, non-proof) search at `current_level > 0`, records
+    /// an O(1) on-demand [`LazyEqJustification`] per forced atom and returns
+    /// [`TheoryCheckResult::LazyPropagated`] without walking the proof forest
+    /// (issue #146).  Direct tautological level-0 units (`a == b`, ground value
+    /// apartness `a == wa && b == wb`, or a direct tautological disequality)
+    /// still surface via [`TheoryCheckResult::Propagated`] with empty reasons so
+    /// the SAT core pins them at level 0.  Certified / proof mode and level-0
+    /// sweeps keep the eager [`TheoryCheckResult::Propagated`] path unchanged.
+    pub(super) fn drain_forced_eq_atoms(&mut self) -> Option<(TheoryCheckResult, usize)> {
         let forced = self.theories.euf().drain_forced_eq_atoms();
         if forced.is_empty() {
             return None;
         }
-        let mut props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
+        if self.round.record_lemmas || self.sat.current_level == 0 {
+            let mut props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
+            for w in forced {
+                if self.is_level_assigned(w.var) {
+                    continue;
+                }
+                if let Some((lit, reasons)) = self.forced_eq_lit(w.var, w.a, w.b, w.is_eq) {
+                    props.push((lit, reasons));
+                }
+            }
+            let n = props.len();
+            return if n == 0 {
+                None
+            } else {
+                Some((TheoryCheckResult::Propagated(props), n))
+            };
+        }
+
+        let mut lazy_lits: Vec<Lit> = Vec::new();
+        let mut units: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
         for w in forced {
             if self.is_level_assigned(w.var) {
                 continue;
             }
-            if let Some((lit, reasons)) = self.forced_eq_lit(w.var, w.a, w.b, w.is_eq) {
-                props.push((lit, reasons));
+            let (sides_equal, just_or_unit) =
+                if self.theories.euf().are_equal_immutable(w.a, w.b) {
+                    if w.a == w.b {
+                        (true, None)
+                    } else {
+                        (true, Some(LazyEqJustification::Equal { a: w.a, b: w.b }))
+                    }
+                } else if let Some((side_a, side_b, diseq_reason)) =
+                    self.theories.euf().diseq_witness_for(w.a, w.b)
+                {
+                    if w.a == side_a
+                        && w.b == side_b
+                        && (diseq_reason.raw() == 0
+                            || self.tautological_reasons.contains(&diseq_reason))
+                    {
+                        (false, None)
+                    } else {
+                        (
+                            false,
+                            Some(LazyEqJustification::Diseq {
+                                a: w.a,
+                                b: w.b,
+                                side_a,
+                                side_b,
+                                diseq_reason,
+                            }),
+                        )
+                    }
+                } else if let Some((wa, wb)) = self.theories.euf().value_apart_witness(w.a, w.b) {
+                    if w.a == wa && w.b == wb {
+                        (false, None)
+                    } else {
+                        (
+                            false,
+                            Some(LazyEqJustification::ValueApart {
+                                a: w.a,
+                                wa,
+                                b: w.b,
+                                wb,
+                            }),
+                        )
+                    }
+                } else {
+                    continue;
+                };
+            let lit = match (w.is_eq, sides_equal) {
+                (true, true) | (false, false) => Lit::pos(w.var),
+                (true, false) | (false, true) => Lit::neg(w.var),
+            };
+            match just_or_unit {
+                None => units.push((lit, SmallVec::new())),
+                Some(just) => {
+                    self.record_lazy_eq_justification(w.var, lit, just);
+                    lazy_lits.push(lit);
+                }
             }
         }
-        if props.is_empty() { None } else { Some(props) }
+        if !units.is_empty() {
+            let n = units.len();
+            Some((TheoryCheckResult::Propagated(units), n))
+        } else if !lazy_lits.is_empty() {
+            let n = lazy_lits.len();
+            Some((TheoryCheckResult::LazyPropagated(lazy_lits), n))
+        } else {
+            None
+        }
     }
 
     fn forced_eq_lit(

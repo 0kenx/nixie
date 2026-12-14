@@ -129,7 +129,10 @@ pub mod no_std {
 }
 
 pub mod interner;
-pub mod lru_cache;
+// `pub(crate)`: the EUF explanation cache was its only consumer outside
+// this crate (issue #146 replaced it with the proof-forest walk); the
+// simplifier's memo cache is the remaining one, and it lives here.
+pub(crate) mod lru_cache;
 pub mod prelude;
 
 // ======== Always-available modules (no_std compatible) ========

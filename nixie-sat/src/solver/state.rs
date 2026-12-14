@@ -166,6 +166,9 @@ pub(crate) struct Analysis {
     /// Maps a variable whose `Reason::Theory` tail is cached in
     /// [`Self::mini_theory_cache`] to its slot index for the current conflict.
     pub(super) mini_theory_index: FxHashMap<Var, u32>,
+    /// On-demand explanations resolved during the current conflict that qualify
+    /// for Local-tier BCP caching once analysis finishes (issue #146).
+    pub(super) resolved_lazy_reasons: Vec<(Lit, SmallVec<[Lit; 8]>)>,
 }
 
 /// The LRAT proof's clause identifiers and the antecedent chains under construction.

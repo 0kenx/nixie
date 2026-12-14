@@ -4,8 +4,6 @@
 
 use super::{DiseqPairTrailEntry, EqAtomWatch};
 use crate::prelude::*;
-use nixie_core::TermId;
-use nixie_core::lru_cache::LruCache;
 
 /// The per-class watch lists of the asserted disequalities, the refcounted
 /// index of their endpoint pairs, and the two undo trails a pop replays.
@@ -86,62 +84,25 @@ impl AtomWatches {
     }
 }
 
-/// The reusable scratch of the explanation searches and the explanation
-/// cache.
-#[derive(Debug)]
+/// Reusable scratch of the parent-pointer proof-forest LCA explanation walk
+/// (Nieuwenhuis & Oliveras, RTA 2005; issue #146).
+#[derive(Debug, Default)]
 pub(super) struct ExplainState {
-    /// Reusable settled markers for `try_explain_equality`'s bottleneck search,
-    /// stamped with ``generation`` instead of cleared between searches.
-    pub(super) visited: Vec<u32>,
-    /// Generation stamps marking which ``dist`/`parent` entries
-    /// belong to the search currently running.
+    /// Generation stamps for lockstep alternating LCA search, indexed by node id.
     pub(super) seen_gen: Vec<u32>,
-    /// Monotonic generation counter for the stamped explain buffers.
+    /// Monotonic generation counter (each search consumes two stamps: `gen_a`, `gen_b`).
     pub(super) generation: u32,
-    /// Reusable distance table for `try_explain_equality`. Each entry packs the
-    /// lexicographic cost `(max_edge_stamp << 32) | hop_count` of the best known
-    /// path from the source, so ties on the bottleneck break by shortest path –
-    /// an earliest *and* compact explanation.
-    pub(super) dist: Vec<u64>,
-    /// Reusable priority queue for `try_explain_equality`'s search, ordered by
-    /// `(packed_cost, node)` ascending.
-    pub(super) heap: crate::prelude::BinaryHeap<core::cmp::Reverse<(u64, u32)>>,
-    /// Reusable parent-pointer table for explain_equality – parallel to `visited`.
-    pub(super) parent: Vec<Option<(u32, usize)>>,
+    /// Reusable stack holding the `from -> lca` nodes so edges can be emitted
+    /// in exact `to -> from` order without heap allocation.
+    pub(super) from_path: Vec<u32>,
     /// Reusable worklist of node pairs whose equality still has to be explained.
     ///
-    /// `explain_equality` discharges the argument sub-goals of a congruence edge
-    /// through this list instead of recursing, so its stack consumption is
+    /// `try_explain_equality` discharges the argument sub-goals of a congruence
+    /// edge through this list instead of recursing, so its stack consumption is
     /// constant no matter how deeply the terms nest.
     pub(super) todo: Vec<(u32, u32)>,
-    /// Pairs already scheduled on `explain_todo` during the current explanation,
+    /// Pairs already scheduled on `todo` during the current explanation,
     /// normalized via `ordered_pair`. Expanding every pair at most once avoids
-    /// redundant path searches and bounds the worklist loop by the number of
-    /// distinct node pairs.
+    /// redundant LCA walks and bounds the loop by distinct node pairs.
     pub(super) enqueued: FxHashSet<(u32, u32)>,
-    /// Bounded LRU cache for explanation results.
-    ///
-    /// Maps `(a, b)` node-index pairs to the `Vec<TermId>` reason set returned by
-    /// ``try_explain_equality``.  Only *complete* explanations are stored.  The
-    /// cache is valid as long as the proof forest is unchanged; it is cleared
-    /// eagerly whenever an edge is added (`propagate`), removed (`pop`), or the
-    /// whole solver is `reset`, so a stale entry can never be observed.
-    pub(super) cache: nixie_core::lru_cache::LruCache<(u32, u32), Vec<TermId>>,
-}
-
-impl ExplainState {
-    /// Empty scratch and a cache of `cache_capacity` entries.
-    pub(super) fn new(cache_capacity: usize) -> Self {
-        Self {
-            visited: Vec::new(),
-            seen_gen: Vec::new(),
-            generation: 0,
-            dist: Vec::new(),
-            heap: crate::prelude::BinaryHeap::new(),
-            parent: Vec::new(),
-            todo: Vec::new(),
-            enqueued: FxHashSet::default(),
-            cache: LruCache::new(cache_capacity),
-        }
-    }
 }

@@ -88,6 +88,9 @@ impl TheoryManager<'_> {
         self.memo
             .processed_lit_marks
             .push(self.memo.processed_lit_trail.len());
+        self.memo
+            .lazy_eq_marks
+            .push(self.memo.lazy_eq_trail.len());
         // Every theory's scope push through the trait: the four built-in
         // slots in their established order, then any registered theory.
         for theory in self.theories.iter_mut() {
@@ -119,6 +122,16 @@ impl TheoryManager<'_> {
             while self.memo.processed_lit_trail.len() > mark {
                 if let Some(lit) = self.memo.processed_lit_trail.pop() {
                     self.memo.processed_lits.remove(&lit);
+                }
+            }
+        }
+        if let Some(mark) = self.memo.lazy_eq_marks.pop() {
+            while self.memo.lazy_eq_trail.len() > mark {
+                if let Some((var, prev)) = self.memo.lazy_eq_trail.pop() {
+                    let idx = var.index();
+                    if idx < self.memo.lazy_eq_reasons.len() {
+                        self.memo.lazy_eq_reasons[idx] = prev;
+                    }
                 }
             }
         }
@@ -195,6 +208,25 @@ impl TheoryManager<'_> {
     }
 
     pub(crate) fn resync_theory_state(&mut self) -> TheoryCheckResult {
+        // Materialize any live on-demand EUF explanations (at level > 0) BEFORE
+        // `euf.reset()` discards the pre-reset proof forest, tagged by their
+        // assigned level so the level-by-level replay below re-trails them.
+        let mut preserved_lazy: Vec<(u32, Var, Lit, smallvec::SmallVec<[Lit; 8]>)> = Vec::new();
+        if self.sat.current_level > 0 && !self.memo.lazy_eq_trail.is_empty() {
+            let n = self.memo.lazy_eq_reasons.len();
+            for vi in 0..n {
+                if let Some((lit, _)) = &self.memo.lazy_eq_reasons[vi] {
+                    let lit = *lit;
+                    let var = Var::new(vi as u32);
+                    if let Some(&stamp) = self.sat.assigned_level.get(vi)
+                        && stamp != 0
+                        && let Some(reasons) = self.explain_lazy_eq_propagation(lit)
+                    {
+                        preserved_lazy.push((stamp - 1, var, lit, reasons));
+                    }
+                }
+            }
+        }
         // Drop all incremental theory state and derived caches.
         //
         // EUF/BV/DL/arith are rebuilt wholesale (the congruence-loss backstop
@@ -247,6 +279,9 @@ impl TheoryManager<'_> {
         self.memo.processed_lits.clear();
         self.memo.processed_lit_trail.clear();
         self.memo.processed_lit_marks = vec![0];
+        self.memo.lazy_eq_reasons.clear();
+        self.memo.lazy_eq_trail.clear();
+        self.memo.lazy_eq_marks = vec![0];
         if let Some(ref mut idx) = self.arith_bound_prop {
             idx.atom_ver.fill(None);
         }
@@ -269,6 +304,15 @@ impl TheoryManager<'_> {
         for lvl in 0..=max_level {
             if lvl > 0 {
                 self.push_theory_scope();
+                for &(plvl, var, lit, ref reasons) in &preserved_lazy {
+                    if plvl == lvl {
+                        self.record_lazy_eq_justification(
+                            var,
+                            lit,
+                            super::state::LazyEqJustification::Materialized(reasons.clone()),
+                        );
+                    }
+                }
             }
             for atom in trail.iter().filter(|a| a.level == lvl) {
                 // `reset()` also clears the BV solver's mirror of outer

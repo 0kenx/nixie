@@ -30,12 +30,6 @@ mod fuzz_incremental;
 #[cfg(test)]
 mod tests;
 
-/// Capacity of the explanation cache: how many (a, b) -> reasons entries to retain.
-/// Each entry records the BFS-derived reason set for a pair of E-graph node indices.
-/// 1024 covers the vast majority of repeated sub-explanation queries that arise from
-/// congruence closure without consuming significant memory.
-const EUF_EXPL_CACHE_CAPACITY: usize = 1024;
-
 /// Bound on the pending forced-equality-atom queue.  Equality-atom propagation
 /// is *search guidance*: a dropped notification only delays the propagation
 /// until the decision machinery assigns the atom (at which point the theory
@@ -259,7 +253,7 @@ pub struct EqAtomWatch {
 }
 
 /// A merge reason: why two nodes became equal
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 enum MergeReason {
     /// Direct equality assertion
     Assertion(TermId),
@@ -277,18 +271,24 @@ fn ordered_pair(a: u32, b: u32) -> (u32, u32) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
-/// A merge edge in the proof forest
-#[derive(Debug, Clone)]
-struct MergeEdge {
-    /// The other node in the merge
-    other: u32,
-    /// The reason for the merge
+/// Sentinel parent meaning a node is currently the root of its proof tree.
+const NO_PROOF_PARENT: u32 = u32::MAX;
+
+/// Upward edge of a node in the Nieuwenhuis–Oliveras (RTA 2005) parent-pointer
+/// proof forest: `parent == NO_PROOF_PARENT` iff the node is a tree root.
+#[derive(Debug, Clone, Copy)]
+struct ProofParent {
+    /// Parent node id in the proof forest, or [`NO_PROOF_PARENT`] for a root.
+    parent: u32,
+    /// Justification of the undirected edge between this node and `parent`.
     reason: MergeReason,
-    /// Derivation-order timestamp: both directed edges of one merge share it,
-    /// and it is strictly greater than the stamp of every edge that justified
-    /// the merge. `try_explain_equality` picks the path that minimises this
-    /// value to keep explanations acyclic (earliest-path / bottleneck search).
-    stamp: u32,
+}
+
+impl ProofParent {
+    const ROOT: Self = Self {
+        parent: NO_PROOF_PARENT,
+        reason: MergeReason::Assertion(TermId::new(0)),
+    };
 }
 
 /// EUF Theory Solver using congruence closure
@@ -434,10 +434,11 @@ pub struct EufSolver {
     fingerprint_table: FxHashMap<ENodeFingerprint, SmallVec<[u32; 4]>>,
     /// Context stack for push/pop
     context_stack: Vec<ContextState>,
-    /// Proof forest: for each node, edges to explain equalities.
-    /// SmallVec<[MergeEdge; 4]> avoids heap allocation for nodes with ≤4 proof edges,
-    /// which covers the vast majority of E-graph nodes in practice.
-    proof_forest: Vec<SmallVec<[MergeEdge; 4]>>,
+    /// Parent-pointer proof forest (Nieuwenhuis & Oliveras, RTA 2005; issue #146):
+    /// one 16-byte `ProofParent` slot per node. Edges are added only between
+    /// distinct equivalence classes, so each class is a tree and the path between
+    /// any two equal nodes is unique (found by lockstep LCA walk).
+    proof_parent: Vec<ProofParent>,
     /// Function properties for dynamic arity support
     function_properties: FxHashMap<u32, FunctionProperties>,
     /// Reused queue for newly discovered propagations during congruence closure.
@@ -446,16 +447,11 @@ pub struct EufSolver {
     sig_trail: Vec<SigTrailEntry>,
     /// Scope checkpoints into sig_trail, parallel to uf.trail_limits.
     sig_trail_limits: Vec<usize>,
-    /// Undo trail for proof-forest edge insertions.
-    ///
-    /// Each entry is the node index onto whose `proof_forest` adjacency list an
-    /// edge was pushed while a scope was active.  `pop()` replays these in LIFO
-    /// order, popping exactly one edge off the recorded node's list, so that merge
-    /// edges appended to *pre-existing* nodes during a popped scope are removed
-    /// (truncation alone only reclaims edges belonging to nodes created in the
-    /// scope, leaving stale edges on older nodes that would let `explain_equality`
-    /// cite retracted assertions).
-    proof_trail: Vec<u32>,
+    /// Undo trail for proof-forest merges: each `(src, old_root)` entry records
+    /// a merge that re-rooted `src`'s tree (whose previous root was `old_root`)
+    /// and attached `src` to `dst`.  LIFO `pop()` detaches `src` and re-roots
+    /// `old_root`, restoring every parent pointer and reason bit-identically.
+    proof_trail: Vec<(u32, u32)>,
     /// Scope checkpoints into proof_trail, parallel to sig_trail_limits.
     proof_trail_limits: Vec<usize>,
     /// Undo trail for `use_list` appends.
@@ -470,13 +466,9 @@ pub struct EufSolver {
     use_list_trail: Vec<u32>,
     /// Scope checkpoints into use_list_trail, parallel to sig_trail_limits.
     use_list_trail_limits: Vec<usize>,
-    /// The reusable scratch of the explanation searches and the explanation
-    /// cache ([`ExplainState`] – one owner, ADR 0029).
+    /// The reusable scratch of the proof-forest LCA explanation walks
+    /// ([`ExplainState`] – one owner, ADR 0029).
     explain: ExplainState,
-    /// Monotonic counter handing out `MergeEdge::stamp` values in derivation
-    /// order. Never rewound on `pop()`: edges re-added after a backtrack are
-    /// genuinely derived later, so larger stamps keep the invariant intact.
-    proof_stamp: u32,
 }
 
 /// State to save for push/pop
@@ -524,7 +516,7 @@ impl EufSolver {
             fp_value_ids: FxHashMap::default(),
             fingerprint_table: FxHashMap::default(),
             context_stack: Vec::new(),
-            proof_forest: Vec::new(),
+            proof_parent: Vec::new(),
             function_properties: FxHashMap::default(),
             propagation_buf: Vec::new(),
             sig_trail: Vec::new(),
@@ -533,8 +525,7 @@ impl EufSolver {
             proof_trail_limits: Vec::new(),
             use_list_trail: Vec::new(),
             use_list_trail_limits: Vec::new(),
-            explain: ExplainState::new(EUF_EXPL_CACHE_CAPACITY),
-            proof_stamp: 0,
+            explain: ExplainState::default(),
         }
     }
 
@@ -556,7 +547,7 @@ impl EufSolver {
             self.nodes.push(ENode::leaf(term));
             self.uf.add();
             self.use_list.push(SmallVec::new());
-            self.proof_forest.push(SmallVec::new());
+            self.proof_parent.push(ProofParent::ROOT);
             self.node_sig_key.push(None);
             self.class_value.push(Some((value, idx)));
             self.map_term_to_node(term, idx);
@@ -567,7 +558,7 @@ impl EufSolver {
         self.nodes.push(ENode::leaf(term));
         self.uf.add();
         self.use_list.push(SmallVec::new());
-        self.proof_forest.push(SmallVec::new());
+        self.proof_parent.push(ProofParent::ROOT);
         self.node_sig_key.push(None);
         self.class_value.push(None);
         self.map_term_to_node(term, idx);
@@ -701,7 +692,7 @@ impl EufSolver {
         }
         self.uf.add();
         self.use_list.push(SmallVec::new());
-        self.proof_forest.push(SmallVec::new());
+        self.proof_parent.push(ProofParent::ROOT);
         // Applications are never distinguished values (only leaf constants are
         // registered via `declare_value_const`), so the class summary starts
         // empty; a value enters the class only by merging with a marked leaf.
@@ -745,9 +736,6 @@ impl EufSolver {
     /// Merge two equivalence classes
     #[inline]
     pub fn merge(&mut self, a: u32, b: u32, reason: TermId) -> Result<()> {
-        // Any pending merge invalidates previously cached explanations because the
-        // proof forest will grow new edges that could shorten existing paths.
-        self.explain.cache.clear();
         self.pending.push((a, b, MergeReason::Assertion(reason)));
         self.propagate();
         Ok(())
@@ -1323,11 +1311,23 @@ impl Theory for EufSolver {
             self.diseqs.truncate(state.num_diseqs);
             self.uf.pop();
 
-            // Also truncate related structures. Truncation removes the adjacency
-            // lists of nodes created in the popped scope, but NOT edges appended to
-            // pre-existing nodes' lists – those are undone via proof_trail below.
+            // Rewind proof_trail BEFORE truncating `proof_parent`: a merge in
+            // the popped scope may have routed a pre-existing node through a
+            // newly-created node (`>= num_nodes`), so LIFO unmerge must still
+            // see the full vector before truncating the now-isolated suffix.
+            if let Some(proof_limit) = self.proof_trail_limits.pop() {
+                while self.proof_trail.len() > proof_limit {
+                    let Some((src, old_root)) = self.proof_trail.pop() else {
+                        break;
+                    };
+                    self.unmerge_proof_edge(src, old_root);
+                }
+            }
+
+            // Also truncate related structures. Truncation removes the slots
+            // of nodes created in the popped scope.
             self.use_list.truncate(num_nodes);
-            self.proof_forest.truncate(num_nodes);
+            self.proof_parent.truncate(num_nodes);
             self.node_sig_key.truncate(num_nodes);
             self.diseq_watches.watch.truncate(num_nodes);
             self.atom_watches.watch.truncate(num_nodes);
@@ -1347,24 +1347,6 @@ impl Theory for EufSolver {
                     }
                 }
             }
-
-            // Rewind proof_trail: for each edge recorded during the popped scope,
-            // pop exactly one edge off the recorded node's adjacency list. Nodes
-            // created in this scope (index >= num_nodes) were already dropped by
-            // the truncate above, so guard against out-of-range indices.
-            if let Some(proof_limit) = self.proof_trail_limits.pop() {
-                while self.proof_trail.len() > proof_limit {
-                    let Some(node) = self.proof_trail.pop() else {
-                        break;
-                    };
-                    if (node as usize) < self.proof_forest.len() {
-                        self.proof_forest[node as usize].pop();
-                    }
-                }
-            }
-
-            // Any cached explanation may reference edges just removed; drop them.
-            self.explain.cache.clear();
 
             // Rewind diseq_watch_trail: for each watch-list append recorded
             // during the popped scope, pop one entry off the recorded rep's list
@@ -1536,7 +1518,7 @@ impl Theory for EufSolver {
         self.pending_trail_limits.clear();
         self.fingerprint_table.clear();
         self.context_stack.clear();
-        self.proof_forest.clear();
+        self.proof_parent.clear();
         self.function_properties.clear();
         self.propagation_buf.clear();
         self.sig_trail.clear();
@@ -1547,8 +1529,6 @@ impl Theory for EufSolver {
         self.use_list_trail_limits.clear();
         self.explain.todo.clear();
         self.explain.enqueued.clear();
-        self.explain.cache.clear();
-        // The proof forest is gone, so derivation order restarts from zero.
-        self.proof_stamp = 0;
+        self.explain.from_path.clear();
     }
 }

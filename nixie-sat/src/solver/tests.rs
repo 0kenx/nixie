@@ -1271,12 +1271,278 @@ fn lazy_theory_reason_missing_tail_is_kept_as_decision() {
     }
 }
 
+// ========  ========
+// On-demand theory explanations (issue #146): a callback that answers
+// `TheoryCheckResult::LazyPropagated` keeps no antecedent on the trail; the
+// solver asks `explain_propagation` only when resolution reaches the literal.
+// ========  ========
+
+/// A theory whose equality atoms `b` and `c` are forced by a chain of
+/// implications the callback explains on demand. `explain_calls` counts the
+/// on-demand requests so a test can assert how many explanations were needed.
+#[derive(Default)]
+struct OnDemandTheory {
+    /// Propagated literal -> its TRUE antecedents on the trail.
+    reasons: std::collections::HashMap<u32, Vec<Lit>>,
+    explain_calls: usize,
+    explanations: std::collections::HashMap<u32, Vec<Lit>>,
+}
+
+impl OnDemandTheory {
+    fn queue(&mut self, lit: Lit, antecedents: &[Lit]) {
+        self.reasons.insert(lit.var().0, antecedents.to_vec());
+    }
+}
+
+impl TheoryCallback for OnDemandTheory {
+    fn on_assignment(&mut self, _lit: Lit) -> TheoryCheckResult {
+        TheoryCheckResult::Sat
+    }
+    fn final_check(&mut self) -> TheoryCheckResult {
+        TheoryCheckResult::Sat
+    }
+    fn on_backtrack(&mut self, _level: u32) {}
+    fn explain_propagation(&mut self, lit: Lit) -> Option<SmallVec<[Lit; 8]>> {
+        self.explain_calls += 1;
+        self.explanations
+            .get(&lit.var().0)
+            .cloned()
+            .map(SmallVec::from_vec)
+    }
+}
+
+/// Drive `on_assignment` for the queued atoms in `th` order after the given
+/// trail prefix has been laid down, assigning each returned lazy literal.
+fn install_lazy(solver: &mut Solver, th: &mut OnDemandTheory, order: &[Lit]) {
+    let mut pending: Vec<Lit> = Vec::new();
+    for &lit in order {
+        if let Some(reasons) = th.reasons.get(&lit.var().0).cloned() {
+            th.explanations.insert(lit.var().0, reasons);
+            pending.push(lit);
+        }
+    }
+    let res = TheoryCheckResult::LazyPropagated(pending);
+    if let TheoryCheckResult::LazyPropagated(lits) = res {
+        for l in lits {
+            if !solver.trail.is_assigned(l.var()) {
+                solver.trail.assign_theory(l);
+            }
+        }
+    }
+}
+
+/// Resolve `analyze` with the theory callback in reach.
+fn analyze_lazy(solver: &mut Solver, conflict: ClauseId, th: &mut OnDemandTheory) -> (u32, SmallVec<[Lit; 32]>) {
+    solver.analyze_with_theory(conflict, th)
+}
+
+/// Same shape as `lazy_theory_reason_is_minimized_and_shrunk_like_materialized`,
+/// with the antecedents supplied on demand instead of stored eagerly: the
+/// theory-implied literal is minimized/shrunk away and the explanation is
+/// requested exactly once.
+#[test]
+fn on_demand_theory_reason_is_minimized_and_shrunk_like_materialized() {
+    for enable_shrink in [false, true] {
+        let run = |on_demand: bool| -> (SmallVec<[Lit; 32]>, usize) {
+            let config = SolverConfig {
+                enable_shrink,
+                ..Default::default()
+            };
+            let mut solver = Solver::with_config(config);
+            let a = solver.new_var();
+            let b = solver.new_var();
+            let c = solver.new_var();
+            let u = solver.new_var();
+            assert!(solver.add_clause([Lit::neg(u), Lit::neg(a), Lit::neg(c)]));
+
+            solver.trail.new_decision_level();
+            solver.trail.assign_decision(Lit::pos(a));
+            let mut th = OnDemandTheory::default();
+            if on_demand {
+                th.queue(Lit::pos(b), &[Lit::pos(a)]);
+                th.queue(Lit::pos(c), &[Lit::pos(b)]);
+                install_lazy(&mut solver, &mut th, &[Lit::pos(b), Lit::pos(c)]);
+            } else {
+                let r1 = solver.add_theory_reason_clause(&[Lit::pos(a)], Lit::pos(b));
+                solver.trail.assign_propagation(Lit::pos(b), r1);
+                let r2 = solver.add_theory_reason_clause(&[Lit::pos(b)], Lit::pos(c));
+                solver.trail.assign_propagation(Lit::pos(c), r2);
+            }
+            assert!(solver.propagate().is_none());
+
+            solver.trail.new_decision_level();
+            solver.trail.assign_decision(Lit::pos(u));
+            let conflict = solver.propagate().expect("clause must be falsified");
+            let (level, learnt) = if on_demand {
+                let (l, c) = analyze_lazy(&mut solver, conflict, &mut th);
+                (l, c)
+            } else {
+                solver.analyze(conflict)
+            };
+            assert_eq!(level, 1, "the UIP sits at level 2 over a@1");
+            assert!(
+                solver.analysis.mini_theory_cache.is_empty(),
+                "per-conflict explanation cache is cleared after analyze"
+            );
+            (learnt, th.explain_calls)
+        };
+
+        let (materialized, _) = run(false);
+        let (on_demand, explain_calls) = run(true);
+        assert_eq!(
+            on_demand, materialized,
+            "enable_shrink={enable_shrink}: on-demand and materialized clauses must match"
+        );
+        assert_eq!(on_demand.len(), 2, "{on_demand:?}");
+        assert!(
+            !on_demand.iter().any(|l| l.var().0 == 2),
+            "¬c must be removed: {on_demand:?}"
+        );
+        // `c` is resolved through in 1-UIP and `b` through minimization (or
+        // the block walk); neither is asked for twice thanks to the cache.
+        assert_eq!(explain_calls, 2, "enable_shrink={enable_shrink}");
+    }
+}
+
+/// A theory conflict clause whose literals are implied by on-demand theory
+/// propagations resolves through them (`analyze_theory_conflict`).
+#[test]
+fn on_demand_theory_reason_resolves_in_a_theory_conflict() {
+    let mut solver = Solver::new();
+    let a = solver.new_var();
+    let b = solver.new_var();
+    let p = solver.new_var();
+    let q = solver.new_var();
+    // Clause the search falsifies: (¬a ∨ ¬b ∨ ¬p ∨ ¬q); conflict lits are its
+    // negation, every one assigned at some level.
+    solver.trail.new_decision_level();
+    solver.trail.assign_decision(Lit::pos(a));
+    solver.trail.new_decision_level();
+    solver.trail.assign_decision(Lit::pos(b));
+    let mut th = OnDemandTheory::default();
+    th.queue(Lit::pos(p), &[Lit::pos(a)]);
+    th.queue(Lit::pos(q), &[Lit::pos(b)]);
+    install_lazy(&mut solver, &mut th, &[Lit::pos(p), Lit::pos(q)]);
+    let conflict_lits: SmallVec<[Lit; 8]> =
+        [Lit::neg(a), Lit::neg(b), Lit::neg(p), Lit::neg(q)].into_iter().collect();
+    let (level, learnt) =
+        solver.analyze_theory_conflict_with_theory(&conflict_lits, &mut th);
+    assert_eq!(level, 1, "a@1, b@2: the asserting clause backjumps to level 1");
+    assert!(
+        !learnt.iter().any(|l| l.var() == p || l.var() == q),
+        "p and q are theory-implied and resolve away: {learnt:?}"
+    );
+    assert!(learnt.iter().any(|l| l.var() == a) && learnt.iter().any(|l| l.var() == b));
+}
+
+/// An on-demand propagation with NO antecedent is an unconditional fact: when
+/// it is the last literal at the conflict level, resolution re-levels to the
+/// highest surviving level instead of emitting a clause that asserts nothing.
+#[test]
+fn on_demand_unconditional_fact_relevels_the_asserting_clause() {
+    let mut solver = Solver::new();
+    let a = solver.new_var();
+    let b = solver.new_var();
+    let t = solver.new_var();
+    let u = solver.new_var();
+    assert!(solver.add_clause([Lit::neg(u), Lit::neg(a), Lit::neg(t)]));
+
+    solver.trail.new_decision_level();
+    solver.trail.assign_decision(Lit::pos(a));
+    solver.trail.new_decision_level();
+    solver.trail.assign_decision(Lit::pos(b));
+    solver.trail.new_decision_level();
+    solver.trail.assign_decision(Lit::pos(u));
+    // `t` is a level-0-style fact delivered at level 3 with no antecedents.
+    let mut th = OnDemandTheory::default();
+    th.queue(Lit::pos(t), &[]);
+    install_lazy(&mut solver, &mut th, &[Lit::pos(t)]);
+    let conflict = solver.propagate().expect("clause must be falsified");
+    let (level, learnt) = analyze_lazy(&mut solver, conflict, &mut th);
+    // Without the re-level the loop would stop on `t` as a spurious UIP and
+    // emit (¬u ∨ ¬a ∨ ¬t) – uninformative. With it, `t` is dropped and the
+    // clause resolves on to `u` over `a`.
+    assert_eq!(level, 1, "a@1 is the highest surviving level: {learnt:?}");
+    assert!(
+        !learnt.iter().any(|l| l.var() == t),
+        "an unconditional theory fact contributes no literal: {learnt:?}"
+    );
+    assert!(learnt.iter().any(|l| l.var() == a));
+}
+
+/// An on-demand explanation naming a literal that is not TRUE on the trail, or
+/// one assigned after the explained literal, is refused: the literal is kept
+/// like a decision (never resolved through a justification that does not hold).
+#[test]
+fn on_demand_explanation_that_does_not_hold_is_refused() {
+    for enable_shrink in [false, true] {
+        let config = SolverConfig {
+            enable_shrink,
+            ..Default::default()
+        };
+        let mut solver = Solver::with_config(config);
+        let a = solver.new_var();
+        let c = solver.new_var();
+        let u = solver.new_var();
+        assert!(solver.add_clause([Lit::neg(u), Lit::neg(a), Lit::neg(c)]));
+        solver.trail.new_decision_level();
+        solver.trail.assign_decision(Lit::pos(a));
+        // `c` sits at level 1 alongside `a`, so minimization/shrinking tries
+        // to drop `¬c`; its claimed reason `¬a` is FALSE on the trail, so the
+        // explanation is rejected and `¬c` is kept.
+        let mut th = OnDemandTheory::default();
+        th.queue(Lit::pos(c), &[Lit::neg(a)]);
+        install_lazy(&mut solver, &mut th, &[Lit::pos(c)]);
+        assert!(solver.propagate().is_none());
+
+        solver.trail.new_decision_level();
+        solver.trail.assign_decision(Lit::pos(u));
+        let conflict = solver.propagate().expect("clause must be falsified");
+        let (level, learnt) = analyze_lazy(&mut solver, conflict, &mut th);
+        assert_eq!(level, 1);
+        assert_eq!(
+            learnt.len(),
+            3,
+            "enable_shrink={enable_shrink}: invalid explanation must keep c: {learnt:?}"
+        );
+        assert!(learnt.iter().any(|l| l.var() == c));
+    }
+}
+
+/// Assumption-core extraction resolves through on-demand explanations, so an
+/// assumption that only a theory deduction depends on is still named.
+#[test]
+fn on_demand_theory_reason_reaches_the_assumption_core() {
+    let mut solver = Solver::new();
+    let b = solver.new_var();
+    let t = solver.new_var();
+    let a = solver.new_var();
+    // (¬t ∨ ¬a): once `b` is assumed and theory propagates `t` from `b`,
+    // BCP forces `¬a`, colliding with the next assumption `a`.
+    assert!(solver.add_clause([Lit::neg(t), Lit::neg(a)]));
+    solver.trail.new_decision_level();
+    solver.trail.assign_decision(Lit::pos(b));
+    let mut th = OnDemandTheory::default();
+    th.queue(Lit::pos(t), &[Lit::pos(b)]);
+    install_lazy(&mut solver, &mut th, &[Lit::pos(t)]);
+    assert!(solver.propagate().is_none());
+    assert!(solver.trail.lit_value(Lit::neg(a)).is_true());
+
+    // Assumption 0 is `b`; assumption 1 is `a` (already falsified on trail).
+    let core =
+        solver.extract_assumption_core_with_theory(&[Lit::pos(b), Lit::pos(a)], 1, &mut th);
+    assert!(
+        core.contains(&Lit::pos(a)) && core.contains(&Lit::pos(b)),
+        "both the failed assumption and the assumption behind the theory deduction belong in the core: {core:?}"
+    );
+}
+
 // ======== cadical-faithful rephase / target-phase machinery ========
 //
 // These tests pin the parts of the port that matter for search behaviour:
 // `no_conflict_until` tracking, `update_target_and_best` from *every*
-// phase-saving backtrack (not just restarts), the mode-dependent strategy
-// schedule, and the target-phase fallback order in `decision_polarity`.
+// phase-saving backtrack (not just restarts), the decision-polarity
+// fallback order in `decision_polarity`.
 
 /// A clean propagation fixpoint records the whole trail as conflict-free;
 /// a conflict records only the prefix before the current decision level.

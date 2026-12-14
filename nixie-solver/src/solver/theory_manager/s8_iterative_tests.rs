@@ -90,6 +90,7 @@ impl Scratch {
                 sparse_dl: true,
                 // No set or bag terms: the issue-#50 propagations unarmed.
                 has_set_or_bag_terms: false,
+                record_lemmas: false,
             },
             Accounting {
                 statistics: &mut self.statistics,

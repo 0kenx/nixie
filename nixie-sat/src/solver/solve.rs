@@ -876,6 +876,7 @@ impl Solver {
         self.incr.theory_reason_clauses = 0;
         self.analysis.mini_theory_cache.clear();
         self.analysis.mini_theory_index.clear();
+        self.analysis.resolved_lazy_reasons.clear();
         self.watches.clear();
         self.vsids.clear();
         self.phases.domain_priority.clear();

@@ -2051,6 +2051,8 @@ impl Solver {
                 pure_dl,
                 sparse_dl,
                 has_set_or_bag_terms: self.sets.has_set_or_bag_terms,
+                record_lemmas: self.config.proof
+                    || self.config.certification_mode == CertificationMode::Certified,
             },
             Accounting {
                 statistics: &mut self.statistics,

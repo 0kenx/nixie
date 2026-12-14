@@ -536,8 +536,14 @@ impl<T: TheoryCallback> TheoryCallback for UserCallback<'_, T> {
         let lit = self.state.literals.get(&term).copied()?;
         Some(if phase { lit } else { !lit })
     }
+    fn records_lemmas(&self) -> bool {
+        self.inner.records_lemmas()
+    }
     fn record_lemma(&mut self, clause: &[Lit]) {
         self.inner.record_lemma(clause);
+    }
+    fn explain_propagation(&mut self, lit: Lit) -> Option<smallvec::SmallVec<[Lit; 8]>> {
+        self.inner.explain_propagation(lit)
     }
     fn on_assignment(&mut self, lit: Lit) -> TheoryCheckResult {
         let result = self.inner.on_assignment(lit);

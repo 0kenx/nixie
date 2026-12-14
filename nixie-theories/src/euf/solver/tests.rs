@@ -1531,3 +1531,149 @@ fn value_ids_never_reused_across_declares() {
     let i2 = s.fresh_value_id();
     assert_ne!(i1, i2, "fresh ids are unique");
 }
+
+// ========  ========
+// The parent-pointer proof forest (Nieuwenhuis & Oliveras, RTA 2005;
+// issue #146): every equal pair explains through a unique tree path, a
+// pop rewinds the re-rooting bit-identically, and the captured-witness
+// explanation APIs reconstruct what their eager counterparts did.
+// ========  ========
+
+/// Sorted reason set of an explanation (order is irrelevant to callers).
+fn sorted_expl(s: &mut EufSolver, a: u32, b: u32) -> Vec<TermId> {
+    let mut v = s.try_explain_eq(a, b).expect("an equal pair explains");
+    v.sort_by_key(|t| t.raw());
+    v.dedup();
+    v
+}
+
+#[test]
+fn proof_forest_explains_every_pair_of_a_chain_through_re_rooting() {
+    let mut s = EufSolver::new();
+    let a = s.intern(TermId::new(1));
+    let b = s.intern(TermId::new(2));
+    let c = s.intern(TermId::new(3));
+    let d = s.intern(TermId::new(4));
+    s.merge(a, b, TermId::new(10)).unwrap_or(());
+    s.merge(c, d, TermId::new(11)).unwrap_or(());
+    s.merge(b, c, TermId::new(12)).unwrap_or(());
+    // One class; every pair explains to exactly the assertions on its path.
+    for (x, y) in [(a, b), (b, c), (c, d), (a, c), (b, d), (a, d)] {
+        assert!(s.are_equal(x, y), "{x} = {y} must hold");
+    }
+    assert_eq!(sorted_expl(&mut s, a, b), vec![TermId::new(10)]);
+    assert_eq!(sorted_expl(&mut s, b, c), vec![TermId::new(12)]);
+    assert_eq!(sorted_expl(&mut s, c, d), vec![TermId::new(11)]);
+    assert_eq!(sorted_expl(&mut s, a, c), vec![TermId::new(10), TermId::new(12)]);
+    assert_eq!(sorted_expl(&mut s, b, d), vec![TermId::new(11), TermId::new(12)]);
+    assert_eq!(
+        sorted_expl(&mut s, a, d),
+        vec![TermId::new(10), TermId::new(11), TermId::new(12)]
+    );
+}
+
+/// A pop undoes the proof-tree re-rooting exactly: after a scoped merge is
+/// retracted the surviving pre-scope pairs still explain to their original
+/// reasons and the retracted equality no longer explains at all.
+#[test]
+fn pop_restores_the_proof_forest_bit_identically() {
+    use crate::theory::Theory;
+    let mut s = EufSolver::new();
+    let a = s.intern(TermId::new(1));
+    let b = s.intern(TermId::new(2));
+    let c = s.intern(TermId::new(3));
+    s.merge(a, b, TermId::new(10)).unwrap_or(());
+    let before = sorted_expl(&mut s, a, b);
+
+    s.push();
+    // Re-roots the {a,b} tree at b and attaches it to c.
+    s.merge(b, c, TermId::new(11)).unwrap_or(());
+    assert_eq!(
+        sorted_expl(&mut s, a, c),
+        vec![TermId::new(10), TermId::new(11)]
+    );
+    s.pop();
+
+    assert!(!s.are_equal(a, c), "the scoped merge is retracted");
+    assert!(s.try_explain_eq(a, c).is_none(), "unequal pairs do not explain");
+    assert_eq!(
+        sorted_expl(&mut s, a, b),
+        before,
+        "the pre-scope pair explains exactly as it did before the re-rooting"
+    );
+
+    // A second identical scoped merge after the pop must explain identically.
+    s.push();
+    s.merge(b, c, TermId::new(11)).unwrap_or(());
+    assert_eq!(
+        sorted_expl(&mut s, a, c),
+        vec![TermId::new(10), TermId::new(11)]
+    );
+    s.pop();
+    assert_eq!(sorted_expl(&mut s, a, b), before);
+}
+
+/// The O(1) witness lookups plus the witness-explanation APIs reproduce the
+/// eager explanations, and remain valid when the two classes have since been
+/// joined by a conflicting merge (the on-demand case, issue #146).
+#[test]
+fn captured_diseq_witness_explains_like_the_eager_path() {
+    let mut s = EufSolver::new();
+    let a = s.intern(TermId::new(1));
+    let b = s.intern(TermId::new(2));
+    let c = s.intern(TermId::new(3));
+    let d = s.intern(TermId::new(4));
+    s.merge(a, c, TermId::new(21)).unwrap_or(());
+    s.merge(b, d, TermId::new(22)).unwrap_or(());
+    s.assert_diseq(c, d, TermId::new(23));
+
+    let eager = s.try_explain_diseq(a, b).expect("a and b are proven disequal");
+    let (side_a, side_b, reason) =
+        s.diseq_witness_for(a, b).expect("a witness separates a and b's classes");
+    assert_eq!(reason, TermId::new(23));
+    let via_witness = s
+        .try_explain_diseq_witness(a, b, side_a, side_b, reason)
+        .expect("the captured witness explains");
+    let mut e = eager.clone();
+    e.sort_by_key(|t| t.raw());
+    let mut w = via_witness.clone();
+    w.sort_by_key(|t| t.raw());
+    assert_eq!(e, w, "both paths name the same reasons");
+
+    // The on-demand hazard: a later merge joins a and b's classes. The eager
+    // path declines (they are now equal), the captured witness still explains.
+    s.merge(a, b, TermId::new(24)).unwrap_or(());
+    assert!(s.try_explain_diseq(a, b).is_none());
+    let again = s
+        .try_explain_diseq_witness(a, b, side_a, side_b, reason)
+        .expect("the witness explains after the classes were joined");
+    let mut g = again;
+    g.sort_by_key(|t| t.raw());
+    assert_eq!(g, w, "and to the same reasons as before the join");
+}
+
+#[test]
+fn captured_value_apart_witness_explains_like_the_eager_path() {
+    let mut s = EufSolver::new();
+    s.declare_value_const(TermId::new(1), 0);
+    s.declare_value_const(TermId::new(2), 1);
+    let va = s.intern(TermId::new(1));
+    let vb = s.intern(TermId::new(2));
+    let x = s.intern(TermId::new(3));
+    let y = s.intern(TermId::new(4));
+    s.merge(x, va, TermId::new(31)).unwrap_or(());
+    s.merge(y, vb, TermId::new(32)).unwrap_or(());
+
+    let eager = s.try_explain_value_apart(x, y).expect("x and y are value-apart");
+    let (wa, wb) = s.value_apart_witness(x, y).expect("a witness separates x and y");
+    assert_eq!((wa, wb), (va, vb));
+    let via_witness = s
+        .try_explain_value_apart_witness(x, wa, y, wb)
+        .expect("the captured witness explains");
+    let mut e = eager;
+    e.sort_by_key(|t| t.raw());
+    let mut w = via_witness;
+    w.sort_by_key(|t| t.raw());
+    assert_eq!(e, w);
+    assert!(e.contains(&TermId::new(31)) && e.contains(&TermId::new(32)));
+}

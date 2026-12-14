@@ -1,7 +1,8 @@
-//! LRU (Least Recently Used) cache: a bounded map with LRU eviction,
-//! the simplifier's memo (`nixie-core`) and the EUF explanation cache
-//! (`nixie-theories`) – one implementation for both (issue #130; each
-//! crate carried a copy).
+//! LRU (Least Recently Used) cache: a bounded map with LRU eviction, the
+//! simplifier's memo (`nixie-core`).  Issue #130 merged the two per-crate
+//! copies into one; its second consumer, the EUF explanation cache, left in
+//! issue #146 (the proof-forest walk explains without a cache), which is why
+//! the module is `pub(crate)` and its statistics are test-only.
 
 use crate::prelude::*;
 use core::hash::Hash;
@@ -69,14 +70,8 @@ where
         self.map.len()
     }
 
-    /// Check if cache is empty
-    #[cfg(test)]
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
-    }
-
     /// Get cache statistics: `(hits, misses, evictions)`.
+    #[cfg(test)]
     #[must_use]
     pub fn stats(&self) -> (usize, usize, usize) {
         (self.hits, self.misses, self.evictions)
@@ -183,8 +178,8 @@ where
         }
     }
 
-    /// Clear the cache
     /// Clear all entries and reset the statistics: a cache as newly built.
+    #[cfg(test)]
     pub fn clear(&mut self) {
         self.map.clear();
         self.nodes.clear();

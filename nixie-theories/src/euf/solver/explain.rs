@@ -16,7 +16,7 @@
 //! answers a `None` with the conservative core over *all* currently asserted
 //! reasons – weaker, but valid.
 
-use super::{EufSolver, MergeReason, ordered_pair};
+use super::{EufSolver, MergeReason, NO_PROOF_PARENT, ordered_pair};
 use crate::prelude::*;
 use core::mem;
 use nixie_core::ast::TermId;
@@ -97,14 +97,13 @@ impl EufSolver {
     pub(super) fn all_asserted_reasons(&self) -> Vec<TermId> {
         let mut out: Vec<TermId> = Vec::new();
         let mut seen: FxHashSet<TermId> = FxHashSet::default();
-        for edges in &self.proof_forest {
-            for edge in edges {
-                if let MergeReason::Assertion(term_id) = edge.reason
-                    && term_id.raw() != 0
-                    && seen.insert(term_id)
-                {
-                    out.push(term_id);
-                }
+        for edge in &self.proof_parent {
+            if edge.parent != NO_PROOF_PARENT
+                && let MergeReason::Assertion(term_id) = edge.reason
+                && term_id.raw() != 0
+                && seen.insert(term_id)
+            {
+                out.push(term_id);
             }
         }
         for diseq in &self.diseqs {
@@ -161,8 +160,17 @@ impl EufSolver {
     /// falsely refuted a later assertion – `(or (= v c1) (= v c2))` followed
     /// by `(assert (= v c2))` answered `unsat` on satisfiable input).
     pub fn try_explain_value_apart(&mut self, a: u32, b: u32) -> Option<Vec<TermId>> {
-        let ra = self.uf.find(a);
-        let rb = self.uf.find(b);
+        let (wa, wb) = self.value_apart_witness(a, b)?;
+        self.try_explain_value_apart_witness(a, wa, b, wb)
+    }
+
+    /// O(1) read-only check for distinct ground-value witnesses `(wa, wb)`
+    /// separating `a` and `b`'s current classes without running any proof walk
+    /// (used at propagation time by on-demand explanations, issue #146).
+    #[must_use]
+    pub fn value_apart_witness(&self, a: u32, b: u32) -> Option<(u32, u32)> {
+        let ra = self.uf.find_no_compress(a);
+        let rb = self.uf.find_no_compress(b);
         if ra == rb {
             return None;
         }
@@ -171,8 +179,58 @@ impl EufSolver {
         if va == vb {
             return None;
         }
+        Some((wa, wb))
+    }
+
+    /// Explain a previously captured value-apart witness `(wa, wb)` by
+    /// explaining `a = wa` and `b = wb` in the proof forest.
+    ///
+    /// Does not require `a` and `b` to still sit in distinct classes (a later
+    /// conflicting merge may have joined them after propagation time).
+    pub fn try_explain_value_apart_witness(
+        &mut self,
+        a: u32,
+        wa: u32,
+        b: u32,
+        wb: u32,
+    ) -> Option<Vec<TermId>> {
         let mut expl = self.try_explain_equality(a, wa)?;
         expl.extend(self.try_explain_equality(b, wb)?);
+        Some(expl)
+    }
+
+    /// O(1)-amortized read-only lookup of the first disequality witness
+    /// `(side_a, side_b, reason)` separating `a` and `b`'s current classes
+    /// without running any proof walk (used at propagation time by on-demand
+    /// explanations, issue #146).
+    #[must_use]
+    pub fn diseq_witness_for(&self, a: u32, b: u32) -> Option<(u32, u32, TermId)> {
+        let ra = self.uf.find_no_compress(a);
+        let rb = self.uf.find_no_compress(b);
+        if ra == rb {
+            return None;
+        }
+        self.diseq_witness(ra, rb)
+    }
+
+    /// Explain a previously captured disequality witness `(side_a, side_b, reason)`
+    /// by explaining `a = side_a`, appending `reason`, and explaining `b = side_b`.
+    ///
+    /// Does not require `a` and `b` to still sit in distinct classes (a later
+    /// conflicting merge may have joined them after propagation time).
+    pub fn try_explain_diseq_witness(
+        &mut self,
+        a: u32,
+        b: u32,
+        side_a: u32,
+        side_b: u32,
+        reason: TermId,
+    ) -> Option<Vec<TermId>> {
+        let mut expl = self.try_explain_equality(a, side_a)?;
+        if reason.raw() != 0 {
+            expl.push(reason);
+        }
+        expl.extend(self.try_explain_equality(b, side_b)?);
         Some(expl)
     }
 
@@ -331,7 +389,7 @@ impl EufSolver {
             return Some(Vec::new());
         }
 
-        let n = self.proof_forest.len();
+        let n = self.proof_parent.len();
         // Guard against out-of-bounds indices.
         if (a as usize) >= n || (b as usize) >= n {
             return None;
@@ -342,28 +400,17 @@ impl EufSolver {
             return None;
         }
 
-        if let Some(cached) = self.explain.cache.get(&ordered_pair(a, b)) {
-            return Some(cached.clone());
-        }
-
-        // Take reusable buffers out of self so the shared reads on `self.nodes`,
-        // `self.proof_forest` and `self.uf` below do not conflict with them.
-        let mut settled = mem::take(&mut self.explain.visited);
+        // Take reusable buffers out of self so shared reads on `self.nodes`,
+        // `self.proof_parent` and `self.uf` below do not conflict with them.
         let mut seen_gen = mem::take(&mut self.explain.seen_gen);
-        let mut dist = mem::take(&mut self.explain.dist);
-        let mut heap = mem::take(&mut self.explain.heap);
-        let mut parent = mem::take(&mut self.explain.parent);
-        // Generation stamps never wrap in practice; roll the buffers over
-        // defensively so a wrap can never make stale entries look live.
-        if self.explain.generation >= u32::MAX - 1 {
-            self.explain.generation = 0;
-            settled.iter_mut().for_each(|v| *v = 0);
-            seen_gen.iter_mut().for_each(|v| *v = 0);
-        }
+        let mut from_path = mem::take(&mut self.explain.from_path);
         let mut generation = self.explain.generation;
         let mut todo = mem::take(&mut self.explain.todo);
         let mut enqueued = mem::take(&mut self.explain.enqueued);
 
+        if seen_gen.len() < n {
+            seen_gen.resize(n, 0);
+        }
         todo.clear();
         enqueued.clear();
         enqueued.insert(ordered_pair(a, b));
@@ -371,126 +418,82 @@ impl EufSolver {
 
         let mut reasons: Vec<TermId> = Vec::new();
         let mut seen_reasons: FxHashSet<TermId> = FxHashSet::default();
-        let mut path: Vec<(u32, usize)> = Vec::new();
         let mut complete = true;
 
         'goals: while let Some((from, to)) = todo.pop() {
-            // Bottleneck (minimax) search: among all paths from -> to, take one
-            // whose *latest* edge is as early as possible (smallest max stamp).
-            // Plain BFS minimises hop count instead, and a short path may route
-            // through merges made long after `from = to` was already derived –
-            // exactly the circular route that used to produce truncated
-            // explanations and spurious UNSAT. Minimising the maximum stamp
-            // reconstructs the derivation-time path, so every congruence edge on
-            // it is justified strictly earlier (well-founded recursion).
-            //
-            // The per-node tables are generation-stamped rather than cleared: one
-            // conflict explanation runs this search once per pair on the worklist,
-            // and re-zeroing O(nodes) entries each time dominated the whole solver.
-            if dist.len() < n {
-                dist.resize(n, u64::MAX);
-                parent.resize(n, None);
-                settled.resize(n, 0);
-                seen_gen.resize(n, 0);
+            if from == to {
+                continue;
             }
-            generation += 1;
-            heap.clear();
-            dist[from as usize] = 0;
-            seen_gen[from as usize] = generation;
-            heap.push(core::cmp::Reverse((0u64, from)));
+            // Lockstep alternating upward walk in the parent-pointer proof
+            // forest (Nieuwenhuis & Oliveras, RTA 2005): because edges are only
+            // added between distinct classes, every class is a tree and the
+            // unique simple path between `from` and `to` passes through their
+            // lowest common ancestor.  Complexity is O(dist(from, lca) +
+            // dist(to, lca)) with no heap or full-class scan.
+            if generation >= u32::MAX - 2 {
+                generation = 0;
+                seen_gen.fill(0);
+            }
+            let gen_a = generation + 1;
+            let gen_b = generation + 2;
+            generation = gen_b;
 
-            let mut found = false;
-            while let Some(core::cmp::Reverse((d, node))) = heap.pop() {
-                if settled[node as usize] == generation {
-                    continue;
+            let mut u = from;
+            let mut v = to;
+            let mut lca = NO_PROOF_PARENT;
+            loop {
+                if u != NO_PROOF_PARENT {
+                    if seen_gen[u as usize] == gen_b {
+                        lca = u;
+                        break;
+                    }
+                    seen_gen[u as usize] = gen_a;
+                    u = self.proof_parent[u as usize].parent;
                 }
-                settled[node as usize] = generation;
-                if node == to {
-                    found = true;
+                if v != NO_PROOF_PARENT {
+                    if seen_gen[v as usize] == gen_a {
+                        lca = v;
+                        break;
+                    }
+                    seen_gen[v as usize] = gen_b;
+                    v = self.proof_parent[v as usize].parent;
+                }
+                if u == NO_PROOF_PARENT && v == NO_PROOF_PARENT {
                     break;
                 }
-
-                let Some(edges) = self.proof_forest.get(node as usize) else {
-                    continue;
-                };
-                for (idx, edge) in edges.iter().enumerate() {
-                    let other_idx = edge.other as usize;
-                    if other_idx >= n || settled[other_idx] == generation {
-                        continue;
-                    }
-                    // Lexicographic relaxation: first minimise the latest stamp on
-                    // the path (soundness), then the hop count (small reason set).
-                    let nd_stamp = ((d >> 32) as u32).max(edge.stamp);
-                    let nd_hops = (d as u32) + 1;
-                    let nd = (u64::from(nd_stamp) << 32) | u64::from(nd_hops);
-                    let known = if seen_gen[other_idx] == generation {
-                        dist[other_idx]
-                    } else {
-                        u64::MAX
-                    };
-                    if nd < known {
-                        seen_gen[other_idx] = generation;
-                        dist[other_idx] = nd;
-                        parent[other_idx] = Some((node, idx));
-                        heap.push(core::cmp::Reverse((nd, edge.other)));
-                    }
-                }
             }
 
-            if !found {
+            if lca == NO_PROOF_PARENT {
                 // Failure mode (1): the proof forest does not span the class.
                 debug_assert!(
                     false,
-                    "no proof-forest path between nodes {from} and {to} that the \
-                     union-find reports as equal: every applied union appends an \
-                     edge pair and pop() rewinds both together, so the forest must \
-                     span every class"
+                    "no proof-forest LCA between nodes {from} and {to} that the \
+                     union-find reports as equal: every applied union connects \
+                     the two proof trees and pop() rewinds both together"
                 );
                 complete = false;
                 break 'goals;
             }
 
-            // Walk the parent chain back from `to` to `from`. Stop at `from`
-            // (its parent may be a leftover from an earlier generation) and guard
-            // on the generation stamp so a stale entry never sends us off-path.
-            path.clear();
-            let mut current = to;
-            while current != from {
-                if seen_gen[current as usize] != generation {
-                    break;
-                }
-                let Some((prev, edge_idx)) = parent[current as usize] else {
-                    break;
-                };
-                path.push((prev, edge_idx));
-                current = prev;
+            // Collect `from -> lca` nodes so we can visit edges in exact
+            // `to -> lca -> from` order (identical to the old parent-chain walk).
+            from_path.clear();
+            let mut cur = from;
+            while cur != lca {
+                from_path.push(cur);
+                cur = self.proof_parent[cur as usize].parent;
             }
 
-            for &(prev, edge_idx) in &path {
-                let Some(edge) = self
-                    .proof_forest
-                    .get(prev as usize)
-                    .and_then(|edges| edges.get(edge_idx))
-                else {
-                    // Failure mode (2): the path referenced an edge that is gone.
-                    debug_assert!(
-                        false,
-                        "proof-forest edge {edge_idx} of node {prev} vanished \
-                         between the search and the path walk"
-                    );
-                    complete = false;
-                    break 'goals;
-                };
-
-                match edge.reason {
+            let mut step = |edge_node: u32| -> bool {
+                let reason = self.proof_parent[edge_node as usize].reason;
+                match reason {
                     MergeReason::Assertion(term_id) => {
                         if term_id.raw() != 0 && seen_reasons.insert(term_id) {
                             reasons.push(term_id);
                         }
+                        true
                     }
                     MergeReason::Congruence { term1, term2 } => {
-                        // The congruence holds because the arguments are pairwise
-                        // equal – schedule each argument pair for explanation.
                         let (Some(node1), Some(node2)) = (
                             self.nodes.get(term1 as usize),
                             self.nodes.get(term2 as usize),
@@ -499,15 +502,12 @@ impl EufSolver {
                                 false,
                                 "congruence edge names missing node(s) {term1}/{term2}"
                             );
-                            complete = false;
-                            break 'goals;
+                            return false;
                         };
-                        // Cloned so the `self.uf` reads in the matching loop do not
-                        // overlap the `self.nodes` borrow.  Arities are tiny.
+                        let commutative = self.get_function_props(node1.func).commutative;
                         let args1: SmallVec<[u32; 4]> = node1.args.clone();
                         let args2: SmallVec<[u32; 4]> = node2.args.clone();
                         if args1.len() != args2.len() {
-                            // Failure mode (2): equal signatures have equal arity.
                             debug_assert!(
                                 false,
                                 "congruence edge between applications of different \
@@ -515,27 +515,41 @@ impl EufSolver {
                                 args1.len(),
                                 args2.len()
                             );
-                            complete = false;
-                            break 'goals;
+                            return false;
                         }
                         if !self.schedule_congruence_subgoals(
                             &args1,
                             &args2,
+                            commutative,
                             n,
                             &mut todo,
                             &mut enqueued,
                         ) {
-                            // Failure mode (3): no argument matching exists.
                             debug_assert!(
                                 false,
                                 "congruence edge between {term1} and {term2} has an \
                                  argument with no equal partner: the edge does not \
                                  justify the equality it labels"
                             );
-                            complete = false;
-                            break 'goals;
+                            return false;
                         }
+                        true
                     }
+                }
+            };
+
+            let mut cur_to = to;
+            while cur_to != lca {
+                if !step(cur_to) {
+                    complete = false;
+                    break 'goals;
+                }
+                cur_to = self.proof_parent[cur_to as usize].parent;
+            }
+            for &node in from_path.iter().rev() {
+                if !step(node) {
+                    complete = false;
+                    break 'goals;
                 }
             }
         }
@@ -543,44 +557,54 @@ impl EufSolver {
         // Restore buffers so the next call reuses their capacity – on the failure
         // path too, otherwise a single failure would strand them empty forever.
         self.explain.generation = generation;
-        self.explain.visited = settled;
         self.explain.seen_gen = seen_gen;
-        self.explain.dist = dist;
-        self.explain.heap = heap;
-        self.explain.parent = parent;
+        self.explain.from_path = from_path;
         self.explain.todo = todo;
         self.explain.enqueued = enqueued;
 
         if !complete {
             return None;
         }
-        self.explain
-            .cache
-            .insert(ordered_pair(a, b), reasons.clone());
         Some(reasons)
     }
 
-    /// Match the arguments of two congruent applications as a multiset over
-    /// equivalence classes and schedule each unequal pair for explanation.
+    /// Match the arguments of two congruent applications and schedule each
+    /// unequal pair for explanation.
     ///
-    /// Positional matching is wrong for a commutative symbol: its canonical
-    /// signature is *sorted*, so `f(a, b)` and `f(b, a)` match on signature while
-    /// `args[0]` of one is equal to `args[1]` of the other.  Greedy matching by
-    /// class is exact here – equal canonical signatures mean the two argument
-    /// class-multisets are equal (later merges only coarsen them), so every
-    /// argument does have an unused partner, and taking any one of them cannot
-    /// strand a later argument.
-    ///
-    /// Returns `false` if some argument has no partner, i.e. the edge does not
-    /// justify a congruence at all.
+    /// Non-commutative symbols always match positionally (`args1[i]` with
+    /// `args2[i]`): this is exact even after later merges join distinct argument
+    /// classes, preventing an on-demand explanation from crossing arguments via
+    /// a post-propagation merge. Commutative symbols fall back to greedy
+    /// multiset matching by equivalence class.
     fn schedule_congruence_subgoals(
         &self,
         args1: &[u32],
         args2: &[u32],
+        commutative: bool,
         node_count: usize,
         todo: &mut Vec<(u32, u32)>,
         enqueued: &mut FxHashSet<(u32, u32)>,
     ) -> bool {
+        if !commutative {
+            // Positional matching is exact for a non-commutative symbol: the
+            // congruence edge was created because `args1[i]` and `args2[i]`
+            // sat in one class, and classes only grow.
+            for (&arg1, &arg2) in args1.iter().zip(args2.iter()) {
+                if arg1 == arg2 {
+                    continue;
+                }
+                if !self.uf.same_no_compress(arg1, arg2) {
+                    return false;
+                }
+                if (arg1 as usize) < node_count
+                    && (arg2 as usize) < node_count
+                    && enqueued.insert(ordered_pair(arg1, arg2))
+                {
+                    todo.push((arg1, arg2));
+                }
+            }
+            return true;
+        }
         let mut matched: SmallVec<[bool; 8]> = SmallVec::from_elem(false, args2.len());
         for &arg1 in args1 {
             let partner = (0..args2.len()).find(|&j| {

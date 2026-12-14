@@ -681,6 +681,11 @@ pub enum TheoryCheckResult {
     Conflict(SmallVec<[Lit; 8]>),
     /// Theory propagated new literals (lit, reason clause)
     Propagated(Vec<(Lit, SmallVec<[Lit; 8]>)>),
+    /// Theory propagated new literals whose explanations are computed on demand
+    /// via [`TheoryCallback::explain_propagation`] if conflict analysis,
+    /// minimization, or shrinking resolves through them (issue #146).
+    /// Unconditional (empty-reason) level-0 units still use [`Self::Propagated`].
+    LazyPropagated(Vec<Lit>),
 }
 
 /// Callback trait for theory solvers
@@ -730,6 +735,13 @@ pub trait TheoryCallback {
         false
     }
 
+    /// Whether [`Self::record_lemma`] actively stores lemmas (certified / proof
+    /// mode).  When `false`, the CDCL(T) loop skips constructing per-propagation
+    /// lemma clauses (issue #146).
+    fn records_lemmas(&self) -> bool {
+        false
+    }
+
     /// Record a **theory lemma**: the disjunction of exactly these literals
     /// is valid in the theory. Called from the CDCL(T) loop for every
     /// theory conflict clause and every propagation explanation
@@ -738,6 +750,18 @@ pub trait TheoryCallback {
     /// *candidate*: nothing is trusted until the consumer re-verifies it.
     /// Default: not recorded.
     fn record_lemma(&mut self, _clause: &[Lit]) {}
+
+    /// Compute the antecedent literals (in **TRUE** form on the trail) that
+    /// justify a literal previously assigned via
+    /// [`TheoryCheckResult::LazyPropagated`] (issue #146).
+    ///
+    /// Called on demand by conflict analysis, clause minimization, shrinking,
+    /// and assumption-core extraction only when resolution actually reaches
+    /// `lit`. Returns `None` if no explanation is available (treated like a
+    /// decision).
+    fn explain_propagation(&mut self, _lit: Lit) -> Option<SmallVec<[Lit; 8]>> {
+        None
+    }
 }
 
 /// Result of SAT solving
@@ -1968,6 +1992,7 @@ impl Solver {
                 current_conflict_level: 0,
                 mini_theory_cache: Vec::new(),
                 mini_theory_index: FxHashMap::default(),
+                resolved_lazy_reasons: Vec::new(),
             },
             control: state::Control {
                 propagate_step_limit: None,

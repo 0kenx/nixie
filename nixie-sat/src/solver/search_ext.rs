@@ -327,7 +327,7 @@ impl Solver {
                     return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                 }
 
-                let (backtrack_level, learnt_clause) = self.analyze(conflict);
+                let (backtrack_level, learnt_clause) = self.analyze_with_theory(conflict, theory);
 
                 // Empty learned clause = genuine root-level (level-0) refutation:
                 // the conflict clause is falsified under unconditional facts alone,
@@ -378,6 +378,7 @@ impl Solver {
             loop {
                 let mut theory_conflict = None;
                 let mut theory_propagations = Vec::new();
+                let mut theory_lazy_propagations: Vec<Lit> = Vec::new();
 
                 // Process only NEW (unprocessed) trail assignments.  Iterate the
                 // trail slice in place – the previous code cloned the *entire*
@@ -402,6 +403,9 @@ impl Solver {
                             TheoryCheckResult::Propagated(props) => {
                                 theory_propagations.extend(props);
                             }
+                            TheoryCheckResult::LazyPropagated(lits) => {
+                                theory_lazy_propagations.extend(lits);
+                            }
                         }
                     }
                     trail.len()
@@ -414,7 +418,9 @@ impl Solver {
                     self.stats.conflicts += 1;
                     // Candidate theory lemma for downstream proof
                     // consumers (certified mode re-verifies before use).
-                    theory.record_lemma(&conflict_lits);
+                    if theory.records_lemmas() {
+                        theory.record_lemma(&conflict_lits);
+                    }
 
                     if self.trail.decision_level() == 0 {
                         self.drat_emit_empty(None);
@@ -422,7 +428,7 @@ impl Solver {
                     }
 
                     let (backtrack_level, learnt_clause) =
-                        self.analyze_theory_conflict(&conflict_lits);
+                        self.analyze_theory_conflict_with_theory(&conflict_lits, theory);
 
                     // Empty learned clause signals all-level-0 conflict = fundamental UNSAT
                     if learnt_clause.is_empty() {
@@ -492,14 +498,13 @@ impl Solver {
                     continue;
                 }
 
+                let record_lemmas = theory.records_lemmas();
                 let mut made_propagation = false;
                 for (lit, reason_lits) in theory_propagations {
                     // The explanation clause `lit ∨ ¬r₁ ∨ … ∨ ¬rₖ` is a
                     // theory lemma whether or not it is materialized below
-                    // (the lazy path keeps it immaterialized, but conflict
-                    // analysis still resolves through it, so the final
-                    // refutation depends on it either way).
-                    if !reason_lits.is_empty() {
+                    // (recorded only in certified/proof mode, issue #146).
+                    if record_lemmas && !reason_lits.is_empty() {
                         let mut lemma_clause: SmallVec<[Lit; 8]> =
                             SmallVec::with_capacity(reason_lits.len() + 1);
                         lemma_clause.push(lit);
@@ -536,6 +541,57 @@ impl Solver {
                         made_propagation = true;
                     }
                 }
+                if !theory_lazy_propagations.is_empty() {
+                    if self.proof.is_some() || record_lemmas {
+                        // Proof / certified mode: materialize every explanation
+                        // eagerly so the clause DB and lemma log stay complete.
+                        let mut eager_units: SmallVec<[Lit; 4]> = SmallVec::new();
+                        let mut eager_props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
+                        for lit in theory_lazy_propagations {
+                            if let Some(reasons) = theory.explain_propagation(lit) {
+                                if reasons.is_empty() {
+                                    eager_units.push(lit);
+                                } else {
+                                    eager_props.push((lit, reasons));
+                                }
+                            }
+                        }
+                        if !eager_units.is_empty() {
+                            if self.install_theory_units(theory, &mut theory_processed, &eager_units)
+                            {
+                                return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
+                            }
+                            continue;
+                        }
+                        for (lit, reason_lits) in eager_props {
+                            if record_lemmas {
+                                let mut lemma_clause: SmallVec<[Lit; 8]> =
+                                    SmallVec::with_capacity(reason_lits.len() + 1);
+                                lemma_clause.push(lit);
+                                for &r in &reason_lits {
+                                    lemma_clause.push(r.negate());
+                                }
+                                theory.record_lemma(&lemma_clause);
+                            }
+                            if !self.trail.is_assigned(lit.var()) {
+                                let clause_id = self.add_theory_reason_clause(&reason_lits, lit);
+                                self.incr.theory_reason_clauses += 1;
+                                self.trail.assign_propagation(lit, clause_id);
+                                made_propagation = true;
+                            }
+                        }
+                    } else {
+                        for lit in theory_lazy_propagations {
+                            if !self.trail.is_assigned(lit.var()) {
+                                if !self.incr.theory_prop_reasons.is_empty() {
+                                    self.incr.theory_prop_reasons.remove(&lit.var());
+                                }
+                                self.trail.assign_theory(lit);
+                                made_propagation = true;
+                            }
+                        }
+                    }
+                }
 
                 if made_propagation {
                     // Re-run Boolean propagation
@@ -547,7 +603,8 @@ impl Solver {
                             return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
                         }
 
-                        let (backtrack_level, learnt_clause) = self.analyze(conflict);
+                        let (backtrack_level, learnt_clause) =
+                            self.analyze_with_theory(conflict, theory);
 
                         // Empty learned clause = genuine root-level (level-0)
                         // refutation → UNSAT (see the companion guard above).
@@ -633,7 +690,8 @@ impl Solver {
                             theory.on_new_level(self.trail.decision_level());
                         }
                         LBool::False => {
-                            let core = self.extract_assumption_core(assumps, index);
+                            let core =
+                                self.extract_assumption_core_with_theory(assumps, index, theory);
                             theory.on_backtrack(0);
                             self.backtrack_with_phase_saving(0);
                             return (SolverResult::Unsat, Some(core));
@@ -738,7 +796,9 @@ impl Solver {
                         self.stats.conflicts += 1;
                         // Candidate theory lemma for downstream proof
                         // consumers (certified mode re-verifies before use).
-                        theory.record_lemma(&conflict_lits);
+                        if theory.records_lemmas() {
+                            theory.record_lemma(&conflict_lits);
+                        }
 
                         if self.trail.decision_level() == 0 {
                             self.drat_emit_empty(None);
@@ -746,7 +806,7 @@ impl Solver {
                         }
 
                         let (backtrack_level, learnt_clause) =
-                            self.analyze_theory_conflict(&conflict_lits);
+                            self.analyze_theory_conflict_with_theory(&conflict_lits, theory);
 
                         // If all conflict literals are at level 0, analyze_theory_conflict
                         // returns an empty learned clause as a signal of fundamental UNSAT.
@@ -802,12 +862,12 @@ impl Solver {
                             // level-0 state (final_check fired at a full
                             // assignment, so the forced unit opens new search).
                         } else {
+                            let record_lemmas = theory.records_lemmas();
                             for (lit, reason_lits) in props {
                                 // Same lemma recording as the assignment-
-                                // sweep site above: the explanation clause
-                                // is a valid theory lemma whether it is
-                                // materialized or lazily resolved.
-                                if !reason_lits.is_empty() {
+                                // sweep site above: recorded only in
+                                // certified/proof mode (issue #146).
+                                if record_lemmas && !reason_lits.is_empty() {
                                     let mut lemma_clause: SmallVec<[Lit; 8]> =
                                         SmallVec::with_capacity(reason_lits.len() + 1);
                                     lemma_clause.push(lit);
@@ -826,6 +886,58 @@ impl Solver {
                                         self.incr.theory_reason_clauses += 1;
                                         self.trail.assign_propagation(lit, clause_id);
                                     }
+                                }
+                            }
+                        }
+                    }
+                    TheoryCheckResult::LazyPropagated(lits) => {
+                        let record_lemmas = theory.records_lemmas();
+                        if self.proof.is_some() || record_lemmas {
+                            let mut eager_units: SmallVec<[Lit; 4]> = SmallVec::new();
+                            let mut eager_props: Vec<(Lit, SmallVec<[Lit; 8]>)> = Vec::new();
+                            for lit in lits {
+                                if let Some(reasons) = theory.explain_propagation(lit) {
+                                    if reasons.is_empty() {
+                                        eager_units.push(lit);
+                                    } else {
+                                        eager_props.push((lit, reasons));
+                                    }
+                                }
+                            }
+                            if !eager_units.is_empty() {
+                                if self.install_theory_units(
+                                    theory,
+                                    &mut theory_processed,
+                                    &eager_units,
+                                ) {
+                                    return (SolverResult::Unsat, assumptions.map(|_| Vec::new()));
+                                }
+                            } else {
+                                for (lit, reason_lits) in eager_props {
+                                    if record_lemmas {
+                                        let mut lemma_clause: SmallVec<[Lit; 8]> =
+                                            SmallVec::with_capacity(reason_lits.len() + 1);
+                                        lemma_clause.push(lit);
+                                        for &r in &reason_lits {
+                                            lemma_clause.push(r.negate());
+                                        }
+                                        theory.record_lemma(&lemma_clause);
+                                    }
+                                    if !self.trail.is_assigned(lit.var()) {
+                                        let clause_id =
+                                            self.add_theory_reason_clause(&reason_lits, lit);
+                                        self.incr.theory_reason_clauses += 1;
+                                        self.trail.assign_propagation(lit, clause_id);
+                                    }
+                                }
+                            }
+                        } else {
+                            for lit in lits {
+                                if !self.trail.is_assigned(lit.var()) {
+                                    if !self.incr.theory_prop_reasons.is_empty() {
+                                        self.incr.theory_prop_reasons.remove(&lit.var());
+                                    }
+                                    self.trail.assign_theory(lit);
                                 }
                             }
                         }
@@ -867,7 +979,9 @@ impl Solver {
             // unit-clause lemma; the certified gate's congruence-closure
             // check verifies it (e.g. a reflexivity fact `t = t` verifies,
             // anything contingent fails and the certification declines).
-            theory.record_lemma(core::slice::from_ref(&lit));
+            if theory.records_lemmas() {
+                theory.record_lemma(core::slice::from_ref(&lit));
+            }
             // The theory's view was just rewound to level 0, so a unit may now
             // collide with a pre-existing level-0 fact.
             match self.trail.lit_value(lit) {

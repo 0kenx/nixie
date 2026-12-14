@@ -10,7 +10,7 @@
 // from the crate prelude without it (the glob is unused under `std`).
 use super::{
     DiseqPairTrailEntry, ENode, ENodeFingerprint, EqAtomWatch, EufSolver, FunctionProperties,
-    MergeEdge, MergeReason, SigTrailEntry, ordered_pair,
+    MergeReason, NO_PROOF_PARENT, ProofParent, SigTrailEntry, ordered_pair,
 };
 #[cfg(not(feature = "std"))]
 use crate::prelude::*;
@@ -97,31 +97,55 @@ impl EufSolver {
         flattened
     }
 
-    /// Append a merge edge to `node`'s proof-forest adjacency list, recording the
-    /// insertion on `proof_trail` when a scope is active so `pop()` can remove it.
-    ///
-    /// Trailing is gated on `proof_trail_limits` being non-empty (i.e. at least one
-    /// `push` outstanding), mirroring the sig-trail discipline: at the base level
-    /// edges are permanent and need no undo record.
+    /// Re-root `x`'s proof tree at `x` by reversing every parent pointer along
+    /// the path from `x` up to its current root, returning that previous root.
     #[inline]
-    fn add_proof_edge(&mut self, node: u32, edge: MergeEdge) {
-        self.proof_forest[node as usize].push(edge);
-        if !self.proof_trail_limits.is_empty() {
-            self.proof_trail.push(node);
+    pub(super) fn re_root_proof(&mut self, x: u32) -> u32 {
+        let mut prev = NO_PROOF_PARENT;
+        let mut prev_reason = ProofParent::ROOT.reason;
+        let mut cur = x;
+        loop {
+            let entry = self.proof_parent[cur as usize];
+            let next = entry.parent;
+            let next_reason = entry.reason;
+            self.proof_parent[cur as usize] = ProofParent {
+                parent: prev,
+                reason: prev_reason,
+            };
+            if next == NO_PROOF_PARENT {
+                return cur;
+            }
+            prev = cur;
+            prev_reason = next_reason;
+            cur = next;
         }
     }
 
-    /// Hand out the next derivation-order stamp. Both directed edges of a single
-    /// merge must share one stamp, so callers take it once per merge. Saturates
-    /// instead of wrapping: a wrap would make old edges look newer than recent
-    /// ones and break the derivation order `try_explain_equality` depends on.
-    /// Saturation only makes the last stamps compare equal, which costs
-    /// explanation quality rather than soundness, and is unreachable in practice.
+    /// Connect two distinct proof trees by re-rooting `src`'s tree and pointing
+    /// `src` to `dst` with `reason`, trailing `(src, old_root)` when in scope.
+    ///
+    /// Caller must guarantee `src` and `dst` currently belong to distinct
+    /// equivalence classes (disjoint trees), so adding the edge preserves the
+    /// forest invariant and the path between any two equal nodes stays unique.
     #[inline]
-    fn next_proof_stamp(&mut self) -> u32 {
-        let s = self.proof_stamp;
-        self.proof_stamp = self.proof_stamp.saturating_add(1);
-        s
+    fn merge_proof_edge(&mut self, src: u32, dst: u32, reason: MergeReason) {
+        let old_root = self.re_root_proof(src);
+        self.proof_parent[src as usize] = ProofParent {
+            parent: dst,
+            reason,
+        };
+        if !self.proof_trail_limits.is_empty() {
+            self.proof_trail.push((src, old_root));
+        }
+    }
+
+    /// LIFO undo of [`Self::merge_proof_edge`]: sever `src`'s edge to its
+    /// parent and re-root at `old_root`, restoring every reversed edge along
+    /// `old_root -> … -> src` with its original reason.
+    #[inline]
+    pub(super) fn unmerge_proof_edge(&mut self, src: u32, old_root: u32) {
+        self.proof_parent[src as usize] = ProofParent::ROOT;
+        let _ = self.re_root_proof(old_root);
     }
 
     /// Append `entry` to `node`'s use-list, recording the append on
@@ -285,7 +309,6 @@ impl EufSolver {
     /// current argument classes, and a shared index would outlive the `pop()` that
     /// retracts them.
     pub(super) fn merge_congruent(&mut self, node: u32, other: u32) {
-        self.explain.cache.clear();
         self.pending.push((
             node,
             other,
@@ -318,45 +341,19 @@ impl EufSolver {
                 continue;
             }
 
-            // Record the merge in the proof forest (for explanation generation).
-            // Trailed so pop() removes these edges even when a and b pre-existed
-            // the current scope.
-            //
-            // Both assertion *and* congruence edges are appended here – i.e. only
-            // once the union below is actually going to happen. Adding an edge for
-            // a merge that is subsequently skipped (because the two classes were
-            // joined in the meantime by another propagation) would leave the proof
-            // forest with two distinct paths between the same pair of nodes, and
-            // `explain_equality`'s path search could then justify a congruence by a
-            // route that runs through the very edge being explained.
-            let stamp = self.next_proof_stamp();
-            self.add_proof_edge(
-                a,
-                MergeEdge {
-                    other: b,
-                    reason: reason.clone(),
-                    stamp,
-                },
-            );
-            self.add_proof_edge(
-                b,
-                MergeEdge {
-                    other: a,
-                    reason,
-                    stamp,
-                },
-            );
-            // The forest just grew an edge, so every cached explanation may now be
-            // longer than the shortest path.  Drop the cache rather than serve a
-            // stale (still sound, but needlessly large) answer.
-            self.explain.cache.clear();
-
-            // Union the classes
+            // Union the classes first so we re-root the losing (smaller-rank)
+            // tree and attach it under the winner's endpoint (Nieuwenhuis &
+            // Oliveras, RTA 2005).  Both assertion and congruence edges are
+            // recorded only here – after `root_a != root_b` is confirmed – so
+            // every equivalence class is a single proof tree and the path
+            // between any two equal nodes is unique.
             self.uf.union(root_a, root_b);
             let new_root = self.uf.find(root_a);
 
             // Congruence closure: check for new merges
             let other_root = if new_root == root_a { root_b } else { root_a };
+            let (src, dst) = if other_root == root_a { (a, b) } else { (b, a) };
+            self.merge_proof_edge(src, dst, reason);
 
             // ======== Distinct-value merge check (Z3 `are_distinct`) ========
             //

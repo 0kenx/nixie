@@ -128,6 +128,10 @@ pub(crate) struct Round<'a> {
     pub(crate) sparse_dl: bool,
     /// Whether the goal has set or bag terms (arms their element propagation).
     pub(crate) has_set_or_bag_terms: bool,
+    /// Whether theory lemmas must be logged (certified or proof-producing mode,
+    /// issue #146). When `false`, the search skips per-propagation lemma
+    /// recording and computes EUF equality-atom explanations on demand.
+    pub(crate) record_lemmas: bool,
 }
 
 /// What the round reports back to the solver: the statistics it counts in
@@ -295,6 +299,37 @@ pub(crate) struct ScopeMemos {
     /// Scope markers into `asserted_arith_eq_trail`, parallel to
     /// `level_stack`.
     pub(super) asserted_arith_eq_marks: Vec<usize>,
+    /// Direct-indexed on-demand justifications for lazily propagated EUF
+    /// equality atoms (`Var::index() -> Option<(Lit, LazyEqJustification)>`,
+    /// issue #146). Rewound on backtrack via `lazy_eq_trail` / `lazy_eq_marks`.
+    pub(super) lazy_eq_reasons: Vec<Option<(Lit, LazyEqJustification)>>,
+    /// Undo trail for `lazy_eq_reasons` mutations: `(var, previous_slot)`.
+    pub(super) lazy_eq_trail: Vec<(Var, Option<(Lit, LazyEqJustification)>)>,
+    /// Scope checkpoints into `lazy_eq_trail`, parallel to `level_stack`.
+    pub(super) lazy_eq_marks: Vec<usize>,
+}
+
+/// On-demand justification stored for a lazily propagated EUF equality atom
+/// (Nieuwenhuis & Oliveras, RTA 2005; issue #146).
+#[derive(Debug, Clone)]
+pub(super) enum LazyEqJustification {
+    /// `a` and `b` are equal in the EUF proof forest.
+    Equal { a: u32, b: u32 },
+    /// `a` and `b` are separated by the captured disequality (`a == side_a`,
+    /// `b == side_b`, and `diseq_reason` asserts `side_a != side_b`).
+    Diseq {
+        a: u32,
+        b: u32,
+        side_a: u32,
+        side_b: u32,
+        diseq_reason: TermId,
+    },
+    /// `a` and `b` belong to classes carrying distinct ground value witnesses
+    /// (`a == wa` and `b == wb`, with `value(wa) != value(wb)`).
+    ValueApart { a: u32, wa: u32, b: u32, wb: u32 },
+    /// Pre-materialized antecedents captured before `euf.reset()` inside
+    /// `resync_theory_state` so live explanations survive a mid-search reset.
+    Materialized(smallvec::SmallVec<[Lit; 8]>),
 }
 
 /// Event-driven occurrence index for [`super::TheoryManager::derive_arith_bound_propagations`]
@@ -371,6 +406,9 @@ impl ScopeMemos {
             asserted_arith_eqs: FxHashSet::default(),
             asserted_arith_eq_trail: Vec::new(),
             asserted_arith_eq_marks: vec![0],
+            lazy_eq_reasons: Vec::new(),
+            lazy_eq_trail: Vec::new(),
+            lazy_eq_marks: vec![0],
         }
     }
 }

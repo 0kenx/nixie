@@ -235,23 +235,122 @@ enum MinimizeReason {
 }
 
 impl Solver {
-    /// Fetch and cache the lazy antecedent tail for a `Reason::Theory`
-    /// variable within the current conflict's minimization/shrink pass.
+    /// Clear the per-conflict cache of expanded `Reason::Theory` tails when
+    /// non-empty (one branch, zero work on CNF / non-lazy solves).
+    #[inline]
+    fn clear_mini_theory_cache(&mut self) {
+        if !self.analysis.mini_theory_cache.is_empty() {
+            self.analysis.mini_theory_cache.clear();
+            self.analysis.mini_theory_index.clear();
+        }
+    }
+
+    /// Cache on-demand theory explanations that conflict analysis actually
+    /// resolved through as deletable Local-tier clauses so BCP can reuse hot
+    /// conflict-participating EUF lemmas across backtracks without materializing
+    /// the ~98% of propagations analysis never reads (issue #146).
+    fn flush_resolved_lazy_reasons(&mut self) {
+        if self.analysis.resolved_lazy_reasons.is_empty() {
+            return;
+        }
+        let batch = core::mem::take(&mut self.analysis.resolved_lazy_reasons);
+        for (lit, reasons) in batch {
+            if !self.theory_lazy_reasons_enabled() && !reasons.is_empty() {
+                let _ = self.add_theory_reason_clause(&reasons, lit);
+                self.incr.theory_reason_clauses += 1;
+            }
+        }
+    }
+
+    /// Resolve and cache the antecedent tail (in **FALSE** form, `¬r_i`) for a
+    /// `Reason::Theory` variable within the current conflict (issues #177, #146).
     ///
-    /// Returns `None` under LRAT, when a proof is connected, or when no tail
-    /// is recorded (missing/stale entry -> treated like a decision).
-    fn minimize_cache_theory_tail(&mut self, var: Var) -> Option<u32> {
-        if self.lrat {
+    /// Lookup order:
+    /// 1. Per-conflict cache (`mini_theory_index` / `mini_theory_cache`).
+    /// 2. Eagerly stored lazy tail (`theory_prop_reasons`, past the 1 M switch).
+    /// 3. On-demand callback (`theory.explain_propagation(lit)`), verifying
+    ///    that every returned antecedent is currently TRUE on the trail and
+    ///    assigned strictly earlier than `var`.
+    ///
+    /// Returns `None` under LRAT, when a proof is connected, or when no valid
+    /// explanation is available (treated like a decision).
+    fn resolve_theory_reason_tail(
+        &mut self,
+        var: Var,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) -> Option<u32> {
+        if self.lrat || self.proof.is_some() {
             return None;
         }
         if let Some(&slot) = self.analysis.mini_theory_index.get(&var) {
             return Some(slot);
         }
-        let tail = self.theory_reason_tail(var)?.clone();
+        if let Some(tail) = self.theory_reason_tail(var) {
+            let slot = self.analysis.mini_theory_cache.len() as u32;
+            self.analysis.mini_theory_cache.push(tail.clone());
+            self.analysis.mini_theory_index.insert(var, slot);
+            return Some(slot);
+        }
+        let th = theory.as_deref_mut()?;
+        let lit = match self.trail.lit_value(Lit::pos(var)) {
+            LBool::True => Lit::pos(var),
+            LBool::False => Lit::neg(var),
+            LBool::Undef => return None,
+        };
+        let var_pos = self.trail.trail_index(var);
+        let var_lvl = self.trail.level(var);
+        let reasons = th.explain_propagation(lit)?;
+        let mut tail: SmallVec<[Lit; 8]> = SmallVec::with_capacity(reasons.len());
+        let mut max_reason_lvl = 0u32;
+        for &r in &reasons {
+            if !self.trail.lit_value(r).is_true() || self.trail.trail_index(r.var()) >= var_pos {
+                return None;
+            }
+            let rl = self.trail.level(r.var());
+            if rl > max_reason_lvl {
+                max_reason_lvl = rl;
+            }
+            tail.push(r.negate());
+        }
+        if !reasons.is_empty() && max_reason_lvl == var_lvl && !self.theory_lazy_reasons_enabled() {
+            self.analysis.resolved_lazy_reasons.push((lit, reasons));
+        }
         let slot = self.analysis.mini_theory_cache.len() as u32;
         self.analysis.mini_theory_cache.push(tail);
         self.analysis.mini_theory_index.insert(var, slot);
         Some(slot)
+    }
+
+    /// Re-level an in-flight 1-UIP resolution when the lone remaining literal
+    /// at `current_level` was an unconditional (empty-reason) lazy theory fact:
+    /// removing it leaves only lower-level literals in `learnt[1..]`, so
+    /// resolution resumes at the highest remaining level (or returns `false`
+    /// if none sits above level 0 -> root-level UNSAT).
+    fn relevel_after_empty_uip(&mut self, current_level: &mut u32, counter: &mut i32) -> bool {
+        let mut max_lvl = 0u32;
+        for &l in &self.analysis.learnt[1..] {
+            let lv = self.trail.level(l.var());
+            if lv > max_lvl {
+                max_lvl = lv;
+            }
+        }
+        if max_lvl == 0 {
+            return false;
+        }
+        *current_level = max_lvl;
+        self.analysis.current_conflict_level = max_lvl;
+        let mut w = 1;
+        for r in 1..self.analysis.learnt.len() {
+            let l = self.analysis.learnt[r];
+            if self.trail.level(l.var()) == max_lvl {
+                *counter += 1;
+            } else {
+                self.analysis.learnt[w] = l;
+                w += 1;
+            }
+        }
+        self.analysis.learnt.truncate(w);
+        true
     }
 }
 
@@ -359,6 +458,24 @@ impl Solver {
     }
 
     pub(super) fn analyze(&mut self, conflict: ClauseId) -> (u32, SmallVec<[Lit; 32]>) {
+        let mut no_theory: Option<&mut dyn TheoryCallback> = None;
+        self.analyze_impl(conflict, &mut no_theory)
+    }
+
+    pub(super) fn analyze_with_theory(
+        &mut self,
+        conflict: ClauseId,
+        theory: &mut dyn TheoryCallback,
+    ) -> (u32, SmallVec<[Lit; 32]>) {
+        let mut th = Some(theory);
+        self.analyze_impl(conflict, &mut th)
+    }
+
+    fn analyze_impl(
+        &mut self,
+        conflict: ClauseId,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) -> (u32, SmallVec<[Lit; 32]>) {
         #[cfg(feature = "bcp-stats")]
         {
             use crate::diag_bcp::analysis::*;
@@ -813,17 +930,122 @@ impl Solver {
 
             counter -= 1;
             if counter == 0 {
+                if self.trail.reason(next_lit.var()) == Reason::Theory
+                    && let Some(slot) = self.resolve_theory_reason_tail(next_lit.var(), theory)
+                    && self.analysis.mini_theory_cache[slot as usize].is_empty()
+                {
+                    if !self.relevel_after_empty_uip(&mut current_level, &mut counter) {
+                        for &v in &vars_to_bump {
+                            self.analysis.seen[v.index()] = false;
+                        }
+                        self.clear_analyzed_levels();
+                        self.clear_mini_theory_cache();
+                        return (0, SmallVec::new());
+                    }
+                    index = self.trail.assignments().len();
+                    let Some(re_next) = Self::analyze_scan_pivot(
+                        &self.analysis.seen,
+                        &self.trail,
+                        &mut index,
+                        current_level,
+                    ) else {
+                        break 'resolve;
+                    };
+                    p = Some(re_next);
+                    counter -= 1;
+                    if counter == 0 {
+                        break 'resolve;
+                    }
+                    let mut pivot = re_next.var();
+                    loop {
+                        match self.trail.reason(pivot) {
+                            Reason::Propagation(c) => {
+                                reason_clause = c;
+                                break;
+                            }
+                            Reason::Theory => {
+                                let Some(slot) = self.resolve_theory_reason_tail(pivot, theory)
+                                else {
+                                    break 'resolve;
+                                };
+                                let tail_slot = slot as usize;
+                                {
+                                    let Solver {
+                                        trail,
+                                        lrat,
+                                        analysis:
+                                            state::Analysis {
+                                                seen,
+                                                learnt,
+                                                seen_levels,
+                                                seen_level_count,
+                                                seen_level_trail,
+                                                otfs_analyzed,
+                                                mini_theory_cache,
+                                                ..
+                                            },
+                                        ..
+                                    } = self;
+                                    let otfs_armed_here = otfs_armed;
+                                    let mut lrat_units: SmallVec<[i32; 4]> = SmallVec::new();
+                                    {
+                                        let mut mark = AnalysisMark {
+                                            seen: &mut seen[..],
+                                            trail,
+                                            learnt,
+                                            seen_levels,
+                                            seen_level_count: &mut seen_level_count[..],
+                                            seen_level_trail: &mut seen_level_trail[..],
+                                            lrat: *lrat,
+                                            lrat_units: &mut lrat_units,
+                                            otfs_analyzed,
+                                            otfs_armed: otfs_armed_here,
+                                        };
+                                        for &lit in &mini_theory_cache[tail_slot] {
+                                            mark.mark_antecedent(
+                                                lit,
+                                                current_level,
+                                                &mut counter,
+                                                &mut vars_to_bump,
+                                            );
+                                        }
+                                    }
+                                    for dimacs in lrat_units {
+                                        self.lrat_ids.unit_chain.push(self.proof_unit_id(dimacs));
+                                    }
+                                }
+                                let Some(next) = Self::analyze_scan_pivot(
+                                    &self.analysis.seen,
+                                    &self.trail,
+                                    &mut index,
+                                    current_level,
+                                ) else {
+                                    break 'resolve;
+                                };
+                                p = Some(next);
+                                counter -= 1;
+                                if counter == 0 {
+                                    break 'resolve;
+                                }
+                                pivot = next.var();
+                            }
+                            _ => break 'resolve,
+                        }
+                    }
+                    resolved += 1;
+                    continue 'resolve;
+                }
                 break 'resolve;
             }
 
             // Dispatch on the pivot's reason. A stored clause re-enters the
             // outer loop. A **lazily explained** theory propagation is
-            // resolved through inline: its stored tail is exactly what a
-            // materialized reason clause would have carried after its head
-            // (the head itself – the pivot, TRUE on the trail – is resolved
-            // out and, unlike the clause path, needs no by-value skip because
-            // the tail never contains it). Several consecutive theory
-            // antecedents can chain before the next clause (or the UIP).
+            // resolved through inline: its stored/on-demand tail is exactly
+            // what a materialized reason clause would have carried after its
+            // head (the head itself – the pivot, TRUE on the trail – is
+            // resolved out and needs no by-value skip because the tail never
+            // contains it). Several consecutive theory antecedents can chain
+            // before the next clause (or the UIP).
             let mut pivot = next_lit.var();
             loop {
                 match self.trail.reason(pivot) {
@@ -832,12 +1054,13 @@ impl Solver {
                         break;
                     }
                     Reason::Theory => {
-                        let Some(tail) = self.theory_reason_tail(pivot).cloned() else {
+                        let Some(slot) = self.resolve_theory_reason_tail(pivot, theory) else {
                             // No lazy explanation available (proof connected
                             // mid-search, or a stale entry): treat like a
                             // decision and stop resolving, mirroring `_ =>`.
                             break 'resolve;
                         };
+                        let tail_slot = slot as usize;
                         {
                             let Solver {
                                 trail,
@@ -850,6 +1073,7 @@ impl Solver {
                                         seen_level_count,
                                         seen_level_trail,
                                         otfs_analyzed,
+                                        mini_theory_cache,
                                         ..
                                     },
                                 ..
@@ -869,7 +1093,7 @@ impl Solver {
                                     otfs_analyzed,
                                     otfs_armed: otfs_armed_here,
                                 };
-                                for &lit in &tail {
+                                for &lit in &mini_theory_cache[tail_slot] {
                                     mark.mark_antecedent(
                                         lit,
                                         current_level,
@@ -893,6 +1117,36 @@ impl Solver {
                         p = Some(next);
                         counter -= 1;
                         if counter == 0 {
+                            if self.trail.reason(next.var()) == Reason::Theory
+                                && let Some(uip_slot) =
+                                    self.resolve_theory_reason_tail(next.var(), theory)
+                                && self.analysis.mini_theory_cache[uip_slot as usize].is_empty()
+                            {
+                                if !self.relevel_after_empty_uip(&mut current_level, &mut counter) {
+                                    for &v in &vars_to_bump {
+                                        self.analysis.seen[v.index()] = false;
+                                    }
+                                    self.clear_analyzed_levels();
+                                    self.clear_mini_theory_cache();
+                                    return (0, SmallVec::new());
+                                }
+                                index = self.trail.assignments().len();
+                                let Some(re_next) = Self::analyze_scan_pivot(
+                                    &self.analysis.seen,
+                                    &self.trail,
+                                    &mut index,
+                                    current_level,
+                                ) else {
+                                    break 'resolve;
+                                };
+                                p = Some(re_next);
+                                counter -= 1;
+                                if counter == 0 {
+                                    break 'resolve;
+                                }
+                                pivot = re_next.var();
+                                continue;
+                            }
                             break 'resolve;
                         }
                         pivot = next.var();
@@ -953,7 +1207,9 @@ impl Solver {
             }
             tracing::debug!("[learnt] n={} {}", self.analysis.learnt.len(), ls);
         }
-        self.improve_learnt_clause(&mut vars_to_bump);
+        self.improve_learnt_clause_with_theory(&mut vars_to_bump, theory);
+        self.flush_resolved_lazy_reasons();
+        self.clear_mini_theory_cache();
 
         // Which decision structure receives the analysis signal this conflict?
         //
@@ -1344,7 +1600,12 @@ impl Solver {
     /// diagnostics and Don Knuth's `seen.count < 2` gate fire only at
     /// depth 0; the `v.trail <= l.seen.trail` early abort fires at every
     /// depth (its counter still only at depth 0).
-    fn minimize_classify(&mut self, lit: Lit, depth: u32) -> Result<MinimizeReason, bool> {
+    fn minimize_classify(
+        &mut self,
+        lit: Lit,
+        depth: u32,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) -> Result<MinimizeReason, bool> {
         #[cfg(feature = "bcp-stats")]
         {
             use crate::diag_bcp::analysis::*;
@@ -1372,11 +1633,7 @@ impl Solver {
         let reason = self.trail.reason(var);
         let no_reason = match reason {
             Reason::Propagation(_) => false,
-            Reason::Theory => {
-                self.lrat
-                    || (!self.analysis.mini_theory_index.contains_key(&var)
-                        && self.theory_reason_tail(var).is_none())
-            }
+            Reason::Theory => self.lrat || self.proof.is_some(),
             Reason::Decision => true,
         };
         if depth == 0 {
@@ -1438,7 +1695,10 @@ impl Solver {
                 Ok(MinimizeReason::Clause(cid))
             }
             Reason::Theory => {
-                let Some(slot) = self.minimize_cache_theory_tail(var) else {
+                let Some(slot) = self.resolve_theory_reason_tail(var, theory) else {
+                    if depth == 0 {
+                        self.analysis.mini_reject_no_reason += 1;
+                    }
                     return Err(false);
                 };
                 Ok(MinimizeReason::Theory(slot))
@@ -1492,8 +1752,19 @@ impl Solver {
     /// set is not mutated during analysis, so this equals the recursive
     /// form's per-node snapshot. Every frame starts with a live reason
     /// containing its true head; unavailable reasons fail the removal attempt.
+    #[cfg(test)]
     fn minimize_literal_plain(&mut self, lit: Lit, depth: u32) -> bool {
-        let root_reason = match self.minimize_classify(lit, depth) {
+        let mut no_theory: Option<&mut dyn TheoryCallback> = None;
+        self.minimize_literal_plain_with_theory(lit, depth, &mut no_theory)
+    }
+
+    fn minimize_literal_plain_with_theory(
+        &mut self,
+        lit: Lit,
+        depth: u32,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) -> bool {
+        let root_reason = match self.minimize_classify(lit, depth, theory) {
             Err(res) => return res,
             Ok(reason) => reason,
         };
@@ -1580,7 +1851,7 @@ impl Solver {
                 }
                 continue;
             };
-            match self.minimize_classify(child_lit.negate(), child_depth) {
+            match self.minimize_classify(child_lit.negate(), child_depth, theory) {
                 Err(true) => {} // early-true child: skip it
                 Err(false) => {
                     if let Some(frame) = stack.last_mut() {
@@ -1822,10 +2093,7 @@ impl Solver {
             }
         }
         self.lrat_ids.unit_analyzed.clear();
-        if !self.analysis.mini_theory_cache.is_empty() {
-            self.analysis.mini_theory_cache.clear();
-            self.analysis.mini_theory_index.clear();
-        }
+        self.clear_mini_theory_cache();
     }
 
     /// We use a recursive check: a literal l is redundant if its reason clause
@@ -1849,18 +2117,22 @@ impl Solver {
     /// Takes `vars_to_bump` so a successful shrink can add each block-UIP
     /// variable to the conflict's bump set exactly where cadical adds it to
     /// `analyzed` (`shrunken_block_uip`), ahead of the batch bump.
-    pub(super) fn improve_learnt_clause(&mut self, vars_to_bump: &mut SmallVec<[Var; 32]>) {
+    fn improve_learnt_clause_with_theory(
+        &mut self,
+        vars_to_bump: &mut SmallVec<[Var; 32]>,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) {
         if !self.config.enable_shrink {
-            self.minimize_learnt_clause();
+            self.minimize_learnt_clause_with_theory(theory);
             return;
         }
         if self.config.knobs.shrink_null {
             let saved = self.analysis.learnt.clone();
-            self.shrink_and_minimize_clause(vars_to_bump);
+            self.shrink_and_minimize_clause_with_theory(vars_to_bump, theory);
             self.analysis.learnt = saved;
-            self.minimize_learnt_clause();
+            self.minimize_learnt_clause_with_theory(theory);
         } else {
-            self.shrink_and_minimize_clause(vars_to_bump);
+            self.shrink_and_minimize_clause_with_theory(vars_to_bump, theory);
         }
     }
 
@@ -1929,7 +2201,17 @@ impl Solver {
     /// walk fails (an antecedent at a lower level is not removable, or a
     /// non-clausal reason is met), the block falls back to per-literal
     /// recursive minimization (`shrunken_block_no_uip`).
+    #[cfg(test)]
     pub(super) fn shrink_and_minimize_clause(&mut self, vars_to_bump: &mut SmallVec<[Var; 32]>) {
+        let mut no_theory: Option<&mut dyn TheoryCallback> = None;
+        self.shrink_and_minimize_clause_with_theory(vars_to_bump, &mut no_theory);
+    }
+
+    fn shrink_and_minimize_clause_with_theory(
+        &mut self,
+        vars_to_bump: &mut SmallVec<[Var; 32]>,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) {
         let n = self.analysis.learnt.len();
         if n <= 2 {
             // cadical gates on `size > 1`; a binary clause has a one-literal
@@ -2008,7 +2290,7 @@ impl Solver {
             } else {
                 dbg.multi_blocks += 1;
                 dbg.multi_block_lits += (i - j + 1) as u64;
-                let (s, m) = self.shrink_block(j, i, blevel, sentinel, vars_to_bump);
+                let (s, m) = self.shrink_block(j, i, blevel, sentinel, vars_to_bump, theory);
                 if s > 0 {
                     dbg.walk_success += 1;
                 } else {
@@ -2097,6 +2379,7 @@ impl Solver {
         blevel: u32,
         sentinel: Lit,
         vars_to_bump: &mut SmallVec<[Var; 32]>,
+        theory: &mut Option<&mut dyn TheoryCallback>,
     ) -> (u64, u64) {
         // Mark every block literal shrinkable; `open` counts undischarged
         // shrinkable literals.
@@ -2265,7 +2548,7 @@ impl Solver {
                     reason.iter().filter(|&&l| l != uip_lit).copied().collect()
                 }
                 Reason::Theory => {
-                    let Some(slot) = self.minimize_cache_theory_tail(uip_lit.var()) else {
+                    let Some(slot) = self.resolve_theory_reason_tail(uip_lit.var(), theory) else {
                         failed = true;
                         break;
                     };
@@ -2290,7 +2573,7 @@ impl Solver {
                     failed = true;
                     break;
                 }
-                match self.shrink_literal(lit, blevel) {
+                match self.shrink_literal(lit, blevel, theory) {
                     ShrinkStep::Fail => {
                         failed = true;
                         break;
@@ -2336,7 +2619,7 @@ impl Solver {
             // still individually justified; it merely saves less.
             for k in start..=end {
                 let lit = self.analysis.learnt[k];
-                if self.minimize_literal_plain(lit.negate(), 0) {
+                if self.minimize_literal_plain_with_theory(lit.negate(), 0, theory) {
                     self.analysis.learnt[k] = sentinel;
                     minimized += 1;
                 } else {
@@ -2406,7 +2689,12 @@ impl Solver {
     /// already-shrinkable ones, and lower-level literals that are (or probe)
     /// removable; `Fail` aborts the block walk (a lower-level antecedent that
     /// is not removable).
-    fn shrink_literal(&mut self, lit: Lit, blevel: u32) -> ShrinkStep {
+    fn shrink_literal(
+        &mut self,
+        lit: Lit,
+        blevel: u32,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) -> ShrinkStep {
         if self.trail.lit_val(lit) >= 0 {
             return ShrinkStep::Fail;
         }
@@ -2424,7 +2712,7 @@ impl Solver {
                 return ShrinkStep::Skip;
             }
             // `shrink > 2`: try minimization for lower-level antecedents.
-            if self.minimize_literal_plain(lit.negate(), 1) {
+            if self.minimize_literal_plain_with_theory(lit.negate(), 1, theory) {
                 return ShrinkStep::Skip;
             }
             self.analysis.shrink_fail_low += 1;
@@ -2449,7 +2737,10 @@ impl Solver {
         ShrinkStep::NewlyShrinkable
     }
 
-    pub(super) fn minimize_learnt_clause(&mut self) {
+    fn minimize_learnt_clause_with_theory(
+        &mut self,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) {
         if self.analysis.learnt.len() <= 2 {
             // Don't minimize very small clauses
             return;
@@ -2494,7 +2785,7 @@ impl Solver {
 
             let mut kept: SmallVec<[Lit; 32]> = SmallVec::new();
             for &lit in &order {
-                if self.minimize_literal_plain(lit.negate(), 0) {
+                if self.minimize_literal_plain_with_theory(lit.negate(), 0, theory) {
                     self.stats.literals_removed += 1;
                 } else {
                     self.mf_set(lit.var(), MF_KEEP);
@@ -2515,9 +2806,28 @@ impl Solver {
     }
 
     /// Analyze a theory conflict (given as a list of literals that are all false)
+    #[cfg(test)]
     pub(super) fn analyze_theory_conflict(
         &mut self,
         conflict_lits: &[Lit],
+    ) -> (u32, SmallVec<[Lit; 32]>) {
+        let mut no_theory: Option<&mut dyn TheoryCallback> = None;
+        self.analyze_theory_conflict_impl(conflict_lits, &mut no_theory)
+    }
+
+    pub(super) fn analyze_theory_conflict_with_theory(
+        &mut self,
+        conflict_lits: &[Lit],
+        theory: &mut dyn TheoryCallback,
+    ) -> (u32, SmallVec<[Lit; 32]>) {
+        let mut th = Some(theory);
+        self.analyze_theory_conflict_impl(conflict_lits, &mut th)
+    }
+
+    fn analyze_theory_conflict_impl(
+        &mut self,
+        conflict_lits: &[Lit],
+        theory: &mut Option<&mut dyn TheoryCallback>,
     ) -> (u32, SmallVec<[Lit; 32]>) {
         // A well-formed theory conflict clause is fully falsified – every literal
         // is assigned false on the trail – which is what makes the 1-UIP
@@ -2563,7 +2873,7 @@ impl Solver {
         // against `decision_level()` would then leave the asserting literal at
         // or below the backtrack level and corrupt the trail via an in-place
         // re-assignment in `learn_clause`. See the companion note in `analyze`.
-        let current_level = {
+        let mut current_level = {
             let mut lvl = 0;
             for &lit in conflict_lits {
                 let l = self.trail.level(lit.var());
@@ -2695,13 +3005,15 @@ impl Solver {
                 }
             } else if counter > 0
                 && let Reason::Theory = self.trail.reason(var)
-                && let Some(tail) = self.theory_reason_tail(var).cloned()
+                && let Some(slot) = self.resolve_theory_reason_tail(var, theory)
             {
                 // Lazily explained theory propagation: resolve through the
-                // stored tail (exactly the literals a materialized reason
-                // clause would carry after its head; the head – the TRUE
+                // stored/on-demand tail (exactly the literals a materialized
+                // reason clause would carry after its head; the head – the TRUE
                 // literal `current_lit` – is absent, so no skip is needed).
-                for &lit in &tail {
+                let tail_len = self.analysis.mini_theory_cache[slot as usize].len();
+                for ti in 0..tail_len {
+                    let lit = self.analysis.mini_theory_cache[slot as usize][ti];
                     let reason_var = lit.var();
                     let level = self.trail.level(reason_var);
 
@@ -2717,6 +3029,21 @@ impl Solver {
                         }
                     }
                 }
+            } else if counter == 0
+                && self.trail.reason(var) == Reason::Theory
+                && let Some(slot) = self.resolve_theory_reason_tail(var, theory)
+                && self.analysis.mini_theory_cache[slot as usize].is_empty()
+            {
+                if !self.relevel_after_empty_uip(&mut current_level, &mut counter) {
+                    for &v in &vars_to_bump {
+                        self.analysis.seen[v.index()] = false;
+                    }
+                    self.clear_analyzed_levels();
+                    self.clear_mini_theory_cache();
+                    return (0, SmallVec::new());
+                }
+                index = self.trail.assignments().len();
+                p = None;
             }
         }
 
@@ -2736,7 +3063,9 @@ impl Solver {
 
         // Improve (shrink/minimize) the learned clause before the bump batch,
         // mirroring `analyze` (block-UIP vars join the bump set).
-        self.improve_learnt_clause(&mut vars_to_bump);
+        self.improve_learnt_clause_with_theory(&mut vars_to_bump, theory);
+        self.flush_resolved_lazy_reasons();
+        self.clear_mini_theory_cache();
 
         // Compute the real LBD from the FINAL learned clause literals (post-minimization),
         // matching the standard Glucose definition rather than using the larger
@@ -2921,10 +3250,30 @@ impl Solver {
         assumptions: &[Lit],
         conflict_idx: usize,
     ) -> Vec<Lit> {
+        let mut no_theory: Option<&mut dyn TheoryCallback> = None;
+        self.extract_assumption_core_impl(assumptions, conflict_idx, &mut no_theory)
+    }
+
+    pub(super) fn extract_assumption_core_with_theory(
+        &mut self,
+        assumptions: &[Lit],
+        conflict_idx: usize,
+        theory: &mut dyn TheoryCallback,
+    ) -> Vec<Lit> {
+        let mut th = Some(theory);
+        self.extract_assumption_core_impl(assumptions, conflict_idx, &mut th)
+    }
+
+    fn extract_assumption_core_impl(
+        &mut self,
+        assumptions: &[Lit],
+        conflict_idx: usize,
+        theory: &mut Option<&mut dyn TheoryCallback>,
+    ) -> Vec<Lit> {
         let failed = assumptions[conflict_idx];
         // Only assumptions asserted up to (and including) the failure can be on
         // the trail and thus contribute.
-        self.analyze_final_core(&[failed], &[failed], &assumptions[..=conflict_idx])
+        self.analyze_final_core(&[failed], &[failed], &assumptions[..=conflict_idx], theory)
     }
 
     /// Shared "analyze final" implementation (à la MiniSat `analyzeFinal`).
@@ -2942,6 +3291,7 @@ impl Solver {
         seed: &[Lit],
         include: &[Lit],
         assumptions: &[Lit],
+        theory: &mut Option<&mut dyn TheoryCallback>,
     ) -> Vec<Lit> {
         use crate::prelude::{HashMap, HashSet};
 
@@ -2999,10 +3349,12 @@ impl Solver {
                 }
                 Reason::Theory => {
                     // A lazily explained theory propagation: resolve through
-                    // its stored antecedent tail so every assumption that drove
-                    // the theory deduction is attributed into the core.
-                    if let Some(tail) = self.theory_reason_tail(var).cloned() {
-                        for lit in tail {
+                    // its stored/on-demand antecedent tail so every assumption
+                    // that drove the theory deduction is attributed into the core.
+                    if let Some(slot) = self.resolve_theory_reason_tail(var, theory) {
+                        let tail_len = self.analysis.mini_theory_cache[slot as usize].len();
+                        for ti in 0..tail_len {
+                            let lit = self.analysis.mini_theory_cache[slot as usize][ti];
                             let av = lit.var();
                             if self.trail.level(av) > 0 {
                                 let avi = av.index();
@@ -3049,6 +3401,8 @@ impl Solver {
                 self.analysis.seen[vi] = false;
             }
         }
+        self.clear_mini_theory_cache();
+        self.analysis.resolved_lazy_reasons.clear();
 
         core
     }
