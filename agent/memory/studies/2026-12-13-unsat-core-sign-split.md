@@ -132,6 +132,7 @@ paired rows above are the measurement.
    no free variable and no internal split, and each branch's conflict is a
    clause of its own size.  (b) is Z3's shape and the one the
    branch-and-bound request already uses; it changes the search and needs
-   its own paired run.
+   its own paired run.  Tried the next day and reverted – it dead-ends on basic free
+   variables: `2026-12-14-sign-split-handoff.md`.
 2. Core validity as a standing oracle: `arith_unsat_core_replays_as_unsat_
    fuzz` is cheap enough to widen (seeds, steps, term pool).

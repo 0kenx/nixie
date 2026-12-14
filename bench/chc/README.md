@@ -44,6 +44,10 @@ and the precision leads that follow from the fix.  `nixie.tsv` now records 2 287
 (`LIA-Lin` 1 115, `LIA` 1 111, `LRA-Lin` 61) on a host quieter than the
 2 250 before it:
 [`agent/memory/studies/2026-12-13-unsat-core-sign-split.md`](../../agent/memory/studies/2026-12-13-unsat-core-sign-split.md).
+Handing that split to CDCL through the branch-request channel ends the
+solve in milliseconds: every free variable the split sees is basic, and the
+minted atom bounds its definition, not the variable – measured, reverted:
+[`agent/memory/studies/2026-12-14-sign-split-handoff.md`](../../agent/memory/studies/2026-12-14-sign-split-handoff.md).
 
 ## Files
 
