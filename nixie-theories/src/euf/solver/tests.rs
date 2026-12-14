@@ -1531,3 +1531,92 @@ fn value_ids_never_reused_across_declares() {
     let i2 = s.fresh_value_id();
     assert_ne!(i1, i2, "fresh ids are unique");
 }
+
+// ========  ========
+// The parent-pointer proof forest (Nieuwenhuis & Oliveras, RTA 2005;
+// issue #146): every equal pair explains through a unique tree path, and a
+// pop rewinds the re-rooting bit-identically.
+// ========  ========
+
+/// Sorted reason set of an explanation (order is irrelevant to callers).
+fn sorted_expl(s: &mut EufSolver, a: u32, b: u32) -> Vec<TermId> {
+    let mut v = s.try_explain_eq(a, b).expect("an equal pair explains");
+    v.sort_by_key(|t| t.raw());
+    v.dedup();
+    v
+}
+
+#[test]
+fn proof_forest_explains_every_pair_of_a_chain_through_re_rooting() {
+    let mut s = EufSolver::new();
+    let a = s.intern(TermId::new(1));
+    let b = s.intern(TermId::new(2));
+    let c = s.intern(TermId::new(3));
+    let d = s.intern(TermId::new(4));
+    s.merge(a, b, TermId::new(10)).unwrap_or(());
+    s.merge(c, d, TermId::new(11)).unwrap_or(());
+    s.merge(b, c, TermId::new(12)).unwrap_or(());
+    // One class; every pair explains to exactly the assertions on its path.
+    for (x, y) in [(a, b), (b, c), (c, d), (a, c), (b, d), (a, d)] {
+        assert!(s.are_equal(x, y), "{x} = {y} must hold");
+    }
+    assert_eq!(sorted_expl(&mut s, a, b), vec![TermId::new(10)]);
+    assert_eq!(sorted_expl(&mut s, b, c), vec![TermId::new(12)]);
+    assert_eq!(sorted_expl(&mut s, c, d), vec![TermId::new(11)]);
+    assert_eq!(
+        sorted_expl(&mut s, a, c),
+        vec![TermId::new(10), TermId::new(12)]
+    );
+    assert_eq!(
+        sorted_expl(&mut s, b, d),
+        vec![TermId::new(11), TermId::new(12)]
+    );
+    assert_eq!(
+        sorted_expl(&mut s, a, d),
+        vec![TermId::new(10), TermId::new(11), TermId::new(12)]
+    );
+}
+
+/// A pop undoes the proof-tree re-rooting exactly: after a scoped merge is
+/// retracted the surviving pre-scope pairs still explain to their original
+/// reasons and the retracted equality no longer explains at all.
+#[test]
+fn pop_restores_the_proof_forest_bit_identically() {
+    use crate::theory::Theory;
+    let mut s = EufSolver::new();
+    let a = s.intern(TermId::new(1));
+    let b = s.intern(TermId::new(2));
+    let c = s.intern(TermId::new(3));
+    s.merge(a, b, TermId::new(10)).unwrap_or(());
+    let before = sorted_expl(&mut s, a, b);
+
+    s.push();
+    // Re-roots the {a,b} tree at b and attaches it to c.
+    s.merge(b, c, TermId::new(11)).unwrap_or(());
+    assert_eq!(
+        sorted_expl(&mut s, a, c),
+        vec![TermId::new(10), TermId::new(11)]
+    );
+    s.pop();
+
+    assert!(!s.are_equal(a, c), "the scoped merge is retracted");
+    assert!(
+        s.try_explain_eq(a, c).is_none(),
+        "unequal pairs do not explain"
+    );
+    assert_eq!(
+        sorted_expl(&mut s, a, b),
+        before,
+        "the pre-scope pair explains exactly as it did before the re-rooting"
+    );
+
+    // A second identical scoped merge after the pop must explain identically.
+    s.push();
+    s.merge(b, c, TermId::new(11)).unwrap_or(());
+    assert_eq!(
+        sorted_expl(&mut s, a, c),
+        vec![TermId::new(10), TermId::new(11)]
+    );
+    s.pop();
+    assert_eq!(sorted_expl(&mut s, a, b), before);
+}
