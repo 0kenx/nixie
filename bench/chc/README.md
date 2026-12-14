@@ -54,6 +54,11 @@ exported conflicts: the union always, the last side – the old clause – in
 lead closes by measurement, and the conflict dump that could not run it is
 repaired):
 [`agent/memory/studies/2026-12-14-split-core-measurement.md`](../../agent/memory/studies/2026-12-14-split-core-measurement.md).
+The largest unsolved family, `sally/oral_messages` (117 tasks, 4 solved): its
+edge is about seven tasks wide, its two shapes each need one of the two
+projects the final-check study named, and the line the profiler blames there
+costs nothing to skip:
+[`agent/memory/studies/2026-12-15-oral-messages.md`](../../agent/memory/studies/2026-12-15-oral-messages.md).
 
 ## Files
 

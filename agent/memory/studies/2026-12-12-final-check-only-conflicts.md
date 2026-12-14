@@ -219,6 +219,9 @@ and equality chains with composite reasons in the eager layer. Until then
 the `LRA-Lin` slow-query class (155 `sally` tasks, `vmt/cav12`) is out of
 reach, and the Spacer-side leads of the previous study are the ones to
 take.
+Three days later the largest of those families was measured against this
+conclusion – same profile, an edge about seven tasks wide, one
+micro-optimisation tried and reverted: `2026-12-15-oral-messages.md`.
 
 ## Reproduction
 
