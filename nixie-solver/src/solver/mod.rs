@@ -15,6 +15,7 @@ pub(super) mod check_ff;
 pub(super) mod check_nlsat;
 pub(super) mod check_trans;
 pub(super) mod config;
+pub(super) mod distinct_hall;
 pub(super) mod dt_axioms;
 mod dt_refinement;
 pub(super) mod encode;
@@ -629,6 +630,8 @@ impl Solver {
                 next_distinct_id: 0,
                 has_injective_distinct: false,
                 injective_distinct_specs: Vec::new(),
+                numeric_distinct_specs: Vec::new(),
+                hall_lemmas: FxHashSet::default(),
                 colocated_split_done: FxHashSet::default(),
                 distinct_guard_clauses: FxHashSet::default(),
                 colocated_rounds: 0,

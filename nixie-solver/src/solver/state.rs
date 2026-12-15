@@ -400,6 +400,14 @@ pub(crate) struct DistinctState {
     /// `distinct` *false* – a perfectly legitimate collision – is not
     /// gated (found by the negated-`distinct` regression tests).
     pub(super) injective_distinct_specs: Vec<(TermId, Vec<TermId>)>,
+    /// `(result term, arguments)` of every integer `distinct` the encoder
+    /// met, whatever encoding it took, for Hall's condition in the theory
+    /// layer ([`TheoryManager::distinct_hall_terms`]).  Retracted with its
+    /// scope like `injective_distinct_specs`.
+    pub(super) numeric_distinct_specs: Vec<(TermId, Vec<TermId>)>,
+    /// The Hall clauses asserted for those `distinct`s
+    /// ([`super::distinct_hall`]), each once; retracted with its scope.
+    pub(super) hall_lemmas: FxHashSet<TermId>,
     /// Pairs whose co-located trichotomy clause was emitted by
     /// [`Self::refine_colocated_splits`] (dedup across rounds; retracted by
     /// `pop` together with its clause via `TrailOp::ColocatedSplitPairAdded`).

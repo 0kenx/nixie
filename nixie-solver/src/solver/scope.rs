@@ -315,6 +315,12 @@ impl Solver {
                         TrailOp::DistinctSpecAdded => {
                             self.distinct.injective_distinct_specs.pop();
                         }
+                        TrailOp::NumericDistinctSpecAdded => {
+                            self.distinct.numeric_distinct_specs.pop();
+                        }
+                        TrailOp::HallLemmaAdded { lemma } => {
+                            self.distinct.hall_lemmas.remove(&lemma);
+                        }
                         TrailOp::ColocatedSplitPairAdded { pair } => {
                             self.distinct.colocated_split_done.remove(&pair);
                         }

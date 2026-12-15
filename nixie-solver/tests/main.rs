@@ -128,6 +128,8 @@ mod cp_table_certificates;
 mod define_fun_alias_regressions;
 #[path = "distinct_encoding.rs"]
 mod distinct_encoding;
+#[path = "distinct_hall_intervals.rs"]
+mod distinct_hall_intervals;
 #[path = "dl_model_anchor.rs"]
 mod dl_model_anchor;
 #[path = "dl_route_undeclared.rs"]
@@ -320,6 +322,8 @@ mod uflia_quantified_sat;
 mod uflra_quantified_sat;
 #[path = "uflra_quantifier_regressions.rs"]
 mod uflra_quantifier_regressions;
+#[path = "unified_pending_bv_equality.rs"]
+mod unified_pending_bv_equality;
 #[path = "upstream034_array_completion.rs"]
 mod upstream034_array_completion;
 #[path = "upstream034_array_ite.rs"]

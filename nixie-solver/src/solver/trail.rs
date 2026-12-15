@@ -26,6 +26,15 @@ pub(crate) enum TrailOp {
     /// scope no longer constrains and could downgrade a later, legitimate
     /// `Sat` to `Unknown`.
     DistinctSpecAdded,
+    /// An integer `distinct` registered its argument list for Hall's
+    /// condition (`Solver::numeric_distinct_specs`).  Popping the scope
+    /// retracts the term's encoding, so the spec must go too: a stale spec
+    /// would read bounds of terms the popped scope no longer constrains.
+    NumericDistinctSpecAdded,
+    /// A Hall clause was asserted for an integer `distinct`
+    /// (`Solver::hall_lemmas`).  Popping the scope retracts the clause, so
+    /// the key must go too, or the clause is never re-asserted after the pop.
+    HallLemmaAdded { lemma: TermId },
     /// A co-located split trichotomy clause was emitted (and its dedup key
     /// recorded) by `refine_colocated_splits`.  Popping the scope removes the
     /// clause, so the key must go too or the pair is never re-split after the
@@ -554,6 +563,11 @@ impl super::Solver {
                     // different encoding, and re-encoding the same `Distinct` term after
                     // a pop must mint a fresh family rather than collide with the popped
                     // one's (still-interned) terms.
+                    numeric_distinct_specs: _, // TRAIL: NumericDistinctSpecAdded – the
+                    // spec's atoms and bounds are the scope's, so a popped scope's spec
+                    // must not be read into a clause.
+                    hall_lemmas: _, // TRAIL: HallLemmaAdded – each key is
+                    // journalled and retracted with the clause it deduplicates.
                     arrangement_rounds: _, // PER-SEARCH: mirrors `case_split_rounds`;
                                            // the internalized atoms are SAT-scoped (retracted by `pop`), so
                                            // the round counter must not outlive them.

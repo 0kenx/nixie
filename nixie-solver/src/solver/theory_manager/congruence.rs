@@ -424,11 +424,7 @@ impl TheoryManager<'_> {
         manager: &TermManager,
     ) -> Option<TheoryCheckResult> {
         if self.theories.bv().is_unified() {
-            if !self.theories.bv().is_unified_atom(constraint_term) {
-                self.theories
-                    .bv()
-                    .note_unlinked_atom_assigned(constraint_term);
-            }
+            self.note_pending_bv_equality(lhs, rhs, constraint_term, manager);
             return None;
         }
         if !self.bit_blast_bv_pair(lhs, rhs, manager) {
@@ -452,11 +448,7 @@ impl TheoryManager<'_> {
         manager: &TermManager,
     ) -> Option<TheoryCheckResult> {
         if self.theories.bv().is_unified() {
-            if !self.theories.bv().is_unified_atom(constraint_term) {
-                self.theories
-                    .bv()
-                    .note_unlinked_atom_assigned(constraint_term);
-            }
+            self.note_pending_bv_equality(lhs, rhs, constraint_term, manager);
             return None;
         }
         if !self.bit_blast_bv_pair(lhs, rhs, manager) {
@@ -464,5 +456,30 @@ impl TheoryManager<'_> {
         }
         let asserted = self.theories.bv().assert_eq(lhs, rhs);
         self.bv_run_check(constraint_term, (lhs, rhs), manager, asserted)
+    }
+    /// Unified generation: record `constraint_term` as a late-minted atom
+    /// awaiting its circuit, when its two sides are bit-vectors.  Only a
+    /// bit-vector equality has a circuit to build – the embedded path these
+    /// two checks mirror declines every other operand sort – and an equality
+    /// over another sort recorded here is never linked: the link pass stops
+    /// at its first operand it cannot encode, the `Sat` exit's honesty gate
+    /// counts the round, and after eight it answers `unknown` for a goal
+    /// with no bit-vector in it (a `distinct` over bounded integers: its
+    /// pairwise and injective-map equalities held the generation pending).
+    fn note_pending_bv_equality(
+        &mut self,
+        lhs: TermId,
+        rhs: TermId,
+        constraint_term: TermId,
+        manager: &TermManager,
+    ) {
+        if self.bv_width_of(lhs, manager).is_none() || self.bv_width_of(rhs, manager).is_none() {
+            return;
+        }
+        if !self.theories.bv().is_unified_atom(constraint_term) {
+            self.theories
+                .bv()
+                .note_unlinked_atom_assigned(constraint_term);
+        }
     }
 }

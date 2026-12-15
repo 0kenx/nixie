@@ -1879,6 +1879,12 @@ impl Solver {
         if let Some(result) = self.solve_fast_paths(manager, pure_dl) {
             return result;
         }
+
+        // Hall's condition before any search: the integer `distinct`s whose
+        // stated bounds confine more arguments than their window has values
+        // get their clause here, so a refuted root propagates at the root
+        // on every route (see `distinct_hall`).
+        self.add_distinct_hall_lemmas(manager);
         // One deadline for every refinement round in this public check.
         #[cfg(feature = "std")]
         let deadline = self.budget.check_deadline;

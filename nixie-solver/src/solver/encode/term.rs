@@ -1452,6 +1452,25 @@ impl Solver {
         let result_var = self.get_or_create_var(term);
         let result = Lit::pos(result_var);
 
+        // An integer `distinct` registers its arguments for Hall's
+        // condition, whatever encoding follows: before the search, more
+        // arguments than the values of a window they are all bounded to
+        // earn the clause that refutes them at the root (see
+        // `distinct_hall`).
+        if let Some(sort) = Self::common_distinct_sort(args, manager)
+            && manager
+                .sorts
+                .get(sort)
+                .is_some_and(|s| matches!(s.kind, nixie_core::SortKind::Int))
+        {
+            self.distinct
+                .numeric_distinct_specs
+                .push((term, args.to_vec()));
+            self.scopes
+                .trail
+                .push(crate::solver::trail::TrailOp::NumericDistinctSpecAdded);
+        }
+
         // (2) Pigeonhole short-circuit on a finite sort too small for
         // the arity.  Valid for every occurrence position, asserted or
         // nested, so it needs no polarity information.
