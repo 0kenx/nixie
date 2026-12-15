@@ -36,6 +36,8 @@ mod array_index_entailed_equal;
 mod array_lemma_equality_both_ways;
 #[path = "array_model_chain_walk.rs"]
 mod array_model_chain_walk;
+#[path = "array_model_publication.rs"]
+mod array_model_publication;
 #[path = "array_read_index.rs"]
 mod array_read_index;
 #[path = "array_read_through_merged_class.rs"]

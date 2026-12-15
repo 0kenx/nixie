@@ -143,6 +143,24 @@ impl Context {
             if out.get(key).is_some() {
                 continue;
             }
+            // A `select` the congruence closure never interned is in no
+            // atom.  The encoder mints an extensionality witness and its two
+            // reads for every array-sorted equality it encodes, and a pair
+            // nothing separates leaves those reads unasserted: nothing
+            // compares them, and no equality of the goal depends on their
+            // value.  A witness of its own would still print, as a point of
+            // the array it reads: two rows that one assertion makes equal
+            // outside their writes then printed apart at that point, and the
+            // model read false.  Such a read names no element; the array
+            // prints without it, and `(get-value)` reads the array as
+            // printed.
+            if matches!(
+                self.terms.get(term).map(|t| &t.kind),
+                Some(TermKind::Select(..))
+            ) && self.solver.euf_class_representative(term).is_none()
+            {
+                continue;
+            }
             let next = per_sort_next.entry(sort).or_insert(0);
             let witness_index = *next;
             *next += 1;

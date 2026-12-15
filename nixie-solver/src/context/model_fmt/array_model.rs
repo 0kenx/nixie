@@ -37,7 +37,12 @@ const COVERED_DOMAIN_WIDTH_LIMIT: u32 = 4;
 /// itself an array.
 ///
 /// This is a work limit for the explicit heap walk. No native recursion
-/// follows user-controlled array terms or sorts.
+/// follows user-controlled array terms or sorts.  Only a range that is an
+/// array counts towards it: the base of a `store` has the store's own sort,
+/// and a chain is followed to its end however long it is, since each link is
+/// one memoized request over a finite term graph and a chain cut short
+/// publishes its later links without the base's entries – a model the
+/// assertion that equates two links reads false.
 const ARRAY_MODEL_NESTING_LIMIT: u32 = 32;
 
 type ArrayParts = (String, Vec<(String, String)>);
@@ -315,7 +320,7 @@ impl Context {
             // than folded into `base` here, and merged in below once every
             // entry this class names is known – see the merge for why.
             if base.is_none() && background.is_none() {
-                background = lookup(store_base, sort, depth + 1, visiting)?;
+                background = lookup(store_base, sort, depth, visiting)?;
             }
             self.push_entry(
                 index,
@@ -607,7 +612,7 @@ impl Context {
             if store_base != array {
                 continue;
             }
-            let Some((outer_base, outer_entries)) = lookup(term, sort, depth + 1, visiting)? else {
+            let Some((outer_base, outer_entries)) = lookup(term, sort, depth, visiting)? else {
                 continue;
             };
             // The one index the store overwrote says nothing about the base.
