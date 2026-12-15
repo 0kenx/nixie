@@ -23,6 +23,12 @@ cost, user-space instructions (`perf stat`, both core types summed) and wall-clo
 seconds.
 
 - `SEED=<u64>` passes `NIXIE_SAT_SEED` to both Nixie arms (seed replication).
+- On a host with more than one core type, pin the whole run to one
+  (`taskset -c 0-7 bench/maxsat/run.sh …`): unpinned, a process the scheduler
+  moves between core types is counted differently on each, and with identical
+  search counters the instruction ratios cluster near 0.5 and near 2.
+- `python3 -I bench/maxsat/duplicates.py` counts repeated soft clauses in the
+  pinned sample (0.02 % of its clauses, in five instances).
 - `ENV="NAME=VALUE …"` sets switches on the candidate only; the RC2 switches are
   listed in `nixie-cli/src/maxsat.rs`, `config_from_env`.
 - `ARMS="cand base"` leaves z3 out.
@@ -63,10 +69,12 @@ prints:
 
 `sweep.sh` measures each RC2 switch on its own. It runs the candidate with
 the defaults and with each refinement turned off, under ten seeds: AM1, WCE,
-stratification, minimization, hardening, exhaustion, trim, the initial model.
+soft-clause grouping (one selector per distinct soft clause; off, one per soft
+clause), stratification, minimization, hardening, exhaustion, trim, the initial
+model.
 
 ```bash
-bench/maxsat/sweep.sh target/release/nixie sweep-out   # 9 arms × 10 seeds
+bench/maxsat/sweep.sh target/release/nixie sweep-out   # 10 arms × 10 seeds
 python3 -I bench/maxsat/sweep_summary.py sweep-out
 ```
 

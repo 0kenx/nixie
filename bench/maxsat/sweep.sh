@@ -7,7 +7,8 @@
 # Without INSTANCES the set is sweep_instances.txt (86 instances).
 #   python3 -I bench/maxsat/sweep_summary.py OUTDIR
 #
-# The default ARMS are the RC2 switches; the other arms (min100, min300,
+# The default ARMS are the RC2 switches (soft-clause grouping among them,
+# issue #217); the other arms (min100, min300,
 # min3000: the minimization probe budget; lsu1e4, lsu1e5: linear search
 # after that many conflicts) are named in ARMS.
 #
@@ -36,6 +37,7 @@ declare -A ENVS=(
     [default]=""
     [no_am1]="NIXIE_MAXSAT_NO_AM1=1"
     [no_wce]="NIXIE_MAXSAT_NO_WCE=1"
+    [no_groups]="NIXIE_MAXSAT_NO_GROUPS=1"
     [no_stratify]="NIXIE_MAXSAT_NO_STRATIFY=1"
     [no_minimize]="NIXIE_MAXSAT_NO_MINIMIZE=1"
     [no_harden]="NIXIE_MAXSAT_NO_HARDEN=1"
@@ -49,7 +51,7 @@ declare -A ENVS=(
     [lsu1e5]="NIXIE_MAXSAT_LSU_AFTER=100000"
 )
 for seed in ${SEEDS:-1 2 3 4 5 6 7 8 9 10}; do
-    for arm in ${ARMS:-default no_am1 no_wce no_stratify no_minimize no_harden no_exhaust no_trim no_initial}; do
+    for arm in ${ARMS:-default no_am1 no_wce no_groups no_stratify no_minimize no_harden no_exhaust no_trim no_initial}; do
         f="$OUT/$arm.s$seed.tsv"
         [ -s "$f" ] && continue
         SEED=$seed ENV="${ENVS[$arm]}" ARMS=cand "$HERE/run.sh" "$CAND" >"$f.part" && mv "$f.part" "$f"

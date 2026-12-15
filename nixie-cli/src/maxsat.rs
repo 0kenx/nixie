@@ -54,7 +54,8 @@ pub fn solve_wcnf(reader: impl Read, with_model: bool) -> Result<MaxSatOutcome, 
 ///   engine replaced (paired comparisons inside one binary);
 /// * `NIXIE_MAXSAT_NO_STRATIFY`, `NIXIE_MAXSAT_NO_HARDEN`,
 ///   `NIXIE_MAXSAT_NO_MINIMIZE`, `NIXIE_MAXSAT_NO_EXHAUST`, `NIXIE_MAXSAT_NO_AM1`,
-///   `NIXIE_MAXSAT_NO_WCE`,
+///   `NIXIE_MAXSAT_NO_WCE`, `NIXIE_MAXSAT_NO_GROUPS` (one selector per soft
+///   clause, not per distinct one),
 ///   `NIXIE_MAXSAT_TRIM=<n>`, `NIXIE_MAXSAT_INITIAL_BUDGET=<conflicts>`
 ///   (0: no initial model) – each RC2 refinement on its own;
 /// * `NIXIE_MAXSAT_LSU_AFTER=<conflicts>` – core-boosted linear search
@@ -84,6 +85,7 @@ pub fn config_from_env(deadline: Option<std::time::Instant>) -> MaxSatConfig {
     config.rc2.exhaust &= !on("NIXIE_MAXSAT_NO_EXHAUST");
     config.rc2.am1 &= !on("NIXIE_MAXSAT_NO_AM1");
     config.rc2.wce &= !on("NIXIE_MAXSAT_NO_WCE");
+    config.rc2.group_softs &= !on("NIXIE_MAXSAT_NO_GROUPS");
     if let Ok(after) = std::env::var("NIXIE_MAXSAT_LSU_AFTER")
         && let Ok(after) = after.trim().parse::<u64>()
     {

@@ -448,3 +448,193 @@ fn rc2_deadline_never_claims_optimality_it_did_not_prove() {
         assert_eq!(solver.lower_bound(), solver.upper_bound());
     }
 }
+
+/// n copies of each of four binary clauses over two variables: every
+/// assignment violates exactly one clause of each group, so the optimum is
+/// n.  One clause of weight n is the same objective as n copies of weight 1,
+/// and it is one core member instead of n: with 512 copies the engine took
+/// 3,073 SAT calls over 512 cores before the groups, and 7 over 1 after.
+#[test]
+fn copies_of_one_soft_clause_take_one_selector_and_one_core() {
+    for lsu_after in [None, Some(0)] {
+        let config = MaxSatConfig {
+            rc2: Rc2Options {
+                verify_cores: true,
+                lsu_after,
+                ..Rc2Options::default()
+            },
+            ..MaxSatConfig::default()
+        };
+        let mut solver = MaxSatSolver::with_config(config);
+        for _ in 0..512 {
+            for (x, y) in [(1, 2), (-1, 2), (1, -2), (-1, -2)] {
+                solver.add_soft([Lit::from_dimacs(x), Lit::from_dimacs(y)]);
+            }
+        }
+        assert_eq!(
+            solver.solve().as_ref().ok(),
+            Some(&MaxSatResult::Optimal),
+            "{lsu_after:?}"
+        );
+        assert_eq!(
+            solver.cost().to_rational(),
+            Some(BigRational::from_integer(BigInt::from(512)))
+        );
+        assert_eq!(solver.stats().relax_vars_added, 4, "{lsu_after:?}");
+        if lsu_after.is_none() {
+            assert_eq!(solver.stats().cores_extracted, 1);
+            assert!(solver.stats().sat_calls <= 10, "{:?}", solver.stats());
+        }
+    }
+}
+
+/// A soft clause a hard clause already satisfies is never violated, however
+/// many copies of it there are; the optimum is the other clause's weight,
+/// and the two copies take one selector between them.
+#[test]
+fn a_soft_clause_a_hard_clause_satisfies_costs_nothing() {
+    let x = Var(0);
+    let mut solver = MaxSatSolver::default();
+    solver.add_hard([Lit::pos(x)]);
+    solver.add_soft_weighted([Lit::pos(x)], Weight::Int(BigInt::from(5)));
+    solver.add_soft_weighted([Lit::pos(x), Lit::pos(x)], Weight::Int(BigInt::from(5)));
+    solver.add_soft_weighted([Lit::neg(x)], Weight::Int(BigInt::from(1)));
+    assert_eq!(solver.solve().as_ref().ok(), Some(&MaxSatResult::Optimal));
+    assert_eq!(
+        solver.cost().to_rational(),
+        Some(BigRational::from_integer(BigInt::from(1)))
+    );
+    assert_eq!(solver.stats().relax_vars_added, 2);
+}
+
+/// A tautological soft clause holds in every model and costs nothing; an
+/// empty one is violated in every model and costs its weight, and a clause
+/// whose only repeat-free form is satisfiable is satisfied.  One selector
+/// for the forced clause, one for the satisfiable one, none for the other
+/// two.
+#[test]
+fn a_tautological_soft_clause_costs_nothing_and_an_empty_one_its_weight() {
+    let (x, y, z) = (Var(0), Var(1), Var(2));
+    let mut solver = MaxSatSolver::default();
+    solver.add_hard([Lit::neg(y)]);
+    solver.add_soft_weighted([Lit::pos(x), Lit::neg(x)], Weight::Int(BigInt::from(7)));
+    solver.add_soft_weighted([], Weight::Int(BigInt::from(3)));
+    solver.add_soft_weighted([Lit::pos(y)], Weight::Int(BigInt::from(2)));
+    solver.add_soft_weighted(
+        [Lit::pos(x), Lit::pos(x), Lit::neg(z)],
+        Weight::Int(BigInt::from(4)),
+    );
+    assert_eq!(solver.solve().as_ref().ok(), Some(&MaxSatResult::Optimal));
+    assert_eq!(
+        solver.cost().to_rational(),
+        Some(BigRational::from_integer(BigInt::from(5)))
+    );
+    assert_eq!(solver.stats().relax_vars_added, 2);
+}
+
+/// Two copies of a clause whose weights fill `u128` to the last two units:
+/// the folded weight is exact.  Three do not fit, and the engine is not
+/// reached: the caller routes the instance away, and answers without
+/// panicking.
+#[test]
+fn merged_weights_that_fill_u128_stay_exact() {
+    let half = (1u128 << 127) - 1;
+    for copies in [2, 3] {
+        let x = Var(0);
+        let mut solver = MaxSatSolver::default();
+        solver.add_hard([Lit::neg(x)]);
+        for _ in 0..copies {
+            solver.add_soft_weighted([Lit::pos(x)], Weight::Int(BigInt::from(half)));
+        }
+        let r = solver.solve();
+        match r {
+            Ok(MaxSatResult::Optimal) => assert_eq!(
+                solver.cost().to_int(),
+                Some(BigInt::from(half) * BigInt::from(copies))
+            ),
+            Ok(MaxSatResult::Unknown) => assert_eq!(copies, 3),
+            other => panic!("copies {copies}: {other:?}"),
+        }
+    }
+}
+
+/// An instance whose soft clauses repeat: a pool of a few clauses, each
+/// repeated with its literals shuffled, a literal repeated inside it, a
+/// tautology now and then, an empty clause now and then.
+fn repeated_instance(seed: u64) -> Instance {
+    let mut rng = Rng(seed.wrapping_mul(0xA24B_0ED1_5C3F_7777) | 1);
+    let n = 2 + rng.below(5) as u32;
+    let pool: Vec<Vec<Lit>> = (0..1 + rng.below(4))
+        .map(|_| random_clause(&mut rng, n, 3))
+        .collect();
+    let hard: Vec<Vec<Lit>> = (0..rng.below(3))
+        .map(|_| random_clause(&mut rng, n, 2))
+        .filter(|c| !c.is_empty())
+        .collect();
+    let soft = (0..25)
+        .map(|_| {
+            let mut lits = pool[rng.below(pool.len() as u64) as usize].clone();
+            for i in (1..lits.len()).rev() {
+                let j = rng.below((i + 1) as u64) as usize;
+                lits.swap(i, j);
+            }
+            if !lits.is_empty() && rng.below(3) == 0 {
+                let k = rng.below(lits.len() as u64) as usize;
+                lits.push(lits[k]);
+            }
+            if rng.below(8) == 0 {
+                let v = Var(rng.below(u64::from(n)) as u32);
+                lits.push(Lit::pos(v));
+                lits.push(Lit::neg(v));
+            }
+            if rng.below(10) == 0 {
+                lits.clear();
+            }
+            (lits, Weight::Int(BigInt::from(1 + rng.below(9))))
+        })
+        .collect();
+    Instance { n, hard, soft }
+}
+
+/// Repeated, shuffled, tautological and empty soft clauses under every
+/// switch combination: the optimum and the model's cost are the ones
+/// enumeration gives over the clauses as written.
+#[test]
+fn repeated_soft_clauses_match_brute_force_under_every_switch_combination() {
+    let configs = configs();
+    for seed in 0..300u64 {
+        let inst = repeated_instance(seed);
+        for config in &configs {
+            check(&inst, seed, config.clone());
+        }
+    }
+}
+
+/// The same instances with the groups off: one selector per clause as
+/// written is the same objective, and enumeration still agrees.
+#[test]
+fn repeated_soft_clauses_ungrouped_match_brute_force() {
+    let config = MaxSatConfig {
+        rc2: Rc2Options {
+            group_softs: false,
+            verify_cores: true,
+            ..Rc2Options::default()
+        },
+        ..MaxSatConfig::default()
+    };
+    for seed in 0..600u64 {
+        check(&repeated_instance(seed), seed, config.clone());
+    }
+    let with_lsu = MaxSatConfig {
+        rc2: Rc2Options {
+            group_softs: false,
+            verify_cores: true,
+            lsu_after: Some(0),
+            ..Rc2Options::default()
+        },
+        ..MaxSatConfig::default()
+    };
+    for seed in 0..200u64 {
+        check(&repeated_instance(seed), seed, with_lsu.clone());
+    }
+}

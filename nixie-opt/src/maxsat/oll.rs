@@ -30,6 +30,10 @@
 //! The RC2 refinements, each behind its own switch ([`Rc2Options`] and the
 //! two [`super::MaxSatConfig`] flags):
 //!
+//! * **soft-clause grouping** – the soft clauses that reduce to one clause
+//!   (sorted, without repeats, tautologies dropped) take one selector of
+//!   their summed weight, so a repeated clause is one core member where it
+//!   was one per copy;
 //! * **stratification** – assume only the selectors whose weight is in the
 //!   current band, descending a band each time the band is satisfiable;
 //! * **hardening** – a selector whose weight exceeds `upper − lower` holds in
@@ -118,11 +122,15 @@ pub struct Rc2Options {
     /// Re-check every core with a fresh solver (it must be unsatisfiable
     /// with every clause added so far). For tests and benchmark audits.
     pub verify_cores: bool,
+    /// One selector per distinct soft clause, of the summed weight, in
+    /// place of one per soft clause (`OllEngine::encode`).
+    pub group_softs: bool,
 }
 
 impl Default for Rc2Options {
     fn default() -> Self {
         Self {
+            group_softs: true,
             harden: true,
             trim: 5,
             minimize_budget: 1000,
@@ -462,14 +470,82 @@ impl<'a> OllEngine<'a> {
         idx.into_iter().map(|i| self.selectors[i].lit).collect()
     }
 
-    /// Install the hard clauses and one selector per soft clause.
+    /// Install the hard clauses and one selector per distinct soft clause.
+    ///
+    /// Two soft clauses that reduce to the same clause – the same literals
+    /// once each is sorted, without repeats and without a literal whose
+    /// negation it also holds – are violated by exactly the same models, so
+    /// together they cost the sum of their weights and take one selector of
+    /// that weight.  Splitting the weight over several selectors is the same
+    /// objective, but each selector is a core member of its own: n copies of
+    /// one clause cost n cores where one would do (512 copies of four
+    /// clauses: 3,073 SAT calls and 512 cores, against 7 and 1 merged).  The
+    /// reduced clause is the key only: each group is installed with the
+    /// literals of its first occurrence as written, in that order, so an
+    /// instance without a repeated clause gets the clauses it always got and
+    /// the same search.  Models are still priced over `softs` as given
+    /// ([`Self::model_cost`]).
     fn encode(&mut self) {
         for clause in self.hard {
             let lits: SmallVec<[Lit; 8]> = clause.iter().copied().collect();
             self.add_clause(&lits);
         }
-        for i in 0..self.softs.len() {
-            let soft = &self.softs[i];
+        if !self.opts.group_softs {
+            self.encode_each_soft_clause();
+            return;
+        }
+        // The clause of the first occurrence, and the summed weight.
+        let mut groups: Vec<(SmallVec<[Lit; 4]>, u128)> = Vec::new();
+        let mut group_of: FxHashMap<SmallVec<[Lit; 4]>, usize> = FxHashMap::default();
+        for soft in self.softs {
+            if soft.weight == 0 {
+                continue;
+            }
+            let Some(key) = canonical_clause(&soft.lits) else {
+                // A tautology: satisfied by every model, it costs nothing.
+                continue;
+            };
+            if key.is_empty() {
+                self.constant += soft.weight;
+                continue;
+            }
+            match group_of.get(&key) {
+                // The sum of every soft weight fits `u128` (the caller sent
+                // an instance whose total does not fit elsewhere), so this
+                // cannot overflow; a sum that did would stand as a clause of
+                // its own, as every clause did before the groups.
+                Some(&g) => match groups[g].1.checked_add(soft.weight) {
+                    Some(weight) => groups[g].1 = weight,
+                    None => {
+                        group_of.insert(key, groups.len());
+                        groups.push((soft.lits.clone(), soft.weight));
+                    }
+                },
+                None => {
+                    group_of.insert(key, groups.len());
+                    groups.push((soft.lits.clone(), soft.weight));
+                }
+            }
+        }
+        for (lits, w) in groups {
+            match lits.as_slice() {
+                [lit] => self.add_selector(*lit, w, SelKind::Soft),
+                lits => {
+                    let mut clause: SmallVec<[Lit; 8]> = lits.iter().copied().collect();
+                    let s = self.fresh_var();
+                    clause.push(Lit::neg(s));
+                    self.add_clause(&clause);
+                    self.add_selector(Lit::pos(s), w, SelKind::Soft);
+                }
+            }
+        }
+        self.lower = self.constant;
+    }
+
+    /// One selector per soft clause as written, no two merged: the engine
+    /// with [`Rc2Options::group_softs`] off.
+    fn encode_each_soft_clause(&mut self) {
+        for soft in self.softs {
             if soft.weight == 0 {
                 continue;
             }
@@ -1080,6 +1156,20 @@ impl<'a> OllEngine<'a> {
         }
         Ok(self.out_of_budget())
     }
+}
+
+/// The key two clauses share when they are the same clause: `lits` sorted
+/// by variable, a positive literal before its negation, without repeats –
+/// or `None` when the clause is a tautology (it holds one of both
+/// polarities).
+fn canonical_clause(lits: &[Lit]) -> Option<SmallVec<[Lit; 4]>> {
+    let mut out: SmallVec<[Lit; 4]> = lits.iter().copied().collect();
+    out.sort_by_key(|l| (l.var().0, l.is_neg()));
+    out.dedup();
+    if out.windows(2).any(|w| w[0] == w[1].negate()) {
+        return None;
+    }
+    Some(out)
 }
 
 fn gcd(a: u128, b: u128) -> u128 {
