@@ -579,3 +579,33 @@ fn term_size_shared_dag_doubling_is_linear() {
     let cex = CounterExample::new(TermId::new(1), FxHashMap::default(), vec![], 0);
     assert_eq!(cex.term_size(t, &m), nodes);
 }
+
+// ======== The injected candidate pool ========
+//
+// Every quantifier of a round offers the whole pool again, so the pool
+// admits each term once, in the order of first arrival: the candidate
+// lists merge the pool in that order, and it is search state.
+
+/// Later injections add only what is new, where it first arrived.
+#[test]
+fn injected_candidates_keep_first_arrival_order_and_admit_each_term_once() {
+    let mut m = TermManager::new();
+    let int_sort = m.sorts.int_sort;
+    let (a, b, c, d) = (
+        m.mk_int(BigInt::from(1)),
+        m.mk_int(BigInt::from(2)),
+        m.mk_int(BigInt::from(3)),
+        m.mk_int(BigInt::from(4)),
+    );
+    let mut generator = CounterExampleGenerator::new();
+    generator.inject_extra_candidates(&FxHashMap::from_iter([(int_sort, vec![a, b, a, c])]));
+    generator.inject_extra_candidates(&FxHashMap::from_iter([(int_sort, vec![c, a, d, b])]));
+    let pool = generator
+        .injected_candidates
+        .get(&int_sort)
+        .expect("a pool");
+    assert_eq!(pool.to_vec(), vec![a, b, c, d]);
+    assert!(!pool.is_empty());
+    generator.clear_cache();
+    assert!(!generator.injected_candidates.contains_key(&int_sort));
+}

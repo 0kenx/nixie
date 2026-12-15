@@ -263,6 +263,23 @@ fn extract_hint_macros(
         if !shape_ok || arg_vars.len() != h_args.len() {
             continue;
         }
+        // The hint defines `h` at a tuple by `psi`'s truth there, so every
+        // binder free in `psi` is one of `h`'s arguments.  A binder the
+        // consequent does not carry (`len(v0) = enat(v1) => fin(v0)`) leaves
+        // `psi` unevaluable at every tuple: the table is empty, and the
+        // defining source it still registers suspends the axiom in
+        // E-matching, so nothing instantiates an axiom whose `or (not psi)
+        // h` spelling is refuted in one round.
+        let carries_every_binder = manager
+            .free_vars_including_patterns(*psi)
+            .iter()
+            .all(|&v| {
+                !matches!(manager.get(v).map(|n| &n.kind),
+                    Some(TermKind::Var(name)) if by_name.get(name).is_some_and(|vi| !arg_vars.contains(vi)))
+            });
+        if !carries_every_binder {
+            continue;
+        }
         // Self-referential hints are not definitions: a psi that mentions
         // `h` itself completes P from its own circularity.
         if nixie_core::ast::traversal::collect_subterms(*psi, manager)

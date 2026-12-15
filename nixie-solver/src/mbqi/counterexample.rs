@@ -297,7 +297,7 @@ pub struct CounterExampleGenerator {
     /// replacement for them – extras alone would starve the pool of model
     /// values and defaults. Kept separate from `candidate_cache`, which is a
     /// pure per-round memo of computed lists.
-    injected_candidates: FxHashMap<SortId, Vec<TermId>>,
+    injected_candidates: FxHashMap<SortId, CandidatePool>,
     /// Per sort: `Some(len)` when the list built this round provably contains
     /// every value the completed model can exhibit for that sort (the
     /// universe plus every same-sort model value), with `len` the *actual*
@@ -623,7 +623,7 @@ impl CounterExampleGenerator {
             if finite_by_kind {
                 let mut merged: Vec<TermId> = candidates;
                 if let Some(extra) = self.injected_candidates.get(&sort) {
-                    for &t in extra {
+                    for &t in extra.iter() {
                         if !merged.contains(&t) {
                             merged.push(t);
                         }
@@ -633,7 +633,7 @@ impl CounterExampleGenerator {
             } else if let Some(extra) = self.injected_candidates.get(&sort)
                 && !extra.is_empty()
             {
-                candidates = extra.clone();
+                candidates = extra.to_vec();
             }
             candidates.truncate(self.max_candidates_per_var);
 
@@ -1915,11 +1915,9 @@ impl CounterExampleGenerator {
     /// every subsequent `build_candidate_lists` call.
     pub(crate) fn inject_extra_candidates(&mut self, extras: &FxHashMap<SortId, Vec<TermId>>) {
         for (&sort, terms) in extras {
-            let entry = self.injected_candidates.entry(sort).or_default();
+            let pool = self.injected_candidates.entry(sort).or_default();
             for &t in terms {
-                if !entry.contains(&t) {
-                    entry.push(t);
-                }
+                pool.push_if_new(t);
             }
         }
     }
@@ -1949,6 +1947,37 @@ impl CounterExampleGenerator {
 impl Default for CounterExampleGenerator {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The injected candidates of one sort, in the order they arrived, with a
+/// constant-time membership test.  The order is search state – the candidate
+/// lists merge the pool in it – and the same term arrives many times: every
+/// quantifier of a round offers the whole pool again, so a linear test per
+/// term was quadratic in the pool per quantifier.
+#[derive(Debug, Default, Clone)]
+struct CandidatePool {
+    order: Vec<TermId>,
+    members: FxHashSet<TermId>,
+}
+
+impl CandidatePool {
+    fn push_if_new(&mut self, term: TermId) {
+        if self.members.insert(term) {
+            self.order.push(term);
+        }
+    }
+
+    fn iter(&self) -> core::slice::Iter<'_, TermId> {
+        self.order.iter()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    fn to_vec(&self) -> Vec<TermId> {
+        self.order.clone()
     }
 }
 

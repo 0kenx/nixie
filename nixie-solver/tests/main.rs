@@ -262,6 +262,8 @@ mod qf_uf_bcp_fixpoint_regression;
 mod qf_uf_euf_propagate;
 #[path = "qfidl_dl_regressions.rs"]
 mod qfidl_dl_regressions;
+#[path = "quant_hint_two_spellings.rs"]
+mod quant_hint_two_spellings;
 #[path = "real_division_dispatch.rs"]
 mod real_division_dispatch;
 #[path = "recfun_e2e.rs"]
