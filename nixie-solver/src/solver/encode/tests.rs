@@ -1104,3 +1104,106 @@ fn extract_linear_terms_shared_dag_past_i64_width_overflows_and_the_exact_walk_r
     );
     assert_eq!(exact_constant, num_rational::BigRational::zero());
 }
+
+// ======== Difference-logic equalities take their bounds (issue #150) ========
+
+/// The atoms the encoder minted for the four comparisons of `eq`'s two sides
+/// as the manager ordered them, in the order `(<=, >=, <, >)`.
+fn comparison_atoms(solver: &Solver, manager: &mut TermManager, eq: TermId) -> [bool; 4] {
+    let TermKind::Eq(a, b) = manager
+        .get(eq)
+        .map(|t| t.kind.clone())
+        .expect("an equality")
+    else {
+        panic!("an equality");
+    };
+    let terms = [
+        manager.mk_le(a, b),
+        manager.mk_ge(a, b),
+        manager.mk_lt(a, b),
+        manager.mk_gt(a, b),
+    ];
+    terms.map(|t| solver.atoms.term_to_var.contains_key(&t))
+}
+
+/// With the knob on, a declared `QF_IDL` reads a disequality through its
+/// two bounds at assertion time; under no logic or another one the
+/// trichotomy mints the strict pair.
+#[test]
+fn a_declared_qf_idl_splits_a_disequality_through_its_bounds() {
+    let split = |logic: Option<&str>| {
+        let mut solver = Solver::with_config(crate::solver::SolverConfig {
+            knobs: crate::knobs::SolverKnobs {
+                eq_bounds: true,
+                ..Default::default()
+            },
+            ..crate::solver::SolverConfig::default()
+        });
+        if let Some(logic) = logic {
+            solver.set_logic(logic);
+        }
+        let mut manager = TermManager::new();
+        let int_sort = manager.sorts.int_sort;
+        let x = manager.mk_var("x", int_sort);
+        let y = manager.mk_var("y", int_sort);
+        let eq = manager.mk_eq(x, y);
+        let neq = manager.mk_not(eq);
+        solver.add_arith_diseq_split(neq, &mut manager);
+        comparison_atoms(&solver, &mut manager, eq)
+    };
+    assert_eq!(split(None), [false, false, true, true]);
+    assert_eq!(split(Some("QF_IDL")), [true, true, false, false]);
+    assert_eq!(split(Some("QF_LIA")), [false, false, true, true]);
+}
+
+/// The check-time pass, knob on: under a declared `QF_IDL` an equality the
+/// goal asserts positively takes its bounds and mints no strict atom; under
+/// no logic at all it keeps the trichotomy and mints no bound.
+#[test]
+fn the_check_time_pass_splits_a_positive_equality_under_the_declared_logic() {
+    let build = |logic: Option<&str>| {
+        let mut solver = Solver::with_config(crate::solver::SolverConfig {
+            knobs: crate::knobs::SolverKnobs {
+                eq_bounds: true,
+                ..Default::default()
+            },
+            ..crate::solver::SolverConfig::default()
+        });
+        if let Some(logic) = logic {
+            solver.set_logic(logic);
+        }
+        let mut manager = TermManager::new();
+        let (bool_sort, int_sort) = (manager.sorts.bool_sort, manager.sorts.int_sort);
+        let p = manager.mk_var("p", bool_sort);
+        let x = manager.mk_var("x", int_sort);
+        let y = manager.mk_var("y", int_sort);
+        let one = manager.mk_int(1);
+        let difference = manager.mk_sub(x, y);
+        let eq = manager.mk_eq(difference, one);
+        let clause = manager.mk_implies(p, eq);
+        solver.assert(clause, &mut manager);
+        solver.ensure_numeric_equality_splits(&mut manager);
+        comparison_atoms(&solver, &mut manager, eq)
+    };
+    assert_eq!(build(Some("QF_IDL")), [true, true, false, false], "QF_IDL");
+    assert_eq!(build(None), [false, false, true, true], "no logic");
+}
+
+/// The knob off is the default: a declared `QF_IDL` keeps the trichotomy.
+#[test]
+fn without_the_knob_a_declared_qf_idl_keeps_the_trichotomy() {
+    let mut solver = Solver::new();
+    solver.set_logic("QF_IDL");
+    assert!(!crate::knobs::SolverKnobs::default().eq_bounds);
+    let mut manager = TermManager::new();
+    let int_sort = manager.sorts.int_sort;
+    let x = manager.mk_var("x", int_sort);
+    let y = manager.mk_var("y", int_sort);
+    let eq = manager.mk_eq(x, y);
+    let neq = manager.mk_not(eq);
+    solver.add_arith_diseq_split(neq, &mut manager);
+    assert_eq!(
+        comparison_atoms(&solver, &mut manager, eq),
+        [false, false, true, true]
+    );
+}

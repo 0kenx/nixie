@@ -142,6 +142,15 @@ knob_table! {
                 Some(_) => 1,
                 None => 0,
             });
+        /// A numeric equality through its two bounds, Z3's `arith.eq2ineq`
+        /// (`NIXIE_EQ2INEQ=1`), under a declared `QF_IDL` only: `(a = b) ↔
+        /// (a ≤ b ∧ a ≥ b)` over two comparison atoms, no strict one minted.
+        /// Measured on the QF_IDL corpus at 10 s: 1,252 → 1,326 solved with
+        /// no verdict flip, the gains in the job-shop, qlock and scheduling
+        /// families and the losses in `Averest/buble_sort` (3 → 8,360
+        /// conflicts) and a few queens cells; off until the losing shape is
+        /// understood (`agent/memory/studies/2026-12-15-dl-equality-bounds.md`).
+        pub eq_bounds: bool = "NIXIE_EQ2INEQ", false, knobs::on_if_nonzero;
         /// How bounds propagate at assertion time.
         pub bound_prop: BoundPropMode = "NIXIE_BOUND_PROP", BoundPropMode::Tighten,
             |v: Value<'_>| Some(match v {

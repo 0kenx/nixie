@@ -130,6 +130,8 @@ mod define_fun_alias_regressions;
 mod distinct_encoding;
 #[path = "distinct_hall_intervals.rs"]
 mod distinct_hall_intervals;
+#[path = "dl_equality_bounds.rs"]
+mod dl_equality_bounds;
 #[path = "dl_model_anchor.rs"]
 mod dl_model_anchor;
 #[path = "dl_route_undeclared.rs"]

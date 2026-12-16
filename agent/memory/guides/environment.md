@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-170 variables, 179 read sites, 7 knob tables, 44 tracing targets.
+171 variables, 180 read sites, 7 knob tables, 44 tracing targets.
 
 ## The three lists
 
@@ -127,6 +127,7 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_ELIM_SUBFIX` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.elim_subfix` (bool, default `false`) |
 | `NIXIE_ELS_FORCE` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.els_force` (bool, default `false`) |
 | `NIXIE_ELS_PRESEARCH` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.els_presearch` (bool, default `true`) |
+| `NIXIE_EQ2INEQ` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.eq_bounds` (bool, default `false`) |
 | `NIXIE_FACTOR` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.factor` (bool, default `false`) |
 | `NIXIE_FACTOR_BUDGET` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.factor_budget` (Option<u64>, default `None`) |
 | `NIXIE_FACTOR_MID` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.factor_mid` (bool, default `false`) |

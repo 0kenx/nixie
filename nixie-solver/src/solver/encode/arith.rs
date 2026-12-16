@@ -1422,9 +1422,14 @@ impl Solver {
         })
     }
 
+    /// Under the `NIXIE_EQ2INEQ` knob and a declared `QF_IDL`, every pair
+    /// takes its two bounds in place of the trichotomy: `(a = b) ↔ (a ≤ b ∧
+    /// a ≥ b)` over the two comparison atoms and no strict one (see
+    /// [`Self::add_arith_eq_bounds_clause`]).
     pub(crate) fn ensure_numeric_equality_splits(&mut self, manager: &mut TermManager) {
         let int_sort = manager.sorts.int_sort;
         let real_sort = manager.sorts.real_sort;
+        let eq_bounds = self.equality_takes_bounds();
         // Collect the assertion spine first (avoids holding &self.asserted.assertions
         // across the &mut self clause emission below).
         let assertions: Vec<TermId> = self.asserted.assertions.clone();
@@ -1513,10 +1518,64 @@ impl Solver {
                         .trail
                         .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
                     let strict = strict && self.linear_sides(a, b, manager);
-                    self.add_arith_trichotomy_clause(a, b, manager, strict);
+                    self.add_arith_eq_split(a, b, manager, strict, eq_bounds);
                 }
             }
         }
+    }
+
+    /// Whether this goal's numeric equalities take their bounds in place of
+    /// a trichotomy: the `NIXIE_EQ2INEQ` knob under a declared `QF_IDL`, the
+    /// logic Z3's `setup_QF_IDL` sets `arith.eq2ineq` for.  Read wherever a
+    /// split is emitted, so an assertion and a check of the same goal agree.
+    fn equality_takes_bounds(&self) -> bool {
+        self.config.knobs.eq_bounds && self.asserted.logic.as_deref() == Some("QF_IDL")
+    }
+
+    /// The split clause of one equality: its two bounds, or the trichotomy.
+    fn add_arith_eq_split(
+        &mut self,
+        lhs: TermId,
+        rhs: TermId,
+        manager: &mut TermManager,
+        strict: bool,
+        bounds: bool,
+    ) {
+        if bounds {
+            self.add_arith_eq_bounds_clause(lhs, rhs, manager);
+        } else {
+            self.add_arith_trichotomy_clause(lhs, rhs, manager, strict);
+        }
+    }
+
+    /// Define a numeric equality by its two bounds, `(a = b) ↔ (a ≤ b ∧
+    /// a ≥ b)`, with no strict atom minted: Z3's `arith.eq2ineq`, which its
+    /// `setup_QF_IDL` sets for the declared logic.  Here it is a knob's arm
+    /// ([`SolverKnobs::eq_bounds`]).
+    ///
+    /// A trichotomy gives the search three atoms per equality, two of them
+    /// strict ones it decides freely; here a forced disequality is one of two
+    /// bounds left to falsify, and the arithmetic sees a non-strict atom on
+    /// each side.  Valid for every totally ordered sort, so the gate is not a
+    /// soundness assumption; under every other logic the trichotomy stays,
+    /// since a combination reads an equality's own row.
+    fn add_arith_eq_bounds_clause(&mut self, lhs: TermId, rhs: TermId, manager: &mut TermManager) {
+        let eq_term = manager.mk_eq(lhs, rhs);
+        if manager
+            .get(eq_term)
+            .is_some_and(|t| matches!(t.kind, TermKind::True | TermKind::False))
+        {
+            return;
+        }
+        let le_term = manager.mk_le(lhs, rhs);
+        let ge_term = manager.mk_ge(lhs, rhs);
+        let eq_lit = self.encode(eq_term, manager);
+        let le_lit = self.encode(le_term, manager);
+        let ge_lit = self.encode(ge_term, manager);
+        self.sat.add_clause([eq_lit.negate(), le_lit]);
+        self.sat.add_clause([eq_lit.negate(), ge_lit]);
+        self.sat
+            .add_clause([eq_lit, le_lit.negate(), ge_lit.negate()]);
     }
 
     /// Bring [`Solver::entailed_int_consts`] up to date with the assertion
@@ -2049,6 +2108,7 @@ impl Solver {
     pub(crate) fn add_arith_diseq_split(&mut self, term: TermId, manager: &mut TermManager) {
         let mut visited: FxHashSet<TermId> = FxHashSet::default();
         let mut stack: Vec<TermId> = vec![term];
+        let bounds = self.equality_takes_bounds();
 
         while let Some(current) = stack.pop() {
             if !visited.insert(current) {
@@ -2065,7 +2125,7 @@ impl Solver {
                     if let Some(inner_t) = manager.get(inner_id).cloned()
                         && let TermKind::Eq(lhs, rhs) = &inner_t.kind
                     {
-                        self.add_arith_trichotomy_clause(*lhs, *rhs, manager, false);
+                        self.add_arith_eq_split(*lhs, *rhs, manager, false, bounds);
                     }
                     // Also descend into the inner term.
                     stack.push(inner_id);
@@ -2097,11 +2157,12 @@ impl Solver {
                         let args_clone: Vec<TermId> = args.iter().copied().collect();
                         for i in 0..args_clone.len() {
                             for j in (i + 1)..args_clone.len() {
-                                self.add_arith_trichotomy_clause(
+                                self.add_arith_eq_split(
                                     args_clone[i],
                                     args_clone[j],
                                     manager,
                                     false,
+                                    bounds,
                                 );
                             }
                         }
