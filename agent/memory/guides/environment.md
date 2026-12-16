@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-171 variables, 180 read sites, 7 knob tables, 44 tracing targets.
+172 variables, 181 read sites, 7 knob tables, 44 tracing targets.
 
 ## The three lists
 
@@ -71,6 +71,7 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_BT_WHERE` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.bt_where` (Option<u64>, default `None`) |
 | `NIXIE_BUMP_MODE_GATE` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.bump_mode_gate` (bool, default `false`) |
 | `NIXIE_BUMP_MODE_GATE_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.bump_mode_gate_null` (bool, default `false`) |
+| `NIXIE_BV_ASSERT_REFUTE` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_assert_refute` (bool, default `true`) |
 | `NIXIE_BV_CEGAR` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_cegar_min_width` (u32, default `32`) |
 | `NIXIE_BV_CEGAR_DIV` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_cegar_div_width` (u32, default `0`) |
 | `NIXIE_BV_CONST_FLOW` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.bv_const_flow` (bool, default `false`) |

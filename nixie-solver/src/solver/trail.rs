@@ -287,6 +287,8 @@ impl super::Solver {
                     // re-runs an idempotent (implied-clause) pass.
                     bv_preprocess_cache: _, // NOT trailed: `push`/`pop` clear it, so
                     // a stale value cannot outlive its scope's assertions.
+                    assert_ask: _, // NOT trailed: a pure term-keyed memo (issue #171);
+                    // `reset` clears it.
                     deferred_bv_asserts: _, // NOT trailed: `push`/`pop` mark the
                     // pending raw flush (the clauses must land at the base scope);
                     // `reset` clears.

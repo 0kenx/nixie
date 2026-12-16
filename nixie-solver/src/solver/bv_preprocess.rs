@@ -89,12 +89,12 @@ const CONCAT_CANON_MAX: usize = 64;
 /// constant monomial.  Two monomials are "like" exactly when their factor
 /// lists are equal, which is why the list is the identity key.  Power
 /// products keep multiplicity (`x·x` has `factors == [x, x]`).
-#[derive(Debug, Clone)]
-struct Mono {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Mono {
     /// Non-negative coefficient below 2ʷ.
-    coeff: BigInt,
+    pub(super) coeff: BigInt,
     /// Sorted non-constant factors of the power product.
-    factors: Vec<TermId>,
+    pub(super) factors: Vec<TermId>,
 }
 
 impl Mono {
@@ -1524,14 +1524,14 @@ fn ring_poly(
 
 /// Sort by factor list and combine like terms, the form [`combine_like`]
 /// reads.
-fn canonical_poly(mut monos: Vec<Mono>, modulus: &BigInt) -> Vec<Mono> {
+pub(super) fn canonical_poly(mut monos: Vec<Mono>, modulus: &BigInt) -> Vec<Mono> {
     monos.sort_by(|a, b| a.factors.cmp(&b.factors));
     combine_like(monos, modulus)
 }
 
 // ======== Monomial helpers ======
 
-fn modulus(width: u32) -> BigInt {
+pub(super) fn modulus(width: u32) -> BigInt {
     BigInt::one() << width as usize
 }
 
@@ -1743,7 +1743,7 @@ fn resize_to_width(f: TermId, w: u32, n: u32, manager: &mut TermManager) -> Term
 }
 
 /// The monomial for a bare non-constant, non-sum atom.
-fn atom_mono(term: TermId) -> Mono {
+pub(super) fn atom_mono(term: TermId) -> Mono {
     Mono {
         coeff: BigInt::one(),
         factors: vec![term],

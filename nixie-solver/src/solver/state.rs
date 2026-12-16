@@ -538,6 +538,10 @@ pub(crate) struct BvRouting {
         usize,
         crate::solver::bv_preprocess::PreprocessOutcome,
     )>,
+    /// The assert-time ask's memo of what each term comes to (issue #171):
+    /// a pure function of the term, so a subterm shared by assertions is
+    /// evaluated once.  No trailing; `reset` clears it.
+    pub(super) assert_ask: FxHashMap<TermId, crate::solver::bv_ask::Value>,
     /// Whether a UF application with a BV argument or result has been seen.
     /// Sticky input to the unified-blasting gate: these interfaces need the
     /// explained exchange implemented by the embedded BV bridge.
@@ -585,6 +589,7 @@ impl BvRouting {
         self.bv_unified = false;
         self.bv_preprocess_at_count = usize::MAX;
         self.bv_preprocess_cache = None;
+        self.assert_ask.clear();
         self.deferred_bv_asserts.clear();
         self.deferred_flush_pending = false;
         self.deferred_eliminations.clear();

@@ -217,6 +217,15 @@ impl Solver {
                 term = folded;
             }
         }
+        // Bit-vector refutation before the blast (issue #171): an assertion
+        // the ask refutes on its own is `false`, before the unified link
+        // installs its circuits.  The refutation is one the check-time
+        // cascade would find anyway; here it is found before the hundred
+        // thousand variables it no longer needs.  Refute-only, like the
+        // fold above: on "no" the original encoding is kept, term for term.
+        if self.config.knobs.bv_assert_refute && self.bv_assert_refuted(term, manager) {
+            term = manager.mk_false();
+        }
         // Finite sets: give every membership atom its defining axioms before
         // anything else looks at the assertion. The axioms are *valid* – each
         // is a consequence of the theory of finite sets – so conjoining them
@@ -867,6 +876,11 @@ impl Solver {
             if decided {
                 term = folded;
             }
+        }
+        // Bit-vector refutation before the blast, same placement as
+        // `assert` (issue #171).
+        if self.config.knobs.bv_assert_refute && self.bv_assert_refuted(term, manager) {
+            term = manager.mk_false();
         }
         // Overflow guard (soundness): see `assert`.  Skip all deep recursive
         // passes for a pathologically deep term and flag the incomplete
