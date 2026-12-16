@@ -787,3 +787,160 @@ fn real_clock_safety_proof_is_not_refuted_by_the_model_gate() {
     let mut spacer = Spacer::new(&mut terms, &sys);
     assert_eq!(spacer.solve().expect("solve Ex3"), SpacerResult::Safe);
 }
+
+/// A straight-line HORN chain of `n` edges: `P₀(0)`, `Pᵢ₊₁(x + 1) :- Pᵢ(x)`,
+/// and a query at the end.  With `strict` the query is out of reach.
+fn horn_chain(n: usize, strict: bool) -> String {
+    let mut s = String::from("(set-logic HORN)\n");
+    for i in 0..=n {
+        s.push_str(&format!("(declare-fun P{i} (Int) Bool)\n"));
+    }
+    s.push_str("(assert (forall ((x Int)) (=> (= x 0) (P0 x))))\n");
+    for i in 0..n {
+        s.push_str(&format!(
+            "(assert (forall ((x Int)(y Int)) (=> (and (P{i} x) (= y (+ x 1))) (P{} y))))\n",
+            i + 1
+        ));
+    }
+    let op = if strict { ">" } else { ">=" };
+    s.push_str(&format!(
+        "(assert (forall ((x Int)) (=> (and (P{n} x) ({op} x {n})) false)))\n(check-sat)"
+    ));
+    s
+}
+
+/// Every helper of a 64-edge chain has one definition and one use: the
+/// inlining composes them into one rule, and PDR has nothing to search.
+/// The pair took 4.5 G instructions before the pass existed.
+#[test]
+fn a_chain_of_sixty_four_edges_composes_to_one_rule() {
+    for (strict, expected) in [(true, SpacerResult::Safe), (false, SpacerResult::Unsafe)] {
+        let mut terms = TermManager::new();
+        let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+            .parse(&horn_chain(64, strict))
+            .expect("parse");
+        let mut sp = Spacer::new(&mut terms, &sys);
+        assert!(sp.initialize().expect("initialize"));
+        assert_eq!(sp.norm_rules.len(), 1, "one rule after composition");
+        assert!(
+            sp.active_preds.is_empty(),
+            "no predicate left to search over"
+        );
+        assert_eq!(sp.solve().expect("solve"), expected);
+    }
+}
+
+/// Longer than the 128 rounds the inlining once stopped at: the second half
+/// of a 256-edge chain was left for PDR, at 19 G instructions.
+#[test]
+fn a_chain_longer_than_the_old_round_cap_composes_too() {
+    let mut terms = TermManager::new();
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(&horn_chain(256, true))
+        .expect("parse");
+    let mut sp = Spacer::new(&mut terms, &sys);
+    assert!(sp.initialize().expect("initialize"));
+    assert_eq!(sp.norm_rules.len(), 1, "one rule after composition");
+    assert_eq!(sp.solve().expect("solve"), SpacerResult::Safe);
+}
+
+/// The definition and its caller spell their variables alike (`x`, `y`): the
+/// inlining must give the definition's own `x` a fresh name.  Captured, the
+/// definition's `y = x + 1` would become `x = x + 1` under the caller's
+/// `x`, `R` would never be derived, and the reached query would read `sat`.
+#[test]
+fn a_definition_variable_the_caller_also_names_is_renamed() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun Q (Int) Bool)(declare-fun P (Int) Bool)(declare-fun R (Int) Bool)
+(assert (forall ((x Int)) (=> (= x 0) (Q x))))
+(assert (forall ((x Int) (y Int)) (=> (and (Q x) (= y (+ x 1))) (P y))))
+(assert (forall ((x Int) (y Int)) (=> (and (P x) (= y (+ x 1))) (R y))))
+(assert (forall ((x Int)) (=> (= x 3) false)))
+(assert (forall ((x Int)) (=> (R x) (= x 3))))
+(check-sat)";
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse");
+    let mut sp = Spacer::new(&mut terms, &sys);
+    assert_eq!(sp.solve().expect("solve"), SpacerResult::Unsafe);
+}
+
+/// A guard an intermediate edge cannot satisfy composes to `false`, and the
+/// chain's end is out of reach; without it the end is reached.
+#[test]
+fn a_contradictory_intermediate_guard_ends_the_chain() {
+    let with_guard = |guard: &str| {
+        let mut s = String::from("(set-logic HORN)\n");
+        for i in 0..=8 {
+            s.push_str(&format!("(declare-fun P{i} (Int) Bool)\n"));
+        }
+        s.push_str("(assert (forall ((x Int)) (=> (= x 0) (P0 x))))\n");
+        for i in 0..8 {
+            s.push_str(&format!(
+                "(assert (forall ((x Int)(y Int)) (=> (and (P{i} x) (= y (+ x 1)) {guard}) (P{} y))))\n",
+                i + 1
+            ));
+        }
+        s.push_str("(assert (forall ((x Int)) (=> (and (P8 x) (>= x 8)) false)))\n(check-sat)");
+        s
+    };
+    for (guard, expected) in [
+        ("(< y 5)", SpacerResult::Safe),
+        ("true", SpacerResult::Unsafe),
+    ] {
+        let mut terms = TermManager::new();
+        let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+            .parse(&with_guard(guard))
+            .expect("parse");
+        let mut sp = Spacer::new(&mut terms, &sys);
+        assert_eq!(sp.solve().expect("solve"), expected, "guard {guard}");
+    }
+}
+
+/// A helper with two uses is inlined into both of them; a recursive
+/// predicate beside the chain is left alone (it is on a cycle), and the
+/// loop's own induction still decides the system.
+#[test]
+fn a_helper_used_twice_composes_and_a_recursive_predicate_stays() {
+    let mut terms = TermManager::new();
+    let script = "(set-logic HORN)
+(declare-fun Start (Int) Bool)(declare-fun Helper (Int) Bool)
+(declare-fun Left (Int) Bool)(declare-fun Right (Int) Bool)
+(declare-fun Loop (Int) Bool)
+(assert (forall ((x Int)) (=> (= x 0) (Start x))))
+(assert (forall ((x Int)(y Int)) (=> (and (Start x) (= y (+ x 1))) (Helper y))))
+(assert (forall ((x Int)) (=> (Helper x) (Left x))))
+(assert (forall ((x Int)) (=> (Helper x) (Right x))))
+(assert (forall ((x Int)) (=> (Right x) (Loop x))))
+(assert (forall ((x Int)(y Int)) (=> (and (Loop x) (< x 10) (= y (+ x 1))) (Loop y))))
+(assert (forall ((x Int)) (=> (and (Left x) (> x 1)) false)))
+(assert (forall ((x Int)) (=> (and (Loop x) (> x 10)) false)))
+(check-sat)";
+    let sys = crate::chccomp::ChcCompParser::new(&mut terms)
+        .parse(script)
+        .expect("parse");
+    let loop_id = sys
+        .predicates()
+        .find(|p| p.name == "Loop")
+        .expect("Loop is declared")
+        .id;
+    let helper_id = sys
+        .predicates()
+        .find(|p| p.name == "Helper")
+        .expect("Helper is declared")
+        .id;
+    let mut sp = Spacer::new(&mut terms, &sys);
+    assert!(sp.initialize().expect("initialize"));
+    assert!(
+        sp.active_preds.contains(&loop_id),
+        "the recursive Loop stays; found {:?}",
+        sp.active_preds
+    );
+    assert!(
+        !sp.active_preds.contains(&helper_id),
+        "the helper composes away; found {:?}",
+        sp.active_preds
+    );
+    assert_eq!(sp.solve().expect("solve"), SpacerResult::Safe);
+}

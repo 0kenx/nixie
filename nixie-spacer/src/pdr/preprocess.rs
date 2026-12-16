@@ -23,8 +23,11 @@ use smallvec::SmallVec;
 
 /// Upper bound on total rules after inlining to prevent combinatorial blow-up.
 const MAX_INLINED_RULES: usize = 256;
-/// Upper bound on inlining rounds.
-const MAX_INLINE_ROUNDS: usize = 128;
+/// Upper bound on inlining rounds.  A round consumes one predicate's
+/// definitions, so a system of n rules needs at most n of them; the bound is
+/// a safety valve, and it was 128 – one short of a straight-line chain of
+/// 256 edges, whose remaining half PDR then had to solve.
+const MAX_INLINE_ROUNDS: usize = 16_384;
 
 /// Run COI / reachability pruning, non-recursive predicate inlining, and
 /// rule-local destructive equality resolution (DER) on `rules` in place.
@@ -348,6 +351,7 @@ fn pick_inline_candidate(rules: &[NormRule]) -> Option<PredId> {
 
     // Deterministic order by predicate ID.
     all_preds.sort_by_key(|p| p.raw());
+    let cyclic = cyclic_predicates(&edges);
 
     let mut best: Option<(usize, PredId)> = None;
     for pred in all_preds {
@@ -356,7 +360,7 @@ fn pick_inline_candidate(rules: &[NormRule]) -> Option<PredId> {
         if d == 0 || u == 0 {
             continue;
         }
-        if is_cyclic(pred, &edges) {
+        if cyclic.contains(&pred) {
             continue;
         }
         let max_in_one = max_uses_in_one_rule.get(&pred).copied().unwrap_or(0);
@@ -385,25 +389,101 @@ fn pick_inline_candidate(rules: &[NormRule]) -> Option<PredId> {
     best.map(|(_, p)| p)
 }
 
-/// True iff `start` lies on a directed cycle of length `>= 1` in `edges`.
-fn is_cyclic(start: PredId, edges: &FxHashMap<PredId, FxHashSet<PredId>>) -> bool {
-    let mut stack: Vec<PredId> = Vec::new();
-    let mut visited: FxHashSet<PredId> = FxHashSet::default();
-    if let Some(nexts) = edges.get(&start) {
-        stack.extend(nexts.iter().copied());
+/// The nodes of `edges` that lie on a directed cycle of length ≥ 1: every
+/// node of a strongly connected component of two or more, and a node with an
+/// edge to itself.  One Tarjan pass over the graph.  The candidate scan runs
+/// once per inlining round and asked this of every predicate; a depth-first
+/// search per predicate is cubic in the length of a chain of helper
+/// predicates, and was half the cost of composing one.
+fn cyclic_predicates(edges: &FxHashMap<PredId, FxHashSet<PredId>>) -> FxHashSet<PredId> {
+    let mut nodes: Vec<PredId> = edges.keys().copied().collect();
+    for targets in edges.values() {
+        nodes.extend(targets.iter().copied());
     }
-    while let Some(cur) = stack.pop() {
-        if cur == start {
-            return true;
-        }
-        if !visited.insert(cur) {
+    nodes.sort_by_key(|p| p.raw());
+    nodes.dedup();
+    let index_of: FxHashMap<PredId, usize> =
+        nodes.iter().enumerate().map(|(i, &p)| (p, i)).collect();
+
+    const UNVISITED: usize = usize::MAX;
+    let mut index = vec![UNVISITED; nodes.len()];
+    let mut low = vec![0usize; nodes.len()];
+    let mut on_stack = vec![false; nodes.len()];
+    let mut next_index = 0usize;
+    let mut stack: Vec<usize> = Vec::new();
+    let mut cyclic: FxHashSet<PredId> = FxHashSet::default();
+    // The explicit frame stack of the recursion – `(node, the successors
+    // not yet visited)`, innermost last – so the walk follows the graph's
+    // depth, not the native call stack's.
+    let mut call: Vec<(usize, Vec<usize>)> = Vec::new();
+    let successors = |v: usize| -> Vec<usize> {
+        let mut succ: Vec<usize> = edges
+            .get(&nodes[v])
+            .into_iter()
+            .flatten()
+            .filter_map(|p| index_of.get(p).copied())
+            .collect();
+        succ.sort_unstable();
+        succ
+    };
+
+    for start in 0..nodes.len() {
+        if index[start] != UNVISITED {
             continue;
         }
-        if let Some(nexts) = edges.get(&cur) {
-            stack.extend(nexts.iter().copied());
+        index[start] = next_index;
+        low[start] = next_index;
+        next_index += 1;
+        stack.push(start);
+        on_stack[start] = true;
+        call.push((start, successors(start)));
+        while let Some((v, pending)) = call.last_mut() {
+            let v = *v;
+            let Some(w) = pending.pop() else {
+                call.pop();
+                if let Some(&mut (parent, _)) = call.last_mut()
+                    && low[v] < low[parent]
+                {
+                    low[parent] = low[v];
+                }
+                if low[v] == index[v] {
+                    // `v` is the root of a component: pop its members.
+                    let mut members: Vec<usize> = Vec::new();
+                    loop {
+                        let w = stack.pop().expect("the component is on the stack");
+                        on_stack[w] = false;
+                        members.push(w);
+                        if w == v {
+                            break;
+                        }
+                    }
+                    let self_loop = members.iter().any(|&w| {
+                        edges
+                            .get(&nodes[w])
+                            .is_some_and(|targets| targets.contains(&nodes[w]))
+                    });
+                    if members.len() >= 2 || self_loop {
+                        cyclic.extend(members.iter().map(|&w| nodes[w]));
+                    }
+                }
+                continue;
+            };
+            if index[w] == UNVISITED {
+                index[w] = next_index;
+                low[w] = next_index;
+                next_index += 1;
+                stack.push(w);
+                on_stack[w] = true;
+                call.push((w, successors(w)));
+            } else if on_stack[w] {
+                let iw = index[w];
+                if iw < low[v] {
+                    low[v] = iw;
+                }
+            }
         }
     }
-    false
+    cyclic
 }
 
 /// Inline `def` (`def.body_preds ∧ def.constraint ⇒ P(def_head_args)`) into
@@ -491,3 +571,7 @@ fn inline_at(
         constraint: new_constraint,
     }
 }
+
+#[cfg(test)]
+#[path = "preprocess_tests.rs"]
+mod tests;
