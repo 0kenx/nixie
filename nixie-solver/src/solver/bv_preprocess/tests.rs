@@ -799,3 +799,65 @@ fn width_one_broadcast_ite_is_the_bit() {
     let script = "(set-logic QF_BV)\n(declare-fun x () (_ BitVec 8))\n(assert (distinct (bvmul (concat (ite (= ((_ extract 7 7) x) #b1) #b1 #b0) x) (concat (ite (= ((_ extract 7 7) x) #b1) #b1 #b0) x)) (bvmul (concat ((_ extract 7 7) x) x) (concat ((_ extract 7 7) x) x))))\n(check-sat)\n";
     assert_eq!(solve_str(script), "unsat");
 }
+
+// ======== the ring pass's canonical polynomials (issue #170) ========
+
+/// A memoized polynomial is in canonical form: each distinct monomial once.
+/// A sum DAG that doubles at every level – `sₖ = sₖ₋₁ + sₖ₋₁`, shared through
+/// the hash-consed terms – has two distinct monomials at every level, and the
+/// builder once returned 2ᵏ entries for its top node, a shared subtree's
+/// monomials once per occurrence.  (`sage/app12/bench_315`: one node with
+/// 2,125,763 entries over 37 atoms, 20.4 G instructions for a goal decided
+/// with no search.)
+#[test]
+fn a_shared_sum_dag_holds_each_monomial_once() {
+    use crate::solver::bv_preprocess::ring_poly;
+    use nixie_core::TermManager;
+
+    let mut manager = TermManager::new();
+    let sort = manager.sorts.bitvec(16);
+    let x = manager.mk_var("x", sort);
+    let y = manager.mk_var("y", sort);
+    let mut term = manager.mk_bv_add(x, y);
+    // 2¹²·x and 2¹²·y: the coefficients are still nonzero modulo 2¹⁶.
+    for _ in 0..12 {
+        term = manager.mk_bv_add(term, term);
+    }
+    let mut memo = rustc_hash::FxHashMap::default();
+    let poly = ring_poly(term, 16, &manager, &mut memo).expect("a polynomial");
+    assert_eq!(poly.len(), 2, "two atoms, two monomials: {poly:?}");
+    assert_eq!(poly[0].coeff, num_bigint::BigInt::from(1 << 12));
+    for p in memo.values() {
+        let p = p.as_ref().expect("computable");
+        for pair in p.windows(2) {
+            assert_ne!(pair[0].key(), pair[1].key(), "a repeated monomial");
+        }
+    }
+}
+
+/// The same shape as a goal, the `sage/app12` family's: an equality between
+/// two let-shared sums that differ by one is refuted with no search, and the
+/// one that differs by zero is kept.  One `let` per level: a `let`'s
+/// bindings are simultaneous, so each names the one above it from its own.
+#[test]
+fn let_shared_sums_fold_before_the_search() {
+    let goal = |body: &str| {
+        let mut script = String::from(
+            "(set-logic QF_BV)\n(declare-fun x () (_ BitVec 64))\n(declare-fun y () (_ BitVec 64))\n(assert ",
+        );
+        script.push_str("(let ((s0 (bvadd x y))) ");
+        for k in 1..=20 {
+            script.push_str(&format!("(let ((s{k} (bvadd s{} s{}))) ", k - 1, k - 1));
+        }
+        script.push_str(body);
+        for _ in 0..=20 {
+            script.push(')');
+        }
+        script.push_str(")\n(check-sat)\n");
+        script
+    };
+    // 2²⁰·(x + y) at width 64 is no constant, so adding one changes it: the
+    // equality is refuted, and adding zero is kept.
+    assert_eq!(solve_str(&goal("(= s20 (bvadd s20 (_ bv1 64)))")), "unsat");
+    assert_eq!(solve_str(&goal("(= s20 (bvadd s20 (_ bv0 64)))")), "sat");
+}

@@ -1511,11 +1511,25 @@ fn ring_poly(
         _ if bv_width_opt(manager, &term) == Some(width) => vec![atom_mono(term)],
         _ => return None,
     };
+    // The canonical form: like terms combined, each distinct monomial once.
+    // Without it a sum's length follows the term's tree, not its DAG – a
+    // shared subtree's monomials once per occurrence – and on an add-DAG one
+    // node held millions of entries over a few dozen atoms, nearly all of
+    // them repeats.  Every consumer sorts and combines before it reads a
+    // polynomial, so the canonical form changes no decision.
+    let poly = canonical_poly(poly, &modulus);
     memo.insert(term, Some(poly.clone()));
     Some(poly)
 }
 
-// ======== Monomial helpers ========
+/// Sort by factor list and combine like terms, the form [`combine_like`]
+/// reads.
+fn canonical_poly(mut monos: Vec<Mono>, modulus: &BigInt) -> Vec<Mono> {
+    monos.sort_by(|a, b| a.factors.cmp(&b.factors));
+    combine_like(monos, modulus)
+}
+
+// ======== Monomial helpers ======
 
 fn modulus(width: u32) -> BigInt {
     BigInt::one() << width as usize
