@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-173 variables, 182 read sites, 7 knob tables, 44 tracing targets.
+174 variables, 183 read sites, 7 knob tables, 45 tracing targets.
 
 ## The three lists
 
@@ -81,6 +81,7 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_BV_DUMP_ASK` | diagnostic | `nixie-solver/src/diagnostics.rs` `SolverDiagnostics.bv_dump_ask` (Value<'static>, default `None`) |
 | `NIXIE_BV_DUMP_PRE` | diagnostic | `nixie-solver/src/diagnostics.rs` `SolverDiagnostics.bv_dump_pre` (Value<'static>, default `None`) |
 | `NIXIE_BV_ELIM_UNCNSTR` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_elim_uncnstr` (bool, default `true`) |
+| `NIXIE_BV_EQFRAG` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_eqfrag` (bool, default `true`) |
 | `NIXIE_BV_GATE_SH` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.bv_gate_sh` (bool, default `true`) |
 | `NIXIE_BV_IR` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.bv_ir` (bool, default `false`) |
 | `NIXIE_BV_MUL_ARRAY` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.bv_mul_array` (bool, default `false`) |
@@ -252,6 +253,7 @@ for one target), so a target that is off evaluates nothing. The former
 * `nixie_solver::bv::blast`
 * `nixie_solver::bv::dispatch`
 * `nixie_solver::bv::elim_uncnstr`
+* `nixie_solver::bv::eqfrag`
 * `nixie_solver::bv::preprocess`
 * `nixie_solver::bv::unified`
 * `nixie_solver::caps`

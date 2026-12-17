@@ -546,6 +546,7 @@ impl Solver {
                 bv_preprocess_cache: None,
                 assert_ask: Default::default(),
                 assert_ask_dumped: 0,
+                eqfrag_member: FxHashMap::default(),
                 deferred_bv_asserts: Vec::new(),
                 deferred_flush_pending: false,
                 deferred_eliminations: Vec::new(),
@@ -791,6 +792,7 @@ mod assert_fold;
 mod branch_priority;
 mod bv_ask;
 mod bv_elim_uncnstr;
+mod bv_eqfrag;
 #[cfg(test)]
 mod bv_nlz_audit;
 mod bv_preprocess;

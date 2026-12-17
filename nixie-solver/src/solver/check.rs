@@ -1387,6 +1387,12 @@ impl Solver {
         // only ever sees the real constraints one atom assignment at a time).
         // `None` = outside the fragment or cannot decide honestly: fall
         // through to the general CDCL(T) loop.
+        // The `=`/extract/concat fragment as pure equality logic (issue
+        // #176): a goal refuted that way is refuted; any other is left to
+        // the routes below, untouched.
+        if let Some(result) = self.bv_eqfrag_solve(manager) {
+            return Some(result);
+        }
         if let Some(result) = self.dispatch_pure_bv_solve(manager) {
             return Some(result);
         }

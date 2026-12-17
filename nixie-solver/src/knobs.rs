@@ -91,6 +91,12 @@ knob_table! {
         /// `SolverConfig::bv_dispatch_unified` overrides it, and
         /// `NIXIE_BV_DISPATCH_UNIFIED=0` or empty is the opt-out.
         pub bv_dispatch_unified: bool = "NIXIE_BV_DISPATCH_UNIFIED", true, knobs::on_unless_zero_or_empty;
+        /// A goal over only `=`, `extract`, `concat` and numerals is read as
+        /// pure equality logic over slices of its variables and refuted by
+        /// plain SAT, with no circuit built (issue #176): on;
+        /// `NIXIE_BV_EQFRAG=0` restores the blast.  Only a refutation is
+        /// taken from it; anything else is decided as before.
+        pub bv_eqfrag: bool = "NIXIE_BV_EQFRAG", true, knobs::on_unless_zero;
         /// An assertion the bit-vector ask decides on its own – refuted, or
         /// a tautology by its bounds – is encoded as that constant before
         /// the unified link installs anything, so it costs no bit-blast

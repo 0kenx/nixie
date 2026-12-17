@@ -280,78 +280,18 @@ impl Solver {
             }
         }
 
-        // Peel before min-fill: a vertex of degree zero or one lies on no
-        // cycle, so its elimination needs no chord and none of its neighbour
-        // pairs is tested.  Queued in index order and peeled while the degree
-        // stays at most one (a leaf's removal may make its neighbour a leaf),
-        // they leave the min-fill loop the 2-core alone – on a forest of `n`
-        // edges the loop scored every surviving vertex at every elimination
-        // and tested every neighbour pair of the centre for `n` eliminations,
-        // `n³` pair tests on a star for nothing.  Fill-zero eliminations add
-        // no edge, so the chords min-fill then places on the core are the
-        // ones it would have placed after taking those vertices first.
-        let mut removed = vec![false; n];
-        let mut degree: Vec<usize> = adj.iter().map(|nbrs| nbrs.len()).collect();
-        let mut peel_queue: VecDeque<usize> = (0..n).filter(|&v| degree[v] <= 1).collect();
-        while let Some(v) = peel_queue.pop_front() {
-            if removed[v] {
-                continue;
-            }
-            removed[v] = true;
-            for &u in &adj[v] {
-                if !removed[u] {
-                    degree[u] -= 1;
-                    if degree[u] <= 1 {
-                        peel_queue.push_back(u);
-                    }
-                }
-            }
-        }
+        let edges: Vec<(usize, usize)> = edge_var
+            .keys()
+            .map(|&(a, b)| (term_index[&a], term_index[&b]))
+            .collect();
+        let sparse = sparse_transitivity(n, &edges);
 
-        // Chordalize the rest via min-fill elimination. Each fill edge
-        // (chord) gets a fresh auxiliary Boolean variable.
-        for _ in 0..n {
-            if removed.iter().all(|&r| r) {
-                break;
-            }
-            let mut best: Option<usize> = None;
-            let mut best_fill = usize::MAX;
-            for v in 0..n {
-                if removed[v] {
-                    continue;
-                }
-                let nbrs: Vec<usize> = adj[v].iter().copied().filter(|&u| !removed[u]).collect();
-                let mut fill = 0usize;
-                for i in 0..nbrs.len() {
-                    for &u in &nbrs[i + 1..] {
-                        count_one!(EQ_PAIR_TESTS);
-                        if !adj[nbrs[i]].contains(&u) {
-                            fill += 1;
-                        }
-                    }
-                }
-                if fill < best_fill {
-                    best_fill = fill;
-                    best = Some(v);
-                }
-            }
-            let Some(v) = best else { break };
-            let nbrs: Vec<usize> = adj[v].iter().copied().filter(|&u| !removed[u]).collect();
-            for i in 0..nbrs.len() {
-                for &u in &nbrs[i + 1..] {
-                    let a = nbrs[i];
-                    if !adj[a].contains(&u) {
-                        adj[a].insert(u);
-                        adj[u].insert(a);
-                        count_one!(EQ_CHORDS);
-                        let new_var = self.sat.new_var();
-                        let (ta, tu) = (idx_term[a], idx_term[u]);
-                        let key = if ta < tu { (ta, tu) } else { (tu, ta) };
-                        edge_var.insert(key, new_var);
-                    }
-                }
-            }
-            removed[v] = true;
+        // Each chord gets a fresh auxiliary Boolean variable.
+        for &(a, u) in &sparse.chords {
+            let new_var = self.sat.new_var();
+            let (ta, tu) = (idx_term[a], idx_term[u]);
+            let key = if ta < tu { (ta, tu) } else { (tu, ta) };
+            edge_var.insert(key, new_var);
         }
 
         let var_of = |i: usize, j: usize| -> Var {
@@ -361,25 +301,16 @@ impl Solver {
         };
 
         // Three transitivity clauses per triangle (v < a < b).
-        for v in 0..n {
-            let nbrs: Vec<usize> = adj[v].iter().copied().filter(|&u| u > v).collect();
-            for i in 0..nbrs.len() {
-                let a = nbrs[i];
-                for &b in &nbrs[i + 1..] {
-                    if !adj[a].contains(&b) {
-                        continue;
-                    }
-                    let e_va = var_of(v, a);
-                    let e_vb = var_of(v, b);
-                    let e_ab = var_of(a, b);
-                    self.sat
-                        .add_clause([Lit::neg(e_va), Lit::neg(e_vb), Lit::pos(e_ab)]);
-                    self.sat
-                        .add_clause([Lit::neg(e_va), Lit::neg(e_ab), Lit::pos(e_vb)]);
-                    self.sat
-                        .add_clause([Lit::neg(e_vb), Lit::neg(e_ab), Lit::pos(e_va)]);
-                }
-            }
+        for &(v, a, b) in &sparse.triangles {
+            let e_va = var_of(v, a);
+            let e_vb = var_of(v, b);
+            let e_ab = var_of(a, b);
+            self.sat
+                .add_clause([Lit::neg(e_va), Lit::neg(e_vb), Lit::pos(e_ab)]);
+            self.sat
+                .add_clause([Lit::neg(e_va), Lit::neg(e_ab), Lit::pos(e_vb)]);
+            self.sat
+                .add_clause([Lit::neg(e_vb), Lit::neg(e_ab), Lit::pos(e_va)]);
         }
 
         true
@@ -457,5 +388,133 @@ impl Solver {
                 _ => *pure = false,
             }
         }
+    }
+}
+
+/// The chordal-Sparse construction over a graph: the chords its elimination
+/// adds, in the order it adds them, and every triangle of the chordal graph
+/// (each `(v, a, b)` with `v < a < b`).
+pub(super) struct Sparse {
+    /// The vertices min-fill elimination runs on: those peeling leaves.
+    pub(super) core: usize,
+    pub(super) chords: Vec<(usize, usize)>,
+    pub(super) triangles: Vec<(usize, usize, usize)>,
+}
+
+/// Make the equality graph on `n` vertices chordal and list its triangles:
+/// the construction [`Solver::equality_transitivity_preprocess`] adds its
+/// clauses from, free of any solver, so the bit-vector equality fragment
+/// can build the same clauses in an instance of its own.
+pub(super) fn sparse_transitivity(n: usize, edges: &[(usize, usize)]) -> Sparse {
+    // Adjacency over vertex indices.
+    let mut adj: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+    for &(i, j) in edges {
+        if i != j {
+            adj[i].insert(j);
+            adj[j].insert(i);
+        }
+    }
+
+    // Peel before min-fill: a vertex of degree zero or one lies on no
+    // cycle, so its elimination needs no chord and none of its neighbour
+    // pairs is tested.  Queued in index order and peeled while the degree
+    // stays at most one (a leaf's removal may make its neighbour a leaf),
+    // they leave the min-fill loop the 2-core alone – on a forest of `n`
+    // edges the loop scored every surviving vertex at every elimination
+    // and tested every neighbour pair of the centre for `n` eliminations,
+    // `n³` pair tests on a star for nothing.  Fill-zero eliminations add
+    // no edge, so the chords min-fill then places on the core are the
+    // ones it would have placed after taking those vertices first.
+    let mut removed = vec![false; n];
+    let mut degree: Vec<usize> = adj.iter().map(|nbrs| nbrs.len()).collect();
+    let mut peel_queue: VecDeque<usize> = (0..n).filter(|&v| degree[v] <= 1).collect();
+    while let Some(v) = peel_queue.pop_front() {
+        if removed[v] {
+            continue;
+        }
+        removed[v] = true;
+        for &u in &adj[v] {
+            if !removed[u] {
+                degree[u] -= 1;
+                if degree[u] <= 1 {
+                    peel_queue.push_back(u);
+                }
+            }
+        }
+    }
+    let core = removed.iter().filter(|&&r| !r).count();
+
+    // Chordalize the rest via min-fill elimination.  Each fill edge is a
+    // chord.  The vertex of least fill is taken at each step (the lowest
+    // index among equals); a vertex's fill only changes when a neighbour is
+    // eliminated, so each is scored when the core is entered and again when
+    // a neighbour goes – never by rescanning the core at every step, which
+    // on a core of twenty thousand vertices is the whole cost of a goal
+    // the search then refutes in three hundred conflicts.
+    let mut chords = Vec::new();
+    let fill_of = |v: usize, adj: &Vec<BTreeSet<usize>>, removed: &Vec<bool>| {
+        let nbrs: Vec<usize> = adj[v].iter().copied().filter(|&u| !removed[u]).collect();
+        let mut fill = 0usize;
+        for i in 0..nbrs.len() {
+            for &u in &nbrs[i + 1..] {
+                count_one!(EQ_PAIR_TESTS);
+                if !adj[nbrs[i]].contains(&u) {
+                    fill += 1;
+                }
+            }
+        }
+        fill
+    };
+    let mut key = vec![usize::MAX; n];
+    let mut heap: BinaryHeap<core::cmp::Reverse<(usize, usize)>> = BinaryHeap::new();
+    for v in 0..n {
+        if !removed[v] {
+            let fill = fill_of(v, &adj, &removed);
+            key[v] = fill;
+            heap.push(core::cmp::Reverse((fill, v)));
+        }
+    }
+    while let Some(core::cmp::Reverse((fill, v))) = heap.pop() {
+        if removed[v] || key[v] != fill {
+            // Gone, or scored again since.
+            continue;
+        }
+        let nbrs: Vec<usize> = adj[v].iter().copied().filter(|&u| !removed[u]).collect();
+        for i in 0..nbrs.len() {
+            for &u in &nbrs[i + 1..] {
+                let a = nbrs[i];
+                if !adj[a].contains(&u) {
+                    adj[a].insert(u);
+                    adj[u].insert(a);
+                    count_one!(EQ_CHORDS);
+                    chords.push((a, u));
+                }
+            }
+        }
+        removed[v] = true;
+        for &w in &nbrs {
+            let fill = fill_of(w, &adj, &removed);
+            key[w] = fill;
+            heap.push(core::cmp::Reverse((fill, w)));
+        }
+    }
+
+    // Every triangle, `v < a < b`.
+    let mut triangles = Vec::new();
+    for v in 0..n {
+        let nbrs: Vec<usize> = adj[v].iter().copied().filter(|&u| u > v).collect();
+        for i in 0..nbrs.len() {
+            let a = nbrs[i];
+            for &b in &nbrs[i + 1..] {
+                if adj[a].contains(&b) {
+                    triangles.push((v, a, b));
+                }
+            }
+        }
+    }
+    Sparse {
+        core,
+        chords,
+        triangles,
     }
 }

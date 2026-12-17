@@ -545,6 +545,10 @@ pub(crate) struct BvRouting {
     /// How many decided assertions `NIXIE_BV_DUMP_ASK` has written (their
     /// file numbers).  Not trailed.
     pub(super) assert_ask_dumped: usize,
+    /// Whether each term lies in the `=`/`extract`/`concat` fragment (issue
+    /// #176): a property of the term, so the membership walk of one check
+    /// is the next one's head start.  No trailing.
+    pub(super) eqfrag_member: FxHashMap<TermId, bool>,
     /// Whether a UF application with a BV argument or result has been seen.
     /// Sticky input to the unified-blasting gate: these interfaces need the
     /// explained exchange implemented by the embedded BV bridge.
@@ -593,6 +597,7 @@ impl BvRouting {
         self.bv_preprocess_at_count = usize::MAX;
         self.bv_preprocess_cache = None;
         self.assert_ask = Default::default();
+        self.eqfrag_member.clear();
         self.deferred_bv_asserts.clear();
         self.deferred_flush_pending = false;
         self.deferred_eliminations.clear();
