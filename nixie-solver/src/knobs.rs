@@ -91,12 +91,12 @@ knob_table! {
         /// `SolverConfig::bv_dispatch_unified` overrides it, and
         /// `NIXIE_BV_DISPATCH_UNIFIED=0` or empty is the opt-out.
         pub bv_dispatch_unified: bool = "NIXIE_BV_DISPATCH_UNIFIED", true, knobs::on_unless_zero_or_empty;
-        /// An assertion the bit-vector ask refutes on its own is encoded as
-        /// `false` before the unified link installs anything, so a
-        /// self-contradictory sum costs no bit-blast (issue #171): on;
-        /// `NIXIE_BV_ASSERT_REFUTE=0` restores the blast.  Where the answer
-        /// is "no" nothing changes.
-        pub bv_assert_refute: bool = "NIXIE_BV_ASSERT_REFUTE", true, knobs::on_unless_zero;
+        /// An assertion the bit-vector ask decides on its own – refuted, or
+        /// a tautology by its bounds – is encoded as that constant before
+        /// the unified link installs anything, so it costs no bit-blast
+        /// (issues #171 and #178): on; `NIXIE_BV_ASSERT_ASK=0` restores the
+        /// blast.  Where nothing is decided nothing changes.
+        pub bv_assert_ask: bool = "NIXIE_BV_ASSERT_ASK", true, knobs::on_unless_zero;
 
         // ======== the theory combination ========
         /// The LIA branch channel's matched null (`NIXIE_LIA_BRANCH_NULL`).

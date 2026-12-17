@@ -289,6 +289,7 @@ impl super::Solver {
                     // a stale value cannot outlive its scope's assertions.
                     assert_ask: _, // NOT trailed: a pure term-keyed memo (issue #171);
                     // `reset` clears it.
+                    assert_ask_dumped: _, // NOT trailed: a diagnostic's file counter.
                     deferred_bv_asserts: _, // NOT trailed: `push`/`pop` mark the
                     // pending raw flush (the clauses must land at the base scope);
                     // `reset` clears.

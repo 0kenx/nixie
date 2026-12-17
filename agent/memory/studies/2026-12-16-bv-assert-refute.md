@@ -5,6 +5,11 @@
 > `false` at assert time, before the unified link builds its circuits.  Where
 > the answer is "no" the encoding is the base's, term for term.  `main` at
 > `25cdcb19` is the base.
+>
+> **Later** – the knob, `NIXIE_BV_ASSERT_REFUTE` below, is
+> `NIXIE_BV_ASSERT_ASK` since the contextual pass landed on the same ask
+> (`2026-12-16-bv-contextual-bounds.md`); the study keeps the name of its
+> day.
 
 ## Question
 

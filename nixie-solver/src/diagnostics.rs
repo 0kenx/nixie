@@ -20,6 +20,10 @@ knob_table! {
         /// `NIXIE_BV_DUMP_PRE=<path>`: the bit-vector terms before the
         /// preprocessor runs.
         pub bv_dump_pre: Value<'static> = "NIXIE_BV_DUMP_PRE", None, knobs::text;
+        /// `NIXIE_BV_DUMP_ASK=<path>`: each assertion the bit-vector ask
+        /// decides at assert time, in SMT2 with its declarations, as
+        /// `<path>.<n>.smt2` under a `; decided true|false` first line.
+        pub bv_dump_ask: Value<'static> = "NIXIE_BV_DUMP_ASK", None, knobs::text;
         /// `NIXIE_CERT_DUMP=<dir>`: the certified mode's artefacts.
         pub cert_dump: Value<'static> = "NIXIE_CERT_DUMP", None, knobs::text;
         /// `NIXIE_NET_DUMP_CLAUSES`: dump a failed network's clauses.

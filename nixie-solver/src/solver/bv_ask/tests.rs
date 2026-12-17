@@ -14,7 +14,7 @@ fn raw(kind: TermKind, sort: SortId, m: &mut TermManager) -> TermId {
 
 /// What `term` comes to, in a fresh ask.
 fn comes_to(term: TermId, m: &TermManager) -> Value {
-    evaluate(term, m, &mut FxHashMap::default())
+    evaluate(term, m, &mut super::Memo::default())
 }
 
 fn constant(term: TermId, m: &TermManager) -> Option<u64> {
@@ -306,7 +306,15 @@ fn eval_bool(term: TermId, vars: (TermId, TermId), vals: (u32, u32), m: &TermMan
     let e = |t: &TermId| eval(*t, vars, vals, m);
     let b = |t: &TermId| eval_bool(*t, vars, vals, m);
     match kind {
+        TermKind::Var(_) if term == vars.1 => vals.1 == 1,
         TermKind::Not(a) => !b(a),
+        TermKind::Ite(c, a, d) => {
+            if eval_bool(*c, vars, vals, m) {
+                b(a)
+            } else {
+                b(d)
+            }
+        }
         TermKind::And(args) => args.iter().all(b),
         TermKind::Or(args) => args.iter().any(b),
         TermKind::Xor(a, c) => b(a) ^ b(c),
@@ -490,11 +498,11 @@ fn the_ask_builds_nothing_and_keeps_one_entry_per_node() {
         chain = raw(TermKind::BvAdd(chain, v), w16, &mut m);
     }
     let before = m.term_count();
-    let mut memo = FxHashMap::default();
+    let mut memo = super::Memo::default();
     // Two thousand monomials are past the cap: opaque, and cheaply so.
     assert_eq!(evaluate(chain, &m, &mut memo), Value::Bv(BvVal::Opaque));
     assert_eq!(m.term_count(), before, "a term was built");
-    assert_eq!(memo.len(), 3_999, "one entry per node of the chain");
+    assert_eq!(memo.values.len(), 3_999, "one entry per node of the chain");
 }
 
 fn solve_str(ctx: &mut Context, script: &str) -> String {
@@ -536,7 +544,7 @@ fn a_refuted_assertion_costs_no_circuit() {
     // The matched null.
     let mut ctx = crate::Context::with_config(SolverConfig {
         knobs: SolverKnobs {
-            bv_assert_refute: false,
+            bv_assert_ask: false,
             ..Default::default()
         },
         ..Default::default()
@@ -634,6 +642,484 @@ fn the_sage_app8_cells_are_refuted_before_the_blast() {
         assert!(
             !ctx.solver().bv.has_circuits(),
             "{rel}: nothing was blasted"
+        );
+    }
+}
+
+// ======== the contextual pass (issue #178) ========
+
+/// The set an interval stands for, as plain integers.
+fn set_of(iv: Option<&super::Interval>) -> Vec<u64> {
+    iv.map_or_else(Vec::new, |iv| {
+        iv.members()
+            .iter()
+            .map(|v| v.to_u64().expect("small"))
+            .collect()
+    })
+}
+
+/// Every interval over ℤ/2ʷ, for w = 3 and w = 4, against every other.
+/// `negate` is the complement and `implies` the subset relation, exactly.
+/// `intersect` is empty exactly when the sets are disjoint, and otherwise
+/// the smallest of all the ranges holding the intersection (the
+/// intersection of two wrapped ranges is not always a range: `[0,2] ∩
+/// [2,0]` over eight values is `{0,2}`).
+#[test]
+fn intervals_are_sets() {
+    use super::Interval;
+    for width in [3u32, 4] {
+        let max = (1u64 << width) - 1;
+        let mut all: Vec<Interval> = Vec::new();
+        for lo in 0..=max {
+            for hi in 0..=max {
+                all.push(Interval::new(lo.into(), hi.into(), width));
+            }
+        }
+        for a in &all {
+            let sa = set_of(Some(a));
+            let sn = set_of(a.negate().as_ref());
+            let complement: Vec<u64> = (0..=max).filter(|v| !sa.contains(v)).collect();
+            assert_eq!(sn, complement, "negate {a:?}");
+            for b in &all {
+                let sb = set_of(Some(b));
+                assert_eq!(
+                    a.implies(b),
+                    sa.iter().all(|v| sb.contains(v)),
+                    "implies {a:?} {b:?}"
+                );
+                let both: Vec<u64> = sa.iter().filter(|v| sb.contains(v)).copied().collect();
+                let got = set_of(a.intersect(b).as_ref());
+                if both.is_empty() {
+                    assert!(got.is_empty(), "intersect {a:?} {b:?}: {got:?}");
+                } else {
+                    assert!(
+                        both.iter().all(|v| got.contains(v)),
+                        "intersect {a:?} {b:?}: lost a value: {got:?}"
+                    );
+                    let smallest = all
+                        .iter()
+                        .filter(|iv| both.iter().all(|v| set_of(Some(iv)).contains(v)))
+                        .map(|iv| set_of(Some(iv)).len())
+                        .min()
+                        .expect("the full range holds any set");
+                    assert_eq!(got.len(), smallest, "intersect {a:?} {b:?}: {got:?}");
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Op {
+    Ule,
+    Ult,
+    Sle,
+    Slt,
+    Eq,
+}
+
+impl Op {
+    fn kind(self, l: TermId, r: TermId) -> TermKind {
+        match self {
+            Self::Ule => TermKind::BvUle(l, r),
+            Self::Ult => TermKind::BvUlt(l, r),
+            Self::Sle => TermKind::BvSle(l, r),
+            Self::Slt => TermKind::BvSlt(l, r),
+            Self::Eq => TermKind::Eq(l, r),
+        }
+    }
+
+    fn holds(self, l: u64, r: u64, m_max: u64) -> bool {
+        let signed = |v: u64| {
+            if v >= m_max / 2 {
+                v as i64 - m_max as i64
+            } else {
+                v as i64
+            }
+        };
+        match self {
+            Self::Ule => l <= r,
+            Self::Ult => l < r,
+            Self::Sle => signed(l) <= signed(r),
+            Self::Slt => signed(l) < signed(r),
+            Self::Eq => l == r,
+        }
+    }
+}
+
+fn walk_of<'a>(m: &'a TermManager, memo: &'a super::Memo) -> super::Walk<'a> {
+    super::Walk {
+        manager: m,
+        memo,
+        bounds: FxHashMap::default(),
+        undo: Vec::new(),
+        lits: FxHashMap::default(),
+        fuel: super::FORMULA_FUEL,
+        depth: 0,
+    }
+}
+
+/// Every bound rule, against the arithmetic: each comparison, each way
+/// round, every constant, with and without a shifted sum; and the top bits
+/// of `x` all zero.
+#[test]
+fn bounds_are_the_arithmetic() {
+    use super::{Bound, Interval, classify, evaluate, side};
+    use num_bigint::BigInt;
+    use num_traits::{One, Zero};
+    for width in [4u32, 6] {
+        let m_max = 1u64 << width;
+        let mut m = TermManager::new();
+        let w = m.sorts.bitvec(width);
+        let bool_sort = m.sorts.bool_sort;
+        let x = m.mk_var("x", w);
+        let mut memo = super::Memo::default();
+        for k in [0u64, 1, 3, m_max - 1] {
+            let xs = if k == 0 {
+                x
+            } else {
+                let kc = m.mk_bitvec(k, width);
+                raw(TermKind::BvAdd(x, kc), w, &mut m)
+            };
+            for c in 0..m_max {
+                let cc = m.mk_bitvec(c, width);
+                for op in [Op::Ule, Op::Ult, Op::Sle, Op::Slt, Op::Eq] {
+                    for swapped in [false, true] {
+                        let kind = if swapped {
+                            op.kind(cc, xs)
+                        } else {
+                            op.kind(xs, cc)
+                        };
+                        let t = raw(kind.clone(), bool_sort, &mut m);
+                        evaluate(t, &m, &mut memo);
+                        let (a, b) = super::sides(&kind);
+                        let bound = classify(
+                            &kind,
+                            &side(&memo.bv(&a), &a),
+                            &side(&memo.bv(&b), &b),
+                            width,
+                        );
+                        let value_of =
+                            |side: &TermId, xv: u64| if *side == xs { (xv + k) % m_max } else { c };
+                        let want: Vec<u64> = (0..m_max)
+                            .filter(|xv| op.holds(value_of(&a, *xv), value_of(&b, *xv), m_max))
+                            .collect();
+                        let got = match &bound {
+                            None => panic!("{kind:?}: not a bound"),
+                            Some(Bound::Empty) => Vec::new(),
+                            Some(Bound::Is(key, iv)) => {
+                                assert_eq!(*key, x, "{kind:?}: the key is the atom");
+                                set_of(Some(iv))
+                            }
+                        };
+                        assert_eq!(got, want, "{kind:?} k={k} c={c}");
+                    }
+                }
+            }
+        }
+        // The top bits of `x` all zero.
+        for low in 1..width {
+            let narrow = m.sorts.bitvec(width - low);
+            let ext = raw(
+                TermKind::BvExtract {
+                    high: width - 1,
+                    low,
+                    arg: x,
+                },
+                narrow,
+                &mut m,
+            );
+            let zero = m.mk_bitvec(0, width - low);
+            let eq = raw(TermKind::Eq(ext, zero), bool_sort, &mut m);
+            evaluate(eq, &m, &mut memo);
+            let walk = walk_of(&m, &memo);
+            assert_eq!(
+                walk.bound_of(eq),
+                Some(Bound::Is(
+                    x,
+                    Interval::new(
+                        BigInt::zero(),
+                        BigInt::from(1u64 << low) - BigInt::one(),
+                        width
+                    )
+                )),
+                "low={low}"
+            );
+        }
+    }
+}
+
+/// Property: whatever the walk decides, holds.  Random formulas over `x`
+/// at width 4 and a Boolean `b`, from a small pool of bounded atoms so that
+/// bounds and literals recur, checked on all 32 assignments – eight seeds of
+/// 600 formulas each.  (The first seed caught `¬(a ⊕ b)` read as `¬a ⊕ ¬b`.)
+#[test]
+fn what_the_walk_decides_holds() {
+    use super::{Memo, decide, evaluate};
+    let mut m = TermManager::new();
+    let w4 = m.sorts.bitvec(4);
+    let bool_sort = m.sorts.bool_sort;
+    let x = m.mk_var("x", w4);
+    let b = m.mk_var("b", bool_sort);
+    let atoms: Vec<TermId> = {
+        let mut v = Vec::new();
+        for (k, c) in [
+            (0u64, 5u64),
+            (0, 0),
+            (1, 7),
+            (3, 9),
+            (0, 15),
+            (2, 3),
+            (0, 8),
+            (1, 14),
+        ] {
+            let xs = if k == 0 {
+                x
+            } else {
+                let kc = m.mk_bitvec(k, 4);
+                raw(TermKind::BvAdd(x, kc), w4, &mut m)
+            };
+            let cc = m.mk_bitvec(c, 4);
+            v.push(raw(TermKind::BvUle(xs, cc), bool_sort, &mut m));
+            v.push(raw(TermKind::BvUlt(cc, xs), bool_sort, &mut m));
+            v.push(raw(TermKind::Eq(xs, cc), bool_sort, &mut m));
+            v.push(raw(TermKind::BvSle(xs, cc), bool_sort, &mut m));
+            v.push(raw(TermKind::BvSlt(xs, cc), bool_sort, &mut m));
+        }
+        let w3 = m.sorts.bitvec(3);
+        let ext = raw(
+            TermKind::BvExtract {
+                high: 3,
+                low: 1,
+                arg: x,
+            },
+            w3,
+            &mut m,
+        );
+        v.push(raw(TermKind::Eq(ext, m.mk_bitvec(0, 3)), bool_sort, &mut m));
+        v.push(b);
+        v.push(raw(TermKind::Not(b), bool_sort, &mut m));
+        v
+    };
+    fn build(
+        next: &mut impl FnMut() -> u64,
+        m: &mut TermManager,
+        atoms: &[TermId],
+        bool_sort: SortId,
+        depth: u32,
+    ) -> TermId {
+        if depth == 0 || next().is_multiple_of(4) {
+            return atoms[(next() % atoms.len() as u64) as usize];
+        }
+        let pick = next() % 8;
+        if pick == 0 {
+            let a = build(next, m, atoms, bool_sort, depth - 1);
+            return raw(TermKind::Not(a), bool_sort, m);
+        }
+        if pick == 1 {
+            let c = build(next, m, atoms, bool_sort, depth - 1);
+            let a = build(next, m, atoms, bool_sort, depth - 1);
+            let d = build(next, m, atoms, bool_sort, depth - 1);
+            return raw(TermKind::Ite(c, a, d), bool_sort, m);
+        }
+        let a = build(next, m, atoms, bool_sort, depth - 1);
+        let d = build(next, m, atoms, bool_sort, depth - 1);
+        if pick == 2 {
+            // A nested conjunction of the same mode, as the inputs carry.
+            let e = build(next, m, atoms, bool_sort, depth - 1);
+            let inner = raw(TermKind::And([a, d].into_iter().collect()), bool_sort, m);
+            return raw(
+                TermKind::And([inner, e].into_iter().collect()),
+                bool_sort,
+                m,
+            );
+        }
+        match pick {
+            3 | 4 => raw(TermKind::Or([a, d].into_iter().collect()), bool_sort, m),
+            5 => raw(TermKind::Xor(a, d), bool_sort, m),
+            _ => raw(TermKind::Implies(a, d), bool_sort, m),
+        }
+    }
+    let mut memo = Memo::default();
+    let mut decided = 0;
+    for seed in 1..=8u64 {
+        let mut state = 0x9e37_79b9_7f4a_7c15 ^ (seed.wrapping_mul(0x1234_5678_9abc_def1));
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..600 {
+            let f = build(&mut next, &mut m, &atoms, bool_sort, 6);
+            let _ = evaluate(f, &m, &mut memo);
+            let says = decide(f, &m, &mut memo);
+            // `b` is read through its own variable slot: both polarities.
+            let all: Vec<bool> = [0u32, 1]
+                .iter()
+                .flat_map(|bv| (0u32..16).map(|xv| eval_bool(f, (x, b), (xv, *bv), &m)))
+                .collect();
+            match says {
+                Some(true) => {
+                    assert!(
+                        all.iter().all(|v| *v),
+                        "seed {seed}: decided valid, is not: {:?}",
+                        m.get(f).map(|d| &d.kind)
+                    )
+                }
+                Some(false) => assert!(
+                    all.iter().all(|v| !v),
+                    "seed {seed}: decided refuted, is not: {:?}",
+                    m.get(f).map(|d| &d.kind)
+                ),
+                None => {}
+            }
+            decided += usize::from(says.is_some());
+        }
+    }
+    assert!(decided > 160, "the property exercised the walk: {decided}");
+}
+
+/// A conjunction nested 3,000 deep, the `BBB-32` shape: flattened as the
+/// walk goes, so the three conjuncts that decide it are found without
+/// recursion and without a circuit.
+#[test]
+fn a_deeply_nested_conjunction_is_flattened() {
+    let mut script = String::from(
+        "(set-logic QF_BV)\n(declare-fun x () (_ BitVec 32))\n(declare-fun b () Bool)\n(assert (not (and true ",
+    );
+    for _ in 0..3_000 {
+        script.push_str("(and true ");
+    }
+    script.push_str(
+        "(and (or (not (bvult #x00000000 x)) (not (bvult #x00000000 x)))
+                    (or (not b) (= x #x00000002))
+                    (or b (bvult #x00000002 x))))",
+    );
+    for _ in 0..3_000 {
+        script.push(')');
+    }
+    script.push_str("))\n(check-sat)");
+    let mut ctx = Context::new();
+    assert_eq!(solve_str(&mut ctx, &script), "sat");
+    assert!(!ctx.solver().bv.has_circuits(), "nothing was blasted");
+}
+
+/// The `tacas07` core: `x = 0`, `(or (not b) (= x 2))`, `(or b (bvult 2 x))`
+/// under a negated conjunction is `true` – no circuit.  The neighbour with
+/// `0` for `2` is satisfiable and not decided.
+#[test]
+fn the_tacas07_core_is_decided_and_its_neighbour_is_not() {
+    let mut ctx = Context::new();
+    assert_eq!(
+        solve_str(
+            &mut ctx,
+            "(set-logic QF_BV)
+            (declare-fun x () (_ BitVec 32))
+            (declare-fun b () Bool)
+            (assert (not (and (or (not (bvult #x00000000 x)) (not (bvult #x00000000 x)))
+                              (or (not b) (= x #x00000002))
+                              (or b (bvult #x00000002 x)))))
+            (check-sat)"
+        ),
+        "sat"
+    );
+    assert!(!ctx.solver().bv.has_circuits(), "nothing was blasted");
+
+    let mut ctx = Context::new();
+    let out = ctx
+        .execute_script(
+            "(set-logic QF_BV)
+            (declare-fun x () (_ BitVec 32))
+            (declare-fun b () Bool)
+            (assert (not (and (or (not (bvult #x00000000 x)) (not (bvult #x00000000 x)))
+                              (or (not b) (= x #x00000000))
+                              (or b (bvult #x00000000 x)))))
+            (check-sat)
+            (get-value (x b))",
+        )
+        .expect("script executes");
+    let out: Vec<String> = out
+        .iter()
+        .map(|r| r.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(out[0], "sat", "{out:?}");
+    // A model of the neighbour: some conjunct of the negated conjunction
+    // is false at it.
+    let model = &out[1];
+    let x_hex = model
+        .split("(x #x")
+        .nth(1)
+        .and_then(|r| r.split(')').next())
+        .expect("x in the model");
+    let x_val = u32::from_str_radix(x_hex, 16).expect("hex");
+    let b_val = model.contains("(b true)");
+    let p = x_val == 0;
+    let second = !b_val || x_val == 0;
+    let third = b_val || x_val > 0;
+    assert!(
+        !(p && second && third),
+        "the model {model} satisfies the conjunction"
+    );
+    assert!(ctx.solver().bv.has_circuits(), "kept, and blasted");
+}
+
+/// The issue's two cells, pinned by content: each is decided before any
+/// circuit is built, and searched with the ask off.
+#[test]
+fn the_tacas07_cells_are_decided_before_the_blast() {
+    use nixie_testcorpus::{read_bytes, require_path};
+
+    let cells = [
+        (
+            "smt-lib/non-incremental/QF_BV/tacas07/BBB-32.smt2",
+            0x01cd_a23d_db2e_0d4e_u64,
+        ),
+        (
+            "smt-lib/non-incremental/QF_BV/tacas07/rfunit_flat-64.smt2",
+            0x6424_1e8c_5f57_ab64_u64,
+        ),
+    ];
+    for (rel, want) in cells {
+        let path = require_path(rel);
+        let bytes = read_bytes(rel);
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+        assert_eq!(hash, want, "{rel}: the pinned cell's content changed");
+        let script = std::fs::read_to_string(&path).expect("reads the cell");
+
+        let mut ctx = Context::new();
+        let out = ctx.execute_script(&script).expect("executes");
+        assert_eq!(
+            out.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["sat"],
+            "{rel}"
+        );
+        assert!(
+            !ctx.solver().bv.has_circuits(),
+            "{rel}: nothing was blasted"
+        );
+
+        // The matched null.
+        let mut ctx = crate::Context::with_config(crate::SolverConfig {
+            knobs: crate::knobs::SolverKnobs {
+                bv_assert_ask: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let out = ctx.execute_script(&script).expect("executes");
+        assert_eq!(
+            out.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["sat"],
+            "{rel}"
+        );
+        assert!(
+            ctx.solver().bv.has_circuits(),
+            "{rel}: blasted with the ask off"
         );
     }
 }

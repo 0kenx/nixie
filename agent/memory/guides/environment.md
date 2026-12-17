@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-172 variables, 181 read sites, 7 knob tables, 44 tracing targets.
+173 variables, 182 read sites, 7 knob tables, 44 tracing targets.
 
 ## The three lists
 
@@ -71,13 +71,14 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_BT_WHERE` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.bt_where` (Option<u64>, default `None`) |
 | `NIXIE_BUMP_MODE_GATE` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.bump_mode_gate` (bool, default `false`) |
 | `NIXIE_BUMP_MODE_GATE_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.bump_mode_gate_null` (bool, default `false`) |
-| `NIXIE_BV_ASSERT_REFUTE` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_assert_refute` (bool, default `true`) |
+| `NIXIE_BV_ASSERT_ASK` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_assert_ask` (bool, default `true`) |
 | `NIXIE_BV_CEGAR` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_cegar_min_width` (u32, default `32`) |
 | `NIXIE_BV_CEGAR_DIV` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_cegar_div_width` (u32, default `0`) |
 | `NIXIE_BV_CONST_FLOW` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.bv_const_flow` (bool, default `false`) |
 | `NIXIE_BV_DEFER_BLAST` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_defer_blast` (bool, default `false`) |
 | `NIXIE_BV_DISPATCH_UNIFIED` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_dispatch_unified` (bool, default `true`) |
 | `NIXIE_BV_DISTINCT_ORDER` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.bv_distinct_order` (bool, default `true`) |
+| `NIXIE_BV_DUMP_ASK` | diagnostic | `nixie-solver/src/diagnostics.rs` `SolverDiagnostics.bv_dump_ask` (Value<'static>, default `None`) |
 | `NIXIE_BV_DUMP_PRE` | diagnostic | `nixie-solver/src/diagnostics.rs` `SolverDiagnostics.bv_dump_pre` (Value<'static>, default `None`) |
 | `NIXIE_BV_ELIM_UNCNSTR` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bv_elim_uncnstr` (bool, default `true`) |
 | `NIXIE_BV_GATE_SH` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.bv_gate_sh` (bool, default `true`) |
