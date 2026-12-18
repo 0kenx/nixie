@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 
+use crate::kera::Name;
+
 /// A TLA+ value.
 ///
 /// Ordered so that sets can be [`BTreeSet`]s. The order across variants is
@@ -36,14 +38,16 @@ pub enum Value {
     /// codebase has been bitten by silent truncation before. Arithmetic that
     /// would overflow raises an error instead of wrapping.
     Int(i128),
-    /// A string.
-    Str(Rc<str>),
+    /// A string, interned ([`Name`]): equal strings are one allocation, so
+    /// comparing two for equality is a pointer compare, as TLC's
+    /// `StringValue` over a `UniqueString`. Ordered by the text.
+    Str(Name),
     /// A set.
     Set(Rc<BTreeSet<Value>>),
     /// A tuple, which in TLA+ is a function on `1..n`.
     Tuple(Rc<Vec<Value>>),
     /// A record, which is a function on a set of field-name strings.
-    Record(Rc<BTreeMap<String, Value>>),
+    Record(Rc<Fields>),
     /// A variant value (issue #17): a tag and the payload it wraps. Ordered
     /// by tag then payload, so set membership and the evaluator's
     /// deterministic `CHOOSE` see one order.
@@ -59,8 +63,8 @@ impl Value {
     }
 
     /// A string value.
-    pub fn str(s: impl Into<Rc<str>>) -> Self {
-        Self::Str(s.into())
+    pub fn str(s: impl AsRef<str>) -> Self {
+        Self::Str(Name::new(s.as_ref()))
     }
 
     /// A tuple value.
@@ -71,7 +75,7 @@ impl Value {
 
     /// A record value.
     #[must_use]
-    pub fn record(fs: BTreeMap<String, Value>) -> Self {
+    pub fn record(fs: Fields) -> Self {
         Self::Record(Rc::new(fs))
     }
 
@@ -90,7 +94,7 @@ impl Value {
             ),
             Value::Record(m) => Some(
                 m.iter()
-                    .map(|(k, v)| (Value::str(k.as_str()), v.clone()))
+                    .map(|(k, v)| (Value::Str(k.clone()), v.clone()))
                     .collect(),
             ),
             _ => None,
@@ -159,7 +163,7 @@ impl fmt::Display for Value {
         match self {
             Self::Bool(b) => f.write_str(if *b { "TRUE" } else { "FALSE" }),
             Self::Int(i) => write!(f, "{i}"),
-            Self::Str(s) => write!(f, "{s:?}"),
+            Self::Str(s) => write!(f, "{:?}", s.as_str()),
             Self::Set(xs) => {
                 f.write_str("{")?;
                 for (i, x) in xs.iter().enumerate() {
@@ -206,5 +210,102 @@ impl fmt::Display for Value {
                 f.write_str(")")
             }
         }
+    }
+}
+
+/// A record's fields, sorted by name: what TLC's `RecordValue` keeps, two
+/// arrays of interned names and values.
+///
+/// Records are small and their field names interned, so a field is found
+/// by a scan comparing addresses – no text compared – and a copy (an
+/// `EXCEPT` on a shared record) is one allocation and a reference count per
+/// field. Ordered, compared and hashed as the sorted `(name, value)` pairs,
+/// which is the order a map from names to values has.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Fields(Vec<(Name, Value)>);
+
+impl Fields {
+    /// No fields.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The value of field `k`.
+    #[must_use]
+    pub fn get(&self, k: &Name) -> Option<&Value> {
+        self.0.iter().find(|(n, _)| n == k).map(|(_, v)| v)
+    }
+
+    /// Whether there is a field `k`.
+    #[must_use]
+    pub fn contains_key(&self, k: &Name) -> bool {
+        self.0.iter().any(|(n, _)| n == k)
+    }
+
+    /// Set field `k` to `v`, returning the value it replaces.
+    pub fn insert(&mut self, k: Name, v: Value) -> Option<Value> {
+        if let Some((_, slot)) = self.0.iter_mut().find(|(n, _)| *n == k) {
+            return Some(std::mem::replace(slot, v));
+        }
+        let at = self.0.partition_point(|(n, _)| *n < k);
+        self.0.insert(at, (k, v));
+        None
+    }
+
+    /// The number of fields.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The fields, in name order.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&Name, &Value)> + Clone {
+        self.0.iter().map(|(n, v)| (n, v))
+    }
+
+    /// The field names, in order.
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = &Name> + Clone {
+        self.0.iter().map(|(n, _)| n)
+    }
+
+    /// The field values, in name order.
+    pub fn values(&self) -> impl ExactSizeIterator<Item = &Value> + Clone {
+        self.0.iter().map(|(_, v)| v)
+    }
+}
+
+/// As a map would be built: a later field of the same name replaces an
+/// earlier one.
+impl FromIterator<(Name, Value)> for Fields {
+    fn from_iter<I: IntoIterator<Item = (Name, Value)>>(it: I) -> Self {
+        let mut out = Self::new();
+        for (k, v) in it {
+            out.insert(k, v);
+        }
+        out
+    }
+}
+
+impl<'a> IntoIterator for &'a Fields {
+    type Item = (&'a Name, &'a Value);
+    type IntoIter = std::iter::Map<
+        std::slice::Iter<'a, (Name, Value)>,
+        fn(&'a (Name, Value)) -> (&'a Name, &'a Value),
+    >;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map(|(n, v)| (n, v))
+    }
+}
+
+impl fmt::Debug for Fields {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
     }
 }

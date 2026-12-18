@@ -347,14 +347,14 @@ fn decode_at(
             if parts.iter().all(|(n, _)| n.starts_with("@t")) {
                 return Ok(Value::tuple(parts.into_iter().map(|(_, v)| v).collect()));
             }
-            let mut out = BTreeMap::new();
+            let mut out = nixie_tla::Fields::new();
             for (n, v) in parts {
                 let Some(field) = n.strip_prefix("@f") else {
                     return Err(DecodeError::Unsupported(format!(
                         "a datatype field named `{n}`"
                     )));
                 };
-                out.insert(field.to_string(), v);
+                out.insert(nixie_tla::Name::from(field), v);
             }
             Ok(Value::record(out))
         }
@@ -623,7 +623,7 @@ fn encode_index(v: &Value, sort: SortId, tm: &mut TermManager) -> Result<TermId,
     match v {
         Value::Int(i) => Ok(tm.mk_int(num_bigint::BigInt::from(*i))),
         Value::Bool(b) => Ok(tm.mk_bool(*b)),
-        Value::Str(s) => Ok(tm.mk_string_lit(s)),
+        Value::Str(s) => Ok(tm.mk_string_lit(s.as_str())),
         _ => Err(DecodeError::Unsupported(format!(
             "a function domain point at the sort {}",
             crate::sorts::render_sort(sort, tm)
@@ -649,11 +649,11 @@ pub fn encode_value(v: &Value, sort: SortId, tm: &mut TermManager) -> Option<Ter
     match (v, &kind) {
         (Value::Bool(b), SortKind::Bool) => Some(tm.mk_bool(*b)),
         (Value::Int(i), SortKind::Int) => Some(tm.mk_int(num_bigint::BigInt::from(*i))),
-        (Value::Str(t), SortKind::String) => Some(tm.mk_string_lit(t)),
+        (Value::Str(t), SortKind::String) => Some(tm.mk_string_lit(t.as_str())),
         // A value of uninterpreted sort *is* its name – that is what an
         // uninterpreted sort means – and the name came out of the model, so
         // rebuilding the variable finds the very term the model named.
-        (Value::Str(name), SortKind::Uninterpreted(_)) => Some(tm.mk_var(name, sort)),
+        (Value::Str(name), SortKind::Uninterpreted(_)) => Some(tm.mk_var(name.as_str(), sort)),
         (Value::Tuple(_) | Value::Record(_), SortKind::Datatype(_)) => {
             let fields = struct_fields(sort, tm)?;
             let name = tm.sorts.datatype_name(sort)?.to_string();
@@ -664,7 +664,9 @@ pub fn encode_value(v: &Value, sort: SortId, tm: &mut TermManager) -> Option<Ter
                         let i: usize = field.strip_prefix("@t")?.parse().ok()?;
                         xs.get(i.checked_sub(1)?)?
                     }
-                    Value::Record(fs2) => fs2.get(field.strip_prefix("@f")?)?,
+                    Value::Record(fs2) => {
+                        fs2.get(&nixie_tla::Name::from(field.strip_prefix("@f")?))?
+                    }
                     _ => return None,
                 };
                 args.push(encode_value(part, *fs, tm)?);
@@ -700,9 +702,9 @@ fn default_at(sort: SortId, tm: &mut TermManager, depth: usize) -> Option<Value>
             if parts.iter().all(|(n, _)| n.starts_with("@t")) {
                 return Some(Value::tuple(parts.into_iter().map(|(_, v)| v).collect()));
             }
-            let mut out = BTreeMap::new();
+            let mut out = nixie_tla::Fields::new();
             for (n, v) in parts {
-                out.insert(n.strip_prefix("@f")?.to_string(), v);
+                out.insert(nixie_tla::Name::from(n.strip_prefix("@f")?), v);
             }
             Some(Value::record(out))
         }

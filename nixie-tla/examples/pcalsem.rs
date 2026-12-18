@@ -443,7 +443,7 @@ impl ValueParser {
             Some('[') => {
                 self.bump();
                 self.skip_layout();
-                let mut fields = std::collections::BTreeMap::new();
+                let mut fields = nixie_tla::Fields::new();
                 loop {
                     self.skip_layout();
                     if self.eat("]") {
@@ -462,7 +462,7 @@ impl ValueParser {
                     if !self.eat("|->") && !self.eat("=") {
                         return Err(self.err("`|->' in a record"));
                     }
-                    fields.insert(field, self.value()?);
+                    fields.insert(nixie_tla::Name::from(field), self.value()?);
                 }
                 Ok(Value::record(fields))
             }

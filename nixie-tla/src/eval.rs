@@ -1254,7 +1254,7 @@ impl Evaluator {
                 Ok(Value::tuple(out))
             }
             Kera::Record(fs) => {
-                let mut out = BTreeMap::new();
+                let mut out = crate::value::Fields::new();
                 for (k, v) in fs {
                     out.insert(k.clone(), self.go(v, env)?);
                 }
@@ -1309,7 +1309,7 @@ impl Evaluator {
                 Ok(Value::Set(Rc::new(out)))
             }
             Kera::RecordSet(fs) => {
-                let mut acc: Vec<BTreeMap<String, Value>> = vec![BTreeMap::new()];
+                let mut acc: Vec<crate::value::Fields> = vec![crate::value::Fields::new()];
                 for (k, v) in fs {
                     let choices = self.set_of(v, env)?;
                     let mut next = Vec::new();
@@ -2036,7 +2036,7 @@ fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
                     found: arg.kind().into(),
                 });
             };
-            fs.get(&**k)
+            fs.get(k)
                 .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}")))
         }
         other => Err(EvalErrorKind::Type {
@@ -2089,7 +2089,7 @@ fn apply(func: &Value, arg: &Value) -> Result<Value> {
                     found: arg.kind().into(),
                 });
             };
-            fs.get(&**k)
+            fs.get(k)
                 .cloned()
                 .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}")))
         }
@@ -2130,10 +2130,10 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
                     found: at.kind().into(),
                 });
             };
-            if !fs.contains_key(&*k) {
+            if !fs.contains_key(&k) {
                 return Err(EvalErrorKind::OutOfDomain(k.to_string()));
             }
-            Rc::make_mut(&mut fs).insert(k.to_string(), to);
+            Rc::make_mut(&mut fs).insert(k, to);
             Ok(Value::Record(fs))
         }
         other => Err(EvalErrorKind::Type {
@@ -2249,7 +2249,7 @@ fn value_in_set(this: &mut Evaluator, v: Value, set: &KeraRef, env: &mut Env) ->
                 let Value::Str(name) = &k else {
                     return Ok(false);
                 };
-                let Some((_, fs)) = fields.iter().find(|(f, _)| f.as_str() == &**name) else {
+                let Some((_, fs)) = fields.iter().find(|(f, _)| f == name) else {
                     return Ok(false);
                 };
                 if !value_in_set(this, x, fs, env)? {

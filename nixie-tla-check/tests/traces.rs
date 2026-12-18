@@ -158,8 +158,8 @@ Inv  == r.a = 2
     );
     let want = Value::record(
         [
-            ("a".to_string(), Value::Int(1)),
-            ("b".to_string(), Value::Bool(true)),
+            (nixie_tla::Name::from("a"), Value::Int(1)),
+            (nixie_tla::Name::from("b"), Value::Bool(true)),
         ]
         .into_iter()
         .collect(),

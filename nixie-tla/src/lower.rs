@@ -1977,9 +1977,9 @@ impl Default for Lowerer<'_> {
 }
 
 /// Sort record fields so two records written in different orders compare equal.
-fn sort_fields(mut fs: Vec<(String, KeraRef)>) -> Vec<(String, KeraRef)> {
+fn sort_fields(mut fs: Vec<(String, KeraRef)>) -> Vec<(Name, KeraRef)> {
     fs.sort_by(|a, b| a.0.cmp(&b.0));
-    fs
+    fs.into_iter().map(|(k, v)| (Name::from(k), v)).collect()
 }
 
 /// Convert a based numeral to decimal digits.

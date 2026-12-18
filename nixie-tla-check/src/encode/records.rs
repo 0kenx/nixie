@@ -42,7 +42,7 @@ impl Encoder {
             Kera::Record(fs) => {
                 let mut fields = std::collections::BTreeMap::new();
                 for (k, v) in fs {
-                    fields.insert(k.clone(), self.value(v, tm)?);
+                    fields.insert(k.to_string(), self.value(v, tm)?);
                 }
                 Ok(Rc::new(Value::Record(fields)))
             }
@@ -190,7 +190,7 @@ impl Encoder {
                     for (prefix, guard) in &combos {
                         for m in &cell.members {
                             let mut fields = prefix.clone();
-                            fields.push((name.clone(), Rc::clone(&m.value)));
+                            fields.push((name.to_string(), Rc::clone(&m.value)));
                             next.push((fields, tm.mk_and([*guard, m.present])));
                         }
                     }

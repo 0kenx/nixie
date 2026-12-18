@@ -4773,9 +4773,8 @@ impl Bmc {
                 self.state_vars
                     .iter()
                     .filter_map(|v| {
-                        state
-                            .get(&nixie_tla::Name::from(v))
-                            .map(|x| (v.clone(), x.clone()))
+                        let v = nixie_tla::Name::from(v);
+                        state.get(&v).map(|x| (v.clone(), x.clone()))
                     })
                     .collect(),
             )

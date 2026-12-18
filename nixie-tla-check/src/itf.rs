@@ -126,7 +126,7 @@ pub fn value_to_itf(v: &Value) -> Json {
         // integer, big or small, because a TLA+ integer is unbounded and JSON
         // parsers are not.
         Value::Int(i) => json!({ "#bigint": i.to_string() }),
-        Value::Str(s) => json!(&**s),
+        Value::Str(s) => json!(s.as_str()),
         Value::Set(xs) => json!({ "#set": xs.iter().map(value_to_itf).collect::<Vec<_>>() }),
         Value::Tuple(xs) => json!({ "#tup": xs.iter().map(value_to_itf).collect::<Vec<_>>() }),
         // A variant, per the issue: the `{"tag": .., "value": ..}` shape the
@@ -137,7 +137,7 @@ pub fn value_to_itf(v: &Value) -> Json {
         Value::Record(fs) => {
             let mut obj = Map::new();
             for (k, x) in fs.iter() {
-                obj.insert(k.clone(), value_to_itf(x));
+                obj.insert(k.to_string(), value_to_itf(x));
             }
             Json::Object(obj)
         }

@@ -395,9 +395,9 @@ pub enum Kera {
     Tuple(Vec<KeraRef>),
     /// `[a |-> x, b |-> y]`. Fields are sorted by name so that two records
     /// written in different orders are structurally equal.
-    Record(Vec<(String, KeraRef)>),
+    Record(Vec<(Name, KeraRef)>),
     /// `[a : S, b : T]`, fields sorted like [`Kera::Record`].
-    RecordSet(Vec<(String, KeraRef)>),
+    RecordSet(Vec<(Name, KeraRef)>),
 
     // ======== variants (issue #17) ========
     /// `Variant("Tag", v)`: the value wrapped in a tagged union. The tag is

@@ -1228,7 +1228,7 @@ fn dom_keys(
             // A record literal: its domain is its field names.
             Kera::Record(fields) => {
                 for (k, _) in fields {
-                    out.push(Kera::Str(k.clone()).rc());
+                    out.push(Kera::Str(k.to_string()).rc());
                 }
             }
             // A tuple literal: its domain is `1..n`.

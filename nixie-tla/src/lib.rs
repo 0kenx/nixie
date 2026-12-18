@@ -47,4 +47,4 @@ pub use eval::{EnabledScope, Env, EvalErrorKind, Evaluator, Folder, Map, Recursi
 pub use kera::{Kera, KeraRef, Name, Temporal};
 pub use lower::{Lowerer, ReplaceError};
 pub use types::{Inference, Ty, TyId, Type, TypeError};
-pub use value::Value;
+pub use value::{Fields, Value};

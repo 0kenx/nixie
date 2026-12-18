@@ -1438,7 +1438,7 @@ impl Inference {
             Kera::Record(fs) => {
                 let mut fields = BTreeMap::new();
                 for (k, v) in fs {
-                    fields.insert(k.clone(), self.child(v)?);
+                    fields.insert(k.to_string(), self.child(v)?);
                 }
                 Ok(self.mk(Ty::Rec { fields, tail: None })?)
             }
@@ -1515,7 +1515,7 @@ impl Inference {
                     let elem = self.fresh()?;
                     let want = self.set_of(elem)?;
                     self.unify(tv, want)?;
-                    fields.insert(k.clone(), elem);
+                    fields.insert(k.to_string(), elem);
                 }
                 let rec = self.mk(Ty::Rec { fields, tail: None })?;
                 Ok(self.set_of(rec)?)

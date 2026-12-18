@@ -29,7 +29,7 @@ fn literal_of(
     let out = match v {
         nixie_tla::Value::Bool(b) => EV::Scalar(tm.mk_bool(*b)),
         nixie_tla::Value::Int(n) => EV::Scalar(tm.mk_int(num_bigint::BigInt::from(*n))),
-        nixie_tla::Value::Str(t) => EV::Scalar(tm.mk_string_lit(t)),
+        nixie_tla::Value::Str(t) => EV::Scalar(tm.mk_string_lit(t.as_str())),
         nixie_tla::Value::Tuple(xs) => {
             let mut parts = Vec::with_capacity(xs.len());
             for x in xs.iter() {
@@ -40,7 +40,7 @@ fn literal_of(
         nixie_tla::Value::Record(fs) => {
             let mut fields = std::collections::BTreeMap::new();
             for (k, v) in fs.iter() {
-                fields.insert(k.clone(), literal_of(v, tm)?);
+                fields.insert(k.to_string(), literal_of(v, tm)?);
             }
             EV::Record(fields)
         }
