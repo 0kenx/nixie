@@ -89,7 +89,7 @@ pub const MAX_TEMPORAL_NODES: usize = 10;
 pub(crate) type Node = BTreeMap<String, Value>;
 
 /// The constants' values, read once from the first model.
-pub(crate) type Constants = HashMap<String, Value>;
+pub(crate) type Constants = nixie_tla::Env;
 
 /// Why the proof stopped short of a verdict, or a set-up error to report as
 /// the check's own failure.
@@ -525,7 +525,7 @@ impl Bmc {
                 // count that makes it plain.
                 return Ok(Outcome::Proved { states: 0 });
             };
-            let mut constant_values: Constants = HashMap::new();
+            let mut constant_values: Constants = Constants::default();
             for c in &consts {
                 // A declared name with no term of its own (`Nat`, lowered to
                 // its set) is no constant to read; one the evaluation needs
@@ -667,7 +667,7 @@ pub(crate) fn lasso_value(
 ) -> Res<bool> {
     let n = states.len();
     let mut ev = nixie_tla::Evaluator::new();
-    let mut memo: HashMap<(*const Temporal, usize), bool> = HashMap::new();
+    let mut memo: rustc_hash::FxHashMap<(*const Temporal, usize), bool> = Default::default();
     go(t, pos, states, cycle_at, n, &mut ev, &mut memo)
 }
 
@@ -678,7 +678,7 @@ fn go(
     cycle_at: usize,
     n: usize,
     ev: &mut nixie_tla::Evaluator,
-    memo: &mut HashMap<(*const Temporal, usize), bool>,
+    memo: &mut rustc_hash::FxHashMap<(*const Temporal, usize), bool>,
 ) -> Res<bool> {
     let key = (t as *const Temporal, pos);
     if let Some(&v) = memo.get(&key) {
@@ -1457,7 +1457,7 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
     let walks = Cell::new(0u64);
     let mut envs = Envs::for_property(graph, consts, prop);
     let mut ev = nixie_tla::Evaluator::new();
-    let mut leaf_memo: HashMap<(*const Kera, usize), bool> = HashMap::new();
+    let mut leaf_memo: rustc_hash::FxHashMap<(*const Kera, usize), bool> = Default::default();
     let mut trie = ObsNode::root();
     let mut fwd: Vec<Arc<[Step]>> = Vec::with_capacity(graph.edges.len());
     for (e, &(s, t)) in graph.edges.iter().enumerate() {

@@ -52,7 +52,8 @@
 //! variable they read. An invariant that reads what every action writes – a
 //! type invariant, in TLA+ – leaves nothing to reduce by.
 
-use std::collections::{HashMap, HashSet};
+type HashMap<K, V> = nixie_tla::Map<K, V>;
+type HashSet<T> = nixie_tla::Set<T>;
 use std::rc::Rc;
 
 use nixie_tla::kera::{RecDef, SetOp};
@@ -240,7 +241,7 @@ impl Actions {
                 max_candidates: MAX_INSTANCES,
             });
             for (name, universe) in &frames.universe {
-                let mut values: HashSet<Rc<Value>> = HashSet::new();
+                let mut values: HashSet<Rc<Value>> = HashSet::default();
                 for e in universe {
                     // A member the frame names by a state read is no value
                     // to instantiate over: the variable is left unframed.
@@ -290,7 +291,7 @@ impl Actions {
                 // binder stays in the term as the action's own choice.
                 let mut stop = false;
                 for p in &partial {
-                    let mut env: HashMap<String, Value> =
+                    let mut env: nixie_tla::Env =
                         p.iter().map(|(n, v)| (n.0.clone(), v.clone())).collect();
                     let Some(members) = members_of(set, &mut env, vars, &mut ev, &framed) else {
                         stop = true;
@@ -388,7 +389,7 @@ impl Actions {
     /// they read is visible, and a visible action is never in a proper
     /// ample set; whether any pair can still be reduced is decided again.
     pub(crate) fn under(&mut self, predicates: &[KeraRef], vars: &Rc<HashSet<String>>) {
-        let mut read: HashSet<String> = HashSet::new();
+        let mut read: HashSet<String> = HashSet::default();
         for p in predicates {
             // A predicate the analysis cannot read in full reads everything.
             match reads_of(p, vars, &self.recursive) {
@@ -501,7 +502,7 @@ pub(crate) fn reads_of(
 /// not crossed.
 fn members_of(
     set: &KeraRef,
-    env: &mut HashMap<String, Value>,
+    env: &mut nixie_tla::Env,
     vars: &Rc<HashSet<String>>,
     ev: &mut Evaluator,
     framed: &[(String, HashSet<Rc<Value>>)],
@@ -609,7 +610,7 @@ fn alternatives(term: &KeraRef) -> Option<Vec<Alt>> {
 
 /// Whether a term names `name` anywhere.
 fn mentions_name(t: &KeraRef, name: &Name) -> bool {
-    let mut seen: HashSet<*const Kera> = HashSet::new();
+    let mut seen: HashSet<*const Kera> = HashSet::default();
     let mut stack = vec![t];
     while let Some(x) = stack.pop() {
         if !seen.insert(Rc::as_ptr(x)) {
@@ -693,7 +694,7 @@ impl<'a> Analyzer<'a> {
         if mentions_var(t, self.vars.as_ref()) {
             return None;
         }
-        let mut env: HashMap<String, Value> = self
+        let mut env: nixie_tla::Env = self
             .binding
             .iter()
             .map(|(n, v)| (n.0.clone(), v.clone()))
@@ -836,7 +837,7 @@ impl<'a> Analyzer<'a> {
                     self.fp.unknown = true;
                     return;
                 }
-                let map: HashMap<Name, KeraRef> = def
+                let map: std::collections::HashMap<Name, KeraRef> = def
                     .params
                     .iter()
                     .cloned()
@@ -971,7 +972,7 @@ impl<'a> Analyzer<'a> {
 
 /// Whether a term names any of `vars`, anywhere and under any binder.
 fn mentions_var(t: &KeraRef, vars: &HashSet<String>) -> bool {
-    let mut seen: HashSet<*const Kera> = HashSet::new();
+    let mut seen: HashSet<*const Kera> = HashSet::default();
     let mut stack = vec![t];
     while let Some(x) = stack.pop() {
         if !seen.insert(Rc::as_ptr(x)) {
@@ -989,7 +990,7 @@ fn mentions_var(t: &KeraRef, vars: &HashSet<String>) -> bool {
 
 /// The state variables a term names, outside the shadowed ones.
 fn vars_in(t: &KeraRef, shadowed: &[Name], vars: &HashSet<String>) -> Vec<String> {
-    let mut seen: HashSet<*const Kera> = HashSet::new();
+    let mut seen: HashSet<*const Kera> = HashSet::default();
     let mut out: Vec<String> = Vec::new();
     let mut stack = vec![t];
     while let Some(x) = stack.pop() {
@@ -1012,7 +1013,6 @@ fn vars_in(t: &KeraRef, shadowed: &[Name], vars: &HashSet<String>) -> Vec<String
 mod tests {
     use super::{Actions, Key};
     use nixie_tla::KeraRef;
-    use std::collections::HashSet;
     use std::rc::Rc;
 
     /// The actions of a `Next` over the state variables `vars`, as
@@ -1034,7 +1034,8 @@ mod tests {
             .with_let_bindings();
         low.add_module(&parsed.module);
         let term: KeraRef = low.lower_named(&parsed.module, "Next").expect("lowers");
-        let vars: Rc<HashSet<String>> = Rc::new(vars.iter().map(|v| v.to_string()).collect());
+        let vars: Rc<nixie_tla::Set<String>> =
+            Rc::new(vars.iter().map(|v| v.to_string()).collect());
         let recursive = Rc::new(
             low.recursive_definitions()
                 .expect("defs")

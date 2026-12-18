@@ -67,7 +67,8 @@ use actions::{Action, Actions};
 use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Temporal, Value};
 use nixie_tla_syntax::{LoadedSpec, Module, TlcConfig, UnitKind};
 use rustc_hash::FxHashMap;
-use std::collections::{HashMap, HashSet};
+type HashMap<K, V> = nixie_tla::Map<K, V>;
+type HashSet<T> = nixie_tla::Set<T>;
 use std::rc::Rc;
 use successors::Assignment;
 use successors::{Gen, Mode};
@@ -94,7 +95,7 @@ pub struct Spec {
     fairness: Vec<Instance>,
     state_constraints: Vec<KeraRef>,
     action_constraints: Vec<KeraRef>,
-    recursive: Rc<HashMap<String, nixie_tla::kera::RecDef>>,
+    recursive: Rc<nixie_tla::Map<String, nixie_tla::kera::RecDef>>,
     /// What of the configuration was read and not acted on, said out loud.
     pub notes: Vec<String>,
 }
@@ -481,7 +482,7 @@ impl Spec {
 /// a state predicate whatever `A` primes, so an invariant built of it is a
 /// state invariant.
 fn primed_outside_enabled(term: &KeraRef) -> bool {
-    let mut seen: HashSet<*const Kera> = HashSet::new();
+    let mut seen: HashSet<*const Kera> = HashSet::default();
     let mut stack = vec![term];
     while let Some(t) = stack.pop() {
         if !seen.insert(Rc::as_ptr(t)) {
@@ -536,7 +537,7 @@ struct Explored {
 }
 
 impl Explored {
-    fn env(&self, vars: &[String], i: u32) -> HashMap<String, Value> {
+    fn env(&self, vars: &[String], i: u32) -> nixie_tla::Env {
         vars.iter()
             .zip(self.rows[i as usize].iter())
             .zip(&self.tables)
@@ -545,7 +546,7 @@ impl Explored {
     }
 
     /// The row of a complete assignment, its values interned.
-    fn row(&mut self, vars: &[String], a: &HashMap<String, Value>) -> Result<Rc<[u32]>, String> {
+    fn row(&mut self, vars: &[String], a: &nixie_tla::Env) -> Result<Rc<[u32]>, String> {
         let mut row = Vec::with_capacity(vars.len());
         for (v, table) in vars.iter().zip(&mut self.tables) {
             let Some(x) = a.get(v) else {
@@ -613,8 +614,8 @@ pub fn check(spec: &Spec, opts: &Options, stats: &mut Stats) -> Verdict {
 fn holds(
     ev: &mut Evaluator,
     t: &KeraRef,
-    env: &mut HashMap<String, Value>,
-    next: Option<&mut HashMap<String, Value>>,
+    env: &mut nixie_tla::Env,
+    next: Option<&mut nixie_tla::Env>,
     vars: &Rc<HashSet<String>>,
     what: &str,
 ) -> Result<bool, String> {
@@ -715,7 +716,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
 
     // The states the cycle condition forced whole, by their row: kept across
     // the replays, each of which re-runs the search with them whole.
-    let mut forced: HashSet<Rc<[u32]>> = HashSet::new();
+    let mut forced: HashSet<Rc<[u32]>> = HashSet::default();
     let mut fallback = false;
     // A new state: interned, constrained, checked.
     let admit = |ex: &mut Explored,
@@ -724,14 +725,14 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                  memo: &mut [FxHashMap<Vec<u32>, bool>],
                  stats: &mut Stats,
                  succ: &mut Gen,
-                 a: &HashMap<String, Value>,
+                 a: &nixie_tla::Env,
                  parent: u32|
      -> Result<Admit, String> {
         let row = ex.row(vars, a)?;
         if let Some(&i) = ex.index.get(&row) {
             return Ok(Admit::Known(i));
         }
-        let mut env: HashMap<String, Value> = vars
+        let mut env: nixie_tla::Env = vars
             .iter()
             .filter_map(|v| a.get(v).map(|x| (v.clone(), x.clone())))
             .collect();
@@ -807,9 +808,9 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     };
 
     // ======== the initial states ========
-    let mut inits: Vec<HashMap<String, Value>> = Vec::new();
+    let mut inits: Vec<nixie_tla::Env> = Vec::new();
     {
-        let mut env = HashMap::new();
+        let mut env = nixie_tla::Env::default();
         succ.enumerate(Mode::Init, &spec.init, &mut env, &mut |a| {
             inits.push(a.clone());
             true
@@ -894,7 +895,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                     }
                     _ => {
                         ex.whole[s as usize] = true;
-                        let mut succs: Vec<HashMap<String, Value>> = Vec::new();
+                        let mut succs: Vec<nixie_tla::Env> = Vec::new();
                         succ.enumerate(Mode::Action, &spec.next, &mut env, &mut |a| {
                             succs.push(a.clone());
                             true
@@ -919,7 +920,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                 }
                 // The action constraints and invariants below read state `s`.
                 ev_step.forget_calls();
-                let mut seen_here: HashSet<u32> = HashSet::new();
+                let mut seen_here: HashSet<u32> = HashSet::default();
                 for a in &mut succs {
                     stats.generated += 1;
                     let mut keep = true;
@@ -1050,7 +1051,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         // The search's record is not needed past this point: the graph is
         // its copy.
         let graph = to_graph(ex, vars.clone());
-        let consts: Constants = HashMap::new();
+        let consts: Constants = HashMap::default();
         let facts = fairness_facts(spec, &graph, &mut succ)?;
         for ((name, whole), (sp, &fails)) in
             spec.properties.iter().zip(spec.split.iter().zip(&failed))
@@ -1104,13 +1105,13 @@ struct Reduced {
 }
 
 /// An action's binder values, entered where the enumeration reads them.
-fn bind(env: &mut HashMap<String, Value>, act: &Action) {
+fn bind(env: &mut nixie_tla::Env, act: &Action) {
     for (n, v) in act.binding() {
         env.insert(n.0.clone(), v.clone());
     }
 }
 
-fn unbind(env: &mut HashMap<String, Value>, act: &Action) {
+fn unbind(env: &mut nixie_tla::Env, act: &Action) {
     for (n, _) in act.binding() {
         env.remove(n.as_str());
     }
@@ -1118,11 +1119,7 @@ fn unbind(env: &mut HashMap<String, Value>, act: &Action) {
 
 /// Whether the action has a successor from `env`: by the probe where it
 /// answers, by enumeration where it does not.
-fn enabled_from(
-    succ: &mut Gen,
-    act: &Action,
-    env: &mut HashMap<String, Value>,
-) -> Result<bool, String> {
+fn enabled_from(succ: &mut Gen, act: &Action, env: &mut nixie_tla::Env) -> Result<bool, String> {
     bind(env, act);
     let mut on = succ.enabled(act.term(), env).ok().flatten();
     if on.is_none() {
@@ -1143,7 +1140,7 @@ fn enabled_from(
 fn successors_from(
     succ: &mut Gen,
     act: &Action,
-    env: &mut HashMap<String, Value>,
+    env: &mut nixie_tla::Env,
 ) -> Result<Vec<Assignment>, String> {
     bind(env, act);
     let mut out: Vec<Assignment> = Vec::new();
@@ -1206,7 +1203,7 @@ fn successors(
     vars: &[String],
     acts: &Actions,
     next: &KeraRef,
-    env: &mut HashMap<String, Value>,
+    env: &mut nixie_tla::Env,
     succ: &mut Gen,
     audit: bool,
 ) -> Result<(Vec<Assignment>, Option<Reduced>), String> {
@@ -1336,7 +1333,7 @@ fn cycle_closures(ex: &Explored) -> Vec<Rc<[u32]>> {
     // 0: unseen, 1: on the depth-first stack, 2: done.
     let mut color = vec![0u8; ex.rows.len()];
     let mut shut: Vec<Rc<[u32]>> = Vec::new();
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     for root in 0..ex.rows.len() {
         if color[root] != 0 {
             continue;
@@ -1498,7 +1495,7 @@ fn enabled(succ: &mut Gen, inst: &Instance, env: &State) -> Result<bool, String>
 /// none, no edge out of the state is evaluated.
 fn fairness_facts(spec: &Spec, graph: &Graph, succ: &mut Gen) -> Result<Vec<Facts>, String> {
     let n = graph.states.len();
-    let consts: Constants = HashMap::new();
+    let consts: Constants = HashMap::default();
     let ones: Vec<[Instance; 1]> = spec.fairness.iter().map(|i| [i.clone()]).collect();
     let mut out: Vec<Facts> = spec
         .fairness

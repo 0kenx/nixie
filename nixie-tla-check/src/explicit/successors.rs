@@ -15,11 +15,12 @@
 //! assigned and every guard on the way held.
 
 use nixie_tla::{EvalErrorKind, Evaluator, Kera, KeraRef, Name, Value};
-use std::collections::{HashMap, HashSet};
+type HashMap<K, V> = nixie_tla::Map<K, V>;
+type HashSet<T> = nixie_tla::Set<T>;
 use std::rc::Rc;
 
 /// An assignment of the state variables, complete or not.
-pub(crate) type Assignment = HashMap<String, Value>;
+pub(crate) type Assignment = nixie_tla::Env;
 
 /// Whether the action is read as `Init` (unprimed variables are the ones
 /// assigned) or as an action (primed ones are).
@@ -75,7 +76,7 @@ impl Gen {
             vars,
             nesting: 0,
             trail: Vec::new(),
-            primes: HashMap::new(),
+            primes: HashMap::default(),
             probe: false,
         }
     }
@@ -167,10 +168,10 @@ impl Gen {
         &mut self,
         mode: Mode,
         action: &KeraRef,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         emit: &mut dyn FnMut(&Assignment) -> bool,
     ) -> Result<bool, Stuck> {
-        let mut next = Assignment::new();
+        let mut next = Assignment::default();
         let todo: Todo = vec![Rc::clone(action)];
         self.nesting = 0;
         self.trail.clear();
@@ -189,7 +190,7 @@ impl Gen {
         &mut self,
         mode: Mode,
         mut todo: Todo,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
         emit: &mut dyn FnMut(&Assignment) -> bool,
     ) -> Result<bool, Stuck> {
@@ -208,7 +209,7 @@ impl Gen {
         &mut self,
         mode: Mode,
         todo: &mut Todo,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
         emit: &mut dyn FnMut(&Assignment) -> bool,
     ) -> Result<bool, Stuck> {
@@ -426,7 +427,7 @@ impl Gen {
         pattern: &KeraRef,
         value_term: &KeraRef,
         todo: &mut Todo,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
         emit: &mut dyn FnMut(&Assignment) -> bool,
     ) -> Result<Option<bool>, Stuck> {
@@ -461,7 +462,7 @@ impl Gen {
         &self,
         mode: Mode,
         pattern: &KeraRef,
-        env: &HashMap<String, Value>,
+        env: &nixie_tla::Env,
         next: &Assignment,
     ) -> Option<Vec<Option<String>>> {
         match (mode, pattern.as_ref()) {
@@ -503,7 +504,7 @@ impl Gen {
         mode: Mode,
         pattern: &KeraRef,
         value: &Value,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
     ) -> Result<bool, Stuck> {
         let inner = match (mode, pattern.as_ref()) {
@@ -518,7 +519,7 @@ impl Gen {
         mode: Mode,
         t: &KeraRef,
         value: &Value,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
     ) -> Result<bool, Stuck> {
         match t.as_ref() {
@@ -560,7 +561,7 @@ impl Gen {
         &self,
         mode: Mode,
         x: &KeraRef,
-        env: &HashMap<String, Value>,
+        env: &nixie_tla::Env,
         next: &Assignment,
     ) -> Option<String> {
         match (mode, x.as_ref()) {
@@ -582,7 +583,7 @@ impl Gen {
         mode: Mode,
         name: &str,
         v: Value,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
     ) {
         self.trail.push(name.to_string());
@@ -597,7 +598,7 @@ impl Gen {
     }
 
     /// Where the trail stands: what a branch restores to.
-    fn snapshot(&self, _mode: Mode, _env: &HashMap<String, Value>, _next: &Assignment) -> usize {
+    fn snapshot(&self, _mode: Mode, _env: &nixie_tla::Env, _next: &Assignment) -> usize {
         self.trail.len()
     }
 
@@ -605,7 +606,7 @@ impl Gen {
     fn restore(
         &mut self,
         mode: Mode,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
         mark: usize,
     ) {
@@ -625,12 +626,7 @@ impl Gen {
     }
 
     /// The first variable not assigned, if any.
-    fn unassigned(
-        &self,
-        mode: Mode,
-        env: &HashMap<String, Value>,
-        next: &Assignment,
-    ) -> Option<String> {
+    fn unassigned(&self, mode: Mode, env: &nixie_tla::Env, next: &Assignment) -> Option<String> {
         let mut missing: Vec<&String> = self
             .vars
             .iter()
@@ -649,7 +645,7 @@ impl Gen {
         &mut self,
         mode: Mode,
         t: &KeraRef,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
     ) -> Result<Option<Value>, Stuck> {
         let out = match mode {
@@ -673,7 +669,7 @@ impl Gen {
         &mut self,
         mode: Mode,
         t: &KeraRef,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
     ) -> Result<Option<bool>, Stuck> {
         match self.eval(mode, t, env, next)? {
@@ -691,7 +687,7 @@ impl Gen {
         &mut self,
         mode: Mode,
         t: &KeraRef,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
         next: &mut Assignment,
     ) -> Result<bool, Stuck> {
         match self.eval(mode, t, env, next)? {

@@ -21,8 +21,6 @@
 //! bare model values, read as distinct atoms). Anything outside that
 //! vocabulary declines with the line – never a guess.
 
-use std::collections::HashMap;
-
 use nixie_tla::Value;
 use nixie_tla_syntax::config::{ConfigValue, parse_config};
 
@@ -213,10 +211,10 @@ fn main() {
 }
 
 /// The constant assignments of a `.cfg`, as values.
-fn read_constants(path: &str) -> Result<HashMap<String, Value>, String> {
+fn read_constants(path: &str) -> Result<nixie_tla::Env, String> {
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let cfg = parse_config(&src).map_err(|e| e.to_string())?;
-    let mut out = HashMap::new();
+    let mut out = nixie_tla::Env::default();
     for (name, value) in &cfg.assignments {
         let Some(v) = config_value(value) else {
             return Err(format!("constant {name} has an unusable assignment"));
@@ -290,7 +288,7 @@ fn parse_dump(src: &str) -> Result<Vec<(DumpKind, Value)>, DumpError> {
 }
 
 /// The state map of a printed `vars` tuple, by position.
-fn state_of(value: &Value, names: &[String]) -> Result<HashMap<String, Value>, String> {
+fn state_of(value: &Value, names: &[String]) -> Result<nixie_tla::Env, String> {
     let Value::Tuple(items) = value else {
         return Err("state is not a tuple".into());
     };
@@ -305,7 +303,7 @@ fn state_of(value: &Value, names: &[String]) -> Result<HashMap<String, Value>, S
         .iter()
         .cloned()
         .zip(items.iter().cloned())
-        .collect::<HashMap<_, _>>())
+        .collect::<nixie_tla::Env>())
 }
 
 /// `vars == <<a, b, c>>`, read from the parsed module.

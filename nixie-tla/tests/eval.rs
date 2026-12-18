@@ -5,7 +5,6 @@
 
 use nixie_tla::{EvalErrorKind, Evaluator, Lowerer, Value};
 use nixie_tla_syntax::parse_file;
-use std::collections::HashMap;
 
 fn eval(body: &str) -> String {
     let src = format!("---- MODULE M ----\nEXTENDS Integers\n{body}\n====\n");
@@ -36,7 +35,7 @@ fn lower_action(body: &str) -> nixie_tla::KeraRef {
     low.lower_named(&m, "A").expect("lowers")
 }
 
-fn state(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
+fn state(pairs: &[(&str, Value)]) -> nixie_tla::Env {
     pairs
         .iter()
         .map(|(k, v)| ((*k).to_string(), v.clone()))
@@ -1054,7 +1053,7 @@ fn eval_recursive(
     let mut low = Lowerer::new().with_recursive_calls();
     low.add_spec(&spec);
     let k = low.lower_named(m, "A").expect("lowers");
-    let defs: HashMap<String, nixie_tla::kera::RecDef> = low
+    let defs: nixie_tla::Map<String, nixie_tla::kera::RecDef> = low
         .recursive_definitions()
         .expect("the bodies lower")
         .into_iter()

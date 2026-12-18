@@ -37,13 +37,13 @@ use crate::sorts::struct_fields;
 use nixie_core::{SortId, SortKind, TermId, TermKind, TermManager};
 use nixie_solver::Model;
 use nixie_tla::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One state of a counterexample: every `VARIABLE`, by name.
 ///
 /// A `HashMap` because it is what `nixie-tla`'s evaluator binds names from;
 /// [`Trace`]'s `Display` sorts, so what a reader sees is still deterministic.
-pub type State = HashMap<String, Value>;
+pub type State = nixie_tla::Env;
 
 /// A counterexample: the states a behaviour passes through.
 ///

@@ -3952,7 +3952,7 @@ impl Bmc {
             };
             // A decoded state *is* a map of evaluator values: binding the
             // names is all the environment needs.
-            let env: std::collections::HashMap<String, nixie_tla::Value> = state.clone();
+            let env: nixie_tla::Env = state.clone();
             let Ok(observed) = nixie_tla::Evaluator::new().eval_state(&view, &env) else {
                 return false;
             };
@@ -4430,7 +4430,7 @@ impl Bmc {
             .collect();
         let mut states = Vec::with_capacity(steps as usize + 1);
         for step in 0..=steps {
-            let mut st = State::new();
+            let mut st = State::default();
             for n in &names {
                 // A name the encoding never needed has no term and no value.
                 // That is not a hole in the trace: nothing in `Init`, `Next`
@@ -4481,7 +4481,7 @@ impl Bmc {
             .declared_names()
             .map(std::string::ToString::to_string)
             .collect();
-        let mut st = State::new();
+        let mut st = State::default();
         for n in &names {
             let Some(t) = self.encoder.var_at(n, step) else {
                 continue;

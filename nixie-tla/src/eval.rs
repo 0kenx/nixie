@@ -30,7 +30,19 @@
 
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
 use crate::value::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The hash map the evaluator keeps its environments and tables in: Fx,
+/// for short string keys and node addresses (SipHash was a sixth of an
+/// explicit-state run).
+pub type Map<K, V> = std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>;
+type HashMap<K, V> = Map<K, V>;
+
+/// The hash set the evaluator's tables use, Fx as [`Map`].
+pub type Set<T> = std::collections::HashSet<T, rustc_hash::FxBuildHasher>;
+
+/// An evaluation environment: names to values.
+pub type Env = Map<String, Value>;
 use thiserror::Error;
 
 /// Default maximum evaluation depth.
@@ -106,7 +118,7 @@ pub struct Evaluator {
     /// The state variables, when the successor map may be partial
     /// ([`Self::eval_in`]): a primed one missing from it is
     /// [`EvalErrorKind::Unassigned`], never the current value.
-    strict_next: Option<std::rc::Rc<std::collections::HashSet<String>>>,
+    strict_next: Option<std::rc::Rc<Set<String>>>,
     /// The values of recursive calls in the current state, when the owner
     /// asked for them to be kept ([`Self::set_call_memo`]): a call outside
     /// any `'`, of an operator whose body has none, is a function of its
@@ -224,7 +236,7 @@ fn is_ground(cache: &mut GroundCache, term: &KeraRef) -> bool {
     }
     // The free names of the nodes computed on this walk; a node already in
     // the memo contributes "not ground" through a sentinel when it is not.
-    let mut free: HashMap<*const Kera, std::rc::Rc<Vec<String>>> = HashMap::new();
+    let mut free: HashMap<*const Kera, std::rc::Rc<Vec<String>>> = HashMap::default();
     const STATE: &str = "\u{0}state";
     let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
     while let Some((t, expanded)) = stack.pop() {
@@ -331,9 +343,9 @@ impl Evaluator {
             recursive: IN_FORCE.with(|t| t.borrow().clone()),
             strict_next: None,
             call_memo: None,
-            body_primed: HashMap::new(),
-            lets: HashMap::new(),
-            let_primed: HashMap::new(),
+            body_primed: HashMap::default(),
+            lets: HashMap::default(),
+            let_primed: HashMap::default(),
         }
     }
 
@@ -394,7 +406,7 @@ impl Evaluator {
     /// changes: a call's value is a function of its arguments **and the
     /// current state**.
     pub fn set_call_memo(&mut self, on: bool) {
-        self.call_memo = on.then(HashMap::new);
+        self.call_memo = on.then(HashMap::default);
     }
 
     /// Forget the kept call values: the state is about to change.
@@ -421,7 +433,7 @@ impl Evaluator {
         term: &KeraRef,
         env: &mut HashMap<String, Value>,
         next: Option<&mut HashMap<String, Value>>,
-        state_vars: &std::rc::Rc<std::collections::HashSet<String>>,
+        state_vars: &std::rc::Rc<Set<String>>,
     ) -> Result<Value> {
         self.depth = 0;
         self.primed = false;
@@ -479,7 +491,7 @@ impl Evaluator {
     ///
     /// Returns the reason the term could not be evaluated. Never guesses.
     pub fn eval(&mut self, term: &KeraRef) -> Result<Value> {
-        let mut env: HashMap<String, Value> = HashMap::new();
+        let mut env: HashMap<String, Value> = HashMap::default();
         self.depth = 0;
         self.next = None;
         self.primed = false;
@@ -2040,7 +2052,7 @@ fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
 
 /// Whether a term mentions `'` anywhere: explicit stack, shared nodes once.
 fn mentions_prime(term: &KeraRef) -> bool {
-    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut seen: Set<*const Kera> = Set::default();
     let mut stack = vec![term];
     while let Some(t) = stack.pop() {
         if !seen.insert(std::rc::Rc::as_ptr(t)) {
