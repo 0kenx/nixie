@@ -106,6 +106,30 @@ pub struct SafetyForm<'m> {
     /// of `Init /\ [][Next]_vars` may stutter, and it stutters on **these**
     /// variables (issue #51).
     pub subscript: Option<&'m Expr>,
+    /// The conjuncts guarded by a constant (`Fair => WF_vars(A)`, `IF Fair
+    /// THEN … ELSE …`) whose guard the configuration's constants settled,
+    /// in source order: what was assumed and what was dropped, for the
+    /// checker to say out loud. Empty for [`safety_form`], which is given no
+    /// constants.
+    pub settled: Vec<SettledGuard>,
+}
+
+/// A conjunct of the behaviour formula guarded by a constant-level formula
+/// that the configuration's constants decide.
+///
+/// `C => F` with `C` true is `F`, and with `C` false it is `TRUE`: a
+/// conjunct that adds nothing. `IF C THEN F ELSE G` is the branch `C`
+/// selects. Both readings are the formula's meaning once its constants are
+/// fixed, which is all TLC does when it reads the same specification under
+/// the same configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledGuard {
+    /// The guarded conjunct, briefly rendered.
+    pub rendered: String,
+    /// Where it is.
+    pub span: Span,
+    /// What the guard evaluated to.
+    pub holds: bool,
 }
 
 impl<'m> SafetyForm<'m> {
@@ -413,6 +437,32 @@ pub fn safety_form<'m>(
     levels: &[(String, LevelReport)],
     name: &str,
 ) -> Result<SafetyForm<'m>, BehaviorFormError> {
+    safety_form_under(spec, module, levels, name, &|_| None)
+}
+
+/// [`safety_form`], with the configuration's constants: `constant(name)` is
+/// the boolean value the configuration gives the `CONSTANT` `name`, if it
+/// gives it one.
+///
+/// A conjunct guarded by a formula of those constants – `Fair =>
+/// WF_vars(A)`, `IF Fair THEN … ELSE …`, with `~`, `/\`, `\/`, `=>`, `<=>`,
+/// `TRUE` and `FALSE` around them – is settled before it is classified: the
+/// conjunct it stands for when the guard holds is classified in its place,
+/// and one whose guard fails is dropped (`FALSE => F` is `TRUE`). Each is
+/// recorded in [`SafetyForm::settled`]. A guard that does not fold, because
+/// it names a constant the configuration leaves open or anything else, is
+/// refused by name exactly as [`safety_form`] refuses it.
+///
+/// # Errors
+///
+/// As [`safety_form`].
+pub fn safety_form_under<'m>(
+    spec: &'m LoadedSpec,
+    module: &'m Module,
+    levels: &[(String, LevelReport)],
+    name: &str,
+    constant: &dyn Fn(&str) -> Option<bool>,
+) -> Result<SafetyForm<'m>, BehaviorFormError> {
     let def = visible_definition(spec, module, name)
         .ok_or_else(|| BehaviorFormError::NoSuchDefinition(name.to_string()))?;
     if !def.params.is_empty() {
@@ -435,6 +485,7 @@ pub fn safety_form<'m>(
     let mut walk = Walk {
         spec,
         level_of: &level_of,
+        constant,
         descended: 0,
     };
     let mut parts = Parts::default();
@@ -452,6 +503,8 @@ struct Parts<'m> {
     next: Option<(RoleSource<'m>, &'m Expr)>,
     /// The fairness conjuncts seen, in source order.
     fairness: Vec<FairnessClause<'m>>,
+    /// The constant guards settled, in source order.
+    settled: Vec<SettledGuard>,
 }
 
 impl<'m> Parts<'m> {
@@ -460,6 +513,7 @@ impl<'m> Parts<'m> {
             init,
             next,
             fairness,
+            settled,
         } = self;
         // Each role is read where **its** conjunct was written: through a
         // chain of abbreviations (`MC.tla`: `spec_… == Spec`) that is the
@@ -471,6 +525,7 @@ impl<'m> Parts<'m> {
                 next,
                 fairness,
                 subscript: Some(subscript),
+                settled,
             }),
             (init, Some(_)) => {
                 let _ = init;
@@ -497,6 +552,8 @@ impl<'m> Parts<'m> {
 struct Walk<'s, 'f> {
     spec: &'s LoadedSpec,
     level_of: &'f dyn Fn(&'s Module, &str) -> Option<Level>,
+    /// The configuration's boolean constants ([`safety_form_under`]).
+    constant: &'f dyn Fn(&str) -> Option<bool>,
     descended: usize,
 }
 
@@ -546,6 +603,19 @@ impl<'s, 'f> Walk<'s, 'f> {
             rendered: brief(e),
             span: e.span,
         };
+        // A conjunct guarded by the configuration's constants: the guard is
+        // settled and what it leaves is classified in the conjunct's place.
+        if let Some((holds, rest)) = self.settle(module, e) {
+            parts.settled.push(SettledGuard {
+                rendered: brief(e),
+                span: e.span,
+                holds,
+            });
+            if let Some(rest) = rest {
+                stack.push((module, rest));
+            }
+            return Ok(());
+        }
         match &e.kind {
             // `[][Next]_vars`: whatever stands inside the brackets is the
             // next-state action – a definition's name, or a formula the
@@ -671,6 +741,90 @@ impl<'s, 'f> Walk<'s, 'f> {
     }
 }
 
+impl<'s> Walk<'s, '_> {
+    /// `C => F` or `IF C THEN F ELSE G` whose guard `C` the configuration's
+    /// constants decide: what the guard evaluates to, and the conjunct left
+    /// in the formula's place (none where `C => F` is `TRUE`).
+    fn settle(&self, module: &'s Module, e: &'s Expr) -> Option<(bool, Option<&'s Expr>)> {
+        match &e.kind {
+            ExprKind::Infix { op, lhs, rhs, .. } if op == "=>" => {
+                let holds = self.fold(module, lhs)?;
+                Some((holds, holds.then_some(&**rhs)))
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let holds = self.fold(module, cond)?;
+                Some((
+                    holds,
+                    Some(if holds {
+                        &**then_branch
+                    } else {
+                        &**else_branch
+                    }),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// The value of a formula of the configuration's boolean constants and
+    /// the literals, or `None` where it is anything else.
+    fn fold(&self, module: &'s Module, e: &'s Expr) -> Option<bool> {
+        match &e.kind {
+            ExprKind::Paren(inner) => self.fold(module, inner),
+            ExprKind::Name(q) if !q.is_qualified() => {
+                let id = q.base()?;
+                match id.name.as_str() {
+                    "TRUE" => Some(true),
+                    "FALSE" => Some(false),
+                    // A constant this module or one it extends declares, and
+                    // only that: a definition of the same name would be a
+                    // different thing (TLA+ forbids the clash, but a lookup
+                    // that guessed would be wrong where it is not caught).
+                    n if visible_definition(self.spec, module, n).is_none()
+                        && extends_closure(self.spec, module)
+                            .iter()
+                            .chain(core::iter::once(&module))
+                            .any(|m| {
+                                m.constants()
+                                    .iter()
+                                    .any(|d| d.arity == 0 && d.name.name == n)
+                            }) =>
+                    {
+                        (self.constant)(n)
+                    }
+                    _ => None,
+                }
+            }
+            ExprKind::Prefix { op, operand, .. } if op == "~" => {
+                self.fold(module, operand).map(|b| !b)
+            }
+            ExprKind::Infix { op, lhs, rhs, .. } => {
+                let (a, b) = (self.fold(module, lhs)?, self.fold(module, rhs)?);
+                match op.as_str() {
+                    "/\\" => Some(a && b),
+                    "\\/" => Some(a || b),
+                    "=>" => Some(!a || b),
+                    "<=>" | "=" => Some(a == b),
+                    "/=" => Some(a != b),
+                    _ => None,
+                }
+            }
+            ExprKind::Junction { kind, items } => {
+                let mut vals = items.iter().map(|i| self.fold(module, i));
+                match kind {
+                    Junct::And => vals.try_fold(true, |acc, v| Some(acc && v?)),
+                    Junct::Or => vals.try_fold(false, |acc, v| Some(acc || v?)),
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The role a conjunct names: its name when it is a single unqualified
 /// identifier, otherwise the formula itself.
 fn role_of<'m>(e: &'m Expr, module: &'m Module) -> RoleSource<'m> {
@@ -786,6 +940,20 @@ fn fairness_only(quant: &Expr) -> Option<bool> {
                 seen += 1;
                 all_weak &= *kind == FairnessKind::Weak;
             }
+            // Per-process conditional fairness – `IF p \in Leaders THEN
+            // WF_v(A(p)) ELSE WF_v(B(p))`, `c => WF_v(A(p))` – where the
+            // condition is decided per instance, from the bound values and
+            // the constants (the fairness lowering refuses one that reads
+            // the state).
+            ExprKind::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                stack.push(then_branch);
+                stack.push(else_branch);
+            }
+            ExprKind::Infix { op, rhs, .. } if op == "=>" => stack.push(rhs),
             _ => return None,
         }
     }

@@ -1227,6 +1227,12 @@ impl Inference {
                 self.unify(tb, b)?;
                 Ok(elem)
             }
+            Kera::Let { var, value, body } => {
+                let tv = self.name_ty(var)?;
+                let t = self.child(value)?;
+                self.unify(tv, t)?;
+                self.child(body)
+            }
             Kera::ChooseUnbounded { var, body } => {
                 let elem = self.name_ty(var)?;
                 let tb = self.child(body)?;
@@ -1540,6 +1546,21 @@ impl Inference {
             }
 
             Kera::Opaque(name, args) => self.opaque_ty(name, args),
+            // A recursive operator's call: its arguments are typed, and the
+            // result is left free. Only the explicit-state engine lowers
+            // recursion to calls, and it evaluates rather than types them; a
+            // consumer that needs the result's type (the SMT encoder) declines
+            // the call by name.
+            Kera::Enabled(a) => {
+                self.child(a)?;
+                Ok(self.bool_ty()?)
+            }
+            Kera::RecCall { args, .. } => {
+                for a in args {
+                    self.child(a)?;
+                }
+                self.fresh()
+            }
         }
     }
 
@@ -2092,7 +2113,7 @@ fn head_of_kera(node: &Kera) -> String {
         Kera::Int(d) => d.clone(),
         Kera::Str(s) => format!("\"{s}\""),
         Kera::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
-        Kera::Opaque(n, _) => n.0.clone(),
+        Kera::Opaque(n, _) | Kera::RecCall { name: n, .. } => n.0.clone(),
         Kera::FunApp(f, _) => format!("{}[...]", head_of(f)),
         Kera::Prime(a) => format!("{}'", head_of(a)),
         Kera::FunDef { var, .. } => format!("[{var} \\in ... |-> ...]"),

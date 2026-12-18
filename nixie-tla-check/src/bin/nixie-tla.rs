@@ -146,6 +146,11 @@ struct Args {
     prove: Option<Prove>,
     /// `--max-states=N`: the proof's budget, in reachable states.
     max_states: usize,
+    /// `--engine=explicit`: check by explicit-state search – every
+    /// reachable state enumerated, as TLC does – instead of by bounded
+    /// unrolling. A complete answer for a finite configuration; `--length`
+    /// is not used.
+    explicit: bool,
 }
 
 /// How `--prove` answers the unbounded question.
@@ -193,7 +198,12 @@ OPTIONS:
                         WF/SF clause, each condition of the progress rule proved by
                         nixie-spacer (the state space need not be finite; no
                         counterexample is searched for)
-    --max-states=N      the proof's budget in reachable states   [default: 10000]
+    --engine=explicit   check by explicit-state search, as TLC does: every reachable
+                        state enumerated, invariants and deadlocks checked in each,
+                        every temporal property decided on the full graph; a complete
+                        answer for a finite configuration (--length is not used)
+    --max-states=N      the proof's budget in reachable states   [default: 10000;
+                        with --engine=explicit, 50000000]
                         (exceeded = Unknown, never a proof)
     --paranoid          probe every frame's containment obligation; refuse on
                         Sat or Unknown
@@ -293,6 +303,7 @@ fn parse_args() -> Result<Args, String> {
         no_stutter: false,
         prove: None,
         max_states: 10_000,
+        explicit: false,
     };
     let mut spec: Option<PathBuf> = None;
     for arg in it {
@@ -365,6 +376,17 @@ fn parse_args() -> Result<Args, String> {
                             ));
                         }
                     });
+                }
+                "engine" => {
+                    a.explicit = match need(value)?.as_str() {
+                        "explicit" => true,
+                        "bmc" => false,
+                        other => {
+                            return Err(format!(
+                                "`--engine` takes `bmc` (the default) or `explicit`, not `{other}`"
+                            ));
+                        }
+                    };
                 }
                 "max-states" => {
                     a.max_states = need(value)?
@@ -898,11 +920,18 @@ fn run(args: &Args) -> u8 {
                 // cannot be dropped from a check that then reports on the
                 // specification.
                 nixie_tla_syntax::BehaviorSpec::Temporal(name) => {
-                    match nixie_tla_syntax::safety_form(
+                    // The configuration's boolean constants settle a guarded
+                    // conjunct (`Fair => WF_vars(A)`), as TLC reads it.
+                    let constant = |n: &str| match config.assignments.get(n) {
+                        Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
+                        _ => None,
+                    };
+                    match nixie_tla_syntax::safety_form_under(
                         &spec,
                         module,
                         &nixie_tla_syntax::check_spec(&spec),
                         &name,
+                        &constant,
                     ) {
                         Ok(form) => {
                             // Apalache's own three lines, in its own words.
@@ -928,7 +957,21 @@ fn run(args: &Args) -> u8 {
                                 next,
                                 fairness,
                                 subscript,
+                                settled,
                             } = form;
+                            for g in &settled {
+                                println!(
+                                    "  > The configuration's constants settle `{}` ({}): {}",
+                                    g.rendered,
+                                    g.span,
+                                    if g.holds {
+                                        "its guard holds, so what it guards is part of the \
+                                         specification"
+                                    } else {
+                                        "its guard is false, so it adds nothing"
+                                    }
+                                );
+                            }
                             cfg_fairness = fairness;
                             // The subscript stays with the roles for a
                             // liveness check (issue #51); the invariants
@@ -938,6 +981,7 @@ fn run(args: &Args) -> u8 {
                                 next,
                                 fairness: Vec::new(),
                                 subscript,
+                                settled: Vec::new(),
                             });
                         }
                         Err(e) => {
@@ -1223,6 +1267,19 @@ fn run(args: &Args) -> u8 {
             },
         ),
     };
+    if args.explicit {
+        return run_explicit(
+            args,
+            &spec,
+            module,
+            &roles,
+            &inv,
+            &properties,
+            &cfg_fairness,
+            &config,
+            check_deadlocks,
+        );
+    }
     let ctx = PassCtx {
         args,
         spec: &spec,
@@ -1866,6 +1923,159 @@ fn missing_modules(spec: &nixie_tla_syntax::LoadedSpec, path: &Path) -> Option<S
         spec.missing.join(", "),
         path.parent().unwrap_or(Path::new(".")).display(),
     ))
+}
+
+/// `--engine=explicit`: the whole check by explicit-state search.
+#[allow(clippy::too_many_arguments)]
+fn run_explicit(
+    args: &Args,
+    spec: &nixie_tla_syntax::LoadedSpec,
+    module: &nixie_tla_syntax::Module,
+    roles: &SpecRoles<'_>,
+    inv: &[String],
+    properties: &[String],
+    fairness: &[nixie_tla_syntax::FairnessClause<'_>],
+    config: &nixie_tla_syntax::TlcConfig,
+    check_deadlocks: bool,
+) -> u8 {
+    use nixie_tla_check::explicit::{self, Verdict};
+    if args.length != 10 {
+        eprintln!(
+            "note: --length={} is not used by --engine=explicit: the search exhausts the \
+             reachable states",
+            args.length
+        );
+    }
+    let prepared =
+        match explicit::Spec::prepare(spec, module, roles, inv, properties, fairness, config) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("{e}");
+                println!("EXITCODE: ERROR ({})", exit_for(&e));
+                return exit_for(&e);
+            }
+        };
+    for n in &prepared.notes {
+        eprintln!("note: {n}");
+    }
+    let opts = explicit::Options {
+        check_deadlock: check_deadlocks,
+        max_states: if args.max_states == 10_000 {
+            explicit::Options::default().max_states
+        } else {
+            args.max_states
+        },
+    };
+    println!(
+        "checking by explicit-state search: {}{}{}",
+        if inv.is_empty() {
+            "no invariant".to_string()
+        } else {
+            format!("invariant(s) {}", inv.join(", "))
+        },
+        if check_deadlocks { ", deadlocks" } else { "" },
+        if properties.is_empty() {
+            String::new()
+        } else {
+            format!(", temporal propert(y/ies) {}", properties.join(", "))
+        }
+    );
+    let started = nixie_time::Instant::now();
+    let mut stats = explicit::Stats::default();
+    let verdict = explicit::check(&prepared, &opts, &mut stats);
+    println!(
+        "  {} distinct state(s) found, {} generated, depth {}, in {:.2} s",
+        stats.states,
+        stats.generated,
+        stats.depth,
+        started.elapsed().as_secs_f64()
+    );
+    let vars = prepared.variables().to_vec();
+    let source = args.spec.display().to_string();
+    let write = |trace: &nixie_tla_check::trace::Trace, violated: Vec<String>, loop_start| {
+        let Some(dir) = args.out_dir.as_ref().or(args.run_dir.as_ref()) else {
+            return;
+        };
+        let doc = nixie_tla_check::itf::to_itf(
+            trace,
+            &vars,
+            &[],
+            &nixie_tla_check::itf::Meta {
+                description: "Created by nixie-tla (explicit-state search)".into(),
+                source: source.clone(),
+                violated,
+                loop_start,
+            },
+        );
+        let path = dir.join("violation1.itf.json");
+        match serde_json::to_string_pretty(&doc)
+            .map_err(|e| e.to_string())
+            .and_then(|t| {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                std::fs::write(&path, t).map_err(|e| e.to_string())
+            }) {
+            Ok(()) => println!("  the counterexample is in {}", path.display()),
+            Err(e) => eprintln!("could not write {}: {e}", path.display()),
+        }
+    };
+    match verdict {
+        Verdict::NoError { proved } => {
+            if proved.is_empty() {
+                println!(
+                    "The outcome is: NoError (all {} reachable state(s) explored)",
+                    stats.states
+                );
+            } else {
+                println!(
+                    "The outcome is: NoError (all {} reachable state(s) explored; PROVED: {})",
+                    stats.states,
+                    proved
+                        .iter()
+                        .map(|p| format!("`{p}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            println!("EXITCODE: OK");
+            EXIT_OK
+        }
+        Verdict::Invariant { name, trace } | Verdict::ActionInvariant { name, trace } => {
+            println!("  `{name}` is violated:");
+            print!("{trace}");
+            write(&trace, vec![name], None);
+            println!("The outcome is: Error");
+            println!("EXITCODE: ERROR ({EXIT_COUNTEREXAMPLE})");
+            EXIT_COUNTEREXAMPLE
+        }
+        Verdict::Deadlock { trace } => {
+            println!("  a reachable state has no successor:");
+            print!("{trace}");
+            write(&trace, Vec::new(), None);
+            println!("The outcome is: Deadlock");
+            println!("EXITCODE: ERROR ({EXIT_COUNTEREXAMPLE})");
+            EXIT_COUNTEREXAMPLE
+        }
+        Verdict::Property {
+            name,
+            trace,
+            cycle_at,
+        } => {
+            println!(
+                "  `{name}` is violated by a fair lasso (the loop starts at state {cycle_at}):"
+            );
+            print!("{trace}");
+            write(&trace, vec![name], Some(cycle_at));
+            println!("The outcome is: Error");
+            println!("EXITCODE: ERROR ({EXIT_COUNTEREXAMPLE})");
+            EXIT_COUNTEREXAMPLE
+        }
+        Verdict::Unknown(why) => {
+            eprintln!("undecided: {why}");
+            println!("The outcome is: Unknown");
+            println!("EXITCODE: ERROR ({EXIT_SYSTEM})");
+            EXIT_SYSTEM
+        }
+    }
 }
 
 /// Whether `name` is a zero-argument definition a role may name in `module`:

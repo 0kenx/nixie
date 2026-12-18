@@ -1,0 +1,480 @@
+//! The explicit-state engine (`--engine=explicit`): every reachable state
+//! enumerated, as TLC enumerates them, and the verdicts that follow – a
+//! proof for the configuration, a shortest counterexample, a deadlock, a
+//! fair lasso.
+
+use nixie_tla_check::bmc::SpecRoles;
+use nixie_tla_check::explicit::{self, Options, Stats, Verdict};
+use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
+
+/// Check `src` under the configuration `cfg` with the explicit engine.
+fn run(src: &str, cfg: &str) -> (Verdict, Stats) {
+    let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
+    let module = spec.root_module().expect("a root module");
+    let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
+    let BehaviorSpec::Temporal(name) = &config.behavior else {
+        panic!("the configuration names a SPECIFICATION");
+    };
+    let constant = |n: &str| match config.assignments.get(n) {
+        Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    let form = nixie_tla_syntax::safety_form_under(
+        &spec,
+        module,
+        &nixie_tla_syntax::check_spec(&spec),
+        name,
+        &constant,
+    )
+    .expect("decomposes");
+    let roles = SpecRoles {
+        init: form.init.clone(),
+        next: form.next.clone(),
+        inv: &[],
+        constraints: &[],
+        subscript: None,
+    };
+    let prepared = explicit::Spec::prepare(
+        &spec,
+        module,
+        &roles,
+        &config.invariants,
+        &config.properties,
+        &form.fairness,
+        &config,
+    )
+    .unwrap_or_else(|e| panic!("prepares: {e}"));
+    let opts = Options {
+        check_deadlock: config.check_deadlock.unwrap_or(true),
+        ..Options::default()
+    };
+    let mut stats = Stats::default();
+    let v = explicit::check(&prepared, &opts, &mut stats);
+    (v, stats)
+}
+
+/// A counter to 3 by ones or twos, then it stays.
+const COUNTER: &str = r"
+---- MODULE Counter ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == \/ x < 3 /\ \E d \in {1, 2} : x' = x + d /\ x' <= 3
+        \/ x = 3 /\ x' = 3
+Spec == Init /\ [][Next]_x
+Bounded == x <= 3
+NotTwo == x # 2
+Monotone == x' >= x
+====
+";
+
+#[test]
+fn every_reachable_state_is_explored_and_an_invariant_proved() {
+    let (v, st) = run(COUNTER, "SPECIFICATION Spec\nINVARIANT Bounded\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 4, "0, 1, 2, 3");
+    // TLC's depth: the initial state is at depth 1; 3 is two steps away.
+    assert_eq!(st.depth, 3);
+}
+
+#[test]
+fn a_violation_comes_with_a_shortest_trace() {
+    let (v, _) = run(COUNTER, "SPECIFICATION Spec\nINVARIANT NotTwo\n");
+    let Verdict::Invariant { name, trace } = v else {
+        panic!("expected an invariant violation, got {v:?}");
+    };
+    assert_eq!(name, "NotTwo");
+    // 0 -> 2 directly: the breadth-first search finds the shortest.
+    let xs: Vec<String> = trace.states.iter().map(|s| s["x"].to_string()).collect();
+    assert_eq!(xs, ["0", "2"]);
+}
+
+#[test]
+fn a_state_with_no_successor_is_a_deadlock_unless_unchecked() {
+    let stuck = COUNTER.replace("\\/ x = 3 /\\ x' = 3", "\\/ FALSE");
+    let (v, _) = run(&stuck, "SPECIFICATION Spec\n");
+    let Verdict::Deadlock { trace } = v else {
+        panic!("expected a deadlock, got {v:?}");
+    };
+    assert_eq!(
+        trace.states.last().map(|s| s["x"].to_string()).as_deref(),
+        Some("3")
+    );
+    let (v, _) = run(&stuck, "SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+}
+
+#[test]
+fn an_action_invariant_is_checked_on_every_step() {
+    let down = COUNTER.replace("\\/ x = 3 /\\ x' = 3", "\\/ x = 3 /\\ x' = 0");
+    let (v, _) = run(&down, "SPECIFICATION Spec\nINVARIANT Monotone\n");
+    assert!(
+        matches!(&v, Verdict::ActionInvariant { name, .. } if name == "Monotone"),
+        "{v:?}"
+    );
+}
+
+#[test]
+fn a_constraint_bounds_the_states_explored() {
+    let src = r"
+---- MODULE Unbounded ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x' = x + 1
+Spec == Init /\ [][Next]_x
+Small == x <= 5
+====
+";
+    let (v, st) = run(
+        src,
+        "SPECIFICATION Spec\nCONSTRAINT Small\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 6, "0..5; 6 is outside the model");
+}
+
+/// The response property of `unbounded.rs`'s handoff: under `WF_x(Next)`
+/// the request is answered; the reverse response never is.
+const HANDOFF: &str = r"
+---- MODULE Handoff ----
+VARIABLE x
+Init == x = 0
+Next == (x = 0 /\ x' = 1) \/ (x = 1 /\ x' = 2) \/ (x = 2 /\ x' = 2)
+Spec == Init /\ [][Next]_x /\ WF_x(Next)
+Plain == Init /\ [][Next]_x
+Answered == [](x = 0 => <>(x = 1))
+Unanswered == [](x = 1 => <>(x = 0))
+Leads == (x = 0) ~> (x = 2)
+EachLeads == \A v \in {0, 1} : (x = v) ~> (x = 2)
+====
+";
+
+#[test]
+fn a_response_is_proved_under_fairness_and_violated_without() {
+    let (v, _) = run(HANDOFF, "SPECIFICATION Spec\nPROPERTY Answered\n");
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved == &["Answered".to_string()]),
+        "{v:?}"
+    );
+    // Without fairness, staying at 0 forever is a behaviour.
+    let (v, _) = run(HANDOFF, "SPECIFICATION Plain\nPROPERTY Answered\n");
+    let Verdict::Property {
+        trace, cycle_at, ..
+    } = v
+    else {
+        panic!("expected the stuttering lasso, got {v:?}");
+    };
+    assert_eq!(trace.states[cycle_at]["x"].to_string(), "0");
+}
+
+#[test]
+fn a_fair_violating_lasso_is_found_and_verified() {
+    let (v, _) = run(HANDOFF, "SPECIFICATION Spec\nPROPERTY Unanswered\n");
+    let Verdict::Property {
+        trace, cycle_at, ..
+    } = v
+    else {
+        panic!("expected a lasso, got {v:?}");
+    };
+    // Fair: the loop is at 2, where the step does not change `x`.
+    assert_eq!(trace.states[cycle_at]["x"].to_string(), "2");
+}
+
+#[test]
+fn leads_to_and_a_quantified_temporal_formula_are_read_as_tlc_reads_them() {
+    let (v, _) = run(HANDOFF, "SPECIFICATION Spec\nPROPERTIES Leads EachLeads\n");
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.len() == 2),
+        "{v:?}"
+    );
+}
+
+#[test]
+fn a_recursive_operator_in_the_action_is_evaluated() {
+    let src = r"
+---- MODULE Closure ----
+EXTENDS Integers
+VARIABLES src, seen
+Ids == 1..4
+RECURSIVE Reach(_)
+Reach(S) == LET T == S \cup {d \in Ids : src[d] \cap S # {}} IN IF T = S THEN S ELSE Reach(T)
+Init == src = [d \in Ids |-> {}] /\ seen = {}
+Next == \E d \in Ids, s \in Ids :
+            /\ d # s /\ src[d] = {} /\ s \notin Reach({d})
+            /\ src' = [src EXCEPT ![d] = {s}]
+            /\ seen' = Reach({1})
+Spec == Init /\ [][Next]_<<src, seen>>
+\* Nothing is derived, transitively, from what it is derived from.
+Acyclic == \A d \in Ids : \A s \in src[d] : s \notin Reach({d})
+====
+";
+    let (v, st) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Acyclic\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert!(st.states > 1);
+}
+
+#[test]
+fn an_implication_in_an_action_is_a_guard_that_short_circuits() {
+    // `o # 0 => f[o] = 1`: with `o = 0` the right side is outside `f`'s
+    // domain, and is not evaluated – as TLC does not evaluate it.
+    let src = r"
+---- MODULE Guard ----
+EXTENDS Integers
+VARIABLE x
+f == [i \in {1} |-> 1]
+Init == x = 0
+Next == \E o \in {0, 1} : (o # 0 => f[o] = 1) /\ x' = o
+Spec == Init /\ [][Next]_x
+====
+";
+    let (v, st) = run(src, "SPECIFICATION Spec\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 2);
+}
+
+#[test]
+fn reading_a_successor_before_assigning_it_is_refused_by_name() {
+    let src = r"
+---- MODULE Order ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == y' = x' + 1 /\ x' = 1
+Spec == Init /\ [][Next]_<<x, y>>
+====
+";
+    let (v, _) = run(src, "SPECIFICATION Spec\n");
+    let Verdict::Unknown(why) = v else {
+        panic!("expected the read refused, got {v:?}");
+    };
+    assert!(why.contains("`x'`"), "{why}");
+}
+
+#[test]
+fn enabled_is_answered_by_enumerating_the_actions_successors() {
+    let src = r"
+---- MODULE Moves ----
+EXTENDS Integers
+VARIABLE x
+Up == x < 3 /\ x' = x + 1
+Down == x > 0 /\ x' = x - 1
+Init == x = 0
+Next == Up \/ Down
+Spec == Init /\ [][Next]_x
+CanMove == ENABLED Next
+UpUnlessTop == x < 3 => ENABLED Up
+AlwaysUp == ENABLED Up
+====
+";
+    let (v, st) = run(src, "SPECIFICATION Spec\nINVARIANTS CanMove UpUnlessTop\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 4);
+    let (v, _) = run(src, "SPECIFICATION Spec\nINVARIANT AlwaysUp\n");
+    let Verdict::Invariant { name, trace } = v else {
+        panic!("expected `AlwaysUp` violated at 3, got {v:?}");
+    };
+    assert_eq!(name, "AlwaysUp");
+    assert_eq!(
+        trace.states.last().map(|s| s["x"].to_string()).as_deref(),
+        Some("3")
+    );
+}
+
+#[test]
+fn per_process_fairness_under_a_condition_is_decided_per_instance() {
+    let src = r"
+---- MODULE Both ----
+EXTENDS Integers
+VARIABLE c
+Procs == {1, 2}
+Inc(p) == c[p] = 0 /\ c' = [c EXCEPT ![p] = 1]
+Init == c = [p \in Procs |-> 0]
+Next == \E p \in Procs : Inc(p)
+Branches == Init /\ [][Next]_c /\ \A p \in Procs : IF p = 1 THEN WF_c(Inc(p)) ELSE SF_c(Inc(p))
+OnlyOne == Init /\ [][Next]_c /\ \A p \in Procs : p = 1 => WF_c(Inc(p))
+Done == <>(c[1] = 1 /\ c[2] = 1)
+====
+";
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Branches\nPROPERTY Done\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.len() == 1),
+        "both processes are fair, one weakly, one strongly: {v:?}"
+    );
+    let (v, _) = run(
+        src,
+        "SPECIFICATION OnlyOne\nPROPERTY Done\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Property {
+        trace, cycle_at, ..
+    } = v
+    else {
+        panic!("process 2 is not fair, so it may never move: {v:?}");
+    };
+    assert_eq!(trace.states[cycle_at]["c"].to_string(), "<<1, 0>>");
+}
+
+#[test]
+fn a_constant_definition_is_kept_and_a_bound_one_is_not() {
+    // `Table` is ground and kept for the run; `Row(i)` is rebuilt per `i`
+    // and `Sum` per state. A value kept for the wrong scope would collapse
+    // the three rows into one, or freeze `Sum` at its first state.
+    let src = r"
+---- MODULE Rows ----
+EXTENDS Integers
+VARIABLE x, s
+Table == [k \in 1..3 |-> k * 10]
+Row(i) == [j \in 1..3 |-> IF j = i THEN Table[i] ELSE 0]
+Sum(f) == f[1] + f[2] + f[3]
+Init == x = [j \in 1..3 |-> 0] /\ s = 0
+Next == \E i \in 1..3 : x' = Row(i) /\ s' = Sum(x')
+Spec == Init /\ [][Next]_<<x, s>>
+SumAgrees == s = Sum(x)
+====
+";
+    let (v, st) = run(src, "SPECIFICATION Spec\nINVARIANT SumAgrees\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 4, "the initial state and one per row");
+}
+
+#[test]
+fn a_let_recursive_operator_is_called_with_the_names_around_it() {
+    // Each `Sum` call below passes the same set; only the `f` its `Add`
+    // reads differs. A value kept by the arguments alone would give every
+    // `g` the first one's sum.
+    let src = r"
+---- MODULE Sums ----
+EXTENDS Integers
+VARIABLE n
+Sum(f, S) ==
+    LET RECURSIVE Add(_)
+        Add(T) == IF T = {} THEN 0 ELSE LET x == CHOOSE y \in T : TRUE IN f[x] + Add(T \ {x})
+    IN Add(S)
+Init == n = 0
+Next == n < 2 /\ n' = n + 1
+Spec == Init /\ [][Next]_n
+Scaled == \A g \in 1..3 : Sum([i \in 1..2 |-> i * g + n], 1..2) = 3 * g + 2 * n
+====
+";
+    let (v, st) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Scaled\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 3);
+}
+
+const STEPS: &str = r"
+---- MODULE Steps ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x' = x + 1
+Jump == x' = 5
+Free == Init /\ [][Next]_x
+Fair == Init /\ [][Next]_x /\ WF_x(Next)
+Unfair == Init /\ [][Next]_x /\ WF_x(Jump)
+Grows == [][x' = x + 1]_x
+Small == [][x' < 3]_x
+Below == [](x < 2)
+GrowsAndEnds == [][x' = x + 1]_x /\ <>(x = 3)
+====
+";
+
+#[test]
+fn a_safety_property_is_checked_on_every_step_and_state() {
+    // Proved outright, and with a liveness conjunct on the graph.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Fair\nPROPERTIES Grows GrowsAndEnds\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.len() == 2),
+        "{v:?}"
+    );
+    // A step that fails `[A]_v`, nothing restricting the behaviours: the
+    // path to it, then stuttering.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Free\nPROPERTY Small\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Property {
+        trace, cycle_at, ..
+    } = v
+    else {
+        panic!("expected `Small` violated on the step to 3, got {v:?}");
+    };
+    assert_eq!(trace.states.len(), 4);
+    assert_eq!(cycle_at, 3);
+    assert_eq!(trace.states[3]["x"].to_string(), "3");
+    // A state that fails `[]P`.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Free\nPROPERTY Below\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Property {
+        trace, cycle_at, ..
+    } = v
+    else {
+        panic!("expected `Below` violated at 2, got {v:?}");
+    };
+    assert_eq!((trace.states.len(), cycle_at), (3, 2));
+}
+
+#[test]
+fn under_fairness_a_failed_step_goes_to_the_graph() {
+    // Fair: the step to 3 lies on a fair behaviour, which the graph search
+    // finds.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Fair\nPROPERTY Small\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::Property { .. }), "{v:?}");
+    // `WF_x(Jump)`: `Jump` is enabled everywhere and no step takes it, so no
+    // behaviour is fair and every property holds. The step that fails
+    // `Small` is on no fair behaviour: reporting it would be a false
+    // counterexample.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Unfair\nPROPERTIES Small Below\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.len() == 2),
+        "{v:?}"
+    );
+}
+
+#[test]
+fn a_kept_let_binding_is_read_where_it_is_and_never_stale() {
+    // Each binding is entered before the branching its value depends on:
+    // `Init` assigns `x` in branches inside the `LET` that reads it, and
+    // `Next` assigns `x'` in branches inside the `LET` that reads it. A
+    // value kept from the first branch would be stale in the second.
+    // `Pick`'s `CHOOSE` over an empty set is never forced: TLC's `LET` is
+    // lazy, and an eager one would fail where TLC does not.
+    let src = r"
+---- MODULE Lets ----
+EXTENDS Integers
+VARIABLE x, z
+Init == LET y == x + 1 IN x \in {0, 1} /\ z = y
+Next == LET w == x' * 10
+            Pick == CHOOSE e \in {} : TRUE
+            twice == z + z
+        IN /\ x' \in {0, 1}
+           /\ z' = IF x' > 5 THEN Pick ELSE w + twice - twice
+Spec == Init /\ [][Next]_<<x, z>>
+Agrees == z = IF x = 0 THEN 0 ELSE 10
+InitAgrees == z = x + 1 \/ z = 10 * x
+====
+";
+    let (v, st) = run(src, "SPECIFICATION Spec\nINVARIANT InitAgrees\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    // (0, 1), (1, 2), then (0, 0) and (1, 10).
+    assert_eq!(st.states, 4);
+}

@@ -155,11 +155,24 @@ impl<'a> Lowerer<'a> {
                 "`ENABLED`",
                 "it is action-level; the lasso encoding has no tableau rule for it",
             ),
-            ExprKind::Infix { op, lhs, rhs, .. }
-                if matches!(op.as_str(), "~>" | "-+->" | "\\cdot") =>
-            {
+            // `F ~> G` is `[](F => <>G)` – its definition (*Specifying
+            // Systems* §8.1), which the tableau encodes.
+            ExprKind::Infix { op, lhs, rhs, .. } if op == "~>" => {
+                let f = self.temporal_walk(lhs, levels, span)?;
+                let g = self.temporal_walk(rhs, levels, span)?;
+                Ok(Temporal::Always(Box::new(Temporal::Implies(
+                    Box::new(f),
+                    Box::new(Temporal::Eventually(Box::new(g))),
+                ))))
+            }
+            // `\A x \in S : T` / `\E x \in S : T` around a temporal `T`,
+            // over a set the constants decide: the conjunction (disjunction)
+            // of its instances, which is how TLC reads it.
+            ExprKind::Quant { kind, bounds, body } if self.is_temporal(body, levels) => {
+                self.temporal_quantifier(*kind, bounds, body, levels, span)
+            }
+            ExprKind::Infix { op, lhs, rhs, .. } if matches!(op.as_str(), "-+->" | "\\cdot") => {
                 let what = match op.as_str() {
-                    "~>" => "`~>`",
                     "-+->" => "`-+->`",
                     _ => "`\\cdot`",
                 };
@@ -296,6 +309,104 @@ impl<'a> Lowerer<'a> {
                 Ok(Temporal::Node(self.lower(expr)?))
             }
         }
+    }
+
+    /// A bounded quantifier around a temporal formula, expanded over the
+    /// members of its domain: each instance is the body with the bound
+    /// names bound to a member's literal, and the instances are conjoined
+    /// (`\A`) or disjoined (`\E`). The domain must evaluate to a set from
+    /// the constants alone; one that depends on the state is refused by
+    /// name, since the quantifier would then range over a different set in
+    /// each state of the behaviour.
+    fn temporal_quantifier(
+        &mut self,
+        kind: nixie_tla_syntax::ast::QuantKind,
+        bounds: &'a [nixie_tla_syntax::ast::Bound],
+        body: &'a Expr,
+        levels: &nixie_tla_syntax::LevelReport,
+        span: nixie_tla_syntax::Span,
+    ) -> Result<Temporal> {
+        use nixie_tla_syntax::ast::{Pattern, QuantKind};
+        // One name per bound variable, with its members.
+        let mut names: Vec<(String, Vec<KeraRef>)> = Vec::new();
+        for b in bounds {
+            let dom = self.lower(&b.domain)?;
+            let members = match crate::Evaluator::new().eval(&dom) {
+                Ok(crate::Value::Set(m)) => m,
+                Ok(other) => {
+                    return Err(LowerError::unsupported(
+                        "a quantifier around a temporal formula",
+                        &format!("its domain is {}, not a set", other.kind()),
+                        b.domain.span,
+                    ));
+                }
+                Err(e) => {
+                    return Err(LowerError::unsupported(
+                        "a quantifier around a temporal formula",
+                        &format!(
+                            "its domain must be a set the constants decide, to expand the \
+                             quantifier into its instances ({e})"
+                        ),
+                        b.domain.span,
+                    ));
+                }
+            };
+            let mut lits = Vec::with_capacity(members.len());
+            for m in &members {
+                lits.push(crate::kera::value_literal(m).ok_or_else(|| {
+                    LowerError::unsupported(
+                        "a quantifier around a temporal formula",
+                        "a member of its domain is a function with no literal form",
+                        b.domain.span,
+                    )
+                })?);
+            }
+            for p in &b.patterns {
+                match p {
+                    Pattern::Name(id) => names.push((id.name.clone(), lits.clone())),
+                    Pattern::Tuple(_) => {
+                        return Err(LowerError::unsupported(
+                            "a tuple pattern in a quantifier around a temporal formula",
+                            "only plain bound names are expanded",
+                            span,
+                        ));
+                    }
+                }
+            }
+        }
+        // Every combination of members, in order.
+        let mut combos: Vec<Vec<KeraRef>> = vec![Vec::new()];
+        for (_, lits) in &names {
+            let mut next = Vec::with_capacity(combos.len() * lits.len());
+            for c in &combos {
+                for l in lits {
+                    let mut c2 = c.clone();
+                    c2.push(Rc::clone(l));
+                    next.push(c2);
+                }
+            }
+            combos = next;
+        }
+        let forall = matches!(kind, QuantKind::Forall);
+        let mut acc: Option<Temporal> = None;
+        for combo in combos {
+            let scope: HashMap<String, Binding<'a>> = names
+                .iter()
+                .zip(combo)
+                .map(|((n, _), lit)| (n.clone(), Binding::Value(lit)))
+                .collect();
+            self.enter_scoped(&None, scope);
+            let inst = self.temporal_walk(body, levels, span);
+            self.leave_scoped();
+            let inst = inst?;
+            acc = Some(match acc {
+                None => inst,
+                Some(a) if forall => Temporal::And(Box::new(a), Box::new(inst)),
+                Some(a) => Temporal::Or(Box::new(a), Box::new(inst)),
+            });
+        }
+        // The empty domain: `\A` is TRUE, `\E` is FALSE.
+        Ok(acc.unwrap_or_else(|| Temporal::Node(Kera::Bool(forall).rc())))
     }
 
     /// An expression without its parentheses and labels.

@@ -400,8 +400,9 @@ fn the_proof_without_the_stuttering_step() {
     );
 }
 
-/// A token over `NPOS` positions whose `Bad` leaf cannot be evaluated (a
-/// function set over `Int` is not ground), behind a disjunction only the
+/// A token over `NPOS` positions whose `Bad` leaf cannot be evaluated (the
+/// cardinality of `Int`; a membership in a record set over `Int` is decided
+/// structurally now, and no longer serves), behind a disjunction only the
 /// last position's steps need: `<>~AtEnd` is true at every other position
 /// under every assignment of next values, so the tableau's short circuit
 /// never demands `Bad` there.  The product builder computes a row once per
@@ -413,11 +414,12 @@ fn the_proof_without_the_stuttering_step() {
 /// rows of their own.
 const UNTAKEN: &str = r#"
 ----- MODULE Untaken ----
+EXTENDS Integers, FiniteSets
 VARIABLE token
 Init == token = [pos |-> START_POS, q |-> 0, color |-> "w"]
 Next == token' = [token EXCEPT !.pos = (@ + 1) % NPOS]
 Spec == Init /\ [][Next]_token
-Bad == token \in [pos : 0 .. 2, q : Int, color : {"w"}]
+Bad == token.q < Cardinality(Int)
 AtEnd == token.pos = 2
 Moves == token.pos' # token.pos
 Good == [](IF AtEnd THEN Bad ELSE TRUE)
@@ -655,4 +657,42 @@ fn seventeen_strong_instances_are_decided_by_the_pruning_alone() {
     let (found, bmc) = prove_cross_checked(&src, "SPECIFICATION Spec\n", "Elsewhere");
     assert_eq!(found, Outcome::Violation { step: 35 }, "{found:?}");
     assert!(bmc.counterexample().is_some());
+}
+
+/// `P` holds in the first state only; `Q` holds in the second, where `P`
+/// no longer does; then the state stays. Under `WF_x(Next)` the first two
+/// states move on (the step changes `x` there) and the last may stay, so
+/// `[](P => <>Q)` holds: its one `P`-state is followed by a `Q`-state. The product's walk of the root
+/// short-circuits `P => <>Q` where `P` is false and never reaches `<>Q`
+/// there – whose value must still come from its own recurrence (`Q \/
+/// next`), or the `false` it was left at flows back to the first state and
+/// the search reports a lasso that does not violate the property.
+const HANDOFF: &str = r"
+---- MODULE Handoff ----
+VARIABLE x
+Init == x = 0
+Next == (x = 0 /\ x' = 1) \/ (x = 1 /\ x' = 2) \/ (x = 2 /\ x' = 2)
+Spec == Init /\ [][Next]_x /\ WF_x(Next)
+Answered == [](x = 0 => <>(x = 1))
+Unanswered == [](x = 1 => <>(x = 0))
+====
+";
+
+#[test]
+fn a_node_the_root_walk_short_circuits_keeps_its_value() {
+    let cfg = "SPECIFICATION Spec\n";
+    assert_eq!(
+        outcome(HANDOFF, cfg, "Answered"),
+        Outcome::Proved { states: 3 },
+        "a `<>` the walk skipped must not read as false"
+    );
+    // The control: a response that never comes is never proved. (The
+    // solver-read fairness facts of this path offer an unfair candidate
+    // here, which the verification refuses – `Unknown`; the explicit-state
+    // engine, whose facts are enumerated, reports the fair lasso.)
+    let control = outcome(HANDOFF, cfg, "Unanswered");
+    assert!(
+        !matches!(control, Outcome::Proved { .. }),
+        "the violated response is not proved: {control:?}"
+    );
 }

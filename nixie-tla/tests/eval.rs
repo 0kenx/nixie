@@ -1037,3 +1037,218 @@ fn bags_equality_is_function_equality() {
         "TRUE"
     );
 }
+
+/// Lower `A` with recursive operators called rather than inlined, and
+/// evaluate it in `now` (and, for an action, `then`) with their
+/// definitions.
+fn eval_recursive(
+    body: &str,
+    now: &[(&str, Value)],
+    then: Option<&[(&str, Value)]>,
+) -> Result<String, EvalErrorKind> {
+    let src = format!(
+        "---- MODULE M ----\nEXTENDS Integers, FiniteSets\nVARIABLES src, made\n{body}\n====\n"
+    );
+    let spec = nixie_tla_syntax::LoadedSpec::single(parse_file(&src).expect("parses"));
+    let m = spec.root_module().expect("a root module");
+    let mut low = Lowerer::new().with_recursive_calls();
+    low.add_spec(&spec);
+    let k = low.lower_named(m, "A").expect("lowers");
+    let defs: HashMap<String, nixie_tla::kera::RecDef> = low
+        .recursive_definitions()
+        .expect("the bodies lower")
+        .into_iter()
+        .collect();
+    let mut ev = Evaluator::new().with_recursive(std::rc::Rc::new(defs));
+    let out = match then {
+        Some(then) => ev.eval_action(&k, &state(now), &state(then)),
+        None => ev.eval_state(&k, &state(now)),
+    };
+    out.map(|v| v.to_string())
+}
+
+fn ints(xs: &[i128]) -> Value {
+    Value::set(xs.iter().map(|&i| Value::Int(i)))
+}
+
+/// `src[d]`: what slot `d` was derived from.
+fn derived() -> Value {
+    Value::fun(
+        [
+            (1, vec![]),
+            (2, vec![1]),
+            (3, vec![2]),
+            (4, vec![]),
+            (5, vec![4]),
+        ]
+        .into_iter()
+        .map(|(k, v)| (Value::Int(k), ints(&v)))
+        .collect(),
+    )
+}
+
+const CLOSURE: &str = r"
+Slots == 1..5
+RECURSIVE Reach(_)
+Reach(S) ==
+    LET T == S \cup {d \in Slots : src[d] \cap S # {}}
+    IN IF T = S THEN S ELSE Reach(T)
+";
+
+#[test]
+fn a_recursive_fixpoint_is_called_not_inlined() {
+    // Without the mode, the depth limit refuses it, as before.
+    let src = format!(
+        "---- MODULE M ----\nEXTENDS Integers\nVARIABLES src, made\n{CLOSURE}\nA == Reach({{1}})\n====\n"
+    );
+    let m = parse_file(&src).expect("parses").module;
+    let mut low = Lowerer::new();
+    low.add_module(&m);
+    assert!(low.lower_named(&m, "A").is_err());
+    // With it, the closure of {1} under `src` is {1, 2, 3}.
+    let body = format!("{CLOSURE}\nA == Reach({{1}})");
+    let got = eval_recursive(&body, &[("src", derived())], None).expect("evaluates");
+    assert_eq!(got, "{1, 2, 3}");
+    let body = format!("{CLOSURE}\nA == Reach({{4}}) = {{4, 5}} /\\ Reach({{}}) = {{}}");
+    assert_eq!(
+        eval_recursive(&body, &[("src", derived())], None).expect("evaluates"),
+        "TRUE"
+    );
+}
+
+#[test]
+fn a_recursion_over_a_dag_rebinds_its_binders_per_call() {
+    // `Ancestors(r)`: every ancestor of `r`, transitively – the inner call
+    // binds the same `q` as the outer `UNION`'s map, and the outer one must
+    // get its own back.
+    let body = r"
+RECURSIVE Ancestors(_)
+Ancestors(r) == UNION {{q} \cup Ancestors(q) : q \in made[r]}
+A == <<Ancestors(3), Ancestors(1)>>";
+    let made = Value::fun(
+        [(1, vec![]), (2, vec![1]), (3, vec![1, 2])]
+            .into_iter()
+            .map(|(k, v)| (Value::Int(k), ints(&v)))
+            .collect(),
+    );
+    assert_eq!(
+        eval_recursive(body, &[("made", made)], None).expect("evaluates"),
+        "<<{1, 2}, {}>>"
+    );
+}
+
+#[test]
+fn a_recursive_fold_with_choose_and_two_operators() {
+    // Mutual use: `Sum` calls `Pick`'s recursion through its own.
+    let body = r"
+RECURSIVE Sum(_)
+Sum(S) == IF S = {} THEN 0 ELSE LET m == CHOOSE x \in S : \A y \in S : x <= y IN m + Sum(S \ {m})
+RECURSIVE Count(_, _)
+Count(S, n) == IF S = {} THEN n ELSE Count(S \ {CHOOSE x \in S : TRUE}, n + 1)
+A == <<Sum({3, 4, 5}), Count({7, 8}, 0), Cardinality({1, 2}) = Count({1, 2}, 0)>>";
+    assert_eq!(
+        eval_recursive(body, &[], None).expect("evaluates"),
+        "<<12, 2, TRUE>>"
+    );
+}
+
+#[test]
+fn a_recursive_call_under_a_prime_reads_the_successor_state() {
+    let body = format!("{CLOSURE}\nA == Reach({{1}})' = {{1, 2}} /\\ Reach({{1}}) = {{1, 2, 3}}");
+    let later = Value::fun(
+        [
+            (1, vec![]),
+            (2, vec![1]),
+            (3, vec![]),
+            (4, vec![]),
+            (5, vec![]),
+        ]
+        .into_iter()
+        .map(|(k, v)| (Value::Int(k), ints(&v)))
+        .collect(),
+    );
+    assert_eq!(
+        eval_recursive(&body, &[("src", derived())], Some(&[("src", later)])).expect("evaluates"),
+        "TRUE"
+    );
+}
+
+#[test]
+fn a_recursive_call_without_its_definitions_is_an_error_naming_it() {
+    let src = format!(
+        "---- MODULE M ----\nEXTENDS Integers\nVARIABLES src, made\n{CLOSURE}\nA == Reach({{1}})\n====\n"
+    );
+    let spec = nixie_tla_syntax::LoadedSpec::single(parse_file(&src).expect("parses"));
+    let m = spec.root_module().expect("a root module");
+    let mut low = Lowerer::new().with_recursive_calls();
+    low.add_spec(&spec);
+    let k = low.lower_named(m, "A").expect("lowers");
+    match Evaluator::new().eval_state(&k, &state(&[("src", derived())])) {
+        Err(EvalErrorKind::Unsupported(why)) => assert!(why.contains("Reach"), "{why}"),
+        other => panic!("expected the call refused by name, got {other:?}"),
+    }
+}
+
+#[test]
+fn membership_in_a_type_set_is_read_structurally() {
+    // `[1..20 -> SUBSET (1..20)]` has 2^400 members; the question is about
+    // one function's entries, never about the set.
+    assert_eq!(
+        eval(r"A == [i \in 1..20 |-> {i}] \in [1..20 -> SUBSET (1..20)]"),
+        "TRUE"
+    );
+    assert_eq!(
+        eval(r"A == [i \in 1..20 |-> {i, 21}] \in [1..20 -> SUBSET (1..20)]"),
+        "FALSE"
+    );
+    // A tuple and a record are functions: on `1..n`, on their field names.
+    assert_eq!(eval(r"A == <<1, 2>> \in [1..2 -> Nat]"), "TRUE");
+    assert_eq!(eval(r"A == <<1, -2>> \in [1..2 -> Nat]"), "FALSE");
+    assert_eq!(
+        eval(r#"A == [a |-> 1, b |-> {2}] \in [a : Nat, b : SUBSET Nat]"#),
+        "TRUE"
+    );
+    assert_eq!(eval(r#"A == [a |-> 1] \in [a : Nat, b : Nat]"#), "FALSE");
+    assert_eq!(eval(r#"A == <<1, "x">> \in Nat \X STRING"#), "TRUE");
+    assert_eq!(eval(r"A == <<1, 2, 3>> \in Seq(Nat \ {0})"), "TRUE");
+    assert_eq!(eval(r"A == 4 \in {x \in Nat : x > 3} \cap (0..10)"), "TRUE");
+    assert_eq!(eval(r"A == 4 \in (0..10) \ {x \in 0..10 : x > 3}"), "FALSE");
+}
+
+#[test]
+fn a_let_recursive_operator_reads_the_names_around_its_let() {
+    // `Add` reads `f`, `Sum`'s parameter: each inlining of `Sum` lowers its
+    // own `Add`, and the one under `\A g` reads `g` from where it is called.
+    let body = r"
+Sum(f, S) ==
+    LET RECURSIVE Add(_)
+        Add(T) == IF T = {} THEN 0 ELSE LET x == CHOOSE y \in T : TRUE IN f[x] + Add(T \ {x})
+    IN Add(S)
+A == /\ \A g \in 1..3 : Sum([i \in 1..4 |-> i * g], 1..4) = 10 * g
+     /\ Sum([i \in 1..2 |-> 7], 1..2) = 14
+     /\ Sum(made, {1, 2}) = 30
+";
+    let now = [
+        ("src", Value::Int(0)),
+        ("made", Value::Tuple(vec![Value::Int(10), Value::Int(20)])),
+    ];
+    assert_eq!(eval_recursive(body, &now, None).as_deref(), Ok("TRUE"));
+}
+
+#[test]
+fn a_kept_let_binding_is_lazy_and_scoped() {
+    // Lowered as bindings, as the explicit engine lowers: never forced
+    // where unused, and each entry of the `LET` its own.
+    let src = "---- MODULE M ----\nEXTENDS Integers\nA == /\\ LET bad == CHOOSE e \\in {} : TRUE IN IF FALSE THEN bad ELSE 1 = 1\n     /\\ \\A i \\in 1..3 : LET a == i * 2 IN a + a = 4 * i\n     /\\ LET s == {1, 2} t == {x * 2 : x \\in s} IN t = {2, 4}\n====\n";
+    let spec = nixie_tla_syntax::LoadedSpec::single(parse_file(src).expect("parses"));
+    let m = spec.root_module().expect("a root module");
+    let mut low = Lowerer::new().with_let_bindings();
+    low.add_spec(&spec);
+    let k = low.lower_named(m, "A").expect("lowers");
+    assert!(
+        format!("{k:?}").contains("Let"),
+        "the bindings are kept: {k:?}"
+    );
+    let out = Evaluator::new().eval(&k).map(|v| v.to_string());
+    assert_eq!(out.as_deref(), Ok("TRUE"));
+}

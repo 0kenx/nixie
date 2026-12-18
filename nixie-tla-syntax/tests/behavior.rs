@@ -635,3 +635,113 @@ fn brief_renders_the_shapes_a_diagnostic_needs() {
         Some(Level::Temporal)
     );
 }
+
+/// A fairness conjunct guarded by a constant (`Fair => WF_x(A)`), the shape
+/// a configuration uses to switch fairness on and off. Read under the
+/// configuration's constants it is the fairness or nothing; read with none
+/// it is still refused by name.
+const GUARDED: &str = r"
+------------------------------ MODULE Guarded -------------------------------------------
+EXTENDS Integers
+CONSTANTS Fair, Strong, Open
+VARIABLE x
+Init == x = 0
+Next == x' = 1 - x
+Fairness == /\ WF_x(Next)
+            /\ Fair => SF_x(Next)
+Spec  == Init /\ [][Next]_x /\ Fairness
+SpecN == Init /\ [][Next]_x /\ (~Fair /\ Strong => \A i \in {1, 2} : WF_x(Next))
+SpecI == Init /\ [][Next]_x /\ IF Fair THEN SF_x(Next) ELSE WF_x(Next)
+SpecO == Init /\ [][Next]_x /\ (Open => SF_x(Next))
+SpecT == Init /\ [][Next]_x /\ (Fair => [](x >= 0))
+========================================================================================
+";
+
+/// [`form`], under the configuration's boolean constants.
+fn form_under<'s>(
+    spec: &'s nixie_tla_syntax::LoadedSpec,
+    name: &str,
+    constants: &[(&str, bool)],
+) -> Result<SafetyForm<'s>, BehaviorFormError> {
+    let module = spec.root_module().expect("a root module");
+    let constant = |n: &str| constants.iter().find(|(c, _)| *c == n).map(|(_, b)| *b);
+    nixie_tla_syntax::safety_form_under(spec, module, &check_spec(spec), name, &constant)
+}
+
+#[test]
+fn a_constant_guard_the_configuration_sets_true_keeps_its_fairness() {
+    let spec = single(GUARDED);
+    let f = form_under(&spec, "Spec", &[("Fair", true)]).expect("decomposes");
+    assert_eq!(named(&f), ("Init", "Next"));
+    let weak: Vec<bool> = f.fairness.iter().map(|c| c.weak).collect();
+    assert_eq!(weak, vec![true, false], "WF and the guarded SF, in order");
+    assert_eq!(f.settled.len(), 1);
+    assert!(f.settled[0].holds);
+}
+
+#[test]
+fn a_constant_guard_the_configuration_sets_false_adds_nothing() {
+    let spec = single(GUARDED);
+    let f = form_under(&spec, "Spec", &[("Fair", false)]).expect("decomposes");
+    let weak: Vec<bool> = f.fairness.iter().map(|c| c.weak).collect();
+    assert_eq!(weak, vec![true], "only the unguarded WF");
+    assert_eq!(f.settled.len(), 1);
+    assert!(!f.settled[0].holds);
+}
+
+#[test]
+fn a_guard_is_a_formula_of_constants() {
+    let spec = single(GUARDED);
+    // `~Fair /\ Strong`: true only for Fair = FALSE, Strong = TRUE.
+    let on = form_under(&spec, "SpecN", &[("Fair", false), ("Strong", true)]).expect("on");
+    assert_eq!(on.fairness.len(), 1);
+    assert!(on.fairness[0].quantified);
+    let off = form_under(&spec, "SpecN", &[("Fair", true), ("Strong", true)]).expect("off");
+    assert!(off.fairness.is_empty());
+    // An IF over a constant is the branch it selects.
+    let i = form_under(&spec, "SpecI", &[("Fair", true)]).expect("if");
+    assert_eq!(
+        i.fairness.iter().map(|c| c.weak).collect::<Vec<_>>(),
+        [false]
+    );
+    let i = form_under(&spec, "SpecI", &[("Fair", false)]).expect("else");
+    assert_eq!(
+        i.fairness.iter().map(|c| c.weak).collect::<Vec<_>>(),
+        [true]
+    );
+}
+
+#[test]
+fn a_guard_the_configuration_leaves_open_is_still_refused_by_name() {
+    let spec = single(GUARDED);
+    // No constants at all: the old reading.
+    match form(&spec, "Spec") {
+        Err(BehaviorFormError::Unsupported(UnsupportedClause::Other { rendered, .. })) => {
+            assert!(rendered.contains("Fair"), "{rendered}");
+        }
+        other => panic!("expected the guarded clause refused, got {other:?}"),
+    }
+    // `Open` has no value in the configuration.
+    assert!(matches!(
+        form_under(&spec, "SpecO", &[("Fair", true)]),
+        Err(BehaviorFormError::Unsupported(
+            UnsupportedClause::Other { .. }
+        ))
+    ));
+}
+
+#[test]
+fn what_a_true_guard_leaves_is_classified_like_any_conjunct() {
+    // `Fair => [](x >= 0)` with Fair true is `[](x >= 0)`: a temporal
+    // safety clause, refused by name – the guard does not launder it.
+    let spec = single(GUARDED);
+    match form_under(&spec, "SpecT", &[("Fair", true)]) {
+        Err(BehaviorFormError::Unsupported(UnsupportedClause::Other { rendered, .. })) => {
+            assert!(rendered.contains("[]"), "{rendered}");
+        }
+        other => panic!("expected `[](x >= 0)` refused, got {other:?}"),
+    }
+    // With Fair false the clause is `TRUE`, and the formula is the pair.
+    let f = form_under(&spec, "SpecT", &[("Fair", false)]).expect("decomposes");
+    assert_eq!(named(&f), ("Init", "Next"));
+}

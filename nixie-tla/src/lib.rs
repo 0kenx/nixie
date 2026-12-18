@@ -43,7 +43,7 @@ pub mod types;
 pub mod value;
 
 pub use error::{LowerError, LowerErrorKind};
-pub use eval::{EvalErrorKind, Evaluator};
+pub use eval::{EnabledScope, EvalErrorKind, Evaluator, GroundScope, RecursiveScope};
 pub use kera::{Kera, KeraRef, Name, Temporal};
 pub use lower::{Lowerer, ReplaceError};
 pub use types::{Inference, Ty, TyId, Type, TypeError};

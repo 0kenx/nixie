@@ -2707,6 +2707,23 @@ impl Encoder {
                 self.encode_choose_unbounded(term, var, body, tm)
             }
             Kera::Opaque(_, _) => self.encode_opaque(term, tm),
+            // A recursive operator's call has no finite unfolding, and the
+            // encoder has no fixpoint: declined by name. The explicit-state
+            // engine (`--engine=explicit`) evaluates it instead.
+            Kera::Let { .. } => Err(EncodeError::Unsupported(
+                "a kept `LET` binding (the explicit-state engine's lowering; the encoder \
+                 inlines `LET`)"
+                    .into(),
+            )),
+            Kera::Enabled(_) => Err(EncodeError::Unsupported(
+                "`ENABLED` (no SMT encoding here; the explicit-state engine enumerates the \
+                 action's successors)"
+                    .into(),
+            )),
+            Kera::RecCall { name, .. } => Err(EncodeError::Unsupported(format!(
+                "a call of the recursive operator `{name}` (no SMT encoding; the explicit-state \
+                 engine evaluates it)"
+            ))),
         }
     }
 }

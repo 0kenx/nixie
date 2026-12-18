@@ -86,14 +86,14 @@ pub const MAX_TEMPORAL_NODES: usize = 10;
 
 /// A reachable state: the specification's own variables, by name, in a
 /// deterministic order (the key the graph is indexed by).
-type Node = BTreeMap<String, Value>;
+pub(crate) type Node = BTreeMap<String, Value>;
 
 /// The constants' values, read once from the first model.
-type Constants = HashMap<String, Value>;
+pub(crate) type Constants = HashMap<String, Value>;
 
 /// Why the proof stopped short of a verdict, or a set-up error to report as
 /// the check's own failure.
-pub(super) enum Stop {
+pub(crate) enum Stop {
     /// The caller's `Unknown`, with the reason.
     Unknown(String),
     /// A formula has no encoding.
@@ -127,43 +127,229 @@ impl From<SetupError> for Stop {
     }
 }
 
-type Res<T> = Result<T, Stop>;
+pub(crate) type Res<T> = Result<T, Stop>;
+
+/// A graph's states, in discovery order. The solver enumeration's are
+/// nodes. The explicit engine's are **collapsed**, as SPIN's COLLAPSE
+/// compression keeps them: each variable's distinct values held once, a
+/// state the row of its values' indices – a few bytes a state where a node
+/// is a copy of every value – and a node or an environment is built from
+/// a row when it is asked for.
+#[derive(Debug)]
+pub(crate) enum States {
+    Nodes(Vec<Node>),
+    Collapsed(Collapsed),
+}
+
+/// States as rows of indices into per-variable tables of values.
+#[derive(Debug, Default)]
+pub(crate) struct Collapsed {
+    /// The variables, in row order.
+    pub(crate) vars: Vec<String>,
+    /// Per variable: its distinct values.
+    pub(crate) tables: Vec<Vec<Rc<Value>>>,
+    /// Per state: the index of each variable's value in its table.
+    pub(crate) rows: Vec<Rc<[u32]>>,
+}
+
+impl Default for States {
+    fn default() -> Self {
+        Self::Nodes(Vec::new())
+    }
+}
+
+impl States {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Nodes(v) => v.len(),
+            Self::Collapsed(c) => c.rows.len(),
+        }
+    }
+
+    /// State `i` as a node.
+    pub(crate) fn node(&self, i: usize) -> Node {
+        match self {
+            Self::Nodes(v) => v[i].clone(),
+            Self::Collapsed(c) => c
+                .vars
+                .iter()
+                .zip(c.rows[i].iter())
+                .zip(&c.tables)
+                .map(|((name, &ix), table)| (name.clone(), Value::clone(&table[ix as usize])))
+                .collect(),
+        }
+    }
+
+    /// State `i` with the constants: an evaluation environment.
+    pub(crate) fn env(&self, consts: &Constants, i: usize) -> State {
+        self.env_of_vars(consts, i, None)
+    }
+
+    /// State `i` with the constants, only the variables in `only` when it
+    /// is given: the environment of a formula that reads no others.
+    pub(crate) fn env_of_vars(
+        &self,
+        consts: &Constants,
+        i: usize,
+        only: Option<&HashSet<String>>,
+    ) -> State {
+        let wanted = |k: &String| only.is_none_or(|o| o.contains(k));
+        let mut env = consts.clone();
+        match self {
+            Self::Nodes(v) => env.extend(
+                v[i].iter()
+                    .filter(|(k, _)| wanted(k))
+                    .map(|(k, x)| (k.clone(), x.clone())),
+            ),
+            Self::Collapsed(c) => {
+                for ((name, &ix), table) in c.vars.iter().zip(c.rows[i].iter()).zip(&c.tables) {
+                    if wanted(name) {
+                        env.insert(name.clone(), Value::clone(&table[ix as usize]));
+                    }
+                }
+            }
+        }
+        env
+    }
+
+    /// Append a node. Only the solver enumeration appends, and its states
+    /// are nodes; collapsed ones are expanded first.
+    fn push_node(&mut self, node: Node) {
+        match self {
+            Self::Nodes(v) => v.push(node),
+            Self::Collapsed(_) => {
+                let mut nodes: Vec<Node> = (0..self.len()).map(|i| self.node(i)).collect();
+                nodes.push(node);
+                *self = Self::Nodes(nodes);
+            }
+        }
+    }
+}
+
+/// Environments built from a graph's states on demand, the last few kept:
+/// a graph's edges are grouped by source, so the source's is reused, and
+/// no environment of every state is ever held at once.
+pub(crate) struct Envs<'g> {
+    graph: &'g Graph,
+    consts: &'g Constants,
+    /// The variables to build, when not all of them.
+    only: Option<HashSet<String>>,
+    kept: Vec<(usize, Rc<State>)>,
+}
+
+impl<'g> Envs<'g> {
+    pub(crate) fn new(graph: &'g Graph, consts: &'g Constants) -> Self {
+        Self {
+            graph,
+            consts,
+            only: None,
+            kept: Vec::with_capacity(4),
+        }
+    }
+
+    /// Environments of only the variables `prop`'s state formulas read: a
+    /// copy of a state is most of a product's time, and a property usually
+    /// reads few of the variables. A formula that calls a recursive
+    /// operator or asks `ENABLED` may read any, and gets them all.
+    fn for_property(graph: &'g Graph, consts: &'g Constants, prop: &Temporal) -> Self {
+        let mut env = Self::new(graph, consts);
+        let mut names: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<*const Kera> = HashSet::new();
+        let mut temporal = vec![prop];
+        let mut all = false;
+        while let Some(t) = temporal.pop() {
+            match t {
+                Temporal::Node(k) => {
+                    let mut stack = vec![k];
+                    while let Some(k) = stack.pop() {
+                        if !seen.insert(Rc::as_ptr(k)) {
+                            continue;
+                        }
+                        match k.as_ref() {
+                            Kera::Var(n) => {
+                                names.insert(n.0.clone());
+                            }
+                            Kera::RecCall { .. } | Kera::Enabled(_) => all = true,
+                            _ => {}
+                        }
+                        stack.extend(k.as_ref().children());
+                    }
+                }
+                Temporal::Always(x) | Temporal::Eventually(x) | Temporal::Not(x) => {
+                    temporal.push(x);
+                }
+                Temporal::And(a, b)
+                | Temporal::Or(a, b)
+                | Temporal::Implies(a, b)
+                | Temporal::Equiv(a, b) => {
+                    temporal.push(a);
+                    temporal.push(b);
+                }
+                Temporal::Ite(c, a, b) => {
+                    temporal.push(c);
+                    temporal.push(a);
+                    temporal.push(b);
+                }
+            }
+        }
+        if !all {
+            env.only = Some(names);
+        }
+        env
+    }
+
+    pub(crate) fn get(&mut self, i: usize) -> Rc<State> {
+        if let Some((_, e)) = self.kept.iter().find(|(j, _)| *j == i) {
+            return Rc::clone(e);
+        }
+        let e = Rc::new(
+            self.graph
+                .states
+                .env_of_vars(self.consts, i, self.only.as_ref()),
+        );
+        if self.kept.len() >= 4 {
+            self.kept.remove(0);
+        }
+        self.kept.push((i, Rc::clone(&e)));
+        e
+    }
+}
 
 /// The explicit state graph.
 #[derive(Debug, Default)]
-struct Graph {
+pub(crate) struct Graph {
     /// The states, in discovery order.
-    states: Vec<Node>,
+    pub(crate) states: States,
     /// Each state's index (`Value` has no `Hash`, so a tree map).
-    index: BTreeMap<Node, usize>,
+    pub(crate) index: BTreeMap<Node, usize>,
     /// The initial states, in discovery order.
-    initial: Vec<usize>,
+    pub(crate) initial: Vec<usize>,
     /// The edges, in discovery order: `(from, to)`.
-    edges: Vec<(usize, usize)>,
+    pub(crate) edges: Vec<(usize, usize)>,
     /// For each state, the ids of its outgoing edges, in order.
-    out: Vec<Vec<usize>>,
+    pub(crate) out: Vec<Vec<usize>>,
     /// Per edge: the skolem witnesses' values on the step it was read from
     /// – "some member at the step the quantifier is evaluated", which the
     /// transition relation names and the evaluator must be told.
-    edge_witness: Vec<Node>,
+    pub(crate) edge_witness: Vec<Node>,
     /// Per initial state: the witnesses `Init` was read with.
-    init_witness: BTreeMap<usize, Node>,
+    pub(crate) init_witness: BTreeMap<usize, Node>,
 }
 
 impl Graph {
-    fn intern(&mut self, node: Node) -> usize {
+    pub(crate) fn intern(&mut self, node: Node) -> usize {
         if let Some(&i) = self.index.get(&node) {
             return i;
         }
         let i = self.states.len();
         self.index.insert(node.clone(), i);
-        self.states.push(node);
+        self.states.push_node(node);
         self.out.push(Vec::new());
         i
     }
 
     /// The edge `from -> to`, its id.
-    fn edge(&mut self, from: usize, to: usize) -> usize {
+    pub(crate) fn edge(&mut self, from: usize, to: usize) -> usize {
         if let Some(&e) = self.out[from].iter().find(|&&e| self.edges[e].1 == to) {
             return e;
         }
@@ -176,16 +362,16 @@ impl Graph {
 }
 
 /// The fairness facts of the graph, per instance.
-struct Facts {
-    kind: Kind,
+pub(crate) struct Facts {
+    pub(crate) kind: Kind,
     /// Per state: whether the instance is assumed there (its guards).
-    assumed: Vec<bool>,
+    pub(crate) assumed: Vec<bool>,
     /// Per state: whether its step is enabled there (meaningful where
     /// assumed).
-    enabled: Vec<bool>,
+    pub(crate) enabled: Vec<bool>,
     /// Per edge: whether its step is taken (meaningful where the source
     /// state assumes the instance).
-    taken: Vec<bool>,
+    pub(crate) taken: Vec<bool>,
 }
 
 /// Everything the enumeration needs that is not the graph.
@@ -212,21 +398,14 @@ struct Context<'a> {
     query: &'a Query<'a>,
 }
 
-/// The environment an evaluation reads: the constants and a state.
-fn env_of(consts: &Constants, node: &Node) -> State {
-    let mut env = consts.clone();
-    env.extend(node.iter().map(|(k, v)| (k.clone(), v.clone())));
-    env
-}
-
 /// A lasso as the search found it: the positions (state indices), the edge
 /// taken out of each (the closing one included, out of the last position),
 /// and where the cycle starts; the last position's successor is the
 /// cycle's first.
-struct Walk {
-    positions: Vec<usize>,
-    steps: Vec<usize>,
-    cycle_at: usize,
+pub(crate) struct Walk {
+    pub(crate) positions: Vec<usize>,
+    pub(crate) steps: Vec<usize>,
+    pub(crate) cycle_at: usize,
 }
 
 impl Bmc {
@@ -480,7 +659,12 @@ impl Bmc {
 /// suffix semantics of `[]`/`<>` on an ultimately periodic word, computed
 /// bottom-up with the evaluator on the leaves. Independent of the product
 /// graph the search uses, which is what makes it a verification.
-fn lasso_value(t: &Temporal, states: &[State], cycle_at: usize, pos: usize) -> Res<bool> {
+pub(crate) fn lasso_value(
+    t: &Temporal,
+    states: &[State],
+    cycle_at: usize,
+    pos: usize,
+) -> Res<bool> {
     let n = states.len();
     let mut ev = nixie_tla::Evaluator::new();
     let mut memo: HashMap<(*const Temporal, usize), bool> = HashMap::new();
@@ -788,7 +972,7 @@ fn enumerate_successors(
 ) -> Res<()> {
     let mut i = 0usize;
     while i < graph.states.len() {
-        let from = graph.states[i].clone();
+        let from = graph.states.node(i);
         let pinned = ctx.pin(transition, &from)?;
         let mut solver = ctx.solver()?;
         let t = ctx.encode_at(&pinned, 0).map_err(|why| {
@@ -860,7 +1044,8 @@ fn probe_frames(ctx: &mut Context, graph: &Graph) -> Res<()> {
                 .map(|n| (n, true)),
         )
         .collect();
-    for (i, state) in graph.states.iter().enumerate() {
+    for i in 0..graph.states.len() {
+        let state = &graph.states.node(i);
         let lits = ctx.literals(state, 0)?;
         for (name, fun) in &names {
             let mut solver = ctx.solver()?;
@@ -919,7 +1104,9 @@ fn fairness_facts(
     consts: &Constants,
     transition: &KeraRef,
 ) -> Res<Vec<Facts>> {
-    let envs: Vec<State> = graph.states.iter().map(|n| env_of(consts, n)).collect();
+    let envs: Vec<State> = (0..graph.states.len())
+        .map(|i| graph.states.env(consts, i))
+        .collect();
     let query = fairness::EnabledQuery {
         syms: ctx.query.syms(),
         assumed: ctx.query.assumed,
@@ -971,8 +1158,9 @@ fn fairness_facts(
                     // the transition relation, in which case every witness
                     // is a successor and the two disagree.
                     let mut solver = ctx.solver()?;
-                    let step = ctx.pin(&inst.step, &graph.states[s])?;
-                    let not_next = Kera::Not(ctx.pin(transition, &graph.states[s])?).rc();
+                    let node = graph.states.node(s);
+                    let step = ctx.pin(&inst.step, &node)?;
+                    let not_next = Kera::Not(ctx.pin(transition, &node)?).rc();
                     solver.assert(ctx.enc(&step, 0)?, ctx.tm);
                     solver.assert(ctx.enc(&not_next, 0)?, ctx.tm);
                     match solver.check(ctx.tm) {
@@ -1267,7 +1455,7 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
     let nb = 1u32 << m;
     let leaf_evals = Cell::new(0u64);
     let walks = Cell::new(0u64);
-    let envs: Vec<State> = graph.states.iter().map(|n| env_of(consts, n)).collect();
+    let mut envs = Envs::for_property(graph, consts, prop);
     let mut ev = nixie_tla::Evaluator::new();
     let mut leaf_memo: HashMap<(*const Kera, usize), bool> = HashMap::new();
     let mut trie = ObsNode::root();
@@ -1283,9 +1471,9 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
             } else {
                 leaf_evals.set(leaf_evals.get() + 1);
                 let r = if super::mentions_prime(k) {
-                    ev.eval_action(k, &envs[s], &envs[t])
+                    ev.eval_action(k, &envs.get(s), &envs.get(t))
                 } else {
-                    ev.eval_state(k, &envs[s])
+                    ev.eval_state(k, &envs.get(s))
                 };
                 let v = match r {
                     Ok(Value::Bool(b)) => b,
@@ -1322,9 +1510,21 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
                 let mut values = vec![false; m];
                 walks.set(walks.get() + 1);
                 let root = local(prop, tp, &mut |k| leaf(k, true), next, &mut values)?;
+                // Each node's value here, by its own recurrence from its
+                // operand's value (`child`) and its value at the successor
+                // (`next`): `[]x` is `x /\ next`, `<>x` is `x \/ next`.
+                // Not the root walk's `values`: that walk short-circuits,
+                // and a node it did not reach – the `<>Q` of `P => <>Q`
+                // where `P` is false – was left `false` whatever its value,
+                // which forced the same wrong bit backwards along every path
+                // through the position: a spurious violation where `Q` held
+                // there, and a real one the product could not represent.
                 let mut prev = 0u32;
-                for (id, v) in values.iter().enumerate() {
-                    if *v {
+                for id in 0..m {
+                    let c = (child >> id) & 1 == 1;
+                    let n = (next >> id) & 1 == 1;
+                    let v = if tp.is_eventually(id) { c || n } else { c && n };
+                    if v {
                         prev |= 1 << id;
                     }
                 }
@@ -1656,7 +1856,7 @@ fn weak_fairness_met(
 /// sixteen strong instances the restriction search is not run: the pruned
 /// components are the candidates, and the lasso is one fair witness, not
 /// the shortest.
-fn search(
+pub(crate) fn search(
     graph: &Graph,
     facts: &[Facts],
     prop: &Temporal,
@@ -2067,10 +2267,10 @@ fn assemble(
 /// the step taken out of it (and, in the first state, of `Init`), and
 /// `__InLoop` set from the cycle's start – as the bounded lasso's traces
 /// carry it.
-fn explicit_trace(graph: &Graph, walk: &Walk, consts: &Constants) -> Trace {
+pub(crate) fn explicit_trace(graph: &Graph, walk: &Walk, consts: &Constants) -> Trace {
     let mut states = Vec::with_capacity(walk.positions.len());
     for (i, &s) in walk.positions.iter().enumerate() {
-        let mut st = env_of(consts, &graph.states[s]);
+        let mut st = graph.states.env(consts, s);
         if i == 0
             && let Some(w) = graph.init_witness.get(&s)
         {

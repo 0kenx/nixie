@@ -1335,6 +1335,16 @@ fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
             }
         }
         Kera::Opaque(n, _) => Kera::Opaque(n.clone(), kids.to_vec()),
+        Kera::RecCall { name, .. } => Kera::RecCall {
+            name: name.clone(),
+            args: kids.to_vec(),
+        },
+        Kera::Enabled(_) => Kera::Enabled(k(0)),
+        Kera::Let { var, .. } => Kera::Let {
+            var: var.clone(),
+            value: k(0),
+            body: k(1),
+        },
         // Literals and names have no children; the visitor never rebuilds them.
         Kera::Var(_) | Kera::Int(_) | Kera::Str(_) | Kera::Bool(_) => {
             return Rc::clone(t);
@@ -1498,6 +1508,16 @@ pub struct Lowerer<'a> {
     /// One entry per `LET` entered and not yet left: the environments its
     /// operator definitions shadowed, to restore on exit.
     let_env_saves: Vec<Vec<(String, Option<Env<'a>>)>>,
+    /// The `LET RECURSIVE` operators in scope ([`Lowerer::with_recursive_calls`]),
+    /// each by its surface name to the name of its definition for this
+    /// entry of its `LET`: each entry – each inlining of the operator the
+    /// `LET` is in – lowers its own, in its own lexical environment.
+    let_rec: HashMap<String, String>,
+    /// One entry per `LET` entered and not yet left: the `let_rec` names it
+    /// shadowed, to restore on exit.
+    let_rec_saves: Vec<Vec<(String, Option<String>)>>,
+    /// Numbers the `LET RECURSIVE` definitions apart.
+    let_rec_count: usize,
     /// Binder names chosen during `expand`, keyed by the surface node's start
     /// offset so that `build` can recover them. The walk visits each node's
     /// expand and build exactly once, so one entry per node suffices.
@@ -1537,6 +1557,22 @@ pub struct Lowerer<'a> {
     /// variable is unrolled into its instances (see
     /// [`Lowerer::with_field_unrolling`]).
     unroll_field_quantifiers: bool,
+    /// Whether a call of a recursive operator lowers to a
+    /// [`Kera::RecCall`] ([`Lowerer::with_recursive_calls`]) instead of
+    /// being inlined until the depth limit refuses it.
+    recursive_calls: bool,
+    /// The recursive operators called so far whose bodies are not lowered
+    /// yet, in the order first called.
+    rec_pending: Vec<(String, Def<'a>)>,
+    /// The recursive operators' definitions, lowered
+    /// ([`Lowerer::recursive_definitions`]).
+    rec_defs: std::collections::BTreeMap<String, crate::kera::RecDef>,
+    /// Whether `ENABLED A` lowers to a [`Kera::Enabled`]
+    /// ([`Lowerer::with_enabled`]) instead of being refused.
+    enabled_nodes: bool,
+    /// Whether a `LET` of plain definitions lowers to [`Kera::Let`]
+    /// bindings ([`Lowerer::with_let_bindings`]) instead of being inlined.
+    let_bindings: bool,
 }
 
 /// A step of the lowering walk.
@@ -1626,6 +1662,34 @@ pub(crate) enum Frame<'a> {
     BuildMkSeqOver {
         /// The bound variable's fresh name.
         var: Name,
+    },
+    /// Build the [`Kera::Let`] bindings of `vars`, in order, around a body:
+    /// the definitions' values and then the body on the stack.
+    BuildLets {
+        /// The bound names, renamed apart.
+        vars: Vec<Name>,
+        /// For diagnostics.
+        span: Span,
+    },
+    /// Record the value on the stack as the body of the `LET RECURSIVE`
+    /// definition `name`, of parameters `params`.
+    StoreRecDef {
+        /// The definition's name for this entry of its `LET`.
+        name: String,
+        /// The parameters, renamed apart.
+        params: Vec<Name>,
+        /// For diagnostics.
+        span: Span,
+    },
+    /// Build a [`Kera::RecCall`] of `name` from the `argc` values on the
+    /// stack.
+    BuildRecCall {
+        /// The recursive operator.
+        name: String,
+        /// How many arguments are on the stack.
+        argc: usize,
+        /// For diagnostics.
+        span: Span,
     },
     /// Build `sym(x, y)` for a built-in operator symbol passed as an
     /// argument: two values on the stack, one infix table lookup.
@@ -1757,6 +1821,9 @@ impl<'a> Lowerer<'a> {
             scope_saves: Vec::new(),
             let_envs: HashMap::new(),
             let_env_saves: Vec::new(),
+            let_rec: HashMap::new(),
+            let_rec_saves: Vec::new(),
+            let_rec_count: 0,
             binder_names: HashMap::new(),
             cache: HashMap::new(),
             modules: HashMap::new(),
@@ -1770,6 +1837,11 @@ impl<'a> Lowerer<'a> {
             max_inline_depth: DEFAULT_MAX_INLINE_DEPTH,
             step_budget: DEFAULT_STEP_BUDGET,
             unroll_field_quantifiers: false,
+            recursive_calls: false,
+            rec_pending: Vec::new(),
+            rec_defs: std::collections::BTreeMap::new(),
+            enabled_nodes: false,
+            let_bindings: false,
         }
     }
 
@@ -1788,6 +1860,95 @@ impl<'a> Lowerer<'a> {
     pub fn with_field_unrolling(mut self) -> Self {
         self.unroll_field_quantifiers = true;
         self
+    }
+
+    /// Lower a call of a `RECURSIVE` operator (or of one whose body names
+    /// itself) to a [`Kera::RecCall`] rather than inlining it, which never
+    /// ends. The operator's body is lowered once, with its parameters free,
+    /// by [`Self::recursive_definitions`], which a caller evaluating the
+    /// terms needs.
+    ///
+    /// For an evaluating consumer only – the explicit-state engine. A call
+    /// is taken this way when the operator is a module-level definition of
+    /// first-order parameters reached outside any `INSTANCE`; anything else
+    /// is inlined, and refused at the depth limit, as before.
+    #[must_use]
+    pub fn with_recursive_calls(mut self) -> Self {
+        self.recursive_calls = true;
+        self
+    }
+
+    /// Lower `ENABLED A` to a [`Kera::Enabled`] node rather than refusing
+    /// it: for a consumer that evaluates it by enumerating `A`'s successors
+    /// (the explicit-state engine). The SMT encoder declines the node.
+    #[must_use]
+    pub fn with_enabled(mut self) -> Self {
+        self.enabled_nodes = true;
+        self
+    }
+
+    /// Lower a `LET` whose definitions are all plain (no parameters, not
+    /// recursive) to [`Kera::Let`] bindings rather than inlining each
+    /// definition at every use: for a consumer that evaluates the binding
+    /// once (the explicit-state engine). `LET a == F(x) b == G(a) IN … b
+    /// … b …` evaluated `F` at every use of `b`, and `b` at each of its
+    /// own. The SMT encoder declines the node.
+    #[must_use]
+    pub fn with_let_bindings(mut self) -> Self {
+        self.let_bindings = true;
+        self
+    }
+
+    /// The definitions of the recursive operators the terms lowered so far
+    /// call ([`Self::with_recursive_calls`]), each body lowered once; a body
+    /// that calls another recursive operator brings that one in too.
+    ///
+    /// # Errors
+    ///
+    /// The first error lowering a body.
+    pub fn recursive_definitions(
+        &mut self,
+    ) -> Result<std::collections::BTreeMap<String, crate::kera::RecDef>> {
+        while !self.rec_pending.is_empty() {
+            let (name, def) = self.rec_pending.remove(0);
+            if self.rec_defs.contains_key(&name) {
+                continue;
+            }
+            let mut scope = HashMap::new();
+            let mut params = Vec::with_capacity(def.params.len());
+            for (p, _) in &def.params {
+                let fresh = self.fresh_name(p);
+                scope.insert(p.clone(), Binding::Bound(fresh.clone()));
+                params.push(fresh);
+            }
+            // A placeholder first: a body that calls itself finds its name
+            // already taken and does not queue it again.
+            self.rec_defs.insert(
+                name.clone(),
+                crate::kera::RecDef {
+                    name: Name(name.clone()),
+                    params: params.clone(),
+                    body: Kera::t(),
+                    closed: true,
+                },
+            );
+            let stack: Vec<Frame<'a>> = vec![
+                Frame::PopScope,
+                Frame::Expand(def.body),
+                Frame::PushScope { scope, env: None },
+            ];
+            let body = self.run_frames(stack, def.body.span)?;
+            self.rec_defs.insert(
+                name.clone(),
+                crate::kera::RecDef {
+                    name: Name(name),
+                    params,
+                    body,
+                    closed: true,
+                },
+            );
+        }
+        Ok(self.rec_defs.clone())
     }
 
     /// Override the inlining depth budget.
@@ -2177,6 +2338,9 @@ impl<'a> Lowerer<'a> {
                     }
                     _ => Kera::Times(vec![a, b]).rc(),
                 }
+            }
+            ExprKind::Prefix { op, .. } if op == "ENABLED" && self.enabled_nodes => {
+                Kera::Enabled(take(0)?).rc()
             }
             ExprKind::Prefix { op, .. } => build_prefix(op, take(0)?, span)?,
             ExprKind::Postfix { op, .. } => match op.as_str() {

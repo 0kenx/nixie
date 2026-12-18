@@ -70,6 +70,11 @@ pub enum EvalErrorKind {
     /// A function or record applied outside its domain.
     #[error("{0} is outside the domain")]
     OutOfDomain(String),
+    /// A primed state variable read before the action assigned it – the
+    /// explicit-state engine's partial successor ([`Evaluator::eval_in`]).
+    /// TLC refuses the same read: the successor is not yet determined.
+    #[error("`{0}'` is read before the action determines it")]
+    Unassigned(String),
     /// Nesting past the configured depth.
     #[error("evaluation nests deeper than the limit of {limit}")]
     DepthLimit {
@@ -94,6 +99,217 @@ pub struct Evaluator {
     next: Option<HashMap<String, Value>>,
     /// Whether the term being evaluated sits under a `'`.
     primed: bool,
+    /// The recursive operators a [`Kera::RecCall`] names, by name: the
+    /// table of the lowerer that produced the terms
+    /// ([`crate::lower::Lowerer::recursive_definitions`]).
+    recursive: Option<std::rc::Rc<HashMap<String, crate::kera::RecDef>>>,
+    /// The state variables, when the successor map may be partial
+    /// ([`Self::eval_in`]): a primed one missing from it is
+    /// [`EvalErrorKind::Unassigned`], never the current value.
+    strict_next: Option<std::rc::Rc<std::collections::HashSet<String>>>,
+    /// The values of recursive calls in the current state, when the owner
+    /// asked for them to be kept ([`Self::set_call_memo`]): a call outside
+    /// any `'`, of an operator whose body has none, is a function of its
+    /// arguments and the current state.
+    call_memo: Option<HashMap<(String, Vec<Value>), Value>>,
+    /// Per recursive operator: whether its body mentions `'`.
+    body_primed: HashMap<String, bool>,
+    /// The [`Kera::Let`] bindings in scope whose values are not yet in the
+    /// environment: forced on their first use.
+    lets: HashMap<String, LetEntry>,
+    /// Per `LET` value: whether it mentions `'` (the node kept with it).
+    let_primed: HashMap<*const Kera, (KeraRef, bool)>,
+}
+
+/// A `LET` binding in scope, its value not yet forced.
+#[derive(Clone)]
+struct LetEntry {
+    value: KeraRef,
+    /// Whether the binding is under a `'`: its value is read as it is
+    /// written there, wherever it is used.
+    primed: bool,
+    /// Whether the forced value may be kept in the environment: not when it
+    /// reads the successor, which the successor enumeration assigns and
+    /// takes back as it branches.
+    keep: bool,
+}
+
+/// Whether an action has a successor from a state: `(action, state
+/// environment)` to the answer, or why it could not be decided.
+pub type EnabledOracle =
+    std::rc::Rc<dyn Fn(&KeraRef, &HashMap<String, Value>) -> core::result::Result<bool, String>>;
+
+std::thread_local! {
+    /// The `ENABLED` oracle in force ([`EnabledScope`]).
+    static ENABLED_IN_FORCE: std::cell::RefCell<Option<EnabledOracle>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The oracle [`Kera::Enabled`] is evaluated by, on this thread, for as long
+/// as the value lives. The explicit-state engine enters one: `ENABLED A`
+/// is "some successor of `A` exists", which it answers by enumerating
+/// them. Outside any scope the node is an error naming it.
+pub struct EnabledScope {
+    previous: Option<EnabledOracle>,
+}
+
+impl EnabledScope {
+    /// Put `oracle` in force until the returned value is dropped.
+    #[must_use]
+    pub fn enter(oracle: EnabledOracle) -> Self {
+        let previous = ENABLED_IN_FORCE.with(|t| t.borrow_mut().replace(oracle));
+        Self { previous }
+    }
+}
+
+impl Drop for EnabledScope {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        ENABLED_IN_FORCE.with(|t| *t.borrow_mut() = previous);
+    }
+}
+
+/// The values of the run's **ground** subterms – no free variable, no `'`
+/// below a state variable, no recursive call, no `ENABLED` – and which
+/// subterms are ground: a constant definition (`Needs == [c \in Calls |->
+/// …]`) is inlined at every use, and without this it is rebuilt at every
+/// one, where TLC evaluates it once.
+///
+/// Keyed by node, holding the node: a node freed during the run cannot
+/// have its address reused by another term while the cache keeps it.
+#[derive(Default)]
+struct GroundCache {
+    /// Per node: the node, and whether it is ground.
+    ground: HashMap<*const Kera, (KeraRef, bool)>,
+    /// Per ground node: the node, and its value.
+    values: HashMap<*const Kera, (KeraRef, Value)>,
+}
+
+std::thread_local! {
+    static GROUND_IN_FORCE: std::cell::RefCell<Option<GroundCache>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Keep the values of ground subterms on this thread for as long as the
+/// value lives (see `GroundCache`). The explicit-state engine enters one for
+/// its run; the terms it evaluates live as long as the run does.
+pub struct GroundScope {
+    previous: Option<GroundCache>,
+}
+
+impl GroundScope {
+    /// Start keeping ground values until the returned value is dropped.
+    #[must_use]
+    pub fn enter() -> Self {
+        let previous = GROUND_IN_FORCE.with(|t| t.borrow_mut().replace(GroundCache::default()));
+        Self { previous }
+    }
+}
+
+impl Drop for GroundScope {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        GROUND_IN_FORCE.with(|t| *t.borrow_mut() = previous);
+    }
+}
+
+/// Whether `term` is ground, by the cache's memo: post-order over the
+/// nodes not yet known, with an explicit stack. A node's free names are its
+/// children's minus the names it binds (binders are unique, so the
+/// difference is exact), plus its own if it is a name; a recursive call
+/// and `ENABLED` read the state whatever their arguments.
+fn is_ground(cache: &mut GroundCache, term: &KeraRef) -> bool {
+    if let Some((_, g)) = cache.ground.get(&std::rc::Rc::as_ptr(term)) {
+        return *g;
+    }
+    // The free names of the nodes computed on this walk; a node already in
+    // the memo contributes "not ground" through a sentinel when it is not.
+    let mut free: HashMap<*const Kera, std::rc::Rc<Vec<String>>> = HashMap::new();
+    const STATE: &str = "\u{0}state";
+    let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
+    while let Some((t, expanded)) = stack.pop() {
+        let key = std::rc::Rc::as_ptr(t);
+        if free.contains_key(&key) {
+            continue;
+        }
+        if let Some((_, g)) = cache.ground.get(&key) {
+            let names = if *g {
+                Vec::new()
+            } else {
+                vec![STATE.to_string()]
+            };
+            free.insert(key, std::rc::Rc::new(names));
+            continue;
+        }
+        let kids = t.as_ref().children();
+        if !expanded {
+            stack.push((t, true));
+            for c in kids {
+                stack.push((c, false));
+            }
+            continue;
+        }
+        let mut names: Vec<String> = match t.as_ref() {
+            Kera::Var(n) => vec![n.0.clone()],
+            Kera::RecCall { .. } | Kera::Enabled(_) => vec![STATE.to_string()],
+            _ => Vec::new(),
+        };
+        for c in kids {
+            if let Some(f) = free.get(&std::rc::Rc::as_ptr(c)) {
+                names.extend(f.iter().cloned());
+            }
+        }
+        let bound: Vec<&Name> = t.as_ref().binders();
+        names.retain(|n| !bound.iter().any(|b| b.as_str() == n));
+        names.sort_unstable();
+        names.dedup();
+        cache
+            .ground
+            .insert(key, (std::rc::Rc::clone(t), names.is_empty()));
+        free.insert(key, std::rc::Rc::new(names));
+    }
+    cache
+        .ground
+        .get(&std::rc::Rc::as_ptr(term))
+        .is_some_and(|(_, g)| *g)
+}
+
+std::thread_local! {
+    /// The recursive operators in force for evaluators that were given none
+    /// ([`RecursiveScope`]).
+    static IN_FORCE: std::cell::RefCell<Option<std::rc::Rc<HashMap<String, crate::kera::RecDef>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The recursive operators' definitions in force, on this thread, for as
+/// long as the value lives: every [`Evaluator`] that was not given a table
+/// of its own ([`Evaluator::with_recursive`]) runs a [`Kera::RecCall`]
+/// against these.
+///
+/// A consumer that lowered its terms
+/// [`with_recursive_calls`](crate::lower::Lowerer::with_recursive_calls)
+/// enters one for the length of its run, so that the evaluators the
+/// checker's shared machinery creates – the fairness facts, the liveness
+/// search – read the calls its terms carry. Outside any scope a call is an
+/// error naming it, as before.
+pub struct RecursiveScope {
+    previous: Option<std::rc::Rc<HashMap<String, crate::kera::RecDef>>>,
+}
+
+impl RecursiveScope {
+    /// Put `defs` in force until the returned value is dropped.
+    #[must_use]
+    pub fn enter(defs: std::rc::Rc<HashMap<String, crate::kera::RecDef>>) -> Self {
+        let previous = IN_FORCE.with(|t| t.borrow_mut().replace(defs));
+        Self { previous }
+    }
+}
+
+impl Drop for RecursiveScope {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        IN_FORCE.with(|t| *t.borrow_mut() = previous);
+    }
 }
 
 impl Default for Evaluator {
@@ -112,7 +328,142 @@ impl Evaluator {
             depth: 0,
             next: None,
             primed: false,
+            recursive: IN_FORCE.with(|t| t.borrow().clone()),
+            strict_next: None,
+            call_memo: None,
+            body_primed: HashMap::new(),
+            lets: HashMap::new(),
+            let_primed: HashMap::new(),
         }
+    }
+
+    /// Put the `LET` binding `var == value` in scope for what is evaluated
+    /// next in `env`, its value forced on first use – for a consumer that
+    /// walks a `LET`'s body itself (the successor enumeration) rather than
+    /// evaluating it. Entering it again starts it afresh. `stable`: whether
+    /// the names its value may read stay put while it is in scope – not
+    /// when the consumer assigns state variables in `env` and takes them
+    /// back as it branches (an `Init`); then the value is never kept.
+    pub fn bind_lazy(
+        &mut self,
+        var: &Name,
+        value: &KeraRef,
+        env: &mut HashMap<String, Value>,
+        stable: bool,
+    ) {
+        env.remove(var.as_str());
+        let keep = stable && !self.let_mentions_prime(value);
+        self.lets.insert(
+            var.0.clone(),
+            LetEntry {
+                value: std::rc::Rc::clone(value),
+                primed: false,
+                keep,
+            },
+        );
+    }
+
+    fn let_mentions_prime(&mut self, value: &KeraRef) -> bool {
+        if let Some((_, b)) = self.let_primed.get(&std::rc::Rc::as_ptr(value)) {
+            return *b;
+        }
+        let b = mentions_prime(value);
+        self.let_primed
+            .insert(std::rc::Rc::as_ptr(value), (std::rc::Rc::clone(value), b));
+        b
+    }
+
+    /// The value of a `LET` binding not yet in the environment: evaluated
+    /// as it is written – primed or not – and kept there when it may be.
+    fn force_let(&mut self, n: &Name, env: &mut HashMap<String, Value>) -> Result<Option<Value>> {
+        let Some(entry) = self.lets.get(n.as_str()).cloned() else {
+            return Ok(None);
+        };
+        let saved = core::mem::replace(&mut self.primed, entry.primed);
+        let v = self.go(&entry.value, env);
+        self.primed = saved;
+        let v = v?;
+        if entry.keep {
+            env.insert(n.0.clone(), v.clone());
+        }
+        Ok(Some(v))
+    }
+
+    /// Keep (or stop keeping) the values of recursive calls. The owner
+    /// must [`Self::forget_calls`] whenever the state the evaluations read
+    /// changes: a call's value is a function of its arguments **and the
+    /// current state**.
+    pub fn set_call_memo(&mut self, on: bool) {
+        self.call_memo = on.then(HashMap::new);
+    }
+
+    /// Forget the kept call values: the state is about to change.
+    pub fn forget_calls(&mut self) {
+        if let Some(m) = self.call_memo.as_mut() {
+            m.clear();
+        }
+    }
+
+    /// Evaluate `term` in an environment the caller owns – the state's
+    /// variables and whatever binders are in scope – and, for an action, a
+    /// successor that may be **partial**: a primed state variable of
+    /// `state_vars` missing from `next` is [`EvalErrorKind::Unassigned`].
+    ///
+    /// The explicit-state engine's guard: it evaluates the conjuncts of an
+    /// action as it assigns the successor, and a conjunct that reads what
+    /// is not yet assigned must say so rather than read the current state.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason the term could not be evaluated. Never guesses.
+    pub fn eval_in(
+        &mut self,
+        term: &KeraRef,
+        env: &mut HashMap<String, Value>,
+        next: Option<&mut HashMap<String, Value>>,
+        state_vars: &std::rc::Rc<std::collections::HashSet<String>>,
+    ) -> Result<Value> {
+        self.depth = 0;
+        self.primed = false;
+        self.strict_next = Some(std::rc::Rc::clone(state_vars));
+        // The successor is lent, not copied: moved in for the evaluation and
+        // back out after it, whatever its outcome. A copy per conjunct was
+        // the engine's largest cost – the successor holds whole functions.
+        let out = match next {
+            Some(n) => {
+                self.next = Some(std::mem::take(n));
+                let out = self.go(term, env);
+                if let Some(back) = self.next.take() {
+                    *n = back;
+                }
+                out
+            }
+            None => {
+                self.next = None;
+                self.go(term, env)
+            }
+        };
+        self.strict_next = None;
+        out
+    }
+
+    /// Evaluate the calls of recursive operators ([`Kera::RecCall`]) with
+    /// these definitions. Without them a call is an error naming it.
+    #[must_use]
+    pub fn with_recursive(
+        mut self,
+        defs: std::rc::Rc<HashMap<String, crate::kera::RecDef>>,
+    ) -> Self {
+        self.recursive = Some(defs);
+        self
+    }
+
+    /// Override the nesting limit. A recursive operator nests once per call,
+    /// so a deep recursion needs more than the default.
+    #[must_use]
+    pub fn with_max_depth(mut self, n: usize) -> Self {
+        self.max_depth = n;
+        self
     }
 
     /// Override the maximum set size.
@@ -185,7 +536,41 @@ impl Evaluator {
                 limit: self.max_depth,
             });
         }
+        // A ground subterm's value, when a `GroundScope` keeps them: looked
+        // up, or computed once and kept. Literals and names are cheaper to
+        // evaluate than to look up.
+        let keep = !matches!(
+            term.as_ref(),
+            Kera::Bool(_) | Kera::Int(_) | Kera::Str(_) | Kera::Var(_)
+        ) && GROUND_IN_FORCE.with(|g| {
+            g.borrow_mut()
+                .as_mut()
+                .is_some_and(|cache| is_ground(cache, term))
+        });
+        if keep
+            && let Some(v) = GROUND_IN_FORCE.with(|g| {
+                g.borrow().as_ref().and_then(|cache| {
+                    cache
+                        .values
+                        .get(&std::rc::Rc::as_ptr(term))
+                        .map(|(_, v)| v.clone())
+                })
+            })
+        {
+            self.depth -= 1;
+            return Ok(v);
+        }
         let out = self.go_inner(term, env);
+        if keep && let Ok(v) = &out {
+            GROUND_IN_FORCE.with(|g| {
+                if let Some(cache) = g.borrow_mut().as_mut() {
+                    cache.values.insert(
+                        std::rc::Rc::as_ptr(term),
+                        (std::rc::Rc::clone(term), v.clone()),
+                    );
+                }
+            });
+        }
         self.depth -= 1;
         out
     }
@@ -212,12 +597,22 @@ impl Evaluator {
             Kera::Var(n) => {
                 if self.primed
                     && let Some(next) = self.next.as_ref()
-                    && let Some(v) = next.get(n.as_str())
                 {
+                    if let Some(v) = next.get(n.as_str()) {
+                        return Ok(v.clone());
+                    }
+                    if self
+                        .strict_next
+                        .as_ref()
+                        .is_some_and(|vars| vars.contains(n.as_str()))
+                    {
+                        return Err(EvalErrorKind::Unassigned(n.to_string()));
+                    }
+                }
+                if let Some(v) = env.get(n.as_str()) {
                     return Ok(v.clone());
                 }
-                env.get(n.as_str())
-                    .cloned()
+                self.force_let(n, env)?
                     .ok_or_else(|| EvalErrorKind::FreeName(n.to_string()))
             }
             Kera::Prime(a) => {
@@ -291,6 +686,111 @@ impl Evaluator {
                                 .into(),
                         )
                     })
+            }
+            // A recursive operator's call: the arguments in the caller's
+            // environment, then the body with the parameters bound to them –
+            // in the same mode, so a call under `'` reads its body in the
+            // successor state, which is what `F(a)'` means. Each binding is
+            // restored on the way out: a recursive call rebinds the
+            // parameters (and the body's binders) of the call it is inside.
+            Kera::RecCall { name, args } => {
+                let Some(def) = self
+                    .recursive
+                    .as_ref()
+                    .and_then(|t| t.get(name.as_str()))
+                    .cloned()
+                else {
+                    return Err(EvalErrorKind::Unsupported(format!(
+                        "a call of the recursive operator `{name}` with no definition to run"
+                    )));
+                };
+                if def.params.len() != args.len() {
+                    return Err(EvalErrorKind::Unsupported(format!(
+                        "`{name}` takes {} argument(s), given {}",
+                        def.params.len(),
+                        args.len()
+                    )));
+                }
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.go(a, env)?);
+                }
+                let memo = self.call_memo.is_some() && !self.primed && def.closed && {
+                    let primed = match self.body_primed.get(name.as_str()) {
+                        Some(&b) => b,
+                        None => {
+                            let b = mentions_prime(&def.body);
+                            self.body_primed.insert(name.0.clone(), b);
+                            b
+                        }
+                    };
+                    !primed
+                };
+                let key = memo.then(|| (name.0.clone(), vals.clone()));
+                if let Some(k) = &key
+                    && let Some(v) = self.call_memo.as_ref().and_then(|m| m.get(k))
+                {
+                    return Ok(v.clone());
+                }
+                let mut saved = Vec::with_capacity(vals.len());
+                for (p, v) in def.params.iter().zip(vals) {
+                    saved.push((p, env.insert(p.0.clone(), v)));
+                }
+                let out = self.go(&def.body, env);
+                for (p, prev) in saved.into_iter().rev() {
+                    match prev {
+                        Some(v) => env.insert(p.0.clone(), v),
+                        None => env.remove(p.as_str()),
+                    };
+                }
+                if let (Some(k), Ok(v)) = (key, &out)
+                    && let Some(m) = self.call_memo.as_mut()
+                {
+                    m.insert(k, v.clone());
+                }
+                out
+            }
+            // `LET var == value IN body`: the binding in scope for the body,
+            // forced on its first use and kept – a call inside the body
+            // that enters the same `LET` again shadows it, and is undone.
+            Kera::Let { var, value, body } => {
+                let keep = !self.let_mentions_prime(value);
+                let entry = LetEntry {
+                    value: std::rc::Rc::clone(value),
+                    primed: self.primed,
+                    keep,
+                };
+                let prev_entry = self.lets.insert(var.0.clone(), entry);
+                let prev_value = env.remove(var.as_str());
+                let out = self.go(body, env);
+                env.remove(var.as_str());
+                if let Some(v) = prev_value {
+                    env.insert(var.0.clone(), v);
+                }
+                match prev_entry {
+                    Some(e) => {
+                        self.lets.insert(var.0.clone(), e);
+                    }
+                    None => {
+                        self.lets.remove(var.as_str());
+                    }
+                }
+                out
+            }
+            // `ENABLED A`: a state predicate – read in the current state,
+            // never under a `'` – answered by the oracle in force.
+            Kera::Enabled(a) => {
+                if self.primed {
+                    return Err(EvalErrorKind::Unsupported("`ENABLED` under a `'`".into()));
+                }
+                let Some(oracle) = ENABLED_IN_FORCE.with(|t| t.borrow().clone()) else {
+                    return Err(EvalErrorKind::Unsupported(
+                        "`ENABLED` with no successor enumeration to answer it".into(),
+                    ));
+                };
+                oracle(a, env)
+                    .map(Value::Bool)
+                    .map_err(EvalErrorKind::Unsupported)
             }
             Kera::Opaque(n, args) => {
                 let mut vals = Vec::with_capacity(args.len());
@@ -452,29 +952,39 @@ impl Evaluator {
                 }
                 Ok(Value::Bool(true))
             }
-            Kera::In(f, s) if matches!(s.as_ref(), Kera::FunSet { .. }) => {
-                let Kera::FunSet { set, cod } = s.as_ref() else {
-                    return Err(EvalErrorKind::Unsupported("a function set".into()));
-                };
-                let fv = self.go(f, env)?;
-                let Value::Fun(graph) = &fv else {
-                    return Err(EvalErrorKind::Type {
-                        expected: "a function".into(),
-                        found: fv.kind().into(),
-                    });
-                };
-                let want: std::collections::BTreeSet<Value> =
-                    self.set_of(set, env)?.into_iter().collect();
-                let have: std::collections::BTreeSet<Value> = graph.keys().cloned().collect();
-                if want != have {
-                    return Ok(Value::Bool(false));
+            // Membership in a variable's set (or in an entry of a
+            // variable's function), by reference.
+            Kera::In(a, b)
+                if matches!(b.as_ref(), Kera::Var(_) | Kera::Prime(_) | Kera::FunApp(..))
+                    && standard_infinite_set(b).is_none() =>
+            {
+                let x = self.go(a, env)?;
+                let mut indices: Vec<&KeraRef> = Vec::new();
+                let mut head = b;
+                while let Kera::FunApp(f, i) = head.as_ref() {
+                    indices.push(i);
+                    head = f;
                 }
-                for v in graph.values() {
-                    if !value_in_set(self, v.clone(), cod, env)? {
-                        return Ok(Value::Bool(false));
-                    }
+                if self.root_of(head).is_none() {
+                    return Ok(Value::Bool(value_in_set(self, x, b, env)?));
                 }
-                Ok(Value::Bool(true))
+                let mut args = Vec::with_capacity(indices.len());
+                for i in indices.iter().rev() {
+                    args.push(self.go(i, env)?);
+                }
+                let Some(mut at) = self.var_ref(head, env)? else {
+                    return Ok(Value::Bool(value_in_set(self, x, b, env)?));
+                };
+                for i in &args {
+                    at = apply_ref(at, i)?;
+                }
+                match at {
+                    Value::Set(m) => Ok(Value::Bool(m.contains(&x))),
+                    other => Err(EvalErrorKind::Type {
+                        expected: "a set".into(),
+                        found: other.kind().into(),
+                    }),
+                }
             }
             Kera::In(a, b) => {
                 let x = self.go(a, env)?;
@@ -816,9 +1326,41 @@ impl Evaluator {
                 Ok(Value::fun(out))
             }
             Kera::FunApp(f, a) => {
+                // `v[a]…[k]` (a record field is the same): the indices
+                // evaluated, then a walk by reference into the variable's
+                // value, cloning only what the path reaches. Reading the
+                // whole function to take one entry of it made every
+                // `cap[c].rights` a copy of `cap`.
+                if let Some(out) = self.path(term, env)? {
+                    return Ok(out);
+                }
                 let func = self.go(f, env)?;
                 let arg = self.go(a, env)?;
                 apply(&func, &arg)
+            }
+            Kera::Domain(f) if self.root_of(f).is_some() => {
+                let forced;
+                let v = if let Some(v) = self.var_ref(f, env)? {
+                    v
+                } else {
+                    forced = self.go(f, env)?;
+                    &forced
+                };
+                Ok(match v {
+                    Value::Fun(m) => Value::Set(m.keys().cloned().collect()),
+                    Value::Tuple(xs) => {
+                        Value::Set((1..=xs.len() as i128).map(Value::Int).collect())
+                    }
+                    Value::Record(fs) => {
+                        Value::Set(fs.keys().map(|k| Value::Str(k.clone())).collect())
+                    }
+                    other => {
+                        return Err(EvalErrorKind::Type {
+                            expected: "a function".into(),
+                            found: other.kind().into(),
+                        });
+                    }
+                })
             }
             Kera::Domain(f) => match self.go(f, env)? {
                 Value::Fun(m) => Ok(Value::Set(m.into_keys().collect())),
@@ -882,6 +1424,77 @@ impl Evaluator {
                 }))
             }
         }
+    }
+
+    /// The variable a term reads, primed or not: `x`, `x'`, under the mode
+    /// in force.
+    fn root_of<'t>(&self, t: &'t KeraRef) -> Option<(&'t Name, bool)> {
+        match t.as_ref() {
+            Kera::Var(n) => Some((n, self.primed)),
+            Kera::Prime(inner) if self.next.is_some() && !self.primed => match inner.as_ref() {
+                Kera::Var(n) => Some((n, true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A reference to the value a variable term reads: the successor's for
+    /// a primed state variable, the environment's otherwise – the lookup
+    /// [`Kera::Var`] makes, without the copy. `None` when `t` is not a
+    /// variable term.
+    fn var_ref<'e>(
+        &'e self,
+        t: &KeraRef,
+        env: &'e HashMap<String, Value>,
+    ) -> Result<Option<&'e Value>> {
+        let Some((n, primed)) = self.root_of(t) else {
+            return Ok(None);
+        };
+        if primed && let Some(next) = self.next.as_ref() {
+            if let Some(v) = next.get(n.as_str()) {
+                return Ok(Some(v));
+            }
+            if self
+                .strict_next
+                .as_ref()
+                .is_some_and(|vars| vars.contains(n.as_str()))
+            {
+                return Err(EvalErrorKind::Unassigned(n.to_string()));
+            }
+        }
+        match env.get(n.as_str()) {
+            Some(v) => Ok(Some(v)),
+            // A `LET` binding not yet forced: the general path forces it.
+            None if self.lets.contains_key(n.as_str()) => Ok(None),
+            None => Err(EvalErrorKind::FreeName(n.to_string())),
+        }
+    }
+
+    /// `v[a]…[k]` rooted at a variable term, by reference: `None` when the
+    /// chain is not rooted at one.
+    fn path(&mut self, term: &KeraRef, env: &mut HashMap<String, Value>) -> Result<Option<Value>> {
+        let mut indices: Vec<&KeraRef> = Vec::new();
+        let mut head = term;
+        while let Kera::FunApp(f, a) = head.as_ref() {
+            indices.push(a);
+            head = f;
+        }
+        if self.root_of(head).is_none() {
+            return Ok(None);
+        }
+        // Innermost first, as the general path evaluates them.
+        let mut args = Vec::with_capacity(indices.len());
+        for a in indices.iter().rev() {
+            args.push(self.go(a, env)?);
+        }
+        let Some(mut at) = self.var_ref(head, env)? else {
+            return Ok(None);
+        };
+        for a in &args {
+            at = apply_ref(at, a)?;
+        }
+        Ok(Some(at.clone()))
     }
 
     fn with_bound<T>(
@@ -1389,6 +2002,58 @@ fn arith(op: ArithOp, x: i128, y: i128) -> Result<Value> {
         .ok_or_else(|| EvalErrorKind::Overflow(format!("`{}`", op.as_str())))
 }
 
+/// [`apply`], by reference.
+fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
+    match func {
+        Value::Fun(m) => m
+            .get(arg)
+            .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}"))),
+        Value::Tuple(xs) => {
+            let Value::Int(i) = arg else {
+                return Err(EvalErrorKind::Type {
+                    expected: "an integer index".into(),
+                    found: arg.kind().into(),
+                });
+            };
+            usize::try_from(*i)
+                .ok()
+                .filter(|i| *i >= 1)
+                .and_then(|i| xs.get(i - 1))
+                .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}")))
+        }
+        Value::Record(fs) => {
+            let Value::Str(k) = arg else {
+                return Err(EvalErrorKind::Type {
+                    expected: "a field name".into(),
+                    found: arg.kind().into(),
+                });
+            };
+            fs.get(k)
+                .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}")))
+        }
+        other => Err(EvalErrorKind::Type {
+            expected: "a function".into(),
+            found: other.kind().into(),
+        }),
+    }
+}
+
+/// Whether a term mentions `'` anywhere: explicit stack, shared nodes once.
+fn mentions_prime(term: &KeraRef) -> bool {
+    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut stack = vec![term];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(std::rc::Rc::as_ptr(t)) {
+            continue;
+        }
+        if matches!(t.as_ref(), Kera::Prime(_)) {
+            return true;
+        }
+        stack.extend(t.as_ref().children());
+    }
+    false
+}
+
 fn apply(func: &Value, arg: &Value) -> Result<Value> {
     match func {
         Value::Fun(m) => m
@@ -1535,6 +2200,105 @@ fn value_in_set(
         let lo = this.integer(lo, env)?;
         let hi = this.integer(hi, env)?;
         return Ok(lo <= *i && *i <= hi);
+    }
+    // The set constructors a type invariant is written in are read
+    // **structurally**, as TLC reads them: `f \in [S -> [a : SUBSET T]]`
+    // asks about `f`'s entries, never for the set of every such function –
+    // which past a handful of elements is beyond any limit, and over `Nat`
+    // has no members to list.
+    match set.as_ref() {
+        // A function – a tuple and a record are functions too – on exactly
+        // `S`, each value in `T`.
+        Kera::FunSet { set: dom, cod } => {
+            let Some(entries) = Value::function_entries(&v) else {
+                return Ok(false);
+            };
+            let want = this.set_of(dom, env)?;
+            if entries.len() != want.len() || entries.iter().any(|(k, _)| !want.contains(k)) {
+                return Ok(false);
+            }
+            for (_, x) in entries {
+                if !value_in_set(this, x, cod, env)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        Kera::Powerset(base) => {
+            let Value::Set(xs) = v else {
+                return Ok(false);
+            };
+            for x in xs {
+                if !value_in_set(this, x, base, env)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        Kera::RecordSet(fields) => {
+            let Some(entries) = Value::function_entries(&v) else {
+                return Ok(false);
+            };
+            if entries.len() != fields.len() {
+                return Ok(false);
+            }
+            for (k, x) in entries {
+                let Value::Str(name) = &k else {
+                    return Ok(false);
+                };
+                let Some((_, fs)) = fields.iter().find(|(f, _)| f == name) else {
+                    return Ok(false);
+                };
+                if !value_in_set(this, x, fs, env)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        Kera::Times(parts) => {
+            let Value::Tuple(xs) = v else {
+                return Ok(false);
+            };
+            if xs.len() != parts.len() {
+                return Ok(false);
+            }
+            for (x, part) in xs.into_iter().zip(parts) {
+                if !value_in_set(this, x, part, env)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        Kera::Opaque(n, args) if n.as_str() == "Seq" && args.len() == 1 => {
+            let Value::Tuple(xs) = v else {
+                return Ok(false);
+            };
+            for x in xs {
+                if !value_in_set(this, x, &args[0], env)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        Kera::SetBin(op, l, r) => {
+            let in_l = value_in_set(this, v.clone(), l, env)?;
+            return Ok(match op {
+                SetOp::Union => in_l || value_in_set(this, v, r, env)?,
+                SetOp::Intersect => in_l && value_in_set(this, v, r, env)?,
+                SetOp::Difference => in_l && !value_in_set(this, v, r, env)?,
+            });
+        }
+        Kera::Filter {
+            var,
+            set: base,
+            pred,
+        } => {
+            if !value_in_set(this, v.clone(), base, env)? {
+                return Ok(false);
+            }
+            return this.with_bound(var, v, env, |e, en| e.boolean(pred, en));
+        }
+        _ => {}
     }
     Ok(this.set_of(set, env)?.contains(&v))
 }

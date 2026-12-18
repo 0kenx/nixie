@@ -125,6 +125,11 @@ fn show(k: &Kera) -> String {
         Kera::VariantTag(v) => format!("tag({})", show(v)),
         Kera::VariantGet { tag, value, .. } => format!("get[{tag}]({})", show(value)),
         Kera::VariantFilter { tag, set } => format!("filter[{tag}]({})", show(set)),
+        Kera::RecCall { name, args } => format!("rec {name}({})", join(args, ", ")),
+        Kera::Enabled(a) => format!("ENABLED {}", show(a)),
+        Kera::Let { var, value, body } => {
+            format!("LET {var} == {} IN {}", show(value), show(body))
+        }
     }
 }
 

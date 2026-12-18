@@ -396,6 +396,102 @@ pub enum Kera {
     /// Kept rather than rejected so that a spec with a declared operator still
     /// lowers; the encoder decides what it can do with it.
     Opaque(Name, Vec<KeraRef>),
+    /// A call of a `RECURSIVE` operator (or one whose body names itself),
+    /// kept as a call because inlining it never ends.
+    ///
+    /// Produced only by a lowerer built
+    /// [`with_recursive_calls`](crate::lower::Lowerer::with_recursive_calls);
+    /// the definition, its body lowered once with its parameters free, is in
+    /// that lowerer's [`RecDef`] table, which whoever evaluates the call
+    /// needs. Under a `'` the call means what `F(a)'` means: the body read in
+    /// the successor state, which an evaluator gets by evaluating the body in
+    /// the same (primed) mode as the call.
+    RecCall {
+        /// The definition's name, its key in the table.
+        name: Name,
+        /// The arguments, one per parameter.
+        args: Vec<KeraRef>,
+    },
+    /// `LET var == value IN body`, the binding kept: produced only by a
+    /// lowerer built [`with_let_bindings`](crate::lower::Lowerer::with_let_bindings),
+    /// for an evaluating consumer, which evaluates `value` once – on its
+    /// first use, as TLC's lazy `LET` values are – where inlining it
+    /// evaluated it at every use. The SMT encoder declines it.
+    Let {
+        /// The bound name, renamed apart like any binder.
+        var: Name,
+        /// The definition.
+        value: KeraRef,
+        /// Where it is in scope.
+        body: KeraRef,
+    },
+    /// `ENABLED A`: whether the action `A` has a successor from the current
+    /// state. Produced only by a lowerer built
+    /// [`with_enabled`](crate::lower::Lowerer::with_enabled), for an
+    /// evaluating consumer that can enumerate successors
+    /// ([`crate::eval::EnabledScope`]); the SMT encoder declines it.
+    Enabled(KeraRef),
+}
+
+/// The kernel literal of a value: a term that evaluates to it.
+///
+/// `None` for a function that is neither a tuple nor a record – a literal
+/// for it would need a definition over its domain, which no caller needs
+/// yet – and for anything containing one.
+#[must_use]
+pub fn value_literal(v: &crate::Value) -> Option<KeraRef> {
+    use crate::Value;
+    Some(match v {
+        Value::Bool(b) => Kera::Bool(*b).rc(),
+        Value::Int(i) => Kera::Int(i.to_string()).rc(),
+        Value::Str(s) => Kera::Str(s.clone()).rc(),
+        Value::Set(xs) => {
+            let mut out = Vec::with_capacity(xs.len());
+            for x in xs {
+                out.push(value_literal(x)?);
+            }
+            Kera::SetEnum(out).rc()
+        }
+        Value::Tuple(xs) => {
+            let mut out = Vec::with_capacity(xs.len());
+            for x in xs {
+                out.push(value_literal(x)?);
+            }
+            Kera::Tuple(out).rc()
+        }
+        Value::Record(fs) => {
+            let mut out = Vec::with_capacity(fs.len());
+            for (k, x) in fs {
+                out.push((k.clone(), value_literal(x)?));
+            }
+            Kera::Record(out).rc()
+        }
+        Value::Variant(tag, x) => Kera::Variant {
+            tag: tag.clone(),
+            value: value_literal(x)?,
+        }
+        .rc(),
+        Value::Fun(_) => return None,
+    })
+}
+
+/// A recursive operator's definition, lowered once: the body with the
+/// parameters free, and every call in it (to itself or to another recursive
+/// operator) a [`Kera::RecCall`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecDef {
+    /// The operator's name.
+    pub name: Name,
+    /// The parameters, renamed apart like any binder.
+    pub params: Vec<Name>,
+    /// The body.
+    pub body: KeraRef,
+    /// Whether a call's value is a function of its arguments and the state
+    /// alone. A `LET RECURSIVE` operator's body may read the names bound
+    /// around its `LET` – `Sum(f, S) == LET RECURSIVE Add(_) … f[x] … IN
+    /// Add(S)` reads `f` – which a call's arguments do not determine, and
+    /// its values are never kept.
+    pub closed: bool,
 }
 
 impl Kera {
@@ -430,7 +526,9 @@ impl Kera {
             | Self::Powerset(a)
             | Self::BigUnion(a)
             | Self::Domain(a)
-            | Self::Neg(a) => vec![a],
+            | Self::Neg(a)
+            | Self::Enabled(a) => vec![a],
+            Self::Let { value, body, .. } => vec![value, body],
             Self::ChooseUnbounded { body, .. } => vec![body],
             Self::And(xs)
             | Self::Or(xs)
@@ -467,7 +565,7 @@ impl Kera {
                 body,
                 ..
             } => vec![base, collection, body],
-            Self::Opaque(_, args) => args.iter().collect(),
+            Self::Opaque(_, args) | Self::RecCall { args, .. } => args.iter().collect(),
         }
     }
 
@@ -493,6 +591,7 @@ impl Kera {
             // instantiated per element. It is listed so that typing gives it a
             // variable before the body is walked.
             Self::RecFun { name, var, .. } => vec![name, var],
+            Self::Let { var, .. } => vec![var],
             Self::Fold { acc, elem, .. } => vec![acc, elem],
             _ => Vec::new(),
         }
