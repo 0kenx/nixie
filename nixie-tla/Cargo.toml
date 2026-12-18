@@ -18,7 +18,7 @@ thiserror = { workspace = true, default-features = true }
 # names and node addresses, read at every step of a walk: under the
 # standard library's SipHash, hashing was a sixth of the explicit-state
 # engine's time. Fx is the workspace's hasher for such keys.
-rustc-hash = { workspace = true }
+foldhash = { workspace = true }
 
 [lints]
 workspace = true

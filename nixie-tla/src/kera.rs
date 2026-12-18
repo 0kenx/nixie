@@ -48,7 +48,7 @@ pub struct Name(std::rc::Rc<str>);
 
 std::thread_local! {
     static NAMES: std::cell::RefCell<
-        std::collections::HashSet<std::rc::Rc<str>, rustc_hash::FxBuildHasher>,
+        std::collections::HashSet<std::rc::Rc<str>, crate::eval::BuildHasher>,
     > = std::cell::RefCell::new(std::collections::HashSet::default());
 }
 

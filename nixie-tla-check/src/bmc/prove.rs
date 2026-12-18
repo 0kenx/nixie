@@ -667,7 +667,7 @@ pub(crate) fn lasso_value(
 ) -> Res<bool> {
     let n = states.len();
     let mut ev = nixie_tla::Evaluator::new();
-    let mut memo: rustc_hash::FxHashMap<(*const Temporal, usize), bool> = Default::default();
+    let mut memo: nixie_tla::Map<(*const Temporal, usize), bool> = Default::default();
     go(t, pos, states, cycle_at, n, &mut ev, &mut memo)
 }
 
@@ -678,7 +678,7 @@ fn go(
     cycle_at: usize,
     n: usize,
     ev: &mut nixie_tla::Evaluator,
-    memo: &mut rustc_hash::FxHashMap<(*const Temporal, usize), bool>,
+    memo: &mut nixie_tla::Map<(*const Temporal, usize), bool>,
 ) -> Res<bool> {
     let key = (t as *const Temporal, pos);
     if let Some(&v) = memo.get(&key) {
@@ -1457,7 +1457,7 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
     let walks = Cell::new(0u64);
     let mut envs = Envs::for_property(graph, consts, prop);
     let mut ev = nixie_tla::Evaluator::new();
-    let mut leaf_memo: rustc_hash::FxHashMap<(*const Kera, usize), bool> = Default::default();
+    let mut leaf_memo: nixie_tla::Map<(*const Kera, usize), bool> = Default::default();
     let mut trie = ObsNode::root();
     let mut fwd: Vec<Arc<[Step]>> = Vec::with_capacity(graph.edges.len());
     for (e, &(s, t)) in graph.edges.iter().enumerate() {

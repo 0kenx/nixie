@@ -33,14 +33,20 @@ use crate::value::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-/// The hash map the evaluator keeps its environments and tables in: Fx,
-/// for short string keys and node addresses (SipHash was a sixth of an
-/// explicit-state run).
-pub type Map<K, V> = std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>;
+/// The hasher of the evaluator's maps and sets: foldhash, with a fixed
+/// seed. SipHash was a sixth of an explicit-state run; Fx, cheaper still,
+/// mixes too little for structured keys – node addresses, rows of small
+/// indices – and its collisions cluster the table's probes. The seed is
+/// fixed so a map iterates in one order on every run: a run, and the trace
+/// it reports, must be reproducible.
+pub type BuildHasher = foldhash::fast::FixedState;
+
+/// The hash map the evaluator keeps its environments and tables in.
+pub type Map<K, V> = std::collections::HashMap<K, V, BuildHasher>;
 type HashMap<K, V> = Map<K, V>;
 
-/// The hash set the evaluator's tables use, Fx as [`Map`].
-pub type Set<T> = std::collections::HashSet<T, rustc_hash::FxBuildHasher>;
+/// The hash set the evaluator's tables use, hashed as [`Map`].
+pub type Set<T> = std::collections::HashSet<T, BuildHasher>;
 
 /// An evaluation environment: names to values.
 pub type Env = Map<Name, Value>;

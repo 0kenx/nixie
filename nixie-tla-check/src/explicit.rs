@@ -66,7 +66,6 @@ use crate::trace::{State, Trace};
 use actions::{Action, Actions};
 use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Name, Temporal, Value};
 use nixie_tla_syntax::{LoadedSpec, Module, TlcConfig, UnitKind};
-use rustc_hash::FxHashMap;
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
 use std::rc::Rc;
@@ -553,7 +552,7 @@ fn primed_outside_enabled(term: &KeraRef) -> bool {
 /// One variable's distinct values, each held once.
 #[derive(Default)]
 struct Table {
-    index: FxHashMap<Rc<Value>, u32>,
+    index: nixie_tla::Map<Rc<Value>, u32>,
     values: Vec<Rc<Value>>,
 }
 
@@ -576,7 +575,7 @@ impl Table {
 struct Explored {
     tables: Vec<Table>,
     rows: Vec<Rc<[u32]>>,
-    index: FxHashMap<Rc<[u32]>, u32>,
+    index: nixie_tla::Map<Rc<[u32]>, u32>,
     /// The state each was first reached from; `u32::MAX` for an initial one.
     parent: Vec<u32>,
     /// Whether each state was expanded through all it enables, rather than
@@ -772,7 +771,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     let admit = |ex: &mut Explored,
                  ev: &mut Evaluator,
                  failed: &mut [bool],
-                 memo: &mut [FxHashMap<Vec<u32>, bool>],
+                 memo: &mut [nixie_tla::Map<Vec<u32>, bool>],
                  stats: &mut Stats,
                  succ: &mut Gen,
                  a: &nixie_tla::Env,
@@ -882,10 +881,10 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         // them get one evaluation. The keys are the interned values'
         // indices, which the row of the state already holds; they are
         // interned anew by every replay.
-        let mut memo: Vec<FxHashMap<Vec<u32>, bool>> = spec
+        let mut memo: Vec<nixie_tla::Map<Vec<u32>, bool>> = spec
             .invariants
             .iter()
-            .map(|_| FxHashMap::default())
+            .map(|_| nixie_tla::Map::default())
             .collect();
         stats.states = 0;
         stats.generated = 0;
@@ -896,7 +895,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         let mut ex = Explored {
             tables: vars.iter().map(|_| Table::default()).collect(),
             rows: Vec::new(),
-            index: FxHashMap::default(),
+            index: nixie_tla::Map::default(),
             parent: Vec::new(),
             whole: Vec::new(),
             initial: Vec::new(),
