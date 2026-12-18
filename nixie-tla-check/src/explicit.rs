@@ -59,12 +59,58 @@ pub struct Spec {
     invariants: Vec<(String, KeraRef)>,
     action_invariants: Vec<(String, KeraRef)>,
     properties: Vec<(String, Temporal)>,
+    /// Per property: its safety conjuncts – `[]P` and `[][A]_v` – checked
+    /// on every state and step as the search goes, as TLC checks them; and
+    /// what is left of it for the graph, if anything.
+    split: Vec<Split>,
     fairness: Vec<Instance>,
     state_constraints: Vec<KeraRef>,
     action_constraints: Vec<KeraRef>,
     recursive: Rc<HashMap<String, nixie_tla::kera::RecDef>>,
     /// What of the configuration was read and not acted on, said out loud.
     pub notes: Vec<String>,
+}
+
+/// A temporal property taken apart for the search: TLC's reading of a
+/// property, which checks its safety part as an invariant and an "implied
+/// action" on every transition, and only the rest on the graph.
+#[derive(Debug, Clone)]
+struct Split {
+    /// The `P` of each `[]P` conjunct: read in every state.
+    states: Vec<KeraRef>,
+    /// The `[A]_v` of each `[][A]_v` conjunct: read on every step.
+    steps: Vec<KeraRef>,
+    /// The other conjuncts, for the graph search.
+    rest: Option<Temporal>,
+}
+
+/// Take a property apart into its safety conjuncts and the rest.
+fn split_property(prop: &Temporal) -> Split {
+    let mut out = Split {
+        states: Vec::new(),
+        steps: Vec::new(),
+        rest: None,
+    };
+    let mut rest: Vec<Temporal> = Vec::new();
+    let mut stack = vec![prop];
+    while let Some(t) = stack.pop() {
+        match t {
+            Temporal::And(a, b) => {
+                stack.push(b);
+                stack.push(a);
+            }
+            Temporal::Always(x) => match x.as_ref() {
+                Temporal::Node(k) if crate::bmc::mentions_prime(k) => out.steps.push(Rc::clone(k)),
+                Temporal::Node(k) => out.states.push(Rc::clone(k)),
+                _ => rest.push(t.clone()),
+            },
+            other => rest.push(other.clone()),
+        }
+    }
+    out.rest = rest
+        .into_iter()
+        .reduce(|a, b| Temporal::And(Box::new(a), Box::new(b)));
+    out
 }
 
 /// What a check is asked to do.
@@ -328,6 +374,7 @@ impl Spec {
             next,
             invariants: invs,
             action_invariants: action_invs,
+            split: props.iter().map(|(_, p)| split_property(p)).collect(),
             properties: props,
             fairness: instances,
             state_constraints,
@@ -499,7 +546,20 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     ev.set_call_memo(true);
     let mut ev_step = Evaluator::new().with_max_depth(100_000);
     ev_step.set_call_memo(true);
-    let want_graph = !spec.properties.is_empty();
+    // A property's safety conjuncts are read on every state and step. A
+    // failure is a counterexample only when nothing restricts the
+    // behaviours: the path to it, then stuttering, is a behaviour of the
+    // specification – but under fairness that edge may lie on no fair
+    // behaviour (a specification need not be machine closed), so there the
+    // whole property goes to the graph search, which is exact. One that
+    // never fails is proved outright: every step of every behaviour is an
+    // edge of the graph or a stutter.
+    let fair = !spec.fairness.is_empty();
+    let mut failed = vec![false; spec.properties.len()];
+    let want_graph = spec
+        .split
+        .iter()
+        .any(|sp| sp.rest.is_some() || (fair && !(sp.states.is_empty() && sp.steps.is_empty())));
     let mut ex = Explored {
         tables: vars.iter().map(|_| Table::default()).collect(),
         rows: Vec::new(),
@@ -512,6 +572,8 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     // A new state: interned, constrained, checked.
     let admit = |ex: &mut Explored,
                  ev: &mut Evaluator,
+                 failed: &mut [bool],
+                 succ: &mut Gen,
                  a: &HashMap<String, Value>,
                  parent: u32|
      -> Result<Admit, String> {
@@ -552,6 +614,21 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                 }));
             }
         }
+        for (k, ((name, prop), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
+            if failed[k] {
+                continue;
+            }
+            for p in &sp.states {
+                if !holds(ev, p, &mut env, None, &spec.var_set, &format!("`{name}`"))? {
+                    if fair {
+                        failed[k] = true;
+                        break;
+                    }
+                    let states = ex.path(vars, i);
+                    return stuttered(spec, name, prop, states, succ).map(Admit::Violation);
+                }
+            }
+        }
         Ok(Admit::Fresh(i))
     };
 
@@ -568,7 +645,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     let mut frontier: Vec<u32> = Vec::new();
     for a in &inits {
         stats.generated += 1;
-        match admit(&mut ex, &mut ev, a, u32::MAX)? {
+        match admit(&mut ex, &mut ev, &mut failed, &mut succ, a, u32::MAX)? {
             Admit::Fresh(i) => {
                 ex.initial.push(i);
                 frontier.push(i);
@@ -644,7 +721,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                         });
                     }
                 }
-                let (t, fresh) = match admit(&mut ex, &mut ev, a, s)? {
+                let (t, fresh) = match admit(&mut ex, &mut ev, &mut failed, &mut succ, a, s)? {
                     Admit::Fresh(t) => (t, true),
                     Admit::Known(t) => (t, false),
                     Admit::Excluded => continue,
@@ -653,6 +730,32 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                         return Ok(v);
                     }
                 };
+                // The properties' `[A]_v` on this step: an edge of the graph,
+                // its target in the model.
+                for (k, ((name, prop), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
+                    if failed[k] {
+                        continue;
+                    }
+                    for p in &sp.steps {
+                        if !holds(
+                            &mut ev_step,
+                            p,
+                            &mut env,
+                            Some(a),
+                            &spec.var_set,
+                            &format!("`{name}`"),
+                        )? {
+                            if fair {
+                                failed[k] = true;
+                                break;
+                            }
+                            let mut states = ex.path(vars, s);
+                            states.push(ex.env(vars, t));
+                            stats.states = ex.rows.len();
+                            return stuttered(spec, name, prop, states, &mut succ);
+                        }
+                    }
+                }
                 if fresh {
                     deeper.push(t);
                 }
@@ -678,7 +781,19 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         let graph = to_graph(ex, vars.clone());
         let consts: Constants = HashMap::new();
         let facts = fairness_facts(spec, &graph, &mut succ)?;
-        for (name, prop) in &spec.properties {
+        for ((name, whole), (sp, &fails)) in
+            spec.properties.iter().zip(spec.split.iter().zip(&failed))
+        {
+            // What the search did not settle: the whole property where a
+            // safety conjunct failed (under fairness), else the rest.
+            let prop = if fails {
+                whole
+            } else if let Some(rest) = &sp.rest {
+                rest
+            } else {
+                proved.push(name.clone());
+                continue;
+            };
             let mut pstats = None;
             let mut sstats = None;
             let walked =
@@ -701,7 +816,32 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
             });
         }
     }
+    if !want_graph {
+        proved = spec.properties.iter().map(|(n, _)| n.clone()).collect();
+    }
     Ok(Verdict::NoError { proved })
+}
+
+/// A property's safety conjunct fails at the end of `states` (in its last
+/// state, or on its last step), and nothing restricts the behaviours: the
+/// path, then stuttering forever, is a behaviour of the specification that
+/// violates it – a lasso closed at the last state, verified like any other.
+fn stuttered(
+    spec: &Spec,
+    name: &str,
+    prop: &Temporal,
+    states: Vec<State>,
+    succ: &mut Gen,
+) -> Result<Verdict, String> {
+    let cycle_at = states.len().saturating_sub(1);
+    let trace = Trace { states };
+    verify_lasso(spec, prop, &trace, cycle_at, succ)
+        .map_err(|why| format!("`{name}`: a candidate lasso does not verify: {why}"))?;
+    Ok(Verdict::Property {
+        name: name.to_string(),
+        trace,
+        cycle_at,
+    })
 }
 
 /// The explored states as `--prove`'s graph: every successor an edge, and
@@ -750,7 +890,9 @@ fn enabled(succ: &mut Gen, inst: &Instance, env: &State) -> Result<bool, String>
 ///
 /// State by state, each state's environment built once and each edge's
 /// target's once, for every instance: no environment of every state is
-/// held at once.
+/// held at once. A step is taken on an edge only where it is enabled –
+/// the edge's target is a successor of it – so where the enumeration finds
+/// none, no edge out of the state is evaluated.
 fn fairness_facts(spec: &Spec, graph: &Graph, succ: &mut Gen) -> Result<Vec<Facts>, String> {
     let n = graph.states.len();
     let consts: Constants = HashMap::new();
@@ -773,13 +915,13 @@ fn fairness_facts(spec: &Spec, graph: &Graph, succ: &mut Gen) -> Result<Vec<Fact
             facts.assumed.push(a);
             facts.enabled.push(a && enabled(succ, inst, &env)?);
         }
-        if !out.iter().any(|f| f.assumed[s]) {
+        if !out.iter().any(|f| f.enabled[s]) {
             continue;
         }
         for &e in &graph.out[s] {
             let to = envs.get(graph.edges[e].1);
             for (one, facts) in ones.iter().zip(&mut out) {
-                if facts.assumed[s] {
+                if facts.enabled[s] {
                     facts.taken[e] = crate::fairness::taken_on(one, &env, &to)?[0];
                 }
             }

@@ -369,3 +369,83 @@ Scaled == \A g \in 1..3 : Sum([i \in 1..2 |-> i * g + n], 1..2) = 3 * g + 2 * n
     assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
     assert_eq!(st.states, 3);
 }
+
+const STEPS: &str = r"
+---- MODULE Steps ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x' = x + 1
+Jump == x' = 5
+Free == Init /\ [][Next]_x
+Fair == Init /\ [][Next]_x /\ WF_x(Next)
+Unfair == Init /\ [][Next]_x /\ WF_x(Jump)
+Grows == [][x' = x + 1]_x
+Small == [][x' < 3]_x
+Below == [](x < 2)
+GrowsAndEnds == [][x' = x + 1]_x /\ <>(x = 3)
+====
+";
+
+#[test]
+fn a_safety_property_is_checked_on_every_step_and_state() {
+    // Proved outright, and with a liveness conjunct on the graph.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Fair\nPROPERTIES Grows GrowsAndEnds\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.len() == 2),
+        "{v:?}"
+    );
+    // A step that fails `[A]_v`, nothing restricting the behaviours: the
+    // path to it, then stuttering.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Free\nPROPERTY Small\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Property {
+        trace, cycle_at, ..
+    } = v
+    else {
+        panic!("expected `Small` violated on the step to 3, got {v:?}");
+    };
+    assert_eq!(trace.states.len(), 4);
+    assert_eq!(cycle_at, 3);
+    assert_eq!(trace.states[3]["x"].to_string(), "3");
+    // A state that fails `[]P`.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Free\nPROPERTY Below\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Property {
+        trace, cycle_at, ..
+    } = v
+    else {
+        panic!("expected `Below` violated at 2, got {v:?}");
+    };
+    assert_eq!((trace.states.len(), cycle_at), (3, 2));
+}
+
+#[test]
+fn under_fairness_a_failed_step_goes_to_the_graph() {
+    // Fair: the step to 3 lies on a fair behaviour, which the graph search
+    // finds.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Fair\nPROPERTY Small\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::Property { .. }), "{v:?}");
+    // `WF_x(Jump)`: `Jump` is enabled everywhere and no step takes it, so no
+    // behaviour is fair and every property holds. The step that fails
+    // `Small` is on no fair behaviour: reporting it would be a false
+    // counterexample.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Unfair\nPROPERTIES Small Below\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.len() == 2),
+        "{v:?}"
+    );
+}
