@@ -12,7 +12,7 @@ specification Apalache accepts, Nixie accepts, with the same verdict.
 |---|---|---|
 | `nixie-tla-syntax` | the lexer, the operator table (fixity, precedence ranges, associativity), the recursive-descent/Pratt parser with spans on every node, the surface AST, level checking (constant, state, action, temporal), `EXTENDS` loading, the `SPECIFICATION` reading of `behavior`, and the TLC `.cfg` reader | nothing in the workspace |
 | `nixie-tla` | the two-level IR: the KerA kernel (`kera`: a closed enum of kernel constructs, `Temporal`, names and references), the lowering (`lower`) of the surface tree to it, the type system and inference (`types`: the Snowcat-style inference), the evaluator (`eval`) and the value language | `nixie-tla-syntax` |
-| `nixie-tla-check` | the encoding of kernel terms into the solver (`encode`, `arena`, `sorts`, `SetEncoding`), bounded model checking (`bmc`: `Bmc`, `Outcome`, `Roles`), frames, temporal properties (`temporal`: lasso encoding), fairness (`fairness`), the unbounded proofs (`prove`: the explicit state graph; `progress`: the ranking function), traces and the ITF counterexample format (`trace`, `itf`) | the two above, `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time` |
+| `nixie-tla-check` | the encoding of kernel terms into the solver (`encode`, `arena`, `sorts`, `SetEncoding`), bounded model checking (`bmc`: `Bmc`, `Outcome`, `Roles`), frames, temporal properties (`temporal`: lasso encoding), fairness (`fairness`), the unbounded proofs (`prove`: the explicit state graph; `progress`: the ranking function), explicit-state checking (`explicit`: TLC's breadth-first search), traces and the ITF counterexample format (`trace`, `itf`) | the two above, `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time` |
 
 Only the kernel is ever encoded; everything downstream matches on the
 closed kernel enum, so a construct that is not lowered breaks compilation
@@ -50,7 +50,34 @@ rather than slipping through a catch-all.
    and sequences to arrays and the native sequence terms.
 3. The evaluator interprets kernel expressions on concrete values
    (`Evaluator`, `Value`) for constant expressions and for the initial
-   state.
+   state. Membership in a set constructor – `[S -> T]`, `SUBSET S`,
+   `[a : S]`, `S \X T`, `Seq(S)`, a set operation or comprehension – is
+   decided structurally, as TLC decides it, never by building the set.
+4. A `RECURSIVE` operator (or one whose body names itself) has no finite
+   inlining. For an evaluating consumer (`Lowerer::with_recursive_calls`)
+   a call of one is kept as a call, `Kera::RecCall`, its body lowered once
+   with its parameters free, and the evaluator runs it; elsewhere the
+   inlining limit refuses it by name. A `LET RECURSIVE` operator is lowered
+   once per entry of its `LET`, in the `LET`'s lexical environment, and
+   reads the names bound around it where it is called; its value is never
+   kept by its arguments alone. For the same consumers a `LET` of plain
+   definitions is kept as bindings (`Kera::Let`,
+   `Lowerer::with_let_bindings`), each value forced on its first use, as
+   TLC's are, rather than inlined at every use. `ENABLED A` is likewise a kernel node,
+   `Kera::Enabled`, for a consumer that answers it by enumerating `A`'s
+   successors (`Lowerer::with_enabled`). The SMT encoder declines both by
+   name.
+5. A temporal property's structure (`Temporal`) is read as TLC reads it:
+   `F ~> G` is `[](F => <>G)`, and a bounded quantifier around a temporal
+   formula, over a set the constants decide, is the conjunction
+   (disjunction) of its instances. A quantifier over a set that depends on
+   the state is refused by name.
+6. A `SPECIFICATION` conjunct guarded by the configuration's constants –
+   `Fair => WF_v(A)`, `IF Fair THEN … ELSE …` – is settled before it is
+   classified (`safety_form_under`): the conjunct a true guard leaves, or
+   nothing. Inside a quantified fairness clause a condition on the bound
+   values (`IF p \in Leaders THEN WF_v(A(p)) ELSE WF_v(B(p))`) is decided
+   per instance; one that reads the state is refused.
 
 ## 4. Bounded model checking
 
@@ -202,6 +229,33 @@ rather than slipping through a catch-all.
     a translation this server does not have shall not be guessed at. A
     command that cannot decide reports `Unknown` in the failure's data,
     never a verdict.
+
+14. **Explicit-state checking** (`--engine=explicit`): every state
+    reachable from `Init` by `Next` is enumerated breadth first, the
+    successors as TLC computes them – an action read left to right over a
+    partial successor, `x' = e` and `x' \in S` assigning, `\/`, `\E` and
+    an `IF` on what is not yet assigned branching, a formula with no `'` a
+    short-circuit guard – and each state is checked against the invariants,
+    each step against the action invariants, a state with no successor is a
+    deadlock when deadlocks are checked; `CONSTRAINT` and
+    `ACTION_CONSTRAINT` bound the model. A guard that reads a successor
+    variable before the action assigns it is refused by name, as TLC
+    refuses it. A temporal property's safety conjuncts – `[]P`, `[][A]_v`
+    – are read on every state and step as the search goes: one that never
+    fails is proved; one that fails, with no fairness in force, is reported
+    as the path to the failure followed by stuttering; one that fails under
+    fairness is decided with the rest of its property, since the failing
+    step may lie on no fair behaviour. The rest is decided on the full
+    state graph by the search of (11), its fairness facts exact – `ENABLED`
+    by enumerating the step's successors – and a lasso it finds is verified
+    on its own before it is reported. The states are kept collapsed (each
+    variable's distinct values once, a state the row of their indices),
+    and the index from states to their rows is exact: no fingerprint. The outcome `NoError` is a proof for the
+    configuration: the reachable states were exhausted. It rests on the
+    evaluator and this enumeration, not on the solver; `--length` is not
+    used, and a state space past `--max-states` (default 50,000,000) is
+    `Unknown`, never a verdict. The counterexample to an invariant is a
+    shortest one.
 
 ## 5. The encoding
 
