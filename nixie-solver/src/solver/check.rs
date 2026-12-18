@@ -562,8 +562,15 @@ impl Solver {
             return false;
         }
         let mut added = false;
+        let mut deferred: Vec<(TermId, TermId)> = Vec::new();
         for (a, b) in pairs {
             let pair = if a < b { (a, b) } else { (b, a) };
+            // A pair whose split the solver deferred takes its clause through
+            // the split memo (`split_deferred_equalities`), not this path.
+            if self.distinct.deferred_numeric_eq_splits.contains(&pair) {
+                deferred.push(pair);
+                continue;
+            }
             if !self.distinct.colocated_split_done.insert(pair) {
                 continue;
             }
@@ -575,29 +582,10 @@ impl Solver {
                 .trail
                 .push(crate::solver::trail::TrailOp::ColocatedSplitPairAdded { pair });
             self.add_arith_trichotomy_clause(pair.0, pair.1, manager, false);
-            // The clause is a demand: the search is to order this pair (the
-            // arithmetic solver's model collided them).  Under relevancy a
-            // trichotomy with an unassigned equality is left alone, so the
-            // equality is decided as a clause's variable would be.
-            if let Some(&eq_var) = self.atoms.term_to_var.get(&manager.mk_eq(pair.0, pair.1)) {
-                self.sat.keep_relevant(eq_var);
-            }
-            // Orient the fresh clause's strict literals along the pair's
-            // canonical order, so the chain of proposals is born acyclic.
-            // `add_arith_trichotomy_clause`'s own orientation hint is gated
-            // to array-bearing problems (its originating family); without an
-            // orientation here, a pure-LIA chain arrives as a random
-            // tournament and the arithmetic solver pays one conflict per
-            // cycle to sort it out.  Phase hints only – both literals stay
-            // in the valid clause, every branch reachable.
-            let lt_term = manager.mk_lt(pair.0, pair.1);
-            let gt_term = manager.mk_gt(pair.0, pair.1);
-            if let Some(&lt_var) = self.atoms.term_to_var.get(&lt_term)
-                && let Some(&gt_var) = self.atoms.term_to_var.get(&gt_term)
-            {
-                self.sat.set_deterministic_phase(lt_var, true);
-                self.sat.set_deterministic_phase(gt_var, false);
-            }
+            self.demand_trichotomy(pair, manager);
+            added = true;
+        }
+        if self.split_deferred_equalities(manager, &deferred) {
             added = true;
         }
         if added {
@@ -605,6 +593,61 @@ impl Solver {
         }
         let _ = pairs_len;
         added
+    }
+
+    /// A fresh trichotomy is a demand: the search is to order the pair (the
+    /// arithmetic solver's model collided them).  Under relevancy a
+    /// trichotomy with an unassigned equality is left alone, so the equality
+    /// is decided as a clause's variable would be; and the strict literals
+    /// are oriented along the pair's canonical order, so that a chain of
+    /// demands is born acyclic instead of a random tournament the arithmetic
+    /// solver pays one conflict per cycle to sort out.  Phase hints only –
+    /// both literals stay in the valid clause, every branch reachable.
+    fn demand_trichotomy(&mut self, pair: (TermId, TermId), manager: &mut TermManager) {
+        if let Some(&eq_var) = self.atoms.term_to_var.get(&manager.mk_eq(pair.0, pair.1)) {
+            self.sat.keep_relevant(eq_var);
+        }
+        let lt_term = manager.mk_lt(pair.0, pair.1);
+        let gt_term = manager.mk_gt(pair.0, pair.1);
+        if let Some(&lt_var) = self.atoms.term_to_var.get(&lt_term)
+            && let Some(&gt_var) = self.atoms.term_to_var.get(&gt_term)
+        {
+            self.sat.set_deterministic_phase(lt_var, true);
+            self.sat.set_deterministic_phase(gt_var, false);
+        }
+    }
+
+    /// Emit the deferred strict splits of `pairs` (`(a, b)` in either
+    /// order): the trichotomy through the split memo, then demanded as
+    /// above.  A pair that is not deferred – never was, or the search
+    /// already split it – is left alone.  Returns whether any clause was
+    /// added; the caller then resumes the search from the live trail.
+    pub(crate) fn split_deferred_equalities(
+        &mut self,
+        manager: &mut TermManager,
+        pairs: &[(TermId, TermId)],
+    ) -> bool {
+        let mut added = 0usize;
+        for &(a, b) in pairs {
+            let pair = if a < b { (a, b) } else { (b, a) };
+            if !self.distinct.deferred_numeric_eq_splits.contains(&pair) {
+                continue;
+            }
+            if self.emit_collision_trichotomy(pair.0, pair.1, manager) {
+                self.demand_trichotomy(pair, manager);
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.distinct.deferred_splits_emitted += added as u64;
+            tracing::debug!(
+                target: "nixie_solver::eq_defer",
+                "eq_defer: {added} deferred splits emitted ({} emitted so far, {} still deferred)",
+                self.distinct.deferred_splits_emitted,
+                self.distinct.deferred_numeric_eq_splits.len()
+            );
+        }
+        added > 0
     }
 
     pub(crate) fn refine_arrangement_splits(
@@ -2069,6 +2112,7 @@ impl Solver {
                 derived_reasons: &mut self.derived_reasons,
             },
         );
+        theory_manager.note_deferred_eq_splits(&self.distinct.deferred_numeric_eq_splits);
 
         let (sat_result, core_lits) = if let Some(assumps) = assumptions {
             self.sat
@@ -2353,12 +2397,21 @@ impl Solver {
         }
 
         let refutation = self.model_refutation_kind(manager);
-        if refutation == model_eval::ModelRefutation::Genuine
-            && self.config.knobs.sat_relevancy != 0
-            && self.keep_collided_disequalities_strict_atoms(manager) > 0
-        {
-            self.reset_theories_for_round();
-            return RoundAction::Continue;
+        if refutation == model_eval::ModelRefutation::Genuine {
+            // A deferred equality the candidate violates gets its split
+            // here, as the final check would have given it had the model
+            // agreed with the tableau's values.
+            let collisions = self.negated_equality_collisions(manager);
+            if self.split_deferred_equalities(manager, &collisions) {
+                self.reset_theories_for_round();
+                return RoundAction::Continue;
+            }
+            if self.config.knobs.sat_relevancy != 0
+                && self.keep_collided_disequalities_strict_atoms(manager) > 0
+            {
+                self.reset_theories_for_round();
+                return RoundAction::Continue;
+            }
         }
         if refutation != model_eval::ModelRefutation::No {
             if refutation == model_eval::ModelRefutation::Unrepresentable {
@@ -2944,10 +2997,7 @@ impl Solver {
             pending_eqs.sort_unstable();
             pending_eqs.dedup();
             for pair @ (a, b) in pending_eqs {
-                if self.distinct.numeric_eq_split_pairs.insert(pair) {
-                    self.scopes
-                        .trail
-                        .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
+                if self.memo_numeric_eq_split(pair) {
                     self.add_arith_trichotomy_clause(a, b, manager, false);
                 }
             }

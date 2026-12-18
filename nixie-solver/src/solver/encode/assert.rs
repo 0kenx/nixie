@@ -705,11 +705,12 @@ impl Solver {
         // that are inlined bodies inherit bounds on `name`.
         self.note_unit_eq_alias(term_to_encode, manager);
 
-        // For Not(Eq(a,b)) assertions on arithmetic terms, eagerly add the
-        // arithmetic disequality split (a<b OR a>b) so that ArithSolver assigns
-        // distinct values from the very first SAT solve iteration.  Without this,
-        // the ArithSolver may not enforce disequalities correctly.
-        self.add_arith_diseq_split(term_to_encode, manager);
+        // For Not(Eq(a,b)) assertions on arithmetic terms, add the arithmetic
+        // disequality split (a<b OR a>b) so that ArithSolver assigns distinct
+        // values from the very first SAT solve iteration – at once, unless a
+        // side is passive and the goal defers its split to a final check
+        // (`add_assertion_diseq_splits`).
+        self.add_assertion_diseq_splits(term_to_encode, manager);
 
         self.record_assertion_identity(term, None, index);
     }
@@ -939,8 +940,8 @@ impl Solver {
         self.emit_assertion_clauses(term_to_encode, manager);
         self.link_or_blast_bv_circuits(term_to_encode, manager);
 
-        // Eagerly add arith diseq split for Not(Eq(a,b)) assertions
-        self.add_arith_diseq_split(term_to_encode, manager);
+        // The named assertion's disequality splits, as above.
+        self.add_assertion_diseq_splits(term_to_encode, manager);
 
         self.record_assertion_identity(term, Some(name.to_string()), index);
     }

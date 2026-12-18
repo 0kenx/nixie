@@ -202,6 +202,12 @@ impl Solver {
                             // only holds within one scope).
                             self.distinct.numeric_eq_split_pairs.remove(&pair);
                         }
+                        TrailOp::NumericEqSplitPairDeferred { pair } => {
+                            // The assertion carrying the pair went with the
+                            // scope; so does its deferral, and the next
+                            // `check` decides the pair afresh.
+                            self.distinct.deferred_numeric_eq_splits.remove(&pair);
+                        }
                         TrailOp::ArithConstAxiomPairAdded { pair } => {
                             // Same contract for the triangle axioms of
                             // `axiomatize_arith_constant_equalities`.

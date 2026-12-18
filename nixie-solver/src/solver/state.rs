@@ -457,6 +457,34 @@ pub(crate) struct DistinctState {
     /// a stale entry after `pop` only suppresses re-emitting a clause that is
     /// still present (SAT base clauses survive `pop`), so it is sound to leave.
     pub(super) numeric_eq_split_pairs: FxHashSet<(TermId, TermId)>,
+    /// Int/Real terms that take part in arithmetic as the assertions stand:
+    /// an operand of `+ − * div mod neg` or of a comparison, or the result
+    /// of such an operator.  A variable or application outside that set is
+    /// *passive*; an equality with a passive side defers its strict split
+    /// ([`SolverKnobs::eq_defer_split`], `defer_numeric_eq_splits`).  Grown
+    /// at assert time and rebuilt at the top of a `check`; never trailed –
+    /// a term a popped assertion made active only stays deferred less, which
+    /// is the up-front behaviour.
+    pub(super) active_numeric_terms: FxHashSet<TermId>,
+    /// Numeric equalities whose trichotomy is deferred: no clause when
+    /// asserted, one when a final check finds the disequality asserted with
+    /// both sides at one model value (`TheoryManager`'s co-located split
+    /// proposals), or when a candidate model violates it (the refutation
+    /// gate).  Until then arithmetic is free to give the two sides one value,
+    /// and only a model can show the split is wanted – which is why the
+    /// proposal and the gate both exist.  Journaled by
+    /// `TrailOp::NumericEqSplitPairDeferred`: a `pop` takes the assertion
+    /// with it, and the next `check` decides the pair afresh.  Emptied for
+    /// a pair as soon as its trichotomy is emitted by any path.
+    pub(super) deferred_numeric_eq_splits: FxHashSet<(TermId, TermId)>,
+    /// Deferred splits emitted on demand over this solver's lifetime (the
+    /// diagnostic's "new atoms" count: twice that many strict atoms).
+    pub(super) deferred_splits_emitted: u64,
+    /// Set around an assertion's own disequality walk (`add_arith_diseq_split`
+    /// from `encode/assert.rs`): the only site that defers; every other
+    /// emission – a lemma-minted atom, an MBQI instance, an assumption –
+    /// keeps its clause at once.  TRANSIENT: save/restored around one call.
+    pub(super) deferring_passive_eq_splits: bool,
     /// Arrangement-split refinement rounds used (see
     /// `refine_arrangement_splits`); capped by `MAX_ARRANGEMENT_ROUNDS`.
     pub(super) arrangement_rounds: u32,

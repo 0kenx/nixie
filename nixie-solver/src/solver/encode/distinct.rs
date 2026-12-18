@@ -237,12 +237,9 @@ impl Solver {
             return false;
         }
         let pair = if lhs < rhs { (lhs, rhs) } else { (rhs, lhs) };
-        if !self.distinct.numeric_eq_split_pairs.insert(pair) {
+        if !self.memo_numeric_eq_split(pair) {
             return false;
         }
-        self.scopes
-            .trail
-            .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
         self.add_arith_trichotomy_clause(lhs, rhs, manager, false);
         true
     }

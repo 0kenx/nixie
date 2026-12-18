@@ -1556,7 +1556,10 @@ impl Solver {
     /// Every committed-false numeric equality whose two sides the candidate
     /// model reads at one value – the pairs the collision half of the gate
     /// stops at the first of.
-    fn negated_equality_collisions(&self, manager: &TermManager) -> Vec<(TermId, TermId)> {
+    pub(super) fn negated_equality_collisions(
+        &self,
+        manager: &TermManager,
+    ) -> Vec<(TermId, TermId)> {
         use super::types::Constraint;
         use nixie_sat::LBool;
         let mut out = Vec::new();

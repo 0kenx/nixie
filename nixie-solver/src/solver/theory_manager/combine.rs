@@ -891,6 +891,18 @@ impl<'a> TheoryManager<'a> {
                         continue;
                     }
                 }
+                // A deferred pair the model co-locates takes its split at the
+                // end of this check (`propose_deferred_diseq_splits`), and
+                // the search then tells arithmetic which way the pair goes.
+                // Probing it here would cost two simplex checks per pair per
+                // full assignment to learn that a free pair is not pinned
+                // equal: on pete2/c7b_i the skip removes 937 probes, none
+                // finding an entailment, and 143.5 G → 54.1 G instructions.
+                // An equality arithmetic does *entail* against the asserted
+                // disequality is still refuted, by the split's two branches.
+                if self.deferred_eq_splits.contains(&(x, y)) {
+                    continue;
+                }
                 self.accounting.statistics.equal_probes += 1;
                 let Some(reason) = self.theories.arith().entailed_equal_reason(x, y) else {
                     continue;
@@ -1001,7 +1013,68 @@ impl<'a> TheoryManager<'a> {
         // Fixpoint reached (or round bound hit): final model-based
         // disagreement check covers any residual EUF-class/arithmetic-value
         // disagreement the entailed-equality pass did not force.
-        self.model_based_combination()
+        let result = self.model_based_combination();
+        if matches!(result, TheoryCheckResult::Sat) && self.propose_deferred_diseq_splits() {
+            return TheoryCheckResult::Sat;
+        }
+        result
+    }
+
+    /// Take the solver's deferred splits for this round
+    /// (`DistinctState::deferred_numeric_eq_splits`); a snapshot, see the field.
+    pub(crate) fn note_deferred_eq_splits(&mut self, pairs: &FxHashSet<(TermId, TermId)>) {
+        self.deferred_eq_splits = pairs.clone();
+    }
+
+    /// A deferred equality whose disequality is asserted while the
+    /// arithmetic model gives both sides one value: the split is wanted,
+    /// and only now is that known.  Proposed as a co-located split – the
+    /// solver emits the trichotomy (`Solver::refine_colocated_splits`) and
+    /// the search orders the pair.  Until the clause exists arithmetic has
+    /// no word on the disequality, so a model that separates the pair
+    /// needs nothing; one that collides it gets the split.  Returns whether
+    /// anything was proposed.
+    fn propose_deferred_diseq_splits(&mut self) -> bool {
+        if self.deferred_eq_splits.is_empty() {
+            return false;
+        }
+        let mut pairs: Vec<(TermId, TermId)> = self
+            .theories
+            .euf()
+            .live_diseq_pairs()
+            .into_iter()
+            .map(|(a, b)| if a < b { (a, b) } else { (b, a) })
+            .filter(|pair| self.deferred_eq_splits.contains(pair))
+            .collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        const MAX_PROPOSALS: usize = 256;
+        let mut proposed = 0usize;
+        for (a, b) in pairs {
+            if proposed >= MAX_PROPOSALS {
+                break;
+            }
+            let (Some(va), Some(vb)) =
+                (self.arith_value_with_pins(a), self.arith_value_with_pins(b))
+            else {
+                continue;
+            };
+            if va != vb {
+                continue;
+            }
+            if self.colocated_split_proposed.insert((a, b)) {
+                self.colocated_split_pairs.push((a, b));
+                proposed += 1;
+            }
+        }
+        if proposed > 0 {
+            tracing::debug!(
+                target: "nixie_solver::eq_defer",
+                "eq_defer: a final check proposes {proposed} deferred splits ({} deferred)",
+                self.deferred_eq_splits.len()
+            );
+        }
+        proposed > 0
     }
 
     /// Sound forward theory propagation of comparison atoms (bound propagation).

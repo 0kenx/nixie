@@ -163,6 +163,19 @@ knob_table! {
         /// conflicts) and a few queens cells; off until the losing shape is
         /// understood (`agent/memory/studies/2026-12-15-dl-equality-bounds.md`).
         pub eq_bounds: bool = "NIXIE_EQ2INEQ", false, knobs::on_if_nonzero;
+        /// The strict split of a numeric equality with a passive side – an
+        /// atom under no arithmetic operator – is deferred in QF_UFIDL: no
+        /// trichotomy when asserted, one when a final check finds the
+        /// disequality asserted with both sides at one model value (issue
+        /// #145, first slice).  On since that slice's measurement: the whole
+        /// logic at 10 s decides 12 more cells and loses none.
+        /// `NIXIE_EQ_DEFER_SPLIT=0` opts out.
+        pub eq_defer_split: bool = "NIXIE_EQ_DEFER_SPLIT", true, knobs::on_unless_zero_or_false;
+        /// The same rule in QF_UFLIA, off: the whole logic at 10 s decides
+        /// 88 more cells (73 of them Hash) and loses 58 satisfiable Wisa
+        /// goals to the published-model net.  `NIXIE_EQ_DEFER_SPLIT_UFLIA=1`
+        /// opts in.
+        pub eq_defer_split_uflia: bool = "NIXIE_EQ_DEFER_SPLIT_UFLIA", false, knobs::on_if_nonzero;
         /// How bounds propagate at assertion time.
         pub bound_prop: BoundPropMode = "NIXIE_BOUND_PROP", BoundPropMode::Tighten,
             |v: Value<'_>| Some(match v {

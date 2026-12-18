@@ -55,6 +55,14 @@ pub(crate) enum TrailOp {
     /// `push / check-sat / pop / assert / check-sat` sequence answered a
     /// refuted goal `sat`).
     NumericEqSplitPairAdded { pair: (TermId, TermId) },
+    /// A numeric equality's strict split was deferred (no clause emitted)
+    /// by `add_arith_eq_split` under the passive-side rule.  A `pop` removes
+    /// the assertion that carried the pair, so the deferral goes too and the
+    /// next `check` decides the pair afresh.  Emission of the clause by any
+    /// path removes the entry without a trail op: on `pop` this op then
+    /// finds nothing to remove, and `NumericEqSplitPairAdded` retracts the
+    /// clause it did emit.
+    NumericEqSplitPairDeferred { pair: (TermId, TermId) },
     /// A triangle-axiom (term, constant) pair was recorded (and its clauses
     /// emitted into the *current* SAT scope) by
     /// `axiomatize_arith_constant_equalities`.  Same pop-retraction contract
@@ -531,8 +539,20 @@ impl super::Solver {
                 },
             distinct:
                 super::state::DistinctState {
-                    care_split_pairs: _,       // TRAIL: CareSplitAdded
-                    numeric_eq_split_pairs: _, // dedup across `check`s; SAT base
+                    care_split_pairs: _,           // TRAIL: CareSplitAdded
+                    numeric_eq_split_pairs: _,     // dedup across `check`s; SAT base
+                    deferred_numeric_eq_splits: _, // TRAIL:
+                    // NumericEqSplitPairDeferred – every insertion is
+                    // journaled and retracted by that op; an emission ends
+                    // the deferral with no op (the clause's own op covers it).
+                    active_numeric_terms: _, // NOT trailed: a term a popped
+                    // assertion made active only defers less (the up-front
+                    // clause), and the next `check` rebuilds the set.
+                    deferred_splits_emitted: _, // INVARIANT: monotone lifetime
+                    // counter, like `arrangement_rounds`.
+                    deferring_passive_eq_splits: _, // TRANSIENT: save/restored
+                    // around one assert-time walk; false at every scope boundary.
+
                     // clauses survive `pop`, so a stale entry only suppresses re-emitting
                     // a clause that is still present (sound).
                     suppress_numeric_eq_trichotomy: _, // TRANSIENT: save/restored around a single

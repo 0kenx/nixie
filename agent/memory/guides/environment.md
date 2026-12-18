@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-176 variables, 185 read sites, 7 knob tables, 46 tracing targets.
+178 variables, 187 read sites, 7 knob tables, 47 tracing targets.
 
 ## The three lists
 
@@ -131,6 +131,8 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_ELS_FORCE` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.els_force` (bool, default `false`) |
 | `NIXIE_ELS_PRESEARCH` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.els_presearch` (bool, default `true`) |
 | `NIXIE_EQ2INEQ` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.eq_bounds` (bool, default `false`) |
+| `NIXIE_EQ_DEFER_SPLIT` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.eq_defer_split` (bool, default `true`) |
+| `NIXIE_EQ_DEFER_SPLIT_UFLIA` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.eq_defer_split_uflia` (bool, default `false`) |
 | `NIXIE_FACTOR` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.factor` (bool, default `false`) |
 | `NIXIE_FACTOR_BUDGET` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.factor_budget` (Option<u64>, default `None`) |
 | `NIXIE_FACTOR_MID` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.factor_mid` (bool, default `false`) |
@@ -262,6 +264,7 @@ for one target), so a target that is off evaluates nothing. The former
 * `nixie_solver::caps`
 * `nixie_solver::cert`
 * `nixie_solver::dl_route`
+* `nixie_solver::eq_defer`
 * `nixie_solver::ite_table`
 * `nixie_solver::lia_branch`
 * `nixie_solver::mbqi`

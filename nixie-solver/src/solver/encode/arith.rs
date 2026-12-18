@@ -1430,9 +1430,19 @@ impl Solver {
         let int_sort = manager.sorts.int_sort;
         let real_sort = manager.sorts.real_sort;
         let eq_bounds = self.equality_takes_bounds();
+        let defer = self.defer_passive_eq_splits();
         // Collect the assertion spine first (avoids holding &self.asserted.assertions
         // across the &mut self clause emission below).
         let assertions: Vec<TermId> = self.asserted.assertions.clone();
+        // The arithmetic terms of the whole goal.  At assert time the set
+        // grew one assertion at a time, so a side passive when its equality
+        // was asserted may be active by now; rebuilt here from everything.
+        if defer {
+            self.distinct.active_numeric_terms.clear();
+            for &a in &assertions {
+                self.note_active_numeric_terms(a, manager);
+            }
+        }
         // The equalities the goal asserts on its own – an assertion that is
         // the equality, nothing above it – take the two strict clauses (see
         // `add_arith_trichotomy_clause`): the unit facts a front end writes
@@ -1503,25 +1513,194 @@ impl Solver {
                     continue;
                 }
                 let pair = if a < b { (a, b) } else { (b, a) };
-                // Dedup across `check`s: the trichotomy clause persists in the
-                // SAT core (it only backtracks to root, never removes base
-                // clauses), so re-emitting the same pair every `check`
-                // accumulated duplicates forever (scope_rebase). `insert`
-                // returns false for a pair seen this call OR a prior call.
-                if self.distinct.numeric_eq_split_pairs.insert(pair) {
-                    // The clause is emitted into the CURRENT SAT scope, so a
-                    // later `pop` retracts it; journal the memo entry so the
-                    // same pop retracts the dedup key and the next `check`
-                    // re-emits the clause (the memo's "persists forever"
-                    // assumption only holds within one scope).
-                    self.scopes
-                        .trail
-                        .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
+                // A passive side: no clause until a final check or a model
+                // shows the split is wanted (`defer_numeric_eq_splits`).
+                if defer && self.numeric_eq_pair_is_deferrable(a, b, manager) {
+                    self.defer_numeric_eq_split(pair);
+                    continue;
+                }
+                // Dedup across `check`s (the trichotomy clause persists in
+                // the SAT core, which only backtracks to root), journaled so
+                // a `pop` that retracts the clause re-arms the pair.
+                if self.memo_numeric_eq_split(pair) {
                     let strict = strict && self.linear_sides(a, b, manager);
                     self.add_arith_eq_split(a, b, manager, strict, eq_bounds);
                 }
             }
         }
+        // A pair deferred at assert time whose sides are both active now
+        // takes its clause here, as it always did.
+        if defer {
+            let mut pairs: Vec<(TermId, TermId)> = self
+                .distinct
+                .deferred_numeric_eq_splits
+                .iter()
+                .copied()
+                .collect();
+            pairs.sort_unstable();
+            for pair @ (a, b) in pairs {
+                if !self.numeric_eq_pair_is_deferrable(a, b, manager)
+                    && self.memo_numeric_eq_split(pair)
+                {
+                    self.add_arith_eq_split(a, b, manager, false, eq_bounds);
+                }
+            }
+        }
+    }
+
+    /// Whether this goal defers the strict split of a numeric equality with
+    /// a passive side: a declared QF_UFIDL by default, a declared QF_UFLIA
+    /// under its own knob (the logics where the general path always runs, so
+    /// the final check that proposes a deferred split exists; the pure
+    /// difference-logic route is never taken under either).  See
+    /// [`DistinctState::deferred_numeric_eq_splits`].
+    fn defer_passive_eq_splits(&self) -> bool {
+        match self.asserted.logic.as_deref() {
+            Some("QF_UFIDL") => self.config.knobs.eq_defer_split,
+            Some("QF_UFLIA") => {
+                self.config.knobs.eq_defer_split && self.config.knobs.eq_defer_split_uflia
+            }
+            _ => false,
+        }
+    }
+
+    /// Mark every term of `term` that takes part in arithmetic: an operand
+    /// of `+ − * div mod neg` or of a comparison, and the result of such an
+    /// operator.  `collect_subterms` walks through `let`.  No-op when the
+    /// goal defers nothing.
+    pub(crate) fn note_active_numeric_terms(&mut self, term: TermId, manager: &TermManager) {
+        if !self.defer_passive_eq_splits() {
+            return;
+        }
+        let (int_sort, real_sort) = (manager.sorts.int_sort, manager.sorts.real_sort);
+        for st in collect_subterms(term, manager) {
+            let Some(t) = manager.get(st) else { continue };
+            let numeric = t.sort == int_sort || t.sort == real_sort;
+            // An `ite` over numeric branches, and the variable the encoder
+            // mints for its result, are arithmetic in everything but kind:
+            // their value is a branch's, and an equality between two of them
+            // is one the search needs ordered from the start (pete2/c7b_i,
+            // 2.9 s with their trichotomies, 45 s without).
+            if matches!(t.kind, TermKind::Ite(..)) && numeric {
+                self.distinct.active_numeric_terms.insert(st);
+            }
+            if self.ite.ite_defs.contains_key(&st) {
+                self.distinct.active_numeric_terms.insert(st);
+            }
+            // An argument of an uninterpreted function takes part in
+            // congruence, which the arrangement of the arguments drives: the
+            // search orders its equalities from the start, as it always did
+            // (pete, uclid).
+            if let TermKind::Apply { args, .. } = &t.kind {
+                self.distinct
+                    .active_numeric_terms
+                    .extend(args.iter().copied().filter(|&x| {
+                        manager
+                            .get(x)
+                            .is_some_and(|n| n.sort == int_sort || n.sort == real_sort)
+                    }));
+            }
+            let operands: Vec<TermId> = match &t.kind {
+                TermKind::Neg(a) => vec![*a],
+                TermKind::Add(args) | TermKind::Mul(args) => args.iter().copied().collect(),
+                TermKind::Sub(a, b)
+                | TermKind::Div(a, b)
+                | TermKind::Mod(a, b)
+                | TermKind::Lt(a, b)
+                | TermKind::Le(a, b)
+                | TermKind::Gt(a, b)
+                | TermKind::Ge(a, b) => vec![*a, *b],
+                _ => continue,
+            };
+            self.distinct.active_numeric_terms.insert(st);
+            self.distinct.active_numeric_terms.extend(operands);
+        }
+    }
+
+    /// The assertion's own disequality walk (`add_arith_diseq_split`): its
+    /// arithmetic terms are marked first, then the walk may defer the split
+    /// of a pair with a passive side.  The only deferring site; every other
+    /// caller of the walk – an MBQI instance, an assumption – emits at once.
+    pub(crate) fn add_assertion_diseq_splits(&mut self, term: TermId, manager: &mut TermManager) {
+        self.note_active_numeric_terms(term, manager);
+        let saved = self.distinct.deferring_passive_eq_splits;
+        self.distinct.deferring_passive_eq_splits = self.defer_passive_eq_splits();
+        self.add_arith_diseq_split(term, manager);
+        self.distinct.deferring_passive_eq_splits = saved;
+    }
+
+    /// Whether the equality `a = b` defers its strict split: both sides
+    /// numeric, each a variable or an application or an arithmetic compound,
+    /// and a side that is a variable or an application under no arithmetic
+    /// operator or comparison.  A numeral, an `ite` or a read on either side
+    /// keeps the clause at once – `(= t c)` is the shape every front end
+    /// writes for a bound, an `ite` result is a definition of its own, and
+    /// the arrays wait for this rule to be measured on them.
+    fn numeric_eq_pair_is_deferrable(&self, a: TermId, b: TermId, manager: &TermManager) -> bool {
+        let numeric = |t: TermId| {
+            manager.get(t).is_some_and(|n| {
+                n.sort == manager.sorts.int_sort || n.sort == manager.sorts.real_sort
+            })
+        };
+        if !numeric(a) || !numeric(b) {
+            return false;
+        }
+        let atom = |t: TermId| {
+            manager
+                .get(t)
+                .is_some_and(|n| matches!(n.kind, TermKind::Var(_) | TermKind::Apply { .. }))
+        };
+        let compound = |t: TermId| {
+            manager.get(t).is_some_and(|n| {
+                matches!(
+                    n.kind,
+                    TermKind::Neg(_)
+                        | TermKind::Add(_)
+                        | TermKind::Sub(_, _)
+                        | TermKind::Mul(_)
+                        | TermKind::Div(_, _)
+                        | TermKind::Mod(_, _)
+                )
+            })
+        };
+        if !((atom(a) && atom(b)) || (atom(a) && compound(b)) || (compound(a) && atom(b))) {
+            return false;
+        }
+        let passive = |t: TermId| atom(t) && !self.distinct.active_numeric_terms.contains(&t);
+        passive(a) || passive(b)
+    }
+
+    /// Defer the strict split of `pair`: remembered until the clause is
+    /// emitted by any path, and journaled so a `pop` re-arms the pair.
+    pub(super) fn defer_numeric_eq_split(&mut self, pair: (TermId, TermId)) {
+        if self.distinct.numeric_eq_split_pairs.contains(&pair) {
+            return;
+        }
+        if self.distinct.deferred_numeric_eq_splits.insert(pair) {
+            self.scopes
+                .trail
+                .push(crate::solver::trail::TrailOp::NumericEqSplitPairDeferred { pair });
+        }
+    }
+
+    /// Dedup across `check`s: the trichotomy clause persists in the SAT core
+    /// (it only backtracks to root, never removes base clauses), so
+    /// re-emitting the same pair every `check` accumulated duplicates
+    /// forever (scope_rebase).  Returns false for a pair seen this call or a
+    /// prior one.  The clause is emitted into the CURRENT SAT scope, so a
+    /// later `pop` retracts it; the memo entry is journaled so the same pop
+    /// retracts the dedup key and the next `check` re-emits the clause (the
+    /// memo's "persists forever" assumption only holds within one scope).  A
+    /// deferred pair is deferred no longer once its clause exists.
+    pub(in crate::solver) fn memo_numeric_eq_split(&mut self, pair: (TermId, TermId)) -> bool {
+        if !self.distinct.numeric_eq_split_pairs.insert(pair) {
+            return false;
+        }
+        self.scopes
+            .trail
+            .push(crate::solver::trail::TrailOp::NumericEqSplitPairAdded { pair });
+        self.distinct.deferred_numeric_eq_splits.remove(&pair);
+        true
     }
 
     /// Whether this goal's numeric equalities take their bounds in place of
@@ -1541,6 +1720,12 @@ impl Solver {
         strict: bool,
         bounds: bool,
     ) {
+        if self.distinct.deferring_passive_eq_splits
+            && self.numeric_eq_pair_is_deferrable(lhs, rhs, manager)
+        {
+            self.defer_numeric_eq_split(if lhs < rhs { (lhs, rhs) } else { (rhs, lhs) });
+            return;
+        }
         if bounds {
             self.add_arith_eq_bounds_clause(lhs, rhs, manager);
         } else {

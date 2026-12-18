@@ -1207,3 +1207,203 @@ fn without_the_knob_a_declared_qf_idl_keeps_the_trichotomy() {
         [false, false, true, true]
     );
 }
+
+// ======== The strict split of a passive-side equality is deferred (issue #145) ========
+
+/// An assertion-time disequality walk and the check-time pass over the same
+/// goal: `(deferred, atoms)` for `(x = y)` as the second argument describes
+/// the rest of the goal.  `(x, y)` are Int variables.
+fn deferred_split(
+    logic: Option<&str>,
+    knob: bool,
+    rest: impl Fn(&mut Solver, &mut TermManager, TermId, TermId),
+) -> (bool, [bool; 4]) {
+    let mut solver = Solver::with_config(crate::solver::SolverConfig {
+        knobs: crate::knobs::SolverKnobs {
+            eq_defer_split: knob,
+            eq_defer_split_uflia: knob,
+            ..Default::default()
+        },
+        ..crate::solver::SolverConfig::default()
+    });
+    if let Some(logic) = logic {
+        solver.set_logic(logic);
+    }
+    let mut manager = TermManager::new();
+    let int_sort = manager.sorts.int_sort;
+    let (x, y) = (manager.mk_var("x", int_sort), manager.mk_var("y", int_sort));
+    let eq = manager.mk_eq(x, y);
+    solver.add_assertion_diseq_splits(manager.mk_not(eq), &mut manager);
+    rest(&mut solver, &mut manager, x, y);
+    solver.ensure_numeric_equality_splits(&mut manager);
+    let pair = if x < y { (x, y) } else { (y, x) };
+    (
+        solver.distinct.deferred_numeric_eq_splits.contains(&pair),
+        comparison_atoms(&solver, &mut manager, eq),
+    )
+}
+
+/// Under a declared QF_UFIDL a disequality of two variables under no
+/// arithmetic mints nothing when asserted: the pair is deferred to a final
+/// check.  Under another logic, or with the knob off, the trichotomy stands.
+#[test]
+fn a_disequality_of_a_passive_side_is_deferred_under_the_declared_logic() {
+    let none = |_: &mut Solver, _: &mut TermManager, _: TermId, _: TermId| {};
+    assert_eq!(
+        deferred_split(Some("QF_UFIDL"), true, none),
+        (true, [false, false, false, false])
+    );
+    assert_eq!(
+        deferred_split(Some("QF_LIA"), true, none),
+        (false, [false, false, true, true])
+    );
+    assert_eq!(
+        deferred_split(Some("QF_UFLIA"), false, none),
+        (false, [false, false, true, true])
+    );
+}
+
+/// A side that takes part in arithmetic keeps the clause on both sides: an
+/// equality between two such sides is the search's to order from the start,
+/// and one between an active side and an arithmetic compound is too.  A
+/// compound against a passive variable defers.
+#[test]
+fn an_equality_between_arithmetic_sides_keeps_its_trichotomy() {
+    let both_active = |solver: &mut Solver, manager: &mut TermManager, x: TermId, y: TermId| {
+        let (l, r) = (manager.mk_lt(x, y), manager.mk_gt(y, x));
+        solver.assert(manager.mk_or([l, r]), manager);
+    };
+    assert_eq!(
+        deferred_split(Some("QF_UFLIA"), true, both_active),
+        (false, [false, false, true, true])
+    );
+    let compound = |solver: &mut Solver, manager: &mut TermManager, _: TermId, y: TermId| {
+        let one = manager.mk_int(1);
+        let difference = manager.mk_sub(y, one);
+        let eq = manager.mk_eq(y, difference);
+        solver.assert(manager.mk_not(eq), manager);
+    };
+    // `(x = y)` is deferred; `(y = y - 1)`, a passive variable against a
+    // compound, defers as well.
+    assert_eq!(
+        deferred_split(Some("QF_UFLIA"), true, compound),
+        (true, [false, false, false, false])
+    );
+}
+
+/// QF_UFLIA defers only under its own knob: the first slice's whole-logic
+/// measurement lost 58 satisfiable Wisa goals there.  With both knobs on it
+/// defers like QF_UFIDL.
+#[test]
+fn a_declared_qf_uflia_defers_only_under_its_own_knob() {
+    let build = |uflia: bool| {
+        let mut solver = Solver::with_config(crate::solver::SolverConfig {
+            knobs: crate::knobs::SolverKnobs {
+                eq_defer_split: true,
+                eq_defer_split_uflia: uflia,
+                ..Default::default()
+            },
+            ..crate::solver::SolverConfig::default()
+        });
+        solver.set_logic("QF_UFLIA");
+        let mut manager = TermManager::new();
+        let (x, y) = (
+            manager.mk_var("x", manager.sorts.int_sort),
+            manager.mk_var("y", manager.sorts.int_sort),
+        );
+        let eq = manager.mk_eq(x, y);
+        solver.add_assertion_diseq_splits(manager.mk_not(eq), &mut manager);
+        solver.ensure_numeric_equality_splits(&mut manager);
+        (
+            solver.distinct.deferred_numeric_eq_splits.len(),
+            comparison_atoms(&solver, &mut manager, eq),
+        )
+    };
+    assert_eq!(build(false), (0, [false, false, true, true]));
+    assert_eq!(build(true), (1, [false, false, false, false]));
+    let defaults = crate::knobs::SolverKnobs::default();
+    assert!(defaults.eq_defer_split);
+    assert!(!defaults.eq_defer_split_uflia);
+}
+
+/// A numeral, an `ite` result or the variable minted for it on either side
+/// keeps the clause: `(= t c)` is the shape of a bound, and an `ite` result
+/// is a definition whose value arithmetic determines.  Each equality is
+/// asserted as a disequality and read for its own atoms.
+#[test]
+fn a_numeral_or_an_ite_result_on_either_side_keeps_the_trichotomy() {
+    let atoms_after = |eq: fn(&mut TermManager) -> (TermId, TermId)| -> (usize, [bool; 4]) {
+        let mut solver = Solver::new();
+        solver.set_logic("QF_UFIDL");
+        let mut manager = TermManager::new();
+        let (eq, neq) = eq(&mut manager);
+        solver.add_assertion_diseq_splits(neq, &mut manager);
+        solver.ensure_numeric_equality_splits(&mut manager);
+        let atoms = comparison_atoms(&solver, &mut manager, eq);
+        (solver.distinct.deferred_numeric_eq_splits.len(), atoms)
+    };
+    let numeral = |manager: &mut TermManager| {
+        let x = manager.mk_var("x", manager.sorts.int_sort);
+        let three = manager.mk_int(3);
+        let eq = manager.mk_eq(x, three);
+        (eq, manager.mk_not(eq))
+    };
+    assert_eq!(atoms_after(numeral), (0, [false, false, true, true]));
+    let ite = |manager: &mut TermManager| {
+        let (int_sort, bool_sort) = (manager.sorts.int_sort, manager.sorts.bool_sort);
+        let c = manager.mk_var("c", bool_sort);
+        let (x, y, z) = (
+            manager.mk_var("x", int_sort),
+            manager.mk_var("y", int_sort),
+            manager.mk_var("z", int_sort),
+        );
+        let ite = manager.mk_ite(c, y, z);
+        let eq = manager.mk_eq(x, ite);
+        (eq, manager.mk_not(eq))
+    };
+    assert_eq!(atoms_after(ite), (0, [false, false, true, true]));
+}
+
+/// A pair deferred when its assertion stood alone takes its clause at the
+/// top of the check if a later assertion put both sides under arithmetic.
+#[test]
+fn a_pair_a_later_assertion_makes_active_is_split_at_the_check() {
+    let mut solver = Solver::new();
+    solver.set_logic("QF_UFIDL");
+    let mut manager = TermManager::new();
+    let int_sort = manager.sorts.int_sort;
+    let (x, y) = (manager.mk_var("x", int_sort), manager.mk_var("y", int_sort));
+    let eq = manager.mk_eq(x, y);
+    solver.add_assertion_diseq_splits(manager.mk_not(eq), &mut manager);
+    assert_eq!(solver.distinct.deferred_numeric_eq_splits.len(), 1);
+    assert_eq!(comparison_atoms(&solver, &mut manager, eq), [false; 4]);
+    let one = manager.mk_int(1);
+    let (sx, sy) = (manager.mk_add([x, one]), manager.mk_add([y, one]));
+    let lt = manager.mk_lt(sx, sy);
+    solver.assert(lt, &mut manager);
+    solver.ensure_numeric_equality_splits(&mut manager);
+    assert!(solver.distinct.deferred_numeric_eq_splits.is_empty());
+    assert_eq!(
+        comparison_atoms(&solver, &mut manager, eq),
+        [false, false, true, true]
+    );
+}
+
+/// The memo: a pair's clause is emitted once, and the deferral ends with it.
+#[test]
+fn the_split_memo_emits_once_and_ends_the_deferral() {
+    let mut solver = Solver::new();
+    solver.set_logic("QF_UFIDL");
+    let mut manager = TermManager::new();
+    let (x, y) = (
+        manager.mk_var("x", manager.sorts.int_sort),
+        manager.mk_var("y", manager.sorts.int_sort),
+    );
+    let pair = if x < y { (x, y) } else { (y, x) };
+    solver.defer_numeric_eq_split(pair);
+    assert!(solver.distinct.deferred_numeric_eq_splits.contains(&pair));
+    assert!(solver.memo_numeric_eq_split(pair));
+    assert!(!solver.memo_numeric_eq_split(pair));
+    assert!(!solver.distinct.deferred_numeric_eq_splits.contains(&pair));
+    assert!(solver.distinct.numeric_eq_split_pairs.contains(&pair));
+}

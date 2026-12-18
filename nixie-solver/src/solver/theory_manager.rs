@@ -422,6 +422,13 @@ pub(crate) struct TheoryManager<'a> {
     /// (dedup across the final checks of one search; cross-round dedup is
     /// `Solver::colocated_split_done`).
     colocated_split_proposed: FxHashSet<(TermId, TermId)>,
+    /// The numeric equalities whose strict split the solver deferred when it
+    /// asserted them (`DistinctState::deferred_numeric_eq_splits`), as a
+    /// snapshot at the round's start: a disequality among them that the
+    /// arithmetic model co-locates is proposed as a co-located split, which
+    /// is the one moment the split is known to be wanted.  A pair the search
+    /// itself split meanwhile is skipped at emission, in the solver.
+    deferred_eq_splits: FxHashSet<(TermId, TermId)>,
     /// Co-located but e-graph-apart interface pairs proposed this search,
     /// drained by `Solver::refine_colocated_splits` (the *soft* refinement:
     /// trichotomy clauses added in-place, no from-scratch rebuild).  Kept
@@ -664,6 +671,7 @@ impl<'a> TheoryManager<'a> {
                 derived_reasons,
             },
             colocated_split_proposed: FxHashSet::default(),
+            deferred_eq_splits: FxHashSet::default(),
             colocated_split_pairs: Vec::new(),
             manager,
             theories: TheoryRegistry::new(euf, arith, bv, diff, registered_theories),

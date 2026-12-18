@@ -124,6 +124,8 @@ mod cp_optional_scheduling;
 mod cp_oracle;
 #[path = "cp_table_certificates.rs"]
 mod cp_table_certificates;
+#[path = "deferred_eq_splits.rs"]
+mod deferred_eq_splits;
 #[path = "define_fun_alias_regressions.rs"]
 mod define_fun_alias_regressions;
 #[path = "distinct_encoding.rs"]
