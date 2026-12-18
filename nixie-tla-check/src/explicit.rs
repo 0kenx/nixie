@@ -38,7 +38,7 @@
 
 pub(crate) mod successors;
 
-use crate::bmc::prove::{Constants, Facts, Graph, Node, Stop};
+use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, States, Stop};
 use crate::bmc::{InvariantKind, SetupError, SpecRoles};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
@@ -364,12 +364,33 @@ fn primed_outside_enabled(term: &KeraRef) -> bool {
 }
 
 /// A state: the variables' values in [`Spec::vars`] order.
-type Packed = Rc<[Value]>;
+/// One variable's distinct values, each held once.
+#[derive(Default)]
+struct Table {
+    index: FxHashMap<Rc<Value>, u32>,
+    values: Vec<Rc<Value>>,
+}
 
-/// The search's own record of what it found.
+impl Table {
+    fn intern(&mut self, v: &Value) -> Result<u32, String> {
+        if let Some(&i) = self.index.get(v) {
+            return Ok(i);
+        }
+        let i = u32::try_from(self.values.len())
+            .map_err(|_| "more than 2^32 values of one variable".to_string())?;
+        let v = Rc::new(v.clone());
+        self.index.insert(Rc::clone(&v), i);
+        self.values.push(v);
+        Ok(i)
+    }
+}
+
+/// The search's own record of what it found: the states collapsed (see
+/// [`States`]), a row of value indices each.
 struct Explored {
-    states: Vec<Packed>,
-    index: FxHashMap<Packed, u32>,
+    tables: Vec<Table>,
+    rows: Vec<Rc<[u32]>>,
+    index: FxHashMap<Rc<[u32]>, u32>,
     /// The state each was first reached from; `u32::MAX` for an initial one.
     parent: Vec<u32>,
     initial: Vec<u32>,
@@ -380,9 +401,24 @@ struct Explored {
 impl Explored {
     fn env(&self, vars: &[String], i: u32) -> HashMap<String, Value> {
         vars.iter()
-            .cloned()
-            .zip(self.states[i as usize].iter().cloned())
+            .zip(self.rows[i as usize].iter())
+            .zip(&self.tables)
+            .map(|((name, &ix), t)| (name.clone(), Value::clone(&t.values[ix as usize])))
             .collect()
+    }
+
+    /// The row of a complete assignment, its values interned.
+    fn row(&mut self, vars: &[String], a: &HashMap<String, Value>) -> Result<Rc<[u32]>, String> {
+        let mut row = Vec::with_capacity(vars.len());
+        for (v, table) in vars.iter().zip(&mut self.tables) {
+            let Some(x) = a.get(v) else {
+                return Err(format!(
+                    "internal: `{v}` missing from a complete assignment"
+                ));
+            };
+            row.push(table.intern(x)?);
+        }
+        Ok(row.into())
     }
 
     /// The shortest path the search took to state `i`.
@@ -437,21 +473,6 @@ pub fn check(spec: &Spec, opts: &Options, stats: &mut Stats) -> Verdict {
     }
 }
 
-fn pack(vars: &[String], a: &HashMap<String, Value>) -> Result<Packed, String> {
-    let mut out = Vec::with_capacity(vars.len());
-    for v in vars {
-        match a.get(v) {
-            Some(x) => out.push(x.clone()),
-            None => {
-                return Err(format!(
-                    "internal: `{v}` missing from a complete assignment"
-                ));
-            }
-        }
-    }
-    Ok(out.into())
-}
-
 fn holds(
     ev: &mut Evaluator,
     t: &KeraRef,
@@ -480,7 +501,8 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     ev_step.set_call_memo(true);
     let want_graph = !spec.properties.is_empty();
     let mut ex = Explored {
-        states: Vec::new(),
+        tables: vars.iter().map(|_| Table::default()).collect(),
+        rows: Vec::new(),
         index: FxHashMap::default(),
         parent: Vec::new(),
         initial: Vec::new(),
@@ -490,29 +512,32 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     // A new state: interned, constrained, checked.
     let admit = |ex: &mut Explored,
                  ev: &mut Evaluator,
-                 packed: Packed,
+                 a: &HashMap<String, Value>,
                  parent: u32|
      -> Result<Admit, String> {
-        if let Some(&i) = ex.index.get(&packed) {
+        let row = ex.row(vars, a)?;
+        if let Some(&i) = ex.index.get(&row) {
             return Ok(Admit::Known(i));
         }
-        let mut env: HashMap<String, Value> =
-            vars.iter().cloned().zip(packed.iter().cloned()).collect();
+        let mut env: HashMap<String, Value> = vars
+            .iter()
+            .filter_map(|v| a.get(v).map(|x| (v.clone(), x.clone())))
+            .collect();
         ev.forget_calls();
         for c in &spec.state_constraints {
             if !holds(ev, c, &mut env, None, &spec.var_set, "a CONSTRAINT")? {
                 return Ok(Admit::Excluded);
             }
         }
-        let i = u32::try_from(ex.states.len()).map_err(|_| "more than 2^32 states".to_string())?;
-        if ex.states.len() >= opts.max_states {
+        let i = u32::try_from(ex.rows.len()).map_err(|_| "more than 2^32 states".to_string())?;
+        if ex.rows.len() >= opts.max_states {
             return Err(format!(
                 "the state space exceeds the budget of {} distinct states",
                 opts.max_states
             ));
         }
-        ex.index.insert(Rc::clone(&packed), i);
-        ex.states.push(packed);
+        ex.index.insert(Rc::clone(&row), i);
+        ex.rows.push(row);
         ex.parent.push(parent);
         if let Some(out) = ex.out.as_mut() {
             out.push(Vec::new());
@@ -543,14 +568,14 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     let mut frontier: Vec<u32> = Vec::new();
     for a in &inits {
         stats.generated += 1;
-        match admit(&mut ex, &mut ev, pack(vars, a)?, u32::MAX)? {
+        match admit(&mut ex, &mut ev, a, u32::MAX)? {
             Admit::Fresh(i) => {
                 ex.initial.push(i);
                 frontier.push(i);
             }
             Admit::Known(_) | Admit::Excluded => {}
             Admit::Violation(v) => {
-                stats.states = ex.states.len();
+                stats.states = ex.rows.len();
                 stats.depth = 1;
                 return Ok(v);
             }
@@ -572,7 +597,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
             })
             .map_err(|st| format!("`Next`, from a state at depth {}: {}", stats.depth, st.0))?;
             if succs.is_empty() && opts.check_deadlock {
-                stats.states = ex.states.len();
+                stats.states = ex.rows.len();
                 return Ok(Verdict::Deadlock {
                     trace: Trace {
                         states: ex.path(vars, s),
@@ -612,19 +637,19 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                     )? {
                         let mut states = ex.path(vars, s);
                         states.push(a.clone());
-                        stats.states = ex.states.len();
+                        stats.states = ex.rows.len();
                         return Ok(Verdict::ActionInvariant {
                             name: name.clone(),
                             trace: Trace { states },
                         });
                     }
                 }
-                let (t, fresh) = match admit(&mut ex, &mut ev, pack(vars, a)?, s)? {
+                let (t, fresh) = match admit(&mut ex, &mut ev, a, s)? {
                     Admit::Fresh(t) => (t, true),
                     Admit::Known(t) => (t, false),
                     Admit::Excluded => continue,
                     Admit::Violation(v) => {
-                        stats.states = ex.states.len();
+                        stats.states = ex.rows.len();
                         return Ok(v);
                     }
                 };
@@ -643,14 +668,14 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         }
         frontier = deeper;
     }
-    stats.states = ex.states.len();
+    stats.states = ex.rows.len();
 
     // ======== the temporal properties, on the full graph ========
     let mut proved = Vec::new();
     if want_graph {
         // The search's record is not needed past this point: the graph is
         // its copy.
-        let graph = to_graph(ex, vars);
+        let graph = to_graph(ex, vars.clone());
         let consts: Constants = HashMap::new();
         let facts = fairness_facts(spec, &graph, &mut succ)?;
         for (name, prop) in &spec.properties {
@@ -683,12 +708,16 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
 /// every state a stuttering step to itself – `[Next]_vars` allows one
 /// everywhere, which is what a liveness property without fairness is
 /// usually violated by.
-fn to_graph(ex: Explored, vars: &[String]) -> Graph {
-    let mut g = Graph::default();
-    for s in &ex.states {
-        let node: Node = vars.iter().cloned().zip(s.iter().cloned()).collect();
-        g.push_distinct(node);
-    }
+fn to_graph(ex: Explored, vars: Vec<String>) -> Graph {
+    let mut g = Graph {
+        out: vec![Vec::new(); ex.rows.len()],
+        ..Graph::default()
+    };
+    g.states = States::Collapsed(Collapsed {
+        vars,
+        tables: ex.tables.into_iter().map(|t| t.values).collect(),
+        rows: ex.rows,
+    });
     g.initial = ex.initial.iter().map(|&i| i as usize).collect();
     if let Some(out) = &ex.out {
         for (s, ts) in out.iter().enumerate() {
@@ -718,34 +747,43 @@ fn enabled(succ: &mut Gen, inst: &Instance, env: &State) -> Result<bool, String>
 
 /// The fairness facts of the graph, exactly: assumed by the evaluator,
 /// enabled by enumerating the step's successors, taken by the evaluator.
+///
+/// State by state, each state's environment built once and each edge's
+/// target's once, for every instance: no environment of every state is
+/// held at once.
 fn fairness_facts(spec: &Spec, graph: &Graph, succ: &mut Gen) -> Result<Vec<Facts>, String> {
-    let envs: Vec<State> = graph
-        .states
+    let n = graph.states.len();
+    let consts: Constants = HashMap::new();
+    let ones: Vec<[Instance; 1]> = spec.fairness.iter().map(|i| [i.clone()]).collect();
+    let mut out: Vec<Facts> = spec
+        .fairness
         .iter()
-        .map(|n| n.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .map(|inst| Facts {
+            kind: inst.kind,
+            assumed: Vec::with_capacity(n),
+            enabled: Vec::with_capacity(n),
+            taken: vec![false; graph.edges.len()],
+        })
         .collect();
-    let mut out = Vec::with_capacity(spec.fairness.len());
-    for inst in &spec.fairness {
-        let one = [inst.clone()];
-        let mut assumed = Vec::with_capacity(envs.len());
-        let mut on = Vec::with_capacity(envs.len());
-        for env in &envs {
-            let a = crate::fairness::assumed(&one, env)?[0];
-            assumed.push(a);
-            on.push(a && enabled(succ, inst, env)?);
+    let mut envs = Envs::new(graph, &consts);
+    for s in 0..n {
+        let env = envs.get(s);
+        for ((inst, one), facts) in spec.fairness.iter().zip(&ones).zip(&mut out) {
+            let a = crate::fairness::assumed(one, &env)?[0];
+            facts.assumed.push(a);
+            facts.enabled.push(a && enabled(succ, inst, &env)?);
         }
-        let mut taken = vec![false; graph.edges.len()];
-        for (e, &(s, t)) in graph.edges.iter().enumerate() {
-            if assumed[s] {
-                taken[e] = crate::fairness::taken_on(&one, &envs[s], &envs[t])?[0];
+        if !out.iter().any(|f| f.assumed[s]) {
+            continue;
+        }
+        for &e in &graph.out[s] {
+            let to = envs.get(graph.edges[e].1);
+            for (one, facts) in ones.iter().zip(&mut out) {
+                if facts.assumed[s] {
+                    facts.taken[e] = crate::fairness::taken_on(one, &env, &to)?[0];
+                }
             }
         }
-        out.push(Facts {
-            kind: inst.kind,
-            assumed,
-            enabled: on,
-            taken,
-        });
     }
     Ok(out)
 }
