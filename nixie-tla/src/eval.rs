@@ -114,6 +114,24 @@ pub struct Evaluator {
     call_memo: Option<HashMap<(String, Vec<Value>), Value>>,
     /// Per recursive operator: whether its body mentions `'`.
     body_primed: HashMap<String, bool>,
+    /// The [`Kera::Let`] bindings in scope whose values are not yet in the
+    /// environment: forced on their first use.
+    lets: HashMap<String, LetEntry>,
+    /// Per `LET` value: whether it mentions `'` (the node kept with it).
+    let_primed: HashMap<*const Kera, (KeraRef, bool)>,
+}
+
+/// A `LET` binding in scope, its value not yet forced.
+#[derive(Clone)]
+struct LetEntry {
+    value: KeraRef,
+    /// Whether the binding is under a `'`: its value is read as it is
+    /// written there, wherever it is used.
+    primed: bool,
+    /// Whether the forced value may be kept in the environment: not when it
+    /// reads the successor, which the successor enumeration assigns and
+    /// takes back as it branches.
+    keep: bool,
 }
 
 /// Whether an action has a successor from a state: `(action, state
@@ -314,7 +332,61 @@ impl Evaluator {
             strict_next: None,
             call_memo: None,
             body_primed: HashMap::new(),
+            lets: HashMap::new(),
+            let_primed: HashMap::new(),
         }
+    }
+
+    /// Put the `LET` binding `var == value` in scope for what is evaluated
+    /// next in `env`, its value forced on first use – for a consumer that
+    /// walks a `LET`'s body itself (the successor enumeration) rather than
+    /// evaluating it. Entering it again starts it afresh. `stable`: whether
+    /// the names its value may read stay put while it is in scope – not
+    /// when the consumer assigns state variables in `env` and takes them
+    /// back as it branches (an `Init`); then the value is never kept.
+    pub fn bind_lazy(
+        &mut self,
+        var: &Name,
+        value: &KeraRef,
+        env: &mut HashMap<String, Value>,
+        stable: bool,
+    ) {
+        env.remove(var.as_str());
+        let keep = stable && !self.let_mentions_prime(value);
+        self.lets.insert(
+            var.0.clone(),
+            LetEntry {
+                value: std::rc::Rc::clone(value),
+                primed: false,
+                keep,
+            },
+        );
+    }
+
+    fn let_mentions_prime(&mut self, value: &KeraRef) -> bool {
+        if let Some((_, b)) = self.let_primed.get(&std::rc::Rc::as_ptr(value)) {
+            return *b;
+        }
+        let b = mentions_prime(value);
+        self.let_primed
+            .insert(std::rc::Rc::as_ptr(value), (std::rc::Rc::clone(value), b));
+        b
+    }
+
+    /// The value of a `LET` binding not yet in the environment: evaluated
+    /// as it is written – primed or not – and kept there when it may be.
+    fn force_let(&mut self, n: &Name, env: &mut HashMap<String, Value>) -> Result<Option<Value>> {
+        let Some(entry) = self.lets.get(n.as_str()).cloned() else {
+            return Ok(None);
+        };
+        let saved = core::mem::replace(&mut self.primed, entry.primed);
+        let v = self.go(&entry.value, env);
+        self.primed = saved;
+        let v = v?;
+        if entry.keep {
+            env.insert(n.0.clone(), v.clone());
+        }
+        Ok(Some(v))
     }
 
     /// Keep (or stop keeping) the values of recursive calls. The owner
@@ -537,8 +609,10 @@ impl Evaluator {
                         return Err(EvalErrorKind::Unassigned(n.to_string()));
                     }
                 }
-                env.get(n.as_str())
-                    .cloned()
+                if let Some(v) = env.get(n.as_str()) {
+                    return Ok(v.clone());
+                }
+                self.force_let(n, env)?
                     .ok_or_else(|| EvalErrorKind::FreeName(n.to_string()))
             }
             Kera::Prime(a) => {
@@ -673,6 +747,33 @@ impl Evaluator {
                     && let Some(m) = self.call_memo.as_mut()
                 {
                     m.insert(k, v.clone());
+                }
+                out
+            }
+            // `LET var == value IN body`: the binding in scope for the body,
+            // forced on its first use and kept – a call inside the body
+            // that enters the same `LET` again shadows it, and is undone.
+            Kera::Let { var, value, body } => {
+                let keep = !self.let_mentions_prime(value);
+                let entry = LetEntry {
+                    value: std::rc::Rc::clone(value),
+                    primed: self.primed,
+                    keep,
+                };
+                let prev_entry = self.lets.insert(var.0.clone(), entry);
+                let prev_value = env.remove(var.as_str());
+                let out = self.go(body, env);
+                env.remove(var.as_str());
+                if let Some(v) = prev_value {
+                    env.insert(var.0.clone(), v);
+                }
+                match prev_entry {
+                    Some(e) => {
+                        self.lets.insert(var.0.clone(), e);
+                    }
+                    None => {
+                        self.lets.remove(var.as_str());
+                    }
                 }
                 out
             }
@@ -1238,8 +1339,12 @@ impl Evaluator {
                 apply(&func, &arg)
             }
             Kera::Domain(f) if self.root_of(f).is_some() => {
-                let Some(v) = self.var_ref(f, env)? else {
-                    return Err(EvalErrorKind::FreeName(format!("{f:?}")));
+                let forced;
+                let v = if let Some(v) = self.var_ref(f, env)? {
+                    v
+                } else {
+                    forced = self.go(f, env)?;
+                    &forced
                 };
                 Ok(match v {
                     Value::Fun(m) => Value::Set(m.keys().cloned().collect()),
@@ -1358,9 +1463,12 @@ impl Evaluator {
                 return Err(EvalErrorKind::Unassigned(n.to_string()));
             }
         }
-        env.get(n.as_str())
-            .map(Some)
-            .ok_or_else(|| EvalErrorKind::FreeName(n.to_string()))
+        match env.get(n.as_str()) {
+            Some(v) => Ok(Some(v)),
+            // A `LET` binding not yet forced: the general path forces it.
+            None if self.lets.contains_key(n.as_str()) => Ok(None),
+            None => Err(EvalErrorKind::FreeName(n.to_string())),
+        }
     }
 
     /// `v[a]…[k]` rooted at a variable term, by reference: `None` when the

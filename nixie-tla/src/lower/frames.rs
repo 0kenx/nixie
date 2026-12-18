@@ -452,6 +452,32 @@ impl<'a> Lowerer<'a> {
                         .rc(),
                     );
                 }
+                Frame::BuildLets { vars, span } => {
+                    let Some(mut out) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "a `LET`'s body",
+                            "internal: missing the body",
+                            span,
+                        ));
+                    };
+                    let at = values.len().checked_sub(vars.len()).ok_or_else(|| {
+                        LowerError::unsupported(
+                            "a `LET`'s definitions",
+                            "internal: missing the values",
+                            span,
+                        )
+                    })?;
+                    let defined = values.split_off(at);
+                    for (var, value) in vars.into_iter().zip(defined).rev() {
+                        out = Kera::Let {
+                            var,
+                            value,
+                            body: out,
+                        }
+                        .rc();
+                    }
+                    values.push(out);
+                }
                 Frame::StoreRecDef { name, params, span } => {
                     let Some(body) = values.pop() else {
                         return Err(LowerError::unsupported(
@@ -1223,6 +1249,41 @@ impl<'a> Lowerer<'a> {
                 stack.push(Frame::Build(e, 2));
                 stack.push(Frame::Expand(subscript));
                 stack.push(Frame::Expand(body));
+            }
+            // A `LET` of plain definitions, kept as bindings for an evaluating
+            // consumer: each definition lowered once, in the scope of those
+            // before it, then the body in the scope of all of them.
+            ExprKind::Let { defs, body }
+                if self.let_bindings
+                    && !defs.is_empty()
+                    && defs.iter().all(
+                        |d| matches!(&d.kind, UnitKind::OpDef { params, .. } if params.is_empty()),
+                    ) =>
+            {
+                let mut vars = Vec::with_capacity(defs.len());
+                let mut frames: Vec<Frame<'a>> = Vec::with_capacity(2 * defs.len());
+                for d in defs {
+                    let UnitKind::OpDef {
+                        name, body: value, ..
+                    } = &d.kind
+                    else {
+                        continue;
+                    };
+                    let fresh = self.fresh_name(&name.name);
+                    let mut scope = HashMap::new();
+                    scope.insert(name.name.clone(), Binding::Bound(fresh.clone()));
+                    frames.push(Frame::Expand(value));
+                    frames.push(Frame::PushScope { scope, env: None });
+                    vars.push(fresh);
+                }
+                stack.push(Frame::BuildLets { vars, span });
+                for _ in defs {
+                    stack.push(Frame::PopScope);
+                }
+                stack.push(Frame::Expand(body));
+                for f in frames.into_iter().rev() {
+                    stack.push(f);
+                }
             }
             ExprKind::Let { defs, body } => {
                 let (saved, saved_insts) = self.enter_let(defs)?;

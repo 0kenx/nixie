@@ -1340,6 +1340,11 @@ fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
             args: kids.to_vec(),
         },
         Kera::Enabled(_) => Kera::Enabled(k(0)),
+        Kera::Let { var, .. } => Kera::Let {
+            var: var.clone(),
+            value: k(0),
+            body: k(1),
+        },
         // Literals and names have no children; the visitor never rebuilds them.
         Kera::Var(_) | Kera::Int(_) | Kera::Str(_) | Kera::Bool(_) => {
             return Rc::clone(t);
@@ -1565,6 +1570,9 @@ pub struct Lowerer<'a> {
     /// Whether `ENABLED A` lowers to a [`Kera::Enabled`]
     /// ([`Lowerer::with_enabled`]) instead of being refused.
     enabled_nodes: bool,
+    /// Whether a `LET` of plain definitions lowers to [`Kera::Let`]
+    /// bindings ([`Lowerer::with_let_bindings`]) instead of being inlined.
+    let_bindings: bool,
 }
 
 /// A step of the lowering walk.
@@ -1654,6 +1662,14 @@ pub(crate) enum Frame<'a> {
     BuildMkSeqOver {
         /// The bound variable's fresh name.
         var: Name,
+    },
+    /// Build the [`Kera::Let`] bindings of `vars`, in order, around a body:
+    /// the definitions' values and then the body on the stack.
+    BuildLets {
+        /// The bound names, renamed apart.
+        vars: Vec<Name>,
+        /// For diagnostics.
+        span: Span,
     },
     /// Record the value on the stack as the body of the `LET RECURSIVE`
     /// definition `name`, of parameters `params`.
@@ -1825,6 +1841,7 @@ impl<'a> Lowerer<'a> {
             rec_pending: Vec::new(),
             rec_defs: std::collections::BTreeMap::new(),
             enabled_nodes: false,
+            let_bindings: false,
         }
     }
 
@@ -1867,6 +1884,18 @@ impl<'a> Lowerer<'a> {
     #[must_use]
     pub fn with_enabled(mut self) -> Self {
         self.enabled_nodes = true;
+        self
+    }
+
+    /// Lower a `LET` whose definitions are all plain (no parameters, not
+    /// recursive) to [`Kera::Let`] bindings rather than inlining each
+    /// definition at every use: for a consumer that evaluates the binding
+    /// once (the explicit-state engine). `LET a == F(x) b == G(a) IN … b
+    /// … b …` evaluated `F` at every use of `b`, and `b` at each of its
+    /// own. The SMT encoder declines the node.
+    #[must_use]
+    pub fn with_let_bindings(mut self) -> Self {
+        self.let_bindings = true;
         self
     }
 

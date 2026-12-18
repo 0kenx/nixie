@@ -1234,3 +1234,21 @@ A == /\ \A g \in 1..3 : Sum([i \in 1..4 |-> i * g], 1..4) = 10 * g
     ];
     assert_eq!(eval_recursive(body, &now, None).as_deref(), Ok("TRUE"));
 }
+
+#[test]
+fn a_kept_let_binding_is_lazy_and_scoped() {
+    // Lowered as bindings, as the explicit engine lowers: never forced
+    // where unused, and each entry of the `LET` its own.
+    let src = "---- MODULE M ----\nEXTENDS Integers\nA == /\\ LET bad == CHOOSE e \\in {} : TRUE IN IF FALSE THEN bad ELSE 1 = 1\n     /\\ \\A i \\in 1..3 : LET a == i * 2 IN a + a = 4 * i\n     /\\ LET s == {1, 2} t == {x * 2 : x \\in s} IN t = {2, 4}\n====\n";
+    let spec = nixie_tla_syntax::LoadedSpec::single(parse_file(src).expect("parses"));
+    let m = spec.root_module().expect("a root module");
+    let mut low = Lowerer::new().with_let_bindings();
+    low.add_spec(&spec);
+    let k = low.lower_named(m, "A").expect("lowers");
+    assert!(
+        format!("{k:?}").contains("Let"),
+        "the bindings are kept: {k:?}"
+    );
+    let out = Evaluator::new().eval(&k).map(|v| v.to_string());
+    assert_eq!(out.as_deref(), Ok("TRUE"));
+}

@@ -449,3 +449,32 @@ fn under_fairness_a_failed_step_goes_to_the_graph() {
         "{v:?}"
     );
 }
+
+#[test]
+fn a_kept_let_binding_is_read_where_it_is_and_never_stale() {
+    // Each binding is entered before the branching its value depends on:
+    // `Init` assigns `x` in branches inside the `LET` that reads it, and
+    // `Next` assigns `x'` in branches inside the `LET` that reads it. A
+    // value kept from the first branch would be stale in the second.
+    // `Pick`'s `CHOOSE` over an empty set is never forced: TLC's `LET` is
+    // lazy, and an eager one would fail where TLC does not.
+    let src = r"
+---- MODULE Lets ----
+EXTENDS Integers
+VARIABLE x, z
+Init == LET y == x + 1 IN x \in {0, 1} /\ z = y
+Next == LET w == x' * 10
+            Pick == CHOOSE e \in {} : TRUE
+            twice == z + z
+        IN /\ x' \in {0, 1}
+           /\ z' = IF x' > 5 THEN Pick ELSE w + twice - twice
+Spec == Init /\ [][Next]_<<x, z>>
+Agrees == z = IF x = 0 THEN 0 ELSE 10
+InitAgrees == z = x + 1 \/ z = 10 * x
+====
+";
+    let (v, st) = run(src, "SPECIFICATION Spec\nINVARIANT InitAgrees\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    // (0, 1), (1, 2), then (0, 0) and (1, 10).
+    assert_eq!(st.states, 4);
+}

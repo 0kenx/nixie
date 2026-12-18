@@ -1227,6 +1227,12 @@ impl Inference {
                 self.unify(tb, b)?;
                 Ok(elem)
             }
+            Kera::Let { var, value, body } => {
+                let tv = self.name_ty(var)?;
+                let t = self.child(value)?;
+                self.unify(tv, t)?;
+                self.child(body)
+            }
             Kera::ChooseUnbounded { var, body } => {
                 let elem = self.name_ty(var)?;
                 let tb = self.child(body)?;

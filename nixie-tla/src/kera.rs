@@ -412,6 +412,19 @@ pub enum Kera {
         /// The arguments, one per parameter.
         args: Vec<KeraRef>,
     },
+    /// `LET var == value IN body`, the binding kept: produced only by a
+    /// lowerer built [`with_let_bindings`](crate::lower::Lowerer::with_let_bindings),
+    /// for an evaluating consumer, which evaluates `value` once – on its
+    /// first use, as TLC's lazy `LET` values are – where inlining it
+    /// evaluated it at every use. The SMT encoder declines it.
+    Let {
+        /// The bound name, renamed apart like any binder.
+        var: Name,
+        /// The definition.
+        value: KeraRef,
+        /// Where it is in scope.
+        body: KeraRef,
+    },
     /// `ENABLED A`: whether the action `A` has a successor from the current
     /// state. Produced only by a lowerer built
     /// [`with_enabled`](crate::lower::Lowerer::with_enabled), for an
@@ -515,6 +528,7 @@ impl Kera {
             | Self::Domain(a)
             | Self::Neg(a)
             | Self::Enabled(a) => vec![a],
+            Self::Let { value, body, .. } => vec![value, body],
             Self::ChooseUnbounded { body, .. } => vec![body],
             Self::And(xs)
             | Self::Or(xs)
@@ -577,6 +591,7 @@ impl Kera {
             // instantiated per element. It is listed so that typing gives it a
             // variable before the body is walked.
             Self::RecFun { name, var, .. } => vec![name, var],
+            Self::Let { var, .. } => vec![var],
             Self::Fold { acc, elem, .. } => vec![acc, elem],
             _ => Vec::new(),
         }

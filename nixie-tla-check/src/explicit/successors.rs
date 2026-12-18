@@ -233,6 +233,13 @@ impl Gen {
                     }
                     return Ok(true);
                 }
+                // `LET var == value IN body`, kept: the binding entered, its
+                // value forced where the body first reads it, and the body
+                // walked like any other conjunct.
+                Kera::Let { var, value, body } => {
+                    self.ev.bind_lazy(var, value, env, mode == Mode::Action);
+                    todo.push(Rc::clone(body));
+                }
                 Kera::Exists { var, set, body } => {
                     if self.guard_first(mode, &t) {
                         match self.decided(mode, &t, env, next)? {

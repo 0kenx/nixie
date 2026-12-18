@@ -206,7 +206,10 @@ impl Spec {
         fairness: &[nixie_tla_syntax::FairnessClause<'_>],
         config: &TlcConfig,
     ) -> Result<Self, SetupError> {
-        let mut low = Lowerer::new().with_recursive_calls().with_enabled();
+        let mut low = Lowerer::new()
+            .with_recursive_calls()
+            .with_enabled()
+            .with_let_bindings();
         low.add_spec(spec);
         let mut notes: Vec<String> = Vec::new();
         // The configuration, as the bounded checker applies it: `<-` rebinds
