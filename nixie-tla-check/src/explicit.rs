@@ -415,6 +415,8 @@ enum Admit {
 #[must_use]
 pub fn check(spec: &Spec, opts: &Options, stats: &mut Stats) -> Verdict {
     let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&spec.recursive));
+    // The constant definitions, evaluated once for the run.
+    let _ground = nixie_tla::GroundScope::enter();
     // `ENABLED A`, wherever it is evaluated during the run: one successor
     // of `A` from the state, by the same enumeration `Next` gets.
     let vars = Rc::clone(&spec.var_set);

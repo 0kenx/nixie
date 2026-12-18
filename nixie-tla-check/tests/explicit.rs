@@ -319,3 +319,26 @@ Done == <>(c[1] = 1 /\ c[2] = 1)
     };
     assert_eq!(trace.states[cycle_at]["c"].to_string(), "<<1, 0>>");
 }
+
+#[test]
+fn a_constant_definition_is_kept_and_a_bound_one_is_not() {
+    // `Table` is ground and kept for the run; `Row(i)` is rebuilt per `i`
+    // and `Sum` per state. A value kept for the wrong scope would collapse
+    // the three rows into one, or freeze `Sum` at its first state.
+    let src = r"
+---- MODULE Rows ----
+EXTENDS Integers
+VARIABLE x, s
+Table == [k \in 1..3 |-> k * 10]
+Row(i) == [j \in 1..3 |-> IF j = i THEN Table[i] ELSE 0]
+Sum(f) == f[1] + f[2] + f[3]
+Init == x = [j \in 1..3 |-> 0] /\ s = 0
+Next == \E i \in 1..3 : x' = Row(i) /\ s' = Sum(x')
+Spec == Init /\ [][Next]_<<x, s>>
+SumAgrees == s = Sum(x)
+====
+";
+    let (v, st) = run(src, "SPECIFICATION Spec\nINVARIANT SumAgrees\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 4, "the initial state and one per row");
+}
