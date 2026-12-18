@@ -1087,7 +1087,7 @@ fn elements(
                 if r.len() > max_candidates {
                     return None;
                 }
-                for v in r {
+                for v in r.iter().cloned() {
                     if let nixie_tla::Value::Int(i) = v {
                         out.push(Kera::Int(i.to_string()).rc());
                     } else {
@@ -1140,7 +1140,7 @@ fn normalize_elements(elems: Vec<KeraRef>) -> Vec<KeraRef> {
 fn value_literal(v: &nixie_tla::Value) -> Option<KeraRef> {
     match v {
         nixie_tla::Value::Int(i) => Some(Kera::Int(i.to_string()).rc()),
-        nixie_tla::Value::Str(s) => Some(Kera::Str(s.clone()).rc()),
+        nixie_tla::Value::Str(s) => Some(Kera::Str(s.to_string()).rc()),
         nixie_tla::Value::Bool(b) => Some(Kera::Bool(*b).rc()),
         _ => None,
     }

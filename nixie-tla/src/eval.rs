@@ -31,6 +31,7 @@
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
 use crate::value::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// The hash map the evaluator keeps its environments and tables in: Fx,
 /// for short string keys and node addresses (SipHash was a sixth of an
@@ -590,7 +591,7 @@ impl Evaluator {
     fn go_inner(&mut self, term: &KeraRef, env: &mut HashMap<String, Value>) -> Result<Value> {
         match term.as_ref() {
             Kera::Bool(b) => Ok(Value::Bool(*b)),
-            Kera::Str(s) => Ok(Value::Str(s.clone())),
+            Kera::Str(s) => Ok(Value::str(s.as_str())),
             Kera::Int(d) => d
                 .parse::<i128>()
                 .map(Value::Int)
@@ -666,7 +667,7 @@ impl Evaluator {
                     let v = apply(&func, &Value::Int(i as i128))?;
                     out.push(v);
                 }
-                Ok(Value::Tuple(out))
+                Ok(Value::tuple(out))
             }
             // `Guess(S)`: in the replay, the smallest member of `S` – the
             // reading `CHOOSE x \in S : TRUE` has here, and one of the picks
@@ -676,8 +677,9 @@ impl Evaluator {
             // trace whose replay hinges on another pick fails replay honestly.
             Kera::Opaque(n, args) if n.as_str() == "Guess" && args.len() == 1 => {
                 let set = self.set_of(&args[0], env)?;
-                set.into_iter()
+                set.iter()
                     .next()
+                    .cloned()
                     .or_else(|| {
                         // An empty set of sets has the empty set for its default;
                         // any other empty set, `0` – the integer default. A
@@ -821,7 +823,7 @@ impl Evaluator {
             // to equal values* – so a trace whose replay hinges on which
             // member was picked still fails replay honestly.
             Kera::Choose { var, set, body } => {
-                let all: Vec<Value> = self.set_of(set, env)?.into_iter().collect();
+                let all: Vec<Value> = self.set_of(set, env)?.iter().cloned().collect();
                 let mut candidates = Vec::new();
                 for v in all {
                     let keep = self
@@ -957,7 +959,7 @@ impl Evaluator {
                         found: v.kind().into(),
                     });
                 };
-                for p in parts {
+                for p in parts.iter() {
                     if !value_in_set(self, p.clone(), &inner, env)? {
                         return Ok(Value::Bool(false));
                     }
@@ -1004,7 +1006,7 @@ impl Evaluator {
             }
 
             Kera::Forall { var, set, body } => {
-                for v in self.set_of(set, env)? {
+                for v in self.set_of(set, env)?.iter().cloned() {
                     if !self.with_bound(var, v, env, |e, en| e.boolean(body, en))? {
                         return Ok(Value::Bool(false));
                     }
@@ -1012,7 +1014,7 @@ impl Evaluator {
                 Ok(Value::Bool(true))
             }
             Kera::Exists { var, set, body } => {
-                for v in self.set_of(set, env)? {
+                for v in self.set_of(set, env)?.iter().cloned() {
                     if self.with_bound(var, v, env, |e, en| e.boolean(body, en))? {
                         return Ok(Value::Bool(true));
                     }
@@ -1026,7 +1028,7 @@ impl Evaluator {
                     out.insert(self.go(x, env)?);
                     self.check_set(&out)?;
                 }
-                Ok(Value::Set(out))
+                Ok(Value::Set(Rc::new(out)))
             }
             Kera::Filter { var, set, pred } => {
                 // A filter over a **standard infinite set** has a finite
@@ -1052,7 +1054,7 @@ impl Evaluator {
                     }
                     (lo..=hi).map(Value::Int).collect()
                 } else {
-                    self.set_of(set, env)?.into_iter().collect()
+                    self.set_of(set, env)?.iter().cloned().collect()
                 };
                 let mut out = BTreeSet::new();
                 for v in members {
@@ -1061,16 +1063,16 @@ impl Evaluator {
                     }
                 }
                 self.check_set(&out)?;
-                Ok(Value::Set(out))
+                Ok(Value::Set(Rc::new(out)))
             }
             Kera::Map { var, set, expr } => {
                 let mut out = BTreeSet::new();
-                for v in self.set_of(set, env)? {
+                for v in self.set_of(set, env)?.iter().cloned() {
                     let mapped = self.with_bound(var, v, env, |e, en| e.go(expr, en))?;
                     out.insert(mapped);
                     self.check_set(&out)?;
                 }
-                Ok(Value::Set(out))
+                Ok(Value::Set(Rc::new(out)))
             }
             // A fold, the one standard operator that takes an operator.
             //
@@ -1090,9 +1092,9 @@ impl Evaluator {
                 body,
             } => {
                 let items: Vec<Value> = match over {
-                    FoldOver::Set => self.set_of(collection, env)?.into_iter().collect(),
+                    FoldOver::Set => self.set_of(collection, env)?.iter().cloned().collect(),
                     FoldOver::SeqLeft => match self.go(collection, env)? {
-                        Value::Tuple(items) => items,
+                        Value::Tuple(items) => Rc::unwrap_or_clone(items),
                         other => {
                             return Err(EvalErrorKind::Type {
                                 expected: "a sequence".into(),
@@ -1126,7 +1128,7 @@ impl Evaluator {
                 set,
                 body,
             } => {
-                let domain: Vec<Value> = self.set_of(set, env)?.into_iter().collect();
+                let domain: Vec<Value> = self.set_of(set, env)?.iter().cloned().collect();
                 let mut known: BTreeMap<Value, Value> = BTreeMap::new();
                 loop {
                     let mut progress = false;
@@ -1134,7 +1136,7 @@ impl Evaluator {
                         if known.contains_key(k) {
                             continue;
                         }
-                        let partial = Value::Fun(known.clone());
+                        let partial = Value::Fun(Rc::new(known.clone()));
                         let got = self.with_bound(name, partial, env, |e, en| {
                             e.with_bound(var, k.clone(), en, |e2, en2| e2.go(body, en2))
                         });
@@ -1163,10 +1165,10 @@ impl Evaluator {
                     SetOp::Difference => x.difference(&y).cloned().collect(),
                 };
                 self.check_set(&out)?;
-                Ok(Value::Set(out))
+                Ok(Value::Set(Rc::new(out)))
             }
             Kera::Powerset(a) => {
-                let base: Vec<Value> = self.set_of(a, env)?.into_iter().collect();
+                let base: Vec<Value> = self.set_of(a, env)?.iter().cloned().collect();
                 if base.len() > 16 {
                     return Err(EvalErrorKind::SetTooLarge {
                         limit: self.max_set,
@@ -1180,30 +1182,30 @@ impl Evaluator {
                         .filter(|(i, _)| mask & (1 << i) != 0)
                         .map(|(_, v)| v.clone())
                         .collect();
-                    out.insert(Value::Set(subset));
+                    out.insert(Value::Set(Rc::new(subset)));
                 }
-                Ok(Value::Set(out))
+                Ok(Value::Set(Rc::new(out)))
             }
             Kera::BigUnion(a) => {
                 let outer = self.set_of(a, env)?;
                 let mut out = BTreeSet::new();
-                for s in outer {
+                for s in outer.iter() {
                     let Value::Set(inner) = s else {
                         return Err(EvalErrorKind::Type {
                             expected: "a set of sets".into(),
                             found: s.kind().into(),
                         });
                     };
-                    out.extend(inner);
+                    out.extend(inner.iter().cloned());
                     self.check_set(&out)?;
                 }
-                Ok(Value::Set(out))
+                Ok(Value::Set(Rc::new(out)))
             }
             Kera::Range(a, b) => {
                 let lo = self.integer(a, env)?;
                 let hi = self.integer(b, env)?;
                 if hi < lo {
-                    return Ok(Value::Set(BTreeSet::new()));
+                    return Ok(Value::set([]));
                 }
                 let n = hi
                     .checked_sub(lo)
@@ -1213,12 +1215,12 @@ impl Evaluator {
                         limit: self.max_set,
                     });
                 }
-                Ok(Value::Set((lo..=hi).map(Value::Int).collect()))
+                Ok(Value::set((lo..=hi).map(Value::Int)))
             }
             Kera::Times(parts) => {
                 let sets: Vec<Vec<Value>> = parts
                     .iter()
-                    .map(|p| self.set_of(p, env).map(|s| s.into_iter().collect()))
+                    .map(|p| self.set_of(p, env).map(|s| s.iter().cloned().collect()))
                     .collect::<Result<_>>()?;
                 let mut acc: Vec<Vec<Value>> = vec![Vec::new()];
                 for s in &sets {
@@ -1237,7 +1239,7 @@ impl Evaluator {
                     }
                     acc = next;
                 }
-                Ok(Value::Set(acc.into_iter().map(Value::Tuple).collect()))
+                Ok(Value::set(acc.into_iter().map(Value::tuple)))
             }
 
             Kera::Tuple(xs) => {
@@ -1245,20 +1247,20 @@ impl Evaluator {
                 for x in xs {
                     out.push(self.go(x, env)?);
                 }
-                Ok(Value::Tuple(out))
+                Ok(Value::tuple(out))
             }
             Kera::Record(fs) => {
                 let mut out = BTreeMap::new();
                 for (k, v) in fs {
                     out.insert(k.clone(), self.go(v, env)?);
                 }
-                Ok(Value::Record(out))
+                Ok(Value::record(out))
             }
             Kera::Variant { tag, value } => {
                 Ok(Value::Variant(tag.clone(), Box::new(self.go(value, env)?)))
             }
             Kera::VariantTag(v) => match self.go(v, env)? {
-                Value::Variant(tag, _) => Ok(Value::Str(tag)),
+                Value::Variant(tag, _) => Ok(Value::str(tag)),
                 other => Err(EvalErrorKind::Type {
                     expected: "a variant".into(),
                     found: other.kind().into(),
@@ -1293,14 +1295,14 @@ impl Evaluator {
             Kera::VariantFilter { tag, set } => {
                 let members = self.set_of(set, env)?;
                 let mut out = BTreeSet::new();
-                for m in members {
+                for m in members.iter().cloned() {
                     if let Value::Variant(t, payload) = m
                         && &t == tag
                     {
                         out.insert(*payload);
                     }
                 }
-                Ok(Value::Set(out))
+                Ok(Value::Set(Rc::new(out)))
             }
             Kera::RecordSet(fs) => {
                 let mut acc: Vec<BTreeMap<String, Value>> = vec![BTreeMap::new()];
@@ -1308,7 +1310,7 @@ impl Evaluator {
                     let choices = self.set_of(v, env)?;
                     let mut next = Vec::new();
                     for prefix in &acc {
-                        for c in &choices {
+                        for c in choices.iter() {
                             let mut p = prefix.clone();
                             p.insert(k.clone(), c.clone());
                             next.push(p);
@@ -1321,12 +1323,12 @@ impl Evaluator {
                     }
                     acc = next;
                 }
-                Ok(Value::Set(acc.into_iter().map(Value::Record).collect()))
+                Ok(Value::set(acc.into_iter().map(Value::record)))
             }
 
             Kera::FunDef { var, set, body } => {
                 let mut out = BTreeMap::new();
-                for v in self.set_of(set, env)? {
+                for v in self.set_of(set, env)?.iter().cloned() {
                     let r = self.with_bound(var, v.clone(), env, |e, en| e.go(body, en))?;
                     out.insert(v, r);
                     if out.len() > self.max_set {
@@ -1359,13 +1361,9 @@ impl Evaluator {
                     &forced
                 };
                 Ok(match v {
-                    Value::Fun(m) => Value::Set(m.keys().cloned().collect()),
-                    Value::Tuple(xs) => {
-                        Value::Set((1..=xs.len() as i128).map(Value::Int).collect())
-                    }
-                    Value::Record(fs) => {
-                        Value::Set(fs.keys().map(|k| Value::Str(k.clone())).collect())
-                    }
+                    Value::Fun(m) => Value::set(m.keys().cloned()),
+                    Value::Tuple(xs) => Value::set((1..=xs.len() as i128).map(Value::Int)),
+                    Value::Record(fs) => Value::set(fs.keys().map(|k| Value::str(k.as_str()))),
                     other => {
                         return Err(EvalErrorKind::Type {
                             expected: "a function".into(),
@@ -1375,11 +1373,9 @@ impl Evaluator {
                 })
             }
             Kera::Domain(f) => match self.go(f, env)? {
-                Value::Fun(m) => Ok(Value::Set(m.into_keys().collect())),
-                Value::Tuple(xs) => {
-                    Ok(Value::Set((1..=xs.len() as i128).map(Value::Int).collect()))
-                }
-                Value::Record(fs) => Ok(Value::Set(fs.into_keys().map(Value::Str).collect())),
+                Value::Fun(m) => Ok(Value::set(m.keys().cloned())),
+                Value::Tuple(xs) => Ok(Value::set((1..=xs.len() as i128).map(Value::Int))),
+                Value::Record(fs) => Ok(Value::set(fs.keys().map(|k| Value::str(k.as_str())))),
                 other => Err(EvalErrorKind::Type {
                     expected: "a function".into(),
                     found: other.kind().into(),
@@ -1392,8 +1388,8 @@ impl Evaluator {
                 update(base, at, to)
             }
             Kera::FunSet { set, cod } => {
-                let dom: Vec<Value> = self.set_of(set, env)?.into_iter().collect();
-                let range: Vec<Value> = self.set_of(cod, env)?.into_iter().collect();
+                let dom: Vec<Value> = self.set_of(set, env)?.iter().cloned().collect();
+                let range: Vec<Value> = self.set_of(cod, env)?.iter().cloned().collect();
                 let total = range.len().checked_pow(dom.len() as u32);
                 if total.is_none_or(|t| t > self.max_set) {
                     return Err(EvalErrorKind::SetTooLarge {
@@ -1412,7 +1408,7 @@ impl Evaluator {
                     }
                     acc = next;
                 }
-                Ok(Value::Set(acc.into_iter().map(Value::Fun).collect()))
+                Ok(Value::set(acc.into_iter().map(|m| Value::Fun(Rc::new(m)))))
             }
 
             Kera::Neg(a) => {
@@ -1548,7 +1544,11 @@ impl Evaluator {
         }
     }
 
-    fn set_of(&mut self, t: &KeraRef, env: &mut HashMap<String, Value>) -> Result<BTreeSet<Value>> {
+    fn set_of(
+        &mut self,
+        t: &KeraRef,
+        env: &mut HashMap<String, Value>,
+    ) -> Result<Rc<BTreeSet<Value>>> {
         match self.go(t, env)? {
             Value::Set(s) => Ok(s),
             other => Err(EvalErrorKind::Type {
@@ -1586,7 +1586,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
     /// spellings reach here.
     fn as_seq(v: &Value) -> Result<Vec<Value>> {
         match v {
-            Value::Tuple(xs) => Ok(xs.clone()),
+            Value::Tuple(xs) => Ok((**xs).clone()),
             Value::Fun(m) => {
                 let mut out = Vec::with_capacity(m.len());
                 for i in 1..=m.len() {
@@ -1626,25 +1626,25 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
                     "`Tail` of the empty sequence".into(),
                 ));
             }
-            Ok(Value::Tuple(s[1..].to_vec()))
+            Ok(Value::tuple(s[1..].to_vec()))
         }
         ("Append", 2) => {
             let mut s = as_seq(arg(0)?)?;
             s.push(arg(1)?.clone());
-            Ok(Value::Tuple(s))
+            Ok(Value::tuple(s))
         }
         // TLC's strings are sequences of characters: `\o` joins two.
         ("\\o", 2) if matches!(arg(0)?, Value::Str(_)) => match (arg(0)?, arg(1)?) {
-            (Value::Str(a), Value::Str(b)) => Ok(Value::Str(format!("{a}{b}"))),
+            (Value::Str(a), Value::Str(b)) => Ok(Value::str(format!("{a}{b}"))),
             _ => Err(EvalErrorKind::Type {
                 expected: "a string on both sides of `\\o`".into(),
                 found: "a string and something else".into(),
             }),
         },
         ("ToString", 1) => match arg(0)? {
-            Value::Int(i) => Ok(Value::Str(i.to_string())),
+            Value::Int(i) => Ok(Value::str(i.to_string())),
             Value::Bool(b) => Ok(Value::Str(if *b { "TRUE" } else { "FALSE" }.into())),
-            Value::Str(s) => Ok(Value::Str(format!("\"{s}\""))),
+            Value::Str(s) => Ok(Value::str(format!("\"{s}\""))),
             _ => Err(EvalErrorKind::Unsupported(
                 "`ToString` of a value that is not an integer, a Boolean or a string".into(),
             )),
@@ -1652,7 +1652,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
         ("\\o", 2) => {
             let mut s = as_seq(arg(0)?)?;
             s.extend(as_seq(arg(1)?)?);
-            Ok(Value::Tuple(s))
+            Ok(Value::tuple(s))
         }
         ("SubSeq", 3) => {
             let s = as_seq(arg(0)?)?;
@@ -1663,12 +1663,12 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
                 });
             };
             if *n < *m {
-                return Ok(Value::Tuple(Vec::new()));
+                return Ok(Value::tuple(Vec::new()));
             }
             let lo = usize::try_from(*m).ok().filter(|i| *i >= 1);
             let hi = usize::try_from(*n).ok();
             match (lo, hi) {
-                (Some(lo), Some(hi)) if hi <= s.len() => Ok(Value::Tuple(s[lo - 1..hi].to_vec())),
+                (Some(lo), Some(hi)) if hi <= s.len() => Ok(Value::tuple(s[lo - 1..hi].to_vec())),
                 _ => Err(EvalErrorKind::OutOfDomain(format!("SubSeq {m}..{n}"))),
             }
         }
@@ -1710,7 +1710,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
             };
             // `BagToSet(B) == DOMAIN B` – the domain, exactly; a non-bag
             // function's zero-valued entries are in its domain too.
-            Ok(Value::Set(entries.into_iter().map(|(k, _)| k).collect()))
+            Ok(Value::set(entries.into_iter().map(|(k, _)| k)))
         }
         ("SetToBag", 1) => match arg(0)? {
             Value::Set(s) => Ok(Value::fun(
@@ -1830,7 +1830,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
         ("BagUnion", 1) => match arg(0)? {
             Value::Set(bags) => {
                 let mut acc = BTreeMap::new();
-                for bag in bags {
+                for bag in bags.iter() {
                     let Some(entries) = Value::function_entries(bag) else {
                         return Err(EvalErrorKind::Type {
                             expected: "a set of bags".into(),
@@ -1915,7 +1915,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
                 }
                 bags = next;
             }
-            Ok(Value::Set(bags.into_iter().collect()))
+            Ok(Value::set(bags))
         }
 
         // ======== TLC ========
@@ -1929,7 +1929,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
         ("@@", 2) => {
             let as_fun = |v: &Value| -> Result<BTreeMap<Value, Value>> {
                 match v {
-                    Value::Fun(m) => Ok(m.clone()),
+                    Value::Fun(m) => Ok((**m).clone()),
                     Value::Tuple(xs) => Ok(xs
                         .iter()
                         .enumerate()
@@ -1937,7 +1937,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
                         .collect()),
                     Value::Record(fs) => Ok(fs
                         .iter()
-                        .map(|(k, v)| (Value::Str(k.clone()), v.clone()))
+                        .map(|(k, v)| (Value::str(k.as_str()), v.clone()))
                         .collect()),
                     other => Err(EvalErrorKind::Type {
                         expected: "a function".into(),
@@ -2040,7 +2040,7 @@ fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
                     found: arg.kind().into(),
                 });
             };
-            fs.get(k)
+            fs.get(&**k)
                 .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}")))
         }
         other => Err(EvalErrorKind::Type {
@@ -2093,7 +2093,7 @@ fn apply(func: &Value, arg: &Value) -> Result<Value> {
                     found: arg.kind().into(),
                 });
             };
-            fs.get(k)
+            fs.get(&**k)
                 .cloned()
                 .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}")))
         }
@@ -2110,8 +2110,8 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
             if !m.contains_key(&at) {
                 return Err(EvalErrorKind::OutOfDomain(format!("{at}")));
             }
-            m.insert(at, to);
-            Ok(Value::fun(m))
+            Rc::make_mut(&mut m).insert(at, to);
+            Ok(Value::Fun(m))
         }
         Value::Tuple(mut xs) => {
             let Value::Int(i) = at else {
@@ -2124,7 +2124,7 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
                 .ok()
                 .filter(|i| *i >= 1 && *i <= xs.len())
                 .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{i}")))?;
-            xs[idx - 1] = to;
+            Rc::make_mut(&mut xs)[idx - 1] = to;
             Ok(Value::Tuple(xs))
         }
         Value::Record(mut fs) => {
@@ -2134,10 +2134,10 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
                     found: at.kind().into(),
                 });
             };
-            if !fs.contains_key(&k) {
-                return Err(EvalErrorKind::OutOfDomain(k));
+            if !fs.contains_key(&*k) {
+                return Err(EvalErrorKind::OutOfDomain(k.to_string()));
             }
-            fs.insert(k, to);
+            Rc::make_mut(&mut fs).insert(k.to_string(), to);
             Ok(Value::Record(fs))
         }
         other => Err(EvalErrorKind::Type {
@@ -2240,7 +2240,7 @@ fn value_in_set(
             let Value::Set(xs) = v else {
                 return Ok(false);
             };
-            for x in xs {
+            for x in xs.iter().cloned() {
                 if !value_in_set(this, x, base, env)? {
                     return Ok(false);
                 }
@@ -2258,7 +2258,7 @@ fn value_in_set(
                 let Value::Str(name) = &k else {
                     return Ok(false);
                 };
-                let Some((_, fs)) = fields.iter().find(|(f, _)| f == name) else {
+                let Some((_, fs)) = fields.iter().find(|(f, _)| f.as_str() == &**name) else {
                     return Ok(false);
                 };
                 if !value_in_set(this, x, fs, env)? {
@@ -2274,7 +2274,7 @@ fn value_in_set(
             if xs.len() != parts.len() {
                 return Ok(false);
             }
-            for (x, part) in xs.into_iter().zip(parts) {
+            for (x, part) in xs.iter().cloned().zip(parts) {
                 if !value_in_set(this, x, part, env)? {
                     return Ok(false);
                 }
@@ -2285,7 +2285,7 @@ fn value_in_set(
             let Value::Tuple(xs) = v else {
                 return Ok(false);
             };
-            for x in xs {
+            for x in xs.iter().cloned() {
                 if !value_in_set(this, x, &args[0], env)? {
                     return Ok(false);
                 }

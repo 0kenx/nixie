@@ -444,24 +444,24 @@ pub fn value_literal(v: &crate::Value) -> Option<KeraRef> {
     Some(match v {
         Value::Bool(b) => Kera::Bool(*b).rc(),
         Value::Int(i) => Kera::Int(i.to_string()).rc(),
-        Value::Str(s) => Kera::Str(s.clone()).rc(),
+        Value::Str(s) => Kera::Str(s.to_string()).rc(),
         Value::Set(xs) => {
             let mut out = Vec::with_capacity(xs.len());
-            for x in xs {
+            for x in xs.iter() {
                 out.push(value_literal(x)?);
             }
             Kera::SetEnum(out).rc()
         }
         Value::Tuple(xs) => {
             let mut out = Vec::with_capacity(xs.len());
-            for x in xs {
+            for x in xs.iter() {
                 out.push(value_literal(x)?);
             }
             Kera::Tuple(out).rc()
         }
         Value::Record(fs) => {
             let mut out = Vec::with_capacity(fs.len());
-            for (k, x) in fs {
+            for (k, x) in fs.iter() {
                 out.push((k.clone(), value_literal(x)?));
             }
             Kera::Record(out).rc()

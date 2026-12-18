@@ -4769,14 +4769,14 @@ impl Bmc {
     /// tuple with one record over the state variables per state.
     fn trace_history(&self, trace: &Trace) -> nixie_tla::Value {
         let states = trace.states.iter().map(|state| {
-            nixie_tla::Value::Record(
+            nixie_tla::Value::record(
                 self.state_vars
                     .iter()
                     .filter_map(|v| state.get(v).map(|x| (v.clone(), x.clone())))
                     .collect(),
             )
         });
-        nixie_tla::Value::Tuple(states.collect())
+        nixie_tla::Value::tuple(states.collect())
     }
 
     /// How many `ASSUME`s were dropped because they could not be lowered,

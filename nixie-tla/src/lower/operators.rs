@@ -478,7 +478,7 @@ impl<'a> Lowerer<'a> {
         probe.funs = self.funs.clone();
         let k = probe.lower(e).ok()?;
         match crate::eval::Evaluator::new().eval(&k) {
-            Ok(crate::value::Value::Str(s)) => Some(s),
+            Ok(crate::value::Value::Str(s)) => Some(s.to_string()),
             _ => None,
         }
     }

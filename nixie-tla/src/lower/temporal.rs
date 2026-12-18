@@ -352,7 +352,7 @@ impl<'a> Lowerer<'a> {
                 }
             };
             let mut lits = Vec::with_capacity(members.len());
-            for m in &members {
+            for m in members.iter() {
                 lits.push(crate::kera::value_literal(m).ok_or_else(|| {
                     LowerError::unsupported(
                         "a quantifier around a temporal formula",

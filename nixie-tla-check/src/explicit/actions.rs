@@ -508,7 +508,7 @@ fn members_of(
     framed: &[(String, HashSet<Rc<Value>>)],
 ) -> Option<Vec<Value>> {
     if let Ok(Value::Set(members)) = ev.eval_in(set, env, None, vars) {
-        return Some(members.into_iter().collect());
+        return Some(members.iter().cloned().collect());
     }
     let Kera::Var(n) = set.as_ref() else {
         return None;

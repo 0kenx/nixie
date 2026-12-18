@@ -156,7 +156,7 @@ Inv  == r.a = 2
 ",
         1,
     );
-    let want = Value::Record(
+    let want = Value::record(
         [
             ("a".to_string(), Value::Int(1)),
             ("b".to_string(), Value::Bool(true)),
@@ -187,7 +187,7 @@ Inv  == t[1] = 2
 "#,
         1,
     );
-    let want = Value::Tuple(vec![Value::Int(1), Value::Str("a".into())]);
+    let want = Value::tuple(vec![Value::Int(1), Value::Str("a".into())]);
     assert_eq!(st[0].as_slice(), [("t".to_string(), want)]);
 }
 
@@ -211,7 +211,7 @@ Inv  == f[2] = 1
         1,
     );
     // A function on `1..n` is a tuple in TLA+, and `Value::fun` normalises it.
-    let want = Value::Tuple(vec![Value::Int(10), Value::Int(20)]);
+    let want = Value::tuple(vec![Value::Int(10), Value::Int(20)]);
     assert_eq!(st[0].as_slice(), [("f".to_string(), want)]);
 }
 
@@ -232,12 +232,12 @@ Inv  == Len(h) < 2
         4,
     );
     assert_eq!(st.len(), 3, "{st:?}");
-    assert_eq!(st[0].as_slice(), [("h".to_string(), Value::Tuple(vec![]))]);
+    assert_eq!(st[0].as_slice(), [("h".to_string(), Value::tuple(vec![]))]);
     assert_eq!(
         st[2].as_slice(),
         [(
             "h".to_string(),
-            Value::Tuple(vec![Value::Str("x".into()), Value::Str("x".into())])
+            Value::tuple(vec![Value::Str("x".into()), Value::Str("x".into())])
         )]
     );
 }

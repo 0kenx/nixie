@@ -226,16 +226,16 @@ fn read_constants(path: &str) -> Result<nixie_tla::Env, String> {
 
 fn config_value(v: &ConfigValue) -> Option<Value> {
     match v {
-        ConfigValue::ModelValue(s) => Some(Value::Str(format!("\u{1}atom:{s}"))),
+        ConfigValue::ModelValue(s) => Some(Value::str(format!("\u{1}atom:{s}"))),
         ConfigValue::Int(i) => i.parse::<i128>().ok().map(Value::Int),
-        ConfigValue::Str(s) => Some(Value::Str(s.clone())),
+        ConfigValue::Str(s) => Some(Value::str(s.as_str())),
         ConfigValue::Bool(b) => Some(Value::Bool(*b)),
         ConfigValue::Set(items) => {
             let mut out = std::collections::BTreeSet::new();
             for item in items {
                 out.insert(config_value(item)?);
             }
-            Some(Value::Set(out))
+            Some(Value::set(out))
         }
         ConfigValue::ModuleQualified { .. } => None,
     }
@@ -396,7 +396,7 @@ impl ValueParser {
                     }
                     items.push(self.value()?);
                 }
-                Ok(Value::Tuple(items))
+                Ok(Value::tuple(items))
             }
             Some('(') => {
                 // TLC prints a function on an arbitrary domain as
@@ -419,7 +419,7 @@ impl ValueParser {
                     let v = self.value()?;
                     acc.insert(k, v);
                 }
-                Ok(Value::Fun(acc))
+                Ok(Value::Fun(std::rc::Rc::new(acc)))
             }
             Some('{') => {
                 self.bump();
@@ -438,7 +438,7 @@ impl ValueParser {
                     }
                     items.insert(self.value()?);
                 }
-                Ok(Value::Set(items))
+                Ok(Value::set(items))
             }
             Some('[') => {
                 self.bump();
@@ -464,7 +464,7 @@ impl ValueParser {
                     }
                     fields.insert(field, self.value()?);
                 }
-                Ok(Value::Record(fields))
+                Ok(Value::record(fields))
             }
             Some('"') => {
                 self.bump();
@@ -486,7 +486,7 @@ impl ValueParser {
                         None => return Err(self.err("end of string")),
                     }
                 }
-                Ok(Value::Str(s))
+                Ok(Value::str(s))
             }
             Some(c) if c == '-' || c.is_ascii_digit() => {
                 let mut n = String::new();
@@ -507,7 +507,7 @@ impl ValueParser {
                     "FALSE" => Ok(Value::Bool(false)),
                     // A model value: an atom, spelled with a control prefix
                     // so it can never collide with a genuine string.
-                    _ => Ok(Value::Str(format!("\u{1}atom:{word}"))),
+                    _ => Ok(Value::str(format!("\u{1}atom:{word}"))),
                 }
             }
             Some(other) => Err(self.err(&format!("`{other}'"))),

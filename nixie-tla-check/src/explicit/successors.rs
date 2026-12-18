@@ -318,7 +318,7 @@ impl Gen {
                             Ok(emit(next))
                         };
                     }
-                    for m in members {
+                    for m in members.iter().cloned() {
                         let mut branch = todo.clone();
                         branch.push(Rc::clone(body));
                         let prev = env.insert(var.0.clone(), m);
@@ -396,7 +396,7 @@ impl Gen {
                             Ok(emit(next))
                         };
                     }
-                    for m in members {
+                    for m in members.iter().cloned() {
                         let saved = self.snapshot(mode, env, next);
                         self.set(mode, &name, m, env, next);
                         let go_on = self.walk(mode, todo.clone(), env, next, emit);
@@ -538,7 +538,7 @@ impl Gen {
             }
             Kera::Tuple(xs) => {
                 let parts: Vec<Value> = match value {
-                    Value::Tuple(vs) => vs.clone(),
+                    Value::Tuple(vs) => (**vs).clone(),
                     _ => return Ok(false),
                 };
                 if parts.len() != xs.len() {

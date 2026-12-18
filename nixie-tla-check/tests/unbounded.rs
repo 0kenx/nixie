@@ -180,8 +180,8 @@ fn a_property_false_at_the_first_state_is_violated_under_fairness() {
     assert_eq!(
         trace.states[last].get("chosen"),
         Some(&nixie_tla::Value::set([
-            nixie_tla::Value::Str("ModelValue_n1".to_string()),
-            nixie_tla::Value::Str("ModelValue_n2".to_string()),
+            nixie_tla::Value::str("ModelValue_n1"),
+            nixie_tla::Value::str("ModelValue_n2"),
         ])),
         "{:?}",
         trace.states[1]

@@ -12,12 +12,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::rc::Rc;
 
 /// A TLA+ value.
 ///
 /// Ordered so that sets can be [`BTreeSet`]s. The order across variants is
 /// arbitrary but total and stable, which is all a set needs; it is **not** the
 /// TLA+ `<` relation and must not be used as one.
+///
+/// A string and the containers are **shared** (`Rc`): a copy of a value is a
+/// reference count, and a container is copied only when it is changed
+/// (`Rc::make_mut`). The explicit-state engine reads whole variables – a
+/// function of records, a set of sets – at every step, and with owned
+/// containers each read copied all of it. The order is the contents', as
+/// before (`Rc` compares what it points to).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Value {
     /// `TRUE` / `FALSE`.
@@ -29,25 +37,42 @@ pub enum Value {
     /// would overflow raises an error instead of wrapping.
     Int(i128),
     /// A string.
-    Str(String),
+    Str(Rc<str>),
     /// A set.
-    Set(BTreeSet<Value>),
+    Set(Rc<BTreeSet<Value>>),
     /// A tuple, which in TLA+ is a function on `1..n`.
-    Tuple(Vec<Value>),
+    Tuple(Rc<Vec<Value>>),
     /// A record, which is a function on a set of field-name strings.
-    Record(BTreeMap<String, Value>),
+    Record(Rc<BTreeMap<String, Value>>),
     /// A variant value (issue #17): a tag and the payload it wraps. Ordered
     /// by tag then payload, so set membership and the evaluator's
     /// deterministic `CHOOSE` see one order.
     Variant(String, Box<Value>),
     /// A finite function.
-    Fun(BTreeMap<Value, Value>),
+    Fun(Rc<BTreeMap<Value, Value>>),
 }
 
 impl Value {
     /// The set of values, built from an iterator.
     pub fn set<I: IntoIterator<Item = Value>>(items: I) -> Self {
-        Self::Set(items.into_iter().collect())
+        Self::Set(Rc::new(items.into_iter().collect()))
+    }
+
+    /// A string value.
+    pub fn str(s: impl Into<Rc<str>>) -> Self {
+        Self::Str(s.into())
+    }
+
+    /// A tuple value.
+    #[must_use]
+    pub fn tuple(xs: Vec<Value>) -> Self {
+        Self::Tuple(Rc::new(xs))
+    }
+
+    /// A record value.
+    #[must_use]
+    pub fn record(fs: BTreeMap<String, Value>) -> Self {
+        Self::Record(Rc::new(fs))
     }
 
     /// The `(key, value)` entries of any **function-shaped** value – `Fun`,
@@ -65,7 +90,7 @@ impl Value {
             ),
             Value::Record(m) => Some(
                 m.iter()
-                    .map(|(k, v)| (Value::Str(k.clone()), v.clone()))
+                    .map(|(k, v)| (Value::str(k.as_str()), v.clone()))
                     .collect(),
             ),
             _ => None,
@@ -100,10 +125,10 @@ impl Value {
         for k in map.keys() {
             match k {
                 Self::Int(i) if *i == want => want += 1,
-                _ => return Self::Fun(map),
+                _ => return Self::Fun(Rc::new(map)),
             }
         }
-        Self::Tuple(map.into_values().collect())
+        Self::Tuple(Rc::new(map.into_values().collect()))
     }
 
     /// Whether this is `TRUE`.

@@ -175,7 +175,7 @@ fn decode_at(
         SortKind::String => {
             let v = model.eval(term, tm);
             match tm.get(v).map(|t| t.kind.clone()) {
-                Some(TermKind::StringLit(s)) => Ok(Value::Str(s)),
+                Some(TermKind::StringLit(s)) => Ok(Value::str(s)),
                 _ => Err(DecodeError::Undecided(
                     "a string the model did not decide".into(),
                 )),
@@ -235,7 +235,7 @@ fn decode_at(
                 let at = tm.mk_select(fun, idx);
                 items.push(decode_at(at, elem, None, model, tm, depth + 1)?);
             }
-            Ok(Value::Tuple(items))
+            Ok(Value::tuple(items))
         }
         // A tuple or a record. Which one is told by the selector names, not by
         // the sort: `crate::sorts` prefixes a tuple component `@t` and a record
@@ -345,7 +345,7 @@ fn decode_at(
                 ));
             }
             if parts.iter().all(|(n, _)| n.starts_with("@t")) {
-                return Ok(Value::Tuple(parts.into_iter().map(|(_, v)| v).collect()));
+                return Ok(Value::tuple(parts.into_iter().map(|(_, v)| v).collect()));
             }
             let mut out = BTreeMap::new();
             for (n, v) in parts {
@@ -356,14 +356,14 @@ fn decode_at(
                 };
                 out.insert(field.to_string(), v);
             }
-            Ok(Value::Record(out))
+            Ok(Value::record(out))
         }
         SortKind::Set(elem) => {
             let v = model.eval(term, tm);
             let mut out = BTreeSet::new();
             let mut terms = Vec::new();
             collect_set(v, elem, model, tm, depth, &mut out, &mut terms)?;
-            Ok(Value::Set(out))
+            Ok(Value::set(out))
         }
         // An SMT array is a graph and nothing else, so the domain has to come
         // from the companion term. Every point of it is selected and decoded;
@@ -464,7 +464,7 @@ fn decode_at(
             // is the whole of it – and a name is what a TLA+ model value is.
             let v = model.eval(term, tm);
             match tm.get(v).map(|t| t.kind.clone()) {
-                Some(TermKind::Var(sym)) => Ok(Value::Str(tm.resolve_str(sym).to_string())),
+                Some(TermKind::Var(sym)) => Ok(Value::str(tm.resolve_str(sym))),
                 _ => Err(DecodeError::Undecided(
                     "an uninterpreted value the model did not decide".into(),
                 )),
@@ -688,8 +688,8 @@ fn default_at(sort: SortId, tm: &mut TermManager, depth: usize) -> Option<Value>
     match tm.sorts.get(sort).map(|s| s.kind.clone())? {
         SortKind::Bool => Some(Value::Bool(false)),
         SortKind::Int => Some(Value::Int(0)),
-        SortKind::String => Some(Value::Str(String::new())),
-        SortKind::Set(_) => Some(Value::Set(BTreeSet::new())),
+        SortKind::String => Some(Value::str("")),
+        SortKind::Set(_) => Some(Value::set([])),
         SortKind::Array { .. } => Some(Value::fun(BTreeMap::new())),
         SortKind::Datatype(_) => {
             let fields = struct_fields(sort, tm)?;
@@ -698,13 +698,13 @@ fn default_at(sort: SortId, tm: &mut TermManager, depth: usize) -> Option<Value>
                 parts.push((name.clone(), default_at(*fs, tm, depth + 1)?));
             }
             if parts.iter().all(|(n, _)| n.starts_with("@t")) {
-                return Some(Value::Tuple(parts.into_iter().map(|(_, v)| v).collect()));
+                return Some(Value::tuple(parts.into_iter().map(|(_, v)| v).collect()));
             }
             let mut out = BTreeMap::new();
             for (n, v) in parts {
                 out.insert(n.strip_prefix("@f")?.to_string(), v);
             }
-            Some(Value::Record(out))
+            Some(Value::record(out))
         }
         _ => None,
     }
