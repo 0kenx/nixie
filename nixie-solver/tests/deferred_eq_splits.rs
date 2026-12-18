@@ -17,6 +17,15 @@
 //! QF_UFLIA defers only under its knob (the first slice's whole-logic
 //! measurement lost 58 satisfiable Wisa goals there), so the goals under it
 //! run on a context that turns the knob on; the rest on the default one.
+//!
+//! Two of the losses had a cause of their own, and the last four tests pin
+//! the repairs.  A committed disequality on a deferred pair that arithmetic
+//! holds no value for was never demanded: the model builder completed the
+//! free side with a default the function certificate refuses.  And the
+//! congruence-gap repair saw no gap between two applications whose arguments
+//! it could not value – an argument that is itself an application, or one
+//! the closure already merged – nor between applications arithmetic does
+//! not value; that hole is `main`'s own, with no deferral in play.
 
 use nixie_solver::{Context, SolverConfig};
 
@@ -240,4 +249,99 @@ fn a_collision_the_bounds_leave_room_to_fix_takes_its_split_and_stays_sat() {
         );
         assert_eq!(output, vec!["sat"], "{logic}");
     }
+}
+
+/// A committed disequality between two applications arithmetic never valued
+/// (QF_UFIDL, the default configuration).  Each application's only constraint
+/// is this disequality, so neither has a tableau column: the final check
+/// must demand the split rather than read "no value" as "apart", or the
+/// builder's default `0` for both is what the certificate sees.
+#[test]
+fn a_disequality_of_two_unvalued_applications_is_witnessed_by_arithmetic() {
+    let output = run(r#"
+        (set-logic QF_UFIDL)
+        (declare-const x Int)
+        (declare-const y Int)
+        (declare-fun f0 (Int) Int)
+        (declare-fun f1 (Int) Int)
+        (declare-fun p (Int) Bool)
+        (assert (and (p (f1 (ite (not (= x x)) y y)))
+                     (p y)
+                     (or (ite (not (= (f1 (f1 x)) (f1 y)))
+                              (not (= y y))
+                              (>= (f1 y) (f0 (- y x))))
+                         (not (p (f1 (f0 x)))))))
+        (check-sat)
+    "#);
+    assert_eq!(output, vec!["sat"]);
+}
+
+/// A congruence gap behind application-valued arguments, with no deferral
+/// in play (QF_UFLIA, the default configuration).  `g0 (g0 y x) …` and
+/// `g0 (g0 x x) …` co-locate whenever the inner applications read alike; the
+/// repair used to compare those arguments by a term walk that values no
+/// application, dismissed the pair, and the candidate's function table
+/// read one point of `g0` two ways: `unknown` on a satisfiable goal.
+#[test]
+fn a_congruence_gap_behind_application_valued_arguments_is_repaired() {
+    let output = run(r#"
+        (set-logic QF_UFLIA)
+        (declare-const x Int)
+        (declare-const y Int)
+        (declare-const z Int)
+        (declare-fun g0 (Int Int) Int)
+        (declare-fun p (Int) Bool)
+        (assert (and (or (> 0 (g0 (g0 y x) (+ z x)))
+                         (distinct (g0 (g0 x x) (+ x y)) 0))
+                     (> (g0 (g0 y y) (g0 x y)) y)))
+        (check-sat)
+    "#);
+    assert_eq!(output, vec!["sat"]);
+}
+
+/// The gap next to a merged argument, under the QF_UFLIA knob.  With `x = f0 x`
+/// committed the applications `g0 1 (f0 x)` and `g0 x x` take equal-valued
+/// arguments while the goal forces their results apart; the first one sits
+/// only under `distinct`, so arithmetic has no value for it.  The first
+/// slice's build published a model whose `g0` table gave that one point two
+/// results, and the printed-model check refused it.
+#[test]
+fn a_free_application_beside_its_argument_equal_twin_keeps_the_goal_sat() {
+    let output = run_deferring(
+        "QF_UFLIA",
+        r#"
+        (set-logic QF_UFLIA)
+        (declare-const x Int)
+        (declare-fun f0 (Int) Int)
+        (declare-fun f1 (Int) Int)
+        (declare-fun g0 (Int Int) Int)
+        (declare-fun p (Int) Bool)
+        (assert (and (distinct 0 (+ (ite (= x x) x x) x) (f1 (f1 x)))
+                     (and (distinct (+ (f1 x) x) (f0 x) (g0 1 (f0 x)))
+                          (and (= (f0 (f0 x))
+                                  (ite (not (= x (f0 x)))
+                                       (ite (distinct x x x) x x)
+                                       (g0 x x)))
+                               (= (+ (f0 x) 1) (f1 x))))
+                     (distinct (ite (> x (f1 x)) -1 (f1 x))
+                               x
+                               (g0 (+ x x) (g0 x x)))))
+        (check-sat)
+    "#,
+    );
+    assert_eq!(output, vec!["sat"]);
+}
+
+/// A Wisa goal under the QF_UFLIA knob: the first slice's build answered
+/// `unknown` here in 951 conflicts, its candidate carrying a `select_format`
+/// application the builder had completed with a default.
+#[test]
+fn a_wisa_goal_keeps_its_answer_under_the_qf_uflia_knob() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/wisa_xs-08-06-4-5-4-1.smt2"
+    );
+    let script = std::fs::read_to_string(path).expect("fixture wisa_xs-08-06-4-5-4-1.smt2");
+    let output = run_deferring("QF_UFLIA", &script);
+    assert_eq!(output, vec!["sat"]);
 }

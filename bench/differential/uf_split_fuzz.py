@@ -11,6 +11,10 @@ model shows it is wanted.
 Every decisive verdict is diffed against z3, and every nixie `sat` has its
 model checked by z3 (even when z3 also says `sat`: a verdict can agree
 while the model is wrong).  nixie `unknown` is counted, never a failure.
+With `UF_FUZZ_SAVE_UNKNOWN=<dir>` each goal nixie answers `unknown` while
+z3 decides is written to `<dir>/<seed>-<n>.smt2`, to be minimized and
+pinned.  Instances are a function of the seed alone, so two builds run on
+one seed produce the same goals: a directory per build, and `diff`.
 
 Usage: python3 bench/differential/uf_split_fuzz.py [path-to-nixie] [N] [SEED]
 """
@@ -147,7 +151,7 @@ def model_defs(model):
 
 stats = collections.Counter()
 bad = []
-for _ in range(N):
+for n in range(N):
     logic = random.choice(["QF_UFLIA", "QF_UFIDL"])
     src = Gen(logic).goal()
     with tempfile.NamedTemporaryFile("w", suffix=".smt2", delete=False) as f:
@@ -190,6 +194,11 @@ for _ in range(N):
                     bad.append(("MODEL", src + defs, "sat", f"z3 says {mv} of the model"))
         if nz == "unknown" and zv in ("sat", "unsat"):
             stats["gap_vs_decisive"] += 1
+            save_unknown = os.environ.get("UF_FUZZ_SAVE_UNKNOWN")
+            if save_unknown:
+                os.makedirs(save_unknown, exist_ok=True)
+                with open(os.path.join(save_unknown, f"{SEED}-{n}.smt2"), "w") as g:
+                    g.write(src + "(check-sat)\n")
     finally:
         os.unlink(path)
         os.unlink(zpath)

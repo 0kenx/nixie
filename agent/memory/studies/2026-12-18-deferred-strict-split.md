@@ -107,7 +107,9 @@ issue's step 4: passive-only classes take fresh distinct model values), not
 this one's.
 
 So QF_UFIDL, where the whole logic was measured and nothing was lost, takes
-the rule by default, and QF_UFLIA keeps it under a knob.
+the rule by default, and QF_UFLIA keeps it under a knob.  Both losses were root-caused the same day and repaired
+(`2026-12-18-deferred-split-wisa-losses.md`): all 44 `Wisa` goals answer
+again and one `wisas` cell is the remaining loss.
 
 ## New atoms
 

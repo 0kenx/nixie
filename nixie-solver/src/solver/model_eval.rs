@@ -1293,13 +1293,25 @@ impl Solver {
     }
 
     /// Whether the current model gives two same-function applications
-    /// equal-valued arguments but divergent results.  Argument values fold
-    /// from the tableau (`ArithSolver::value`, plus a linear walk for
-    /// expressions that were never asserted – the numarg abstraction means
-    /// most arguments arrive as `__nixie_numarg_N` proxy vars, whose
-    /// defining equalities give them values); application values read
-    /// `ArithSolver::value` directly (integer-sorted applications inside
-    /// arithmetic contexts are interned as tableau variables).
+    /// equal-valued arguments but divergent results.  A term's value is
+    /// `ArithSolver::value`, else a linear walk for an expression that was
+    /// never asserted (the numarg abstraction means most arguments arrive
+    /// as `__nixie_numarg_N` proxy vars, whose defining equalities give
+    /// them values); two argument nodes the congruence closure already
+    /// merged are co-located whatever a term walk makes of them.
+    ///
+    /// The results diverge when arithmetic values both and differs.  An
+    /// application that occurs only under `distinct` never enters the
+    /// tableau, and the model builder is then free to value it apart from
+    /// its argument-equal twin – the printed function table gets one key
+    /// twice and refuses the model.  So where arithmetic values at most
+    /// one of the two, they diverge when an asserted disequality has a foot
+    /// in each class (`are_proven_disequal`), or joins the free one's class
+    /// to a term valued like the pinned one: the tie between the pinned
+    /// twin and that term is then arithmetic's (an `ite` definition, a
+    /// tableau equation), not a merge the closure knows.  The split is the
+    /// first argument pair still open (not one term, not merged): a pair
+    /// the closure already decided cannot be decided again.
     fn congruence_gap_splits(&self, manager: &TermManager) -> Vec<(TermId, TermId)> {
         const MAX_PAIRS: usize = 4096;
 
@@ -1313,6 +1325,25 @@ impl Solver {
                 by_func.entry(f).or_default().push(a);
             }
         }
+        let value_of = |t: TermId| {
+            self.arith
+                .value(t)
+                .map(LinVal::from_narrow)
+                .or_else(|| eval_linear(t, &self.arith, manager, 0))
+        };
+        let diseqs: Vec<(u32, u32, Option<LinVal>, Option<LinVal>)> = self
+            .euf
+            .live_diseq_pairs()
+            .into_iter()
+            .filter_map(|(u, v)| {
+                Some((
+                    self.euf.term_to_node(u)?,
+                    self.euf.term_to_node(v)?,
+                    value_of(u),
+                    value_of(v),
+                ))
+            })
+            .collect();
         let mut probed = 0usize;
         let mut splits: Vec<(TermId, TermId)> = Vec::new();
         'outer: for group in by_func.values() {
@@ -1338,19 +1369,20 @@ impl Solver {
                         continue;
                     };
                     let mut all_equal = true;
+                    let mut open: Option<(TermId, TermId)> = None;
                     for (&x, &y) in ka.iter().zip(kb.iter()) {
                         let (Some(tx), Some(ty)) = (self.euf.node_term(x), self.euf.node_term(y))
                         else {
                             all_equal = false;
                             break;
                         };
-                        if tx == ty {
+                        if tx == ty || self.euf.are_equal_immutable(x, y) {
                             continue;
                         }
-                        let (Some(vx), Some(vy)) = (
-                            eval_linear(tx, &self.arith, manager, 0),
-                            eval_linear(ty, &self.arith, manager, 0),
-                        ) else {
+                        if open.is_none() {
+                            open = Some((tx, ty));
+                        }
+                        let (Some(vx), Some(vy)) = (value_of(tx), value_of(ty)) else {
                             all_equal = false;
                             break;
                         };
@@ -1366,12 +1398,22 @@ impl Solver {
                     // values: the pair must be DECIDED (a merge forces the
                     // congruence conflict; a separation changes the argument
                     // model) – blocking the projection cannot invent either.
-                    if let (Some(va), Some(vb)) = (self.arith.value(ta), self.arith.value(tb))
-                        && va != vb
-                        && let (Some(tx0), Some(ty0)) =
-                            (self.euf.node_term(ka[0]), self.euf.node_term(kb[0]))
-                        && tx0 != ty0
-                    {
+                    let divergent = match (value_of(ta), value_of(tb)) {
+                        (Some(va), Some(vb)) => va != vb,
+                        (va, vb) => {
+                            let (free, pinned) = if va.is_none() { (a, vb) } else { (b, va) };
+                            self.euf.are_proven_disequal(a, b)
+                                || pinned.is_some_and(|pinned| {
+                                    diseqs.iter().any(|&(u, v, ref vu, ref vv)| {
+                                        (self.euf.are_equal_immutable(u, free)
+                                            && vv.as_ref() == Some(&pinned))
+                                            || (self.euf.are_equal_immutable(v, free)
+                                                && vu.as_ref() == Some(&pinned))
+                                    })
+                                })
+                        }
+                    };
+                    if divergent && let Some((tx0, ty0)) = open {
                         splits.push((tx0, ty0));
                     }
                 }

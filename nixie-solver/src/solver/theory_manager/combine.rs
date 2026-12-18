@@ -1032,8 +1032,14 @@ impl<'a> TheoryManager<'a> {
     /// solver emits the trichotomy (`Solver::refine_colocated_splits`) and
     /// the search orders the pair.  Until the clause exists arithmetic has
     /// no word on the disequality, so a model that separates the pair
-    /// needs nothing; one that collides it gets the split.  Returns whether
-    /// anything was proposed.
+    /// needs nothing; one that collides it gets the split.
+    ///
+    /// A side without an arithmetic value is not a separation either: the
+    /// term's only constraint was this disequality's strict atom, nothing
+    /// else gave it a tableau column, and the model builder would complete
+    /// it with a default that the function certificate refuses (the Wisa
+    /// goals `main` answers and the first deferred build did not).  Such a
+    /// pair is proposed too.  Returns whether anything was proposed.
     fn propose_deferred_diseq_splits(&mut self) -> bool {
         if self.deferred_eq_splits.is_empty() {
             return false;
@@ -1050,17 +1056,17 @@ impl<'a> TheoryManager<'a> {
         pairs.dedup();
         const MAX_PROPOSALS: usize = 256;
         let mut proposed = 0usize;
+        let mut unvalued = 0usize;
         for (a, b) in pairs {
             if proposed >= MAX_PROPOSALS {
                 break;
             }
-            let (Some(va), Some(vb)) =
-                (self.arith_value_with_pins(a), self.arith_value_with_pins(b))
-            else {
+            let (va, vb) = (self.arith_value_with_pins(a), self.arith_value_with_pins(b));
+            if matches!((va, vb), (Some(x), Some(y)) if x != y) {
                 continue;
-            };
-            if va != vb {
-                continue;
+            }
+            if va.is_none() || vb.is_none() {
+                unvalued += 1;
             }
             if self.colocated_split_proposed.insert((a, b)) {
                 self.colocated_split_pairs.push((a, b));
@@ -1070,7 +1076,7 @@ impl<'a> TheoryManager<'a> {
         if proposed > 0 {
             tracing::debug!(
                 target: "nixie_solver::eq_defer",
-                "eq_defer: a final check proposes {proposed} deferred splits ({} deferred)",
+                "eq_defer: a final check proposes {proposed} deferred splits, {unvalued} with a side arithmetic does not value ({} deferred)",
                 self.deferred_eq_splits.len()
             );
         }
