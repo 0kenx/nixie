@@ -306,7 +306,7 @@ pub fn lower<'a>(
                         let value = eval
                             .eval(part)
                             .map_err(|e| format!("`{}`: {e}", clause.rendered))?;
-                        bindings.push((Name(id.name.clone()), value));
+                        bindings.push((Name::from(id.name.clone()), value));
                         low.bind_constant(&id.name, Rc::clone(part));
                     }
                 }
@@ -465,7 +465,7 @@ pub(crate) fn taken_on(instances: &[Instance], a: &State, b: &State) -> Result<V
     for inst in instances {
         let mut env = a.clone();
         for (name, value) in &inst.bindings {
-            env.insert(name.as_str().to_string(), value.clone());
+            env.insert(name.clone(), value.clone());
         }
         match ev.eval_action(&inst.step, &env, b) {
             Ok(Value::Bool(b)) => out.push(b),
@@ -506,7 +506,9 @@ pub(crate) fn value_literal(
         (Value::Str(s), SortKind::String) => Kera::Str(s.to_string()).rc(),
         // A value of an uninterpreted sort is its name, as it was when the
         // specification declared it.
-        (Value::Str(name), SortKind::Uninterpreted(_)) => Kera::Var(Name(name.to_string())).rc(),
+        (Value::Str(name), SortKind::Uninterpreted(_)) => {
+            Kera::Var(Name::from(name.to_string())).rc()
+        }
         (Value::Set(xs), SortKind::Set(e)) => {
             let mut parts = Vec::with_capacity(xs.len());
             for x in xs.iter() {
@@ -534,7 +536,7 @@ pub(crate) fn value_literal(
             // `[k \in {k1, …} |-> IF k = k1 THEN v1 ELSE … ]`: the keys are
             // the whole domain, so the last `ELSE` is never read.
             *fresh += 1;
-            let var = Name(format!("{AUX_PREFIX}k{fresh}"));
+            let var = Name::from(format!("{AUX_PREFIX}k{fresh}"));
             let var_node = Kera::Var(var.clone()).rc();
             encoder.declare_node_sort(&var_node, *domain);
             let mut keys = Vec::with_capacity(map.len());
@@ -613,6 +615,7 @@ pub fn literals_of(
     let mut lits: HashMap<Name, KeraRef> = HashMap::new();
     let mut fresh = 0u32;
     for (name, value) in state {
+        let name = name.as_str();
         // A skolem witness is "some member at this step": the existential it
         // stands for is the query's to answer anew. The lasso's own
         // bookkeeping is not the specification's state.
@@ -636,7 +639,7 @@ pub fn literals_of(
                  cannot be pinned into the fairness condition's action"
             ));
         };
-        lits.insert(Name(name.clone()), lit);
+        lits.insert(Name::from(name), lit);
     }
     Ok(lits)
 }

@@ -226,7 +226,7 @@ impl<'a> Lowerer<'a> {
 
     pub(crate) fn fresh_name(&mut self, base: &str) -> Name {
         self.fresh += 1;
-        Name(format!("{base}#{}", self.fresh))
+        Name::from(format!("{base}#{}", self.fresh))
     }
 
     /// `t` with every binder in it renamed to a fresh name, occurrences
@@ -249,7 +249,7 @@ impl<'a> Lowerer<'a> {
         }
         let mut renames: std::collections::HashMap<Name, Name> = std::collections::HashMap::new();
         for b in binders {
-            let fresh = self.fresh_name(&b.0);
+            let fresh = self.fresh_name(b.as_str());
             renames.insert(b, fresh);
         }
         super::alpha_rename(t, &renames)

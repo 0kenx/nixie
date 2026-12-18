@@ -47,7 +47,7 @@ fn states(src: &str, depth: u32) -> Vec<Vec<(String, Value)>> {
         .iter()
         .map(|s| {
             let mut v: Vec<(String, Value)> =
-                s.iter().map(|(k, x)| (k.clone(), x.clone())).collect();
+                s.iter().map(|(k, x)| (k.to_string(), x.clone())).collect();
             v.sort_by(|a, b| a.0.cmp(&b.0));
             v
         })

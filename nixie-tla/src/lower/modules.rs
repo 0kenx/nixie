@@ -579,7 +579,9 @@ impl<'a> Lowerer<'a> {
         if let Some(m) = source
             && self.declares_in_closure(m, name)
         {
-            return Ok(SubstSource::Value(Kera::Var(Name(name.to_string())).rc()));
+            return Ok(SubstSource::Value(
+                Kera::Var(Name::from(name.to_string())).rc(),
+            ));
         }
         Err(LowerError::unsupported(
             &format!("`{name}`"),

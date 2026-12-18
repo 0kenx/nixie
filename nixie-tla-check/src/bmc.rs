@@ -1269,7 +1269,7 @@ impl Bmc {
                         name: name.clone(),
                         why: e.to_string(),
                     })?;
-                trace_params.insert(name.clone(), Name(def.params[0].name.name.clone()));
+                trace_params.insert(name.clone(), Name::from(def.params[0].name.name.clone()));
                 invs.push((name, body));
             } else {
                 invs.push((
@@ -1749,7 +1749,7 @@ impl Bmc {
                 .and_then(|(_, sig, _)| sig.params.first().cloned());
             let id = inf
                 .free_names()
-                .find(|(n, _)| *n == param.0)
+                .find(|(n, _)| *n == param.as_str())
                 .map(|(_, id)| id);
             let typed = match annotated {
                 Some(ty) => Some(ty),
@@ -1821,7 +1821,7 @@ impl Bmc {
         names.sort();
         // A trace invariant's parameter is no name to declare: it is bound,
         // per step, to the trace so far, a value with its own sort.
-        names.retain(|(n, _)| !trace_params.values().any(|p| p.0 == *n));
+        names.retain(|(n, _)| !trace_params.values().any(|p| p.as_str() == n.as_str()));
         // What the encoder is told about the specification, kept beside it:
         // a twin of the encoder for another term manager is built from this
         // (issue #157) – a sort is a manager's own, so the twin re-derives
@@ -3998,7 +3998,7 @@ impl Bmc {
                 return false;
             };
             for (name, value) in state {
-                let Some(t) = self.encoder.var_at(name, step) else {
+                let Some(t) = self.encoder.var_at(name.as_str(), step) else {
                     continue;
                 };
                 let Some(sort) = tm.get(t).map(|d| d.sort) else {
@@ -4131,7 +4131,7 @@ impl Bmc {
         let in_loop = |encoder: &mut Encoder, p: u32, tm: &mut TermManager| -> Option<TermId> {
             encoder
                 .encode_at(
-                    &Kera::Var(nixie_tla::Name(crate::temporal::IN_LOOP.into())).rc(),
+                    &Kera::Var(nixie_tla::Name::from(crate::temporal::IN_LOOP)).rc(),
                     p,
                     tm,
                 )
@@ -4145,13 +4145,13 @@ impl Bmc {
          -> Option<TermId> {
             let mut same: Vec<TermId> = Vec::with_capacity(spec_vars.len());
             for name in &spec_vars {
-                let lit = sigma.get(&Name(name.clone()))?;
+                let lit = sigma.get(&Name::from(name.clone()))?;
                 // The variable at `p`, created if the unrolling never
                 // mentioned it there: an unmentioned variable is free at
                 // that position, and the clause must still speak about it
                 // to be evidence about the cycle.
                 let var = encoder
-                    .encode_at(&Kera::Var(Name(name.clone())).rc(), p, tm)
+                    .encode_at(&Kera::Var(Name::from(name.clone())).rc(), p, tm)
                     .ok()?;
                 let value = encoder.encode_at(lit, p, tm).ok()?;
                 same.push(tm.mk_eq(var, value));
@@ -4220,7 +4220,7 @@ impl Bmc {
             };
             conj.push(close);
             // No step of the loop took this instance's action.
-            let taken = Kera::Var(nixie_tla::Name(format!(
+            let taken = Kera::Var(nixie_tla::Name::from(format!(
                 "{}taken_{i}",
                 crate::fairness::AUX_PREFIX
             )))
@@ -4339,7 +4339,7 @@ impl Bmc {
         let same = |a: &State, b: &State| {
             self.spec_variables()
                 .into_iter()
-                .all(|n| a.get(&n) == b.get(&n))
+                .all(|n| a.get(&nixie_tla::Name::from(&n)) == b.get(&nixie_tla::Name::from(&n)))
         };
         let mut n = 0usize;
         for pair in cycle.windows(2) {
@@ -4460,7 +4460,7 @@ impl Bmc {
                     }
                     Err(e) => return Err(format!("`{n}` in state {step}: {e}")),
                 };
-                st.insert(n.clone(), v);
+                st.insert(nixie_tla::Name::from(n), v);
             }
             states.push(st);
         }
@@ -4488,7 +4488,7 @@ impl Bmc {
             };
             let d = self.encoder.domain_at(n, step);
             let v = crate::trace::decode(t, d, model, tm).ok()?;
-            st.insert(n.clone(), v);
+            st.insert(nixie_tla::Name::from(n), v);
         }
         Some(st)
     }
@@ -4551,8 +4551,8 @@ impl Bmc {
                 // The state the walk stands in, pinned.
                 let standing: Vec<(String, nixie_tla::Value)> = trace.states[(step - 1) as usize]
                     .iter()
-                    .filter(|(n, _)| self.encoder.is_state(n))
-                    .map(|(n, v)| (n.clone(), v.clone()))
+                    .filter(|(n, _)| self.encoder.is_state(n.as_str()))
+                    .map(|(n, v)| (n.to_string(), v.clone()))
                     .collect();
                 for p in &constants {
                     solver.assert(*p, tm);
@@ -4609,8 +4609,8 @@ impl Bmc {
             let state = self.read_state(model, step, tm)?;
             if step == 0 {
                 for (n, v) in &state {
-                    if !self.encoder.is_state(n)
-                        && let Some(p) = self.pin(n, 0, v, tm)
+                    if !self.encoder.is_state(n.as_str())
+                        && let Some(p) = self.pin(n.as_str(), 0, v, tm)
                     {
                         constants.push(p);
                     }
@@ -4707,7 +4707,7 @@ impl Bmc {
                 // the model read back; the last state's own variables are
                 // the env, as for any state invariant.
                 let mut env = last.clone();
-                env.insert(param.0.clone(), self.trace_history(trace));
+                env.insert(param.clone(), self.trace_history(trace));
                 ev.eval_state(inv, &env).map_err(|e| e.to_string())
             } else if self.action_invariant_names.contains(name) {
                 match trace.states.windows(2).next_back() {
@@ -4772,7 +4772,11 @@ impl Bmc {
             nixie_tla::Value::record(
                 self.state_vars
                     .iter()
-                    .filter_map(|v| state.get(v).map(|x| (v.clone(), x.clone())))
+                    .filter_map(|v| {
+                        state
+                            .get(&nixie_tla::Name::from(v))
+                            .map(|x| (v.clone(), x.clone()))
+                    })
                     .collect(),
             )
         });
@@ -4984,7 +4988,7 @@ fn loop_start(trace: &Trace) -> Option<usize> {
     trace
         .states
         .iter()
-        .position(|st| matches!(st.get(crate::temporal::IN_LOOP), Some(v) if v == &nixie_tla::Value::Bool(true)))
+        .position(|st| matches!(st.get(&nixie_tla::Name::from(crate::temporal::IN_LOOP)), Some(v) if v == &nixie_tla::Value::Bool(true)))
 }
 
 /// Every empty-set literal reachable from `root`.
@@ -5214,7 +5218,7 @@ pub(crate) fn stutter_step<'a>(
             let parts: Vec<KeraRef> = vars
                 .iter()
                 .map(|name| {
-                    let x = Kera::Var(Name(name.clone())).rc();
+                    let x = Kera::Var(Name::from(name.clone())).rc();
                     kernel_eq(Rc::clone(&x), Kera::Prime(x).rc())
                 })
                 .collect();
@@ -5332,7 +5336,7 @@ pub(crate) fn ground_bindings(
             Kera::And(xs) => stack.extend(xs.iter().cloned()),
             Kera::Eq(a, b) => {
                 let named = |x: &KeraRef| match x.as_ref() {
-                    Kera::Var(n) if declared.contains(n.as_str()) => Some(n.0.clone()),
+                    Kera::Var(n) if declared.contains(n.as_str()) => Some(n.as_str().to_string()),
                     _ => None,
                 };
                 if let Some(n) = named(a) {

@@ -955,7 +955,7 @@ fn elements(
                 let domain = Kera::SetEnum(keys.iter().map(Rc::clone).collect()).rc();
                 let mut choice = vec![0usize; keys.len()];
                 for n in 0..count {
-                    let var = nixie_tla::kera::Name(format!("@fs_{n}"));
+                    let var = nixie_tla::kera::Name::from(format!("@fs_{n}"));
                     // `ite(x = k1, v1, ite(x = k2, v2, … x))`, built from the end.
                     let mut body = Kera::Var(var.clone()).rc();
                     for (k, c) in keys.iter().zip(choice.iter()).rev() {

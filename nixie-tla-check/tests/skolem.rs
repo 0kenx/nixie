@@ -185,14 +185,14 @@ Inv  == x # 5
     let witness = |i: usize| {
         trace.states[i]
             .iter()
-            .find(|(n, _)| nixie_tla::lower::is_skolem_witness(n))
+            .find(|(n, _)| nixie_tla::lower::is_skolem_witness(n.as_str()))
             .map(|(_, v)| v.clone())
     };
     let (first, second) = (witness(0), witness(1));
     assert!(matches!(first, Some(nixie_tla::Value::Int(_))), "{trace:?}");
     assert_ne!(first, second, "one witness per step: {trace:?}");
     assert!(
-        matches!(trace.states[2].get("x"), Some(nixie_tla::Value::Int(i)) if *i == 5.into()),
+        matches!(trace.states[2].get(&nixie_tla::Name::from("x")), Some(nixie_tla::Value::Int(i)) if *i == 5.into()),
         "{trace:?}"
     );
     // A witness is the encoding's own name, not a parameter of the

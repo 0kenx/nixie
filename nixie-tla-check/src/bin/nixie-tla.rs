@@ -2055,7 +2055,11 @@ fn run_explicit(
             );
         }
     }
-    let vars = prepared.variables().to_vec();
+    let vars: Vec<String> = prepared
+        .variables()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     let source = args.spec.display().to_string();
     let write = |trace: &nixie_tla_check::trace::Trace, violated: Vec<String>, loop_start| {
         let Some(dir) = args.out_dir.as_ref().or(args.run_dir.as_ref()) else {

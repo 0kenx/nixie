@@ -145,7 +145,7 @@ pub(crate) enum States {
 #[derive(Debug, Default)]
 pub(crate) struct Collapsed {
     /// The variables, in row order.
-    pub(crate) vars: Vec<String>,
+    pub(crate) vars: Vec<nixie_tla::Name>,
     /// Per variable: its distinct values.
     pub(crate) tables: Vec<Vec<Rc<Value>>>,
     /// Per state: the index of each variable's value in its table.
@@ -175,7 +175,7 @@ impl States {
                 .iter()
                 .zip(c.rows[i].iter())
                 .zip(&c.tables)
-                .map(|((name, &ix), table)| (name.clone(), Value::clone(&table[ix as usize])))
+                .map(|((name, &ix), table)| (name.to_string(), Value::clone(&table[ix as usize])))
                 .collect(),
         }
     }
@@ -193,17 +193,17 @@ impl States {
         i: usize,
         only: Option<&HashSet<String>>,
     ) -> State {
-        let wanted = |k: &String| only.is_none_or(|o| o.contains(k));
+        let wanted = |k: &str| only.is_none_or(|o| o.contains(k));
         let mut env = consts.clone();
         match self {
             Self::Nodes(v) => env.extend(
                 v[i].iter()
                     .filter(|(k, _)| wanted(k))
-                    .map(|(k, x)| (k.clone(), x.clone())),
+                    .map(|(k, x)| (nixie_tla::Name::from(k), x.clone())),
             ),
             Self::Collapsed(c) => {
                 for ((name, &ix), table) in c.vars.iter().zip(c.rows[i].iter()).zip(&c.tables) {
-                    if wanted(name) {
+                    if wanted(name.as_str()) {
                         env.insert(name.clone(), Value::clone(&table[ix as usize]));
                     }
                 }
@@ -267,7 +267,7 @@ impl<'g> Envs<'g> {
                         }
                         match k.as_ref() {
                             Kera::Var(n) => {
-                                names.insert(n.0.clone());
+                                names.insert(n.as_str().to_string());
                             }
                             Kera::RecCall { .. } | Kera::Enabled(_) => all = true,
                             _ => {}
@@ -531,7 +531,7 @@ impl Bmc {
                 // its set) is no constant to read; one the evaluation needs
                 // and cannot have is caught there, by name.
                 if let Some(v) = ctx.decode_one(c, 0, &first)? {
-                    constant_values.insert(c.clone(), v);
+                    constant_values.insert(nixie_tla::Name::from(c), v);
                 }
             }
             enumerate_successors(&mut ctx, &lasso.transition, &mut graph, max_states)?;
@@ -791,7 +791,7 @@ impl Context<'_> {
                          cannot be pinned into the transition relation"
                     )
                 })?;
-            lits.insert(Name(name.clone()), lit);
+            lits.insert(Name::from(name.clone()), lit);
         }
         Ok(lits)
     }
@@ -2274,15 +2274,15 @@ pub(crate) fn explicit_trace(graph: &Graph, walk: &Walk, consts: &Constants) -> 
         if i == 0
             && let Some(w) = graph.init_witness.get(&s)
         {
-            st.extend(w.iter().map(|(k, v)| (k.clone(), v.clone())));
+            st.extend(w.iter().map(|(k, v)| (nixie_tla::Name::from(k), v.clone())));
         }
         if let Some(&e) = walk.steps.get(i)
             && let Some(w) = graph.edge_witness.get(e)
         {
-            st.extend(w.iter().map(|(k, v)| (k.clone(), v.clone())));
+            st.extend(w.iter().map(|(k, v)| (nixie_tla::Name::from(k), v.clone())));
         }
         st.insert(
-            crate::temporal::IN_LOOP.to_string(),
+            nixie_tla::Name::from(crate::temporal::IN_LOOP),
             Value::Bool(i >= walk.cycle_at),
         );
         states.push(st);

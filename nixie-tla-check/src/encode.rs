@@ -461,7 +461,7 @@ impl Encoder {
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
         self.step = step;
-        let out = self.value(&Kera::Var(Name(var.to_string())).rc(), tm);
+        let out = self.value(&Kera::Var(Name::from(var.to_string())).rc(), tm);
         self.step = 0;
         out
     }
@@ -1656,7 +1656,7 @@ impl Encoder {
                             "`VariantFilter` on a variant row without the tag `{tag}`"
                         ))
                     })?;
-                let wname = Name(format!("@@q{}_w", self.fresh));
+                let wname = Name::from(format!("@@q{}_w", self.fresh));
                 self.fresh = self.fresh.wrapping_add(1);
                 let w = tm.mk_var(wname.as_str(), base_sort);
                 let w_term = Rc::new(Kera::Var(wname.clone()));
@@ -1733,9 +1733,9 @@ impl Encoder {
             .map_err(|_| EncodeError::NotEnumerable(why.to_string()))?;
         // A name no state variable or witness can carry: the reserved
         // prefix keeps the two apart in the decoder.
-        let name = Name(format!("@@q{}_{}", self.fresh, var.0));
+        let name = Name::from(format!("@@q{}_{}", self.fresh, var));
         self.fresh = self.fresh.wrapping_add(1);
-        let x = tm.mk_var(&name.0, elem_sort);
+        let x = tm.mk_var(name.as_str(), elem_sort);
         let v = Rc::new(Kera::Var(var.clone()));
         let saved = self.bound.insert(var.clone(), Rc::new(Value::Scalar(x)));
         // Membership through the domain's structure: the native set, the
@@ -1769,10 +1769,10 @@ impl Encoder {
         let q = if universal {
             let not_in = tm.mk_not(in_set);
             let guarded = tm.mk_or([not_in, b]);
-            tm.mk_forall([(name.0.as_str(), elem_sort)], guarded)
+            tm.mk_forall([(name.as_str(), elem_sort)], guarded)
         } else {
             let guarded = tm.mk_and([in_set, b]);
-            tm.mk_exists([(name.0.as_str(), elem_sort)], guarded)
+            tm.mk_exists([(name.as_str(), elem_sort)], guarded)
         };
         scalar(q)
     }
@@ -2483,7 +2483,7 @@ impl Encoder {
     /// term, an arena candidate list – and reproducing the choice at a second
     /// site is how the two drift apart.
     fn membership(&mut self, v: Rc<Value>, set: &KeraRef, tm: &mut TermManager) -> Result<TermId> {
-        let name = Name(format!("@img{}", self.fresh));
+        let name = Name::from(format!("@img{}", self.fresh));
         self.fresh = self.fresh.wrapping_add(1);
         let node: KeraRef = Rc::new(Kera::In(Rc::new(Kera::Var(name.clone())), Rc::clone(set)));
         let saved = self.bound.insert(name.clone(), v);
@@ -2538,7 +2538,7 @@ impl Encoder {
                 // per step.
                 let flexible = self.flexible(n.as_str());
                 let step = if flexible { self.step } else { 0 };
-                let key = (n.0.clone(), step);
+                let key = (n.as_str().to_string(), step);
                 if let Some(t) = self.vars.get(&key).copied() {
                     return match self.var_domains.get(&key).copied() {
                         Some(domain) => Ok(Rc::new(Value::Fun { domain, array: t })),
@@ -2551,11 +2551,11 @@ impl Encoder {
                 let smt_name = if flexible {
                     format!("{n}@{step}")
                 } else {
-                    n.0.clone()
+                    n.as_str().to_string()
                 };
                 let t = tm.mk_var(&smt_name, sort);
                 self.vars.insert(key.clone(), t);
-                self.var_of.insert(t, (n.0.clone(), step));
+                self.var_of.insert(t, (n.as_str().to_string(), step));
                 // A function-sorted name gets its domain as a second variable.
                 // Without it the name would be a bare graph, and `f = g`, and
                 // `DOMAIN f`, would both be answered by the array alone – the
@@ -2567,7 +2567,7 @@ impl Encoder {
                     let set_sort = tm.sorts.set(domain);
                     let d = tm.mk_var(&format!("{smt_name}$dom"), set_sort);
                     self.var_domains.insert(key, d);
-                    self.dom_of.insert(d, (n.0.clone(), step));
+                    self.dom_of.insert(d, (n.as_str().to_string(), step));
                     return Ok(Rc::new(Value::Fun {
                         domain: d,
                         array: t,

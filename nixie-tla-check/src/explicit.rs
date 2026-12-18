@@ -64,7 +64,7 @@ use crate::bmc::{InvariantKind, SetupError, SpecRoles};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use actions::{Action, Actions};
-use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Temporal, Value};
+use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Name, Temporal, Value};
 use nixie_tla_syntax::{LoadedSpec, Module, TlcConfig, UnitKind};
 use rustc_hash::FxHashMap;
 type HashMap<K, V> = nixie_tla::Map<K, V>;
@@ -76,13 +76,13 @@ use successors::{Gen, Mode};
 /// A specification lowered for the explicit-state engine.
 pub struct Spec {
     /// The state variables, sorted: the order a state's values are kept in.
-    vars: Vec<String>,
+    vars: Vec<Name>,
     /// For each state invariant, the positions in `vars` of the variables
     /// it reads: the projection of a state its truth depends on, by which
     /// its evaluations are kept. `None` for an invariant the analysis
     /// cannot read in full.
     invariant_reads: Vec<Option<Vec<usize>>>,
-    var_set: Rc<HashSet<String>>,
+    var_set: Rc<HashSet<Name>>,
     init: KeraRef,
     next: KeraRef,
     invariants: Vec<(String, KeraRef)>,
@@ -452,7 +452,10 @@ impl Spec {
                 }
             }
         }
-        let mut vars = crate::bmc::all_state_variables(spec);
+        let mut vars: Vec<Name> = crate::bmc::all_state_variables(spec)
+            .iter()
+            .map(Name::from)
+            .collect();
         vars.sort();
         let var_set = Rc::new(vars.iter().cloned().collect::<HashSet<_>>());
         // Every term the run evaluates, its ground subterms folded once.
@@ -522,7 +525,7 @@ impl Spec {
 
     /// The state variables, in the order states are kept in.
     #[must_use]
-    pub fn variables(&self) -> &[String] {
+    pub fn variables(&self) -> &[Name] {
         &self.vars
     }
 }
@@ -586,7 +589,7 @@ struct Explored {
 }
 
 impl Explored {
-    fn env(&self, vars: &[String], i: u32) -> nixie_tla::Env {
+    fn env(&self, vars: &[Name], i: u32) -> nixie_tla::Env {
         vars.iter()
             .zip(self.rows[i as usize].iter())
             .zip(&self.tables)
@@ -595,7 +598,7 @@ impl Explored {
     }
 
     /// The row of a complete assignment, its values interned.
-    fn row(&mut self, vars: &[String], a: &nixie_tla::Env) -> Result<Rc<[u32]>, String> {
+    fn row(&mut self, vars: &[Name], a: &nixie_tla::Env) -> Result<Rc<[u32]>, String> {
         let mut row = Vec::with_capacity(vars.len());
         for (v, table) in vars.iter().zip(&mut self.tables) {
             let Some(x) = a.get(v) else {
@@ -609,7 +612,7 @@ impl Explored {
     }
 
     /// The shortest path the search took to state `i`.
-    fn path(&self, vars: &[String], i: u32) -> Vec<State> {
+    fn path(&self, vars: &[Name], i: u32) -> Vec<State> {
         let mut at = i;
         let mut rev = vec![self.env(vars, at)];
         while self.parent[at as usize] != u32::MAX {
@@ -663,7 +666,7 @@ fn holds(
     t: &KeraRef,
     env: &mut nixie_tla::Env,
     next: Option<&mut nixie_tla::Env>,
-    vars: &Rc<HashSet<String>>,
+    vars: &Rc<HashSet<Name>>,
     what: &str,
 ) -> Result<bool, String> {
     match ev.eval_in(t, env, next, vars) {
@@ -1154,13 +1157,13 @@ struct Reduced {
 /// An action's binder values, entered where the enumeration reads them.
 fn bind(env: &mut nixie_tla::Env, act: &Action) {
     for (n, v) in act.binding() {
-        env.insert(n.0.clone(), v.clone());
+        env.insert(n.clone(), v.clone());
     }
 }
 
 fn unbind(env: &mut nixie_tla::Env, act: &Action) {
     for (n, _) in act.binding() {
-        env.remove(n.as_str());
+        env.remove(n);
     }
 }
 
@@ -1224,7 +1227,7 @@ fn candidates(enabled: &[usize], acts: &Actions) -> Vec<Vec<usize>> {
 }
 
 /// A state's values in `vars` order, to compare two assignments.
-fn canon(vars: &[String], a: &Assignment) -> Vec<Value> {
+fn canon(vars: &[Name], a: &Assignment) -> Vec<Value> {
     vars.iter().filter_map(|v| a.get(v).cloned()).collect()
 }
 
@@ -1247,7 +1250,7 @@ fn canon(vars: &[String], a: &Assignment) -> Vec<Value> {
 /// deadlock is reported where there is none.
 fn successors(
     s: u32,
-    vars: &[String],
+    vars: &[Name],
     acts: &Actions,
     next: &KeraRef,
     env: &mut nixie_tla::Env,
@@ -1419,7 +1422,7 @@ fn cycle_closures(ex: &Explored) -> Vec<Rc<[u32]>> {
 /// successor – and that neither disables the other.
 fn audit_reduction(
     s: u32,
-    vars: &[String],
+    vars: &[Name],
     succ: &mut Gen,
     acts: &Actions,
     r: &Reduced,
@@ -1495,7 +1498,7 @@ fn stuttered(
 /// every state a stuttering step to itself – `[Next]_vars` allows one
 /// everywhere, which is what a liveness property without fairness is
 /// usually violated by.
-fn to_graph(ex: Explored, vars: Vec<String>) -> Graph {
+fn to_graph(ex: Explored, vars: Vec<Name>) -> Graph {
     let mut g = Graph {
         out: vec![Vec::new(); ex.rows.len()],
         ..Graph::default()
@@ -1521,7 +1524,7 @@ fn to_graph(ex: Explored, vars: Vec<String>) -> Graph {
 fn enabled(succ: &mut Gen, inst: &Instance, env: &State) -> Result<bool, String> {
     let mut env = env.clone();
     for (name, value) in &inst.bindings {
-        env.insert(name.as_str().to_string(), value.clone());
+        env.insert(name.clone(), value.clone());
     }
     let mut found = false;
     succ.enumerate(Mode::Action, &inst.step, &mut env, &mut |_| {
@@ -1590,7 +1593,7 @@ fn verify_lasso(
 ) -> Result<(), String> {
     let strip = |s: &State| -> State {
         s.iter()
-            .filter(|(k, _)| spec.var_set.contains(k.as_str()))
+            .filter(|(k, _)| spec.var_set.contains(*k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     };

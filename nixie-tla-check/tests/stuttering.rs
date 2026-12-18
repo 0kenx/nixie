@@ -390,13 +390,13 @@ fn the_stuttering_step_leaves_the_subscript_unchanged_and_nothing_else() {
     assert!(l >= 1);
     for st in &trace.states[l..] {
         assert_ne!(
-            st.get("y"),
+            st.get(&nixie_tla::Name::from("y")),
             Some(&nixie_tla::Value::Int(0)),
             "the loop's state has `y # 0`: {st:?}"
         );
     }
     assert_ne!(
-        trace.states[1].get("y"),
+        trace.states[1].get(&nixie_tla::Name::from("y")),
         Some(&nixie_tla::Value::Int(0)),
         "a `[Next]_x`-stuttering step leaves `y` free: {:?}",
         trace.states[1]
@@ -501,7 +501,7 @@ P == [](x = 0)
 /// subscript as written, and `Next` alone without the stuttering step.
 #[test]
 fn the_rewritten_next_carries_the_stuttering_disjunct() {
-    let name = |n: &str| Kera::Var(nixie_tla::kera::Name(n.into())).rc();
+    let name = |n: &str| Kera::Var(nixie_tla::kera::Name::from(n)).rc();
     let vars = vec!["x".to_string(), "y".to_string()];
     let init = Kera::Bool(true).rc();
     let next = name("Next");

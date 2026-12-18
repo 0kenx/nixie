@@ -85,7 +85,11 @@ fn a_violation_comes_with_a_shortest_trace() {
     };
     assert_eq!(name, "NotTwo");
     // 0 -> 2 directly: the breadth-first search finds the shortest.
-    let xs: Vec<String> = trace.states.iter().map(|s| s["x"].to_string()).collect();
+    let xs: Vec<String> = trace
+        .states
+        .iter()
+        .map(|s| s[&nixie_tla::Name::from("x")].to_string())
+        .collect();
     assert_eq!(xs, ["0", "2"]);
 }
 
@@ -97,7 +101,11 @@ fn a_state_with_no_successor_is_a_deadlock_unless_unchecked() {
         panic!("expected a deadlock, got {v:?}");
     };
     assert_eq!(
-        trace.states.last().map(|s| s["x"].to_string()).as_deref(),
+        trace
+            .states
+            .last()
+            .map(|s| s[&nixie_tla::Name::from("x")].to_string())
+            .as_deref(),
         Some("3")
     );
     let (v, _) = run(&stuck, "SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n");
@@ -165,7 +173,10 @@ fn a_response_is_proved_under_fairness_and_violated_without() {
     else {
         panic!("expected the stuttering lasso, got {v:?}");
     };
-    assert_eq!(trace.states[cycle_at]["x"].to_string(), "0");
+    assert_eq!(
+        trace.states[cycle_at][&nixie_tla::Name::from("x")].to_string(),
+        "0"
+    );
 }
 
 #[test]
@@ -178,7 +189,10 @@ fn a_fair_violating_lasso_is_found_and_verified() {
         panic!("expected a lasso, got {v:?}");
     };
     // Fair: the loop is at 2, where the step does not change `x`.
-    assert_eq!(trace.states[cycle_at]["x"].to_string(), "2");
+    assert_eq!(
+        trace.states[cycle_at][&nixie_tla::Name::from("x")].to_string(),
+        "2"
+    );
 }
 
 #[test]
@@ -279,7 +293,11 @@ AlwaysUp == ENABLED Up
     };
     assert_eq!(name, "AlwaysUp");
     assert_eq!(
-        trace.states.last().map(|s| s["x"].to_string()).as_deref(),
+        trace
+            .states
+            .last()
+            .map(|s| s[&nixie_tla::Name::from("x")].to_string())
+            .as_deref(),
         Some("3")
     );
 }
@@ -317,7 +335,10 @@ Done == <>(c[1] = 1 /\ c[2] = 1)
     else {
         panic!("process 2 is not fair, so it may never move: {v:?}");
     };
-    assert_eq!(trace.states[cycle_at]["c"].to_string(), "<<1, 0>>");
+    assert_eq!(
+        trace.states[cycle_at][&nixie_tla::Name::from("c")].to_string(),
+        "<<1, 0>>"
+    );
 }
 
 #[test]
@@ -412,7 +433,10 @@ fn a_safety_property_is_checked_on_every_step_and_state() {
     };
     assert_eq!(trace.states.len(), 4);
     assert_eq!(cycle_at, 3);
-    assert_eq!(trace.states[3]["x"].to_string(), "3");
+    assert_eq!(
+        trace.states[3][&nixie_tla::Name::from("x")].to_string(),
+        "3"
+    );
     // A state that fails `[]P`.
     let (v, _) = run(
         STEPS,

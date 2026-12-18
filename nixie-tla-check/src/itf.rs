@@ -86,7 +86,7 @@ pub fn to_itf(trace: &Trace, vars: &[String], params: &[String], meta: &Meta) ->
             vars.iter().collect::<Vec<_>>()
         };
         for name in names {
-            let v = st.get(name).map_or_else(
+            let v = st.get(&nixie_tla::Name::from(name)).map_or_else(
                 || json!({ "#unserializable": format!("{name} has no value in this state") }),
                 value_to_itf,
             );

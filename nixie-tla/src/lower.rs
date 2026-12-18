@@ -383,7 +383,7 @@ fn skolemize_walk(
                 {
                     let mut c = counter.borrow_mut();
                     *c += 1;
-                    let fresh = Name(format!("{var}{SKOLEM_MARK}{}", *c));
+                    let fresh = Name::from(format!("{var}{SKOLEM_MARK}{}", *c));
                     drop(c);
                     let (member, witnessed) = match witness {
                         // `c \\in S /\\ P(c)`.
@@ -536,7 +536,7 @@ fn alpha_refresh_binders(t: &KeraRef, counter: &std::cell::RefCell<usize>) -> Ke
         let fresh = {
             let mut c = counter.borrow_mut();
             *c += 1;
-            Name(format!("{b}%{}", *c))
+            Name::from(format!("{b}%{}", *c))
         };
         renames.insert(b, fresh);
     }
@@ -561,7 +561,7 @@ fn refresh_own_binders(t: KeraRef, counter: &std::cell::RefCell<usize>) -> KeraR
         let fresh = {
             let mut c = counter.borrow_mut();
             *c += 1;
-            Name(format!("{b}%{}", *c))
+            Name::from(format!("{b}%{}", *c))
         };
         renames.insert(b, fresh);
     }
@@ -1927,7 +1927,7 @@ impl<'a> Lowerer<'a> {
             self.rec_defs.insert(
                 name.clone(),
                 crate::kera::RecDef {
-                    name: Name(name.clone()),
+                    name: Name::from(name.clone()),
                     params: params.clone(),
                     body: Kera::t(),
                     closed: true,
@@ -1942,7 +1942,7 @@ impl<'a> Lowerer<'a> {
             self.rec_defs.insert(
                 name.clone(),
                 crate::kera::RecDef {
-                    name: Name(name),
+                    name: Name::from(name),
                     params,
                     body,
                     closed: true,
@@ -2314,7 +2314,7 @@ impl<'a> Lowerer<'a> {
                 else if let Some(k) = self.bag_desugar(&id.name, &kids) {
                     k
                 } else {
-                    Kera::Opaque(Name(id.name.clone()), kids).rc()
+                    Kera::Opaque(Name::from(id.name.clone()), kids).rc()
                 }
             }
             // `A \X B \X C` is a *ternary* product in TLA+ – a set of
@@ -2346,7 +2346,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Prefix { op, .. } => build_prefix(op, take(0)?, span)?,
             ExprKind::Postfix { op, .. } => match op.as_str() {
                 "'" => Kera::Prime(take(0)?).rc(),
-                other => Kera::Opaque(Name(other.to_string()), vec![take(0)?]).rc(),
+                other => Kera::Opaque(Name::from(other.to_string()), vec![take(0)?]).rc(),
             },
             ExprKind::Infix { op, .. } => {
                 let (a, b) = (take(0)?, take(1)?);
@@ -2529,7 +2529,7 @@ fn build_case(arms: &[CaseArm], has_other: bool, kids: &[KeraRef], span: Span) -
         // explicitly is the honest lowering: a silent default here would be a
         // fabricated value, which `spec/system/verification.md` §2.4 forbids
         // outright.
-        Kera::Opaque(Name("$CaseNoMatch".to_string()), Vec::new()).rc()
+        Kera::Opaque(Name::from("$CaseNoMatch".to_string()), Vec::new()).rc()
     };
     for i in (0..arms.len()).rev() {
         let guard = kids
@@ -2628,7 +2628,7 @@ fn build_prefix(op: &str, operand: KeraRef, span: Span) -> Result<KeraRef> {
         // encoder must implement or decline, not something to expand here.
         // This is not a silent default -- nothing is dropped and nothing is
         // invented, the operator is carried through under its own name.
-        other => Kera::Opaque(Name(other.to_string()), vec![operand]),
+        other => Kera::Opaque(Name::from(other.to_string()), vec![operand]),
     };
     Ok(k.rc())
 }
@@ -2647,7 +2647,7 @@ fn unchanged(e: KeraRef) -> KeraRef {
 
 fn mk_fresh(counter: &mut usize, base: &str) -> Name {
     *counter += 1;
-    Name(format!("{base}#{counter}"))
+    Name::from(format!("{base}#{counter}"))
 }
 
 fn build_infix(op: &str, a: KeraRef, b: KeraRef, span: Span, fresh: &mut usize) -> Result<KeraRef> {
@@ -2737,7 +2737,7 @@ fn build_infix(op: &str, a: KeraRef, b: KeraRef, span: Span, fresh: &mut usize) 
         // `\oplus` from a user's own module. Carried through by name for
         // the encoder to implement or decline. See the note in
         // `build_prefix`.
-        other => Kera::Opaque(Name(other.to_string()), vec![a, b]),
+        other => Kera::Opaque(Name::from(other.to_string()), vec![a, b]),
     };
     Ok(k.rc())
 }

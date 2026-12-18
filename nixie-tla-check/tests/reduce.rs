@@ -451,7 +451,11 @@ fn a_violation_is_found_at_the_first_state_of_its_projection() {
         Verdict::Invariant { name, trace } => {
             assert_eq!(name, "ABad");
             let last = trace.states.last().expect("a last state");
-            assert_eq!(last["a"], nixie_tla::Value::Int(2), "{trace}");
+            assert_eq!(
+                last[&nixie_tla::Name::from("a")],
+                nixie_tla::Value::Int(2),
+                "{trace}"
+            );
         }
         other => panic!("{other:?}"),
     }

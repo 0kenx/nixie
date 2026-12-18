@@ -51,12 +51,12 @@ const MAX_NESTING: usize = 10_000;
 pub(crate) struct Gen {
     ev: Evaluator,
     /// The state variables, by name.
-    vars: Rc<HashSet<String>>,
+    vars: Rc<HashSet<Name>>,
     nesting: usize,
     /// The variables assigned on the current branch, in the order they
     /// were: a branch point remembers the length and, when the branch is
     /// done, unassigns what was added after it – a SAT solver's trail.
-    trail: Vec<String>,
+    trail: Vec<Name>,
     /// Whether a (shared, immutable) node mentions `'` anywhere below it.
     primes: HashMap<*const Kera, bool>,
     /// Whether the walk stops at the first branch instead of taking it:
@@ -70,7 +70,7 @@ pub(crate) struct Gen {
 type Todo = Vec<KeraRef>;
 
 impl Gen {
-    pub(crate) fn new(vars: Rc<HashSet<String>>) -> Self {
+    pub(crate) fn new(vars: Rc<HashSet<Name>>) -> Self {
         Self {
             ev: Evaluator::new().with_max_depth(100_000),
             vars,
@@ -101,7 +101,7 @@ impl Gen {
     pub(crate) fn enabled(
         &mut self,
         action: &KeraRef,
-        env: &mut HashMap<String, Value>,
+        env: &mut nixie_tla::Env,
     ) -> Result<Option<bool>, Stuck> {
         self.probe = true;
         let out = self.enumerate(Mode::Action, action, env, &mut |_| false);
@@ -321,13 +321,13 @@ impl Gen {
                     for m in members.iter().cloned() {
                         let mut branch = todo.clone();
                         branch.push(Rc::clone(body));
-                        let prev = env.insert(var.0.clone(), m);
+                        let prev = env.insert(var.clone(), m);
                         let saved = self.snapshot(mode, env, next);
                         let go_on = self.walk(mode, branch, env, next, emit);
                         self.restore(mode, env, next, saved);
                         match prev {
-                            Some(p) => env.insert(var.0.clone(), p),
-                            None => env.remove(var.as_str()),
+                            Some(p) => env.insert(var.clone(), p),
+                            None => env.remove(var),
                         };
                         if !go_on? {
                             return Ok(false);
@@ -464,13 +464,13 @@ impl Gen {
         pattern: &KeraRef,
         env: &nixie_tla::Env,
         next: &Assignment,
-    ) -> Option<Vec<Option<String>>> {
+    ) -> Option<Vec<Option<Name>>> {
         match (mode, pattern.as_ref()) {
             (Mode::Action, Kera::Prime(inner)) => {
-                self.plain_targets(inner, |n| (!next.contains_key(n)).then(|| n.to_string()))
+                self.plain_targets(inner, |n| (!next.contains_key(n)).then(|| n.clone()))
             }
             (Mode::Init, _) => {
-                self.plain_targets(pattern, |n| (!env.contains_key(n)).then(|| n.to_string()))
+                self.plain_targets(pattern, |n| (!env.contains_key(n)).then(|| n.clone()))
             }
             _ => None,
         }
@@ -481,10 +481,10 @@ impl Gen {
     fn plain_targets(
         &self,
         t: &KeraRef,
-        free: impl Fn(&str) -> Option<String> + Copy,
-    ) -> Option<Vec<Option<String>>> {
+        free: impl Fn(&Name) -> Option<Name> + Copy,
+    ) -> Option<Vec<Option<Name>>> {
         match t.as_ref() {
-            Kera::Var(Name(n)) if self.vars.contains(n) => Some(vec![free(n)]),
+            Kera::Var(nm) if self.vars.contains(nm) => Some(vec![free(nm)]),
             Kera::Tuple(xs) => {
                 let mut out = Vec::new();
                 for x in xs {
@@ -523,7 +523,7 @@ impl Gen {
         next: &mut Assignment,
     ) -> Result<bool, Stuck> {
         match t.as_ref() {
-            Kera::Var(Name(n)) => {
+            Kera::Var(n) => {
                 let have = match mode {
                     Mode::Action => next.get(n),
                     Mode::Init => env.get(n),
@@ -563,16 +563,16 @@ impl Gen {
         x: &KeraRef,
         env: &nixie_tla::Env,
         next: &Assignment,
-    ) -> Option<String> {
+    ) -> Option<Name> {
         match (mode, x.as_ref()) {
             (Mode::Action, Kera::Prime(inner)) => match inner.as_ref() {
-                Kera::Var(Name(n)) if self.vars.contains(n) && !next.contains_key(n) => {
-                    Some(n.clone())
+                Kera::Var(nm) if self.vars.contains(nm) && !next.contains_key(nm) => {
+                    Some(nm.clone())
                 }
                 _ => None,
             },
-            (Mode::Init, Kera::Var(Name(n))) if self.vars.contains(n) && !env.contains_key(n) => {
-                Some(n.clone())
+            (Mode::Init, Kera::Var(nm)) if self.vars.contains(nm) && !env.contains_key(nm) => {
+                Some(nm.clone())
             }
             _ => None,
         }
@@ -581,18 +581,18 @@ impl Gen {
     fn set(
         &mut self,
         mode: Mode,
-        name: &str,
+        name: &Name,
         v: Value,
         env: &mut nixie_tla::Env,
         next: &mut Assignment,
     ) {
-        self.trail.push(name.to_string());
+        self.trail.push(name.clone());
         match mode {
             Mode::Action => {
-                next.insert(name.to_string(), v);
+                next.insert(name.clone(), v);
             }
             Mode::Init => {
-                env.insert(name.to_string(), v);
+                env.insert(name.clone(), v);
             }
         }
     }
@@ -627,16 +627,16 @@ impl Gen {
 
     /// The first variable not assigned, if any.
     fn unassigned(&self, mode: Mode, env: &nixie_tla::Env, next: &Assignment) -> Option<String> {
-        let mut missing: Vec<&String> = self
+        let mut missing: Vec<&Name> = self
             .vars
             .iter()
             .filter(|v| match mode {
-                Mode::Action => !next.contains_key(v.as_str()),
-                Mode::Init => !env.contains_key(v.as_str()),
+                Mode::Action => !next.contains_key(*v),
+                Mode::Init => !env.contains_key(*v),
             })
             .collect();
         missing.sort();
-        missing.first().map(|s| (*s).clone())
+        missing.first().map(|s| s.to_string())
     }
 
     /// Evaluate a term over what is assigned. `None` when it reads a
@@ -656,7 +656,9 @@ impl Gen {
             Ok(v) => Ok(Some(v)),
             Err(EvalErrorKind::Unassigned(_)) => Ok(None),
             // In `Init`, an unassigned variable is a free name.
-            Err(EvalErrorKind::FreeName(n)) if mode == Mode::Init && self.vars.contains(&n) => {
+            Err(EvalErrorKind::FreeName(n))
+                if mode == Mode::Init && self.vars.contains(&Name::from(&n)) =>
+            {
                 Ok(None)
             }
             Err(e) => Err(e.into()),

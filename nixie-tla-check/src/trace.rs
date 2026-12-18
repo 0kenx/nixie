@@ -67,7 +67,7 @@ impl std::fmt::Display for Trace {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for (i, s) in self.states.iter().enumerate() {
             writeln!(f, "State {i}:")?;
-            let mut names: Vec<&String> = s.keys().collect();
+            let mut names: Vec<&nixie_tla::Name> = s.keys().collect();
             names.sort();
             for name in names {
                 if let Some(v) = s.get(name) {

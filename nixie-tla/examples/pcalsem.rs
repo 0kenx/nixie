@@ -219,7 +219,7 @@ fn read_constants(path: &str) -> Result<nixie_tla::Env, String> {
         let Some(v) = config_value(value) else {
             return Err(format!("constant {name} has an unusable assignment"));
         };
-        out.insert(name.clone(), v);
+        out.insert(nixie_tla::Name::from(name), v);
     }
     Ok(out)
 }
@@ -301,7 +301,7 @@ fn state_of(value: &Value, names: &[String]) -> Result<nixie_tla::Env, String> {
     }
     Ok(names
         .iter()
-        .cloned()
+        .map(nixie_tla::Name::from)
         .zip(items.iter().cloned())
         .collect::<nixie_tla::Env>())
 }

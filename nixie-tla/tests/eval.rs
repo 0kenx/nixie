@@ -38,7 +38,7 @@ fn lower_action(body: &str) -> nixie_tla::KeraRef {
 fn state(pairs: &[(&str, Value)]) -> nixie_tla::Env {
     pairs
         .iter()
-        .map(|(k, v)| ((*k).to_string(), v.clone()))
+        .map(|(k, v)| (nixie_tla::Name::from(*k), v.clone()))
         .collect()
 }
 

@@ -43,7 +43,7 @@ type HashMap<K, V> = Map<K, V>;
 pub type Set<T> = std::collections::HashSet<T, rustc_hash::FxBuildHasher>;
 
 /// An evaluation environment: names to values.
-pub type Env = Map<String, Value>;
+pub type Env = Map<Name, Value>;
 use thiserror::Error;
 
 /// Default maximum evaluation depth.
@@ -109,7 +109,7 @@ pub struct Evaluator {
     /// `None` for an ordinary evaluation, which is what keeps a ground
     /// definition that mentions `'` an honest error rather than a value read
     /// out of an empty map: a state predicate has no next state.
-    next: Option<HashMap<String, Value>>,
+    next: Option<Env>,
     /// Whether the term being evaluated sits under a `'`.
     primed: bool,
     /// The recursive operators a [`Kera::RecCall`] names, by name: the
@@ -119,7 +119,7 @@ pub struct Evaluator {
     /// The state variables, when the successor map may be partial
     /// ([`Self::eval_in`]): a primed one missing from it is
     /// [`EvalErrorKind::Unassigned`], never the current value.
-    strict_next: Option<std::rc::Rc<Set<String>>>,
+    strict_next: Option<std::rc::Rc<Set<Name>>>,
     /// The values of recursive calls in the current state, when the owner
     /// asked for them to be kept ([`Self::set_call_memo`]): a call outside
     /// any `'`, of an operator whose body has none, is a function of its
@@ -129,7 +129,7 @@ pub struct Evaluator {
     body_primed: HashMap<String, bool>,
     /// The [`Kera::Let`] bindings in scope whose values are not yet in the
     /// environment: forced on their first use.
-    lets: HashMap<String, LetEntry>,
+    lets: HashMap<Name, LetEntry>,
     /// Per `LET` value: whether it mentions `'` (the node kept with it).
     let_primed: HashMap<*const Kera, (KeraRef, bool)>,
 }
@@ -149,8 +149,7 @@ struct LetEntry {
 
 /// Whether an action has a successor from a state: `(action, state
 /// environment)` to the answer, or why it could not be decided.
-pub type EnabledOracle =
-    std::rc::Rc<dyn Fn(&KeraRef, &HashMap<String, Value>) -> core::result::Result<bool, String>>;
+pub type EnabledOracle = std::rc::Rc<dyn Fn(&KeraRef, &Env) -> core::result::Result<bool, String>>;
 
 std::thread_local! {
     /// The `ENABLED` oracle in force ([`EnabledScope`]).
@@ -230,7 +229,7 @@ fn is_ground(cache: &mut GroundCache, term: &KeraRef) -> bool {
             continue;
         }
         let mut names: Vec<String> = match t.as_ref() {
-            Kera::Var(n) => vec![n.0.clone()],
+            Kera::Var(n) => vec![n.as_str().to_string()],
             Kera::RecCall { .. } | Kera::Enabled(_) => vec![STATE.to_string()],
             _ => Vec::new(),
         };
@@ -406,17 +405,11 @@ impl Evaluator {
     /// the names its value may read stay put while it is in scope – not
     /// when the consumer assigns state variables in `env` and takes them
     /// back as it branches (an `Init`); then the value is never kept.
-    pub fn bind_lazy(
-        &mut self,
-        var: &Name,
-        value: &KeraRef,
-        env: &mut HashMap<String, Value>,
-        stable: bool,
-    ) {
-        env.remove(var.as_str());
+    pub fn bind_lazy(&mut self, var: &Name, value: &KeraRef, env: &mut Env, stable: bool) {
+        env.remove(var);
         let keep = stable && !self.let_mentions_prime(value);
         self.lets.insert(
-            var.0.clone(),
+            var.clone(),
             LetEntry {
                 value: std::rc::Rc::clone(value),
                 primed: false,
@@ -437,8 +430,8 @@ impl Evaluator {
 
     /// The value of a `LET` binding not yet in the environment: evaluated
     /// as it is written – primed or not – and kept there when it may be.
-    fn force_let(&mut self, n: &Name, env: &mut HashMap<String, Value>) -> Result<Option<Value>> {
-        let Some(entry) = self.lets.get(n.as_str()).cloned() else {
+    fn force_let(&mut self, n: &Name, env: &mut Env) -> Result<Option<Value>> {
+        let Some(entry) = self.lets.get(n).cloned() else {
             return Ok(None);
         };
         let saved = core::mem::replace(&mut self.primed, entry.primed);
@@ -446,7 +439,7 @@ impl Evaluator {
         self.primed = saved;
         let v = v?;
         if entry.keep {
-            env.insert(n.0.clone(), v.clone());
+            env.insert(n.clone(), v.clone());
         }
         Ok(Some(v))
     }
@@ -481,9 +474,9 @@ impl Evaluator {
     pub fn eval_in(
         &mut self,
         term: &KeraRef,
-        env: &mut HashMap<String, Value>,
-        next: Option<&mut HashMap<String, Value>>,
-        state_vars: &std::rc::Rc<Set<String>>,
+        env: &mut Env,
+        next: Option<&mut Env>,
+        state_vars: &std::rc::Rc<Set<Name>>,
     ) -> Result<Value> {
         self.depth = 0;
         self.primed = false;
@@ -541,7 +534,7 @@ impl Evaluator {
     ///
     /// Returns the reason the term could not be evaluated. Never guesses.
     pub fn eval(&mut self, term: &KeraRef) -> Result<Value> {
-        let mut env: HashMap<String, Value> = HashMap::default();
+        let mut env: Env = HashMap::default();
         self.depth = 0;
         self.next = None;
         self.primed = false;
@@ -557,7 +550,7 @@ impl Evaluator {
     /// # Errors
     ///
     /// Returns the reason the term could not be evaluated. Never guesses.
-    pub fn eval_state(&mut self, term: &KeraRef, state: &HashMap<String, Value>) -> Result<Value> {
+    pub fn eval_state(&mut self, term: &KeraRef, state: &Env) -> Result<Value> {
         let mut env = state.clone();
         self.depth = 0;
         self.next = None;
@@ -575,12 +568,7 @@ impl Evaluator {
     /// # Errors
     ///
     /// Returns the reason the term could not be evaluated. Never guesses.
-    pub fn eval_action(
-        &mut self,
-        term: &KeraRef,
-        state: &HashMap<String, Value>,
-        next: &HashMap<String, Value>,
-    ) -> Result<Value> {
+    pub fn eval_action(&mut self, term: &KeraRef, state: &Env, next: &Env) -> Result<Value> {
         let mut env = state.clone();
         self.depth = 0;
         self.next = Some(next.clone());
@@ -590,7 +578,7 @@ impl Evaluator {
         out
     }
 
-    fn go(&mut self, term: &KeraRef, env: &mut HashMap<String, Value>) -> Result<Value> {
+    fn go(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
         self.depth += 1;
         if self.depth > self.max_depth {
             self.depth -= 1;
@@ -603,7 +591,7 @@ impl Evaluator {
         out
     }
 
-    fn go_inner(&mut self, term: &KeraRef, env: &mut HashMap<String, Value>) -> Result<Value> {
+    fn go_inner(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
         match term.as_ref() {
             Kera::Bool(b) => Ok(Value::Bool(*b)),
             Kera::Str(s) => Ok(Value::str(s.as_str())),
@@ -626,18 +614,18 @@ impl Evaluator {
                 if self.primed
                     && let Some(next) = self.next.as_ref()
                 {
-                    if let Some(v) = next.get(n.as_str()) {
+                    if let Some(v) = next.get(n) {
                         return Ok(v.clone());
                     }
                     if self
                         .strict_next
                         .as_ref()
-                        .is_some_and(|vars| vars.contains(n.as_str()))
+                        .is_some_and(|vars| vars.contains(n))
                     {
                         return Err(EvalErrorKind::Unassigned(n.to_string()));
                     }
                 }
-                if let Some(v) = env.get(n.as_str()) {
+                if let Some(v) = env.get(n) {
                     return Ok(v.clone());
                 }
                 self.force_let(n, env)?
@@ -749,13 +737,13 @@ impl Evaluator {
                         Some(&b) => b,
                         None => {
                             let b = mentions_prime(&def.body);
-                            self.body_primed.insert(name.0.clone(), b);
+                            self.body_primed.insert(name.as_str().to_string(), b);
                             b
                         }
                     };
                     !primed
                 };
-                let key = memo.then(|| (name.0.clone(), vals.clone()));
+                let key = memo.then(|| (name.as_str().to_string(), vals.clone()));
                 if let Some(k) = &key
                     && let Some(v) = self.call_memo.as_ref().and_then(|m| m.get(k))
                 {
@@ -763,13 +751,13 @@ impl Evaluator {
                 }
                 let mut saved = Vec::with_capacity(vals.len());
                 for (p, v) in def.params.iter().zip(vals) {
-                    saved.push((p, env.insert(p.0.clone(), v)));
+                    saved.push((p, env.insert(p.clone(), v)));
                 }
                 let out = self.go(&def.body, env);
                 for (p, prev) in saved.into_iter().rev() {
                     match prev {
-                        Some(v) => env.insert(p.0.clone(), v),
-                        None => env.remove(p.as_str()),
+                        Some(v) => env.insert(p.clone(), v),
+                        None => env.remove(p),
                     };
                 }
                 if let (Some(k), Ok(v)) = (key, &out)
@@ -789,19 +777,19 @@ impl Evaluator {
                     primed: self.primed,
                     keep,
                 };
-                let prev_entry = self.lets.insert(var.0.clone(), entry);
-                let prev_value = env.remove(var.as_str());
+                let prev_entry = self.lets.insert(var.clone(), entry);
+                let prev_value = env.remove(var);
                 let out = self.go(body, env);
-                env.remove(var.as_str());
+                env.remove(var);
                 if let Some(v) = prev_value {
-                    env.insert(var.0.clone(), v);
+                    env.insert(var.clone(), v);
                 }
                 match prev_entry {
                     Some(e) => {
-                        self.lets.insert(var.0.clone(), e);
+                        self.lets.insert(var.clone(), e);
                     }
                     None => {
-                        self.lets.remove(var.as_str());
+                        self.lets.remove(var);
                     }
                 }
                 out
@@ -1467,37 +1455,33 @@ impl Evaluator {
     /// a primed state variable, the environment's otherwise – the lookup
     /// [`Kera::Var`] makes, without the copy. `None` when `t` is not a
     /// variable term.
-    fn var_ref<'e>(
-        &'e self,
-        t: &KeraRef,
-        env: &'e HashMap<String, Value>,
-    ) -> Result<Option<&'e Value>> {
+    fn var_ref<'e>(&'e self, t: &KeraRef, env: &'e Env) -> Result<Option<&'e Value>> {
         let Some((n, primed)) = self.root_of(t) else {
             return Ok(None);
         };
         if primed && let Some(next) = self.next.as_ref() {
-            if let Some(v) = next.get(n.as_str()) {
+            if let Some(v) = next.get(n) {
                 return Ok(Some(v));
             }
             if self
                 .strict_next
                 .as_ref()
-                .is_some_and(|vars| vars.contains(n.as_str()))
+                .is_some_and(|vars| vars.contains(n))
             {
                 return Err(EvalErrorKind::Unassigned(n.to_string()));
             }
         }
-        match env.get(n.as_str()) {
+        match env.get(n) {
             Some(v) => Ok(Some(v)),
             // A `LET` binding not yet forced: the general path forces it.
-            None if self.lets.contains_key(n.as_str()) => Ok(None),
+            None if self.lets.contains_key(n) => Ok(None),
             None => Err(EvalErrorKind::FreeName(n.to_string())),
         }
     }
 
     /// `v[a]…[k]` rooted at a variable term, by reference: `None` when the
     /// chain is not rooted at one.
-    fn path(&mut self, term: &KeraRef, env: &mut HashMap<String, Value>) -> Result<Option<Value>> {
+    fn path(&mut self, term: &KeraRef, env: &mut Env) -> Result<Option<Value>> {
         let mut indices: Vec<&KeraRef> = Vec::new();
         let mut head = term;
         while let Kera::FunApp(f, a) = head.as_ref() {
@@ -1525,22 +1509,22 @@ impl Evaluator {
         &mut self,
         var: &Name,
         v: Value,
-        env: &mut HashMap<String, Value>,
-        f: impl FnOnce(&mut Self, &mut HashMap<String, Value>) -> Result<T>,
+        env: &mut Env,
+        f: impl FnOnce(&mut Self, &mut Env) -> Result<T>,
     ) -> Result<T> {
         // Lowering renames every binder to a unique name, so a binding can
         // never shadow one that is still live; restoring the previous value is
         // belt and braces.
-        let prev = env.insert(var.0.clone(), v);
+        let prev = env.insert(var.clone(), v);
         let out = f(self, env);
         match prev {
-            Some(p) => env.insert(var.0.clone(), p),
-            None => env.remove(var.as_str()),
+            Some(p) => env.insert(var.clone(), p),
+            None => env.remove(var),
         };
         out
     }
 
-    fn boolean(&mut self, t: &KeraRef, env: &mut HashMap<String, Value>) -> Result<bool> {
+    fn boolean(&mut self, t: &KeraRef, env: &mut Env) -> Result<bool> {
         match self.go(t, env)? {
             Value::Bool(b) => Ok(b),
             other => Err(EvalErrorKind::Type {
@@ -1550,7 +1534,7 @@ impl Evaluator {
         }
     }
 
-    fn integer(&mut self, t: &KeraRef, env: &mut HashMap<String, Value>) -> Result<i128> {
+    fn integer(&mut self, t: &KeraRef, env: &mut Env) -> Result<i128> {
         match self.go(t, env)? {
             Value::Int(i) => Ok(i),
             other => Err(EvalErrorKind::Type {
@@ -1560,11 +1544,7 @@ impl Evaluator {
         }
     }
 
-    fn set_of(
-        &mut self,
-        t: &KeraRef,
-        env: &mut HashMap<String, Value>,
-    ) -> Result<Rc<BTreeSet<Value>>> {
+    fn set_of(&mut self, t: &KeraRef, env: &mut Env) -> Result<Rc<BTreeSet<Value>>> {
         match self.go(t, env)? {
             Value::Set(s) => Ok(s),
             other => Err(EvalErrorKind::Type {
@@ -2174,12 +2154,7 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
 /// the `\in` arm above does); everything else by the ordinary set-of walk.
 /// This exists so a structural rewrite – `f \in [S -> T]`'s pointwise half –
 /// can test a *value* it already holds rather than re-wrapping it in a term.
-fn value_in_set(
-    this: &mut Evaluator,
-    v: Value,
-    set: &KeraRef,
-    env: &mut HashMap<String, Value>,
-) -> Result<bool> {
+fn value_in_set(this: &mut Evaluator, v: Value, set: &KeraRef, env: &mut Env) -> Result<bool> {
     if let Some(which) = standard_infinite_set(set) {
         return Ok(match (which, &v) {
             ("Nat", Value::Int(i)) => *i >= 0,

@@ -37,14 +37,97 @@ use std::rc::Rc;
 /// Bound variables are renamed during lowering so that every binder in a KerA
 /// term is unique, which is what makes substitution capture-free without a
 /// separate freshening pass.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Name(pub String);
+///
+/// A name is **interned**: equal names share one allocation, so equality
+/// is by address – a pointer compare, as TLC's `UniqueString`, where a
+/// string-keyed environment compared the text at every read and allocated
+/// it at every binding. Ordered by the text, so maps keyed by
+/// names iterate as they did. The interner is per thread, as terms are.
+#[derive(Clone)]
+pub struct Name(std::rc::Rc<str>);
+
+std::thread_local! {
+    static NAMES: std::cell::RefCell<
+        std::collections::HashSet<std::rc::Rc<str>, rustc_hash::FxBuildHasher>,
+    > = std::cell::RefCell::new(std::collections::HashSet::default());
+}
 
 impl Name {
+    /// The name spelled `s`: the one allocation every equal name shares.
+    #[must_use]
+    pub fn new(s: &str) -> Self {
+        NAMES.with(|t| {
+            let mut t = t.borrow_mut();
+            if let Some(n) = t.get(s) {
+                return Self(std::rc::Rc::clone(n));
+            }
+            let n: std::rc::Rc<str> = std::rc::Rc::from(s);
+            t.insert(std::rc::Rc::clone(&n));
+            Self(n)
+        })
+    }
+
     /// Borrow the name text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl From<&str> for Name {
+    fn from(s: &str) -> Self {
+        Self::new(s)
+    }
+}
+
+impl From<String> for Name {
+    fn from(s: String) -> Self {
+        Self::new(&s)
+    }
+}
+
+impl From<&String> for Name {
+    fn from(s: &String) -> Self {
+        Self::new(s)
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Name {}
+
+/// Hashed by the text, not the address: equal either way, but an address
+/// differs from run to run, and with it the order a hash map iterates in –
+/// and a run must be reproducible.
+impl std::hash::Hash for Name {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.0.hash(h);
+    }
+}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if std::rc::Rc::ptr_eq(&self.0, &other.0) {
+            std::cmp::Ordering::Equal
+        } else {
+            self.0.cmp(&other.0)
+        }
+    }
+}
+
+impl fmt::Debug for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Name").field(&&*self.0).finish()
     }
 }
 
