@@ -182,48 +182,15 @@ impl Drop for EnabledScope {
     }
 }
 
-/// The values of the run's **ground** subterms – no free variable, no `'`
-/// below a state variable, no recursive call, no `ENABLED` – and which
-/// subterms are ground: a constant definition (`Needs == [c \in Calls |->
-/// …]`) is inlined at every use, and without this it is rebuilt at every
-/// one, where TLC evaluates it once.
+/// Which subterms are **ground** – no free variable, no `'` below a state
+/// variable, no recursive call, no `ENABLED` – for [`Folder`].
 ///
-/// Keyed by node, holding the node: a node freed during the run cannot
-/// have its address reused by another term while the cache keeps it.
+/// Keyed by node, holding the node: a node freed meanwhile cannot have its
+/// address reused by another term while the table keeps it.
 #[derive(Default)]
 struct GroundCache {
     /// Per node: the node, and whether it is ground.
     ground: HashMap<*const Kera, (KeraRef, bool)>,
-    /// Per ground node: the node, and its value.
-    values: HashMap<*const Kera, (KeraRef, Value)>,
-}
-
-std::thread_local! {
-    static GROUND_IN_FORCE: std::cell::RefCell<Option<GroundCache>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Keep the values of ground subterms on this thread for as long as the
-/// value lives (see `GroundCache`). The explicit-state engine enters one for
-/// its run; the terms it evaluates live as long as the run does.
-pub struct GroundScope {
-    previous: Option<GroundCache>,
-}
-
-impl GroundScope {
-    /// Start keeping ground values until the returned value is dropped.
-    #[must_use]
-    pub fn enter() -> Self {
-        let previous = GROUND_IN_FORCE.with(|t| t.borrow_mut().replace(GroundCache::default()));
-        Self { previous }
-    }
-}
-
-impl Drop for GroundScope {
-    fn drop(&mut self) {
-        let previous = self.previous.take();
-        GROUND_IN_FORCE.with(|t| *t.borrow_mut() = previous);
-    }
 }
 
 /// Whether `term` is ground, by the cache's memo: post-order over the
@@ -285,6 +252,88 @@ fn is_ground(cache: &mut GroundCache, term: &KeraRef) -> bool {
         .ground
         .get(&std::rc::Rc::as_ptr(term))
         .is_some_and(|(_, g)| *g)
+}
+
+/// Ground subterms folded to their values, once: each subterm with no free
+/// name, no state variable, no recursive call and no `ENABLED` evaluated
+/// ahead of time and replaced by its value ([`Kera::Value`]; a Boolean by
+/// [`Kera::Bool`], so structural readers still see `TRUE`/`FALSE`). A
+/// constant definition is inlined at every use, and evaluating it at every
+/// use, in every state; a cache consulted at every node cost more than it
+/// saved.
+///
+/// A subterm whose evaluation fails is kept as it is: its failure is the
+/// run's to meet, if the run ever evaluates it (a `CHOOSE` over an empty set
+/// in a branch never taken must not fail). Shared subterms are folded once.
+#[derive(Default)]
+pub struct Folder {
+    ground: GroundCache,
+    done: HashMap<*const Kera, (KeraRef, KeraRef)>,
+}
+
+impl Folder {
+    /// A folder with nothing folded yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `term` with its ground subterms folded.
+    pub fn fold(&mut self, term: &KeraRef) -> KeraRef {
+        let mut ev = Evaluator::new();
+        let mut stack: Vec<(KeraRef, bool)> = vec![(std::rc::Rc::clone(term), false)];
+        while let Some((t, expanded)) = stack.pop() {
+            let key = std::rc::Rc::as_ptr(&t);
+            if self.done.contains_key(&key) {
+                continue;
+            }
+            if !expanded {
+                let worth = !matches!(
+                    t.as_ref(),
+                    Kera::Bool(_) | Kera::Int(_) | Kera::Str(_) | Kera::Var(_) | Kera::Value(_)
+                );
+                if worth
+                    && is_ground(&mut self.ground, &t)
+                    && let Ok(v) = ev.eval(&t)
+                {
+                    let lit = match v {
+                        Value::Bool(b) => Kera::Bool(b),
+                        other => Kera::Value(other),
+                    }
+                    .rc();
+                    self.done.insert(key, (std::rc::Rc::clone(&t), lit));
+                    continue;
+                }
+                stack.push((std::rc::Rc::clone(&t), true));
+                for c in t.as_ref().children() {
+                    stack.push((std::rc::Rc::clone(c), false));
+                }
+                continue;
+            }
+            let olds = t.as_ref().children();
+            let kids: Vec<KeraRef> = olds
+                .iter()
+                .map(|c| {
+                    self.done
+                        .get(&std::rc::Rc::as_ptr(c))
+                        .map_or_else(|| std::rc::Rc::clone(c), |(_, f)| std::rc::Rc::clone(f))
+                })
+                .collect();
+            let same = olds
+                .iter()
+                .zip(&kids)
+                .all(|(a, b)| std::rc::Rc::ptr_eq(a, b));
+            let out = if same {
+                std::rc::Rc::clone(&t)
+            } else {
+                crate::lower::rebuild(&t, true, &kids)
+            };
+            self.done.insert(key, (std::rc::Rc::clone(&t), out));
+        }
+        self.done
+            .get(&std::rc::Rc::as_ptr(term))
+            .map_or_else(|| std::rc::Rc::clone(term), |(_, f)| std::rc::Rc::clone(f))
+    }
 }
 
 std::thread_local! {
@@ -549,41 +598,7 @@ impl Evaluator {
                 limit: self.max_depth,
             });
         }
-        // A ground subterm's value, when a `GroundScope` keeps them: looked
-        // up, or computed once and kept. Literals and names are cheaper to
-        // evaluate than to look up.
-        let keep = !matches!(
-            term.as_ref(),
-            Kera::Bool(_) | Kera::Int(_) | Kera::Str(_) | Kera::Var(_)
-        ) && GROUND_IN_FORCE.with(|g| {
-            g.borrow_mut()
-                .as_mut()
-                .is_some_and(|cache| is_ground(cache, term))
-        });
-        if keep
-            && let Some(v) = GROUND_IN_FORCE.with(|g| {
-                g.borrow().as_ref().and_then(|cache| {
-                    cache
-                        .values
-                        .get(&std::rc::Rc::as_ptr(term))
-                        .map(|(_, v)| v.clone())
-                })
-            })
-        {
-            self.depth -= 1;
-            return Ok(v);
-        }
         let out = self.go_inner(term, env);
-        if keep && let Ok(v) = &out {
-            GROUND_IN_FORCE.with(|g| {
-                if let Some(cache) = g.borrow_mut().as_mut() {
-                    cache.values.insert(
-                        std::rc::Rc::as_ptr(term),
-                        (std::rc::Rc::clone(term), v.clone()),
-                    );
-                }
-            });
-        }
         self.depth -= 1;
         out
     }
@@ -791,6 +806,7 @@ impl Evaluator {
                 }
                 out
             }
+            Kera::Value(v) => Ok(v.clone()),
             // `ENABLED A`: a state predicate – read in the current state,
             // never under a `'` – answered by the oracle in force.
             Kera::Enabled(a) => {

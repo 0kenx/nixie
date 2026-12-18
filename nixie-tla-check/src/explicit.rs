@@ -113,6 +113,22 @@ struct Split {
     rest: Option<Temporal>,
 }
 
+/// A temporal formula with its state formulas' ground subterms folded.
+fn fold_temporal(t: &Temporal, f: &mut dyn FnMut(&KeraRef) -> KeraRef) -> Temporal {
+    let b = |x: &Temporal, f: &mut dyn FnMut(&KeraRef) -> KeraRef| Box::new(fold_temporal(x, f));
+    match t {
+        Temporal::Node(k) => Temporal::Node(f(k)),
+        Temporal::Always(x) => Temporal::Always(b(x, f)),
+        Temporal::Eventually(x) => Temporal::Eventually(b(x, f)),
+        Temporal::Not(x) => Temporal::Not(b(x, f)),
+        Temporal::And(x, y) => Temporal::And(b(x, f), b(y, f)),
+        Temporal::Or(x, y) => Temporal::Or(b(x, f), b(y, f)),
+        Temporal::Implies(x, y) => Temporal::Implies(b(x, f), b(y, f)),
+        Temporal::Equiv(x, y) => Temporal::Equiv(b(x, f), b(y, f)),
+        Temporal::Ite(c, x, y) => Temporal::Ite(b(c, f), b(x, f), b(y, f)),
+    }
+}
+
 /// Take a property apart into its safety conjuncts and the rest.
 fn split_property(prop: &Temporal) -> Split {
     let mut out = Split {
@@ -439,6 +455,39 @@ impl Spec {
         let mut vars = crate::bmc::all_state_variables(spec);
         vars.sort();
         let var_set = Rc::new(vars.iter().cloned().collect::<HashSet<_>>());
+        // Every term the run evaluates, its ground subterms folded once.
+        let mut folder = nixie_tla::Folder::new();
+        let mut f = |k: &KeraRef| folder.fold(k);
+        let init = f(&init);
+        let next = f(&next);
+        let invs: Vec<(String, KeraRef)> = invs.into_iter().map(|(n, k)| (n, f(&k))).collect();
+        let action_invs = action_invs.into_iter().map(|(n, k)| (n, f(&k))).collect();
+        let props: Vec<(String, Temporal)> = props
+            .into_iter()
+            .map(|(n, t)| (n, fold_temporal(&t, &mut f)))
+            .collect();
+        let instances: Vec<Instance> = instances
+            .into_iter()
+            .map(|mut i| {
+                i.guards = i.guards.iter().map(&mut f).collect();
+                i.action = f(&i.action);
+                i.subscript = f(&i.subscript);
+                i.step = f(&i.step);
+                i
+            })
+            .collect();
+        let state_constraints = state_constraints.iter().map(&mut f).collect();
+        let action_constraints = action_constraints.iter().map(&mut f).collect();
+        let recursive = Rc::new(
+            recursive
+                .iter()
+                .map(|(n, d)| {
+                    let mut d = d.clone();
+                    d.body = f(&d.body);
+                    (n.clone(), d)
+                })
+                .collect::<nixie_tla::Map<_, _>>(),
+        );
         // What each state invariant reads, to keep its evaluations by it.
         let invariant_reads: Vec<Option<Vec<usize>>> = invs
             .iter()
@@ -589,8 +638,6 @@ enum Admit {
 #[must_use]
 pub fn check(spec: &Spec, opts: &Options, stats: &mut Stats) -> Verdict {
     let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&spec.recursive));
-    // The constant definitions, evaluated once for the run.
-    let _ground = nixie_tla::GroundScope::enter();
     // `ENABLED A`, wherever it is evaluated during the run: one successor
     // of `A` from the state, by the same enumeration `Next` gets.
     let vars = Rc::clone(&spec.var_set);

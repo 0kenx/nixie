@@ -2710,6 +2710,9 @@ impl Encoder {
             // A recursive operator's call has no finite unfolding, and the
             // encoder has no fixpoint: declined by name. The explicit-state
             // engine (`--engine=explicit`) evaluates it instead.
+            Kera::Value(_) => Err(EncodeError::Unsupported(
+                "a value folded ahead of time (the explicit-state engine's)".into(),
+            )),
             Kera::Let { .. } => Err(EncodeError::Unsupported(
                 "a kept `LET` binding (the explicit-state engine's lowering; the encoder \
                  inlines `LET`)"

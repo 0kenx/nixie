@@ -425,6 +425,10 @@ pub enum Kera {
         /// Where it is in scope.
         body: KeraRef,
     },
+    /// A value computed ahead of time: a ground subterm folded by
+    /// [`crate::eval::Folder`], for the explicit-state engine. Never
+    /// produced by the lowering; the SMT encoder declines it.
+    Value(crate::value::Value),
     /// `ENABLED A`: whether the action `A` has a successor from the current
     /// state. Produced only by a lowerer built
     /// [`with_enabled`](crate::lower::Lowerer::with_enabled), for an
@@ -520,7 +524,9 @@ impl Kera {
     #[must_use]
     pub fn children(&self) -> Vec<&KeraRef> {
         match self {
-            Self::Var(_) | Self::Int(_) | Self::Str(_) | Self::Bool(_) => Vec::new(),
+            Self::Var(_) | Self::Int(_) | Self::Str(_) | Self::Bool(_) | Self::Value(_) => {
+                Vec::new()
+            }
             Self::Prime(a)
             | Self::Not(a)
             | Self::Powerset(a)

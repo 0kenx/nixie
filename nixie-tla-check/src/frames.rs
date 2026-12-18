@@ -726,6 +726,13 @@ fn members_of_sets(
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
             Kera::SetEnum(xs) => out.sets.extend(xs.iter().map(Rc::clone)),
+            // A ground set folded ahead of time (the explicit engine's): its
+            // members, each as the literal it is.
+            Kera::Value(nixie_tla::Value::Set(m)) => {
+                for x in m.iter() {
+                    out.sets.push(nixie_tla::kera::value_literal(x)?);
+                }
+            }
             Kera::SetBin(op, a, b) => {
                 use nixie_tla::kera::SetOp;
                 match op {
@@ -860,6 +867,13 @@ fn elements(
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
             Kera::SetEnum(xs) => out.extend(xs.iter().map(Rc::clone)),
+            // A ground set folded ahead of time (the explicit engine's): its
+            // members, each as the literal it is.
+            Kera::Value(nixie_tla::Value::Set(m)) => {
+                for x in m.iter() {
+                    out.push(nixie_tla::kera::value_literal(x)?);
+                }
+            }
             Kera::SetBin(op, a, b) => {
                 use nixie_tla::kera::SetOp;
                 match op {

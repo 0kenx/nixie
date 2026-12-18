@@ -1220,7 +1220,7 @@ fn children_with_polarity(t: &KeraRef, pol: Polarity) -> Vec<(&KeraRef, Polarity
 }
 
 /// Rebuild `t` from rewritten children, preserving the node's meaning.
-fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
+pub(crate) fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
     let k = |i: usize| Rc::clone(&kids[i]);
     let rebuilt = match t.as_ref() {
         Kera::Prime(_) => Kera::Prime(k(0)),
@@ -1340,6 +1340,7 @@ fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
             args: kids.to_vec(),
         },
         Kera::Enabled(_) => Kera::Enabled(k(0)),
+        Kera::Value(v) => Kera::Value(v.clone()),
         Kera::Let { var, .. } => Kera::Let {
             var: var.clone(),
             value: k(0),
