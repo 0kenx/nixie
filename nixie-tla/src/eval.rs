@@ -1189,7 +1189,7 @@ impl Evaluator {
                         if known.contains_key(k) {
                             continue;
                         }
-                        let partial = Value::Fun(Rc::new(known.clone()));
+                        let partial = Value::fun(known.clone());
                         let got = self.with_bound(name, partial, env, |e, en| {
                             e.with_bound(var, k.clone(), en, |e2, en2| e2.go(body, en2))
                         });
@@ -1462,7 +1462,10 @@ impl Evaluator {
                     }
                     acc = next;
                 }
-                Ok(Value::set(acc.into_iter().map(|m| Value::Fun(Rc::new(m)))))
+                // `Value::fun`, not the bare variant: a member on `1..n` is a
+                // tuple, as every other function on `1..n` is, or it is not
+                // equal to one.
+                Ok(Value::set(acc.into_iter().map(Value::fun)))
             }
 
             Kera::Neg(a) => {

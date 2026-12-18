@@ -144,8 +144,10 @@ fn functions_records_and_tuples() {
 #[test]
 fn cartesian_product_and_function_sets() {
     assert_eq!(eval("A == {1, 2} \\X {3}"), "{<<1, 3>>, <<2, 3>>}");
-    // `[S -> T]` enumerates the function space.
-    assert_eq!(eval("A == [{1} -> {7, 8}]"), "{(1 :> 7), (1 :> 8)}");
+    // `[S -> T]` enumerates the function space; a function on `1..n` is a
+    // tuple, and TLC prints it as one.
+    assert_eq!(eval("A == [{1} -> {7, 8}]"), "{<<7>>, <<8>>}");
+    assert_eq!(eval("A == [{2} -> {7}]"), "{(2 :> 7)}");
 }
 
 #[test]

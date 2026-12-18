@@ -583,3 +583,30 @@ fn a_memoised_subterm_is_not_wrapped_under_a_prime() {
     assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
     assert_eq!(st.states, 3);
 }
+
+/// A set of functions built as a value – an action's `\E f \in [S -> T]`,
+/// or a ground `[S -> T]` evaluated ahead of time – holds its members as
+/// every function value is held: one on `1..n` is a tuple. Built as bare
+/// maps, `x' = f` made `x` a value unequal to `<<0, 1>>`, and the ground
+/// set in `Typed` did not contain the state's own tuple.
+const FUNSET: &str = r"
+---- MODULE FunSet ----
+EXTENDS Integers
+VARIABLE x
+Init == x = <<0, 0>>
+Next == \E f \in [1..2 -> {0, 1}] : x' = f
+Spec == Init /\ [][Next]_x
+IsSeq == x \in {<<0, 0>>, <<0, 1>>, <<1, 0>>, <<1, 1>>}
+Typed == x \in [1..2 -> {0, 1}]
+====
+";
+
+#[test]
+fn a_built_set_of_functions_holds_tuples_on_1_to_n() {
+    let (v, st) = run(
+        FUNSET,
+        "SPECIFICATION Spec\nINVARIANT IsSeq\nINVARIANT Typed\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 4, "TLC's count");
+}
