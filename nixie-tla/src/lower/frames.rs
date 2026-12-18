@@ -452,6 +452,24 @@ impl<'a> Lowerer<'a> {
                         .rc(),
                     );
                 }
+                Frame::StoreRecDef { name, params, span } => {
+                    let Some(body) = values.pop() else {
+                        return Err(LowerError::unsupported(
+                            "a `LET RECURSIVE` operator's body",
+                            "internal: missing the body",
+                            span,
+                        ));
+                    };
+                    self.rec_defs.insert(
+                        name.clone(),
+                        crate::kera::RecDef {
+                            name: Name(name),
+                            params,
+                            body,
+                            closed: false,
+                        },
+                    );
+                }
                 Frame::BuildRecCall { name, argc, span } => {
                     let at = values.len().checked_sub(argc).ok_or_else(|| {
                         LowerError::unsupported(
@@ -903,6 +921,7 @@ impl<'a> Lowerer<'a> {
         defs: &'a [nixie_tla_syntax::ast::Unit],
     ) -> Result<LetScope<'a>> {
         self.let_env_saves.push(Vec::new());
+        self.let_rec_saves.push(Vec::new());
         let mut saved: Vec<(String, Option<Def<'a>>)> = Vec::new();
         let mut saved_insts: Vec<(String, Option<Instantiation<'a>>)> = Vec::new();
         for d in defs {
@@ -990,6 +1009,19 @@ impl<'a> Lowerer<'a> {
                         d.span,
                     ));
                 }
+                // For an evaluating consumer, a `LET RECURSIVE` operator is
+                // called (`expand_apply`), its definition lowered for this
+                // entry of the `LET` under a name of its own.
+                UnitKind::Recursive(decls) if self.recursive_calls => {
+                    for decl in decls {
+                        self.let_rec_count += 1;
+                        let unique = format!("{}#{}", decl.name.name, self.let_rec_count);
+                        let prev = self.let_rec.insert(decl.name.name.clone(), unique);
+                        if let Some(saves) = self.let_rec_saves.last_mut() {
+                            saves.push((decl.name.name.clone(), prev));
+                        }
+                    }
+                }
                 UnitKind::Recursive(_) => {
                     return Err(LowerError::unsupported(
                         "`RECURSIVE` inside `LET`",
@@ -1013,6 +1045,18 @@ impl<'a> Lowerer<'a> {
 
     /// Restore the bindings a `LET`'s definitions shadowed, in the same order.
     pub(crate) fn exit_let(&mut self, (saved_defs, saved_insts): LetScope<'a>) {
+        if let Some(recs) = self.let_rec_saves.pop() {
+            for (name, prev) in recs.into_iter().rev() {
+                match prev {
+                    Some(u) => {
+                        self.let_rec.insert(name, u);
+                    }
+                    None => {
+                        self.let_rec.remove(&name);
+                    }
+                }
+            }
+        }
         if let Some(envs) = self.let_env_saves.pop() {
             for (name, prev) in envs {
                 match prev {
@@ -1497,11 +1541,65 @@ impl<'a> Lowerer<'a> {
             ),
             _ => (None, None),
         };
+        let bound_op_found = bound_op.is_some();
         let resolved = bound_op.or_else(|| self.defs.get(&id.name).cloned());
         // An operator parameter's lexical environment travels with
         // it; a `LET` definition's is recorded at its `LET`.
         let env = bound_env.or_else(|| self.let_envs.get(&id.name).cloned());
+        let let_rec = if bound_op_found {
+            None
+        } else {
+            self.let_rec.get(&id.name).cloned()
+        };
         match resolved {
+            // A `LET RECURSIVE` operator, called rather than inlined: its
+            // body lowered once for this entry of its `LET`, in the `LET`'s
+            // lexical environment, the first time it is called. The names
+            // it reads from around its `LET` are bound where it is called –
+            // a call is within the `LET` – and binder names are unique, so
+            // the evaluator finds them in the call's environment.
+            Some(def)
+                if let Some(unique) = let_rec
+                    && def.params.len() == args.len()
+                    && def.params.iter().all(|(_, arity)| *arity == 0) =>
+            {
+                stack.push(Frame::BuildRecCall {
+                    name: unique.clone(),
+                    argc: args.len(),
+                    span,
+                });
+                for a in args.iter().rev() {
+                    stack.push(Frame::Expand(a));
+                }
+                if !self.rec_defs.contains_key(&unique) {
+                    let mut scope = HashMap::new();
+                    let mut params = Vec::with_capacity(def.params.len());
+                    for (p, _) in &def.params {
+                        let fresh = self.fresh_name(p);
+                        scope.insert(p.clone(), Binding::Bound(fresh.clone()));
+                        params.push(fresh);
+                    }
+                    // A placeholder first: the body's own calls find the
+                    // name taken and do not lower it again.
+                    self.rec_defs.insert(
+                        unique.clone(),
+                        crate::kera::RecDef {
+                            name: Name(unique.clone()),
+                            params: params.clone(),
+                            body: Kera::t(),
+                            closed: false,
+                        },
+                    );
+                    stack.push(Frame::StoreRecDef {
+                        name: unique,
+                        params,
+                        span,
+                    });
+                    stack.push(Frame::PopScope);
+                    stack.push(Frame::Expand(def.body));
+                    stack.push(Frame::PushScope { scope, env });
+                }
+            }
             // A recursive operator, called rather than inlined
             // (`with_recursive_calls`): a module-level definition of
             // first-order parameters, reached outside any instance, whose

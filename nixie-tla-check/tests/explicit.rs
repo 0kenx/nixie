@@ -342,3 +342,30 @@ SumAgrees == s = Sum(x)
     assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
     assert_eq!(st.states, 4, "the initial state and one per row");
 }
+
+#[test]
+fn a_let_recursive_operator_is_called_with_the_names_around_it() {
+    // Each `Sum` call below passes the same set; only the `f` its `Add`
+    // reads differs. A value kept by the arguments alone would give every
+    // `g` the first one's sum.
+    let src = r"
+---- MODULE Sums ----
+EXTENDS Integers
+VARIABLE n
+Sum(f, S) ==
+    LET RECURSIVE Add(_)
+        Add(T) == IF T = {} THEN 0 ELSE LET x == CHOOSE y \in T : TRUE IN f[x] + Add(T \ {x})
+    IN Add(S)
+Init == n = 0
+Next == n < 2 /\ n' = n + 1
+Spec == Init /\ [][Next]_n
+Scaled == \A g \in 1..3 : Sum([i \in 1..2 |-> i * g + n], 1..2) = 3 * g + 2 * n
+====
+";
+    let (v, st) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Scaled\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 3);
+}

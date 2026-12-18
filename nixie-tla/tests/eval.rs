@@ -1214,3 +1214,23 @@ fn membership_in_a_type_set_is_read_structurally() {
     assert_eq!(eval(r"A == 4 \in {x \in Nat : x > 3} \cap (0..10)"), "TRUE");
     assert_eq!(eval(r"A == 4 \in (0..10) \ {x \in 0..10 : x > 3}"), "FALSE");
 }
+
+#[test]
+fn a_let_recursive_operator_reads_the_names_around_its_let() {
+    // `Add` reads `f`, `Sum`'s parameter: each inlining of `Sum` lowers its
+    // own `Add`, and the one under `\A g` reads `g` from where it is called.
+    let body = r"
+Sum(f, S) ==
+    LET RECURSIVE Add(_)
+        Add(T) == IF T = {} THEN 0 ELSE LET x == CHOOSE y \in T : TRUE IN f[x] + Add(T \ {x})
+    IN Add(S)
+A == /\ \A g \in 1..3 : Sum([i \in 1..4 |-> i * g], 1..4) = 10 * g
+     /\ Sum([i \in 1..2 |-> 7], 1..2) = 14
+     /\ Sum(made, {1, 2}) = 30
+";
+    let now = [
+        ("src", Value::Int(0)),
+        ("made", Value::Tuple(vec![Value::Int(10), Value::Int(20)])),
+    ];
+    assert_eq!(eval_recursive(body, &now, None).as_deref(), Ok("TRUE"));
+}

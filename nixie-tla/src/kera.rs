@@ -473,6 +473,12 @@ pub struct RecDef {
     pub params: Vec<Name>,
     /// The body.
     pub body: KeraRef,
+    /// Whether a call's value is a function of its arguments and the state
+    /// alone. A `LET RECURSIVE` operator's body may read the names bound
+    /// around its `LET` – `Sum(f, S) == LET RECURSIVE Add(_) … f[x] … IN
+    /// Add(S)` reads `f` – which a call's arguments do not determine, and
+    /// its values are never kept.
+    pub closed: bool,
 }
 
 impl Kera {

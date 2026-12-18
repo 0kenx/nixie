@@ -641,7 +641,7 @@ impl Evaluator {
                 for a in args {
                     vals.push(self.go(a, env)?);
                 }
-                let memo = self.call_memo.is_some() && !self.primed && {
+                let memo = self.call_memo.is_some() && !self.primed && def.closed && {
                     let primed = match self.body_primed.get(name.as_str()) {
                         Some(&b) => b,
                         None => {

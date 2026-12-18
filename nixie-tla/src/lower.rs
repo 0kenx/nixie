@@ -1503,6 +1503,16 @@ pub struct Lowerer<'a> {
     /// One entry per `LET` entered and not yet left: the environments its
     /// operator definitions shadowed, to restore on exit.
     let_env_saves: Vec<Vec<(String, Option<Env<'a>>)>>,
+    /// The `LET RECURSIVE` operators in scope ([`Lowerer::with_recursive_calls`]),
+    /// each by its surface name to the name of its definition for this
+    /// entry of its `LET`: each entry – each inlining of the operator the
+    /// `LET` is in – lowers its own, in its own lexical environment.
+    let_rec: HashMap<String, String>,
+    /// One entry per `LET` entered and not yet left: the `let_rec` names it
+    /// shadowed, to restore on exit.
+    let_rec_saves: Vec<Vec<(String, Option<String>)>>,
+    /// Numbers the `LET RECURSIVE` definitions apart.
+    let_rec_count: usize,
     /// Binder names chosen during `expand`, keyed by the surface node's start
     /// offset so that `build` can recover them. The walk visits each node's
     /// expand and build exactly once, so one entry per node suffices.
@@ -1645,6 +1655,16 @@ pub(crate) enum Frame<'a> {
         /// The bound variable's fresh name.
         var: Name,
     },
+    /// Record the value on the stack as the body of the `LET RECURSIVE`
+    /// definition `name`, of parameters `params`.
+    StoreRecDef {
+        /// The definition's name for this entry of its `LET`.
+        name: String,
+        /// The parameters, renamed apart.
+        params: Vec<Name>,
+        /// For diagnostics.
+        span: Span,
+    },
     /// Build a [`Kera::RecCall`] of `name` from the `argc` values on the
     /// stack.
     BuildRecCall {
@@ -1785,6 +1805,9 @@ impl<'a> Lowerer<'a> {
             scope_saves: Vec::new(),
             let_envs: HashMap::new(),
             let_env_saves: Vec::new(),
+            let_rec: HashMap::new(),
+            let_rec_saves: Vec::new(),
+            let_rec_count: 0,
             binder_names: HashMap::new(),
             cache: HashMap::new(),
             modules: HashMap::new(),
@@ -1877,6 +1900,7 @@ impl<'a> Lowerer<'a> {
                     name: Name(name.clone()),
                     params: params.clone(),
                     body: Kera::t(),
+                    closed: true,
                 },
             );
             let stack: Vec<Frame<'a>> = vec![
@@ -1891,6 +1915,7 @@ impl<'a> Lowerer<'a> {
                     name: Name(name),
                     params,
                     body,
+                    closed: true,
                 },
             );
         }
