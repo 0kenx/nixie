@@ -1,460 +1,162 @@
-//! Gate-based congruence closure (AND / XOR / ITE).
+//! Gate congruence with rewriting (the clausal congruence closure of
+//! Biere, Fazekas, Fleury and Froleyks, SAT 2024).
 //!
-//! A *gate* defines an output literal in terms of inputs:
+//! A *gate* is an output defined by its inputs: `o ↔ a ∧ b`, `o ↔ a ⊕ b`,
+//! `o ↔ c ? t : e`.  Two gates with the same inputs have the same output.
+//! This file finds the gates in the clause set ([`Solver::detect_gates`])
+//! and runs the closure of `congruence/closure.rs` over them
+//! ([`Solver::run_gate_congruence`]), which rewrites every gate as classes
+//! merge and literals get fixed, and so derives both the equivalences the
+//! former pass found (it unioned the outputs of gates that already agreed)
+//! and the units it never found.
 //!
-//! - AND: `o ↔ (a ∧ b)` ⇔ clauses `(¬a ∨ ¬b ∨ o)`, `(¬o ∨ a)`, `(¬o ∨ b)`
-//! - XOR: `o ↔ (a ⊕ b)` ⇔ `(¬o ∨ a ∨ b)`, `(¬o ∨ ¬a ∨ ¬b)`, `(o ∨ ¬a ∨ b)`, `(o ∨ a ∨ ¬b)`
-//! - ITE: `o ↔ (c ? t : e)` ⇔ `(¬o ∨ ¬c ∨ t)`, `(¬o ∨ c ∨ e)`,
-//!   `(o ∨ ¬c ∨ ¬t)`, `(o ∨ c ∨ ¬e)`
+//! What becomes of the closure's output depends on the tracer:
 //!
-//! Two gates of the same type over (congruent) inputs are *congruent* and
-//! their outputs are equivalent. This is the structural reasoning that
-//! collapses multiplier / adder circuits: the partial-product AND gates and
-//! the full-adder XOR gates have many congruent copies whose outputs can be
-//! merged.
+//! * without one, the equivalences become edges of the binary implication
+//!   graph, for the SCC fold that follows in the equivalence round, and the
+//!   units become level-0 assignments;
+//! * under a DRAT tracer, each fact is logged as a lemma and the fold does
+//!   not run.  Every AND and ITE fact is RUP on the clauses before it; an
+//!   XOR fact needs its gate's clauses lifted through the current
+//!   equivalences first (and a congruence four link clauses), which is why
+//!   the engine asks the host for them.  Under an LRAT tracer the closure
+//!   does not run: its lemmas would need RUP chains.
 //!
-//! We detect gates from the clause patterns, run a union-find congruence
-//! closure to a fixpoint (re-canonicalizing each gate's inputs through the
-//! union-find after every merge, so equivalences propagate through nested
-//! gates – the step a one-shot pairwise scan misses), and add binary
-//! implication edges between equivalent outputs. The existing SCC pass then
-//! folds them into the substitution.
-//!
-//! ITE congruence (kissat `congruence.c`, landed 2026-09-18): two ITE gates
-//! over congruent `(cond, then, else)` triples have equivalent outputs; a
-//! gate whose triple is the *complement* (`(c, ¬t, ¬e)`) of another's has
-//! the negated output.  `(c ? t : e) ≡ (¬c ? e : t)` – the then/else SWAP
-//! with the cond flip, **not** an all-three negation (that is the
-//! complement's swap form) – so each function has two presentations and the
-//! canonical key takes the lexicographic minimum of the two.  The trivial
-//! gate `c ? t : t` proves `o ≡ t` outright (direct union).
+//! The module also holds the ternary-by-binary self-subsuming-resolution
+//! pass that completes AND patterns before the scan.
 
 use super::*;
 use crate::literal::LBool;
 use crate::prelude::*;
+use smallvec::{SmallVec, smallvec};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum GateType {
-    And,
-    Xor,
-    Ite,
-}
+mod closure;
 
-struct Gate {
-    ty: GateType,
-    in1: Lit,
-    in2: Lit,
-    /// ITE only: `else` input (`in1` = cond, `in2` = then).
-    in3: Lit,
-    out: Lit,
-}
+use closure::{Closure, GateDef, Host, Tag, Why};
 
-/// Signed union-find over literal codes (`pos(v)=2v`, `neg(v)=2v+1`). Unioning
-/// two literals also unions their negations, keeping equivalence
-/// polarity-consistent.
-struct SignedUf {
-    parent: Vec<u32>,
-}
-impl SignedUf {
-    fn new(num_lits: usize) -> Self {
-        Self {
-            parent: (0..num_lits as u32).collect(),
-        }
-    }
-    fn find(&mut self, mut x: u32) -> u32 {
-        let mut root = x;
-        while self.parent[root as usize] != root {
-            root = self.parent[root as usize];
-        }
-        while self.parent[x as usize] != root {
-            let nxt = self.parent[x as usize];
-            self.parent[x as usize] = root;
-            x = nxt;
-        }
-        root
-    }
-    /// Union `a` ≡ `b` and `¬a` ≡ `¬b`.
-    fn union(&mut self, a: u32, b: u32) -> bool {
-        let pa = self.find(a);
-        let pb = self.find(b);
-        if pa == pb {
-            return false;
-        }
-        self.parent[pa as usize] = pb;
-        // keep the negation symmetric
-        let na = a ^ 1;
-        let nb = b ^ 1;
-        let pna = self.find(na);
-        let pnb = self.find(nb);
-        if pna != pnb {
-            self.parent[pna as usize] = pnb;
-        }
-        true
-    }
-}
+/// The widest AND the scan looks for: one long clause and one binary per
+/// input, so the scan is quadratic in the width.
+const MAX_AND_ARITY: usize = 64;
+/// The widest parity class the scan reads as XOR gates.
+const MAX_XOR_ARITY: usize = 5;
 
 impl Solver {
-    /// Detect AND/XOR/ITE gates, run congruence closure to a fixpoint, and add
-    /// a binary implication edge between every pair of equivalent gate outputs
-    /// so the subsequent SCC folds them in. Idempotent on the binary graph
-    /// (adds only edges; the caller rebuilds the graph later).
-    pub(super) fn augment_big_with_gate_congruence(&mut self) {
-        let num_vars = self.num_vars;
-        if num_vars == 0 {
-            return;
-        }
-        let gates = self.detect_gates();
-        #[cfg(feature = "std")]
-        if tracing::enabled!(tracing::Level::DEBUG) {
-            let (nand, nxor, nite) = gates.iter().fold((0, 0, 0), |(a, x, i), g| match g.ty {
-                GateType::And => (a + 1, x, i),
-                GateType::Xor => (a, x + 1, i),
-                GateType::Ite => (a, x, i + 1),
-            });
-            tracing::debug!(
-                "gate_congruence: ternary_scan_complete gates={} (and={nand} xor={nxor} ite={nite})",
-                gates.len()
-            );
-        }
-        if gates.len() < 2 {
-            return;
-        }
+    /// The gates the live clauses entail, each once.
+    fn detect_gates(&self) -> Vec<GateDef> {
+        let mut gates: Vec<GateDef> = Vec::new();
+        let mut seen: FxHashSet<(u8, u32, Vec<u32>)> = FxHashSet::default();
+        let mut seen_ite: FxHashSet<[u32; 4]> = FxHashSet::default();
 
-        let num_lits = num_vars * 2;
-        let mut uf = SignedUf::new(num_lits);
-
-        // Trivial ITE gates first: `o ↔ (c ? t : t)` proves `o ≡ t` outright,
-        // so fold it into the union-find before (and independently of) the
-        // signature congruence below (kissat `congruent_trivial_ite`).
-        for g in &gates {
-            if g.ty == GateType::Ite && g.in2 == g.in3 && g.out.var() != g.in2.var() {
-                uf.union(g.out.code(), g.in2.code());
+        // ----- AND of any arity: a clause `(¬i1 ∨ … ∨ ¬ik ∨ o)` with the
+        // binaries `o → i1 … o → ik`.  A ternary clause is the two-input case;
+        // the binaries are read from the implication graph, which the SSR pass
+        // has just completed.  The clause snapshot also feeds the XOR scan.
+        let mut wide: Vec<SmallVec<[Lit; 8]>> = Vec::new();
+        let mut parity_input: Vec<(Vec<Lit>, ClauseId)> = Vec::new();
+        for (cid, c) in self.clauses.iter_views() {
+            let lits = c.lits;
+            if lits.len() < 3 || lits.len() > MAX_AND_ARITY {
+                continue;
             }
-        }
-
-        // Fixpoint: re-canonicalize every gate's inputs through the union-find,
-        // group by (type, canonical inputs), and merge the outputs of any group
-        // with more than one member. Repeat until no new merge.
-        loop {
-            // sig -> first output literal (code); track collisions.
-            let mut first: FxHashMap<(GateType, bool, u32, u32, u32), u32> = FxHashMap::default();
-            let mut merged_any = false;
-            for g in &gates {
-                if g.ty == GateType::Ite && g.in2 == g.in3 {
-                    continue; // folded in the trivial pre-pass
-                }
-                // Merge rules (f_G = the gate's function; P its canonical
-                // positive triple, N its complement's):
-                //  1. map[(false,P)] = outH  ⇒ f_H = f_G    ⇒ outH ≡ out
-                //  2. map[(true,N)]  = ¬outH ⇒ ¬f_H = ¬f_G  ⇒ outH ≡ out
-                //  3. map[(true,P)]  = ¬outH ⇒ ¬f_H = f_G   ⇒ out ≡ ¬outH
-                //  4. map[(false,N)] = outH  ⇒ f_H = ¬f_G   ⇒ out ≡ ¬outH
-                // Rules 3+4 are mirrors: without rule 4 a complementary pair
-                // collides only when scanned in one of the two orders.
-                let (key, neg_key, out) = match g.ty {
-                    GateType::And => {
-                        let i1 = uf.find(g.in1.code());
-                        let i2 = uf.find(g.in2.code());
-                        let key = if i1 <= i2 {
-                            (GateType::And, false, i1, i2, u32::MAX)
-                        } else {
-                            (GateType::And, false, i2, i1, u32::MAX)
-                        };
-                        (
-                            key,
-                            (GateType::And, true, key.2, key.3, u32::MAX),
-                            g.out.code(),
-                        )
-                    }
-                    GateType::Xor => {
-                        // Signed-input presentations (kissat hashes the gate
-                        // rhs as-is): f = a⊕b has the two presentations
-                        // (a, b) and (¬a, ¬b); its complement ¬f the two
-                        // (¬a, b) and (a, ¬b).  Canonical = min per family.
-                        // Duplicate polarity readings of one definition
-                        // (output o vs ¬o with correspondingly flipped
-                        // inputs) then land pos-of-one on neg-of-the-other
-                        // and self-cancel – the 2026-09-18 false-unsat was
-                        // parity-folding the input signs into one key,
-                        // merging o with ¬o (minimized: 37≡41≡122≡123).
-                        let a = uf.find(g.in1.code());
-                        let b = uf.find(g.in2.code());
-                        let na = a ^ 1;
-                        let nb = b ^ 1;
-                        let pos = if (a, b) <= (na, nb) { (a, b) } else { (na, nb) };
-                        let neg = if (na, b) <= (a, nb) { (na, b) } else { (a, nb) };
-                        (
-                            (GateType::Xor, false, pos.0, pos.1, u32::MAX),
-                            (GateType::Xor, true, neg.0, neg.1, u32::MAX),
-                            g.out.code(),
-                        )
-                    }
-                    GateType::Ite => {
-                        // Same function, two presentations:
-                        //   (c, t, e) and (¬c, e, t) – then/else SWAP with the
-                        //   cond flip (NOT an all-three negation).
-                        let c = uf.find(g.in1.code());
-                        let t = uf.find(g.in2.code());
-                        let e = uf.find(g.in3.code());
-                        let cn = uf.find(g.in1.negate().code());
-                        let tn = uf.find(g.in2.negate().code());
-                        let en = uf.find(g.in3.negate().code());
-                        let pos = if (c, t, e) <= (cn, e, t) {
-                            (c, t, e)
-                        } else {
-                            (cn, e, t)
-                        };
-                        // Complement function: (c, ¬t, ¬e) / (¬c, ¬e, ¬t) –
-                        // here flipping all three IS correct (the complement's
-                        // swap form negates every input).
-                        let neg = if (c, tn, en) <= (cn, en, tn) {
-                            (c, tn, en)
-                        } else {
-                            (cn, en, tn)
-                        };
-                        (
-                            (GateType::Ite, false, pos.0, pos.1, pos.2),
-                            (GateType::Ite, true, neg.0, neg.1, neg.2),
-                            g.out.code(),
-                        )
-                    }
-                };
-                if let Some(&prev) = first.get(&key) {
-                    if uf.find(prev) != uf.find(out) && uf.union(prev, out) {
-                        merged_any = true;
-                    }
+            if !c.learned && lits.len() <= MAX_XOR_ARITY {
+                parity_input.push((lits.to_vec(), cid));
+            }
+            for (i, &o) in lits.iter().enumerate() {
+                // An output of a gate with `k - 1` inputs implies each of
+                // them: fewer outgoing implications than that, and the
+                // `k - 1` lookups below cannot all succeed.  One count
+                // against a quadratic scan, on every wide clause.
+                if self.binary_graph.get(o).len() < lits.len() - 1 {
                     continue;
                 }
-                if let Some(&prev) = first.get(&neg_key) {
-                    // ¬f_H = ¬f_G ⇒ outH ≡ outG; entries store the negated
-                    // output, so union the ¬-side (the same class).
-                    if uf.find(prev) != uf.find(out ^ 1) && uf.union(prev, out ^ 1) {
-                        merged_any = true;
-                    }
-                    continue;
-                }
-                if matches!(g.ty, GateType::Ite | GateType::Xor) {
-                    // Rule 3: our POSITIVE signature recorded as a complement.
-                    if let Some(&prev) = first.get(&(GateType::Ite, true, key.2, key.3, key.4)) {
-                        // prev = ¬outH with ¬f_H = f_G ⇒ out ≡ prev.
-                        if uf.find(prev) != uf.find(out) && uf.union(prev, out) {
-                            merged_any = true;
-                        }
-                        continue;
-                    }
-                    // Rule 4: our COMPLEMENT recorded as a positive function.
-                    if let Some(&prev) =
-                        first.get(&(GateType::Ite, false, neg_key.2, neg_key.3, neg_key.4))
-                    {
-                        // f_H = ¬f_G ⇒ outH ≡ ¬out.
-                        if uf.find(prev) != uf.find(out ^ 1) && uf.union(prev, out ^ 1) {
-                            merged_any = true;
-                        }
-                        continue;
-                    }
-                }
-                first.insert(key, out);
-                first.insert(neg_key, out ^ 1);
-            }
-            if !merged_any {
-                break;
-            }
-        }
-
-        // Materialize the equivalence classes and add binary implication edges
-        // between class members so SCC merges them. Each named literal is
-        // keyed by its OWN union-find root: a complementary merge (o2 ≡ ¬o1)
-        // puts {o2, ¬o1} in one UF class and {¬o2, o1} in the mirror class –
-        // keying by `find(out)` would mix the two and consecutive chaining
-        // would then assert false equivalences (the 2026-09-18 Iter22
-        // false-unsat, round two). Both polarities of every output are named
-        // so complementary classes have ≥2 members; trivial-ITE merges name
-        // their `then` literal for the same reason.
-        let mut classes: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-        let name = |uf: &mut SignedUf, classes: &mut FxHashMap<u32, Vec<u32>>, code: u32| {
-            let r = uf.find(code);
-            classes.entry(r).or_default().push(code);
-        };
-        for g in &gates {
-            let o = g.out.code();
-            name(&mut uf, &mut classes, o);
-            name(&mut uf, &mut classes, o ^ 1);
-            if g.ty == GateType::Ite && g.in2 == g.in3 && g.out.var() != g.in2.var() {
-                let t = g.in2.code();
-                name(&mut uf, &mut classes, t);
-                name(&mut uf, &mut classes, t ^ 1);
-            }
-        }
-        let sentinel = ClauseId::new(u32::MAX);
-        #[cfg(feature = "std")]
-        if let Some(path) = crate::diagnostics::diag().dump_gate_classes {
-            use std::fmt::Write as _;
-            let mut out = String::new();
-            let mut n = 0usize;
-            for members in classes.values() {
-                let uniq: std::collections::BTreeSet<u32> = members.iter().copied().collect();
-                if uniq
+                if lits
                     .iter()
-                    .map(|c| c / 2)
-                    .collect::<std::collections::BTreeSet<u32>>()
-                    .len()
-                    < 2
+                    .enumerate()
+                    .any(|(j, &l)| j != i && l.var() == o.var())
                 {
                     continue;
                 }
-                n += 1;
-                let _ = writeln!(
-                    out,
-                    "{}",
-                    uniq.iter()
-                        .map(|c| c.to_string())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                );
-            }
-            let prev = std::fs::read_to_string(path).unwrap_or_default();
-            let _ = std::fs::write(path, format!("{prev}classes {n}\n{out}"));
-        }
-        for members in classes.values() {
-            if members.len() < 2 {
-                continue;
-            }
-            // chain consecutive members: o0 ≡ o1 ≡ o2 ...  (transitive via SCC)
-            for w in members.windows(2) {
-                let a = Lit::from_code(w[0]);
-                let b = Lit::from_code(w[1]);
-                if a.var() == b.var() {
+                let inputs: SmallVec<[Lit; 8]> = lits
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, &l)| l.negate())
+                    .collect();
+                if !inputs.iter().all(|&a| self.has_binary_implication(o, a)) {
                     continue;
                 }
-                self.binary_graph.add(a, b, sentinel);
-                self.binary_graph.add(b, a, sentinel);
-                self.binary_graph.add(a.negate(), b.negate(), sentinel);
-                self.binary_graph.add(b.negate(), a.negate(), sentinel);
-            }
-        }
-        let _ = LBool::Undef; // keep import used
-    }
-
-    /// Detect AND, XOR and ITE gates from the clause set. Sound: a gate is
-    /// recorded only when its defining clauses are all present, so the gate
-    /// equivalence is entailed regardless of whether it is a "real" gate.
-    /// Gate count for the diagnostic accessor (keeps `Gate` private).
-    pub(super) fn detect_gate_count(&self) -> usize {
-        self.detect_gates().len()
-    }
-
-    fn detect_gates(&self) -> Vec<Gate> {
-        let mut gates: Vec<Gate> = Vec::new();
-
-        // Ternary clauses indexed by the variables they contain (for XOR
-        // lookup) and scanned directly for AND.  Single-pass `iter_views`
-        // (one view construction per id – the `iter_ids`+`get` form built
-        // two over headers scattered across cache lines; this scan was
-        // 17 % of a search-heavy cell inside `ClauseDatabase::view`).
-        let mut ternary: Vec<SmallVec<[Lit; 3]>> = Vec::new();
-        for (_cid, c) in self.clauses.iter_views() {
-            if c.lits.len() != 3 {
-                continue;
-            }
-            ternary.push(c.lits.iter().copied().collect());
-        }
-
-        // ---- AND gates: for each ternary clause, each literal is a candidate
-        // output; the other two (negated) are inputs, verified by the two
-        // binary implications o→a, o→b. ----
-        for lits in &ternary {
-            for i in 0..3 {
-                let o = lits[i];
-                let a = lits[(i + 1) % 3].negate();
-                let b = lits[(i + 2) % 3].negate();
-                if a.var() == o.var() || b.var() == o.var() || a.var() == b.var() {
-                    continue;
-                }
-                if self.has_binary_implication(o, a) && self.has_binary_implication(o, b) {
-                    gates.push(Gate {
-                        ty: GateType::And,
-                        in1: a,
-                        in2: b,
-                        in3: a, // unused
-                        out: o,
+                let mut codes: Vec<u32> = inputs.iter().map(|l| l.code()).collect();
+                codes.sort_unstable();
+                if seen.insert((Tag::And as u8, o.code(), codes)) {
+                    let rhs: SmallVec<[Lit; 4]> = inputs.iter().copied().collect();
+                    gates.push(GateDef {
+                        tag: Tag::And,
+                        lhs: o,
+                        rhs,
                     });
-                    break; // one gate per ternary clause
+                }
+            }
+            if lits.len() == 3 {
+                wide.push(lits.iter().copied().collect());
+            }
+        }
+
+        // ----- XOR: a parity class, `2^(k-1)` clauses over one variable set
+        // with one negation parity, is `⊕ vars = rhs`.  Each variable of the
+        // class is the output of one gate: `v ⊕ rest = rhs`.
+        let detector = crate::xor::XorDetector::new(3, MAX_XOR_ARITY);
+        for xc in detector.detect_xor(&parity_input) {
+            for (i, &v) in xc.vars.iter().enumerate() {
+                let rest: SmallVec<[Lit; 4]> = xc
+                    .vars
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, &w)| Lit::pos(w))
+                    .collect();
+                // `v = rhs ⊕ rest`: a true right-hand side negates the output.
+                let lhs = if xc.rhs { Lit::neg(v) } else { Lit::pos(v) };
+                let mut codes: Vec<u32> = rest.iter().map(|l| l.code()).collect();
+                codes.sort_unstable();
+                if seen.insert((Tag::Xor as u8, lhs.code(), codes)) {
+                    gates.push(GateDef {
+                        tag: Tag::Xor,
+                        lhs,
+                        rhs: rest,
+                    });
                 }
             }
         }
 
-        // ---- XOR gates: o ↔ a⊕b needs all four ternary clauses. Index them by
-        // the (signed) multiset of literals for fast lookup. ----
-        let mut ternary_set: FxHashMap<(u32, u32, u32), ()> = FxHashMap::default();
-        for lits in &ternary {
-            let mut c: [u32; 3] = [lits[0].code(), lits[1].code(), lits[2].code()];
-            c.sort_unstable();
-            ternary_set.insert((c[0], c[1], c[2]), ());
-        }
-        let has_ternary = |a: Lit, b: Lit, c: Lit, ts: &FxHashMap<(u32, u32, u32), ()>| -> bool {
-            let mut k = [a.code(), b.code(), c.code()];
-            k.sort_unstable();
-            ts.contains_key(&(k[0], k[1], k[2]))
-        };
-        for lits in &ternary {
-            // Try each literal as the output o; the other two (p, q) are the
-            // input candidates in ALL FOUR sign presentations – a complete
-            // XOR definition fixes only o⊕a⊕b, so the clause set carries any
-            // mix of input signs (XNOR shapes included); checking the signs
-            // as they appear in one clause misses every definition whose
-            // o-form clauses negate an input (measured: 2534 complete sets
-            // in bv_ILA's raw file, zero found by the signs-as-written scan).
-            for i in 0..3 {
-                let o = lits[i];
-                let p = lits[(i + 1) % 3];
-                let q = lits[(i + 2) % 3];
-                if p.var() == o.var() || q.var() == o.var() || p.var() == q.var() {
-                    continue;
-                }
-                for (a, b) in [
-                    (p, q),
-                    (p, q.negate()),
-                    (p.negate(), q),
-                    (p.negate(), q.negate()),
-                ] {
-                    // one of the four clauses is the current `lits`; check
-                    // the other three. The four forms (modulo a/b swap):
-                    //   (¬o∨a∨b), (¬o∨¬a∨¬b), (o∨¬a∨b), (o∨a∨¬b)
-                    let forms = [
-                        (o.negate(), a, b),
-                        (o.negate(), a.negate(), b.negate()),
-                        (o, a.negate(), b),
-                        (o, a, b.negate()),
-                    ];
-                    if forms
-                        .iter()
-                        .all(|&(x, y, z)| has_ternary(x, y, z, &ternary_set))
-                    {
-                        gates.push(Gate {
-                            ty: GateType::Xor,
-                            in1: a,
-                            in2: b,
-                            in3: a, // unused
-                            out: o,
-                        });
-                        break;
-                    }
+        // ----- ITE: `o ↔ (c ? t : e)` needs four ternary clauses.  With the
+        // base clause `C = (o ∨ ¬c ∨ ¬t)`, the others are
+        //   `A = (¬o ∨ ¬c ∨ t)`, `B = (¬o ∨ c ∨ e)`, `D = (o ∨ c ∨ ¬e)`.
+        // Every clause containing both `o` and `c` is a candidate `D`; its
+        // third literal is `¬e`, and `B` verifies `e`.  The output is taken
+        // positive: every definition has a presentation with a positive
+        // output, and the closure reads the complement through its key.
+        if !wide.is_empty() {
+            let mut ternary: Vec<SmallVec<[Lit; 3]>> = Vec::new();
+            for l in &wide {
+                if l.iter()
+                    .all(|a| l.iter().filter(|b| a.var() == b.var()).count() == 1)
+                {
+                    ternary.push(SmallVec::from_slice(l));
                 }
             }
-        }
-
-        // ---- ITE gates: `o ↔ (c ? t : e)` needs all four ternary clauses
-        // (kissat `extract_ite_gates_with_base_clause`).  With the base clause
-        // C = (o ∨ ¬c ∨ ¬t), the others are
-        //   A = (¬o ∨ ¬c ∨ t)
-        //   B = (¬o ∨  c ∨ e)      (e unknown – discovered by the scan)
-        //   D = ( o ∨  c ∨ ¬e)
-        // Scan every clause containing the pair (o, c) as a candidate D: its
-        // third literal is ¬e; B then verifies e.  Pair lookup uses a CSR
-        // index over ternary clauses by literal. ----
-        if !ternary.is_empty() {
-            let num_lits = self.num_vars * 2;
-            // CSR: literal code -> ternary-clause indices.
+            let mut ternary_set: FxHashSet<[u32; 3]> = FxHashSet::default();
+            for lits in &ternary {
+                let mut c = [lits[0].code(), lits[1].code(), lits[2].code()];
+                c.sort_unstable();
+                ternary_set.insert(c);
+            }
+            let has_ternary = |a: Lit, b: Lit, c: Lit| {
+                let mut k = [a.code(), b.code(), c.code()];
+                k.sort_unstable();
+                ternary_set.contains(&k)
+            };
+            // Literal code -> the ternary clauses containing it.
+            let num_lits = 2 * self.num_vars.max(1);
             let mut counts = vec![0u32; num_lits];
             for lits in &ternary {
                 for &l in lits.iter() {
@@ -462,13 +164,10 @@ impl Solver {
                 }
             }
             let mut offsets = vec![0u32; num_lits + 1];
-            let mut acc = 0u32;
             for i in 0..num_lits {
-                offsets[i] = acc;
-                acc += counts[i];
+                offsets[i + 1] = offsets[i] + counts[i];
             }
-            offsets[num_lits] = acc;
-            let mut entries = vec![u32::MAX; acc as usize];
+            let mut entries = vec![0u32; offsets[num_lits] as usize];
             let mut fill = offsets.clone();
             for (ti, lits) in ternary.iter().enumerate() {
                 for &l in lits.iter() {
@@ -483,18 +182,11 @@ impl Solver {
             };
 
             for lits in &ternary {
-                // Output candidates: positive literals only – every ITE
-                // definition has a presentation with a positive output (the
-                // four clauses of `o ↔ f` are those of `¬o ↔ ¬f` with roles
-                // swapped), so this loses no equivalence: the complement
-                // relation is merged by the cross rule at closure time.
                 for oi in 0..3 {
                     let o = lits[oi];
                     if !o.is_pos() {
                         continue;
                     }
-                    // cond candidate: any other literal of the clause plays
-                    // ¬cond in C; cond is its negation.
                     for ci in 0..3 {
                         if ci == oi {
                             continue;
@@ -508,44 +200,46 @@ impl Solver {
                         {
                             continue;
                         }
-                        // A = (¬o ∨ ¬c ∨ t) must exist.
-                        if !has_ternary(o.negate(), not_cond, then_lit, &ternary_set) {
+                        // `A` must exist.
+                        if !has_ternary(o.negate(), not_cond, then_lit) {
                             continue;
                         }
-                        // Candidates for D: clauses containing both o and
-                        // cond.  Walk the shorter CSR side, test the other
-                        // literal against the clause's three literals.
-                        let a = clauses_with(o);
-                        let b = clauses_with(cond);
-                        let (outer, probe) = if a.len() <= b.len() {
-                            (a, cond)
-                        } else {
-                            (b, o)
+                        // Candidates for `D`: the clauses with both `o` and
+                        // `cond`; walk the shorter side.
+                        let (outer, probe) = {
+                            let a = clauses_with(o);
+                            let b = clauses_with(cond);
+                            if a.len() <= b.len() {
+                                (a, cond)
+                            } else {
+                                (b, o)
+                            }
                         };
                         for &ti in outer {
                             let d = &ternary[ti as usize];
                             if !d.contains(&probe) {
                                 continue;
                             }
-                            // D contains both o and cond; third is ¬e.
                             let Some(&not_e) = d.iter().find(|&&l| l != o && l != cond) else {
                                 continue;
                             };
                             let e = not_e.negate();
                             if e == then_lit.negate() {
-                                continue; // XOR shape (kissat leaves it to XOR)
+                                continue; // the XOR shape
                             }
                             if e.var() == o.var() || e.var() == cond.var() {
                                 continue;
                             }
-                            // B = (¬o ∨ c ∨ e) must exist.
-                            if has_ternary(o.negate(), cond, e, &ternary_set) {
-                                gates.push(Gate {
-                                    ty: GateType::Ite,
-                                    in1: cond,
-                                    in2: then_lit,
-                                    in3: e,
-                                    out: o,
+                            if !has_ternary(o.negate(), cond, e) {
+                                continue;
+                            }
+                            let mut key = [o.code(), cond.code(), then_lit.code(), e.code()];
+                            key[1..].sort_unstable();
+                            if seen_ite.insert(key) {
+                                gates.push(GateDef {
+                                    tag: Tag::Ite,
+                                    lhs: o,
+                                    rhs: smallvec![cond, then_lit, e],
                                 });
                             }
                         }
@@ -553,8 +247,337 @@ impl Solver {
                 }
             }
         }
-
         gates
+    }
+
+    /// Gate count for the diagnostic accessor.
+    pub(super) fn detect_gate_count(&self) -> usize {
+        self.detect_gates().len()
+    }
+}
+
+/// The solver side of the closure.
+struct SolverHost<'a> {
+    solver: &'a mut Solver,
+    /// Trace the closure's merges and units (`RUST_LOG` at `trace`).
+    trace: bool,
+    /// Where the last `fresh_units` stopped on the trail.
+    mark: usize,
+    /// A DRAT tracer is attached (never an LRAT one: the caller checks).
+    proof: bool,
+    /// The equivalences, held back until the closure is over: they become
+    /// sentinel edges of the binary implication graph, which no clause backs,
+    /// and the solver propagates through that graph – so nothing may
+    /// propagate between their addition and the fold's rebuild.
+    pending: Vec<(Lit, Lit)>,
+}
+
+impl Solver {
+    /// Find the gates and run the congruence closure with rewriting.
+    ///
+    /// Units are assigned at decision level 0 and propagated as they are
+    /// found; a conflict sets `trivially_unsat` (and logs the empty clause
+    /// under a tracer).  Equivalences go to the binary implication graph for
+    /// the SCC fold, or, under a DRAT tracer, become two lemma clauses each.
+    pub(super) fn run_gate_congruence(&mut self) {
+        if self.num_vars == 0 || self.trivially_unsat {
+            return;
+        }
+        let gates = self.detect_gates();
+        let proof = self.proof.is_some() && !self.lrat;
+        #[cfg(feature = "std")]
+        if tracing::enabled!(target: "nixie_sat::solver::congruence", tracing::Level::DEBUG) {
+            let (mut a, mut x, mut i) = (0, 0, 0);
+            for g in &gates {
+                match g.tag {
+                    Tag::And => a += 1,
+                    Tag::Xor => x += 1,
+                    Tag::Ite => i += 1,
+                }
+            }
+            tracing::debug!(
+                target: "nixie_sat::solver::congruence",
+                "gate_congruence: gates={and} (and={a} xor={x} ite={i})",
+                and = gates.len()
+            );
+        }
+        if gates.is_empty() {
+            return;
+        }
+        #[cfg(feature = "std")]
+        let trace =
+            tracing::enabled!(target: "nixie_sat::solver::congruence", tracing::Level::TRACE);
+        #[cfg(not(feature = "std"))]
+        let trace = false;
+        let mut host = SolverHost {
+            solver: self,
+            trace,
+            mark: 0,
+            proof,
+            pending: Vec::new(),
+        };
+        let mut closure = Closure::new(host.solver.num_vars);
+        for g in &gates {
+            closure.add_gate(g);
+        }
+        // Step 0: the equivalences two binary clauses state outright.
+        let mut pairs: Vec<(Lit, Lit)> = Vec::new();
+        for cid in host.solver.clauses.iter_ids() {
+            let Some(c) = host.solver.clauses.get(cid) else {
+                continue;
+            };
+            if c.lits.len() != 2 {
+                continue;
+            }
+            // The clause is `(¬x ∨ b)`, `x → b`, with `x = ¬lits[0]`; with
+            // `(¬b ∨ x)`, `b → x`, present too: `x ≡ b`.
+            let (x, b) = (c.lits[0].negate(), c.lits[1]);
+            if x.var() != b.var() && host.solver.has_binary_implication(b, x) {
+                pairs.push((x, b));
+            }
+        }
+        for (a, b) in pairs {
+            closure.merge(&mut host, a, b, Why::BinaryClause);
+        }
+        closure.run(&mut host);
+        let stats = closure.stats;
+        {
+            let sentinel = ClauseId::new(u32::MAX);
+            let pending = core::mem::take(&mut host.pending);
+            for (a, b) in pending {
+                host.solver.binary_graph.add(a, b, sentinel);
+                host.solver.binary_graph.add(b, a, sentinel);
+                host.solver
+                    .binary_graph
+                    .add(a.negate(), b.negate(), sentinel);
+                host.solver
+                    .binary_graph
+                    .add(b.negate(), a.negate(), sentinel);
+            }
+        }
+        #[cfg(feature = "std")]
+        #[cfg(feature = "std")]
+        if let Some(mark) = crate::diagnostics::diag().gate_closure_proof_mark
+            && tracing::enabled!(target: "nixie_sat::solver::congruence", tracing::Level::DEBUG)
+        {
+            // Where the closure's part of the DRAT proof ends: a checker run
+            // on the file up to this byte verifies exactly its lemmas.
+            host.solver.flush_proof();
+            let size = std::fs::metadata(mark).map(|m| m.len()).unwrap_or(0);
+            tracing::debug!(
+                target: "nixie_sat::solver::congruence",
+                "gate_congruence: the DRAT proof written so far ends at byte {size}"
+            );
+        }
+        host.solver.stats.congruence_merges += stats.merges as u64;
+        host.solver.stats.congruence_units += stats.units as u64;
+        host.solver.stats.congruence_clauses += stats.clauses as u64;
+        #[cfg(feature = "std")]
+        if tracing::enabled!(target: "nixie_sat::solver::congruence", tracing::Level::DEBUG) {
+            tracing::debug!(
+                target: "nixie_sat::solver::congruence",
+                "gate_congruence: proof={} steps={} merges={} units={} clauses={} conversions={} by_merges={:?} by_units={:?}",
+                proof, stats.steps, stats.merges, stats.units, stats.clauses, stats.conversions, stats.merges_by, stats.units_by
+            );
+        }
+        #[cfg(feature = "std")]
+        if let Some(path) = crate::diagnostics::diag().dump_gate_classes {
+            use std::fmt::Write as _;
+            let mut out = String::new();
+            let _ = writeln!(
+                out,
+                "closure merges={} units={} clauses={} steps={} by_merges={:?} by_units={:?}",
+                stats.merges,
+                stats.units,
+                stats.clauses,
+                stats.steps,
+                stats.merges_by,
+                stats.units_by
+            );
+            let prev = std::fs::read_to_string(path).unwrap_or_default();
+            let _ = std::fs::write(path, format!("{prev}{out}"));
+        }
+    }
+
+    /// One lemma clause for the closure: logged, added as a learned clause
+    /// and watched.  Literals false at level 0 are dropped, so a clause that
+    /// became unit assigns its literal.
+    fn congruence_clause(&mut self, lits: &[Lit], why: Why) -> bool {
+        let lits: SmallVec<[Lit; 4]> = lits
+            .iter()
+            .copied()
+            .filter(|&l| self.trail.lit_value(l) != LBool::False)
+            .collect();
+        let Some((&first, _)) = lits.split_first() else {
+            self.trivially_unsat = true;
+            self.drat_emit_empty(None);
+            return false;
+        };
+        if self.trail.lit_value(first) == LBool::True {
+            return true;
+        }
+        let mut lits = lits;
+        lits.dedup();
+        if lits.iter().any(|&l| lits.contains(&l.negate())) {
+            return true;
+        }
+        match lits.len() {
+            1 => return self.congruence_assign(lits[0], why),
+            2 => {
+                if lits[0] == lits[1].negate() {
+                    return true;
+                }
+                if self.has_binary_implication(lits[0].negate(), lits[1]) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        #[cfg(feature = "std")]
+        #[cfg(feature = "std")]
+        if tracing::enabled!(target: "nixie_sat::solver::congruence", tracing::Level::TRACE) {
+            tracing::trace!(
+                target: "nixie_sat::solver::congruence",
+                "gate_congruence: lemma {lits:?} {why:?}"
+            );
+        }
+        self.inprocessing_lemma_line(&lits);
+        if lits.len() == 2 {
+            // The learned-binary shape of the SSR pass: protected from
+            // transitive reduction, never reduced away.
+            self.mark_subsume_lits(lits.iter());
+            let id = self.clauses.add_learned(lits.iter().copied());
+            let lbd = self.compute_lbd(&lits);
+            self.clauses.set_lbd(id, lbd);
+            self.debug_check_learned_clause_lbd(id);
+            self.attach_watchers(id, lits[0], lits[1]);
+            self.inproc.clause_hyper.resize(id.index() + 1, false);
+            self.inproc.clause_hyper[id.index()] = true;
+            self.stats.binary_clauses += 1;
+        } else {
+            let id = self.clauses.add_learned(lits.iter().copied());
+            let lbd = self.compute_lbd(&lits);
+            self.clauses.set_lbd(id, lbd);
+            self.clauses.assign_tier_from_lbd(id);
+            self.debug_check_learned_clause_lbd(id);
+            self.attach_watchers(id, lits[0], lits[1]);
+        }
+        self.stats.learned_clauses += 1;
+        if self.propagate().is_some() {
+            self.trivially_unsat = true;
+            self.drat_emit_empty(None);
+            return false;
+        }
+        true
+    }
+
+    /// One DRAT line for a clause an inprocessing pass adds (the closure's
+    /// lemmas, the SSR resolvents): no line under an LRAT tracer, whose
+    /// hints the callers of this do not build.
+    fn inprocessing_lemma_line(&mut self, lits: &[Lit]) {
+        if self.proof.is_some() && !self.lrat {
+            let id = self.proof_next_id();
+            let dimacs: SmallVec<[i32; 4]> = lits.iter().map(|l| l.to_dimacs()).collect();
+            if let Some(proof) = &mut self.proof {
+                proof.add_derived_clause(id, false, &dimacs, &[]);
+            }
+        }
+    }
+
+    /// A unit of the closure: logged under a tracer, assigned at level 0
+    /// and propagated.  `false` when the formula is refuted.
+    fn congruence_assign(&mut self, lit: Lit, _why: Why) -> bool {
+        match self.trail.lit_value(lit) {
+            LBool::True => return true,
+            LBool::False => {
+                // The unit is entailed and its negation holds: the empty
+                // clause is RUP once the unit is on record.
+                if self.proof.is_some() && !self.lrat {
+                    let id = self.proof_next_id();
+                    if let Some(proof) = &mut self.proof {
+                        proof.add_derived_unit_clause(id, lit.to_dimacs(), &[]);
+                    }
+                }
+                self.trivially_unsat = true;
+                self.drat_emit_empty(None);
+                return false;
+            }
+            LBool::Undef => {}
+        }
+        if self.proof.is_some() && !self.lrat {
+            let id = self.proof_next_id();
+            if let Some(proof) = &mut self.proof {
+                proof.add_derived_unit_clause(id, lit.to_dimacs(), &[]);
+            }
+        }
+        self.trail.assign_decision(lit);
+        if self.propagate().is_some() {
+            self.trivially_unsat = true;
+            self.drat_emit_empty(None);
+            return false;
+        }
+        true
+    }
+}
+
+impl<'a> Host for SolverHost<'a> {
+    fn value(&mut self, lit: Lit) -> LBool {
+        self.solver.trail.lit_value(lit)
+    }
+
+    fn assign(&mut self, lit: Lit, why: Why) -> bool {
+        #[cfg(feature = "std")]
+        if self.trace {
+            tracing::trace!(
+                target: "nixie_sat::solver::congruence",
+                "gate_congruence: assign {lit:?} {why:?}"
+            );
+        }
+        self.solver.congruence_assign(lit, why)
+    }
+
+    fn fresh_units(&mut self, out: &mut Vec<Lit>) {
+        let trail = self.solver.trail.assignments();
+        let mark = self.mark.min(trail.len());
+        out.extend_from_slice(&trail[mark..]);
+        self.mark = trail.len();
+    }
+
+    fn add_clause(&mut self, lits: &[Lit], why: Why) {
+        if self.solver.trivially_unsat {
+            return;
+        }
+        self.solver.congruence_clause(lits, why);
+    }
+
+    fn merge(&mut self, a: Lit, b: Lit, why: Why) {
+        #[cfg(feature = "std")]
+        if self.trace {
+            tracing::trace!(
+                target: "nixie_sat::solver::congruence",
+                "gate_congruence: merge {a:?} = {b:?} {why:?}"
+            );
+        }
+        if self.proof {
+            if self.solver.congruence_clause(&[a.negate(), b], why) {
+                self.solver.congruence_clause(&[a, b.negate()], why);
+            }
+            return;
+        }
+        // An edge of the binary implication graph, for the SCC fold – once
+        // the closure is over (see `pending`).
+        self.pending.push((a, b));
+    }
+
+    fn wants_proof_clauses(&self) -> bool {
+        self.proof
+    }
+
+    fn conflict(&mut self) {
+        if !self.solver.trivially_unsat {
+            self.solver.trivially_unsat = true;
+            self.solver.drat_emit_empty(None);
+        }
     }
 }
 
@@ -614,6 +637,9 @@ impl Solver {
             if self.has_binary_implication(l.negate(), k) {
                 continue;
             }
+            // A resolution consequence of two live clauses: RUP on its
+            // parents, so one line is a complete DRAT proof of it.
+            self.inprocessing_lemma_line(&[l, k]);
             self.mark_subsume_lits([l, k].iter());
             let id = self.clauses.add_learned([l, k]);
             let lbd = self.compute_lbd(&[l, k]);

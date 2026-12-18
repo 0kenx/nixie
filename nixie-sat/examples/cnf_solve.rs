@@ -21,6 +21,11 @@
 //!             pinned control stdout; `result=` carries the verdict).
 //!
 //! Independent opt-in diagnostics (work with or without STATS/DIAG):
+//!   DRAT=<path>     log a DRAT proof to <path> (single arm; the inprocessing
+//!                    lemmas of the gate-congruence closure included)
+//!   RUST_LOG=<prefixes>  print the library's `tracing` events whose target
+//!                    starts with one of the comma-separated prefixes, with
+//!                    their fields, to stderr
 //!   PRINT_MODEL=1     print the model as `v <lit> ...` (DIMACS order)
 //!   NIXIE_MEM_STATS=1 memory composition line (arena/watches/BIG)
 //!   NIXIE_REASON_STATS=1  BCP reason-origin census (learned vs original)
@@ -560,7 +565,73 @@ fn print_model_line(solver: &Solver) {
     println!("v {}", lits.join(" "));
 }
 
+/// Print `tracing` events to stderr whose target starts with one of the
+/// comma-separated `RUST_LOG` prefixes (`RUST_LOG=nixie_sat::elim,nixie_sat::inproc`),
+/// without a subscriber dependency: the library's diagnostics are `tracing`
+/// events, and a target no subscriber covers evaluates nothing.
+fn install_trace_printer() {
+    use tracing::field::{Field, Visit};
+    use tracing::{Event, Subscriber};
+
+    #[derive(Debug)]
+    struct Printer {
+        prefixes: Vec<String>,
+    }
+
+    struct PrintEvent;
+    impl Visit for PrintEvent {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                eprint!("{value:?}");
+            } else {
+                eprint!(" {field}={value:?}");
+            }
+        }
+    }
+
+    impl Subscriber for Printer {
+        fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+            self.prefixes
+                .iter()
+                .any(|p| meta.target().starts_with(p.as_str()))
+        }
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let meta = event.metadata();
+            if !self.enabled(meta) {
+                return;
+            }
+            eprint!(
+                "{} {}: ",
+                meta.level(),
+                meta.target().rsplit("::").next().unwrap_or(meta.target())
+            );
+            let mut v = PrintEvent;
+            event.record(&mut v);
+            eprintln!();
+        }
+        fn enter(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    if let Ok(directives) = std::env::var("RUST_LOG")
+        && !directives.is_empty()
+    {
+        let prefixes: Vec<String> = directives
+            .split(',')
+            .map(|d| d.split('=').next().unwrap_or(d).trim().to_string())
+            .filter(|d| !d.is_empty())
+            .collect();
+        let _ = tracing::subscriber::set_global_default(Printer { prefixes });
+    }
+}
+
 fn main() {
+    install_trace_printer();
     let path = std::env::args().nth(1).unwrap_or_else(|| {
         eprintln!("usage: cnf_solve <file.cnf>");
         std::process::exit(2);
@@ -678,6 +749,14 @@ fn main() {
             arm_config.restart_maxgap = Some(gap);
         }
         let mut solver = Solver::with_config(arm_config);
+        // DRAT=<path>: log a DRAT proof of this arm to <path> (the file is
+        // overwritten by each arm in turn; use one arm).
+        if let Ok(path) = std::env::var("DRAT") {
+            if let Err(error) = solver.enable_drat_proof(&path) {
+                eprintln!("cannot open DRAT proof file {path}: {error}");
+                std::process::exit(2);
+            }
+        }
         if let Some(n) = maxc {
             solver.set_max_conflicts(Some(n));
         }

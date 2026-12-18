@@ -25,6 +25,11 @@ knob_table! {
         pub db_dump_at: Option<u64> = "NIXIE_DB_DUMP_AT", None, knobs::opt_parse;
         /// `NIXIE_DUMP_GATE_CLASSES=<path>`: the gate congruence classes.
         pub dump_gate_classes: Value<'static> = "NIXIE_DUMP_GATE_CLASSES", None, knobs::text;
+        /// `NIXIE_GATE_CLOSURE_PROOF_MARK=<path>`: with a DRAT tracer writing
+        /// `<path>` and `nixie_sat::solver::congruence` traced at `debug`, an
+        /// event with the byte at which the closure's part of the proof ends
+        /// (a checker run on the file up to it verifies exactly its lemmas).
+        pub gate_closure_proof_mark: Value<'static> = "NIXIE_GATE_CLOSURE_PROOF_MARK", None, knobs::text;
         /// `NIXIE_DUMP_ELIM_ENTRY=<path>`: the clause database entering an
         /// elimination phase.
         pub dump_elim_entry: Value<'static> = "NIXIE_DUMP_ELIM_ENTRY", None, knobs::text;

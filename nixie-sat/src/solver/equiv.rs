@@ -66,10 +66,26 @@ impl Solver {
     /// One ELS round without the one-shot latch (mid-search re-arms keep all
     /// the other soundness gates: level 0, base scope, no proof tracing).
     pub(super) fn substitute_equivalent_literals_round(&mut self) -> SubstOutcome {
-        if self.trail.decision_level() != 0
-            || self.assertion_levels.len() > 1
-            || self.proof.is_some()
-        {
+        if self.trail.decision_level() != 0 || self.assertion_levels.len() > 1 {
+            return SubstOutcome::Ok;
+        }
+        if self.proof.is_some() {
+            // The fold rewrites clauses in place and runs without a tracer.
+            // The closure, under a DRAT tracer, logs every fact it derives
+            // as a lemma and needs no fold; under an LRAT tracer its lemmas
+            // would need RUP chains, and it does not run.
+            if !self.lrat
+                && self.config.enable_gate_congruence
+                && self.config.knobs.gate_closure
+                && self.destructive_preprocessing_safe()
+            {
+                self.refresh_binary_graph();
+                self.run_gate_congruence();
+                self.refresh_binary_graph();
+                if self.trivially_unsat {
+                    return SubstOutcome::Unsat;
+                }
+            }
             return SubstOutcome::Ok;
         }
 
@@ -106,9 +122,16 @@ impl Solver {
                 );
             }
         }
-        if self.config.enable_gate_congruence {
-            self.augment_big_with_gate_congruence();
+        // Gate congruence with rewriting: the equivalences go into the graph
+        // as sentinel edges (the fold below consumes them, the rebuild after
+        // it drops them); the units are already on the trail.
+        if self.config.enable_gate_congruence && self.config.knobs.gate_closure {
+            self.run_gate_congruence();
             big_augmented = true;
+            if self.trivially_unsat {
+                self.refresh_binary_graph();
+                return SubstOutcome::Unsat;
+            }
         }
 
         // ======== Iterative Tarjan over the binary implication graph. ========

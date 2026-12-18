@@ -112,6 +112,10 @@ knob_table! {
         /// The ternary×binary self-subsuming-resolution cascade in ELS
         /// rounds: on since the same flip; `NIXIE_SSR_BIN=0` opts out.
         pub ssr_binaries: bool = "NIXIE_SSR_BIN", true, knobs::on_unless_zero_or_false;
+        /// The gate-congruence closure with rewriting in ELS rounds (AND,
+        /// XOR, ITE gates; units and equivalences): on since #172;
+        /// `NIXIE_GATE_CLOSURE=0` opts out.
+        pub gate_closure: bool = "NIXIE_GATE_CLOSURE", true, knobs::on_unless_zero_or_false;
         /// Structural AND-gate recognition during elimination
         /// (`NIXIE_AND_GATES=1`, cadical `gates.cpp`).
         pub and_gates: bool = "NIXIE_AND_GATES", false, knobs::on_if_nonzero;

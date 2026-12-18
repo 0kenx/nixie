@@ -54,6 +54,8 @@ mod fold_class_unit_regression;
 mod fold_dedup_owner_rule;
 #[path = "fs_watch_position_soundness.rs"]
 mod fs_watch_position_soundness;
+#[path = "gate_closure_soundness.rs"]
+mod gate_closure_soundness;
 #[path = "gate_subsume_soundness.rs"]
 mod gate_subsume_soundness;
 #[path = "incremental_probe_soundness.rs"]

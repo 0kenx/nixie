@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-174 variables, 183 read sites, 7 knob tables, 45 tracing targets.
+176 variables, 185 read sites, 7 knob tables, 46 tracing targets.
 
 ## The three lists
 
@@ -142,6 +142,8 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_FOLD_BVE_SKIP` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.fold_bve_skip` (bool, default `false`) |
 | `NIXIE_FOLD_BVE_SKIP_PCT` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.fold_bve_skip_pct` (u64, default `25`) |
 | `NIXIE_FREEZE_COLLAPSE` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.freeze_collapse` (bool, default `true`) |
+| `NIXIE_GATE_CLOSURE` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.gate_closure` (bool, default `true`) |
+| `NIXIE_GATE_CLOSURE_PROOF_MARK` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.gate_closure_proof_mark` (Value<'static>, default `None`) |
 | `NIXIE_GATE_SUBSUME` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.gate_subsume` (bool, default `true`) |
 | `NIXIE_GATE_SUBSUME_MIN` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.gate_subsume_min` (usize, default `64`) |
 | `NIXIE_GLUE_LEGACY` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.glue_legacy` (bool, default `false`) |
@@ -245,6 +247,7 @@ for one target), so a target that is off evaluates nothing. The former
 * `nixie_sat::probe`
 * `nixie_sat::probe::queue`
 * `nixie_sat::shrink`
+* `nixie_sat::solver::congruence`
 * `nixie_sat::subsume`
 * `nixie_sat::trail`
 * `nixie_sat::walk`

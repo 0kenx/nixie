@@ -1272,6 +1272,14 @@ pub struct SolverStats {
     /// equivalence-closure round (`gate_subsume.rs`; the kissat
     /// `forward_subsume_matching_clauses` port).
     pub gate_subsumed: u64,
+    /// Literal equivalences the gate-congruence closure derived (two outputs
+    /// of one right-hand side, after rewriting).
+    pub congruence_merges: u64,
+    /// Level-0 units the gate-congruence closure derived (a gate that became
+    /// degenerate, or a value crossing a merge).
+    pub congruence_units: u64,
+    /// Entailed clauses the gate-congruence closure added.
+    pub congruence_clauses: u64,
     /// Number of variables eliminated by bounded variable elimination (BVE).
     pub bve_eliminated: u64,
     /// Number of auxiliary variables introduced by (mid-search) structured
