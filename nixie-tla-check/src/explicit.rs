@@ -469,7 +469,13 @@ fn holds(
 fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict, String> {
     let vars = &spec.vars;
     let mut succ = Gen::new(Rc::clone(&spec.var_set));
+    // Two evaluators, each keeping recursive calls' values for one state:
+    // `ev` for a new state's invariants, `ev_step` for the steps out of the
+    // state being expanded. One would mix the two states' values.
     let mut ev = Evaluator::new().with_max_depth(100_000);
+    ev.set_call_memo(true);
+    let mut ev_step = Evaluator::new().with_max_depth(100_000);
+    ev_step.set_call_memo(true);
     let want_graph = !spec.properties.is_empty();
     let mut ex = Explored {
         states: Vec::new(),
@@ -490,6 +496,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         }
         let mut env: HashMap<String, Value> =
             vars.iter().cloned().zip(packed.iter().cloned()).collect();
+        ev.forget_calls();
         for c in &spec.state_constraints {
             if !holds(ev, c, &mut env, None, &spec.var_set, "a CONSTRAINT")? {
                 return Ok(Admit::Excluded);
@@ -570,13 +577,15 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                     },
                 });
             }
+            // The action constraints and invariants below read state `s`.
+            ev_step.forget_calls();
             let mut seen_here: HashSet<u32> = HashSet::new();
             for a in &mut succs {
                 stats.generated += 1;
                 let mut keep = true;
                 for c in &spec.action_constraints {
                     if !holds(
-                        &mut ev,
+                        &mut ev_step,
                         c,
                         &mut env,
                         Some(a),
@@ -592,7 +601,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                 }
                 for (name, inv) in &spec.action_invariants {
                     if !holds(
-                        &mut ev,
+                        &mut ev_step,
                         inv,
                         &mut env,
                         Some(a),

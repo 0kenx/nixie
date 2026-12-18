@@ -107,6 +107,13 @@ pub struct Evaluator {
     /// ([`Self::eval_in`]): a primed one missing from it is
     /// [`EvalErrorKind::Unassigned`], never the current value.
     strict_next: Option<std::rc::Rc<std::collections::HashSet<String>>>,
+    /// The values of recursive calls in the current state, when the owner
+    /// asked for them to be kept ([`Self::set_call_memo`]): a call outside
+    /// any `'`, of an operator whose body has none, is a function of its
+    /// arguments and the current state.
+    call_memo: Option<HashMap<(String, Vec<Value>), Value>>,
+    /// Per recursive operator: whether its body mentions `'`.
+    body_primed: HashMap<String, bool>,
 }
 
 /// Whether an action has a successor from a state: `(action, state
@@ -200,6 +207,23 @@ impl Evaluator {
             primed: false,
             recursive: IN_FORCE.with(|t| t.borrow().clone()),
             strict_next: None,
+            call_memo: None,
+            body_primed: HashMap::new(),
+        }
+    }
+
+    /// Keep (or stop keeping) the values of recursive calls. The owner
+    /// must [`Self::forget_calls`] whenever the state the evaluations read
+    /// changes: a call's value is a function of its arguments **and the
+    /// current state**.
+    pub fn set_call_memo(&mut self, on: bool) {
+        self.call_memo = on.then(HashMap::new);
+    }
+
+    /// Forget the kept call values: the state is about to change.
+    pub fn forget_calls(&mut self) {
+        if let Some(m) = self.call_memo.as_mut() {
+            m.clear();
         }
     }
 
@@ -478,6 +502,23 @@ impl Evaluator {
                 for a in args {
                     vals.push(self.go(a, env)?);
                 }
+                let memo = self.call_memo.is_some() && !self.primed && {
+                    let primed = match self.body_primed.get(name.as_str()) {
+                        Some(&b) => b,
+                        None => {
+                            let b = mentions_prime(&def.body);
+                            self.body_primed.insert(name.0.clone(), b);
+                            b
+                        }
+                    };
+                    !primed
+                };
+                let key = memo.then(|| (name.0.clone(), vals.clone()));
+                if let Some(k) = &key
+                    && let Some(v) = self.call_memo.as_ref().and_then(|m| m.get(k))
+                {
+                    return Ok(v.clone());
+                }
                 let mut saved = Vec::with_capacity(vals.len());
                 for (p, v) in def.params.iter().zip(vals) {
                     saved.push((p, env.insert(p.0.clone(), v)));
@@ -488,6 +529,11 @@ impl Evaluator {
                         Some(v) => env.insert(p.0.clone(), v),
                         None => env.remove(p.as_str()),
                     };
+                }
+                if let (Some(k), Ok(v)) = (key, &out)
+                    && let Some(m) = self.call_memo.as_mut()
+                {
+                    m.insert(k, v.clone());
                 }
                 out
             }
@@ -1743,6 +1789,22 @@ fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
             found: other.kind().into(),
         }),
     }
+}
+
+/// Whether a term mentions `'` anywhere: explicit stack, shared nodes once.
+fn mentions_prime(term: &KeraRef) -> bool {
+    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut stack = vec![term];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(std::rc::Rc::as_ptr(t)) {
+            continue;
+        }
+        if matches!(t.as_ref(), Kera::Prime(_)) {
+            return true;
+        }
+        stack.extend(t.as_ref().children());
+    }
+    false
 }
 
 fn apply(func: &Value, arg: &Value) -> Result<Value> {

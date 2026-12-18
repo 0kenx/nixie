@@ -137,6 +137,9 @@ impl Gen {
         let todo: Todo = vec![Rc::clone(action)];
         self.nesting = 0;
         self.trail.clear();
+        // A recursive call's value is kept for the state being expanded –
+        // never in `Init`, whose partial state changes under it.
+        self.ev.set_call_memo(mode == Mode::Action);
         let out = self.walk(mode, todo, env, &mut next, emit);
         // `Init` assigns into the caller's environment: leave it as found.
         self.restore(mode, env, &mut next, 0);
