@@ -1341,6 +1341,11 @@ pub(crate) fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
         },
         Kera::Enabled(_) => Kera::Enabled(k(0)),
         Kera::Value(v) => Kera::Value(v.clone()),
+        Kera::Memo { vars, table, .. } => Kera::Memo {
+            vars: Rc::clone(vars),
+            body: k(0),
+            table: Rc::clone(table),
+        },
         Kera::Let { var, .. } => Kera::Let {
             var: var.clone(),
             value: k(0),

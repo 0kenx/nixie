@@ -2713,6 +2713,9 @@ impl Encoder {
             Kera::Value(_) => Err(EncodeError::Unsupported(
                 "a value folded ahead of time (the explicit-state engine's)".into(),
             )),
+            Kera::Memo { .. } => Err(EncodeError::Unsupported(
+                "a memoised subterm (the explicit-state engine's)".into(),
+            )),
             Kera::Let { .. } => Err(EncodeError::Unsupported(
                 "a kept `LET` binding (the explicit-state engine's lowering; the encoder \
                  inlines `LET`)"

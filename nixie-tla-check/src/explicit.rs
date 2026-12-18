@@ -463,7 +463,8 @@ impl Spec {
         let init = f(&init);
         let next = f(&next);
         let invs: Vec<(String, KeraRef)> = invs.into_iter().map(|(n, k)| (n, f(&k))).collect();
-        let action_invs = action_invs.into_iter().map(|(n, k)| (n, f(&k))).collect();
+        let action_invs: Vec<(String, KeraRef)> =
+            action_invs.into_iter().map(|(n, k)| (n, f(&k))).collect();
         let props: Vec<(String, Temporal)> = props
             .into_iter()
             .map(|(n, t)| (n, fold_temporal(&t, &mut f)))
@@ -478,8 +479,21 @@ impl Spec {
                 i
             })
             .collect();
-        let state_constraints = state_constraints.iter().map(&mut f).collect();
-        let action_constraints = action_constraints.iter().map(&mut f).collect();
+        let state_constraints: Vec<KeraRef> = state_constraints.iter().map(&mut f).collect();
+        let action_constraints: Vec<KeraRef> = action_constraints.iter().map(&mut f).collect();
+        // The terms evaluated at every state, their loop-invariant subterms
+        // memoised (`nixie_tla::memo`). Not the initial predicate, whose
+        // conjuncts assign the variables they name, nor the temporal and
+        // fairness terms, which other readers take apart.
+        let plan = nixie_tla::memo::plan;
+        let next = plan(&next);
+        let invs: Vec<(String, KeraRef)> = invs.into_iter().map(|(n, k)| (n, plan(&k))).collect();
+        let action_invs: Vec<(String, KeraRef)> = action_invs
+            .into_iter()
+            .map(|(n, k)| (n, plan(&k)))
+            .collect();
+        let state_constraints = state_constraints.iter().map(plan).collect();
+        let action_constraints = action_constraints.iter().map(plan).collect();
         let recursive = Rc::new(
             recursive
                 .iter()

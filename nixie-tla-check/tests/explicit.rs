@@ -505,7 +505,9 @@ InitAgrees == z = x + 1 \/ z = 10 * x
 
 /// `LET s == … IN … s'`: a binding read under a `'` is its definition read
 /// in the successor. The guard `s # {}` forces `s` first, and the value it
-/// keeps is the current state's; `s'` must not read it.
+/// keeps is the current state's; `s'` must not read it. `s`'s definition is
+/// also a memoised loop-invariant subterm (it does not read `i`), and a
+/// value kept for it must not answer the primed read either.
 const PRIMED: &str = r"
 ---- MODULE Primed ----
 EXTENDS Integers
@@ -529,4 +531,55 @@ fn a_primed_let_binding_reads_the_successor() {
     );
     assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
     assert_eq!(st.states, 4, "{{1}}, {{1,2}}, {{1,3}}, {{1,2,3}}");
+}
+
+/// A pairwise invariant over records it builds in the loop: `Key(r1)` does
+/// not read `r2`, so the engine keeps its value per input (a memoised
+/// loop-invariant subterm). The set `made` is the same value in both
+/// states – unchanged, it is shared – and only `flip` differs: a value kept
+/// by `r1` alone would answer the second state with the first's keys and
+/// miss the collision.
+const KEYS: &str = r#"
+---- MODULE Keys ----
+VARIABLES made, flip
+Key(r) == [k |-> r.k, o |-> IF flip THEN r.a ELSE 0]
+Init == made = {[k |-> 1, a |-> 1], [k |-> 1, a |-> 2]} /\ flip = TRUE
+Next == flip' = FALSE /\ UNCHANGED made
+Spec == Init /\ [][Next]_<<made, flip>>
+Distinct == \A r1, r2 \in made : Key(r1) = Key(r2) => r1 = r2
+====
+"#;
+
+#[test]
+fn a_kept_loop_invariant_value_is_kept_per_state() {
+    let (v, _) = run(KEYS, "SPECIFICATION Spec\nINVARIANT Distinct\n");
+    let Verdict::Invariant { name, trace } = v else {
+        panic!("expected an invariant violation, got {v:?}");
+    };
+    assert_eq!(name, "Distinct");
+    assert_eq!(trace.states.len(), 2, "the second state collides");
+}
+
+/// `UNCHANGED <<rest, w>>` is `<<rest, w>>' = <<rest, w>>` over one shared
+/// node, and the unprimed side is a loop-invariant subterm of the loop over
+/// `i`: memoised there, it must stay as it was under the prime, where the
+/// successor enumeration reads the targets of the assignment by their
+/// shape.
+const NESTED_UNCHANGED: &str = r"
+---- MODULE Nested ----
+EXTENDS Integers
+VARIABLES x, y, z, w
+rest == <<y, z>>
+Init == x = 0 /\ y = 0 /\ z = 0 /\ w = 0
+Next == \E i \in {1, 2} : x' = (x + i) % 3 /\ UNCHANGED <<rest, w>>
+Spec == Init /\ [][Next]_<<x, y, z, w>>
+Ok == x \in 0..2
+====
+";
+
+#[test]
+fn a_memoised_subterm_is_not_wrapped_under_a_prime() {
+    let (v, st) = run(NESTED_UNCHANGED, "SPECIFICATION Spec\nINVARIANT Ok\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 3);
 }

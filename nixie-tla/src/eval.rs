@@ -450,6 +450,39 @@ impl Evaluator {
         Ok(Some(v))
     }
 
+    /// A memoised subterm ([`crate::memo`]): its kept value for the
+    /// identities of the inputs, or evaluated and kept. Evaluated afresh
+    /// when the inputs cannot key it – under `'`, where a state variable
+    /// reads the successor; an input not yet in the environment (a `LET`
+    /// not forced, which forcing here could fail where the term would not);
+    /// an input with no identity.
+    fn memo(
+        &mut self,
+        vars: &[Name],
+        body: &KeraRef,
+        table: &crate::memo::MemoTable,
+        env: &mut Env,
+    ) -> Result<Value> {
+        use crate::memo::Ident;
+        if self.primed {
+            return self.go(body, env);
+        }
+        let mut key = [Ident::None; crate::memo::MAX_INPUTS];
+        for (slot, n) in key.iter_mut().zip(vars) {
+            match env.get(n).and_then(Ident::of) {
+                Some(id) => *slot = id,
+                None => return self.go(body, env),
+            }
+        }
+        if let Some(v) = table.get(&key) {
+            return Ok(v);
+        }
+        let v = self.go(body, env)?;
+        let inputs: Box<[Value]> = vars.iter().filter_map(|n| env.get(n).cloned()).collect();
+        table.put(key, inputs, v.clone());
+        Ok(v)
+    }
+
     /// Keep (or stop keeping) the values of recursive calls. The owner
     /// must [`Self::forget_calls`] whenever the state the evaluations read
     /// changes: a call's value is a function of its arguments **and the
@@ -1401,6 +1434,7 @@ impl Evaluator {
                     found: other.kind().into(),
                 }),
             },
+            Kera::Memo { vars, body, table } => self.memo(vars, body, table, env),
             Kera::Except { fun, index, value } => {
                 let base = self.go(fun, env)?;
                 let at = self.go(index, env)?;

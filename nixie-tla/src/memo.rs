@@ -1,0 +1,351 @@
+//! Loop-invariant subterms, evaluated once per distinct input.
+//!
+//! `\A r1, r2 \in S : \A p1 \in P(r1), p2 \in P(r2) : F(r1, p1) = F(r2, p2)`
+//! evaluates `F(r1, p1)` again for every `r2` and `p2`, though it reads
+//! neither: an interpreter that walks the term as written does the work of
+//! the innermost loop at every level of it. A compiler hoists such a
+//! *loop-invariant* expression out of the loops that do not change it; an
+//! interpreter of a term shared across contexts does better to **memoise**
+//! it, by the values it does read. [`plan`] finds those subterms – costly,
+//! inside a loop body, independent of that loop's variable – and wraps
+//! each in [`Kera::Memo`], whose evaluation keeps its value per input.
+//!
+//! An input is keyed by **identity**, not by value: an integer or a Boolean
+//! by itself, any other value by its allocation, so a key is built without
+//! hashing a record or comparing a set. Equal identities mean equal values,
+//! so a hit is sound; equal values in two allocations miss, which costs
+//! only the evaluation the memo did not save. The values of a kept key are
+//! kept with it, so an address cannot be reused while its entry stands.
+//!
+//! The key names every free name of the subterm – state variables
+//! included – so an entry never goes stale: a state with other values is
+//! other keys. What is never memoised: a subterm under `'` or `ENABLED`
+//! (it reads the successor), one with a recursive call (the definition's
+//! body may read what its arguments do not show), and the set operand of a
+//! membership test, which the evaluator answers without building the set.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::eval::Map;
+use crate::kera::{Kera, KeraRef, Name};
+use crate::value::Value;
+
+/// The most free names a memoised subterm may read: the key is an array of
+/// this many identities, built without allocating.
+pub const MAX_INPUTS: usize = 6;
+
+/// Entries one memo node keeps before it forgets them all.
+const CAPACITY: usize = 1 << 16;
+
+/// A value's identity in a memo key.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Ident {
+    /// An unused slot.
+    None,
+    Bool(bool),
+    Int(i128),
+    /// The address of a shared value: a string, a set, a tuple, a record,
+    /// a function.
+    At(usize),
+}
+
+impl Ident {
+    /// `None` for a value with no identity to key by (a variant, which is
+    /// not shared).
+    pub(crate) fn of(v: &Value) -> Option<Self> {
+        Some(match v {
+            Value::Bool(b) => Self::Bool(*b),
+            Value::Int(i) => Self::Int(*i),
+            Value::Str(n) => Self::At(n.addr()),
+            Value::Set(s) => Self::At(Rc::as_ptr(s).cast::<u8>() as usize),
+            Value::Tuple(t) => Self::At(Rc::as_ptr(t).cast::<u8>() as usize),
+            Value::Record(r) => Self::At(Rc::as_ptr(r).cast::<u8>() as usize),
+            Value::Fun(f) => Self::At(Rc::as_ptr(f).cast::<u8>() as usize),
+            Value::Variant(..) => return None,
+        })
+    }
+}
+
+/// A memo key: the identities of the inputs, in the node's order.
+pub(crate) type Key = [Ident; MAX_INPUTS];
+
+/// One memo node's values: per key, the inputs (kept alive, so their
+/// addresses stay theirs) and the value.
+#[derive(Default)]
+pub struct MemoTable {
+    entries: RefCell<Map<Key, (Box<[Value]>, Value)>>,
+}
+
+impl MemoTable {
+    pub(crate) fn get(&self, key: &Key) -> Option<Value> {
+        self.entries.borrow().get(key).map(|(_, v)| v.clone())
+    }
+
+    pub(crate) fn put(&self, key: Key, inputs: Box<[Value]>, value: Value) {
+        let mut entries = self.entries.borrow_mut();
+        if entries.len() >= CAPACITY {
+            entries.clear();
+        }
+        entries.insert(key, (inputs, value));
+    }
+}
+
+impl std::fmt::Debug for MemoTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MemoTable({} entries)", self.entries.borrow().len())
+    }
+}
+
+/// Two tables are equal when they are one table: a memo node is equal to
+/// another only as the same node.
+impl PartialEq for MemoTable {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+/// What the plan knows of a node.
+struct Facts {
+    /// Free names, sorted.
+    free: Rc<[Name]>,
+    /// Reads the successor, or a recursive definition: never memoised.
+    impure: bool,
+    /// Builds or iterates: worth a lookup.
+    heavy: bool,
+}
+
+/// `term` with its loop-invariant subterms wrapped in [`Kera::Memo`].
+///
+/// For an action, an invariant, a constraint: not an initial predicate,
+/// whose conjuncts assign the state variables they name and must stay
+/// visible to the enumerator as written.
+#[must_use]
+pub fn plan(term: &KeraRef) -> KeraRef {
+    let facts = facts(term);
+    let mut marked: crate::eval::Set<*const Kera> = crate::eval::Set::default();
+    // Each loop: the subterms of its body that do not read its variables.
+    let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
+    let mut stack = vec![term];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(Rc::as_ptr(t)) {
+            continue;
+        }
+        if let Some((vars, body)) = loop_body(t) {
+            search(body, &vars, &facts, &mut marked);
+        }
+        stack.extend(t.children());
+    }
+    if marked.is_empty() {
+        return Rc::clone(term);
+    }
+    wrap(term, &facts, &marked)
+}
+
+/// A loop: the variables it binds afresh per element, and the body it
+/// evaluates per element.
+fn loop_body(t: &KeraRef) -> Option<(Vec<&Name>, &KeraRef)> {
+    match t.as_ref() {
+        Kera::Forall { var, body, .. }
+        | Kera::Exists { var, body, .. }
+        | Kera::Choose { var, body, .. }
+        | Kera::ChooseUnbounded { var, body }
+        | Kera::FunDef { var, body, .. }
+        | Kera::Filter {
+            var, pred: body, ..
+        }
+        | Kera::Map {
+            var, expr: body, ..
+        } => Some((vec![var], body)),
+        Kera::RecFun {
+            name, var, body, ..
+        } => Some((vec![name, var], body)),
+        Kera::Fold {
+            acc, elem, body, ..
+        } => Some((vec![acc, elem], body)),
+        _ => None,
+    }
+}
+
+/// Mark the maximal subterms of a loop body that read none of `vars` and
+/// are worth memoising.
+fn search(
+    body: &KeraRef,
+    vars: &[&Name],
+    facts: &Map<*const Kera, Facts>,
+    marked: &mut crate::eval::Set<*const Kera>,
+) {
+    let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
+    let mut stack = vec![body];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(Rc::as_ptr(t)) {
+            continue;
+        }
+        let Some(f) = facts.get(&Rc::as_ptr(t)) else {
+            continue;
+        };
+        if !f.heavy {
+            continue;
+        }
+        match t.as_ref() {
+            // Evaluated against the successor.
+            Kera::Prime(_) | Kera::Enabled(_) => continue,
+            // The set is answered structurally, not built: only the element
+            // may be memoised.
+            Kera::In(x, _) => {
+                stack.push(x);
+                continue;
+            }
+            _ => {}
+        }
+        let invariant = !f.free.iter().any(|n| vars.contains(&n));
+        if invariant
+            && !f.impure
+            && !f.free.is_empty()
+            && f.free.len() <= MAX_INPUTS
+            && !structural(t)
+        {
+            marked.insert(Rc::as_ptr(t));
+            continue;
+        }
+        stack.extend(t.children());
+    }
+}
+
+/// A set the evaluator may answer membership in without building it:
+/// memoising it would build it.
+fn structural(t: &KeraRef) -> bool {
+    matches!(
+        t.as_ref(),
+        Kera::Powerset(_)
+            | Kera::FunSet { .. }
+            | Kera::RecordSet(_)
+            | Kera::Times(_)
+            | Kera::Opaque(..)
+    )
+}
+
+/// Free names, purity and weight of every node, bottom-up.
+fn facts(term: &KeraRef) -> Map<*const Kera, Facts> {
+    let mut out: Map<*const Kera, Facts> = Map::default();
+    let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
+    while let Some((t, expanded)) = stack.pop() {
+        let key = Rc::as_ptr(t);
+        if out.contains_key(&key) {
+            continue;
+        }
+        let kids = t.children();
+        if !expanded {
+            stack.push((t, true));
+            stack.extend(kids.into_iter().map(|c| (c, false)));
+            continue;
+        }
+        let mut free: Vec<Name> = match t.as_ref() {
+            Kera::Var(n) => vec![n.clone()],
+            _ => Vec::new(),
+        };
+        let mut impure = matches!(
+            t.as_ref(),
+            Kera::Prime(_) | Kera::Enabled(_) | Kera::RecCall { .. }
+        );
+        let mut heavy = matches!(
+            t.as_ref(),
+            Kera::Except { .. }
+                | Kera::Record(_)
+                | Kera::SetEnum(_)
+                | Kera::Tuple(_)
+                | Kera::Filter { .. }
+                | Kera::Map { .. }
+                | Kera::FunDef { .. }
+                | Kera::RecFun { .. }
+                | Kera::Forall { .. }
+                | Kera::Exists { .. }
+                | Kera::Choose { .. }
+                | Kera::ChooseUnbounded { .. }
+                | Kera::SetBin(..)
+                | Kera::BigUnion(_)
+                | Kera::Domain(_)
+                | Kera::Fold { .. }
+                | Kera::Let { .. }
+                | Kera::Opaque(..)
+        );
+        for c in kids {
+            if let Some(f) = out.get(&Rc::as_ptr(c)) {
+                free.extend(f.free.iter().cloned());
+                impure |= f.impure;
+                heavy |= f.heavy;
+            }
+        }
+        let bound = t.binders();
+        free.retain(|n| !bound.contains(&n));
+        free.sort();
+        free.dedup();
+        out.insert(
+            key,
+            Facts {
+                free: free.into(),
+                impure,
+                heavy,
+            },
+        );
+    }
+    out
+}
+
+/// `term` rebuilt with the marked nodes wrapped, each node once.
+fn wrap(
+    term: &KeraRef,
+    facts: &Map<*const Kera, Facts>,
+    marked: &crate::eval::Set<*const Kera>,
+) -> KeraRef {
+    let mut done: Map<*const Kera, (KeraRef, KeraRef)> = Map::default();
+    let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
+    while let Some((t, expanded)) = stack.pop() {
+        let key = Rc::as_ptr(t);
+        if done.contains_key(&key) {
+            continue;
+        }
+        // Beneath a `'` or `ENABLED` the term stays as it was lowered: a
+        // node shared with an unprimed use – `UNCHANGED rest`, with
+        // `rest == <<a, b>>`, is `rest' = rest` over one node – would
+        // otherwise be wrapped under the prime too, where the successor
+        // enumeration reads an assignment's target by its shape. No memo is
+        // looked up there anyway.
+        if matches!(t.as_ref(), Kera::Prime(_) | Kera::Enabled(_)) {
+            done.insert(key, (Rc::clone(t), Rc::clone(t)));
+            continue;
+        }
+        let kids = t.children();
+        if !expanded {
+            stack.push((t, true));
+            stack.extend(kids.into_iter().map(|c| (c, false)));
+            continue;
+        }
+        let new_kids: Vec<KeraRef> = kids
+            .iter()
+            .map(|c| {
+                done.get(&Rc::as_ptr(c))
+                    .map_or_else(|| Rc::clone(c), |(_, n)| Rc::clone(n))
+            })
+            .collect();
+        let changed = kids.iter().zip(&new_kids).any(|(a, b)| !Rc::ptr_eq(a, b));
+        let mut new = if changed {
+            crate::lower::rebuild(t, true, &new_kids)
+        } else {
+            Rc::clone(t)
+        };
+        if marked.contains(&key)
+            && let Some(f) = facts.get(&key)
+        {
+            new = Kera::Memo {
+                vars: Rc::clone(&f.free),
+                body: new,
+                table: Rc::new(MemoTable::default()),
+            }
+            .rc();
+        }
+        done.insert(key, (Rc::clone(t), new));
+    }
+    done.get(&Rc::as_ptr(term))
+        .map_or_else(|| Rc::clone(term), |(_, n)| Rc::clone(n))
+}

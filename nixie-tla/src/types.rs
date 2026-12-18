@@ -1558,6 +1558,7 @@ impl Inference {
             // Folded after lowering, for the explicit engine only; never
             // typed there, and unconstrained if it were.
             Kera::Value(_) => self.fresh(),
+            Kera::Memo { body, .. } => self.child(body),
             Kera::RecCall { args, .. } => {
                 for a in args {
                     self.child(a)?;

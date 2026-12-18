@@ -72,6 +72,13 @@ impl Name {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The address of the one allocation every equal name shares: the
+    /// name's identity.
+    #[must_use]
+    pub fn addr(&self) -> usize {
+        std::rc::Rc::as_ptr(&self.0).cast::<u8>() as usize
+    }
 }
 
 impl From<&str> for Name {
@@ -512,6 +519,18 @@ pub enum Kera {
     /// [`crate::eval::Folder`], for the explicit-state engine. Never
     /// produced by the lowering; the SMT encoder declines it.
     Value(crate::value::Value),
+    /// A loop-invariant subterm whose values are kept per input: placed by
+    /// [`crate::memo::plan`], for the explicit-state engine. `vars` are the
+    /// body's free names, the inputs a value is kept by. Never produced by
+    /// the lowering; the SMT encoder declines it.
+    Memo {
+        /// The body's free names, sorted.
+        vars: std::rc::Rc<[Name]>,
+        /// The subterm.
+        body: KeraRef,
+        /// Its values, per input.
+        table: std::rc::Rc<crate::memo::MemoTable>,
+    },
     /// `ENABLED A`: whether the action `A` has a successor from the current
     /// state. Produced only by a lowerer built
     /// [`with_enabled`](crate::lower::Lowerer::with_enabled), for an
@@ -610,7 +629,8 @@ impl Kera {
             Self::Var(_) | Self::Int(_) | Self::Str(_) | Self::Bool(_) | Self::Value(_) => {
                 Vec::new()
             }
-            Self::Prime(a)
+            Self::Memo { body: a, .. }
+            | Self::Prime(a)
             | Self::Not(a)
             | Self::Powerset(a)
             | Self::BigUnion(a)

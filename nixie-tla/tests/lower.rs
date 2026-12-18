@@ -128,6 +128,7 @@ fn show(k: &Kera) -> String {
         Kera::RecCall { name, args } => format!("rec {name}({})", join(args, ", ")),
         Kera::Enabled(a) => format!("ENABLED {}", show(a)),
         Kera::Value(v) => format!("{v}"),
+        Kera::Memo { body, .. } => show(body),
         Kera::Let { var, value, body } => {
             format!("LET {var} == {} IN {}", show(value), show(body))
         }
