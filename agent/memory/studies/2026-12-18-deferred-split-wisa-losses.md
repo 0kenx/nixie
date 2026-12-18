@@ -152,8 +152,26 @@ and not in the next.  The default stays off: the `wisas/xs_NN_NN` cells
 pay 1.3–3.4× `main`'s conflicts on seven cells and 10× on two
 (`xs_14_24`: 7,480 → 74,037; `xs_21_31`: 6,859 → 78,293), which pinned
 runs under the day's load put at 60–69 s against `main`'s 3–4.  Lazy
-splitting trades bound propagation for fewer atoms; making that trade pay
-on this family is the open item.
+splitting trades bound propagation for fewer atoms: on `main` the order
+literals of a trichotomy reach the learned clauses, on a `wisas` goal
+where every disequality sits against arithmetic; on Hash they are noise.
+
+**Measured and rejected: defer only when both sides are passive.**  The
+gains and the losses come from the same kind of pair, one side under
+arithmetic.  With that rule Hash is back at `main`'s conflicts
+(`hash_sat_05_06` 5,126 → 4,068 for the 201 of the landed rule), the
+twelve QF_UFIDL gains time out again, and seven of the nine `wisas` cells
+stay 1.6–8× `main` (`xs_14_24` 29,883, `xs_29_39` 85,111).
+
+**Where the next attempt sits.**  The SAT callback (`TheoryCallback`)
+returns `Sat`, `Conflict` or `Propagated` only; there is no channel to hand
+the core a clause when it assigns a deferred disequality, which is when
+`main` would have had its strict atoms.  A channel for that, or a
+laziness budget (stay deferred until the search has spent a few thousand
+conflicts with live deferred disequalities, then emit their trichotomies
+for the rest of the search), are the two designs on the table; the budget
+needs a quiet machine to tune, and must be shown to keep the twelve QF_UFIDL
+gains.
 
 ## Gates
 
