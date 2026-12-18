@@ -898,11 +898,18 @@ fn run(args: &Args) -> u8 {
                 // cannot be dropped from a check that then reports on the
                 // specification.
                 nixie_tla_syntax::BehaviorSpec::Temporal(name) => {
-                    match nixie_tla_syntax::safety_form(
+                    // The configuration's boolean constants settle a guarded
+                    // conjunct (`Fair => WF_vars(A)`), as TLC reads it.
+                    let constant = |n: &str| match config.assignments.get(n) {
+                        Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
+                        _ => None,
+                    };
+                    match nixie_tla_syntax::safety_form_under(
                         &spec,
                         module,
                         &nixie_tla_syntax::check_spec(&spec),
                         &name,
+                        &constant,
                     ) {
                         Ok(form) => {
                             // Apalache's own three lines, in its own words.
@@ -928,7 +935,21 @@ fn run(args: &Args) -> u8 {
                                 next,
                                 fairness,
                                 subscript,
+                                settled,
                             } = form;
+                            for g in &settled {
+                                println!(
+                                    "  > The configuration's constants settle `{}` ({}): {}",
+                                    g.rendered,
+                                    g.span,
+                                    if g.holds {
+                                        "its guard holds, so what it guards is part of the \
+                                         specification"
+                                    } else {
+                                        "its guard is false, so it adds nothing"
+                                    }
+                                );
+                            }
                             cfg_fairness = fairness;
                             // The subscript stays with the roles for a
                             // liveness check (issue #51); the invariants
@@ -938,6 +959,7 @@ fn run(args: &Args) -> u8 {
                                 next,
                                 fairness: Vec::new(),
                                 subscript,
+                                settled: Vec::new(),
                             });
                         }
                         Err(e) => {
