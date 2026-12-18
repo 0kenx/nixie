@@ -700,6 +700,13 @@ fn install_tracing() {
     }
 }
 
+/// Global allocator: mimalloc, as the `nixie` CLI's. The explicit-state
+/// engine's evaluator is allocation-bound – values, sets and environment
+/// entries made and dropped at every step of a walk – and spent half its
+/// time in the system allocator.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     install_tracing();
     // `parse`/`typecheck` exit with their own codes (150/120), which the

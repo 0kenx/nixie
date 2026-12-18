@@ -2080,6 +2080,7 @@ version = "0.3.2"
 dependencies = [
  "axum",
  "http",
+ "mimalloc",
  "nixie-core",
  "nixie-solver",
  "nixie-spacer",
