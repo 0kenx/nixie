@@ -564,14 +564,29 @@ fn primed_outside_enabled(term: &KeraRef) -> bool {
 
 /// A state: the variables' values in [`Spec::vars`] order.
 /// One variable's distinct values, each held once.
+///
+/// Found by identity first: a successor's unchanged variable is the very
+/// value the table holds (a state's values are copied out of the tables,
+/// and a copy shares its allocation), so its address finds it without
+/// hashing a whole function of records. Only the identities of the values
+/// the table holds are kept – they live as long as the table, so an
+/// address stays theirs – never a successor's own, which may be freed and
+/// its address reused.
 #[derive(Default)]
 struct Table {
     index: nixie_tla::Map<Rc<Value>, u32>,
+    by_ident: nixie_tla::Map<nixie_tla::memo::Ident, u32>,
     values: Vec<Rc<Value>>,
 }
 
 impl Table {
     fn intern(&mut self, v: &Value) -> Result<u32, String> {
+        let ident = nixie_tla::memo::Ident::of(v);
+        if let Some(id) = ident
+            && let Some(&i) = self.by_ident.get(&id)
+        {
+            return Ok(i);
+        }
         if let Some(&i) = self.index.get(v) {
             return Ok(i);
         }
@@ -579,6 +594,11 @@ impl Table {
             .map_err(|_| "more than 2^32 values of one variable".to_string())?;
         let v = Rc::new(v.clone());
         self.index.insert(Rc::clone(&v), i);
+        // The held copy shares `v`'s allocation: its identity is `ident`,
+        // and the table now keeps it alive.
+        if let Some(id) = ident {
+            self.by_ident.insert(id, i);
+        }
         self.values.push(v);
         Ok(i)
     }

@@ -38,12 +38,15 @@ pub const MAX_INPUTS: usize = 6;
 /// Entries one memo node keeps before it forgets them all.
 const CAPACITY: usize = 1 << 16;
 
-/// A value's identity in a memo key.
+/// A value's identity: equal identities are equal values, while the
+/// value lives.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum Ident {
+pub enum Ident {
     /// An unused slot.
     None,
+    /// A Boolean, by itself.
     Bool(bool),
+    /// An integer, by itself.
     Int(i128),
     /// The address of a shared value: a string, a set, a tuple, a record,
     /// a function.
@@ -51,9 +54,10 @@ pub(crate) enum Ident {
 }
 
 impl Ident {
-    /// `None` for a value with no identity to key by (a variant, which is
-    /// not shared).
-    pub(crate) fn of(v: &Value) -> Option<Self> {
+    /// The identity of `v`; `None` for a value with no identity to key by
+    /// (a variant, which is not shared).
+    #[must_use]
+    pub fn of(v: &Value) -> Option<Self> {
         Some(match v {
             Value::Bool(b) => Self::Bool(*b),
             Value::Int(i) => Self::Int(*i),
