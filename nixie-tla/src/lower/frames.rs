@@ -452,6 +452,23 @@ impl<'a> Lowerer<'a> {
                         .rc(),
                     );
                 }
+                Frame::BuildRecCall { name, argc, span } => {
+                    let at = values.len().checked_sub(argc).ok_or_else(|| {
+                        LowerError::unsupported(
+                            "a recursive operator's arguments",
+                            "internal: missing children",
+                            span,
+                        )
+                    })?;
+                    let args = values.split_off(at);
+                    values.push(
+                        Kera::RecCall {
+                            name: Name(name),
+                            args,
+                        }
+                        .rc(),
+                    );
+                }
                 Frame::BuildBuiltinOp { sym, span } => {
                     let (Some(y), Some(x)) = (values.pop(), values.pop()) else {
                         return Err(LowerError::unsupported(
@@ -1485,6 +1502,33 @@ impl<'a> Lowerer<'a> {
         // it; a `LET` definition's is recorded at its `LET`.
         let env = bound_env.or_else(|| self.let_envs.get(&id.name).cloned());
         match resolved {
+            // A recursive operator, called rather than inlined
+            // (`with_recursive_calls`): a module-level definition of
+            // first-order parameters, reached outside any instance, whose
+            // body is lowered once with its parameters free.
+            Some(def)
+                if self.recursive_calls
+                    && def.params.len() == args.len()
+                    && self.recursive_names.contains(&id.name)
+                    && env.is_none()
+                    && self.ctx.is_empty()
+                    && def.cacheable
+                    && def.params.iter().all(|(_, arity)| *arity == 0) =>
+            {
+                if !self.rec_defs.contains_key(&id.name)
+                    && !self.rec_pending.iter().any(|(n, _)| n == &id.name)
+                {
+                    self.rec_pending.push((id.name.clone(), def.clone()));
+                }
+                stack.push(Frame::BuildRecCall {
+                    name: id.name.clone(),
+                    argc: args.len(),
+                    span,
+                });
+                for a in args.iter().rev() {
+                    stack.push(Frame::Expand(a));
+                }
+            }
             Some(def) if def.params.len() == args.len() => {
                 let mut ops: Vec<(String, Binding<'a>)> = Vec::new();
                 let mut value_args: Vec<&'a Expr> = Vec::new();

@@ -396,6 +396,35 @@ pub enum Kera {
     /// Kept rather than rejected so that a spec with a declared operator still
     /// lowers; the encoder decides what it can do with it.
     Opaque(Name, Vec<KeraRef>),
+    /// A call of a `RECURSIVE` operator (or one whose body names itself),
+    /// kept as a call because inlining it never ends.
+    ///
+    /// Produced only by a lowerer built
+    /// [`with_recursive_calls`](crate::lower::Lowerer::with_recursive_calls);
+    /// the definition, its body lowered once with its parameters free, is in
+    /// that lowerer's [`RecDef`] table, which whoever evaluates the call
+    /// needs. Under a `'` the call means what `F(a)'` means: the body read in
+    /// the successor state, which an evaluator gets by evaluating the body in
+    /// the same (primed) mode as the call.
+    RecCall {
+        /// The definition's name, its key in the table.
+        name: Name,
+        /// The arguments, one per parameter.
+        args: Vec<KeraRef>,
+    },
+}
+
+/// A recursive operator's definition, lowered once: the body with the
+/// parameters free, and every call in it (to itself or to another recursive
+/// operator) a [`Kera::RecCall`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecDef {
+    /// The operator's name.
+    pub name: Name,
+    /// The parameters, renamed apart like any binder.
+    pub params: Vec<Name>,
+    /// The body.
+    pub body: KeraRef,
 }
 
 impl Kera {
@@ -467,7 +496,7 @@ impl Kera {
                 body,
                 ..
             } => vec![base, collection, body],
-            Self::Opaque(_, args) => args.iter().collect(),
+            Self::Opaque(_, args) | Self::RecCall { args, .. } => args.iter().collect(),
         }
     }
 

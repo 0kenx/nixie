@@ -125,6 +125,7 @@ fn show(k: &Kera) -> String {
         Kera::VariantTag(v) => format!("tag({})", show(v)),
         Kera::VariantGet { tag, value, .. } => format!("get[{tag}]({})", show(value)),
         Kera::VariantFilter { tag, set } => format!("filter[{tag}]({})", show(set)),
+        Kera::RecCall { name, args } => format!("rec {name}({})", join(args, ", ")),
     }
 }
 

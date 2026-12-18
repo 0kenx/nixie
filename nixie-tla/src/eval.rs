@@ -94,6 +94,10 @@ pub struct Evaluator {
     next: Option<HashMap<String, Value>>,
     /// Whether the term being evaluated sits under a `'`.
     primed: bool,
+    /// The recursive operators a [`Kera::RecCall`] names, by name: the
+    /// table of the lowerer that produced the terms
+    /// ([`crate::lower::Lowerer::recursive_definitions`]).
+    recursive: Option<std::rc::Rc<HashMap<String, crate::kera::RecDef>>>,
 }
 
 impl Default for Evaluator {
@@ -112,7 +116,27 @@ impl Evaluator {
             depth: 0,
             next: None,
             primed: false,
+            recursive: None,
         }
+    }
+
+    /// Evaluate the calls of recursive operators ([`Kera::RecCall`]) with
+    /// these definitions. Without them a call is an error naming it.
+    #[must_use]
+    pub fn with_recursive(
+        mut self,
+        defs: std::rc::Rc<HashMap<String, crate::kera::RecDef>>,
+    ) -> Self {
+        self.recursive = Some(defs);
+        self
+    }
+
+    /// Override the nesting limit. A recursive operator nests once per call,
+    /// so a deep recursion needs more than the default.
+    #[must_use]
+    pub fn with_max_depth(mut self, n: usize) -> Self {
+        self.max_depth = n;
+        self
     }
 
     /// Override the maximum set size.
@@ -291,6 +315,47 @@ impl Evaluator {
                                 .into(),
                         )
                     })
+            }
+            // A recursive operator's call: the arguments in the caller's
+            // environment, then the body with the parameters bound to them –
+            // in the same mode, so a call under `'` reads its body in the
+            // successor state, which is what `F(a)'` means. Each binding is
+            // restored on the way out: a recursive call rebinds the
+            // parameters (and the body's binders) of the call it is inside.
+            Kera::RecCall { name, args } => {
+                let Some(def) = self
+                    .recursive
+                    .as_ref()
+                    .and_then(|t| t.get(name.as_str()))
+                    .cloned()
+                else {
+                    return Err(EvalErrorKind::Unsupported(format!(
+                        "a call of the recursive operator `{name}` with no definition to run"
+                    )));
+                };
+                if def.params.len() != args.len() {
+                    return Err(EvalErrorKind::Unsupported(format!(
+                        "`{name}` takes {} argument(s), given {}",
+                        def.params.len(),
+                        args.len()
+                    )));
+                }
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.go(a, env)?);
+                }
+                let mut saved = Vec::with_capacity(vals.len());
+                for (p, v) in def.params.iter().zip(vals) {
+                    saved.push((p, env.insert(p.0.clone(), v)));
+                }
+                let out = self.go(&def.body, env);
+                for (p, prev) in saved.into_iter().rev() {
+                    match prev {
+                        Some(v) => env.insert(p.0.clone(), v),
+                        None => env.remove(p.as_str()),
+                    };
+                }
+                out
             }
             Kera::Opaque(n, args) => {
                 let mut vals = Vec::with_capacity(args.len());

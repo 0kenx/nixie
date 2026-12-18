@@ -2707,6 +2707,10 @@ impl Encoder {
                 self.encode_choose_unbounded(term, var, body, tm)
             }
             Kera::Opaque(_, _) => self.encode_opaque(term, tm),
+            Kera::RecCall { name, .. } => Err(EncodeError::Unsupported(format!(
+                "a call of the recursive operator `{name}` (no SMT encoding; the explicit-state \
+                 engine evaluates it)"
+            ))),
         }
     }
 }
