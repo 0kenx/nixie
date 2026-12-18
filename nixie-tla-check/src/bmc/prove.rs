@@ -1322,9 +1322,21 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
                 let mut values = vec![false; m];
                 walks.set(walks.get() + 1);
                 let root = local(prop, tp, &mut |k| leaf(k, true), next, &mut values)?;
+                // Each node's value here, by its own recurrence from its
+                // operand's value (`child`) and its value at the successor
+                // (`next`): `[]x` is `x /\ next`, `<>x` is `x \/ next`.
+                // Not the root walk's `values`: that walk short-circuits,
+                // and a node it did not reach – the `<>Q` of `P => <>Q`
+                // where `P` is false – was left `false` whatever its value,
+                // which forced the same wrong bit backwards along every path
+                // through the position: a spurious violation where `Q` held
+                // there, and a real one the product could not represent.
                 let mut prev = 0u32;
-                for (id, v) in values.iter().enumerate() {
-                    if *v {
+                for id in 0..m {
+                    let c = (child >> id) & 1 == 1;
+                    let n = (next >> id) & 1 == 1;
+                    let v = if tp.is_eventually(id) { c || n } else { c && n };
+                    if v {
                         prev |= 1 << id;
                     }
                 }
