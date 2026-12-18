@@ -175,7 +175,7 @@ answers `sat` with a model that violates 449 original clauses, at `main`:
 the reconstruction of eliminated variables does not converge, and in a
 release build nothing verifies the model.  The traced proof is not
 checkable by `drat-trim` either, even where the verdict is right.  Filed as
-[#DRAT-ISSUE].
+[#226](https://github.com/0kenx/nixie/issues/226).
 
 ## Reproduction
 
