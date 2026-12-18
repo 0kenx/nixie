@@ -1188,3 +1188,29 @@ fn a_recursive_call_without_its_definitions_is_an_error_naming_it() {
         other => panic!("expected the call refused by name, got {other:?}"),
     }
 }
+
+#[test]
+fn membership_in_a_type_set_is_read_structurally() {
+    // `[1..20 -> SUBSET (1..20)]` has 2^400 members; the question is about
+    // one function's entries, never about the set.
+    assert_eq!(
+        eval(r"A == [i \in 1..20 |-> {i}] \in [1..20 -> SUBSET (1..20)]"),
+        "TRUE"
+    );
+    assert_eq!(
+        eval(r"A == [i \in 1..20 |-> {i, 21}] \in [1..20 -> SUBSET (1..20)]"),
+        "FALSE"
+    );
+    // A tuple and a record are functions: on `1..n`, on their field names.
+    assert_eq!(eval(r"A == <<1, 2>> \in [1..2 -> Nat]"), "TRUE");
+    assert_eq!(eval(r"A == <<1, -2>> \in [1..2 -> Nat]"), "FALSE");
+    assert_eq!(
+        eval(r#"A == [a |-> 1, b |-> {2}] \in [a : Nat, b : SUBSET Nat]"#),
+        "TRUE"
+    );
+    assert_eq!(eval(r#"A == [a |-> 1] \in [a : Nat, b : Nat]"#), "FALSE");
+    assert_eq!(eval(r#"A == <<1, "x">> \in Nat \X STRING"#), "TRUE");
+    assert_eq!(eval(r"A == <<1, 2, 3>> \in Seq(Nat \ {0})"), "TRUE");
+    assert_eq!(eval(r"A == 4 \in {x \in Nat : x > 3} \cap (0..10)"), "TRUE");
+    assert_eq!(eval(r"A == 4 \in (0..10) \ {x \in 0..10 : x > 3}"), "FALSE");
+}

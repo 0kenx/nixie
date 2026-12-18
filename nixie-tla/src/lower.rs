@@ -1339,6 +1339,7 @@ fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
             name: name.clone(),
             args: kids.to_vec(),
         },
+        Kera::Enabled(_) => Kera::Enabled(k(0)),
         // Literals and names have no children; the visitor never rebuilds them.
         Kera::Var(_) | Kera::Int(_) | Kera::Str(_) | Kera::Bool(_) => {
             return Rc::clone(t);
@@ -1551,6 +1552,9 @@ pub struct Lowerer<'a> {
     /// The recursive operators' definitions, lowered
     /// ([`Lowerer::recursive_definitions`]).
     rec_defs: std::collections::BTreeMap<String, crate::kera::RecDef>,
+    /// Whether `ENABLED A` lowers to a [`Kera::Enabled`]
+    /// ([`Lowerer::with_enabled`]) instead of being refused.
+    enabled_nodes: bool,
 }
 
 /// A step of the lowering walk.
@@ -1797,6 +1801,7 @@ impl<'a> Lowerer<'a> {
             recursive_calls: false,
             rec_pending: Vec::new(),
             rec_defs: std::collections::BTreeMap::new(),
+            enabled_nodes: false,
         }
     }
 
@@ -1830,6 +1835,15 @@ impl<'a> Lowerer<'a> {
     #[must_use]
     pub fn with_recursive_calls(mut self) -> Self {
         self.recursive_calls = true;
+        self
+    }
+
+    /// Lower `ENABLED A` to a [`Kera::Enabled`] node rather than refusing
+    /// it: for a consumer that evaluates it by enumerating `A`'s successors
+    /// (the explicit-state engine). The SMT encoder declines the node.
+    #[must_use]
+    pub fn with_enabled(mut self) -> Self {
+        self.enabled_nodes = true;
         self
     }
 
@@ -2270,6 +2284,9 @@ impl<'a> Lowerer<'a> {
                     }
                     _ => Kera::Times(vec![a, b]).rc(),
                 }
+            }
+            ExprKind::Prefix { op, .. } if op == "ENABLED" && self.enabled_nodes => {
+                Kera::Enabled(take(0)?).rc()
             }
             ExprKind::Prefix { op, .. } => build_prefix(op, take(0)?, span)?,
             ExprKind::Postfix { op, .. } => match op.as_str() {

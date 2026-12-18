@@ -1113,8 +1113,10 @@ BadInv == msgs[2] \subseteq {"a"}
         matches!(inv, Outcome::NoViolationWithin(2) | Outcome::Unknown(_)),
         "{inv:?}"
     );
-    // The violation is found; its replay is refused at the reader for now
-    // (`msgs \in [D -> SUBSET B]` decodes as a tuple, and `Init` cannot be
-    // evaluated against it) – `Unknown`, never a false `Error`.
-    assert!(matches!(claim(src, "BadInv"), Outcome::Unknown(_)));
+    // The violation is in the initial state (`msgs[2] = {"b"}`), and it
+    // replays: `msgs` decodes as the tuple it equals, and the evaluator
+    // decides `\in [D -> SUBSET B]` structurally, a tuple as the function
+    // on `1..n` it is. (It was `Unknown` while the evaluator refused a
+    // tuple there.)
+    assert_eq!(claim(src, "BadInv"), Outcome::Violation { step: 0 });
 }

@@ -412,6 +412,12 @@ pub enum Kera {
         /// The arguments, one per parameter.
         args: Vec<KeraRef>,
     },
+    /// `ENABLED A`: whether the action `A` has a successor from the current
+    /// state. Produced only by a lowerer built
+    /// [`with_enabled`](crate::lower::Lowerer::with_enabled), for an
+    /// evaluating consumer that can enumerate successors
+    /// ([`crate::eval::EnabledScope`]); the SMT encoder declines it.
+    Enabled(KeraRef),
 }
 
 /// The kernel literal of a value: a term that evaluates to it.
@@ -501,7 +507,8 @@ impl Kera {
             | Self::Powerset(a)
             | Self::BigUnion(a)
             | Self::Domain(a)
-            | Self::Neg(a) => vec![a],
+            | Self::Neg(a)
+            | Self::Enabled(a) => vec![a],
             Self::ChooseUnbounded { body, .. } => vec![body],
             Self::And(xs)
             | Self::Or(xs)

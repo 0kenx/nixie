@@ -18,7 +18,7 @@ use std::fmt;
 /// Ordered so that sets can be [`BTreeSet`]s. The order across variants is
 /// arbitrary but total and stable, which is all a set needs; it is **not** the
 /// TLA+ `<` relation and must not be used as one.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Value {
     /// `TRUE` / `FALSE`.
     Bool(bool),

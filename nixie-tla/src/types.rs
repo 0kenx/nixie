@@ -1545,6 +1545,10 @@ impl Inference {
             // recursion to calls, and it evaluates rather than types them; a
             // consumer that needs the result's type (the SMT encoder) declines
             // the call by name.
+            Kera::Enabled(a) => {
+                self.child(a)?;
+                Ok(self.bool_ty()?)
+            }
             Kera::RecCall { args, .. } => {
                 for a in args {
                     self.child(a)?;

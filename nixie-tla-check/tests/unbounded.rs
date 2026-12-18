@@ -400,8 +400,9 @@ fn the_proof_without_the_stuttering_step() {
     );
 }
 
-/// A token over `NPOS` positions whose `Bad` leaf cannot be evaluated (a
-/// function set over `Int` is not ground), behind a disjunction only the
+/// A token over `NPOS` positions whose `Bad` leaf cannot be evaluated (the
+/// cardinality of `Int`; a membership in a record set over `Int` is decided
+/// structurally now, and no longer serves), behind a disjunction only the
 /// last position's steps need: `<>~AtEnd` is true at every other position
 /// under every assignment of next values, so the tableau's short circuit
 /// never demands `Bad` there.  The product builder computes a row once per
@@ -413,11 +414,12 @@ fn the_proof_without_the_stuttering_step() {
 /// rows of their own.
 const UNTAKEN: &str = r#"
 ----- MODULE Untaken ----
+EXTENDS Integers, FiniteSets
 VARIABLE token
 Init == token = [pos |-> START_POS, q |-> 0, color |-> "w"]
 Next == token' = [token EXCEPT !.pos = (@ + 1) % NPOS]
 Spec == Init /\ [][Next]_token
-Bad == token \in [pos : 0 .. 2, q : Int, color : {"w"}]
+Bad == token.q < Cardinality(Int)
 AtEnd == token.pos = 2
 Moves == token.pos' # token.pos
 Good == [](IF AtEnd THEN Bad ELSE TRUE)
