@@ -4839,7 +4839,7 @@ impl Bmc {
 /// pair, so they are checked over `(s_j, s_{j+1})`; **temporal** ones are a
 /// different kind of question entirely (a lasso, not a state property) and
 /// are refused – Apalache's own exit code for `--inv=<temporal>` is 255.
-fn invariant_kind(level: Option<nixie_tla_syntax::Level>) -> InvariantKind {
+pub(crate) fn invariant_kind(level: Option<nixie_tla_syntax::Level>) -> InvariantKind {
     use nixie_tla_syntax::Level;
     match level {
         Some(Level::Constant) | Some(Level::State) | None => InvariantKind::State,
@@ -4857,7 +4857,7 @@ fn invariant_kind(level: Option<nixie_tla_syntax::Level>) -> InvariantKind {
 /// a member reached through an instance this is the level in the
 /// instantiated module, before its `WITH` substitution; a substitution can
 /// raise it, so the term itself is consulted too where it matters.
-fn role_level(
+pub(crate) fn role_level(
     spec: &LoadedSpec,
     module: &Module,
     reports: &[(String, nixie_tla_syntax::LevelReport)],
@@ -4872,7 +4872,7 @@ fn role_level(
 
 /// The kind of one named invariant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InvariantKind {
+pub(crate) enum InvariantKind {
     /// Holds or fails in a single state.
     State,
     /// Constrains a step pair `(s_j, s_{j+1})`.
@@ -4886,7 +4886,7 @@ enum InvariantKind {
 /// `module` is the root, whose unnamed instances a name may come through;
 /// `home` is the scope the name is read in – the root itself, or the module
 /// a `SPECIFICATION` formula was defined in.
-fn lower_one<'a>(
+pub(crate) fn lower_one<'a>(
     low: &mut Lowerer<'a>,
     spec: &'a LoadedSpec,
     module: &'a Module,
@@ -4913,7 +4913,7 @@ fn lower_one<'a>(
 
 /// Lower one role – a definition's name or a formula written inline – in
 /// the module its conjunct was written in.
-fn lower_role<'a>(
+pub(crate) fn lower_role<'a>(
     low: &mut Lowerer<'a>,
     spec: &'a LoadedSpec,
     module: &'a Module,
@@ -4933,7 +4933,7 @@ fn lower_role<'a>(
 }
 
 /// Why a role's name does not name a zero-argument definition.
-enum Missing {
+pub(crate) enum Missing {
     /// Nothing visible carries the name.
     NoSuch,
     /// Something does, with parameters.
@@ -4944,7 +4944,7 @@ enum Missing {
 }
 
 impl Missing {
-    fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             Self::NoSuch => {
                 "no zero-argument operator definition with that name is visible here".to_string()
@@ -4962,7 +4962,7 @@ impl Missing {
 /// or that names a parametrized operator, is refused before lowering sees
 /// it – by name, so the diagnostic is about the role and not about the first
 /// free variable its body happens to leave behind.
-fn visible_zero_arg<'m>(
+pub(crate) fn visible_zero_arg<'m>(
     spec: &'m LoadedSpec,
     module: &'m Module,
     name: &str,
@@ -5190,7 +5190,7 @@ fn dump_query(path: &str, roots: &[nixie_core::TermId], tm: &TermManager) {
 /// [`SetupError::Level`] when it is not a state function: a primed subscript
 /// is not a subscript (`[A]_x'` is not a TLA+ formula), and guessing one
 /// would make the lasso over a specification nobody wrote.
-fn stutter_step<'a>(
+pub(crate) fn stutter_step<'a>(
     subscript: Option<&nixie_tla_syntax::RoleSource<'a>>,
     spec: &'a LoadedSpec,
     module: &'a Module,
@@ -5229,7 +5229,7 @@ fn kernel_eq(a: KeraRef, b: KeraRef) -> KeraRef {
     Kera::Eq(a, b).rc()
 }
 
-fn all_state_variables(spec: &LoadedSpec) -> Vec<String> {
+pub(crate) fn all_state_variables(spec: &LoadedSpec) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (_, module) in &spec.modules {
         for unit in &module.units {
@@ -5281,7 +5281,7 @@ pub fn mentions_prime(term: &KeraRef) -> bool {
 /// solver – the same mechanism floating-point literals use. The prefix is what
 /// keeps a model value `n1` apart from a specification that genuinely writes
 /// the string `"n1"`.
-fn config_value_to_kera(v: &ConfigValue) -> Option<KeraRef> {
+pub(crate) fn config_value_to_kera(v: &ConfigValue) -> Option<KeraRef> {
     use std::rc::Rc;
     Some(match v {
         ConfigValue::Int(digits) => Rc::new(Kera::Int(digits.clone())),
@@ -5306,7 +5306,7 @@ fn config_value_to_kera(v: &ConfigValue) -> Option<KeraRef> {
 pub const MODEL_VALUE_PREFIX: &str = "ModelValue_";
 
 /// The `CONSTANT`-declared names of a module.
-fn constant_names(module: &Module) -> std::collections::HashSet<&str> {
+pub(crate) fn constant_names(module: &Module) -> std::collections::HashSet<&str> {
     module
         .constants()
         .into_iter()
@@ -5321,7 +5321,7 @@ fn constant_names(module: &Module) -> std::collections::HashSet<&str> {
 /// A constant pinned by something less direct – `Cardinality(S) = 3` – is left
 /// to the solver, which is where it belongs: this is substitution, and there
 /// is nothing to substitute.
-fn ground_bindings(
+pub(crate) fn ground_bindings(
     body: &KeraRef,
     declared: &std::collections::HashSet<&str>,
 ) -> Vec<(String, KeraRef)> {
@@ -5382,7 +5382,7 @@ fn disjuncts_of(next: &KeraRef) -> Vec<KeraRef> {
 }
 
 mod progress;
-mod prove;
+pub(crate) mod prove;
 pub use prove::{ProductStats, SearchStats};
 
 #[cfg(test)]

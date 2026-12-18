@@ -40,6 +40,8 @@ mod config_driven;
 mod deadlock;
 #[path = "encode.rs"]
 mod encode;
+#[path = "explicit.rs"]
+mod explicit;
 #[path = "fairness.rs"]
 mod fairness;
 #[path = "folds.rs"]

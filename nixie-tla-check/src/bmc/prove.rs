@@ -86,14 +86,14 @@ pub const MAX_TEMPORAL_NODES: usize = 10;
 
 /// A reachable state: the specification's own variables, by name, in a
 /// deterministic order (the key the graph is indexed by).
-type Node = BTreeMap<String, Value>;
+pub(crate) type Node = BTreeMap<String, Value>;
 
 /// The constants' values, read once from the first model.
-type Constants = HashMap<String, Value>;
+pub(crate) type Constants = HashMap<String, Value>;
 
 /// Why the proof stopped short of a verdict, or a set-up error to report as
 /// the check's own failure.
-pub(super) enum Stop {
+pub(crate) enum Stop {
     /// The caller's `Unknown`, with the reason.
     Unknown(String),
     /// A formula has no encoding.
@@ -127,31 +127,31 @@ impl From<SetupError> for Stop {
     }
 }
 
-type Res<T> = Result<T, Stop>;
+pub(crate) type Res<T> = Result<T, Stop>;
 
 /// The explicit state graph.
 #[derive(Debug, Default)]
-struct Graph {
+pub(crate) struct Graph {
     /// The states, in discovery order.
-    states: Vec<Node>,
+    pub(crate) states: Vec<Node>,
     /// Each state's index (`Value` has no `Hash`, so a tree map).
-    index: BTreeMap<Node, usize>,
+    pub(crate) index: BTreeMap<Node, usize>,
     /// The initial states, in discovery order.
-    initial: Vec<usize>,
+    pub(crate) initial: Vec<usize>,
     /// The edges, in discovery order: `(from, to)`.
-    edges: Vec<(usize, usize)>,
+    pub(crate) edges: Vec<(usize, usize)>,
     /// For each state, the ids of its outgoing edges, in order.
-    out: Vec<Vec<usize>>,
+    pub(crate) out: Vec<Vec<usize>>,
     /// Per edge: the skolem witnesses' values on the step it was read from
     /// – "some member at the step the quantifier is evaluated", which the
     /// transition relation names and the evaluator must be told.
-    edge_witness: Vec<Node>,
+    pub(crate) edge_witness: Vec<Node>,
     /// Per initial state: the witnesses `Init` was read with.
-    init_witness: BTreeMap<usize, Node>,
+    pub(crate) init_witness: BTreeMap<usize, Node>,
 }
 
 impl Graph {
-    fn intern(&mut self, node: Node) -> usize {
+    pub(crate) fn intern(&mut self, node: Node) -> usize {
         if let Some(&i) = self.index.get(&node) {
             return i;
         }
@@ -162,8 +162,18 @@ impl Graph {
         i
     }
 
+    /// Append a state known to be new, without indexing it: the explicit
+    /// engine's states are distinct by construction, and the index – a
+    /// second copy of every state – is only the solver enumeration's.
+    pub(crate) fn push_distinct(&mut self, node: Node) -> usize {
+        let i = self.states.len();
+        self.states.push(node);
+        self.out.push(Vec::new());
+        i
+    }
+
     /// The edge `from -> to`, its id.
-    fn edge(&mut self, from: usize, to: usize) -> usize {
+    pub(crate) fn edge(&mut self, from: usize, to: usize) -> usize {
         if let Some(&e) = self.out[from].iter().find(|&&e| self.edges[e].1 == to) {
             return e;
         }
@@ -176,16 +186,16 @@ impl Graph {
 }
 
 /// The fairness facts of the graph, per instance.
-struct Facts {
-    kind: Kind,
+pub(crate) struct Facts {
+    pub(crate) kind: Kind,
     /// Per state: whether the instance is assumed there (its guards).
-    assumed: Vec<bool>,
+    pub(crate) assumed: Vec<bool>,
     /// Per state: whether its step is enabled there (meaningful where
     /// assumed).
-    enabled: Vec<bool>,
+    pub(crate) enabled: Vec<bool>,
     /// Per edge: whether its step is taken (meaningful where the source
     /// state assumes the instance).
-    taken: Vec<bool>,
+    pub(crate) taken: Vec<bool>,
 }
 
 /// Everything the enumeration needs that is not the graph.
@@ -213,7 +223,7 @@ struct Context<'a> {
 }
 
 /// The environment an evaluation reads: the constants and a state.
-fn env_of(consts: &Constants, node: &Node) -> State {
+pub(crate) fn env_of(consts: &Constants, node: &Node) -> State {
     let mut env = consts.clone();
     env.extend(node.iter().map(|(k, v)| (k.clone(), v.clone())));
     env
@@ -223,10 +233,10 @@ fn env_of(consts: &Constants, node: &Node) -> State {
 /// taken out of each (the closing one included, out of the last position),
 /// and where the cycle starts; the last position's successor is the
 /// cycle's first.
-struct Walk {
-    positions: Vec<usize>,
-    steps: Vec<usize>,
-    cycle_at: usize,
+pub(crate) struct Walk {
+    pub(crate) positions: Vec<usize>,
+    pub(crate) steps: Vec<usize>,
+    pub(crate) cycle_at: usize,
 }
 
 impl Bmc {
@@ -480,7 +490,12 @@ impl Bmc {
 /// suffix semantics of `[]`/`<>` on an ultimately periodic word, computed
 /// bottom-up with the evaluator on the leaves. Independent of the product
 /// graph the search uses, which is what makes it a verification.
-fn lasso_value(t: &Temporal, states: &[State], cycle_at: usize, pos: usize) -> Res<bool> {
+pub(crate) fn lasso_value(
+    t: &Temporal,
+    states: &[State],
+    cycle_at: usize,
+    pos: usize,
+) -> Res<bool> {
     let n = states.len();
     let mut ev = nixie_tla::Evaluator::new();
     let mut memo: HashMap<(*const Temporal, usize), bool> = HashMap::new();
@@ -1668,7 +1683,7 @@ fn weak_fairness_met(
 /// sixteen strong instances the restriction search is not run: the pruned
 /// components are the candidates, and the lasso is one fair witness, not
 /// the shortest.
-fn search(
+pub(crate) fn search(
     graph: &Graph,
     facts: &[Facts],
     prop: &Temporal,
@@ -2079,7 +2094,7 @@ fn assemble(
 /// the step taken out of it (and, in the first state, of `Init`), and
 /// `__InLoop` set from the cycle's start – as the bounded lasso's traces
 /// carry it.
-fn explicit_trace(graph: &Graph, walk: &Walk, consts: &Constants) -> Trace {
+pub(crate) fn explicit_trace(graph: &Graph, walk: &Walk, consts: &Constants) -> Trace {
     let mut states = Vec::with_capacity(walk.positions.len());
     for (i, &s) in walk.positions.iter().enumerate() {
         let mut st = env_of(consts, &graph.states[s]);
