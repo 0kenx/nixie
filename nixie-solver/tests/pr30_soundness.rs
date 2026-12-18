@@ -696,7 +696,10 @@ fn function_collision_through_a_chain_entailed_argument_is_refuted() {
 }
 
 /// The satisfiable side: `a` moves away from the colliding point, and the
-/// model that is printed is a function at every point it names.
+/// model that is printed is a function at every point it names.  Whichever
+/// side of the point the search takes is its own: the first repair reached
+/// this through the collision lemmas and printed `a = 3`, the
+/// congruence-gap repair reaches it first now and prints `a = -1`.
 #[test]
 fn function_collision_moves_the_argument_and_keeps_the_model_a_function() {
     let output = run(r#"
@@ -706,8 +709,16 @@ fn function_collision_moves_the_argument_and_keeps_the_model_a_function() {
         (assert (= (f a) 1))
         (assert (= (f 0) 2))
         (check-sat)
-        (get-value (a))
+        (get-value (a (f a) (f 0)))
     "#);
     assert_eq!(output[0], "sat");
-    assert_eq!(output[1], "((a 3))", "{}", output[1]);
+    let values = &output[1];
+    assert!(
+        values.starts_with("((a ") && !values.starts_with("((a 0)"),
+        "`a` must leave the colliding point: {values}"
+    );
+    assert!(
+        values.contains("((f a) 1)") && values.contains("((f 0) 2)"),
+        "the model must be a function at both points it names: {values}"
+    );
 }

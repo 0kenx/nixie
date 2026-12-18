@@ -1292,13 +1292,19 @@ impl Solver {
         CertStatus::Pass
     }
 
-    /// Whether the current model gives two same-function applications
+    /// Whether the current candidate gives two same-function applications
     /// equal-valued arguments but divergent results.  A term's value is
-    /// `ArithSolver::value`, else a linear walk for an expression that was
-    /// never asserted (the numarg abstraction means most arguments arrive
-    /// as `__nixie_numarg_N` proxy vars, whose defining equalities give
-    /// them values); two argument nodes the congruence closure already
-    /// merged are co-located whatever a term walk makes of them.
+    /// arithmetic's, else a linear walk over an expression that was never
+    /// asserted (the numarg abstraction means most arguments arrive as
+    /// `__nixie_numarg_N` proxy vars, whose defining equalities give them
+    /// values), else the built model's ([`Self::candidate_value`]); two
+    /// argument nodes the congruence closure already merged are co-located
+    /// whatever the values make of them.  A numeric argument nothing values
+    /// yet is completed when the model is printed (a free constant from the
+    /// sort default, an application from its table), so it may land on its
+    /// counterpart: such a pair is co-located unless something values the
+    /// two apart.  An argument of another sort is not: it reads by its
+    /// class, and the repair does not converge on arrays.
     ///
     /// The results diverge when arithmetic values both and differs.  An
     /// application that occurs only under `distinct` never enters the
@@ -1312,7 +1318,7 @@ impl Solver {
     /// tableau equation), not a merge the closure knows.  The split is the
     /// first argument pair still open (not one term, not merged): a pair
     /// the closure already decided cannot be decided again.
-    fn congruence_gap_splits(&self, manager: &TermManager) -> Vec<(TermId, TermId)> {
+    fn congruence_gap_splits(&self, manager: &mut TermManager) -> Vec<(TermId, TermId)> {
         const MAX_PAIRS: usize = 4096;
 
         let apps = self.euf.app_nodes();
@@ -1325,12 +1331,6 @@ impl Solver {
                 by_func.entry(f).or_default().push(a);
             }
         }
-        let value_of = |t: TermId| {
-            self.arith
-                .value(t)
-                .map(LinVal::from_narrow)
-                .or_else(|| eval_linear(t, &self.arith, manager, 0))
-        };
         let diseqs: Vec<(u32, u32, Option<LinVal>, Option<LinVal>)> = self
             .euf
             .live_diseq_pairs()
@@ -1339,8 +1339,8 @@ impl Solver {
                 Some((
                     self.euf.term_to_node(u)?,
                     self.euf.term_to_node(v)?,
-                    value_of(u),
-                    value_of(v),
+                    self.candidate_value(u, manager),
+                    self.candidate_value(v, manager),
                 ))
             })
             .collect();
@@ -1368,12 +1368,12 @@ impl Solver {
                     else {
                         continue;
                     };
-                    let mut all_equal = true;
+                    let mut apart = false;
                     let mut open: Option<(TermId, TermId)> = None;
                     for (&x, &y) in ka.iter().zip(kb.iter()) {
                         let (Some(tx), Some(ty)) = (self.euf.node_term(x), self.euf.node_term(y))
                         else {
-                            all_equal = false;
+                            apart = true;
                             break;
                         };
                         if tx == ty || self.euf.are_equal_immutable(x, y) {
@@ -1382,23 +1382,48 @@ impl Solver {
                         if open.is_none() {
                             open = Some((tx, ty));
                         }
-                        let (Some(vx), Some(vy)) = (value_of(tx), value_of(ty)) else {
-                            all_equal = false;
-                            break;
-                        };
-                        if vx != vy {
-                            all_equal = false;
-                            break;
+                        // Valued apart: not this pair.  Valued alike: on to
+                        // the next.  Unvalued on a side and numeric: the
+                        // printed completion may land it on its counterpart,
+                        // so the pair stands as possibly co-located.  Of
+                        // another sort: no completion could (an array or an
+                        // uninterpreted value reads by its class), and the
+                        // repair does not converge on arrays – as
+                        // `negated_equality_collisions` records – so the
+                        // pair is left as it was.
+                        let both_numeric = [tx, ty].iter().all(|&t| {
+                            manager.get(t).is_some_and(|node| {
+                                node.sort == manager.sorts.int_sort
+                                    || node.sort == manager.sorts.real_sort
+                            })
+                        });
+                        match (
+                            self.candidate_value(tx, manager),
+                            self.candidate_value(ty, manager),
+                        ) {
+                            (Some(vx), Some(vy)) if vx != vy => {
+                                apart = true;
+                                break;
+                            }
+                            (Some(_), Some(_)) => {}
+                            _ if both_numeric => {}
+                            _ => {
+                                apart = true;
+                                break;
+                            }
                         }
                     }
-                    if !all_equal {
+                    if apart {
                         continue;
                     }
                     // Equal-valued arguments with divergent application
                     // values: the pair must be DECIDED (a merge forces the
                     // congruence conflict; a separation changes the argument
                     // model) – blocking the projection cannot invent either.
-                    let divergent = match (value_of(ta), value_of(tb)) {
+                    let divergent = match (
+                        self.candidate_value(ta, manager),
+                        self.candidate_value(tb, manager),
+                    ) {
                         (Some(va), Some(vb)) => va != vb,
                         (va, vb) => {
                             let (free, pinned) = if va.is_none() { (a, vb) } else { (b, va) };
@@ -1420,6 +1445,37 @@ impl Solver {
             }
         }
         splits
+    }
+
+    /// A term's value in the candidate: arithmetic's, else a linear walk
+    /// over an expression that was never asserted, else the value the built
+    /// model reads for it, defaults included, a Boolean as `1` or `0`.  The last is what the printed
+    /// check will see: an application or a free constant the builder
+    /// completed with a default co-locates with whatever that default meets,
+    /// and the gap between that reading and arithmetic's is the one to
+    /// repair.  The repair runs after `build_model`, so the candidate is in
+    /// hand.
+    fn candidate_value(&self, term: TermId, manager: &mut TermManager) -> Option<LinVal> {
+        if let Some(value) = self.arith.value(term) {
+            return Some(LinVal::from_narrow(value));
+        }
+        if let Some(value) = eval_linear(term, &self.arith, manager, 0) {
+            return Some(value);
+        }
+        let model = self.outcome.model.as_ref()?;
+        let value = self.model_value_in(term, model, manager)?;
+        // A Boolean reads as its truth value: two co-located applications
+        // committed to opposite truth values collide as surely as two
+        // numbers that differ.
+        match manager.get(value).map(|node| &node.kind) {
+            Some(TermKind::True) => Some(LinVal::from_narrow(
+                num_rational::Rational64::from_integer(1),
+            )),
+            Some(TermKind::False) => Some(LinVal::from_narrow(
+                num_rational::Rational64::from_integer(0),
+            )),
+            _ => eval_linear(value, &self.arith, manager, 0),
+        }
     }
 
     /// Lazy congruence-gap repair: assert the colliding argument pair as a

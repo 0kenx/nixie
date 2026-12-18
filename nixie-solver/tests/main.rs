@@ -108,6 +108,8 @@ mod certified_uf_sat;
 mod chained_let_conjunctions;
 #[path = "combined_theories_integration.rs"]
 mod combined_theories_integration;
+#[path = "congruence_gap_printed_points.rs"]
+mod congruence_gap_printed_points;
 #[path = "const_array_and_rmw_regressions.rs"]
 mod const_array_and_rmw_regressions;
 #[path = "constructor_literal_field_read.rs"]

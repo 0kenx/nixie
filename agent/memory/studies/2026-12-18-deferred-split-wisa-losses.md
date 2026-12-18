@@ -3,7 +3,8 @@
 > **Study** – dated 2026-12-18; the follow-up to the first slice of #145
 > (`2026-12-18-deferred-strict-split.md`), which left 58 satisfiable
 > QF_UFLIA goals at `unknown` under the knob and parked the QF_UFLIA
-> default.  `main` at `8a74a5ef` is the base.
+> default.  `main` at `8a74a5ef` is the base of the first two repairs
+> (`777413f8`); the third was measured against that landing.
 
 ## Question
 
@@ -102,28 +103,77 @@ on the first slice's build.
 
 So the defaults stand: QF_UFIDL on, QF_UFLIA off.
 
-## What remains
+## The third shape, repaired the same day
 
-The two fuzz losses above have a third shape.  On `1340` the printed model
-has `y = z = 0`, so `g0 (y z)` and `z` take one value without being merged.
-The third conjunct reads `(= (- z 1) (- y 0))`, false: with `y = z = 0` the
-candidate could satisfy `z − g0 (x z) = y − g0 (z y)` only with
-`g0 (x z)` at `0`, while the implication's antecedent needed
-`g0 (x, g0 (y z))` apart from `z`.  Both are the point `(2 0)` of `g0` –
-fine term by term, impossible as a function – and the printed table keeps
-one row for it.  The co-locating argument is an application
-arithmetic does not value, so the gap check cannot see the collision, and
-no default repairs it: a congruence-closed function table is the next
-slice's work.
+The two fuzz losses had a cause of their own.  At the gap check the built
+model holds **no** value for `x` or for `g0 (y z)` on `1340`: neither
+arithmetic nor the builder values them.  They are completed when the model
+is printed (`x` from its sort's default, the application from its table),
+and may land on their counterparts.  Reading "no value" as "not co-located"
+was the wrong default.  An argument nothing values is now *possibly*
+co-located unless something values the two apart, and a term's value is
+read arithmetic first, then a linear walk, then the built model, defaults
+included.
+
+The first build of that rule regressed `20261221-343` (QF_UFLIA, default
+configuration): two `p` applications at unvalued arguments, committed to
+opposite truth values by the goal, and results read as numbers only – a
+Boolean result read `None`.  A Boolean now reads as its truth value, and
+the goal answers again.
+
+The reading is for numeric arguments only.  Applied to every sort it
+failed `swap_sf_two_skolem_chains_is_sat` (QF_AUFLIA: `select` over array
+arguments, care splits on array equalities, `unknown`) and moved four
+probe cells, one to 6× the instructions.  An array or an uninterpreted
+value has no print-time completion that could land on its counterpart – it
+reads by its class – and the repair does not converge on arrays, as
+`negated_equality_collisions` already records.
+
+**Fuzz, landed configuration, 5 seeds, 7,500 goals, no disagreement, no
+refuted model:**
+
+| build | `unknown` |
+|---|---:|
+| `main` | 34 |
+| first repair | 20 |
+| with the third repair | **0** |
+
+With the knob on: 34 → 32 → 3.
+
+**QF_UFIDL, landed → this build:** conflicts × 1.005 over the 213
+same-verdict cells, geomean 1.011 over the 94 above a thousand; the three
+cells that crossed the 10 s cap prove `unsat` at 60 s.
+
+**QF_UFLIA against `main`, knob on:** 108 `unknown` → `sat`, 2 → `unsat`,
+z3 agreeing on all changes.  Seven cells cross the 10 s cap; six are `sat`
+at 60 s, and the seventh is the slow one: `wisas/xs_21_31`, 78,293
+conflicts against `main`'s 6,859, decided at 60 s in one run of the day
+and not in the next.  The default stays off: the `wisas/xs_NN_NN` cells
+pay 1.3–3.4× `main`'s conflicts on seven cells and 10× on two
+(`xs_14_24`: 7,480 → 74,037; `xs_21_31`: 6,859 → 78,293), which pinned
+runs under the day's load put at 60–69 s against `main`'s 3–4.  Lazy
+splitting trades bound propagation for fewer atoms; making that trade pay
+on this family is the open item.
 
 ## Gates
 
-On the fixed binary: `just verify`, `just test` (10,592), `just test-doc`;
-differential 0 disagreements, 96 models valid (four cells crossed the cap
-under load – `bench_4683`, `hash_sat_05_12`, `xs_30_50`, `xs_40_50` – and
-run alone are counter-identical to the landed build: 45,213, 17,894,
-15,500, 16,824 conflicts); parity 177 cells, 0 disagreements; perf gate
-PASS; paired SMT probe, all 25 cells paired, 1.0005 instructions.
+On the first repair's binary: `just verify`, `just test` (10,592), `just
+test-doc`; differential 0 disagreements, 96 models valid (four cells
+crossed the cap under load – `bench_4683`, `hash_sat_05_12`, `xs_30_50`,
+`xs_40_50` – and run alone are counter-identical to the landed build:
+45,213, 17,894, 15,500, 16,824 conflicts); parity 177 cells, 0
+disagreements; perf gate PASS; paired SMT probe, all 25 cells paired,
+1.0005 instructions.
+
+On the third repair's binary: `just verify`, `just test` (10,594), `just
+test-doc`; differential 0 disagreements, 96 models valid; parity 177
+cells, 0 disagreements; perf gate PASS; paired SMT probe against the first
+repair's binary, all 25 cells paired, 1.0008 instructions.  One existing
+test pinned an incidental value: `function_collision_moves_the_argument…
+` asserted `a = 3`, the side the collision lemmas used to take; the gap
+repair reaches the split first now and prints `a = -1`.  The test asserts
+its own stated property, `a` away from the colliding point and the model
+a function at both points it names.
 
 ## Tests
 
@@ -144,6 +194,12 @@ Four in `tests/deferred_eq_splits.rs`, mutation-checked one fix at a time:
 
 `uf_split_fuzz.py` gained `UF_FUZZ_SAVE_UNKNOWN=<dir>`: instances are a
 function of the seed, so two builds run on one seed can be subtracted.
+
+Two in `tests/congruence_gap_printed_points.rs` pin the third repair, both
+in the default configuration: `1340` (QF_UFIDL) fails without the rule, and
+`343` (QF_UFLIA) fails without the Boolean reading.  The sort restriction
+is pinned by `array_ground_tests::swap_sf_two_skolem_chains_is_sat`, which
+fails without it.
 
 ## Reproduction
 
